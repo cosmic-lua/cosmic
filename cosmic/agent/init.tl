@@ -194,6 +194,8 @@ local record Agent
   enum ResultKind "result" end
   --- The kind of a [`Agent.MessageEvent`].
   enum MessageKind "message" end
+  --- The kind of a [`Agent.DeltaEvent`].
+  enum DeltaKind "delta" end
   --- The kind of a [`Agent.RequestEvent`].
   enum RequestKind "request" end
 
@@ -226,6 +228,22 @@ local record Agent
     name: string
     --- What it gave.
     result: Tools.Result
+  end
+
+  --- The model is saying `text`, a piece of it as it streams in. Its
+  --- pieces come before the message kept, the request's end and the
+  --- [`Agent.TextEvent`] that holds them whole. A request whose stream
+  --- fails ends the turn after its pieces, with a "request" event that
+  --- says so: a UI drops the partial words there. A later prompt or
+  --- resume sends the request afresh.
+  record DeltaEvent
+    --- "delta".
+    kind: DeltaKind
+    --- The piece of the model's words.
+    text: string
+    --- The index of the content block it belongs to: it changes where
+    --- the model starts another text block.
+    index: integer
   end
 
   --- `message` was added to the conversation.
@@ -319,12 +337,13 @@ local record Agent
   type After = function(call: Call, result: Tools.Result): Tools.Result?
 
   --- What an agent tells its `on` as it goes, each after what it tells
-  --- of is kept: `kind` tells them apart.
+  --- of is kept (but a "delta", which comes as the model's words arrive):
+  --- `kind` tells them apart.
   ---
   ---     agent.on = function(e: Agent.Event)
   ---       if e.kind == "text" then print(e.text) elseif e.kind == "tool" then print("> " .. e.name) end
   ---     end
-  type Event = TextEvent | ToolEvent | ResultEvent | BlockedEvent | MessageEvent | RequestEvent
+  type Event = TextEvent | ToolEvent | ResultEvent | BlockedEvent | MessageEvent | RequestEvent | DeltaEvent
 
   --- What a model costs, in USD a million tokens: a cache read, and
   --- input and output. A cache write is 1.25 times input for five
@@ -949,8 +968,12 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
     raw[#raw + 1] = chunk
     return chunk, ""
   end
-  local reply, stream_why = Streamed.message(read, function()
+  local reply, stream_why = Streamed.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
+    local words = piece.text
+    if words ~= nil and words ~= "" then
+      tell(s, { kind = "delta", text = words, index = piece.index })
+    end
   end)
   got.close()
   if reply == nil then

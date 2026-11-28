@@ -39,7 +39,7 @@ local casts: {string: string} = {
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["build/test_worker.tl:worker.install_checks"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
-  ["build/standalone.tl:standalone.run"] =
+  ["build/standalone.tl:standalone.set_arg"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["build/dispatch.tl:run_projected"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",

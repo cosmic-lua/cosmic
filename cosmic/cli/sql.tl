@@ -115,8 +115,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "read-only SQL on a database or data files",
-  usage = "[--db <path|-> | --build | --store | --from <file|-> [--as <fmt>] [--at <path>] [--raw]...] " ..
-    "[--to csv|ndjson] ['<statement>']",
+  usage = "[--from <file|-> | --db <path|-> | --build | --store] ['<statement>']",
   examples = {
     { line = "--from sales.csv 'SELECT region, sum(amount) FROM sales GROUP BY region'", about = "query a CSV file" },
     { line = "--from accounts.json", about = "list a file's columns and a sample row" },

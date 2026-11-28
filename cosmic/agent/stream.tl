@@ -4,7 +4,7 @@
 --- sends without a stream: its content blocks whole, a tool call's
 --- input decoded, the usage of its start and its end in one.
 ---
----     local message, why = Stream.message(read, function() first = Clock.now_ns() end)
+---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
 local Json = require("cosmic.json")
 
@@ -12,6 +12,16 @@ local record Stream
   --- Reads the next bytes of the stream: nil and "" at its end, nil and
   --- why where it failed.
   type Read = function(): string?, string
+
+  --- One piece of a content block as it streams in.
+  record Piece
+    --- The index of the block it belongs to.
+    index: integer
+    --- The API's type of the piece, such as "text_delta", "input_json_delta" or "thinking_delta".
+    kind: string
+    --- The words of a "text_delta"; nil for any other piece.
+    text?: string
+  end
 end
 
 --- A copy of `v`, an object, that may be changed; empty where `v` is none.
@@ -23,8 +33,8 @@ local function copy(v?: Json.Value): mut {string: Json.Value}
 end
 
 --- The message streamed by `read`, or nil and why. `delta` is told of
---- each piece of content as it comes, the first of them first.
-function Stream.message(read: Stream.Read, delta?: function()): {string: Json.Value}?, string
+--- each piece of content ([`Stream.Piece`]) as it comes, the first of them first.
+function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
   local message: mut {string: Json.Value} = {}
   local usage: mut {string: Json.Value} = {}
   local blocks: mut {integer: mut {string: Json.Value}} = {}
@@ -52,8 +62,14 @@ function Stream.message(read: Stream.Read, delta?: function()): {string: Json.Va
     elseif kind == "content_block_delta" then
       local block = blocks[index]
       if block == nil then return false, "a delta for a block not started: " .. tostring(index) end
-      if delta ~= nil then delta() end
-      for k, v in pairs(copy(event["delta"])) do
+      local piece = copy(event["delta"])
+      if delta ~= nil then
+        local piece_kind, words = piece["type"], piece["text"]
+        local said: string? = nil
+        if piece_kind == "text_delta" and words is string then said = words end
+        delta({ index = index, kind = if piece_kind is string then piece_kind else "" end, text = said })
+      end
+      for k, v in pairs(piece) do
         if k == "partial_json" and v is string then
           partial[index] = (partial[index] or "") .. v
         elseif k ~= "type" and v is string then
