@@ -21,12 +21,19 @@ local type AgentEdit = require("cosmic.edit")
 local Diff = require("cosmic.diff")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
+local Sessions = require("cosmic.agent.sessions")
 local Tools = require("cosmic.agent.tools")
 
 local record Show
   --- Lays out a run call's code for showing, or returns nil to show it as the model wrote it. `cosmic agent` gives
   --- the layout `cosmic fix` writes.
   type Arrange = function(code: string): string?
+
+  --- The options of [`Show.session`].
+  record SessionOptions
+    --- The most lines shown of one tool result or call input; nil for all of them.
+    most_lines?: integer
+  end
 end
 
 --- `text` cut to one line of at most 80 bytes.
@@ -67,6 +74,13 @@ end
 --- move the terminal's cursor or send it escape sequences.
 local function plain(text: string): string
   return (text:gsub("[%z\1-\8\11-\31\127]", ""))
+end
+
+--- `text` as [`plain`] has it, less the C1 controls (U+0080 to U+009F, one of which starts an escape sequence in some
+--- terminals) and the characters that turn text around (bidi marks and overrides).
+local function safe(text: string): string
+  local clean = plain(text):gsub("\xC2[\x80-\x9F]", ""):gsub("\xE2\x80[\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
+  return clean
 end
 
 --- `line` cut to 120 bytes.
@@ -281,6 +295,76 @@ function Show.json(out: function(line: string)): function(event: Agent.Event)
     local text, why = Json.encode(object)
     out(text or assert(Json.encode({ type = "error", error = tostring(why) })))
   end
+end
+
+--- `text` in a Markdown fence of `info`, the fence one backtick longer than the longest run in the text, cut to `most`
+--- lines.
+local function fence(text: string, info: string, most?: integer): string
+  local all = lines_of(safe(text))
+  local lines: mut {string} = {}
+  local more = 0
+  for i, line in ipairs(all) do
+    if most ~= nil and i > most then
+      more = more + 1
+    elseif most ~= nil and #line > 400 then
+      table.insert(lines, String.cut(line, 397) .. "...")
+    else
+      table.insert(lines, line)
+    end
+  end
+  local longest = 2
+  for run in text:gmatch("`+") do
+    if #run > longest then longest = #run end
+  end
+  local mark = ("`"):rep(longest + 1)
+  local body = table.concat(lines, "\n")
+  local tail = if more > 0 then "\n... (" .. tostring(more) .. " more)" else "" end
+  return mark .. info .. "\n" .. body .. tail .. "\n" .. mark
+end
+
+--- Session `history` ([`Sessions.read`]) as Markdown: a heading, then each message under its role with its text, its
+--- thinking in a quote, each tool call and each result in a fence, and what a reply cost.
+---
+---     local db = assert(Sessions.open(":memory:"))
+---     local id = assert(Sessions.start(db, "/", "m", 0))
+---     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
+---     print(Show.session(assert(Sessions.read(db, id)))) -- starts with # Session 1
+function Show.session(history: Sessions.History, options?: Show.SessionOptions): string
+  local most = options and options.most_lines
+  local out: mut {string} = {}
+  table.insert(out, "# Session " .. tostring(history.id))
+  table.insert(out, string.format("%s, started %s UTC, %s, $%.3f", safe(history.cwd), history.started,
+    safe(history.model), history.cost))
+  for _, m in ipairs(history.messages) do
+    local title = "## " .. safe(m.role):gsub("%s", " ")
+    local u = m.usage
+    if u ~= nil then
+      local price = ""
+      local spent = u.cost
+      if spent ~= nil then price = string.format(", $%.4f", spent) end
+      title = title .. string.format(" (%s, %d in, %d out, %d cached, %d ms%s)", safe(u.model), u.input_tokens,
+        u.output_tokens, u.cache_read, u.ms, price)
+    end
+    table.insert(out, title)
+    for _, p in ipairs(m.parts) do
+      if p.kind == "text" then
+        table.insert(out, safe(p.text))
+      elseif p.kind == "thinking" then
+        local quoted: mut {string} = {}
+        for _, line in ipairs(lines_of(safe(p.text))) do table.insert(quoted, "> " .. line) end
+        table.insert(out, table.concat(quoted, "\n"))
+      elseif p.kind == "tool_use" then
+        table.insert(out, "Call `" .. safe(p.name or "?"):gsub("[`\n]", " ") .. "`:")
+        table.insert(out, fence(p.input or "{}", "json", most))
+      elseif p.kind == "tool_result" then
+        table.insert(out, if p.is_error == true then "Result (error):" else "Result:" end)
+        table.insert(out, fence(p.text, "", most))
+      else
+        table.insert(out, "(" .. safe(p.kind) .. ")")
+      end
+    end
+  end
+  return table.concat(out, "\n\n") .. "\n"
 end
 
 return Show
