@@ -847,6 +847,10 @@ local function ask(r: Run, got: Flags.Parsed): integer
         r.complain("ask: --image -: standard input is the prompt's or another image's; name a file")
         return bare.refused
       end
+      if r.io.tty() then
+        r.complain("ask: --image -: standard input is a terminal: pipe an image in, or name a file")
+        return bare.refused
+      end
       stdin_taken = true
       local bytes, bytes_why = r.io.read_all()
       if bytes == nil then

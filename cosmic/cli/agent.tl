@@ -19,7 +19,7 @@
 --- - `ask [prompt...]` runs one prompt to the end. The prompt is the
 ---   words, else all of standard input. A word `-` stands for standard
 ---   input (`cat log | cosmic agent ask 'why does this fail:' -`).
----   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 5 MiB)
+---   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 3.75 MiB)
 ---   with it; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
@@ -187,7 +187,7 @@ local function waiting_spec(): mut {string: Flags.Option}
 end
 
 local ask_spec = session_spec()
-ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 5 MiB) with the prompt; " ..
+ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 3.75 MiB) with the prompt; " ..
     "may be repeated, up to 20" }
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 

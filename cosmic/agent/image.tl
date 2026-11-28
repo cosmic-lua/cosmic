@@ -8,8 +8,9 @@
 ---     assert(agent:prompt("what is wrong with this page?", { picture }))
 ---
 --- An image is PNG, JPEG, GIF or WebP, found by its first bytes, not by
---- its name, and at most 5 MiB (the Messages API takes no more). A prompt
---- takes at most 20. The conversation keeps the image as the Messages API
+--- its name, and at most 3.75 MiB (5 MiB in base64, the most the Messages
+--- API takes for one image). A prompt takes at most 20 images and 20 MiB
+--- in all. The conversation keeps the image as the Messages API
 --- writes it, a block of type `image` with its bytes in base64, and each
 --- request sends it again (the cache holds it), so a long session that
 --- carries many images costs more input. [`cosmic.agent.openrouter`]
@@ -34,6 +35,8 @@ local record Image
   MAX_BYTES: integer
   --- The most images one prompt may carry.
   MAX_COUNT: integer
+  --- The most bytes the images of one prompt may be, all together.
+  MAX_TOTAL: integer
   --- The image the file at `path` is, or nil and why.
   from_file: function(path: string): Image.Picture?, string
   --- The image `data` is, or nil and why: its type is read from its first bytes.
@@ -44,8 +47,10 @@ local record Image
   check: function(images: {Image.Picture}): boolean, string
 end
 
-Image.MAX_BYTES = 5 * 1024 * 1024
+-- The API takes 5 MiB of base64, which is 3/4 of that in bytes.
+Image.MAX_BYTES = 5 * 1024 * 1024 * 3 // 4
 Image.MAX_COUNT = 20
+Image.MAX_TOTAL = 20 * 1024 * 1024
 
 --- What the first bytes of `data` say it is, as a media type, or nil.
 local function sniff(data: string): string?
@@ -59,13 +64,13 @@ end
 
 --- The image `data` is, or nil and why: its type is read from its first bytes.
 function Image.new(data: string): Image.Picture?, string
-  if #data > Image.MAX_BYTES then
-    return nil, "the image is " .. String.counted(#data, "byte") .. "; the most is " ..
-      String.counted(Image.MAX_BYTES, "byte") .. " (5 MiB): make it smaller"
-  end
   local kind = sniff(data)
   if kind == nil then
     return nil, "not an image: it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)"
+  end
+  if #data > Image.MAX_BYTES then
+    return nil, "the image is more than " .. String.counted(Image.MAX_BYTES, "byte") ..
+      " (3.75 MiB, which is 5 MiB in base64, the API's most): make it smaller"
   end
   return { media_type = kind, data = data }, ""
 end
@@ -90,6 +95,7 @@ function Image.check(images: {Image.Picture}): boolean, string
   if #images > Image.MAX_COUNT then
     return false, "a prompt takes at most " .. String.counted(Image.MAX_COUNT, "image") .. ", not " .. tostring(#images)
   end
+  local total = 0
   for i, image in ipairs(images) do
     local kind = image.media_type
     if kind ~= "image/png" and kind ~= "image/jpeg" and kind ~= "image/gif" and kind ~= "image/webp" then
@@ -99,6 +105,11 @@ function Image.check(images: {Image.Picture}): boolean, string
       return false, "image " .. tostring(i) .. " is " .. String.counted(#image.data, "byte") .. "; the most is " ..
         String.counted(Image.MAX_BYTES, "byte")
     end
+    total = total + #image.data
+  end
+  if total > Image.MAX_TOTAL then
+    return false, "the images are " .. String.counted(total, "byte") .. " in all; the most is " ..
+      String.counted(Image.MAX_TOTAL, "byte")
   end
   return true, ""
 end

@@ -29,7 +29,7 @@ end
 
 local function test_an_image_that_is_too_big_is_refused()
   local big, why = Image.new(PNG .. string.rep("x", Image.MAX_BYTES))
-  assert(big == nil and has(why, "5 MiB"), why)
+  assert(big == nil and has(why, "3.75 MiB"), why)
 end
 
 local function test_a_file_is_read_with_its_path_in_the_error()
