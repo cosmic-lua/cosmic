@@ -325,6 +325,77 @@ local function test_status_of_a_gitlink(tmp: string)
   assert(table.concat(kinds, ",") == "modified sub", table.concat(kinds, ","))
 end
 
+--- `diff` writes what `git diff HEAD` writes of the same changes (made here, and held as a literal): a modified, a new,
+--- an empty, a binary, a linked, an unterminated and a deleted file, and a mode change; a directory names its changes.
+local function test_diff_is_what_git_writes(tmp: string)
+  local root = scratch(tmp)
+  put(root, "a.txt", "changed\n")
+  put(root, "new.txt", "n\n")
+  put(root, "empty.txt", "")
+  put(root, "bin.dat", "bin\0x\n")
+  put(root, "nonl.txt", "no newline")
+  assert(Fs.symlink("a.txt", root .. "/link"))
+  assert(Fs.remove(root .. "/dir-x/c.txt"))
+  assert(Fs.chmod(root .. "/dir/b.txt", 0x1ED))
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "new.txt", "empty.txt", "link", "bin.dat", "nonl.txt" }))
+  local expected = table.concat({
+    "diff --git a/a.txt b/a.txt\n",
+    "index 9a72323..5ea2ed4 100644\n",
+    "--- a/a.txt\n",
+    "+++ b/a.txt\n",
+    "@@ -1,2 +1 @@\n",
+    "-one\n",
+    "-more\n",
+    "+changed\n",
+    "diff --git a/bin.dat b/bin.dat\n",
+    "new file mode 100644\n",
+    "index 0000000..67d4ba2\n",
+    "Binary files /dev/null and b/bin.dat differ\n",
+    "diff --git a/dir-x/c.txt b/dir-x/c.txt\n",
+    "deleted file mode 100644\n",
+    "index 2bdf67a..0000000\n",
+    "--- a/dir-x/c.txt\n",
+    "+++ /dev/null\n",
+    "@@ -1 +0,0 @@\n",
+    "-three\n",
+    "diff --git a/dir/b.txt b/dir/b.txt\n",
+    "old mode 100644\n",
+    "new mode 100755\n",
+    "diff --git a/empty.txt b/empty.txt\n",
+    "new file mode 100644\n",
+    "index 0000000..e69de29\n",
+    "diff --git a/link b/link\n",
+    "new file mode 120000\n",
+    "index 0000000..8d14cbf\n",
+    "--- /dev/null\n",
+    "+++ b/link\n",
+    "@@ -0,0 +1 @@\n",
+    "+a.txt\n",
+    "\\ No newline at end of file\n",
+    "diff --git a/new.txt b/new.txt\n",
+    "new file mode 100644\n",
+    "index 0000000..8ba3a16\n",
+    "--- /dev/null\n",
+    "+++ b/new.txt\n",
+    "@@ -0,0 +1 @@\n",
+    "+n\n",
+    "diff --git a/nonl.txt b/nonl.txt\n",
+    "new file mode 100644\n",
+    "index 0000000..20cbb4d\n",
+    "--- /dev/null\n",
+    "+++ b/nonl.txt\n",
+    "@@ -0,0 +1 @@\n",
+    "+no newline\n",
+    "\\ No newline at end of file\n"
+  })
+  local got = assert(repo:diff())
+  assert(got == expected, got)
+  local under = assert(repo:diff({ "dir-x", "dir/" }))
+  assert(under:find("diff --git a/dir-x/c.txt b/dir-x/c.txt\ndeleted file mode 100644\n", 1, true) == 1, under)
+  assert(under:find("old mode 100644\nnew mode 100755\n", 1, true) ~= nil and under:find("a.txt", 1, true) == nil, under)
+end
+
 --- The first commit of an unborn branch has no parent and an initial
 --- reflog line.
 local function test_first_commit_of_an_empty_repository(tmp: string)

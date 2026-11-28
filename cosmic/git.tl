@@ -198,6 +198,16 @@ local record Git
     --- nested repository is not entered; the configuration's `core.ignorecase`
     --- is read from the repository's own files, so a user's global setting changes nothing. Sorted.
     ignored: function(Repo): ({string}) | (nil, Failure)
+    --- A unified diff of the worktree against HEAD, as `git diff HEAD` writes
+    --- it, for each changed path (those of `paths` where given: a path, or a
+    --- directory for all the changed paths under it; all changes where none):
+    --- `diff --git`, the `new file mode`, `deleted file mode` or `old mode` and
+    --- `new mode` lines, `index` with abbreviated oids, and the hunks. A new or
+    --- deleted file with no lines has no hunks, a link is the text of its target,
+    --- a submodule is a `Subproject commit` line, and a binary file is
+    --- `Binary files a/p and b/p differ`. A type change is a deletion and then an
+    --- addition. Untracked files are not in it.
+    diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
     --- longer there to record as deleted. A directory is refused.
@@ -2496,6 +2506,117 @@ local class Repository is Git.Repo
     if not ok then return nil, trouble end
     table.sort(found)
     return found
+  end
+
+  --- The text of what `r` records or the worktree holds, for a diff: a blob's bytes, or a submodule's commit line.
+  function diff_side(self, r: Recorded?, blob: string?): string?
+    if r == nil then return nil end
+    if r.mode == 0xE000 then return "Subproject commit " .. Codec.hex(r.oid) .. "\n" end
+    if blob ~= nil then return blob end
+    local object, _ = self:read(Codec.hex(r.oid))
+    if object == nil then return "" end
+    return object.data
+  end
+
+  function diff(self, paths?: {string}): (string) | (nil, Failure)
+    local Diff = require("cosmic.diff")
+    local status, strouble = self:status()
+    if status == nil then return nil, strouble end
+    local changed: mut {string:boolean} = {}
+    for _, c in ipairs(status.staged) do changed[c.path] = true end
+    for _, c in ipairs(status.unstaged) do changed[c.path] = true end
+    local wanted: mut {string:boolean} = {}
+    if paths == nil or #paths == 0 then
+      wanted = changed
+    else
+      for _, given in ipairs(paths) do
+        local named = given:gsub("^%./", ""):gsub("/+$", "")
+        for path in pairs(changed) do
+          if path == named or path:sub(1, #named + 1) == named .. "/" then wanted[path] = true end
+        end
+      end
+    end
+    local ordered: mut {string} = {}
+    for path in pairs(wanted) do ordered[#ordered + 1] = path end
+    table.sort(ordered)
+    local recorded: mut {string:Recorded} = {}
+    local head, htrouble = self:head()
+    if head == nil then return nil, htrouble end
+    if head ~= false then
+      local c, ctrouble = self:commit_info(head)
+      if c == nil then return nil, ctrouble end
+      local ok, ftrouble = self:flatten(c.tree, "", recorded)
+      if not ok then return nil, ftrouble end
+    end
+    local function abbrev(r: Recorded?): string
+      if r == nil then return "0000000" end
+      return Codec.hex(r.oid):sub(1, 7)
+    end
+    -- One side's file: its mode and bytes; a submodule's directory is its HEAD commit.
+    local function now(path: string): (Seen) | (nil, Failure)
+      local full = self.worktree .. "/" .. path
+      local st, _ = sys.lstat(full)
+      if st ~= nil and st.kind == "dir" and holds_repository(full) then
+        local sub = submodule_head(full)
+        if sub == nil then return {} end
+        return { recorded = { mode = 0xE000, oid = raw_of(sub) } }
+      end
+      local seen, trouble = self:hash_worktree(path, if recorded[path] ~= nil then recorded[path]!.mode else nil end)
+      if seen == nil then return nil, trouble end
+      return seen
+    end
+    local out: mut {string} = {}
+    -- One diff of `path` from `old` to `new` (either may be nil: absent).
+    local function one(path: string, old: Recorded?, old_text: string?, new: Recorded?, new_text: string?)
+      local head_lines: mut {string} = { "diff --git a/" .. path .. " b/" .. path }
+      if old == nil and new ~= nil then
+        head_lines[#head_lines + 1] = string.format("new file mode %o", new.mode)
+      elseif new == nil and old ~= nil then
+        head_lines[#head_lines + 1] = string.format("deleted file mode %o", old.mode)
+      elseif old ~= nil and new ~= nil and old.mode ~= new.mode then
+        head_lines[#head_lines + 1] = string.format("old mode %o", old.mode)
+        head_lines[#head_lines + 1] = string.format("new mode %o", new.mode)
+      end
+      local same_oid = old ~= nil and new ~= nil and old.oid == new.oid
+      if not same_oid then
+        local line = "index " .. abbrev(old) .. ".." .. abbrev(new)
+        if old ~= nil and new ~= nil and old.mode == new.mode then line = line .. string.format(" %o", new.mode) end
+        head_lines[#head_lines + 1] = line
+      end
+      local before = old_text or ""
+      local after = new_text or ""
+      if not same_oid and (before:find("\0", 1, true) ~= nil or after:find("\0", 1, true) ~= nil) then
+        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else "a/" .. path end) ..
+          " and " .. (if new == nil then "/dev/null" else "b/" .. path end) .. " differ"
+        local text = table.concat(head_lines, "\n") .. "\n"
+        out[#out + 1] = text
+        return
+      end
+      local hunks: {Diff.Hunk} = {}
+      if not same_oid then hunks = Diff.lines(before, after) end
+      local names: Diff.Names = {
+        old_name = if old == nil then "/dev/null" else "a/" .. path end,
+        new_name = if new == nil then "/dev/null" else "b/" .. path end,
+      }
+      local text = table.concat(head_lines, "\n") .. "\n" .. Diff.unified(hunks, names)
+      out[#out + 1] = text
+    end
+    for _, path in ipairs(ordered) do
+      local old = recorded[path]
+      local seen, ntrouble = now(path)
+      if seen == nil then return nil, ntrouble end
+      local new, new_blob = seen.recorded, seen.blob
+      local old_text = self:diff_side(old, nil)
+      local new_text = self:diff_side(new, new_blob)
+      if old ~= nil and new ~= nil and old.mode & 0xF000 ~= new.mode & 0xF000 then
+        -- A change of type is a deletion and an addition, as git writes it.
+        one(path, old, old_text, nil, nil)
+        one(path, nil, nil, new, new_text)
+      elseif old ~= nil or new ~= nil then
+        one(path, old, old_text, new, new_text)
+      end
+    end
+    return table.concat(out)
   end
 
   --- `path` as an index path: relative to the top of the worktree,
