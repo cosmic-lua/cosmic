@@ -1152,6 +1152,41 @@ static int store_trusted_core (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* Private capability handed only to the trusted cosmic.store chunk
+ * ([`Store.own_database`]): the bytes of the database the running artifact
+ * (portable or host) carries, read from the retained descriptor, so a
+ * program can make a host program of itself. Unlike the core and prefix
+ * accessors it checks no digest: the database has none in the manifest, and
+ * [`Store.host_program`] refuses bytes with no SQLite header. A bare core started on a database (`split`) has no
+ * database behind its descriptor and gives none. */
+static int store_trusted_database (lua_State *L) {
+  const struct cosmic_artifact *artifact =
+      lua_touserdata(L, lua_upvalueindex(1));
+  if (artifact == NULL || artifact->fd < 0 || artifact->split) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "no retained artifact to take a database from");
+    return 2;
+  }
+  uint64_t length = artifact->portable.database_length;
+  if (length == 0 || length > (uint64_t)SIZE_MAX) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "the retained artifact's database is empty or too large");
+    return 2;
+  }
+  luaL_Buffer buffer;
+  char *bytes = luaL_buffinitsize(L, &buffer, (size_t)length);
+  if (!cosmic_artifact_read(artifact, bytes, (size_t)length,
+                            artifact->portable.database_offset)) {
+    luaL_pushresultsize(&buffer, 0);
+    lua_pop(L, 1);
+    lua_pushnil(L);
+    lua_pushliteral(L, "the retained artifact's database cannot be read");
+    return 2;
+  }
+  luaL_pushresultsize(&buffer, (size_t)length);
+  return cosmic_succeeded(L);
+}
+
 /* The paths of the files the runtime holds open for the store, as a list:
  * each database the store searches, then its write-ahead log and its
  * shared-memory file, which SQLite opens beside it. These are the files
@@ -1213,6 +1248,9 @@ static int open_store_module (lua_State *L,
   lua_pushlightuserdata(L, (void *)artifact);
   lua_pushcclosure(L, store_trusted_core, 1);
   lua_setfield(L, -2, "trusted_core");
+  lua_pushlightuserdata(L, (void *)artifact);
+  lua_pushcclosure(L, store_trusted_database, 1);
+  lua_setfield(L, -2, "trusted_database");
   lua_remove(L, -2);
   return 1;
 }
