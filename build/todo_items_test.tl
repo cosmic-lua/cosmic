@@ -1,0 +1,132 @@
+local Sqlite = require("cosmic.sqlite")
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+local Todos = require("build.todo_items")
+
+--- Nothing beyond its closure: the tests write only to their own temp folders.
+Test.policy{}
+
+local function a_db(): (Sqlite.Handle, string)
+  local dir = assert(Fs.mkdtemp("ideas-test-"))
+  return assert(Todos.open(dir)), dir
+end
+
+local function an_entry(title: string, idea: string): Todos.Draft
+  return { kind = "idea", title = title, area = "agent", source_thread = "test", what = idea,
+    why = "it saves the agent a turn", cost = "", evidence = "", fix = "", check_how = "run cosmic test and see it pass", notes = "" }
+end
+
+local function todo_of(draft: Todos.Draft): Todos.Todo
+  return { kind = draft.kind, title = draft.title, area = draft.area, source_thread = draft.source_thread,
+    what = draft.what, why = draft.why, cost = draft.cost, evidence = draft.evidence, fix = draft.fix,
+    notes = draft.notes, created_at = Todos.now(), picked_at = nil, picked_by = nil, done_at = nil,
+    done_ref = nil, dropped_at = nil, dropped_why = nil, verified_at = nil, verified_as = nil, verified_evidence = nil, check_how = "",
+    group_name = "", impact = 0, effort = "", triage_note = "", triaged_at = nil, part_of = "", blocked_by = "" }
+end
+
+local function stamped(db: Sqlite.Handle, dir: string, title: string, which: string, by: string?): integer
+  local count, why = Todos.stamp(db, dir, title, which, by)
+  assert(count ~= nil, tostring(why))
+  return count
+end
+
+local function test_problems_teach()
+  local entry: Todos.Draft = { kind = "idea", title = "sort", area = "nope", source_thread = "test", what = "short",
+    why = "Cost: a lot", cost = "", evidence = "", fix = "", check_how = "", notes = "" }
+  local text = table.concat(Todos.problems(todo_of(entry)), "\n")
+  assert(text:find("is not an area", 1, true) ~= nil, text)
+  assert(text:find("kebab", 1, true) ~= nil, text)
+  assert(text:find("20 to 400", 1, true) ~= nil, text)
+  assert(text:find("put it in --cost", 1, true) ~= nil, text)
+end
+
+local function test_add_refuses_a_repeat_unless_distinct()
+  local db, dir = a_db()
+  local first = assert(Todos.add(db, dir, an_entry("agent-sort-lines", "Add a Host function that sorts lines of text."), nil))
+  assert(first.id ~= nil)
+  local again = assert(Todos.add(db, dir, an_entry("agent-sort-text-lines", "Add a Host function that sorts the lines of some text."), nil))
+  assert(again.id == nil and #again.similar == 1, "a repeat is refused with what it repeats")
+  local forced = assert(Todos.add(db, dir, an_entry("agent-sort-text-lines", "Add a Host function that sorts the lines of some text."),
+    "this one sorts by a key"))
+  assert(forced.id ~= nil)
+  local found = assert(Todos.find(db, "agent-sort-text-lines"))
+  assert(found[1]!.notes:find("this one sorts by a key", 1, true) ~= nil)
+  local other = assert(Todos.add(db, dir, an_entry("agent-held-pdeathsig", "Hold the agent's children with PDEATHSIG so none are orphaned."), nil))
+  assert(other.id ~= nil, "an unrelated idea is logged")
+  assert(db:close())
+  assert(Fs.remove_tree(dir))
+end
+
+local function test_state_is_stamps()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-one", "A first idea that is long enough."), nil)).id ~= nil)
+  local idea = assert(Todos.find(db, "agent-one"))[1]
+  assert(Todos.state(idea!) == "open" and idea!.picked_at == nil)
+  assert(stamped(db, dir, "agent-one", "picked", "thread x") == 1)
+  assert(stamped(db, dir, "agent-one", "picked", "thread y") == 0, "a stamp is set once")
+  assert(Todos.state(assert(Todos.find(db, "agent-one"))[1]!) == "picked")
+  assert(stamped(db, dir, "agent-one", "done", nil) == 1)
+  assert(#assert(Todos.list(db, "all", "done", nil)) == 1 and #assert(Todos.list(db, "all", "open", nil)) == 0)
+  assert(db:close())
+  assert(Fs.remove_tree(dir))
+end
+
+local function test_files_are_the_source()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-kept", "An idea that must survive a reload."), nil)).id ~= nil)
+  assert(stamped(db, dir, "agent-kept", "picked", "thread x") == 1)
+  assert(db:close())
+  local again = assert(Todos.open(dir))
+  local found = assert(Todos.find(again, "agent-kept"))[1]!
+  assert(found.picked_by == "thread x" and found.done_at == nil, "stamps come back from the file")
+  assert(Todos.state(found) == "picked")
+  assert(again:close())
+  assert(Fs.remove_tree(dir))
+end
+
+local function test_edit_changes_a_field_and_checks_it()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-editable", "An idea whose why gets rewritten later."), nil)).id ~= nil)
+  local refused = assert(Todos.edit(db, dir, "agent-editable", { why = "Cost: x" }))
+  assert(#refused.problems > 0 and refused.changed == 0, "a bad edit is refused")
+  local edited = assert(Todos.edit(db, dir, "agent-editable", { why = "a better reason than before" }))
+  assert(edited.changed == 1)
+  assert(assert(Todos.edit(db, dir, "agent-nothing", { why = "a reason long enough" })).changed == 0)
+  assert(db:close())
+  local again = assert(Todos.open(dir))
+  assert(assert(Todos.find(again, "agent-editable"))[1]!.why == "a better reason than before", "the file holds the edit")
+  assert(again:close())
+  assert(Fs.remove_tree(dir))
+end
+
+local function test_new_items_need_a_check_and_not_a_one_off()
+  local db, dir = a_db()
+  local base = an_entry("agent-no-check", "An idea with no way to tell it is fixed.")
+  local bare: Todos.Draft = { kind = base.kind, title = base.title, area = base.area, source_thread = base.source_thread,
+    what = base.what, why = base.why, cost = "", evidence = "", fix = "", check_how = "", notes = "" }
+  local refused = assert(Todos.add(db, dir, bare, nil))
+  assert(#refused.problems == 1 and refused.problems[1]!:find("--check", 1, true) ~= nil, "a missing check is refused")
+  local once: Todos.Draft = { kind = "friction", title = "ci-one-off", area = "ci", source_thread = "test",
+    what = "A one-off timeout on one run of the queue.", why = "", cost = "5 min lost",
+    evidence = "2026-11-26, run 1234567", fix = "retry the job automatically", check_how = "ci.yml retries the job",
+    notes = "" }
+  local text = table.concat(assert(Todos.add(db, dir, once, nil)).problems, "\n")
+  assert(text:find("one-off", 1, true) ~= nil and text:find("items seen", 1, true) ~= nil, text)
+  assert(db:close())
+  assert(Fs.remove_tree(dir))
+end
+
+local function test_verify_records_a_verdict_in_the_file()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-verified", "An idea that a check of the code will settle."), nil)).id ~= nil)
+  local bad, _ = Todos.verify(db, dir, "agent-verified", "maybe", "cosmic/x.tl:1 says so")
+  assert(bad == nil, "an unknown verdict is refused")
+  assert(assert(Todos.verify(db, dir, "agent-verified", "fixed", "cosmic/x.tl:1 does it")) == 1)
+  assert(assert(Todos.verify(db, dir, "agent-nothing", "fixed", "cosmic/x.tl:1 does it")) == 0)
+  assert(db:close())
+  local again = assert(Todos.open(dir))
+  local found = assert(Todos.find(again, "agent-verified"))[1]!
+  assert(found.verified_as == "fixed" and found.verified_at ~= nil and found.done_at == nil, "a verdict is not a done stamp")
+  assert(again:close())
+  assert(Fs.remove_tree(dir))
+end
