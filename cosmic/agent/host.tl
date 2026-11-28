@@ -58,6 +58,13 @@
 ---     Host.git_add({ "text.tl" })
 ---     print(Host.git_commit("text: note the trim rule"))
 ---
+--- Where the agent's user set a GitHub credential, [`Host.git_push`] pushes HEAD to a branch of the origin and
+--- [`Host.github_pr`] opens a draft pull request of it. The agent's own process does both, and the credential never
+--- reaches the snippet:
+---
+---     Host.git_push("agent/trim")
+---     print(Host.github_pr({ branch = "agent/trim", title = "Trim lines" }).url)
+---
 --- [`Host.find`], [`Host.grep`] and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
 --- raising where they fail. For the rest of what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), a snippet
 --- requires the module of the same work: [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is read with
@@ -164,6 +171,36 @@ local record Host
     ok: boolean
     --- Whether it ran past its timeout, and was ended for it.
     timed_out: boolean
+  end
+
+  --- A branch [`Host.git_push`] pushed.
+  record Pushed
+    --- The branch: `agent/trim`.
+    branch: string
+    --- The commit it is at now.
+    oid: string
+  end
+
+  --- A pull request [`Host.github_pr`] opens of a pushed branch.
+  record NewPull
+    --- The branch [`Host.git_push`] pushed.
+    branch: string
+    --- Its title.
+    title: string
+    --- Its description, in Markdown.
+    body?: string
+    --- The branch to merge into: the origin's default where nil.
+    base?: string
+    --- Whether it opens as a draft: true where nil.
+    draft?: boolean
+  end
+
+  --- A pull request [`Host.github_pr`] opened.
+  record Pull
+    --- Its number: 1 for `#1`.
+    number: integer
+    --- Its page.
+    url: string
   end
 
   --- A line [`Host.grep`] found ([`Shell.Hit`]).
@@ -783,6 +820,35 @@ function Host.git_commit(message: string): string
     error("host: git_commit: " .. (if why ~= nil then tostring(why) else "the agent answered no oid" end), 2)
   end
   return oid
+end
+
+--- Pushes HEAD to the branch `branch` of the origin on GitHub, which starts with the agent's branch prefix
+--- (`agent/`): a new branch, or one this session pushed, moved forward, never forced. Raises where it refuses, or
+--- where no GitHub credential is set.
+function Host.git_push(branch: string): Host.Pushed
+  local got, why = Host.call("git.push", { branch = branch })
+  local fields, _ = Json.to_object(got)
+  local name, oid = if fields ~= nil then fields["branch"] else nil end, if fields ~= nil then fields["oid"] else nil end
+  if not (name is string) or not (oid is string) then
+    error("host: git_push: " .. (if why ~= nil then tostring(why) else "the agent answered no branch" end), 2)
+  end
+  return { branch = name, oid = oid }
+end
+
+--- Opens the pull request `pull` on the origin on GitHub, a draft unless `draft` is false. Raises where it refuses,
+--- or where no GitHub credential is set.
+function Host.github_pr(pull: Host.NewPull): Host.Pull
+  local args: mut {string: Json.Value} = { branch = pull.branch, title = pull.title }
+  if pull.body ~= nil then args["body"] = pull.body end
+  if pull.base ~= nil then args["base"] = pull.base end
+  if pull.draft ~= nil then args["draft"] = pull.draft end
+  local got, why = Host.call("github.pr", args)
+  local fields, _ = Json.to_object(got)
+  local number, url = if fields ~= nil then fields["number"] else nil end, if fields ~= nil then fields["url"] else nil end
+  if not (number is integer) or not (url is string) then
+    error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent answered no pull request" end), 2)
+  end
+  return { number = number, url = url }
 end
 
 --- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as

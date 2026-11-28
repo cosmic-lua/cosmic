@@ -139,12 +139,27 @@ local function test_paths_are_read_from_where_the_verb_started(tmp: string)
   assert(json == nil)
 end
 
+--- An `--overlay` folder is a path from where the command ran, so it moves with the other paths.
+local function test_an_overlay_folder_is_read_from_where_the_command_ran(tmp: string)
+  local root = project(tmp)
+  local options: {string:boolean | Flags.Option} = { ["--overlay"] = { value = "folder" } }
+  local here = assert(sys.getcwd())
+  assert(sys.chdir(root .. "/a/b"))
+  local apart = moved_by({ "todos", "--overlay", "ideas", "list" }, options, nil)
+  local joined = moved_by({ "todos", "--overlay=ideas", "list" }, options, nil)
+  assert(sys.chdir(here))
+  assert(apart ~= nil and joined ~= nil)
+  assert(apart.argv[3]!:find("a/b/ideas", 1, true) ~= nil, apart.argv[3])
+  assert(joined.argv[2]!:find("--overlay=", 1, true) == 1, joined.argv[2])
+  assert(joined.argv[2]!:find("a/b/ideas", 1, true) ~= nil, joined.argv[2])
+end
+
 --- A verb started in a subdirectory works on the tree, says which
 --- root it used on stderr, and reads a path from the subdirectory.
 local function test_a_verb_below_the_root_runs_at_the_root(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/a/b/note.tl", "-- TODO: once the root is found\nreturn 1\n"))
-  local result = invoke.run({ "todos", "note.tl" }, { cwd = root .. "/a/b" })
+  local result = invoke.run({ "todos", "list", "note.tl" }, { cwd = root .. "/a/b" })
   assert(result.code == 0, result.stderr .. result.stdout)
   assert(result.stderr:find("todos runs in " .. root, 1, true), result.stderr)
   assert(result.stdout:find("a/b/note.tl:1", 1, true), result.stdout)
@@ -188,7 +203,7 @@ end
 --- the verb does not run where it was started.
 local function test_a_missing_named_tree_refuses_the_line(tmp: string)
   local root = project(tmp)
-  local result = invoke.run({ "todos" }, { cwd = root .. "/a/b",
+  local result = invoke.run({ "todos", "list" }, { cwd = root .. "/a/b",
     env = { COSMIC_TREE = root .. "/nowhere" } })
   assert(result.code == 2, result.stderr)
   assert(result.stderr:find("COSMIC_TREE=" .. root .. "/nowhere is not a directory", 1, true),

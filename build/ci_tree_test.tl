@@ -83,6 +83,13 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- A narrowed `fix --check` skips the markers in CI when CI names no base, as the tree's check would fail without one;
   -- a suite's worker, where it is unset, runs the check as a local run does.
   ["build/fix/init.tl"] = { GITHUB_ACTIONS = true, COSMIC_CEILINGS_BASE = true },
+  -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
+  -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
+  ["build/agent.tl"] = { GITHUB_APP_KEY_FILE = true },
+  ["cosmic/agent/github.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  ["cosmic/agent/github_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  ["cosmic/agent/tools.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  ["cosmic/cli/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["build/ceilings_base_test.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,
     GITHUB_REF = true, GITHUB_ACTIONS = true },
 }

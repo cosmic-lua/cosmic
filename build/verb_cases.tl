@@ -72,7 +72,7 @@ function verb_cases.cases(bundle: string): {string:verb_cases.Case}
     db = { pass = { "db" }, fail = { "db" }, fail_in = "empty" },
     docs = { pass = { "docs", "Fs.read" }, fail = { "docs", "zzqqx_nothing_named" } },
     uses = { pass = { "uses", "Fs.read" }, fail = { "uses", "zzqqx_nothing_named" } },
-    todos = { pass = { "todos" }, fail = { "todos", "zzqqx_nothing_named" } },
+    todos = { pass = { "todos", "list" }, fail = { "todos", "list", "zzqqx_nothing_named" } },
     sql = { pass = { "sql", "SELECT 1" }, fail = { "sql", "SELECT * FROM zzqqx_no_table" } },
     help = { pass = { "help" }, fail = "help has nothing to fail on but its command line" },
     bom = { pass = { "bom" }, fail = { "bom", "cyclonedx", "-o", "no/such/directory/bom.json" } },
