@@ -2142,13 +2142,20 @@ local function pid_of(path: string): integer
   return assert(math.tointeger(tonumber((assert(Fs.read(path)):gsub("%s", "")))))
 end
 
+--- A shell loop that waits for `path` to exist, for ten seconds at most: the event a group waits on, in place of a guess
+--- at how long the other group takes.
+local function wait_for(path: string): string
+  return "i=0; while [ ! -e " .. path .. " ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done"
+end
+
 local function test_a_failing_group_stops_the_other_lane_and_starts_nothing_after(tmp: string)
   local Orchestration = require("cosmic_ci.orchestration")
   for _, high_fails in ipairs({ false, true }) do
     local dir = tmp .. (if high_fails then "/high" else "/low" end)
     local rig = lane_rig(dir)
     local hang = "echo $$ > " .. dir .. "/hung.pid; (sleep 30) & wait"
-    local fail = "sleep 0.3; exit 7"
+    -- It fails once the other group is up, so the failure has a running group to stop.
+    local fail = wait_for(dir .. "/hung.pid") .. "; exit 7"
     local high_command, first_command = hang, fail
     if high_fails then high_command, first_command = fail, hang end
     local high = rig.group("high", high_command)
@@ -2196,9 +2203,10 @@ end
 local function test_group_logs_are_replayed_whole_and_in_the_order_the_groups_end(tmp: string)
   local Orchestration = require("cosmic_ci.orchestration")
   local rig = lane_rig(tmp)
-  local high = rig.group("high", "echo h1; sleep 1.5; echo h2; echo e1 >&2")
-  local one = rig.group("one", "echo a1; sleep 0.1; echo a2")
-  local two = rig.group("two", "echo b1; sleep 0.1; echo b2")
+  -- The high group ends last: it waits for the last of the others, then a beat for the orchestrator to reap it.
+  local high = rig.group("high", "echo h1; " .. wait_for(tmp .. "/two.done") .. "; sleep 0.3; echo h2; echo e1 >&2")
+  local one = rig.group("one", "echo a1; echo a2")
+  local two = rig.group("two", "echo b1; echo b2; touch " .. tmp .. "/two.done")
   assert(Orchestration.run_groups(high, { one, two }, true) == 0)
   assert(Fs.close(rig.sink))
   assert(assert(Fs.read(tmp .. "/sink")) == "a1\na2\nb1\nb2\nh1\nh2\ne1\n",

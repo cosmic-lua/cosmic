@@ -35,4 +35,14 @@ enum cosmic_userns cosmic_userns_of_map (const char *map);
 bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
                                uid_t overflow, enum cosmic_userns state);
 
+/* Whether the leaf of a cache entry, owned by `leaf_owner`, may hold the
+ * entry this core runs from, as `user` sees it. A leaf of this user's or of
+ * root's does, as before. A leaf of the overflow uid does too where this
+ * process is in a user namespace of its own, or cannot tell (isolate "proc"
+ * maps one id, so root's /run/cosmic-sandbox-cores shows as that uid): the
+ * leaf may be any unmapped user's, so `*foreign` is set, and the entry is
+ * to be hashed on every start and no stamp trusted there. */
+bool cosmic_cache_leaf_trusted (uid_t leaf_owner, uid_t user, uid_t overflow,
+                                enum cosmic_userns state, bool *foreign);
+
 #endif

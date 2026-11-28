@@ -12,7 +12,7 @@
 --- root does, `require("util")` reading `util.tl` (or `util/init.tl`), and each such module it reaches is checked with it;
 --- no module is bound for it, and it is Teal, not
 --- Lua (`cosmic -e 'print(1 + "x")'` is refused). The words after the chunk are its `...`, each a
---- `string?`; it prints only what it prints. What it returns is the
+--- `string?`, and `arg` as a file run's, `arg[0]` being `-e` (`stdin` for `cosmic -`); it prints only what it prints. What it returns is the
 --- exit code, as a built program's is: nothing is 0, a whole number
 --- from 0 to 255, or text naming one, is itself, a table (or Json.null) is printed as
 --- JSON and exits 0, and anything else is complained about and exits 2. `cosmic eval '<chunk>' [args...]` is the

@@ -431,7 +431,7 @@ function Fixture.call_with_environment(label: string, argv: {string},
   local err = diagnostics .. "/" .. label .. ".err"
   local outcome = Runner.execute({ argv = argv, cwd = directory,
     env = environment, timeout_ns = timeout_ns or default_child_timeout_ns,
-    input = input, output = out, error = err, fds = fds })
+    input = input, output = out, error = err, fds = fds, sample = diagnostics .. "/" .. label .. ".sample" })
   local finished = outcome.result
   if not finished then
     error(label .. ": could not start: " .. tostring(outcome.trouble) ..

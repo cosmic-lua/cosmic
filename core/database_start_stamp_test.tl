@@ -6,11 +6,11 @@
 --- whether a stamp means anything for a macOS core: the module requires
 --- Linux, a guard that came with no reason.
 
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local database_start_fixture = require("build.database_start_fixture")
+local launcher_cache_fixture = require("build.launcher_cache_fixture")
 
 --- The core is started past its launcher.
 Test.policy{
@@ -47,23 +47,24 @@ local function test_a_core_a_stamp_vouches_for_is_not_hashed_again_until_it_is_w
   assert(Fs.chmod(copy, (assert(tonumber("755", 8), "755 is octal"))))
   local path = info_database(tmp)
   local stamp = directory .. "/.verified-" .. Fs.basename(copy)
-  -- A stamp is written only once a second has passed since the entry changed.
-  local _, _ = Clock.sleep(Clock.ms(1100))
   assert(not assert(Fs.status(stamp)).exists, "a stamp before any start")
+  -- A stamp is written only once a second has passed since the entry changed.
+  launcher_cache_fixture.settle(copy)
   local first = run({ copy, "--database", path })
   assert(first.ok, "exit " .. tostring(first.code) .. ": " .. tostring(first.stderr))
   assert(assert(Fs.status(stamp)).exists, "the first start left no stamp")
   local second = run({ copy, "--database", path })
   assert(second.ok, "exit " .. tostring(second.code) .. ": " .. tostring(second.stderr))
-  -- Written in place, a second or more after the stamp: the same inode and
-  -- size, other times. The last byte is no part of what the core runs.
-  local _, _ = Clock.sleep(Clock.ms(1100))
+  -- Written in place: the same inode and size, other times (a modification
+  -- time a minute on stands for a write long after the stamp). The last byte
+  -- is no part of what the core runs.
   local fd = assert(sys.open(copy, sys.O_RDWR))
   local last = assert(sys.lseek(fd, -1, sys.SEEK_END))
   local old = assert(sys.read(fd, 1))
   assert(sys.lseek(fd, last, sys.SEEK_SET))
   assert(sys.write(fd, string.char((assert(old:byte(), "a byte was read")) ~ 1)))
   assert(sys.close(fd))
+  assert(Fs.set_mtime(copy, assert(sys.lstat(copy)).mtime + 60))
   local third = run({ copy, "--database", path })
   assert(third.code == 2 and (assert(third.stderr)):find("another core", 1, true) ~= nil,
     "exit " .. tostring(third.code) .. ": " .. tostring(third.stderr))

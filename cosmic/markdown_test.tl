@@ -1,0 +1,149 @@
+--- [`cosmic.markdown`]: the blocks and inline forms it reads, and that
+--- hostile text never becomes script, an attribute or a loaded resource.
+local Html = require("cosmic.html")
+local Markdown = require("cosmic.markdown")
+local String = require("cosmic.string")
+
+local function render(text: string): string
+  return Html.raw(Markdown.html(text))
+end
+
+local function has(text: string, part: string)
+  assert(String.contains(text, part), ("missing %q in %q"):format(part, text))
+end
+
+local function lacks(text: string, part: string)
+  assert(not String.contains(text, part), ("found %q in %q"):format(part, text))
+end
+
+local function test_paragraph_and_inline()
+  assert(render("a **b** *c* ***d*** ~~e~~ `f`") ==
+      "<p>a <strong>b</strong> <em>c</em> <em><strong>d</strong></em> <del>e</del> <code>f</code></p>\n")
+  assert(render("snake_case_word 2*3*4") == "<p>snake_case_word 2<em>3</em>4</p>\n")
+  assert(render("one\ntwo  \nthree\\\nfour") == "<p>one\ntwo<br>\nthree<br>\nfour</p>\n")
+  assert(render("a \\*b\\* \\<i>") == "<p>a *b* &lt;i&gt;</p>\n")
+end
+
+local function test_headings_and_breaks()
+  assert(render("# A #\n## B\n###### F\n####### no") == "<h1>A</h1>\n<h2>B</h2>\n<h6>F</h6>\n<p>####### no</p>\n")
+  assert(render("Title\n===\n\nSub\n---") == "<h1>Title</h1>\n<h2>Sub</h2>\n")
+  assert(render("a\n\n***\n\nb") == "<p>a</p>\n<hr>\n<p>b</p>\n")
+end
+
+local function test_code()
+  assert(render("```lua\nlocal x = <1>\n```") == "<pre><code class=\"language-lua\">local x = &lt;1&gt;\n</code></pre>\n")
+  assert(render("~~~\na\n\nb") == "<pre><code>a\n\nb\n</code></pre>\n")
+  assert(render("    x < y\n\n    z") == "<pre><code>x &lt; y\n\nz\n</code></pre>\n")
+  assert(render("`` a`b ``") == "<p><code>a`b</code></p>\n")
+  assert(render("``` \n```") == "<pre><code></code></pre>\n")
+end
+
+local function test_lists_and_quotes()
+  assert(render("- a\n- b\n  - c") == "<ul>\n<li>a</li>\n<li>b\n<ul>\n<li>c</li>\n</ul></li>\n</ul>\n")
+  assert(render("3. a\n4. b") == "<ol start=\"3\">\n<li>a</li>\n<li>b</li>\n</ol>\n")
+  assert(render("- a\n\n- b") == "<ul>\n<li><p>a</p></li>\n<li><p>b</p></li>\n</ul>\n")
+  assert(render("> a\n> b\n>\n> - c") == "<blockquote>\n<p>a\nb</p>\n<ul>\n<li>c</li>\n</ul>\n</blockquote>\n")
+  assert(render("para\n- item") == "<p>para</p>\n<ul>\n<li>item</li>\n</ul>\n")
+end
+
+local function test_table()
+  local html = render("| a | b |\n|:--|--:|\n| 1 | `x\\|y` |\n| 2 |")
+  has(html, '<th align="left">a</th>')
+  has(html, '<th align="right">b</th>')
+  has(html, "<td align=\"right\"><code>x|y</code></td>")
+  has(html, '<td align="right"></td>')
+  has(render("a | b\n--- | ---\nc | d"), "<td>c</td>")
+  assert(render("a\n---") == "<h2>a</h2>\n")
+end
+
+local function test_links()
+  assert(render("[a](https://x.com/p?a=1&b=2 \"t\")") ==
+      '<p><a href="https://x.com/p?a=1&amp;b=2" title="t" rel="noopener noreferrer">a</a></p>\n')
+  assert(render("<https://x.com>") == '<p><a href="https://x.com" rel="noopener noreferrer">https://x.com</a></p>\n')
+  assert(render("[a [b]](/p)") == '<p><a href="/p" rel="noopener noreferrer">a [b]</a></p>\n')
+  assert(render("[open](") == "<p>[open](</p>\n")
+  assert(render("[x]") == "<p>[x]</p>\n")
+  assert(render("[![img](a.png)](/p)") == '<p><a href="/p" rel="noopener noreferrer">img</a></p>\n')
+end
+
+local function test_inline_alone()
+  assert(Html.raw(Markdown.inline("# a *b*")) == "# a <em>b</em>")
+end
+
+local function test_raw_html_is_text()
+  local html = render("<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n&lt;b&gt; <b>x</b>")
+  lacks(html, "<script")
+  lacks(html, "<img")
+  lacks(html, "<b>")
+  has(html, "&lt;script&gt;")
+  has(html, "&amp;lt;b&amp;gt;")
+end
+
+local function test_urls_run_nothing()
+  for _, url in ipairs({ "javascript:alert(1)", " JaVaScRiPt:alert(1)", "java\tscript:alert(1)", "data:text/html,<script>",
+      "vbscript:x", "//evil.example/x", "&#106;avascript:alert(1)" }) do
+    local html = render("[x](" .. url:gsub(" ", "%%20") .. ") [y](<" .. url .. ">)")
+    lacks(html, 'href="javascript')
+    lacks(html, 'href="data:')
+    lacks(html, 'href="vbscript')
+    lacks(html, 'href="//')
+  end
+  has(render("[x](javascript:alert(1))"), 'href="about:invalid"')
+  has(render("<javascript:alert(1)>"), 'href="about:invalid"')
+end
+
+local function test_no_attribute_breaks_out()
+  local html = render("[a](http://x \"\\\" onmouseover=\\\"alert(1)\") [b](/p\"q)")
+  lacks(html, '" onmouseover=')
+  has(html, "&quot; onmouseover=&quot;")
+  local fence = render("```\"><script>x</script>\ncode\n```")
+  lacks(fence, "<script")
+  lacks(fence, "class=")
+  lacks(render("```a b\nx\n```"), "b\"")
+  has(render("```c++\nx\n```"), 'class="language-c++"')
+end
+
+local function test_images_are_never_loaded()
+  local html = render("![alt](http://evil.example/p.png?leak=1)")
+  lacks(html, "<img")
+  lacks(html, "src=")
+  has(html, ">alt</a>")
+end
+
+local function test_nul_and_odd_bytes()
+  assert(render("a\0b") == "<p>a\u{FFFD}b</p>\n")
+  assert(render("a\r\nb\rc") == "<p>a\nb\nc</p>\n")
+  assert(render("") == "")
+  assert(render("\n\n") == "")
+  assert(render("\xff\xfe <x>") == "<p>\xff\xfe &lt;x&gt;</p>\n")
+end
+
+local function test_deep_nesting_stays_text_and_does_not_overflow()
+  local html = render(("> "):rep(2000) .. "x")
+  assert(#html > 0)
+  has(html, "x")
+  local list = {}
+  for i = 1, 500 do list[#list + 1] = ("  "):rep(i) .. "- x" end
+  assert(#render(table.concat(list, "\n")) > 0)
+end
+
+--- `text` repeated up to `size` bytes, rendered: a run that grows with the square of its size runs into the test's timeout.
+local function timed(text: string, size: integer): string
+  return render(text:rep(size // #text))
+end
+
+local function test_pathological_input_is_linear()
+  for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
+      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n" }) do
+    local _ = timed(piece, 200000)
+  end
+  assert(#timed("[a](b)", 200000) > 0)
+  assert(#timed("*a* ", 200000) > 0)
+  -- Many nested pairs at once: tags are joined once, not rebuilt per pair.
+  local n = 60000
+  assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)
+end
+
+local function test_list_from_zero()
+  assert(render("0. a\n1. b") == '<ol start="0">\n<li>a</li>\n<li>b</li>\n</ol>\n')
+end
