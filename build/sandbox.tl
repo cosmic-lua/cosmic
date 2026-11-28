@@ -70,12 +70,14 @@ local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.sandbox")
 local Flags = require("cosmic.flags")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local PolicyJson = require("cosmic.policy")
 local Store = require("cosmic.store")
+local Tailscale = require("cosmic.tailscale")
 local sys = require("cosmic.sys")
 local Defer = require("cosmic.defer")
 local Compiled = require("cosmic.internal.compiled")
@@ -246,6 +248,13 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
       return nil, "--path takes LETTERS:PATH, as rwc:work, not " .. text
     end
     grants[#grants + 1] = { path = path, letters = letters }
+  end
+  for _, text in ipairs(list("--cap")) do
+    local letters, path = text:match("^([^:]*):(.+)$")
+    if letters == nil or path == nil then
+      return nil, "--cap takes LETTERS:PATH, as r:.git, not " .. text
+    end
+    grants[#grants + 1] = { at_most = path, letters = letters }
   end
   for _, call in ipairs(list("--promise")) do
     grants[#grants + 1] = { calls = call }
@@ -721,6 +730,11 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   lines[#lines + 1] = "root: " .. (if layers.root then "its own (isolate file)" else "the host's" end)
   lines[#lines + 1] = "relay: " .. listing(layers.relay)
   lines[#lines + 1] = "loopback: " .. listing(layers.loopback)
+  local caps: mut {string} = {}
+  for _, cap in ipairs(Sandbox.caps(opts.policy or {})) do
+    caps[#caps + 1] = cap.letters .. ":" .. cap.at_most
+  end
+  lines[#lines + 1] = "caps: " .. listing(caps)
   local names: mut {string} = {}
   for name in pairs(layers.rlimits) do names[#names + 1] = name end
   table.sort(names)
@@ -731,6 +745,21 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   lines[#lines + 1] = "rlimits: " .. listing(held)
   return table.concat(lines, "\n") .. "\n", ""
 end
+
+--- The machine's own tailscaled, which a policy's tailnet `connect`
+--- targets (`--connect tag:db:5432`) are resolved through: connected to
+--- only when a start asks it for the node's status, so a policy with no
+--- such target never touches it.
+local class MachineTailnet is Tailscale.Source
+  --- The status of the machine's own daemon ([`Tailscale.connect`]).
+  function status(self): (Tailscale.Status) | (nil, Failure)
+    local client, why = Tailscale.connect()
+    if client == nil then return nil, why end
+    return client:status()
+  end
+end
+
+local machine_tailnet: MachineTailnet = {}
 
 local standard: verb.Io = { err = bare.err, run = run_here }
 
@@ -794,7 +823,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   end
   if request.explain then
     local text, explain_why = explained(request.argv, {
-      policy = policy, fds = request.fds, timeout_ns = Child.FOREVER, cwd = request.cwd,
+      policy = policy, fds = request.fds, timeout_ns = Child.FOREVER, cwd = request.cwd, tailscale = machine_tailnet,
     })
     if text == nil then
       complain((explain_why:gsub("^child: layers: ", "", 1):gsub("^sandbox: ", "", 1)))
@@ -804,10 +833,9 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     return bare.written(complain, wrote, write_why)
   end
   local run = to.run or run_child
-  -- TODO: have the child end with this process where this one is ended by
-  -- SIGKILL, which no handler sees: PR_SET_PDEATHSIG in the child, once
-  -- Child.Options has an option for it. Until then only SIGINT and SIGTERM
-  -- (Child.run's guard) end it, and a killed verb leaves it running.
+  -- The child ends with this process where this one is ended by SIGKILL,
+  -- which no handler sees (`ends_with_parent`), and by SIGINT and SIGTERM
+  -- through Child.run's guard.
   -- The relay's decision lines go to this process's own standard error, not
   -- through the program's pty, so that a flow it refuses says why, with the
   -- remedy, where the caller reads it. The library's start drops them by
@@ -815,7 +843,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   -- which the relay says once at its start, on the same line.
   local result, started = run(request.argv, {
     policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
-    relay_log = "inherit",
+    relay_log = "inherit", ends_with_parent = true, tailscale = machine_tailnet,
   })
   if result == nil then
     -- [`request_of`] gives the program a slot, or this process's own file.
