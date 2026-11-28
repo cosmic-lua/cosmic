@@ -215,7 +215,7 @@ take the list from this, from the worktree root, and do not write "none"
 from memory:
 
 ```text
-bin/cosmic todos $(git diff --name-only --diff-filter=d origin/main...HEAD)
+bin/cosmic todos list $(git diff --name-only --diff-filter=d origin/main...HEAD)
 ```
 
 the change's own TODOs are those with no commit yet or with a commit
@@ -326,7 +326,7 @@ bin/cosmic release pin --commit <commit> ci/cosmic-driver.pin
 it writes the pin's three lines (commit, URL and SHA-256) only once the
 binary it downloads has the digest the release records. then take up
 every `TODO:` the release unblocks, which
-`bin/cosmic todos '"cosmic-driver.pin"'` lists. otherwise say in the PR
+`bin/cosmic todos list '"cosmic-driver.pin"'` lists. otherwise say in the PR
 that the pin was left alone.
 
 the pin is also the seed a boot compiles the tool's compiler from: a

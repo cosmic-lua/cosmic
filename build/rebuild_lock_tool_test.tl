@@ -431,7 +431,7 @@ local function test_a_reading_verb_answers_while_another_run_holds_the_lock(tmp:
   assert(built.ok, (built.stdout or "") .. (built.stderr or ""))
   assert(Fs.write(root .. "/thing.tl", thing("Second")))
   local verbs: {{string}} = {
-    { "docs", "thing" }, { "uses", "cosmic.fs.read" }, { "todos" }, { "db" },
+    { "docs", "thing" }, { "uses", "cosmic.fs.read" }, { "todos", "list" }, { "db" },
     { "sql", "--build", "SELECT count(*) FROM files" },
   }
   -- Opened here, holding nothing until the second phase begins on it.
@@ -727,7 +727,7 @@ local function test_todos_in_an_unchecked_tree_writes_nothing(tmp: string)
   local out = captured(1, tmp, function()
     said.err = captured(2, tmp, function()
       held_elsewhere(root, function()
-        assert(todos.run({ "todos" }, root, seen) == 0)
+        assert(todos.run({ "todos", "list" }, root, seen) == 0)
       end)
     end)
   end)
