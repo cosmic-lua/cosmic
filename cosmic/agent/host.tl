@@ -50,9 +50,10 @@
 ---     end)
 ---
 --- A repository is read and committed with [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
---- and [`Host.git_commit`], which run [`cosmic.git`] in the worker: no git program runs, and no hook or filter does.
---- A snippet does not write the files of `.git` by [`Host.write`] or [`Host.edit`], so it sets no hook, filter or
---- identity a git program run later would obey:
+--- and [`Host.git_commit`], which run [`cosmic.git`]: no git program runs, and no hook or filter does. The sandbox
+--- holds `.git` to read alone, so the agent's own process stages and commits for the snippet. A snippet does not
+--- write the files of `.git`, by [`Host.write`] or any other way, so it sets no hook, filter or identity a git
+--- program run later would obey:
 ---
 ---     Host.git_add({ "text.tl" })
 ---     print(Host.git_commit("text: note the trim rule"))
@@ -64,7 +65,7 @@
 ---
 --- Outside a worker no agent replies, and each call raises so.
 
-local AgentEdit = require("cosmic.agent.edit")
+local Edit = require("cosmic.edit")
 local AgentFetch = require("cosmic.agent.fetch")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -168,7 +169,7 @@ local record Host
 
   --- A line [`Host.grep`] found ([`Shell.Hit`]).
   --- One replacement of [`Host.edit`]: `old`, which the file holds once, becomes `new`.
-  type Replacement = AgentEdit.Replacement
+  type Replacement = Edit.Replacement
 
   type Hit = Shell.Hit
 
@@ -530,17 +531,16 @@ end
 --- (`"Fs.read"`), or words to search for. A plain string, to print: where nothing is found, or the docs cannot be
 --- read, it says so.
 function Host.docs(query: string): string
-  local words: mut {string} = {}
-  for word in query:gmatch("%S+") do words[#words + 1] = word end
-  if #words == 0 then return "host: docs: name a module, a function or words to search for" end
+  if query:match("%S") == nil then
+    return "host: docs: name a module, a function or words to search for"
+  end
   local Docs = require("cosmic.doc")
   local Store = require("cosmic.store")
   local view, why = Docs.view(Store.databases())
   if view == nil then return "host: docs: " .. tostring(why) end
-  local answer, answer_why = Docs.answer(view, words)
-  if answer == nil then return "host: docs: " .. tostring(answer_why) end
-  if not answer.found then return "host: docs: nothing is found for " .. Json.quote(query) end
-  return table.concat(answer.lines, "\n")
+  local text, text_why = Docs.text(view, query)
+  if text == nil then return "host: docs: " .. tostring(text_why) end
+  return text
 end
 
 -- The helpers below raise where they fail, so a snippet needs no assert: what raises ends the snippet, and the
@@ -568,7 +568,8 @@ end
 --- Raises where `path` (or the file `file` a link at it names) is inside a `.git` directory: the agent changes a
 --- repository through [`Host.git_add`] and [`Host.git_commit`], never by writing its files, so it cannot set a
 --- hook, a filter or an identity (`.git/config`, `.git/hooks`) that a git program run later would obey. This
---- checks the names a call is given, as a tool does; it is not the sandbox, which grants the working directory whole.
+--- checks the names a call is given, as a tool does, and says why; under --sandbox write the sandbox holds `.git` to
+--- read alone too.
 local function refuse_git(verb: string, path: string, file: string)
   -- The directory the name reaches through its links too: `g/config` where `g` links to `.git`.
   local reached, _ = Fs.absolute(Fs.dirname(file))
@@ -604,21 +605,15 @@ local function linked(path: string): string
   return at
 end
 
---- Makes each of `edits` in the file `path`, as the agent's edit tool does ([`cosmic.agent.edit`]): each `old` is in
---- the file once, as it was before any edit, no two overlap, and a file of CRLF line ends keeps them. A link's file is
---- changed, and the link kept. Returns how many it made; raises, naming the edit by its index in `edits` and how to fix
---- it, where one does not match once, or the file cannot be read or written, and then changes nothing.
+--- Makes each of `edits` in the file `path` as [`Edit.file`] does, and tells the session's change list. Returns how many it
+--- made; raises, naming the edit by its index in `edits` and how to fix it, where one does not match once, or the file
+--- cannot be read or written, and then changes nothing.
 ---
 ---     Host.edit("notes.md", { { old = "teh", new = "the" }, { old = "## Todo", new = "## Done" } })
 function Host.edit(path: string, edits: {Host.Replacement}): integer
-  local file = linked(path)
-  refuse_git("edit", path, file)
-  local raw, why = Fs.read(file)
-  if raw == nil then error("host: edit: " .. tostring(why), 2) end
-  local edited, made = AgentEdit.apply(raw, edits, path, "old", 1)
-  if edited == nil then error("host: edit: " .. made, 2) end
-  local ok, write_why = Fs.write(file, edited)
-  if not ok then error("host: edit: " .. tostring(write_why), 2) end
+  refuse_git("edit", path, linked(path))
+  local made, why = Edit.file(path, edits)
+  if made == nil then error("host: edit: " .. tostring(why), 2) end
   local hears = noted
   if hears ~= nil then
     -- A copy, so a list the snippet changes after the call shows what was written.
@@ -846,16 +841,18 @@ end
 --- cosmic does not run (an LFS pattern, ident, a line-ending conversion of a file with a carriage return).
 --- Raises where it refuses, and then stages nothing.
 function Host.git_add(paths: {string})
-  local ok, why = repo_here("git_add"):add(paths)
-  if ok == nil then error("host: git_add: " .. tostring(why), 2) end
+  local _, why = Host.call("git.add", { paths = Json.array(paths) })
+  if why ~= nil then error("host: git_add: " .. tostring(why), 2) end
 end
 
 --- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, as the identity of the
 --- repository's config (`user.name`, `user.email`); returns the new commit's oid. Raises where nothing is
 --- staged or there is no identity.
 function Host.git_commit(message: string): string
-  local oid, why = repo_here("git_commit"):commit({ message = message })
-  if oid == nil then error("host: git_commit: " .. tostring(why), 2) end
+  local oid, why = Host.call("git.commit", { message = message })
+  if not (oid is string) then
+    error("host: git_commit: " .. (if why ~= nil then tostring(why) else "the agent answered no oid" end), 2)
+  end
   return oid
 end
 

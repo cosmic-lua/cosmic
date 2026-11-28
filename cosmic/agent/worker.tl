@@ -195,6 +195,10 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
           if Fs.within(run, real or reach) then over = true end
         end
       end
+      -- A cap over the program holds it to no `w`, whatever the grant gives.
+      for _, cap in ipairs(Sandbox.caps(merged)) do
+        if Fs.within(run, cap.at_most) then over = false end
+      end
       if over then
         -- A snippet that could write the program could run what it wrote.
         return nil, Failure.new("worker: " .. run .. " lies where a snippet may write (" .. grant.path ..
@@ -204,6 +208,10 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
     if letters ~= "" then
       grants[#grants + 1] = { path = grant.path, letters = letters, from = grant.from }
     end
+  end
+  -- What the policy reads alone beneath a writable grant (.git) stays so.
+  for _, cap in ipairs(Sandbox.caps(merged)) do
+    grants[#grants + 1] = { at_most = cap.at_most, letters = cap.letters }
   end
   for _, promise in ipairs(promises) do grants[#grants + 1] = { calls = promise } end
   for _, target in ipairs(Sandbox.connects(merged)) do
@@ -245,7 +253,8 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
-    policy = policy, timeout_ns = Child.FOREVER, env = if base ~= nil then base.env else nil end,
+    policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true,
+    env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
   if handle == nil then return nil, Failure.new("worker: starting it: " .. tostring(why)) end
   local reader, writer, output = handle.stdout_stream, handle.stdin_stream, handle.stderr_stream
