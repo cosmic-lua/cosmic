@@ -64,6 +64,16 @@ local function test_this_program_runs_under_a_policy_that_grants_none_of_it(tmp:
       tostring(result.stdout) .. tostring(result.stderr))
 end
 
+--- As root, `isolate` proc runs the child as a user of one id in a namespace
+--- of its own, where the leaf of root's copy of the core shows as the
+--- overflow uid: startup takes root's 0555 copy there, hashed on every start.
+local function test_this_program_runs_in_a_process_space_of_its_own(tmp: string)
+  local work = scripted(tmp, 'print("ran")\n')
+  local result = ran({ work .. "/run.tl" }, { isolate = { "proc" }, grants = { { path = work, letters = "rwc" } } }, work)
+  assert(result.code == 0 and result.stdout == "ran\n", tostring(result.code) .. ": " ..
+      tostring(result.stdout) .. tostring(result.stderr))
+end
+
 local function test_a_descriptor_the_relaunch_hands_on_is_refused(tmp: string)
   local work = scripted(tmp, 'print("ran")\n')
   local relaunch = assert(Proc.relaunch())
