@@ -2272,7 +2272,10 @@ fn vendorLibraries(
             std.process.exit(1);
         }
     }
-    for (libraries.items) |library| harden(b, library.root_module, configuration);
+    for (libraries.items) |library| {
+        harden(b, library.root_module, configuration);
+        if (linkTimeOptimized(library.root_module.resolved_target.?.result, configuration)) library.lto = .full;
+    }
     return libraries.items;
 }
 
@@ -2382,6 +2385,14 @@ fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration) v
     };
 }
 
+/// The release core's vendored libraries are linked with LTO on Linux, where
+/// zig links with LLD. Zig's Mach-O linker cannot do LTO ("LTO requires using
+/// LLD"), so the macOS cores are not. The checked core is not either: its
+/// sanitizers want each file as written.
+fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
+    return !configuration.sanitize and target.os.tag == .linux;
+}
+
 fn coreOptimize(configuration: Configuration) std.lang.Optimize {
     return if (configuration.sanitize) .safe else .fast;
 }
@@ -2448,8 +2459,13 @@ fn core(
 
     // The core sees the library through the same configuration it was
     // built with, or the headers would describe another library.
+    // `-fno-lto`: a native object LTO cannot see into. The coverage check
+    // compares a core's two links block by block, and LTO inlines the core's
+    // own C differently when the map beside it changes; the vendored
+    // libraries, which hold the time, are still optimized together.
     const core_flags = own_c ++ [_][]const u8{
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+        "-fno-lto",
     } ++ mbedtls_config;
     // Only the core's own C is instrumented: the vendored libraries have
     // their own tests, and their blocks would outnumber the core's.
@@ -2485,11 +2501,11 @@ fn core(
     // same order: the table is data and adds none.
     switch (native_coverage) {
         .off => {},
-        .first_link => sources.own.add(empty_map, &.{"core/coverage_map_empty.c"}, &.{ "-std=c11", debug_dir }),
+        .first_link => sources.own.add(empty_map, &.{"core/coverage_map_empty.c"}, &.{ "-std=c11", debug_dir, "-fno-lto" }),
         // No debug information for the generated map: it is data, and its
         // file's name is its zig-cache output directory, new on every
         // relink, which would move the checked core's bytes with it.
-        .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0" } }),
+        .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0", "-fno-lto" } }),
     }
 
     harden(b, mod, configuration);
@@ -2497,6 +2513,7 @@ fn core(
         .name = "cosmic-core",
         .root_module = mod,
     });
+    if (linkTimeOptimized(target.result, configuration)) exe.lto = .full;
     // A release core on Linux is a static PIE, so ASLR moves its code and
     // data as it moves the stack's; on macOS every executable is one.
     if (!configuration.sanitize and target.result.os.tag == .linux) exe.pie = true;
