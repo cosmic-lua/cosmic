@@ -80,6 +80,16 @@ local function result_text(content?: Json.Value): string
   return table.concat(parts, "\n")
 end
 
+--- The data URL of an image block's `source` (base64 bytes and their type), or nil for any other source.
+local function image_url(source?: Json.Value): string?
+  local given = Json.object_of(source)
+  local kind, media, data = given and given["type"], given and given["media_type"], given and given["data"]
+  if kind == "base64" and media is string and data is string then
+    return "data:" .. media .. ";base64," .. data
+  end
+  return nil
+end
+
 --- The conversation as chat messages.
 local function chat_messages(input: Provider.Input): {Json.Value}
   local out: mut {Json.Value} = {}
@@ -103,10 +113,16 @@ local function chat_messages(input: Provider.Input): {Json.Value}
     local role = message and message["role"]
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
+      local pictures: mut {Json.Value} = {}
       for _, b in ipairs(blocks_of(message["content"])) do
         local block, _ = Json.to_object(b)
         local kind = block and block["type"]
-        if block ~= nil and kind == "tool_result" then
+        if block ~= nil and kind == "image" then
+          local url = image_url(block["source"])
+          if url ~= nil then
+            pictures[#pictures + 1] = { type = "image_url", image_url = { url = url } }
+          end
+        elseif block ~= nil and kind == "tool_result" then
           local text = result_text(block["content"])
           if block["is_error"] == true then text = "Error: " .. text end
           local used = block["tool_use_id"]
@@ -116,7 +132,17 @@ local function chat_messages(input: Provider.Input): {Json.Value}
           if said is string then words[#words + 1] = said end
         end
       end
-      if #words > 0 then out[#out + 1] = { role = "user", content = table.concat(words, "\n") } end
+      if #pictures > 0 then
+        -- Parts, the words first: the text of a message that holds images.
+        local parts: mut {Json.Value} = {}
+        if #words > 0 then
+          parts[#parts + 1] = { type = "text", text = table.concat(words, "\n") }
+        end
+        for _, picture in ipairs(pictures) do parts[#parts + 1] = picture end
+        out[#out + 1] = { role = "user", content = Json.array(parts) }
+      elseif #words > 0 then
+        out[#out + 1] = { role = "user", content = table.concat(words, "\n") }
+      end
     elseif message ~= nil and role == "assistant" then
       local words: mut {string} = {}
       local calls: mut {Json.Value} = {}
@@ -379,6 +405,9 @@ local function explain(status: integer, text: string): string
   elseif status == 402 then
     return "OpenRouter has no credit for this request (" .. at .. "): add credit at https://openrouter.ai/credits " ..
       "or pick a cheaper --model. " .. told
+  elseif (status == 404 or status == 400) and told:lower():find("image", 1, true) ~= nil then
+    return "OpenRouter has no endpoint that takes images for this model (" .. at .. "): pick a model that does " ..
+      "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image. " .. told
   elseif status == 404 then
     return "OpenRouter has no such model, or none that takes tools (" .. at .. "): check --model, as maker/model, " ..
       "against https://openrouter.ai/models. " .. told
