@@ -4,9 +4,41 @@ local Flags = require("cosmic.flags")
 local Log = require("cosmic.log")
 local Sqlite = require("cosmic.sqlite")
 local plural = require("build.plural")
+local Code = require("build.todo_code")
 local Todos = require("build.todo_items")
 
 local log = Log.new("todos")
+
+--- How the command reads the tree's TODOs: its rows, or nil and why.
+local type Reader = function(): ({Code.Row}) | (nil, string)
+
+--- Set by the entry point for the run; nil where no tree is at hand.
+local held: mut {string: Reader} = {}
+
+--- The tree's TODO rows, or nil after saying why.
+local function code_rows(): {Code.Row}?
+  local reader = held["read"]
+  if reader == nil then
+    log:complain("no tree to read TODOs from")
+    return nil
+  end
+  local rows, why = reader()
+  if rows == nil then
+    log:complain(tostring(why))
+    return nil
+  end
+  return rows
+end
+
+--- The title of the item that tracks each code TODO, by key.
+local function logged_by_key(db: Sqlite.Handle): ({string: string}) | (nil, Failure)
+  local out: mut {string: string} = {}
+  local rows, why = db:rows("SELECT code_ref, title FROM todo_state WHERE code_ref IS NOT NULL AND code_ref != '' " ..
+      "AND state IN ('open', 'picked')", {})
+  if rows == nil then return nil, why end
+  for _, row in ipairs(rows) do out[row:text(1)] = row:text(2) end
+  return out
+end
 
 local DIR: Flags.Option = {
   value = "dir",
@@ -126,12 +158,21 @@ A stamp is set once; a second try says so. To change what an item says, use
     text = [[
   cosmic todos items list [--kind K] [--state S] [--area A] [--full]   open items, oldest first
   cosmic todos items search <words>      full-text search over title, what, why, evidence, fix, notes
-  cosmic todos items show <title>        one item in full
+  cosmic todos items show <title>        one item in full, with the state of its code TODO
+  cosmic todos items code [words]        TODO comments of the tree, read live (--unlogged, --oldest, --pin, --check)
+  cosmic todos items promote <key>       log an item that tracks a code TODO
   cosmic todos items index <file>        write the index as SQLite; then
                            cosmic sql --db <file> 'select title, state from todo_state'
 
-Tables in the index: todo, todo_state (a view with `state`), area, todo_fts.]],
-    see = { "list", "search", "show", "index" },
+Tables in the index: todo, todo_state (a view with `state`), area, todo_fts.
+
+The TODO comments of the tree are a second set. `code`, `search` and `show`
+read them live from the checkout the command runs in, so there is no
+snapshot to forget. A TODO's key (`path#hash`, printed in braces) survives
+line moves. `promote <key>` logs an item with code_ref set; `code --check`
+lists items whose TODO is gone or changed, done items whose TODO remains,
+and the oldest TODOs with no item.]],
+    see = { "list", "search", "show", "index", "code", "promote" },
   },
   ranking = {
     about = "how items are grouped and ranked",
@@ -171,6 +212,49 @@ add different files. Write only through this program.]],
 }
 
 local KINDS = { "idea", "friction", "flake" }
+
+--- Says what drifted between the items and the tree; returns the exit code:
+--- 0 when nothing did, else [`Flags.UNDONE`].
+local function reconcile(db: Sqlite.Handle, rows: {Code.Row}): integer
+  local items, why = Todos.list(db, "all", "all", nil)
+  if items == nil then
+    log:complain(tostring(why))
+    return Flags.FAILED
+  end
+  local drift = 0
+  local tracked: mut {string: boolean} = {}
+  for _, todo in ipairs(items) do
+    local key = todo.code_ref
+    if key ~= nil and key ~= "" then
+      tracked[key] = true
+      local state = Todos.state(todo)
+      local at = Code.state(rows, key, Todos.alike, todo.what)
+      local live = state == "open" or state == "picked"
+      if live and at.state ~= "present" then
+        drift = drift + 1
+        local row = at.row
+        print(todo.title .. " [" .. state .. "]: its TODO " .. key .. " is " .. at.state ..
+            (if row ~= nil then "; the file now has " .. row.key .. " at line " .. tostring(row.line) else "" end) ..
+            "; `cosmic todos items done` it and `promote` the new key")
+      elseif state == "done" and at.state == "present" then
+        drift = drift + 1
+        print(todo.title .. " [done]: its TODO " .. key .. " is still in the tree")
+      end
+    end
+  end
+  local loose: mut {Code.Row} = {}
+  for _, row in ipairs(rows) do
+    if tracked[row.key] ~= true then loose[#loose + 1] = row end
+  end
+  local oldest = Code.oldest(loose)
+  for index, row in ipairs(oldest) do
+    if index > 10 then break end
+    print("no item  " .. Code.line(row, nil, 120))
+  end
+  log:complain(plural.count(drift, "item") .. " drifted from the tree; " .. plural.count(#loose, "TODO") .. " with no item")
+  if drift > 0 then return Flags.UNDONE end
+  return 0
+end
 
 local commands: {string:Flags.Command} = {
   add = {
@@ -222,6 +306,16 @@ local commands: {string:Flags.Command} = {
         return Flags.UNDONE
       end
       print("logged " .. (got.values["--title"] or ""))
+      local rows = (if held["read"] ~= nil then code_rows() else nil end)
+      if rows ~= nil then
+        for _, row in ipairs(rows) do
+          if Todos.alike(got.values["--what"] or "", row.text) >= 0.5 then
+            log:complain("note: a code TODO reads alike: " .. row.path .. ":" .. tostring(row.line) ..
+                "; `cosmic todos items promote " .. row.key .. "` tracks it")
+            break
+          end
+        end
+      end
       return 0
     end,
   },
@@ -269,21 +363,38 @@ local commands: {string:Flags.Command} = {
     end,
   },
   search = {
-    about = "Find items by words (full-text search).",
+    about = "Find items, and code TODOs, by words (full-text search over items; the TODOs are read live).",
     usage = "[options] <words...>",
     spec = {
       ["--dir"] = DIR,
+      ["--no-code"] = { about = "leave out the code TODOs" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
       if db == nil then return Flags.FAILED end
       local found, why = Todos.search(db, table.concat(got.words, " "))
+      local logged, lwhy = logged_by_key(db)
       local _, _ = db:close()
+      if logged == nil then
+        log:complain(tostring(lwhy))
+        return Flags.FAILED
+      end
       if found == nil then
         log:complain(tostring(why))
         return Flags.FAILED
       end
       for _, todo in ipairs(found) do print_line(todo) end
+      local rows = (if got.set["--no-code"] ~= true and held["read"] ~= nil then code_rows() else nil end)
+      if rows ~= nil then
+        local matched = Code.match(rows, got.words, nil)
+        for index, row in ipairs(matched) do
+          if index > 15 then break end
+          print("code  " .. Code.line(row, logged[row.key], 140))
+        end
+        if #matched > 15 then
+          log:complain(plural.count(#matched - 15, "more code TODO") .. ": `cosmic todos items code <words>`")
+        end
+      end
       return 0
     end,
   },
@@ -307,6 +418,19 @@ local commands: {string:Flags.Command} = {
         return Flags.UNDONE
       end
       show_all(found)
+      local rows: {Code.Row}? = nil
+      for _, todo in ipairs(found) do
+        local key = todo.code_ref
+        if key ~= nil and key ~= "" then
+          if rows == nil then rows = code_rows() end
+          if rows ~= nil then
+            local at = Code.state(rows, key, Todos.alike, todo.what)
+            local row = at.row
+            print("code TODO " .. key .. ": " .. at.state ..
+                (if row ~= nil then " at " .. row.path .. ":" .. tostring(row.line) else "" end))
+          end
+        end
+      end
       return 0
     end,
   },
@@ -576,6 +700,139 @@ local commands: {string:Flags.Command} = {
       return 0
     end,
   },
+  code = {
+    about = "List or search the TODO comments of the tree, read live, marked logged or not.",
+    usage = "[options] [words...]",
+    spec = {
+      ["--dir"] = DIR,
+      ["--oldest"] = { about = "oldest first, by the date of the last commit on the line" },
+      ["--unlogged"] = { about = "only TODOs no item tracks (see `promote`)" },
+      ["--logged"] = { about = "only TODOs an item tracks" },
+      ["--pin"] = { about = "only TODOs that mention the pin, a prerelease or a release" },
+      ["--path"] = { value = "pattern", about = "only files whose path contains this text" },
+      ["--top"] = { value = "n", default = "40", about = "how many to show" },
+      ["--check"] = { about = "reconcile: items whose TODO is gone or changed, done items whose TODO remains, and the oldest unlogged TODOs" },
+      ["--full"] = { about = "show the whole text of each TODO" },
+    },
+    examples = {
+      { line = "--unlogged --oldest --top 20", about = "the oldest TODOs nobody tracks" },
+      { line = "--pin", about = "TODOs that wait on a pin move or a release" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local all = code_rows()
+      if all == nil then
+        local _, _ = db:close()
+        return Flags.FAILED
+      end
+      if got.set["--check"] == true then
+        local status = reconcile(db, all)
+        local _, _ = db:close()
+        return status
+      end
+      local logged, lwhy = logged_by_key(db)
+      local _, _ = db:close()
+      if logged == nil then
+        log:complain(tostring(lwhy))
+        return Flags.FAILED
+      end
+      local kept: mut {Code.Row} = {}
+      for _, row in ipairs(Code.match(all, got.words, got.values["--path"])) do
+        local tracked = logged[row.key] ~= nil
+        if (got.set["--pin"] ~= true or Code.pinned(row)) and not (got.set["--unlogged"] == true and tracked) and
+            not (got.set["--logged"] == true and not tracked) then
+          kept[#kept + 1] = row
+        end
+      end
+      local ordered: {Code.Row} = kept
+      if got.set["--oldest"] == true then ordered = Code.oldest(kept) end
+      local top = math.tointeger(tonumber(got.values["--top"] or "40") or 40) or 40
+      if top < 1 then
+        log:complain("--top must be a whole number of 1 or more")
+        return Flags.REFUSED
+      end
+      local most = (if got.set["--full"] == true then 100000 else 140 end)
+      for index, row in ipairs(ordered) do
+        if index > top then break end
+        print(Code.line(row, logged[row.key], most))
+      end
+      log:complain(tostring(math.min(top, #ordered)) .. " of " .. tostring(#ordered) .. " matching, " ..
+          plural.count(#all, "TODO") .. " in the tree")
+      return 0
+    end,
+  },
+  promote = {
+    about = "Log an item that tracks a code TODO (the item keeps its key, so `code --check` can follow it).",
+    usage = "--title T --area A [--kind K] [--why W] <key>",
+    spec = {
+      ["--dir"] = DIR,
+      ["--kind"] = { value = "kind", choices = KINDS, default = "idea", about = "idea, friction or flake" },
+      ["--title"] = { value = "area-words", required = true, about = "kebab words, starting with the area" },
+      ["--area"] = { value = "area", required = true, about = "see `areas`" },
+      ["--source"] = { value = "thread", default = "code TODO", about = "the thread title (default: code TODO)" },
+      ["--why"] = { value = "text", about = "why it matters (default: the author left the TODO in the code)" },
+      ["--distinct"] = { value = "text", about = "how this differs from the similar items shown, to log it anyway" },
+    },
+    examples = {
+      { line = "--title build-pin-todo --area build 'build/x.tl#0123456789'", about = "track the TODO whose key `code` printed in braces" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local key = got.words[1]
+      if key == nil or got.words[2] ~= nil then
+        log:complain("give one key, as `cosmic todos items code` prints it in braces")
+        return Flags.REFUSED
+      end
+      local rows = code_rows()
+      if rows == nil then return Flags.FAILED end
+      local row = Code.find(rows, key)
+      if row == nil then
+        log:complain("no code TODO with key " .. key .. "; `cosmic todos items code <words>` lists them")
+        return Flags.UNDONE
+      end
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local logged, lwhy = logged_by_key(db)
+      if logged == nil then
+        local _, _ = db:close()
+        log:complain(tostring(lwhy))
+        return Flags.FAILED
+      end
+      local tracked = logged[key]
+      if tracked ~= nil then
+        log:complain(key .. " is already tracked by " .. tracked)
+        local _, _ = db:close()
+        return Flags.UNDONE
+      end
+      local where = row.path .. ":" .. tostring(row.line)
+      local added, why = Todos.add(db, dir_of(got), {
+        kind = got.values["--kind"] or "idea", title = got.values["--title"] or "", area = got.values["--area"] or "",
+        source_thread = got.values["--source"] or "code TODO", what = Code.what(row),
+        why = got.values["--why"] or "The author left this TODO in the code, so it is work the code still owes.",
+        cost = "see the TODO at " .. where,
+        evidence = where .. (if row.date ~= "" then " " .. row.date .. " " .. row.commit else "" end) .. ", key " .. key,
+        fix = "", check_how = "the TODO at " .. row.path .. " is gone from the tree (`cosmic todos items code --check`)",
+        notes = "", code_ref = key,
+      }, got.values["--distinct"])
+      local _, _ = db:close()
+      if added == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      if #added.problems > 0 then
+        for _, line in ipairs(added.problems) do log:complain(line) end
+        return Flags.REFUSED
+      end
+      if added.id == nil then
+        log:complain("not logged: close to " .. plural.count(#added.similar, "item") .. " already there:")
+        show_all(added.similar)
+        log:complain("pass --distinct \"how yours differs\" to log it anyway")
+        return Flags.UNDONE
+      end
+      print("logged " .. (got.values["--title"] or "") .. " for " .. key)
+      return 0
+    end,
+  },
   index = {
     about = "Write the index as a SQLite file, to query with `cosmic sql --db`.",
     usage = "[options] <file>",
@@ -601,7 +858,11 @@ local commands: {string:Flags.Command} = {
 }
 
 --- Runs `cosmic todos items <command>`; `argv` starts at the command.
-return function(argv: {string}): integer
+--- @param argv the command and its words
+--- @param reader how to read the tree's TODOs; nil where there is no tree
+return function(argv: {string}, reader?: Reader): integer
+  held["read"] = nil
+  if reader ~= nil then held["read"] = reader end
   local ran, why = Flags.dispatch(argv, 1, commands, "cosmic todos items", { topics = TOPICS })
   if ran == nil then
     log:complain(why)
