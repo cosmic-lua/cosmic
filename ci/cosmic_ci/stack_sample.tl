@@ -32,27 +32,32 @@ local function captured(argv: {string}): string
   return out
 end
 
---- Every process, a line each with the pid first and the parent second. BSD and procps `ps` take the first form;
---- busybox `ps` (Alpine) refuses it, so the forms that follow are tried until one lists a process.
-local ps_forms <const>: {{string}} = {
-  { "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" },
-  { "/usr/bin/env", "ps", "-o", "pid,ppid,pgid,stat,etime,time,args" },
-  { "/usr/bin/env", "ps" },
-}
-
---- The first of `ps_forms` that works, or the notes of every one that did not.
-function StackSample.listing(): string
-  local notes: mut {string} = {}
-  for _, argv in ipairs(ps_forms) do
-    local result, why = Child.run(argv, { timeout_ns = command_timeout_ns, stdout = "capture", stderr = "capture" })
-    if result ~= nil and result.ok and (result.stdout or ""):match("%d") ~= nil then
-      return result.stdout or ""
+--- Every process on Linux, a line each (`pid ppid pgid state command`), read from /proc: no host program is needed, and
+--- a minimal image's `ps` (busybox) takes other options than procps does. A process that ends as it is read is left out.
+local function proc_listing(): string
+  local names, why = Fs.list("/proc")
+  if names == nil then return "(/proc: " .. tostring(why) .. ")\n" end
+  local lines: mut {string} = {}
+  for _, name in ipairs(names) do
+    if name:match("^%d+$") ~= nil then
+      local stat, _ = Fs.read("/proc/" .. name .. "/stat")
+      -- `pid (comm) state ppid pgid ...`: comm may hold spaces and parens, so read from its last paren.
+      local state, ppid, pgid = (stat or ""):match("%)%s+(%S+)%s+(%d+)%s+(%d+)")
+      if state ~= nil then
+        local cmdline, _ = Fs.read("/proc/" .. name .. "/cmdline")
+        local command = ((cmdline or ""):gsub("%z", " "):gsub("%s+$", ""))
+        if command == "" then command = (stat or ""):match("%((.*)%)") or "" end
+        lines[#lines + 1] = name .. " " .. ppid! .. " " .. pgid! .. " " .. state .. " " .. command .. "\n"
+      end
     end
-    notes[#notes + 1] = "(" .. table.concat(argv, " ") .. ": " ..
-      (if result == nil then tostring(why) else "exit " .. tostring(result.code) .. " " .. (result.stderr or "") end) ..
-      ")\n"
   end
-  return table.concat(notes)
+  return table.concat(lines)
+end
+
+--- Every process, a line each with the pid first and the parent second: from /proc on Linux, else `ps`.
+function StackSample.listing(darwin: boolean): string
+  if not darwin then return proc_listing() end
+  return captured({ "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" })
 end
 
 --- `root` and every process under it, by the parent each line of `listing` (`pid ppid ...`) names, `root` first.
@@ -103,7 +108,7 @@ local function written(path: string, label: string, pid: integer)
   local began = Clock.monotonic_ns()
   local names, _ = sys.uname()
   local darwin = names ~= nil and names.sysname == "Darwin"
-  local listing = StackSample.listing()
+  local listing = StackSample.listing(darwin)
   local pids = StackSample.descendants(listing, pid)
   local parts: mut {string} = { label .. ": timed out; the processes under pid " .. tostring(pid) .. ":\n" }
   local mine: mut {integer: boolean} = {}
