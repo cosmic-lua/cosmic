@@ -108,12 +108,13 @@ local function close_descriptors(running: Process.Running)
   end
 end
 
-function Process.finish(running: Process.Running, timeout?: integer): Child.Result
-  -- A child still running at the bound is sampled before the wait ends it ([`StackSample`]).
+--- The result of `running`, waited for until `timeout`. A child still running then is sampled ([`StackSample`]) and
+--- ended; `unsampled` is for a caller whose bound is meant to end it, as a timeout says nothing there.
+function Process.finish(running: Process.Running, timeout?: integer, unsampled?: boolean): Child.Result
   local done, waited = Child.wait_any({ running.handle }, timeout or child_wait_timeout_ns)
   local bound: integer? = nil
   if done == nil then
-    if waited.kind == "timeout" then
+    if waited.kind == "timeout" and unsampled ~= true then
       local stem = running.out:gsub("%.out$", "")
       StackSample.write(stem .. ".sample", running.label, running.handle.pid)
     end
@@ -190,7 +191,7 @@ function Process.await_ready(work: string, diagnostics: string, label: string,
       done = waited ~= nil
     end
     -- Settled by now, unless the deadline passed: then this ends it.
-    local read = Process.finish(reader, Clock.ms(1))
+    local read = Process.finish(reader, Clock.ms(1), true)
     assert(read.ok, label .. ": reading readiness failed; stderr=" .. reader.err)
     return true
   end)

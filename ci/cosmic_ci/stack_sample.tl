@@ -16,6 +16,9 @@ local sample_seconds <const> = 2
 local command_timeout_ns <const> = Clock.seconds(20)
 --- The most processes sampled one by one: the rest are listed only.
 local most_sampled <const> = 8
+--- The most time the sample takes, in nanoseconds, after which the rest are listed only: the child still runs as it
+--- is sampled, and the step that waits for it has a bound of its own.
+local budget_ns <const> = Clock.seconds(30)
 
 --- The stdout of `argv`, or a line that says why there is none.
 local function captured(argv: {string}): string
@@ -73,8 +76,8 @@ local function linux_state(pid: integer): string
   return table.concat(parts, "\n") .. "\n"
 end
 
---- Writes the sample of the child `pid`, named `label`, to `path`.
-function StackSample.write(path: string, label: string, pid: integer)
+local function written(path: string, label: string, pid: integer)
+  local began = Clock.monotonic_ns()
   local names, _ = sys.uname()
   local darwin = names ~= nil and names.sysname == "Darwin"
   local listing = captured({ "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" })
@@ -88,6 +91,11 @@ function StackSample.write(path: string, label: string, pid: integer)
   end
   for position, one in ipairs(pids) do
     if position > most_sampled then break end
+    if Clock.monotonic_ns() - began > budget_ns then
+      parts[#parts + 1] = "\n(the rest are listed only: the sample took its " .. tostring(budget_ns // 1000000000) ..
+        " s)\n"
+      break
+    end
     parts[#parts + 1] = "\n== pid " .. tostring(one) .. "\n"
     if darwin then
       parts[#parts + 1] = captured({ "/usr/bin/sample", tostring(one), tostring(sample_seconds), "-mayDie" })
@@ -96,6 +104,15 @@ function StackSample.write(path: string, label: string, pid: integer)
     end
   end
   local _, _ = Fs.write(path, table.concat(parts))
+end
+
+--- Writes the sample of the child `pid`, named `label`, to `path`. It never raises: a sample that fails says why in
+--- `path`, so that the caller goes on to end the child.
+function StackSample.write(path: string, label: string, pid: integer)
+  local ok, why = pcall(written, path, label, pid)
+  if not ok then
+    local _, _ = Fs.write(path, label .. ": timed out; the sample failed: " .. tostring(why) .. "\n")
+  end
 end
 
 return StackSample
