@@ -11,6 +11,7 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("build.paths")
 local work_schema = require("build.work_schema")
+local importer = require("build.importer")
 local _ = require("build.reads.all")
 
 local record tree_common
@@ -151,14 +152,21 @@ local built_read: mut {string: boolean} = {}
 --- the modules each requires, in order, and the digest the modules that require it read ([`build.shape_key`]). The
 --- checks then read these rather than parse the whole tree again, which is most of the time of a check of one file. A row
 --- is keyed by the text's hash and is a function of those bytes alone, and the build drops every row when its parser
---- changes ([`build.work_schema`]): what it holds is what a parse here finds. The rows are read once a run; where there
---- is no build or it does not open, nothing is kept and each file is parsed as it is met.
+--- changes ([`build.work_schema`]): what it holds is what a parse here finds once a build has run. The rows are read
+--- only where the analyzer that derived them ([`importer.analyzer_identity`]) is the one running, so that a check run
+--- before the build caught up with an edit to the parser keeps nothing a parse here would not find. The rows are read
+--- once a run; where there is no build, it does not open or its analyzer differs, nothing is kept and each file is
+--- parsed as it is met.
 function tree_common.knows_built(root: string)
   if built_read[root] == true then return end
   built_read[root] = true
   local db, _ = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
   if db == nil then return end
-  tree_common.knows_rows(db)
+  local named, running = pcall(importer.analyzer_identity)
+  local recorded, _ = db:rows("SELECT value FROM meta WHERE key = 'analyzer'")
+  if named and recorded ~= nil and #recorded > 0 and recorded[1]:text(1) == running then
+    tree_common.knows_rows(db)
+  end
   local _, _ = db:close()
 end
 
