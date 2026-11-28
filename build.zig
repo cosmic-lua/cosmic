@@ -2272,6 +2272,10 @@ fn vendorLibraries(
             std.process.exit(1);
         }
     }
+    for (libraries.items) |library| {
+        harden(b, library.root_module, configuration);
+        if (linkTimeOptimized(library.root_module.resolved_target.?.result, configuration)) library.lto = .full;
+    }
     return libraries.items;
 }
 
@@ -2346,6 +2350,49 @@ fn ownCoreFiles(b: *std.Build, configuration: Configuration, portable_startup_te
     return paths.items;
 }
 
+/// Hardens every C and C++ file a release core's module compiles, the
+/// core's own and each vendored library's, so that a memory bug in any of
+/// them meets the compiler's mitigations: stack-clash probes, locals
+/// that start zeroed rather than holding an old frame's bytes, and on
+/// aarch64 Linux return addresses signed with pointer authentication,
+/// which the kernel turns on for every process. The module's
+/// own stack protector (`-fstack-protector-strong`) and position-
+/// independent code, which a static-pie link needs, are set here too.
+/// The checked core is left as it is: its sanitizers catch what these
+/// would hide, and zeroed locals would hide an uninitialized read.
+/// The flags go first, so a file's own flags can override one.
+fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration) void {
+    if (configuration.sanitize) return;
+    const t = mod.resolved_target.?.result;
+    mod.stack_protector = true;
+    if (t.os.tag == .linux) mod.pic = true;
+    var flags: std.ArrayList([]const u8) = .empty;
+    flags.append(b.allocator, "-ftrivial-auto-var-init=zero") catch @panic("OOM");
+    // Darwin's clang has no stack-clash probes; its kernel's guard pages
+    // and the 16 KiB pages that hold them are what it has.
+    if (t.os.tag == .linux) flags.append(b.allocator, "-fstack-clash-protection") catch @panic("OOM");
+    // TODO: landing pads (BTI, IBT) and shadow stacks once the link
+    // marks the core with them: the kernel enforces them only for a
+    // program whose GNU property note says so, and the note is written
+    // only when every object has it, so musl, compiler-rt and the Zig
+    // code leave the core unmarked and the pads would be dead weight.
+    if (t.cpu.arch == .aarch64 and t.os.tag == .linux) flags.append(b.allocator, "-mbranch-protection=pac-ret") catch @panic("OOM");
+    const extra = flags.items;
+    for (mod.link_objects.items) |object| switch (object) {
+        .c_source_file => |file| file.flags = std.mem.concat(b.allocator, []const u8, &.{ extra, file.flags }) catch @panic("OOM"),
+        .c_source_files => |files| files.flags = std.mem.concat(b.allocator, []const u8, &.{ extra, files.flags }) catch @panic("OOM"),
+        else => {},
+    };
+}
+
+/// The release core's vendored libraries are linked with LTO on Linux, where
+/// zig links with LLD. Zig's Mach-O linker cannot do LTO ("LTO requires using
+/// LLD"), so the macOS cores are not. The checked core is not either: its
+/// sanitizers want each file as written.
+fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
+    return !configuration.sanitize and target.os.tag == .linux;
+}
+
 fn coreOptimize(configuration: Configuration) std.lang.Optimize {
     return if (configuration.sanitize) .safe else .fast;
 }
@@ -2412,8 +2459,13 @@ fn core(
 
     // The core sees the library through the same configuration it was
     // built with, or the headers would describe another library.
+    // `-fno-lto`: a native object LTO cannot see into. The coverage check
+    // compares a core's two links block by block, and LTO inlines the core's
+    // own C differently when the map beside it changes; the vendored
+    // libraries, which hold the time, are still optimized together.
     const core_flags = own_c ++ [_][]const u8{
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+        "-fno-lto",
     } ++ mbedtls_config;
     // Only the core's own C is instrumented: the vendored libraries have
     // their own tests, and their blocks would outnumber the core's.
@@ -2449,17 +2501,22 @@ fn core(
     // same order: the table is data and adds none.
     switch (native_coverage) {
         .off => {},
-        .first_link => sources.own.add(empty_map, &.{"core/coverage_map_empty.c"}, &.{ "-std=c11", debug_dir }),
+        .first_link => sources.own.add(empty_map, &.{"core/coverage_map_empty.c"}, &.{ "-std=c11", debug_dir, "-fno-lto" }),
         // No debug information for the generated map: it is data, and its
         // file's name is its zig-cache output directory, new on every
         // relink, which would move the checked core's bytes with it.
-        .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0" } }),
+        .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0", "-fno-lto" } }),
     }
 
+    harden(b, mod, configuration);
     const exe = b.addExecutable(.{
         .name = "cosmic-core",
         .root_module = mod,
     });
+    if (linkTimeOptimized(target.result, configuration)) exe.lto = .full;
+    // A release core on Linux is a static PIE, so ASLR moves its code and
+    // data as it moves the stack's; on macOS every executable is one.
+    if (!configuration.sanitize and target.result.os.tag == .linux) exe.pie = true;
     // One section per function and per object, so the linker's garbage
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one

@@ -387,3 +387,22 @@ local function test_a_start_failure_keeps_the_reason_it_was_given(tmp: string)
   assert(outcome.status == "start-error" and outcome.trouble ~= nil and outcome.trouble ~= "child operation failed" and
       outcome.trouble ~= "child start failed", tostring(outcome.trouble))
 end
+
+--- A child that runs past its bound, given a sample path, is sampled there before it is ended, and the run says it
+--- timed out as an unsampled run does; one that finishes in time leaves no sample.
+local function test_a_child_past_its_bound_is_sampled_before_it_is_ended(tmp: string)
+  local sample = tmp .. "/slow.sample"
+  local outcome = Runner.execute({ argv = { "/bin/sh", "-c", "sleep 30" }, cwd = tmp, timeout_ns = Clock.ms(200),
+    sample = sample })
+  local result = assert(outcome.result, outcome.trouble)
+  assert(result.timed_out and not result.ok, outcome.status)
+  local text = assert(Fs.read(sample))
+  assert(text:find("timed out; the processes under pid", 1, true) ~= nil, text)
+  assert(text:find("\n== pid ", 1, true) ~= nil, text)
+  local quick = tmp .. "/quick.sample"
+  local fine = Runner.execute({ argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp, timeout_ns = hang_guard,
+    sample = quick })
+  assert(fine.result ~= nil and fine.result.ok, fine.status)
+  local status = assert(Fs.status(quick))
+  assert(not status.exists, "a run in time took a sample")
+end

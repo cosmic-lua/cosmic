@@ -29,16 +29,18 @@ local function test_the_fake_carries_its_main_and_little_else(tmp: string)
   assert(Fs.write(path, parts.database))
   local db = assert(Sqlite.open(path))
   local function one(sql: string): string
-    local rows = assert(db:rows(sql))
-    return rows[1] and rows[1]:as_text(1) or ""
+    return assert(assert(db:rows(sql))[1]):text(1)
+  end
+  local function count(sql: string): integer
+    return assert(assert(db:rows(sql))[1]):integer(1)
   end
   assert(one("SELECT value FROM meta WHERE key = 'main'") == Fake.REPLY)
-  assert(one("SELECT count(*) FROM modules WHERE path LIKE 'build.%'") == "0")
-  assert(one("SELECT count(*) FROM modules WHERE path IN " ..
-      "('cosmic.errors', 'cosmic.json')") == "2")
-  assert(one("SELECT count(*) FROM modules WHERE path = 'cosmic.removed'") == "0")
-  assert(one("SELECT count(*) FROM zoneinfo") == "0")
-  assert(one("SELECT count(*) FROM ca_roots") == "0")
+  assert(count("SELECT count(*) FROM modules WHERE path LIKE 'build.%'") == 0)
+  assert(count("SELECT count(*) FROM modules WHERE path IN " ..
+      "('cosmic.errors', 'cosmic.json')") == 2)
+  assert(count("SELECT count(*) FROM modules WHERE path = 'cosmic.removed'") == 0)
+  assert(count("SELECT count(*) FROM zoneinfo") == 0)
+  assert(count("SELECT count(*) FROM ca_roots") == 0)
   assert(one("SELECT value FROM meta WHERE key = 'runtime_basis'") ~= "")
   assert(db:close())
 end

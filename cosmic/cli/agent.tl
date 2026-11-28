@@ -179,11 +179,12 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|policy|prompt|resume|rpc|sessions|worker> ...",
+  usage = "<ask|chat|policy|prompt|resume|rpc|sessions|show|worker> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
     { line = "sessions", about = "list the kept sessions" },
+    { line = "show --session 3", about = "print a kept session as Markdown" },
   },
   subcommands = {
     ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
@@ -192,6 +193,8 @@ local command: Flags.Command = {
     resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
     rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
     sessions = { about = "the newest sessions in this directory" },
+    show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
+      spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },
     prompt = { about = "the system prompt the model reads",
       spec = { ["--commands"] = commands, ["--modules"] = modules } },
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",

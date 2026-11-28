@@ -1206,6 +1206,54 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   return 0
 end
 
+--- `cosmic build --host --from program --out dir`: the native form of a program already built, of either
+--- kind: this tool's core and the program's database, written to `dir/<name of program>`. Needs no tree.
+--- @param from the program's path
+--- @param out the directory to write it to
+local function run_from(from: string, out: string, started: integer): integer
+  local target = out .. "/" .. (from:match("([^/]+)$") or from)
+  -- Never write over the program being read: by name, through a link, or as the same file by another name.
+  local source = Fs.stat(from)
+  local there = Fs.stat(target)
+  if source ~= nil and there ~= nil and source.dev == there.dev and source.ino == there.ino then
+    log:complain("build: --out " .. out .. " would overwrite " .. from .. ": write to another directory")
+    return 2
+  end
+  local bytes, read_trouble = Fs.read(from)
+  if bytes == nil then
+    log:complain("build: --from " .. from .. ": " .. tostring(read_trouble))
+    return 1
+  end
+  local parts, split_trouble = artifact.split(bytes)
+  if parts == nil then
+    log:complain("build: --from " .. from .. ": " .. split_trouble)
+    return 1
+  end
+  local core, core_trouble = artifact.trusted_core()
+  if core == nil then
+    log:complain("build: " .. core_trouble)
+    return 1
+  end
+  local program, program_trouble = artifact.host_program(core, parts.database)
+  if program == nil then
+    log:complain("build: " .. program_trouble)
+    return 1
+  end
+  local made, made_trouble = Fs.mkdirs(out)
+  if not made then
+    log:complain("build: --out " .. out .. " cannot be created: " .. tostring(made_trouble))
+    return 1
+  end
+  local written, write_trouble = Fs.write(target, program, 0x1ed)
+  if not written then
+    log:complain("build: " .. tostring(write_trouble))
+    return 1
+  end
+  log:say(target)
+  local _, _ = logger.summary("build", target .. " (host, from " .. from .. "), " .. clock.took(started))
+  return 0
+end
+
 --- `cosmic build [--host] [--roots minimal|mozilla] [--out dir] [path...]`: the tree in the working directory,
 --- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
 --- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
@@ -1229,6 +1277,25 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   if roots ~= nil and roots ~= "minimal" and roots ~= "mozilla" then
     log:complain("build: --roots takes minimal or mozilla, not " .. roots:sub(1, 40))
     return 2
+  end
+  local from = parsed.values["--from"]
+  if from ~= nil then
+    local given_out = parsed.values["--out"]
+    if not host or #parsed.words > 0 or roots ~= nil or given_out == nil then
+      log:complain("build: --from takes --host and --out, and no --roots or path")
+      return 2
+    end
+    local out_root, out_root_trouble = Fs.absolute(at or ".")
+    if out_root == nil then
+      log:complain("build: " .. tostring(out_root_trouble))
+      return 1
+    end
+    local out_dir, out_trouble = out_directory(out_root, given_out)
+    if out_dir == nil then
+      log:complain("build: " .. out_trouble)
+      return 2
+    end
+    return run_from(from, out_dir, started)
   end
   local root, root_trouble = Fs.absolute(at or ".")
   if root == nil then
