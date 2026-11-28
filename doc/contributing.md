@@ -44,7 +44,7 @@ conflict with the parent's squash.
    (`COSMIC_BUILD_CACHE` names another file, `0` none) are shared by
    every checkout, so a fresh worktree compiles little. A boot that
    builds the core with zig links the vendored libraries prebuilt by a
-   full run where `bin/vendor-libs.pin` names bundles built from the same
+   full run where [`bin/vendor-libs.pin`] names bundles built from the same
    inputs ([`build/vendor_libs.tl`]; `COSMIC_VENDOR_LIBS=0` compiles
    them). Each key's bundles are the release `vendor-libs-<key>`, which
    the first full run of that key publishes. After a change to those
@@ -352,6 +352,7 @@ the tool named can be older than the tree's generator.
 [`AGENTS.md`]: ../AGENTS.md
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/cosmic`]: ../bin/cosmic
+[`bin/vendor-libs.pin`]: ../bin/vendor-libs.pin
 [`bin/vendor`]: ../bin/vendor
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig
