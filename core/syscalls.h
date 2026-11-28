@@ -938,6 +938,17 @@ COSMIC_SYSCALL(ftruncate, 2);
 COSMIC_SYSCALL(fchmod, 2);
 
 /*
+ * --- Sets the permission bits of the regular file `name` in the directory `dir`, a link at the name never followed: the file is reached with no read or write access asked, so a file whose mode is 0 can be changed by its owner. A link at the name is ELOOP, a directory EISDIR, any other file that is not regular EINVAL, and the program's own file EACCES.
+ * ---@param dir integer a descriptor from [`cosmic.sys.open_dir`]
+ * ---@param name string one name in that directory
+ * ---@param mode integer the permission bits to set, 0 to 0xfff
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(chmodat, 3);
+
+/*
  * --- Locks the file a descriptor is open on, as `flock(2)` does: the
  * --- lock belongs to the open file, so another open of the same file,
  * --- in this process or another, is refused a lock that conflicts with
