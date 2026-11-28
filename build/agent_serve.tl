@@ -22,6 +22,7 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
+local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -61,6 +62,8 @@ local record Serve
   KEPT_BYTES: integer
   --- The longest event the page is sent whole.
   MAX_EVENT: integer
+  --- How long the server stays up after the session ends, so the page reads why.
+  LINGER_NS: integer
 
   build: function(options: Serve.Options): Serve.Built
   --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
@@ -72,6 +75,7 @@ Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false,
 Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
+Serve.LINGER_NS = 500 * 1000 * 1000
 
 local INDEX <const> = [==[<!doctype html>
 <html lang="en">
@@ -133,7 +137,7 @@ local SCRIPT <const> = [==[
 "use strict";
 const $ = (id) => document.getElementById(id);
 const log = $("log"), form = $("form"), box = $("text"), send = $("send"), abort = $("abort");
-let busy = false, cost = 0, tokens = 0, tools = [];
+let busy = false, cost = 0, tokens = 0, tools = new Map();
 
 function setBusy(on) {
   busy = on;
@@ -152,7 +156,7 @@ function add(cls, text) {
   return el;
 }
 
-function tool(name, input) {
+function tool(id, name, input) {
   const d = document.createElement("details");
   d.className = "tool";
   const s = document.createElement("summary");
@@ -162,7 +166,7 @@ function tool(name, input) {
   d.append(s, pre);
   log.appendChild(d);
   log.scrollTop = log.scrollHeight;
-  tools.push(d);
+  tools.set(id, d);
 }
 
 function textOf(content) {
@@ -175,12 +179,15 @@ function onMessage(m) {
   if (m.role === "assistant") {
     const t = textOf(m.content);
     if (t) add("assistant", t);
+    if (Array.isArray(m.content)) for (const b of m.content) if (b && b.type === "tool_use") tool(b.id, b.name, b.input);
     return;
   }
   const results = Array.isArray(m.content) ? m.content.filter((b) => b && b.type === "tool_result") : [];
   if (results.length > 0) {
     for (const r of results) {
-      const d = tools.shift();
+      const d = tools.get(r.tool_use_id);
+      tools.delete(r.tool_use_id);
+      if (d && r.is_error) d.classList.add("bad");
       const out = textOf(r.content);
       if (d && out) {
         const pre = document.createElement("pre");
@@ -198,8 +205,6 @@ function onEvent(e) {
   switch (e.type) {
     case "session": $("session").textContent = "session " + e.id; break;
     case "message": onMessage(e.message); break;
-    case "tool": tool(e.name, e.input); break;
-    case "result": if (e.is_error && tools.length) tools[tools.length - 1].classList.add("bad"); break;
     case "blocked": add("note", "blocked: " + e.name + ": " + e.reason); break;
     case "request": {
       const r = e.request || {};
@@ -247,7 +252,6 @@ abort.addEventListener("click", () => command({ type: "abort" }));
 ]==]
 
 local TOPIC <const> = "agent"
-local COOKIE <const> = "agent_serve"
 local MAX_COMMAND <const> = 256 * 1024
 
 --- An event whose line is too long for the page, as a small one that says so.
@@ -271,6 +275,9 @@ end
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
   local sid = random_text()
+  -- Cookies of a host do not part by port, so the port names this server's cookie:
+  -- two servers on one machine keep apart, and one does not take the other's sid.
+  local cookie = "agent_serve_" .. tostring(options.port)
   local origin = "http://127.0.0.1:" .. tostring(options.port)
   local origin_name = "http://localhost:" .. tostring(options.port)
   local kept: mut {Sse.Event} = {}
@@ -299,7 +306,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local function signed_in(req: Web.Request): boolean
     local jar = Cookies.parse(req:header("cookie"))
-    local given = jar[COOKIE]
+    local given = jar[cookie]
     return given ~= nil and Hash.equal(given, sid)
   end
 
@@ -325,7 +332,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
       end
       local res = Web.redirect("/")
-      local ok, trouble = Cookies.set(res, COOKIE, sid, { http_only = true, same_site = "Strict", path = "/" })
+      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, same_site = "Strict", path = "/" })
       if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
       return res
     end),
@@ -435,6 +442,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   }
   local guard, _ = Signal.guard()
   local code = 0
+  local signalled: integer? = nil
   local served, trouble = Web.serve(built.app, {
     listeners = { Net.tcp("127.0.0.1", port) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
@@ -443,15 +451,26 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
         for line in lines:each() do built.feed(line) end
         over = true
+        -- A line past the most `lines` holds ends the read with the rest unread, and a
+        -- child left writing to a pipe nobody reads never ends: stop it first.
+        local cut = lines:failure()
+        if cut ~= "" then local _, _ = child:stop() end
         local result = child:wait()
-        built.finish(if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end)
-        code = if result ~= nil and result.code ~= nil then result.code else 1 end
+        if signalled ~= nil then return end
+        local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
+        built.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
+        code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
+        -- The page reads the exit event before the server goes.
+        local _, _ = Clock.sleep(Serve.LINGER_NS)
         server:stop()
       end)
       if guard ~= nil then
         Poll.spawn(function()
           local taken, _ = guard:wait()
-          if taken ~= nil then server:stop() end
+          if taken ~= nil then
+            signalled = taken
+            server:stop()
+          end
         end)
       end
     end,
@@ -464,6 +483,8 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     say("serve: " .. tostring(trouble))
     return 2
   end
+  local signo = signalled
+  if signo ~= nil then return 128 + signo end
   return code
 end
 

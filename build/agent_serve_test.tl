@@ -209,3 +209,39 @@ local function test_the_end_of_the_session_reaches_the_page_once()
     assert(body:close())
   end)
 end
+
+local function test_the_cookie_is_named_by_the_port()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    local login = get(client, "/login", { query = { token = TOKEN } })
+    local cookie = login.headers["set-cookie"] or ""
+    assert(cookie:find("^agent_serve_8765=") ~= nil, cookie)
+  end)
+end
+
+local function test_a_command_from_the_localhost_page_is_taken()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "http://localhost:8765" }).status == 204)
+    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "http://localhost:9999" }).status == 403)
+    assert(#fx.sent == 1)
+  end)
+end
+
+local function test_the_oldest_events_go_past_the_most_kept()
+  local fx = fixture()
+  for i = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"n","i":' .. tostring(i) .. '}') end
+  assert(fx.built.kept() == Serve.KEPT)
+end
+
+local function test_the_script_writes_no_markup()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local script = get(client, "/app.js").body
+    for _, word in ipairs({ "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(" }) do
+      assert(script:find(word, 1, true) == nil, word)
+    end
+  end)
+end

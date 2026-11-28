@@ -1324,10 +1324,6 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     return bare.refused
   end
   local port = got.integers["--port"] or 8765
-  if port < 1 or port > 65535 then
-    r.complain("serve: --port takes a port from 1 to 65535: " .. tostring(port))
-    return bare.refused
-  end
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
