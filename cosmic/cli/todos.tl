@@ -15,7 +15,9 @@
 --- parse as that: `^perf` finds those whose text opens with `perf`, the tag
 --- of a `TODO: perf: ...`, and `data:` searches for a word that also names
 --- a path. Listing nothing is no failure, though a search that matches
---- none is (exit 1, as `cosmic help exit` says). The tree is found as
+--- none is (exit 1, as `cosmic help exit` says). `cosmic todos items
+--- <command>` (so a path or word `items` alone is not searched) is another mode: a folder of JSON files, one per idea,
+--- friction or flaky test (`cosmic todos items --help`). The tree is found as
 --- `test` finds it
 --- @public
 
@@ -23,7 +25,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "every TODO, with its date and commit",
-  usage = "[path | words...]",
+  usage = "[path | words... | items <command>]",
   examples = {
     { line = "", about = "every TODO of the tree" },
     { line = "--oldest", about = "the oldest first" },

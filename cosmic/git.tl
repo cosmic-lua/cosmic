@@ -12,7 +12,8 @@
 --- What it refuses rather than gets wrong: SHA-256 repositories, the
 --- reftable ref store, a split or sparse index, and any repository
 --- extension it does not know. Every object it reads is hashed and
---- checked against the name it was asked for. Fetch, push, merge and
+--- checked against the name it was asked for. `push` sends commits to
+--- a remote over smart HTTP, as `git push` does; fetch, merge and
 --- checkout are not here.
 
 local Clock = require("cosmic.clock")
@@ -145,6 +146,29 @@ local record Git
     limit?: integer
   end
 
+  --- One ref [`Repo.push`] sets on the remote.
+  record Update
+    --- The remote's ref, in full: `refs/heads/feature`.
+    ref: string
+    --- The commit to set it to: anything `rev` reads.
+    new: string
+    --- The oid the remote's ref must have now, or nil when the ref must
+    --- not exist: the push is refused when the remote's ref moved. Like
+    --- `git push --force-with-lease`, `new` need not descend from `old`.
+    old?: string
+  end
+
+  record PushOptions
+    --- Sent with each request, as `Authorization`.
+    headers?: {string:string}
+    --- How long each of the two requests may take.
+    timeout_ns: integer
+    --- For tests: the server's two replies, as [`Http.Options.script`].
+    script?: {string}
+    --- For tests with a `script`: what each request wrote is appended.
+    sent?: mut {string}
+  end
+
   --- An open repository. Each method reads the files it needs when it
   --- runs, so it sees what other programs wrote meanwhile.
   interface Repo
@@ -196,8 +220,18 @@ local record Git
     --- directories, which are listed whole and not entered, as `dir/`.
     --- No `info/exclude`, `core.excludesFile` or global rule is read, and a
     --- nested repository is not entered; the configuration's `core.ignorecase`
-    --- is read as everywhere in this module. Sorted.
+    --- is read from the repository's own files, so a user's global setting changes nothing. Sorted.
     ignored: function(Repo): ({string}) | (nil, Failure)
+    --- A unified diff of the worktree against HEAD, as `git diff HEAD` writes
+    --- it, for each changed path (those of `paths` where given: a path, or a
+    --- directory for all the changed paths under it; all changes where none):
+    --- `diff --git`, the `new file mode`, `deleted file mode` or `old mode` and
+    --- `new mode` lines, `index` with abbreviated oids, and the hunks. A new or
+    --- deleted file with no lines has no hunks, a link is the text of its target,
+    --- a submodule is a `Subproject commit` line, and a binary file is
+    --- `Binary files a/p and b/p differ`. A type change is a deletion and then an
+    --- addition. Untracked files are not in it.
+    diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
     --- longer there to record as deleted. A directory is refused.
@@ -208,6 +242,27 @@ local record Git
     --- detached HEAD) to the new commit, and writes its reflogs.
     --- Returns the new commit's oid.
     commit: function(Repo, opts: CommitOptions): (string) | (nil, Failure)
+    --- The URL of the remote `name` (`origin`) to push to: its
+    --- `pushurl`, else its `url`; nil when the config has neither.
+    remote_url: function(Repo, name: string): string?
+    --- A pack (version 2, no deltas) of the objects the commits `tips`
+    --- (each as `rev` reads it) reach and the commits `haves` do not,
+    --- with how many objects it holds. Each have must be a commit or
+    --- tag the store holds. An object a have's commit holds at the same
+    --- path is left out, so a pack may hold objects the haves reach
+    --- elsewhere, but it holds every object they do not.
+    pack: function(Repo, tips: {string}, haves: {string}): (string, integer) | (nil, Failure)
+    --- Sets refs of the repository at `url` (`https://host/owner/repo.git`)
+    --- as `git push` does over smart HTTP: it reads the remote's refs,
+    --- refuses an update whose `old` is not what the remote has, sends
+    --- the commits the remote lacks, and returns true when the remote
+    --- set every ref. An update the remote already has is skipped, so a
+    --- push tried again is done. Several updates are set all or none,
+    --- and a remote without `atomic` is refused them. A URL with
+    --- credentials in it is refused: they go in `opts.headers`, which
+    --- no error names. It does not delete refs, push tags, follow
+    --- redirects, or push to a shallow remote.
+    push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
   end
 end
 
@@ -1434,6 +1489,103 @@ local record AttrCache
   mut info?: {AttrRule}
 end
 
+------------------------------------------------------------------
+-- push: pkt-lines, the ref advertisement, packs
+------------------------------------------------------------------
+
+local KIND_CODES: {Git.Kind:integer} = { commit = 1, tree = 2, blob = 3, tag = 4 }
+--- The most bytes one pkt-line may hold, its 4 length digits too.
+local MAX_PKT <const> = 65520
+--- The most bytes of a reply `push` reads: a remote's refs can be many.
+local MAX_REPLY <const> = 1 << 26
+
+--- `line` as a pkt-line: its length, with the 4 digits, as hex.
+local function pkt(line: string): string
+  return ("%04x"):format(#line + 4) .. line
+end
+
+--- The pkt-lines of `data`, each without its trailing newline, a flush
+--- as "". `what` names the data in a refusal. An empty pkt-line
+--- ("0004"), which git sends none of, is refused.
+local function pkt_lines(data: string, what: string): ({string}) | (nil, Failure)
+  local out: mut {string} = {}
+  local at = 1
+  while at <= #data do
+    local digits = data:sub(at, at + 3)
+    local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
+    if n == nil or (n ~= 0 and n <= 4) or n > MAX_PKT or at + math.max(n, 4) - 1 > #data then
+      return refuse(what .. " is not pkt-lines at byte " .. tostring(at))
+    end
+    if n == 0 then
+      out[#out + 1] = ""
+      at = at + 4
+    else
+      out[#out + 1] = (data:sub(at + 4, at + n - 1):gsub("\n$", ""))
+      at = at + n
+    end
+  end
+  return out
+end
+
+--- What a remote's `git-receive-pack` advertises.
+local record Advertisement
+  --- Each ref's oid, by full name.
+  refs: {string:string}
+  --- Objects the remote holds through its alternates (`.have` lines).
+  haves: {string}
+  --- The capabilities, by name (`report-status`, `atomic`).
+  caps: {string:boolean}
+end
+
+local function parse_advertisement(body: string, url: string): (Advertisement) | (nil, Failure)
+  local lines, trouble = pkt_lines(body, url .. "'s refs")
+  if lines == nil then return nil, trouble end
+  if lines[1] ~= "# service=git-receive-pack" or lines[2] ~= "" then
+    return refuse(url .. " sent no git-receive-pack advertisement")
+  end
+  local refs: mut {string:string} = {}
+  local haves: mut {string} = {}
+  local caps: mut {string:boolean} = {}
+  for i = 3, #lines do
+    local line = lines[i]!
+    if line == "" then break end
+    if i == 3 then
+      local nul = line:find("\0", 1, true)
+      if nul == nil then return refuse(url .. "'s first ref names no capabilities") end
+      for cap in line:sub(nul + 1):gmatch("%S+") do caps[(cap:gsub("=.*", ""))] = true end
+      line = line:sub(1, nul - 1)
+    end
+    local oid, name = line:match("^(%x+) (.+)$")
+    if line:find("^shallow ") ~= nil then
+      -- A pack is cut against the haves' whole history, which a shallow
+      -- remote lacks.
+      return refuse(url .. " is a shallow repository")
+    elseif oid == nil or name == nil or not is_oid(oid) then
+      return refuse(url .. " sent a malformed ref line: " .. line:sub(1, 100))
+    elseif name == ".have" then
+      haves[#haves + 1] = oid
+    elseif name ~= "capabilities^{}" then
+      refs[name] = oid
+    end
+  end
+  return { refs = refs, haves = haves, caps = caps }
+end
+
+--- The header of one pack entry: the kind's code and the size, 4 bits
+--- in the first byte and 7 in each one after.
+local function pack_entry_header(code: integer, size: integer): string
+  local out: mut {string} = {}
+  local b = (code << 4) | (size & 15)
+  size = size >> 4
+  while size > 0 do
+    out[#out + 1] = string.char(b | 0x80)
+    b = size & 0x7f
+    size = size >> 7
+  end
+  out[#out + 1] = string.char(b)
+  return table.concat(out)
+end
+
 local class Repository is Git.Repo
   gitdir: string
   commondir: string
@@ -1441,6 +1593,8 @@ local class Repository is Git.Repo
   --- The index file: `gitdir`/index, or GIT_INDEX_FILE.
   index_file: string
   config: Config
+  --- Only the repository's own files (no global or system file): what a read that must not depend on the user's host takes.
+  local_config: Config
   --- Every object directory: the repository's, then its alternates.
   object_dirs: {string}
   --- The packs of each object directory, read when first needed.
@@ -1910,7 +2064,10 @@ local class Repository is Git.Repo
     if pb == nil then return nil, ptb end
     if pa == pb then return pa end
     local shallow = self:shallow_set()
-    -- Each commit carries the sides it was reached from (1: a, 2: b); the newest commit that both sides reach is the base.
+    -- git's paint_down_to_common: each commit carries the sides it was reached from (1: a, 2: b); one both sides
+    -- reach is a result and goes stale, so what lies under it is painted stale in turn, and the walk stops once
+    -- only stale commits are left. With clock skew a result may come after a commit that is one of its ancestors,
+    -- so the results are then thinned of any that another result reaches.
     local flags: mut {string:integer} = { [pa] = 1, [pb] = 2 }
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
@@ -1933,15 +2090,26 @@ local class Repository is Git.Repo
     if started == nil then return nil, strouble end
     local also, atrouble = enqueue(pb)
     if also == nil then return nil, atrouble end
-    while #queue > 0 do
+    local STALE = 4
+    local results: mut {string:boolean} = {}
+    local function live(): boolean
+      for _, q in ipairs(queue) do
+        if (flags[q.oid] or 0) & STALE == 0 then return true end
+      end
+      return false
+    end
+    while live() do
       local c = table.remove(queue, 1)!
       queued[c.oid] = nil
-      local f = flags[c.oid] or 0
-      if f == 3 then return c.oid end
+      local f = (flags[c.oid] or 0) & 7
+      if f & 3 == 3 then
+        results[c.oid] = true
+        f = f | STALE
+      end
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
           local had = flags[parent] or 0
-          if had | f ~= had then
+          if had & f ~= f then
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, etrouble = enqueue(parent)
@@ -1951,11 +2119,57 @@ local class Repository is Git.Repo
         end
       end
     end
-    return false
+    local best: Git.Commit? = nil
+    local alive: mut {Git.Commit} = {}
+    for oid in pairs(results) do
+      if flags[oid]! & STALE == 0 and known[oid] ~= nil then
+        alive[#alive + 1] = known[oid]!
+      end
+    end
+    -- A result another result reaches is no best base.
+    local function reaches(from: string, target: string): (boolean) | (nil, Failure)
+      local seen: mut {string:boolean} = { [from] = true }
+      local todo: mut {string} = { from }
+      while #todo > 0 do
+        local oid = table.remove(todo)!
+        if oid == target then return true end
+        if shallow[oid] == nil then
+          local c, trouble = self:commit_info(oid)
+          if c == nil then return nil, trouble end
+          for _, parent in ipairs(c.parents) do
+            if seen[parent] == nil then
+              seen[parent] = true
+              todo[#todo + 1] = parent
+            end
+          end
+        end
+      end
+      return false
+    end
+    for _, c in ipairs(alive) do
+      local covered = false
+      if #alive > 1 then
+        for _, other in ipairs(alive) do
+          if other.oid ~= c.oid then
+            local got, rtrouble = reaches(other.oid, c.oid)
+            if got == nil then return nil, rtrouble end
+            if got then
+              covered = true
+              break
+            end
+          end
+        end
+      end
+      if not covered and (best == nil or c.committer.time > best.committer.time or
+          (c.committer.time == best.committer.time and c.oid < best.oid)) then best = c end
+    end
+    if best == nil then return false end
+    return best.oid
   end
 
   function is_shallow(self): boolean
-    return next(self:shallow_set()) ~= nil
+    local text, _ = Fs.read(self.commondir .. "/shallow")
+    return text ~= nil
   end
 
   function files(self, spec: string): ({string:Git.TreeEntry}) | (nil, Failure)
@@ -2280,18 +2494,23 @@ local class Repository is Git.Repo
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
+    local fold = config_bool(self.config, "core.ignorecase", false)
+    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
+    local function key(path: string): string
+      return if fold then path:lower() else path end
+    end
     for _, e in ipairs(index.entries) do
-      tracked[e.path] = true
-      if e.mode == 0xE000 then gitlinks[e.path] = true end
+      local epath = key(e.path)
+      tracked[epath] = true
+      if e.mode == 0xE000 then gitlinks[epath] = true end
       local at = 0
       while true do
-        local slash = e.path:find("/", at + 1, true)
+        local slash = epath:find("/", at + 1, true)
         if slash == nil then break end
-        tracked_dirs[e.path:sub(1, slash - 1)] = true
+        tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
       end
     end
-    local fold = config_bool(self.config, "core.ignorecase", false)
     local base_rules: mut {IgnoreRule} = {}
     local excludes = config_get(self.config, "core.excludesfile")
     if excludes == nil then
@@ -2339,15 +2558,15 @@ local class Repository is Git.Repo
         local kind = kinds[name]!
         if name ~= ".git" then
           if kind == "dir" then
-            if gitlinks[path] == nil and not is_ignored(rules, path, true, fold) then
-              if tracked_dirs[path] == nil and holds_repository(full .. "/" .. name) then
+            if gitlinks[key(path)] == nil and not is_ignored(rules, path, true, fold) then
+              if tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
                 found[#found + 1] = path .. "/"
               else
                 local ok, wtrouble = walk(path .. "/", rules)
                 if not ok then return nil, wtrouble end
               end
             end
-          elseif tracked[path] == nil and not is_ignored(rules, path, false, fold) then
+          elseif tracked[key(path)] == nil and not is_ignored(rules, path, false, fold) then
             found[#found + 1] = path
           end
         end
@@ -2366,18 +2585,23 @@ local class Repository is Git.Repo
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
+    local fold = config_bool(self.local_config, "core.ignorecase", false)
+    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
+    local function key(path: string): string
+      return if fold then path:lower() else path end
+    end
     for _, e in ipairs(index.entries) do
-      tracked[e.path] = true
-      if e.mode == 0xE000 then gitlinks[e.path] = true end
+      local epath = key(e.path)
+      tracked[epath] = true
+      if e.mode == 0xE000 then gitlinks[epath] = true end
       local at = 0
       while true do
-        local slash = e.path:find("/", at + 1, true)
+        local slash = epath:find("/", at + 1, true)
         if slash == nil then break end
-        tracked_dirs[e.path:sub(1, slash - 1)] = true
+        tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
       end
     end
-    local fold = config_bool(self.config, "core.ignorecase", false)
     local found: mut {string} = {}
     local function walk(dir: string, inherited: {IgnoreRule}): (true) | (nil, Failure)
       local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
@@ -2407,17 +2631,17 @@ local class Repository is Git.Repo
         local kind = kinds[name]!
         if name ~= ".git" then
           if kind == "dir" then
-            if gitlinks[path] == nil then
-              if tracked_dirs[path] == nil and is_ignored(rules, path, true, fold) then
+            if gitlinks[key(path)] == nil then
+              if tracked_dirs[key(path)] == nil and is_ignored(rules, path, true, fold) then
                 found[#found + 1] = path .. "/"
-              elseif tracked_dirs[path] == nil and holds_repository(full .. "/" .. name) then
+              elseif tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
                 -- A nested repository is not this one's to read.
               else
                 local ok, wtrouble = walk(path .. "/", rules)
                 if not ok then return nil, wtrouble end
               end
             end
-          elseif tracked[path] == nil and is_ignored(rules, path, false, fold) then
+          elseif tracked[key(path)] == nil and is_ignored(rules, path, false, fold) then
             found[#found + 1] = path
           end
         end
@@ -2428,6 +2652,127 @@ local class Repository is Git.Repo
     if not ok then return nil, trouble end
     table.sort(found)
     return found
+  end
+
+  --- The text of what `r` records or the worktree holds, for a diff: a blob's bytes, or a submodule's commit line.
+  function diff_side(self, r: Recorded?, blob: string?): (string) | (nil, Failure)
+    if r == nil then return "" end
+    if r.mode == 0xE000 then return "Subproject commit " .. Codec.hex(r.oid) .. "\n" end
+    if blob ~= nil then return blob end
+    local object, trouble = self:read(Codec.hex(r.oid))
+    if object == nil then return nil, trouble end
+    if object.kind ~= "blob" then return refuse("is not a blob", Codec.hex(r.oid)) end
+    return object.data
+  end
+
+  function diff(self, paths?: {string}): (string) | (nil, Failure)
+    local Diff = require("cosmic.diff")
+    local status, strouble = self:status()
+    if status == nil then return nil, strouble end
+    local changed: mut {string:boolean} = {}
+    for _, c in ipairs(status.staged) do changed[c.path] = true end
+    for _, c in ipairs(status.unstaged) do changed[c.path] = true end
+    local wanted: mut {string:boolean} = {}
+    if paths == nil or #paths == 0 then
+      wanted = changed
+    else
+      for _, given in ipairs(paths) do
+        local named = given:gsub("^%./", ""):gsub("/+$", "")
+        if named == "." then named = "" end
+        for path in pairs(changed) do
+          if named == "" or path == named or path:sub(1, #named + 1) == named .. "/" then
+            wanted[path] = true
+          end
+        end
+      end
+    end
+    local ordered: mut {string} = {}
+    for path in pairs(wanted) do ordered[#ordered + 1] = path end
+    table.sort(ordered)
+    local recorded: mut {string:Recorded} = {}
+    local head, htrouble = self:head()
+    if head == nil then return nil, htrouble end
+    if head ~= false then
+      local c, ctrouble = self:commit_info(head)
+      if c == nil then return nil, ctrouble end
+      local ok, ftrouble = self:flatten(c.tree, "", recorded)
+      if not ok then return nil, ftrouble end
+    end
+    local function abbrev(r: Recorded?): string
+      if r == nil then return "0000000" end
+      return Codec.hex(r.oid):sub(1, 7)
+    end
+    -- One side's file: its mode and bytes; a submodule's directory is its HEAD commit.
+    local function now(path: string): (Seen) | (nil, Failure)
+      local full = self.worktree .. "/" .. path
+      local st, _ = sys.lstat(full)
+      if st ~= nil and st.kind == "dir" and holds_repository(full) then
+        local sub = submodule_head(full)
+        if sub == nil then return {} end
+        return { recorded = { mode = 0xE000, oid = raw_of(sub) } }
+      end
+      local seen, trouble = self:hash_worktree(path, if recorded[path] ~= nil then recorded[path]!.mode else nil end)
+      if seen == nil then return nil, trouble end
+      return seen
+    end
+    local out: mut {string} = {}
+    -- One diff of `path` from `old` to `new` (either may be nil: absent).
+    local function one(path: string, old: Recorded?, old_text: string?, new: Recorded?, new_text: string?)
+      local head_lines: mut {string} = { "diff --git a/" .. path .. " b/" .. path }
+      if old == nil and new ~= nil then
+        head_lines[#head_lines + 1] = string.format("new file mode %o", new.mode)
+      elseif new == nil and old ~= nil then
+        head_lines[#head_lines + 1] = string.format("deleted file mode %o", old.mode)
+      elseif old ~= nil and new ~= nil and old.mode ~= new.mode then
+        head_lines[#head_lines + 1] = string.format("old mode %o", old.mode)
+        head_lines[#head_lines + 1] = string.format("new mode %o", new.mode)
+      end
+      local same_oid = old ~= nil and new ~= nil and old.oid == new.oid
+      if not same_oid then
+        local line = "index " .. abbrev(old) .. ".." .. abbrev(new)
+        if old ~= nil and new ~= nil and old.mode == new.mode then
+          line = line .. string.format(" %o", new.mode)
+        end
+        head_lines[#head_lines + 1] = line
+      end
+      local before = old_text or ""
+      local after = new_text or ""
+      if not same_oid and (before:find("\0", 1, true) ~= nil or after:find("\0", 1, true) ~= nil) then
+        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else "a/" .. path end) ..
+          " and " .. (if new == nil then "/dev/null" else "b/" .. path end) .. " differ"
+        local text = table.concat(head_lines, "\n") .. "\n"
+        out[#out + 1] = text
+        return
+      end
+      local hunks: {Diff.Hunk} = {}
+      if not same_oid then hunks = Diff.lines(before, after) end
+      local names: Diff.Names = {
+        old_name = if old == nil then "/dev/null" else "a/" .. path end,
+        new_name = if new == nil then "/dev/null" else "b/" .. path end,
+      }
+      local text = table.concat(head_lines, "\n") .. "\n" .. Diff.unified(hunks, names)
+      out[#out + 1] = text
+    end
+    for _, path in ipairs(ordered) do
+      local old = recorded[path]
+      local seen, ntrouble = now(path)
+      if seen == nil then return nil, ntrouble end
+      local new, new_blob = seen.recorded, seen.blob
+      local old_text, otrouble = self:diff_side(old, nil)
+      if old_text == nil then return nil, otrouble end
+      local new_text, wtrouble = self:diff_side(new, new_blob)
+      if new_text == nil then return nil, wtrouble end
+      if old ~= nil and new ~= nil and old.oid == new.oid and old.mode == new.mode then
+        -- Staged, then put back as HEAD has it: git writes nothing.
+      elseif old ~= nil and new ~= nil and old.mode & 0xF000 ~= new.mode & 0xF000 then
+        -- A change of type is a deletion and an addition, as git writes it.
+        one(path, old, old_text, nil, nil)
+        one(path, nil, nil, new, new_text)
+      elseif old ~= nil or new ~= nil then
+        one(path, old, old_text, new, new_text)
+      end
+    end
+    return table.concat(out)
   end
 
   --- `path` as an index path: relative to the top of the worktree,
@@ -2741,6 +3086,343 @@ local class Repository is Git.Repo
     if not ok then return nil, utrouble end
     return oid
   end
+
+  ----------------------------------------------------------------
+  -- push
+  ----------------------------------------------------------------
+
+  -- TODO: apply url.<base>.insteadOf and pushInsteadOf once a remote
+  -- the agent pushes to is configured with them.
+  function remote_url(self, name: string): string?
+    return config_get(self.config, "remote." .. name .. ".pushurl") or
+      config_get(self.config, "remote." .. name .. ".url")
+  end
+
+  --- The commits `tips` reach and `haves` do not, each a commit oid. It
+  --- walks newest first by committer time, as merge_base does, and
+  --- stops once every commit left to visit is reached from a have: a
+  --- clock skew can then leave in a commit a have reaches, never leave
+  --- out one it does not.
+  function new_commits(self, tips: {string}, haves: {string}): ({Git.Commit}) | (nil, Failure)
+    local shallow = self:shallow_set()
+    -- 1: reached from a tip; 2: reached from a have.
+    local flags: mut {string:integer} = {}
+    local known: mut {string:Git.Commit} = {}
+    local queued: mut {string:boolean} = {}
+    local queue: mut {Git.Commit} = {}
+    local function enqueue(oid: string): (true) | (nil, Failure)
+      local c = known[oid]
+      if c == nil then
+        local read, trouble = self:commit_info(oid)
+        if read == nil then return nil, trouble end
+        known[oid] = read
+        c = read
+      end
+      local i = #queue + 1
+      while i > 1 and queue[i - 1]!.committer.time < c.committer.time do i = i - 1 end
+      table.insert(queue, i, c)
+      queued[oid] = true
+      return true
+    end
+    local function seed(oids: {string}, bit: integer): (true) | (nil, Failure)
+      for _, oid in ipairs(oids) do
+        flags[oid] = (flags[oid] or 0) | bit
+        if queued[oid] == nil then
+          local ok, trouble = enqueue(oid)
+          if ok == nil then return nil, trouble end
+        end
+      end
+      return true
+    end
+    local seeded, strouble = seed(tips, 1)
+    if seeded == nil then return nil, strouble end
+    local also, atrouble = seed(haves, 2)
+    if also == nil then return nil, atrouble end
+    local interesting = 0
+    for _, c in ipairs(queue) do
+      if flags[c.oid] == 1 then interesting = interesting + 1 end
+    end
+    while interesting > 0 do
+      local c = table.remove(queue, 1)!
+      queued[c.oid] = nil
+      local f = flags[c.oid]!
+      if f == 1 then interesting = interesting - 1 end
+      if shallow[c.oid] == nil then
+        for _, parent in ipairs(c.parents) do
+          local had = flags[parent] or 0
+          if had | f ~= had then
+            if had == 1 and queued[parent] == true then interesting = interesting - 1 end
+            flags[parent] = had | f
+            if queued[parent] == nil then
+              local ok, trouble = enqueue(parent)
+              if ok == nil then return nil, trouble end
+            end
+            if had | f == 1 then interesting = interesting + 1 end
+          end
+        end
+      end
+    end
+    local out: mut {Git.Commit} = {}
+    for oid, f in pairs(flags) do
+      if f == 1 then out[#out + 1] = known[oid]! end
+    end
+    table.sort(out, function(a: Git.Commit, b: Git.Commit): boolean return a.oid < b.oid end)
+    return out
+  end
+
+  --- Adds to `into` the tree `oid` and what it holds, leaving out an
+  --- object one of the `bases` (trees at the same path) holds at the
+  --- same name, and each oid `sent` already has. Submodules' commits
+  --- are not in this store and are left out.
+  function tree_objects(self, oid: string, bases: {string}, sent: mut {string:boolean},
+                        into: mut {string}): (true) | (nil, Failure)
+    if sent[oid] == true then return true end
+    for _, base in ipairs(bases) do
+      if base == oid then return true end
+    end
+    sent[oid] = true
+    into[#into + 1] = oid
+    local entries, trouble = self:tree(oid)
+    if entries == nil then return nil, trouble end
+    local base_entries: mut {{string:Git.TreeEntry}} = {}
+    for _, base in ipairs(bases) do
+      local list, btrouble = self:tree(base)
+      if list == nil then return nil, btrouble end
+      local by_name: mut {string:Git.TreeEntry} = {}
+      for _, e in ipairs(list) do by_name[e.name] = e end
+      base_entries[#base_entries + 1] = by_name
+    end
+    for _, e in ipairs(entries) do
+      if e.mode ~= "160000" and sent[e.oid] == nil then
+        local same = false
+        local subs: mut {string} = {}
+        for _, by_name in ipairs(base_entries) do
+          local be = by_name[e.name]
+          if be ~= nil then
+            if be.oid == e.oid then
+              same = true
+            elseif be.mode == "40000" then
+              subs[#subs + 1] = be.oid
+            end
+          end
+        end
+        if same then
+          -- the base holds it, and so does the remote
+        elseif e.mode == "40000" then
+          local ok, strouble = self:tree_objects(e.oid, subs, sent, into)
+          if ok == nil then return nil, strouble end
+        else
+          sent[e.oid] = true
+          into[#into + 1] = e.oid
+        end
+      end
+    end
+    return true
+  end
+
+  function pack(self, tips: {string}, haves: {string}): (string, integer) | (nil, Failure)
+    local tip_commits: mut {string} = {}
+    for _, spec in ipairs(tips) do
+      local oid, trouble = self:rev(spec)
+      if oid == nil then return nil, trouble end
+      local peeled, ptrouble = self:peel(oid)
+      if peeled == nil then return nil, ptrouble end
+      if peeled ~= oid then return refuse("pack takes commits, and " .. spec .. " is a tag") end
+      tip_commits[#tip_commits + 1] = peeled
+    end
+    local have_commits: mut {string} = {}
+    for _, oid in ipairs(haves) do
+      local peeled, trouble = self:peel(oid)
+      if peeled == nil then return nil, trouble end
+      have_commits[#have_commits + 1] = peeled
+    end
+    local commits, wtrouble = self:new_commits(tip_commits, have_commits)
+    if commits == nil then return nil, wtrouble end
+    local shallow = self:shallow_set()
+    local sent: mut {string:boolean} = {}
+    local oids: mut {string} = {}
+    for _, c in ipairs(commits) do
+      sent[c.oid] = true
+      oids[#oids + 1] = c.oid
+      local bases: mut {string} = {}
+      if shallow[c.oid] == nil then
+        for _, parent in ipairs(c.parents) do
+          local pc, trouble = self:commit_info(parent)
+          if pc == nil then return nil, trouble end
+          bases[#bases + 1] = pc.tree
+        end
+      end
+      local ok, trouble = self:tree_objects(c.tree, bases, sent, oids)
+      if ok == nil then return nil, trouble end
+    end
+    local parts: mut {string} = { "PACK", string.pack(">I4I4", 2, #oids) }
+    for _, oid in ipairs(oids) do
+      local object, trouble = self:read(oid)
+      if object == nil then return nil, trouble end
+      local packed, ctrouble = Compress.encode("zlib", object.data)
+      if packed == nil then return nil, ctrouble end
+      parts[#parts + 1] = pack_entry_header(KIND_CODES[object.kind]!, #object.data)
+      parts[#parts + 1] = packed
+    end
+    local body = table.concat(parts)
+    return body .. Hash.digest("sha1", body), #oids
+  end
+
+  function push(self, url: string, updates: {Git.Update}, opts: Git.PushOptions): (true) | (nil, Failure)
+    local Http = require("cosmic.http")
+    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
+    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
+      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
+    end
+    local base = (url:gsub("/+$", ""))
+    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+    for k, v in pairs(opts.headers or {}) do headers[k] = v end
+    -- One request, read whole; what it wrote goes to `opts.sent`. A
+    -- redirect is not followed: a POST it turned into a GET would not push.
+    local function exchange(target: string, how: Http.OpenOptions): (Http.Body) | (nil, Failure)
+      local response, trouble = Http.open(target, how)
+      if response == nil then return nil, trouble end
+      local parts: mut {string} = {}
+      local got = 0
+      while true do
+        local chunk, rtrouble = response:read(65536)
+        if chunk == nil then
+          local _, _ = response:close()
+          return nil, rtrouble
+        end
+        if chunk == false then break end
+        got = got + #chunk
+        if got > MAX_REPLY then
+          local _, _ = response:close()
+          return refuse(target .. " sent more than " .. tostring(MAX_REPLY // (1 << 20)) .. " MiB")
+        end
+        parts[#parts + 1] = chunk
+      end
+      local record_to = opts.sent
+      if record_to ~= nil then
+        local wrote = response:sent()
+        record_to[#record_to + 1] = wrote
+      end
+      local _, _ = response:close()
+      if response.status // 100 == 3 then
+        return refuse(target .. " redirects to " .. tostring(response.headers["location"]) ..
+            "; push to that URL")
+      end
+      return { status = response.status, body = table.concat(parts), headers = response.headers }
+    end
+    local got, gtrouble = exchange(base .. "/info/refs?service=git-receive-pack", {
+      headers = headers, timeout_ns = opts.timeout_ns, script = opts.script, follow = false,
+    })
+    if got == nil then return nil, gtrouble end
+    if got.status == 401 or got.status == 403 or got.status == 404 then
+      -- GitHub answers 404 for a repository the credentials cannot see.
+      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
+          tostring(got.status) .. ")")
+    end
+    if got.status ~= 200 then return refuse(url .. " answered status " .. tostring(got.status)) end
+    if (got.headers["content-type"] or ""):find("^application/x%-git%-receive%-pack%-advertisement") == nil then
+      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
+          tostring(got.headers["content-type"]) .. ")")
+    end
+    local ad, atrouble = parse_advertisement(got.body, url)
+    if ad == nil then return nil, atrouble end
+    if ad.caps["report-status"] == nil then
+      return refuse(url .. " does not offer report-status")
+    end
+    if #updates > 1 and ad.caps["atomic"] == nil then
+      return refuse(url .. " does not offer atomic, so it could set some refs and not others; push one at a time")
+    end
+    local commands: mut {string} = {}
+    local tips: mut {string} = {}
+    local named: mut {string:boolean} = {}
+    for _, u in ipairs(updates) do
+      if u.ref:find("^refs/") == nil or not valid_ref(u.ref) then
+        return refuse("not a full ref name: " .. u.ref)
+      end
+      if named[u.ref] ~= nil then return refuse(u.ref .. " is in the updates twice") end
+      named[u.ref] = true
+      local new, ntrouble = self:rev(u.new)
+      if new == nil then return nil, ntrouble end
+      local peeled, ptrouble = self:peel(new)
+      if peeled == nil then return nil, ptrouble end
+      if peeled ~= new then return refuse("push sends commits, and " .. u.new .. " is a tag") end
+      local there = ad.refs[u.ref]
+      if there ~= u.old and there ~= new then
+        if there == nil then
+          return refuse(u.ref .. " is not on " .. url .. ", and the update expects " .. u.old!)
+        elseif u.old == nil then
+          return refuse(u.ref .. " is on " .. url .. " already, at " .. there)
+        end
+        return refuse(u.ref .. " is at " .. there .. " on " .. url .. ", not " .. u.old)
+      end
+      if there ~= new then
+        commands[#commands + 1] = (there or ZERO_OID) .. " " .. new .. " " .. u.ref
+        tips[#tips + 1] = new
+      end
+    end
+    if #commands == 0 then return true end
+    local haves: mut {string} = {}
+    for _, oid in pairs(ad.refs) do
+      if self:has(oid) then
+        local peeled, _ = self:peel(oid)
+        if peeled ~= nil then haves[#haves + 1] = peeled end
+      end
+    end
+    for _, oid in ipairs(ad.haves) do
+      if self:has(oid) then
+        local peeled, _ = self:peel(oid)
+        if peeled ~= nil then haves[#haves + 1] = peeled end
+      end
+    end
+    local data, ptrouble = self:pack(tips, haves)
+    if data == nil then return nil, ptrouble end
+    local caps = "report-status agent=git/cosmic"
+    if #commands > 1 then
+      caps = "report-status atomic agent=git/cosmic"
+    end
+    local request: mut {string} = { pkt(commands[1]! .. "\0" .. caps) }
+    for i = 2, #commands do request[#request + 1] = pkt(commands[i]!) end
+    request[#request + 1] = "0000"
+    request[#request + 1] = data
+    local post_headers: mut {string:string} = {}
+    for k, v in pairs(headers) do post_headers[k] = v end
+    post_headers["Content-Type"] = "application/x-git-receive-pack-request"
+    post_headers["Accept"] = "application/x-git-receive-pack-result"
+    local script = opts.script
+    if script ~= nil then script = { table.unpack(script, 2) } end
+    local sent, strouble = exchange(base .. "/git-receive-pack", {
+      method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, script = script,
+      body = table.concat(request), follow = false,
+    })
+    if sent == nil then return nil, strouble end
+    if sent.status ~= 200 then
+      return refuse(url .. " answered the push with status " .. tostring(sent.status))
+    end
+    local report, rtrouble = pkt_lines(sent.body, url .. "'s report")
+    if report == nil then return nil, rtrouble end
+    if report[1] ~= "unpack ok" then
+      return refuse(url .. " could not unpack the push: " .. (report[1] or "no report"))
+    end
+    local done: mut {string:boolean} = {}
+    local refused: mut {string} = {}
+    for i = 2, #report do
+      local line = report[i]!
+      if line == "" then break end
+      local ok_ref = line:match("^ok (.+)$")
+      local ng_ref, why = line:match("^ng (%S+) ?(.*)$")
+      if ok_ref ~= nil then
+        done[ok_ref] = true
+      elseif ng_ref ~= nil then
+        refused[#refused + 1] = ng_ref .. " (" .. (if why ~= nil and why ~= "" then why else "no reason given" end) .. ")"
+      end
+    end
+    for _, command in ipairs(commands) do
+      local ref = command:sub(83)
+      if done[ref] == nil and #refused == 0 then refused[#refused + 1] = ref .. " (no report)" end
+    end
+    if #refused > 0 then return refuse(url .. " refused " .. table.concat(refused, ", ")) end
+    return true
+  end
 end
 
 ------------------------------------------------------------------
@@ -2899,7 +3581,7 @@ function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
     end
   end
   local repo: Repository = {
-    gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config,
+    gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
     object_dirs = object_dirs, packs = nil, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo

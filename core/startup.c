@@ -331,7 +331,9 @@ static uid_t overflow_uid (void) {
   return (uid_t)value;
 }
 
-/* Why the cache entry this core runs from, in the leaf `directory`, may not
+/* `*foreign` is set where the leaf is an unmapped user's, accepted only in
+ * root's shared cores directory: its entry is hashed every start.
+ * Why the cache entry this core runs from, in the leaf `directory`, may not
  * run, or NULL where it may: what a warm launch takes on trust, since its
  * shell sees no mode or length (build/launcher.tl). The leaf is this
  * user's, or root's, and no group or others can write it, so no one else
@@ -343,14 +345,21 @@ static uid_t overflow_uid (void) {
  * leaf's owner can have put it there, and the launcher's warm start runs
  * only a file this user owns. A leaf that fails is refused as the launcher
  * refuses it; an entry that fails is refused by [`entry_refusal`]. */
+/* The only place a leaf of an unmapped user is trusted: root's copies of
+ * the core (cosmic/child/hold.tl), in /run, which only root writes. */
+#define SHARED_CORES_LEAF "/run/cosmic-sandbox-cores"
+
 static const char *cache_refusal (const char *directory, const char *stamp,
                                   const struct stat *core_stat,
-                                  uint64_t length) {
+                                  uint64_t length, bool *foreign) {
   static char why[2 * COSMIC_ARTIFACT_PATH_CAPACITY + 256];
   struct stat leaf;
   uid_t user = geteuid();
+  *foreign = false;
   if (lstat(directory, &leaf) != 0 || !S_ISDIR(leaf.st_mode) ||
-      (leaf.st_uid != user && leaf.st_uid != 0)) {
+      !cosmic_cache_leaf_trusted(leaf.st_uid, user, overflow_uid(),
+                                 namespaced(), foreign) ||
+      (*foreign && strcmp(directory, SHARED_CORES_LEAF) != 0)) {
     snprintf(why, sizeof why,
              "cache leaf is not a directory this user owns: %s", directory);
     return why;
@@ -369,8 +378,18 @@ static const char *cache_refusal (const char *directory, const char *stamp,
    * a root it cannot name (the overflow uid). Either way only root writes
    * or changes it, and its digest is checked below unless a stamp holds. */
   mode_t mode = core_stat->st_mode & 07777;
-  if (mode != 0500 && !(mode == 0555 && cosmic_cache_roots_entry(core_stat->st_uid, leaf.st_uid, user,
-                                      overflow_uid(), namespaced()))) {
+  /* A leaf of an unmapped user (root's, under isolate "proc") holds only
+   * root's 0555 copy, which is hashed on every start. */
+  if (*foreign && !(mode == 0555 && core_stat->st_uid == leaf.st_uid)) {
+    char reason[64];
+    snprintf(reason, sizeof reason, "is not a mode 0555 copy of the leaf's owner (mode %o)",
+             (unsigned)mode);
+    return entry_refusal(directory, stamp, reason);
+  }
+  if (mode != 0500 && !*foreign &&
+      !(mode == 0555 &&
+        cosmic_cache_roots_entry(core_stat->st_uid, leaf.st_uid, user,
+                                 overflow_uid(), namespaced()))) {
     char reason[64];
     snprintf(reason, sizeof reason, "is not mode 0500 (mode %o)",
              (unsigned)mode);
@@ -545,9 +564,10 @@ bool cosmic_startup_adopt (const struct cosmic_startup *startup,
   char stamp_directory[COSMIC_ARTIFACT_PATH_CAPACITY];
   bool stamped = stamp_path(selected, &core_stat, stamp, sizeof stamp,
                             stamp_directory, sizeof stamp_directory);
+  bool foreign_leaf = false;
   if (stamped) {
     const char *refused = cache_refusal(stamp_directory, stamp, &core_stat,
-                                        selected->length);
+                                        selected->length, &foreign_leaf);
     if (refused != NULL)
       return fail_adoption(artifact, core_fd, -1, error, refused);
   } else if ((uint64_t)core_stat.st_size != selected->length) {
@@ -558,8 +578,9 @@ bool cosmic_startup_adopt (const struct cosmic_startup *startup,
    * launcher that hashed the entry it hands over says so too. Only a cache
    * entry, in a leaf cache_refusal found no one else can write, is taken on
    * the launcher's word. */
-  bool fresh = stamped && stamp_holds(stamp, &core_stat);
-  bool hashed = fresh || (stamped && startup->launcher_hashed);
+  bool fresh = stamped && !foreign_leaf && stamp_holds(stamp, &core_stat);
+  bool hashed = fresh ||
+                (stamped && !foreign_leaf && startup->launcher_hashed);
   if (!hashed && !cosmic_sha256_range_matches(core_fd, 0,
                                              selected->length,
                                              selected->sha256)) {
@@ -583,7 +604,7 @@ bool cosmic_startup_adopt (const struct cosmic_startup *startup,
                "cached core to extract it again");
     return fail_adoption(artifact, core_fd, -1, error, corrupt);
   }
-  if (stamped && !fresh)
+  if (stamped && !fresh && !foreign_leaf)
     stamp_write(stamp, stamp_directory, &core_stat);
 
   int physical_fd = cosmic_executable_fd();
@@ -637,14 +658,20 @@ bool cosmic_database_bind (struct cosmic_artifact *artifact, const char *path,
                  stamp_path(&artifact->portable.selected, &core_stat, stamp,
                             sizeof stamp, stamp_directory,
                             sizeof stamp_directory);
-  bool fresh = stamped && stamp_holds(stamp, &core_stat);
+  /* A leaf of neither this user nor root (an unmapped user's, as root's
+   * is under isolate "proc") is never trusted for a stamp, or written. */
+  struct stat leaf_stat;
+  bool own_leaf = stamped && lstat(stamp_directory, &leaf_stat) == 0 &&
+                  (leaf_stat.st_uid == geteuid() || leaf_stat.st_uid == 0);
+  bool fresh = stamped && own_leaf && stamp_holds(stamp, &core_stat);
   if (fresh) artifact->core_checked = 1;
   if (!cosmic_artifact_core_matches(artifact)) {
     *error = "it was written for another core than this one: its "
              "core_sha256 differs from this core's digest";
     return false;
   }
-  if (stamped && !fresh) stamp_write(stamp, stamp_directory, &core_stat);
+  if (stamped && own_leaf && !fresh)
+    stamp_write(stamp, stamp_directory, &core_stat);
   memcpy(artifact->logical_path, path, length + 1);
   return true;
 }

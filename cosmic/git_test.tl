@@ -4,12 +4,17 @@
 --- of the commits these tests make with fixed names and dates, is held
 --- here as literals.
 
+local Compress = require("cosmic.compress")
+local Codec = require("cosmic.codec")
+local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Test = require("cosmic.test")
+local Child = require("cosmic.child")
+local fixture = require("build.child_lua_fixture")
 local Bench = require("cosmic.bench")
 
-Test.policy{ grants = { { path = "testdata/git", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" } } }
 
 --- HEAD, HEAD~1 and HEAD~2 of the scratch repository, its tag `v1`
 --- (an annotated tag, so its own object) and HEAD~2's a.txt.
@@ -197,6 +202,203 @@ local function test_merge_base_shallow_and_files(tmp: string)
   assert(now["dir/b.txt"] ~= nil and now["dir-x/c.txt"] ~= nil and now["dir"] == nil)
   local refused, _ = repo:merge_base("HEAD", "no-such-branch")
   assert(refused == nil)
+end
+
+--- Writes a commit of the empty tree as a loose object of the repository at `root`, with `parents` and the
+--- committer time `time`, as `git commit-tree` does, and returns its oid.
+local function raw_commit(root: string, parents: {string}, time: integer): string
+  local tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+  local lines: mut {string} = { "tree " .. tree }
+  for _, parent in ipairs(parents) do lines[#lines + 1] = "parent " .. parent end
+  local who = "Test <test@example.com> " .. tostring(time) .. " +0000"
+  lines[#lines + 1] = "author " .. who
+  lines[#lines + 1] = "committer " .. who
+  local body = table.concat(lines, "\n") .. "\n\nm" .. tostring(time) .. "\n"
+  local whole = "commit " .. tostring(#body) .. "\0" .. body
+  local oid = Codec.hex(assert(Hash.sha1dc(whole)))
+  local dir = root .. "/.git/objects/" .. oid:sub(1, 2)
+  assert(Fs.mkdirs(dir))
+  assert(Fs.write(dir .. "/" .. oid:sub(3), assert(Compress.encode("zlib", whole)), 0x124))
+  return oid
+end
+
+--- With clock skew a base's descendant can be older than its ancestor: `merge_base` still names the base git does (the
+--- newest of equally good ones in a criss-cross merge), and an empty `shallow` file marks a shallow repository.
+local function test_merge_base_with_skew_and_criss_cross(tmp: string)
+  local root = tmp .. "/skew"
+  empty(root, "main")
+  local o = raw_commit(root, {}, 1000)
+  local b = raw_commit(root, { o }, 2000)
+  local f = raw_commit(root, { o }, 1500)
+  local e = raw_commit(root, { b }, 50)
+  local d = raw_commit(root, { e, f }, 100000)
+  local a = raw_commit(root, { b }, 5000)
+  local repo = assert(Git.open(root, true))
+  -- Old-timed e hides the base b behind f, which reaches o first.
+  assert(repo:merge_base(a, d)! == b)
+  assert(repo:merge_base(d, a)! == b)
+  local x = raw_commit(root, { o }, 2000)
+  local y = raw_commit(root, { o }, 2100)
+  local m1 = raw_commit(root, { x, y }, 3000)
+  local m2 = raw_commit(root, { y, x }, 3100)
+  assert(repo:merge_base(m1, m2)! == y)
+  assert(repo:merge_base(m2, m1)! == y)
+  assert(not repo:is_shallow())
+  put(root, ".git/shallow", "")
+  assert(assert(Git.open(root, true)):is_shallow())
+end
+
+--- Runs the Teal `chunk` in a child of this program, in `cwd`, with `env` added to its environment and `args` as its
+--- `...`, and returns what it wrote to stdout: how a test sets the process environment (TZ, GIT_DIR, HOME).
+local function with_env(chunk: string, args: {string}, env: {string:string}, cwd: string): string
+  local started = fixture.lua(chunk, args, { timeout_ns = Child.FOREVER, cwd = cwd, env = env, stdout = "capture" })
+  local ran = assert(Child.run(started.argv, started.options))
+  assert(ran.ok, tostring(ran.stderr))
+  return ran.stdout or ""
+end
+
+--- `ignored` reads core.ignorecase from the repository's own files: a user's global configuration changes nothing, and
+--- the repository's own setting folds the rules' case and the tracked paths' case.
+local function test_ignored_ignores_the_global_ignorecase(tmp: string)
+  local root = tmp .. "/fold"
+  empty(root, "main")
+  put(root, ".gitignore", "*.log\nOut/\n")
+  put(root, "x.LOG", "x\n")
+  put(root, "OUT/gen.txt", "g\n")
+  put(root, "home/.gitconfig", "[core]\n\tignorecase = true\n")
+  local chunk = 'local Git = require("cosmic.git") local Fs = require("cosmic.fs") ' ..
+    'local found = assert(assert(Git.open(..., true)):ignored()) assert(Fs.put(1, table.concat(found, ",")))'
+  local plain = with_env(chunk, { root }, { HOME = tmp .. "/nowhere" }, tmp)
+  local from_home = with_env(chunk, { root }, { HOME = tmp .. "/fold/home", GIT_CONFIG_GLOBAL = tmp .. "/fold/home/.gitconfig" }, tmp)
+  assert(plain == "" and from_home == plain, plain .. " | " .. from_home)
+  local folded = tmp .. "/folded"
+  empty(folded, "main")
+  put(folded, ".git/config", "[core]\n\trepositoryformatversion = 0\n\tignorecase = true\n")
+  put(folded, ".gitignore", "*.log\nOut/\n")
+  put(folded, "x.LOG", "x\n")
+  put(folded, "OUT/gen.txt", "g\n")
+  local found = assert(assert(Git.open(folded, true)):ignored())
+  assert(table.concat(found, ",") == "OUT/,x.LOG", table.concat(found, ","))
+end
+
+--- The environment says where the repository is and what zone a commit is written in: GIT_DIR from a directory outside
+--- the tree, and TZ in the commit's offset.
+local function test_git_dir_and_tz_in_the_environment(tmp: string)
+  local root = tmp .. "/env"
+  empty(root, "main")
+  put(root, "a.txt", "a\n")
+  local chunk = 'local Git = require("cosmic.git") local Fs = require("cosmic.fs") ' ..
+    'local repo = assert(Git.open()) assert(repo:add({ "a.txt" })) ' ..
+    'local oid = assert(repo:commit({ message = "m", allow_empty = true })) ' ..
+    'assert(Fs.put(1, assert(repo:commit_info(oid)).committer.tz))'
+  local elsewhere = tmp .. "/elsewhere"
+  assert(Fs.mkdirs(elsewhere))
+  local tz = with_env(chunk, {}, { GIT_DIR = root .. "/.git", GIT_WORK_TREE = root, TZ = "PST8" }, elsewhere)
+  assert(tz == "-0800", tz)
+  local utc = with_env(chunk, {}, { GIT_DIR = root .. "/.git", GIT_WORK_TREE = root, TZ = "UTC0" }, elsewhere)
+  assert(utc == "+0000", utc)
+end
+
+--- An index with one submodule entry (mode 160000) and no checksum, which `read_index` accepts: `status` names the
+--- submodule modified once its checked-out commit differs from the recorded one.
+local function test_status_of_a_gitlink(tmp: string)
+  local root = tmp .. "/link"
+  empty(root, "main")
+  local recorded = string.rep("ab", 20)
+  local path = "sub"
+  local entry = string.pack(">I4I4I4I4I4I4I4I4I4I4c20I2", 0, 0, 0, 0, 0, 0, 0xE000 | 0, 0, 0, 0,
+    assert(Codec.unhex(recorded)), #path) .. path .. "\0"
+  entry = entry .. string.rep("\0", (8 - #entry % 8) % 8)
+  assert(Fs.write(root .. "/.git/index", "DIRC" .. string.pack(">I4I4", 2, 1) .. entry .. string.rep("\0", 20)))
+  local function sub_head(commit: string)
+    put(root, "sub/.git/HEAD", commit .. "\n")
+    assert(Fs.mkdirs(root .. "/sub/.git/objects"))
+    assert(Fs.mkdirs(root .. "/sub/.git/refs"))
+  end
+  sub_head(recorded)
+  local at_rest = assert(assert(Git.open(root, true)):status())
+  for _, c in ipairs(at_rest.unstaged) do
+    assert(c.path ~= "sub", "at_rest submodule listed " .. c.kind)
+  end
+  sub_head(string.rep("cd", 20))
+  local moved = assert(assert(Git.open(root, true)):status())
+  local kinds: mut {string} = {}
+  for _, c in ipairs(moved.unstaged) do kinds[#kinds + 1] = c.kind .. " " .. c.path end
+  assert(table.concat(kinds, ",") == "modified sub", table.concat(kinds, ","))
+end
+
+--- `diff` writes what `git diff HEAD` writes of the same changes (made here, and held as a literal): a modified, a new,
+--- an empty, a binary, a linked, an unterminated and a deleted file, and a mode change; a directory names its changes.
+local function test_diff_is_what_git_writes(tmp: string)
+  local root = scratch(tmp)
+  put(root, "a.txt", "changed\n")
+  put(root, "new.txt", "n\n")
+  put(root, "empty.txt", "")
+  put(root, "bin.dat", "bin\0x\n")
+  put(root, "nonl.txt", "no newline")
+  assert(Fs.symlink("a.txt", root .. "/link"))
+  assert(Fs.remove(root .. "/dir-x/c.txt"))
+  assert(Fs.chmod(root .. "/dir/b.txt", 0x1ED))
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "new.txt", "empty.txt", "link", "bin.dat", "nonl.txt" }))
+  local expected = table.concat({
+    "diff --git a/a.txt b/a.txt\n",
+    "index 9a72323..5ea2ed4 100644\n",
+    "--- a/a.txt\n",
+    "+++ b/a.txt\n",
+    "@@ -1,2 +1 @@\n",
+    "-one\n",
+    "-more\n",
+    "+changed\n",
+    "diff --git a/bin.dat b/bin.dat\n",
+    "new file mode 100644\n",
+    "index 0000000..67d4ba2\n",
+    "Binary files /dev/null and b/bin.dat differ\n",
+    "diff --git a/dir-x/c.txt b/dir-x/c.txt\n",
+    "deleted file mode 100644\n",
+    "index 2bdf67a..0000000\n",
+    "--- a/dir-x/c.txt\n",
+    "+++ /dev/null\n",
+    "@@ -1 +0,0 @@\n",
+    "-three\n",
+    "diff --git a/dir/b.txt b/dir/b.txt\n",
+    "old mode 100644\n",
+    "new mode 100755\n",
+    "diff --git a/empty.txt b/empty.txt\n",
+    "new file mode 100644\n",
+    "index 0000000..e69de29\n",
+    "diff --git a/link b/link\n",
+    "new file mode 120000\n",
+    "index 0000000..8d14cbf\n",
+    "--- /dev/null\n",
+    "+++ b/link\n",
+    "@@ -0,0 +1 @@\n",
+    "+a.txt\n",
+    "\\ No newline at end of file\n",
+    "diff --git a/new.txt b/new.txt\n",
+    "new file mode 100644\n",
+    "index 0000000..8ba3a16\n",
+    "--- /dev/null\n",
+    "+++ b/new.txt\n",
+    "@@ -0,0 +1 @@\n",
+    "+n\n",
+    "diff --git a/nonl.txt b/nonl.txt\n",
+    "new file mode 100644\n",
+    "index 0000000..20cbb4d\n",
+    "--- /dev/null\n",
+    "+++ b/nonl.txt\n",
+    "@@ -0,0 +1 @@\n",
+    "+no newline\n",
+    "\\ No newline at end of file\n",
+  })
+  local got = assert(repo:diff())
+  assert(got == expected, got)
+  local under = assert(repo:diff({ "dir-x", "dir/" }))
+  assert(under:find("diff --git a/dir-x/c.txt b/dir-x/c.txt\ndeleted file mode 100644\n", 1, true) == 1, under)
+  assert(under:find("old mode 100644\nnew mode 100755\n", 1, true) ~= nil and under:find("a.txt", 1, true) == nil, under)
+  -- "." names every path; a file staged and put back as HEAD has it is not a change.
+  assert(assert(repo:diff({ "." })) == got)
+  assert(assert(repo:diff({ "./" })) == got)
 end
 
 --- The first commit of an unborn branch has no parent and an initial

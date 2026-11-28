@@ -118,3 +118,57 @@ local function test_a_request_keeps_its_shape_build_and_cache_miss()
   assert(Sessions.last_reply(db, id) == "msg_9")
   assert(db:close())
 end
+
+--- A session reads as typed messages: text, thinking, tool calls and results, each reply with its cost.
+local function test_a_session_reads_as_typed_messages()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/w", "m", 0))
+  assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
+  assert(Sessions.add(db, id, { role = "assistant", content = {
+    { type = "thinking", thinking = "hm" }, { type = "text", text = "ok" },
+    { type = "tool_use", id = "c1", name = "run", input = { code = "1" } } } }, "m"))
+  assert(Sessions.add(db, id, { role = "user", content = {
+    { type = "tool_result", tool_use_id = "c1", content = "out", is_error = true } } }, "m"))
+  assert(Sessions.add(db, id, { role = "assistant", content = { { type = "text", text = "done" } } }, "m"))
+  assert(Sessions.request(db, id, { seq = 2, started = 0, ms = 7, model = "m", effort = "low", max_tokens = 1,
+    betas = "", system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = 3, output_tokens = 4,
+    cache_read = 5, cost = 0.25 }))
+  assert(Sessions.request(db, id, { seq = 4, started = 0, ms = 1, model = "m", effort = "low", max_tokens = 1,
+    betas = "", system = "s", status = 200, headers = "{}", shape = "{}" }))
+  local h = assert(Sessions.read(db, id))
+  assert(h.cwd == "/w" and h.model == "m" and #h.messages == 4 and h.cost == 0.25)
+  local first = assert(h.messages[1])
+  assert(first.role == "user" and #first.parts == 1 and assert(first.parts[1]).text == "hi" and first.usage == nil)
+  local second = assert(h.messages[2])
+  local kinds: mut {string} = {}
+  for _, p in ipairs(second.parts) do table.insert(kinds, p.kind) end
+  assert(table.concat(kinds, ",") == "thinking,text,tool_use")
+  local call = assert(second.parts[3])
+  assert(call.name == "run" and call.call == "c1" and call.input == '{"code":"1"}')
+  local usage = assert(second.usage)
+  assert(usage.ms == 7 and usage.input_tokens == 3 and usage.output_tokens == 4 and usage.cache_read == 5)
+  assert(usage.cost == 0.25)
+  local result = assert(assert(h.messages[3]).parts[1])
+  assert(result.kind == "tool_result" and result.text == "out" and result.is_error == true and result.call == "c1")
+  assert(assert(assert(h.messages[4]).usage).cost == nil)
+  local none, why = Sessions.read(db, 99)
+  assert(none == nil and why:find("no session 99", 1, true) ~= nil, why)
+  assert(db:close())
+end
+
+--- A reply asked for again adds to its message's usage, and the session's cost counts every request.
+local function test_a_message_sums_the_requests_that_made_it()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/", "m", 0))
+  assert(Sessions.add(db, id, { role = "assistant", content = "x" }, "m"))
+  for _ = 1, 2 do
+    assert(Sessions.request(db, id, { seq = 1, started = 0, ms = 5, model = "m", effort = "low", max_tokens = 1,
+      betas = "", system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = 2, output_tokens = 3,
+      cost = 0.5 }))
+  end
+  local h = assert(Sessions.read(db, id))
+  local usage = assert(assert(h.messages[1]).usage)
+  assert(usage.ms == 10 and usage.input_tokens == 4 and usage.output_tokens == 6 and usage.cost == 1.0)
+  assert(h.cost == 1.0)
+  assert(db:close())
+end

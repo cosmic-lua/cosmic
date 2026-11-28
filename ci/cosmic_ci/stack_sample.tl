@@ -32,6 +32,34 @@ local function captured(argv: {string}): string
   return out
 end
 
+--- Every process on Linux, a line each (`pid ppid pgid state command`), read from /proc: no host program is needed, and
+--- a minimal image's `ps` (busybox) takes other options than procps does. A process that ends as it is read is left out.
+local function proc_listing(): string
+  local names, why = Fs.list("/proc")
+  if names == nil then return "(/proc: " .. tostring(why) .. ")\n" end
+  local lines: mut {string} = {}
+  for _, name in ipairs(names) do
+    if name:match("^%d+$") ~= nil then
+      local stat, _ = Fs.read("/proc/" .. name .. "/stat")
+      -- `pid (comm) state ppid pgid ...`: comm may hold spaces and parens, so read from its last paren.
+      local state, ppid, pgid = (stat or ""):match("%)%s+(%S+)%s+(%d+)%s+(%d+)")
+      if state ~= nil then
+        local cmdline, _ = Fs.read("/proc/" .. name .. "/cmdline")
+        local command = ((cmdline or ""):gsub("%z", " "):gsub("%s+$", ""))
+        if command == "" then command = (stat or ""):match("%((.*)%)") or "" end
+        lines[#lines + 1] = name .. " " .. ppid! .. " " .. pgid! .. " " .. state .. " " .. command .. "\n"
+      end
+    end
+  end
+  return table.concat(lines)
+end
+
+--- Every process, a line each with the pid first and the parent second: from /proc on Linux, else `ps`.
+function StackSample.listing(darwin: boolean): string
+  if not darwin then return proc_listing() end
+  return captured({ "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" })
+end
+
 --- `root` and every process under it, by the parent each line of `listing` (`pid ppid ...`) names, `root` first.
 function StackSample.descendants(listing: string, root: integer): {integer}
   local children: mut {integer: mut {integer}} = {}
@@ -80,7 +108,7 @@ local function written(path: string, label: string, pid: integer)
   local began = Clock.monotonic_ns()
   local names, _ = sys.uname()
   local darwin = names ~= nil and names.sysname == "Darwin"
-  local listing = captured({ "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" })
+  local listing = StackSample.listing(darwin)
   local pids = StackSample.descendants(listing, pid)
   local parts: mut {string} = { label .. ": timed out; the processes under pid " .. tostring(pid) .. ":\n" }
   local mine: mut {integer: boolean} = {}

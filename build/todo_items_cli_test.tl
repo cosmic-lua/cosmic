@@ -1,0 +1,74 @@
+local Code = require("build.todo_code")
+local Fs = require("cosmic.fs")
+local Items = require("build.todo_items_cli")
+local Test = require("cosmic.test")
+
+--- Nothing beyond its closure: the tests write only to their own temp folders.
+Test.policy{}
+
+local ADD = {
+  "add", "--title", "json-skip-bom", "--area", "json", "--source", "a test",
+  "--what", "Decode skips a UTF-8 BOM at the start.",
+  "--why", "Files from Windows tools start with one.",
+  "--check", "cosmic/json_test.tl decodes a BOM file",
+}
+
+local function with_dir(dir: string, words: {string}): {string}
+  local argv: mut {string} = { "add", "--dir", dir }
+  for index = 2, #words do argv[#argv + 1] = words[index] end
+  return argv
+end
+
+local function test_items_add_list_show_and_done()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  assert(Items(with_dir(dir, ADD)) == 0)
+  assert(Items({ "list", "--dir", dir }) == 0)
+  assert(Items({ "show", "--dir", dir, "json-skip-bom" }) == 0)
+  assert(Items({ "search", "--dir", dir, "BOM" }) == 0)
+  assert(Items({ "done", "--dir", dir, "--ref", "#1", "json-skip-bom" }) == 0)
+  -- A second stamp is refused, not repeated.
+  assert(Items({ "done", "--dir", dir, "--ref", "#1", "json-skip-bom" }) ~= 0)
+end
+
+local function test_items_refuses_a_near_duplicate_and_an_unknown_command()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  assert(Items(with_dir(dir, ADD)) == 0)
+  assert(Items(with_dir(dir, ADD)) ~= 0)
+  assert(Items({ "nope" }) ~= 0)
+end
+
+local function a_tree(): function(): ({Code.Row}) | (nil, string)
+  return function(): ({Code.Row}) | (nil, string)
+    return Code.rows({
+      { path = "build/x.tl", line = 4, text = "split the boot once the pin moves to a release", date = "2026-01-01", commit = "abc" },
+      { path = "build/y.tl", line = 9, text = "tidy the other thing", date = "2026-02-01", commit = "def" },
+    })
+  end
+end
+
+local function test_items_promote_tracks_a_code_todo_and_check_follows_it()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  local rows = a_tree()()
+  assert(rows ~= nil and rows[1] ~= nil)
+  local key = rows[1].key
+  local tree = a_tree()
+  assert(Items({ "promote", "--dir", dir, "--title", "build-split-boot", "--area", "build", key }, tree) == 0)
+  -- A second promote of the same TODO is refused.
+  assert(Items({ "promote", "--dir", dir, "--title", "build-split-boot-again", "--area", "build", key }, tree) ~= 0)
+  assert(Items({ "code", "--dir", dir, "--unlogged" }, tree) == 0)
+  assert(Items({ "code", "--dir", dir, "--pin" }, tree) == 0)
+  assert(Items({ "show", "--dir", dir, "build-split-boot" }, tree) == 0)
+  assert(Items({ "search", "--dir", dir, "boot" }, tree) == 0)
+  -- Nothing drifted yet.
+  assert(Items({ "code", "--dir", dir, "--check" }, tree) == 0)
+  -- The TODO goes from the tree while its item is open: that is drift.
+  local gone = function(): ({Code.Row}) | (nil, string)
+    return Code.rows({ { path = "build/y.tl", line = 9, text = "tidy the other thing", date = "2026-02-01", commit = "def" } })
+  end
+  assert(Items({ "code", "--dir", dir, "--check" }, gone) ~= 0)
+end
+
+local function test_items_code_needs_a_tree()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  assert(Items({ "code", "--dir", dir }) ~= 0)
+end
