@@ -24,6 +24,7 @@ local work_schema = require("build.work_schema")
 local type Database = work_schema.Database
 local Child = require("cosmic.child")
 local Signal = require("cosmic.signal")
+local Code = require("build.todo_code")
 local Items = require("build.todo_items_cli")
 local Verb = require("cosmic.cli.todos")
 local Flags = require("cosmic.flags")
@@ -935,7 +936,22 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   if argv[2] == "items" then
     local rest: mut {string} = {}
     for index = 3, #argv do rest[#rest + 1] = argv[index] end
-    return Items(rest)
+    return Items(rest, function(): ({Code.Row}) | (nil, string)
+      local indexed, exit = todos.index(root, "", seen)
+      if indexed == nil then
+        return nil, "reading the tree's TODOs failed (exit " .. tostring(exit) .. ")"
+      end
+      local found: mut {Code.Source} = {}
+      for _, each in ipairs(indexed.all) do
+        local date, commit = "", ""
+        if each.commit ~= "" then
+          date = todos.date(each.author_time)
+          commit = (if each.boundary then "^" else "" end) .. each.commit:sub(1, 8)
+        end
+        found[#found + 1] = { path = each.file, line = each.line, text = each.text, date = date, commit = commit }
+      end
+      return Code.rows(found)
+    end)
   end
   -- TODO: list TODOs when only the core is stale, since nothing here
   -- runs it: after a C edit build.reboot's guard boots before any verb

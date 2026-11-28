@@ -49,6 +49,7 @@ local environment = launcher_cache_fixture.environment
 local name_leaf = launcher_cache_fixture.name_leaf
 local launch = launcher_cache_fixture.launch
 local stamps = launcher_cache_fixture.stamps
+local settle = launcher_cache_fixture.settle
 local relaunch_or_skip = launcher_cache_fixture.relaunch_or_skip
 local entry_of = launcher_cache_fixture.entry_of
 
@@ -77,7 +78,7 @@ local function stamped_cache(tmp: string): (string, string)
   local cache = tmp .. "/home/.cache/cosmic/cores"
   assert(Fs.write(tmp .. "/ok.tl", "return function(): integer print('ok') return 0 end\n"))
   launch(program, cache, tmp)
-  assert(Clock.sleep(1100000000))
+  settle(entry_of(cache))
   launch(program, cache, tmp)
   assert(stamps(cache) == 1, "a settled entry is stamped")
   return program, cache
@@ -212,7 +213,7 @@ local function test_a_warm_start_removes_a_damaged_entry(tmp: string)
     assert(not r.ok and err:find(damage.says, 1, true) ~= nil, err)
     assert(not assert(Fs.status(entry)).exists and stamps(cache) == 0, "the damaged entry or its stamp is left")
     launch(program, cache, tmp)
-    assert(Clock.sleep(1100000000))
+    settle(entry_of(cache))
     launch(program, cache, tmp)
     assert(stamps(cache) == 1, "the extracted entry is stamped again")
   end
