@@ -2,6 +2,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Seams = require("cosmic_ci.seams")
+local StackSample = require("cosmic_ci.stack_sample")
 local State = require("cosmic_ci.state")
 
 local record Runner
@@ -23,6 +24,9 @@ local record Runner
     --- More descriptors the child gets, by the number it sees them as
     --- (Child.Options.fds); the caller keeps and closes them.
     fds?: {integer:integer}
+    --- Where a sample of what the child was doing is written when it runs past `timeout_ns`, before it is ended
+    --- ([`StackSample`]); none is taken where it is not given.
+    sample?: string
   end
   record Outcome
     result?: Child.Result
@@ -150,11 +154,40 @@ local function judged(called: Called, elapsed: integer): Runner.Outcome
   return { result = result, status = status, code = code, trouble = trouble, elapsed_ns = elapsed }
 end
 
+--- [`Child.run`] of `argv` under `options`, with its child sampled to `sample` ([`StackSample`]) when it runs past
+--- `options.timeout_ns`, before it is ended as the run would end it.
+local function sampled(argv: {string}, options: Child.Options, sample: string): Child.Result?, string
+  local bound = options.timeout_ns
+  local started: Child.Options = {
+    cwd = options.cwd, process_group = options.process_group, env = options.env, timeout_ns = Child.FOREVER,
+    stdin = options.stdin, stdout = options.stdout, stderr = options.stderr, fds = options.fds,
+  }
+  local handle, why = Child.start(argv, started)
+  if handle == nil then return nil, tostring(why) end
+  local done, waited = Child.wait_any({ handle }, bound)
+  local left: integer? = nil
+  if done == nil then
+    if waited.kind == "timeout" then
+      StackSample.write(sample, argv[1] or "", handle.pid)
+    end
+    left = Clock.ms(1)
+  end
+  local result, trouble = handle:wait(left)
+  local _, _ = handle:close()
+  if result == nil then return nil, tostring(trouble) end
+  return result, ""
+end
+
 function Runner.execute(request: Runner.Request): Runner.Outcome
   local options, descriptors = prepare(request)
   local started = Clock.monotonic_ns()
   local called: Called = {}
   local ok, raised = pcall(function()
+    local sample = request.sample
+    if sample ~= nil and options.timeout_ns ~= Child.FOREVER then
+      called.result, called.trouble = sampled(request.argv, options, sample)
+      return
+    end
     local result, trouble = Seams.calls().child_run(request.argv, options)
     called.result, called.trouble = result, trouble
   end)

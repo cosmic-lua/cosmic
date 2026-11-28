@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Fixture = require("cosmic_ci.fixture")
+local StackSample = require("cosmic_ci.stack_sample")
 
 -- Bound subprocess waits and the shorter paused-build handshakes separately.
 local child_wait_timeout_ns <const> = Clock.seconds(30)
@@ -108,7 +109,17 @@ local function close_descriptors(running: Process.Running)
 end
 
 function Process.finish(running: Process.Running, timeout?: integer): Child.Result
-  local result, trouble = running.handle:wait(timeout or child_wait_timeout_ns)
+  -- A child still running at the bound is sampled before the wait ends it ([`StackSample`]).
+  local done, waited = Child.wait_any({ running.handle }, timeout or child_wait_timeout_ns)
+  local bound: integer? = nil
+  if done == nil then
+    if waited.kind == "timeout" then
+      local stem = running.out:gsub("%.out$", "")
+      StackSample.write(stem .. ".sample", running.label, running.handle.pid)
+    end
+    bound = Clock.ms(1)
+  end
+  local result, trouble = running.handle:wait(bound)
   if result == nil then
     local _, _ = running.handle:close()
     close_descriptors(running)
