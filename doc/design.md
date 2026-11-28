@@ -676,7 +676,10 @@ writes shares the prefix, and so the compressed cores. the runtime's
 own readers never decode. `trusted_prefix` hashes each stored range
 against its stored digest. `trusted_core` (for `cosmic build --host` and
 [`Store.host_program`])
-reads the running cached core and hashes it again.
+reads the running cached core and hashes it again. `trusted_database`
+(for [`Store.own_database`]) reads the database range of the retained
+artifact, so a portable program can make a host program of itself; it
+checks no digest, since the manifest holds none for the database.
 
 the database is read-only, and the runtime never writes it. it is
 opened with `immutable=1`, so SQLite skips locks and staleness checks
@@ -2000,3 +2003,4 @@ in [roadmap.md](roadmap.md).
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl
 [`Store.host_program`]: ../cosmic/store.tl
+[`Store.own_database`]: ../cosmic/store.tl

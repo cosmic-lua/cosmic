@@ -41,7 +41,7 @@
 ---
 --- The turn's answer goes to standard output. Each tool call, and what
 --- the model says on the way, go to standard error. `ask --json` and `rpc` print events instead, one JSON
---- object a line, each after what it tells of is kept:
+--- object a line, each after what it tells of is kept (but a delta):
 ---
 ---     {"type":"session","id":7}            the session (rpc adds
 ---                                          "unfinished", true or false)
@@ -49,6 +49,12 @@
 ---                                          conversation, as the API
 ---                                          takes it: a prompt, a reply,
 ---                                          or tool results
+---     {"type":"delta","text":"...","index":0}   a piece of the model's
+---                                          words as they arrive, before
+---                                          the message that holds them;
+---                                          index is its content block.
+---                                          A failed stream ends the turn
+---                                          after its pieces: drop them
 ---     {"type":"tool","name":"run","input":{...}}   a tool call starts
 ---     {"type":"result","name":"run","is_error":false}   it ended
 ---     {"type":"request","request":{...}}   a request ended: its model,
@@ -80,6 +86,7 @@
 --- (build/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
+local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
@@ -475,6 +482,9 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   local sign, sign_why = Auth.from(r.io.env, base)
   if sign == nil then return nil, sign_why end
+  local forge, forge_why = AgentGithub.from(r.io.env)
+  if forge == nil then return nil, tostring(forge_why) end
+  local github = if forge ~= false then forge else nil end
   local here = cwd(r)
   local fresh, fork = got.set["--new"] == true, got.set["--fork"] == true
   if fresh and (newest or fork or got.set["--continue"] == true or got.values["--session"] ~= nil) then
@@ -566,10 +576,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
         ", " .. model .. unfinished .. "); --new starts a fresh one")
   end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base, cwd = here,
-    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here), { commands = commands, loads = modules }),
+    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
+      { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
-    mcp = AgentMcp.new(servers, here), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
@@ -964,6 +975,46 @@ local function sessions(r: Run, got: Flags.Parsed): integer
   return bare.ok
 end
 
+--- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.
+local function show(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("show: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "show" }))
+    return bare.refused
+  end
+  local id: integer? = nil
+  local given = got.values["--session"]
+  if given ~= nil then
+    local n, _ = Number.integer(given)
+    if n == nil then
+      r.complain("show: --session takes a session's id")
+      return bare.refused
+    end
+    id = n
+  end
+  local db, why = store(r)
+  if db == nil then
+    r.complain("show: " .. why)
+    return bare.failed
+  end
+  if id == nil then
+    local latest, latest_why = Sessions.latest(db, cwd(r))
+    if latest == nil then
+      local _, _ = db:close()
+      r.complain("show: " .. (if latest_why == "" then "no session in " .. cwd(r) else latest_why end))
+      return bare.failed
+    end
+    id = latest
+  end
+  local history, read_why = Sessions.read(db, id)
+  local _, _ = db:close()
+  if history == nil then
+    r.complain("show: " .. read_why)
+    return bare.failed
+  end
+  r.io.out((Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
+  return bare.ok
+end
+
 local function prompt(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("prompt: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "prompt" }))
@@ -1088,6 +1139,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
+  for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
     local url, server_policy = server.url, server.policy
@@ -1118,7 +1170,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- token's by its directory, where a token renamed over the old one (a
   -- projected one is a link into a directory swapped whole) is still read
   -- anew at each exchange.
-  local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "" }
+  local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
+    r.io.env("GITHUB_APP_KEY_FILE") or "" }
   for _, context in ipairs(Prompt.contexts(here)) do named[#named + 1] = context.path end
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then
@@ -1316,7 +1369,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
-  ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, prompt = prompt, policy = policy,
+  ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
 }
 
@@ -1331,7 +1384,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, chat, resume, rpc, sessions, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, chat, resume, rpc, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return bare.refused
   end
@@ -1362,7 +1415,7 @@ verb.spec = {
   tests = { "build.agent_test", "build.agent_held_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "ask, chat, resume, rpc, sessions, prompt, policy or worker, and its options",
+  takes = "ask, chat, resume, rpc, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (build/agent_test.tl)",
 }

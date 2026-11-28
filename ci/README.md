@@ -151,6 +151,18 @@ that default records its checkout in `<key>.source` beside its state, and
 removes the state of every recorded checkout that is gone. A state with no
 record, as each made before records were, stays until deleted.
 
+`ci/run-local build self-rebuild` runs only the self-rebuild regression
+([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
+refusals, a rebuild by concurrent runs) on the tool the `build` phase booted.
+The `self-rebuild` phase makes what that fixture reads, the product, the hook
+cores and the fixture runtime, and leaves out the format check, the launcher,
+the checked suite and the other fixtures, which `assemble` and `fixtures`
+still run. On four cores, with the zig caches warm, it takes about 3 minutes
+(157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
+last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `build/reboot`,
+`build/identity`, the seed or the startup handshake passed the suite and
+`fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
+
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
 skips it as its slowest fixture; on a host of four CPUs its compiles also
@@ -697,6 +709,9 @@ of them, and each item says what failed without it:
    `seccomp-profile.sh` narrows `.github/seccomp/default.json` (moby's
    default at a pinned commit, checked by its sha256) to allow just
    those five, not `seccomp=unconfined`, which drops every other rule.
+   The container holds no extra capability. The root step (`root-tests.sh`)
+   therefore skips the idmapped-mount tests (19 sandbox tests), which the leg
+   refuses with EINVAL; the todo `ci-leg-idmapped-mount-skips` tracks the cause.
 3. Docker's default AppArmor profile denies mount: with the narrowed
    seccomp profile alone, unveil still failed with EACCES. So the
    container runs unconfined by AppArmor.
@@ -807,6 +822,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`cosmic_ci/requeue_test.tl`]: cosmic_ci/requeue_test.tl
 [`cosmic_ci/unentered.tl`]: cosmic_ci/unentered.tl
 [`Fixture.figure`]: cosmic_ci/fixture.tl
+[`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl
 [`Islands.complaint`]: cosmic_ci/islands.tl
 [`Islands.paths`]: cosmic_ci/islands.tl
 [`Islands.project`]: cosmic_ci/islands.tl

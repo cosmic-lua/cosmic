@@ -109,6 +109,70 @@ local record Sessions
     ended: boolean
   end
 
+  --- One piece of a message: a block of text, the model's thinking, a tool call or a tool's result.
+  record Part
+    --- `text`, `thinking`, `tool_use`, `tool_result`, or the API's name for another block (its text is empty).
+    kind: string
+    --- The words: the text or thinking, or what the tool returned (as the model read it).
+    text: string
+    --- A tool_use's tool.
+    name?: string
+    --- A tool_use's input, as JSON.
+    input?: string
+    --- The id of the tool_use block a tool_use is, or a tool_result answers.
+    call?: string
+    --- Whether a tool_result was an error.
+    is_error?: boolean
+  end
+
+  --- What the request that made a message cost.
+  record Usage
+    --- The message its reply made.
+    seq: integer
+    --- The model that served it.
+    model: string
+    --- How long it took, in milliseconds.
+    mut ms: integer
+    --- Input tokens not read from or written to the cache.
+    mut input_tokens: integer
+    --- Output tokens.
+    mut output_tokens: integer
+    --- Input tokens read from the cache.
+    mut cache_read: integer
+    --- Input tokens written to the cache.
+    mut cache_write: integer
+    --- What it cost, in USD: nil for a model with no known price.
+    mut cost?: number
+  end
+
+  --- One message of a session, as [`Sessions.read`] gives it.
+  record Message
+    --- Its place in the session, from 1.
+    seq: integer
+    --- `user` or `assistant`.
+    role: string
+    --- Its pieces, in order.
+    parts: {Sessions.Part}
+    --- What its request cost, for a message a request's reply made.
+    usage?: Sessions.Usage
+  end
+
+  --- A session read for showing: its messages, as typed pieces, with what each reply cost.
+  record History
+    --- Its id.
+    id: integer
+    --- The directory it ran in.
+    cwd: string
+    --- When it started, as UTC.
+    started: string
+    --- The model it used last.
+    model: string
+    --- What all its requests cost, in USD, those that failed too: more than its messages' costs add to.
+    cost: number
+    --- Its messages, in order.
+    messages: {Sessions.Message}
+  end
+
   --- One tool call's output, as [`Sessions.output`] keeps it.
   record Output
     --- The tool that made it.
@@ -505,6 +569,107 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""
+end
+
+--- The text of a tool result's content: a string, or the text of its blocks.
+local function result_text(content: Json.Value?): string
+  if content is string then return content end
+  local out: mut {string} = {}
+  for _, b in ipairs(Json.array_of(content) or {}) do
+    local block = Json.object_of(b)
+    local t = block and block["text"]
+    if t is string then table.insert(out, t) end
+  end
+  return table.concat(out, "\n")
+end
+
+--- One content block as a piece.
+local function part_of(b: Json.Value): Sessions.Part?
+  local block = Json.object_of(b)
+  if block == nil then return nil end
+  local kind = block["type"]
+  if not kind is string then return nil end
+  local function words_in(v: Json.Value?): string
+    if v is string then return v end
+    return ""
+  end
+  if kind == "text" then return { kind = kind, text = words_in(block["text"]) } end
+  if kind == "thinking" then return { kind = kind, text = words_in(block["thinking"]) } end
+  if kind == "tool_use" then
+    local raw = block["input"]
+    local input, _ = Json.encode(if raw == nil then Json.null else raw end)
+    return { kind = kind, text = "", name = words_in(block["name"]), input = input or "{}", call = words_in(block["id"]) }
+  end
+  if kind == "tool_result" then
+    return { kind = kind, text = result_text(block["content"]), call = words_in(block["tool_use_id"]),
+      is_error = block["is_error"] == true }
+  end
+  return { kind = kind, text = "" }
+end
+
+--- Session `id` as typed records for showing: its messages in order, each broken into parts (text, thinking,
+--- tool calls and their results), and what each reply cost; or nil and why, where there is no such session.
+---
+---     local db = assert(Sessions.open(":memory:"))
+---     local id = assert(Sessions.start(db, "/", "m", 0))
+---     assert(Sessions.add(db, id, { role = "user", content = "hi" }, "m"))
+---     local history = assert(Sessions.read(db, id))
+---     print(history.messages[1].parts[1].text) -- hi
+function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, string
+  local found, why = db:rows([[SELECT cwd, datetime(started, 'unixepoch'), model,
+      coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0)
+    FROM sessions s WHERE id = ?1]], { { integer = id } })
+  if found == nil then return nil, tostring(why) end
+  local row = found[1]
+  if row == nil then return nil, "no session " .. tostring(id) end
+  local loaded, load_why = Sessions.load(db, id)
+  if loaded == nil then return nil, load_why end
+  local usages, usage_why = db:map([[SELECT seq, coalesce(served, model), ms, coalesce(input_tokens, 0),
+      coalesce(output_tokens, 0), coalesce(cache_read, 0), coalesce(cache_write_5m, 0) + coalesce(cache_write_1h, 0),
+      cost FROM requests WHERE session = ?1 AND seq IS NOT NULL ORDER BY id]], { { integer = id } },
+    function(r: Sqlite.Row): Sessions.Usage
+      local usage: Sessions.Usage = { seq = r:integer(1), model = r:text(2), ms = r:integer(3), input_tokens = r:integer(4),
+        output_tokens = r:integer(5), cache_read = r:integer(6), cache_write = r:integer(7) }
+      if not r:is_null(8) then usage.cost = r:number(8) end
+      return usage
+    end)
+  if usages == nil then return nil, tostring(usage_why) end
+  local by_seq: mut {integer: Sessions.Usage} = {}
+  -- A reply asked for again (a retry, a resumed turn) adds to the message's usage.
+  for _, u in ipairs(usages) do
+    local before = by_seq[u.seq]
+    if before == nil then
+      by_seq[u.seq] = u
+    else
+      before.ms = before.ms + u.ms
+      before.input_tokens = before.input_tokens + u.input_tokens
+      before.output_tokens = before.output_tokens + u.output_tokens
+      before.cache_read = before.cache_read + u.cache_read
+      before.cache_write = before.cache_write + u.cache_write
+      local a, b = before.cost, u.cost
+      if a ~= nil and b ~= nil then before.cost = a + b elseif b ~= nil then before.cost = b end
+    end
+  end
+  local messages: mut {Sessions.Message} = {}
+  for seq, m in ipairs(loaded.messages) do
+    local object = Json.object_of(m) or {}
+    local role = object["role"]
+    local content = object["content"]
+    local parts: mut {Sessions.Part} = {}
+    if content is string then
+      table.insert(parts, { kind = "text", text = content })
+    else
+      for _, b in ipairs(Json.array_of(content) or {}) do
+        local part = part_of(b)
+        if part ~= nil then table.insert(parts, part) end
+      end
+    end
+    local who = "?"
+    if role == "user" then who = "user" elseif role == "assistant" then who = "assistant" end
+    table.insert(messages, { seq = seq, role = who, parts = parts, usage = by_seq[seq] })
+  end
+  return { id = id, cwd = row:text(1), started = row:text(2), model = row:text(3), cost = row:number(4),
+    messages = messages }, ""
 end
 
 return Sessions

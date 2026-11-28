@@ -586,6 +586,17 @@ local function apply_fix_marker_edit(tree: string)
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end
 
+-- Marks `build/test.tl`'s verb with an extra line, as the fix marker does
+-- for `fix`: a `test` the stale tool ran itself would not print it.
+local function apply_test_marker_edit(tree: string)
+  local path = tree .. "/build/test.tl"
+  local lines = split_lines(Fixture.read(path))
+  lines = insert_after(lines,
+    "local function run(argv: {string}): integer",
+    { "  local _, _ = Fs.put(Fs.stdout, \"step8-test-marker\\n\")" })
+  Fixture.write(path, table.concat(lines, "\n") .. "\n")
+end
+
 -- Runs of one stale tool started at once in one checkout -- an editor's,
 -- a watcher's and a terminal's -- rebuild it one at a time: each either
 -- rebuilds it or waits for the run that is and re-enters on the tool that
@@ -593,8 +604,10 @@ end
 -- would write o/cosmic.db, o/carried.db and the tool under one another,
 -- and end in "disk I/O error" or "portable program database has no SQLite
 -- header" and a spurious "(the tool is stale)" failure. The runs are of
--- `fix`, which writes the working database and so waits for a run that
--- holds it. `docs` and `todos` only read, and wait for no run
+-- `test` on one small test file: `test` writes the working database and
+-- so waits for a run that holds it, as `fix` does, but it does not check
+-- the tree, which took most of this test's time on a leg with no
+-- whole-tree memo. `docs` and `todos` only read, and wait for no run
 -- (build/reboot.tl's `stale_exit`): one started while another holds the
 -- working database says so and prints at once, from what that run last
 -- committed.
@@ -609,7 +622,7 @@ local function test_self_rebuild_by_concurrent_runs(tmp: string)
   local program = place_runtime(fixture_dir, tree)
   local before_hash = Fixture.hash(program)
   apply_docs_marker_edit(tree)
-  apply_fix_marker_edit(tree)
+  apply_test_marker_edit(tree)
 
   local seed = seeded_compiles(case_root)
   local since = Clock.now_ns()
@@ -619,7 +632,7 @@ local function test_self_rebuild_by_concurrent_runs(tmp: string)
   supervised(function(active: Process.Fleet)
     for n = 1, 3 do
       Process.adopt(active, start("concurrent-" .. tostring(n),
-        { program, "fix", "--check", "build/clock.tl" }, tree, values, diagnostics))
+        { program, "test", "build/version_test.tl" }, tree, values, diagnostics))
     end
     local rebuilt = 0
     for _, child in ipairs(active.children) do
@@ -628,7 +641,7 @@ local function test_self_rebuild_by_concurrent_runs(tmp: string)
       assert(result.ok, child.label .. ": exit status " ..
           tostring(result.code) .. ", want 0; it said:\n" .. err)
       said[#said + 1] = err
-      Fixture.contains(child.out, "step8-fix-marker")
+      Fixture.contains(child.out, "step8-test-marker")
       -- Started together, before any rebuild could land, each run meets
       -- the tool stale: it rebuilds, waits for the run that does (or for
       -- one writing o/cosmic.db, which holds the same lock), or finds
@@ -816,7 +829,7 @@ local function test_a_tool_of_the_trees_build_directory_built_from_another_refus
     if index == 1 then recorded = "/where/the/checkout/was" end
     Fixture.retargeted(fixture_dir .. "/runtime.old", program, recorded, 0x1ed)
     local before_hash = Fixture.hash(program)
-    for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos" }, { "test", "build/embed_test.tl" } }) do
+    for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos", "list" }, { "test", "build/embed_test.tl" } }) do
       local argv = { program }
       for _, word in ipairs(verb) do argv[#argv + 1] = word end
       local outcome = Fixture.call_with_environment("moved-" .. assert(verb[1]), argv, tree, diagnostics, values)

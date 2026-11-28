@@ -266,6 +266,19 @@ function Store.paths(): {string}
   return store.paths()
 end
 
+--- The database this program carries, as bytes, as [`Store.seal`] wrote
+--- it: what [`Store.host_program`] takes, so a program made portable can
+--- make a native one of itself. Nil and a Failure for a bare core started
+--- on a database, which carries none.
+---
+---     local program = assert(Store.host_program(assert(Store.own_database())))
+---     assert(Fs.write("self-host", program, tonumber("755", 8)))
+function Store.own_database(): (string) | (nil, Failure)
+  local database, trouble = store.trusted_database()
+  if database == nil then return nil, Failure.new(trouble) end
+  return database
+end
+
 --- A program of the running core and `database`, as bytes, laid out as
 --- `cosmic build --host` lays one out: the core first, which the kernel
 --- runs directly, with no launcher and no shell, then the database it

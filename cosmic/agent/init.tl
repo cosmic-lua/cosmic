@@ -79,6 +79,7 @@
 --- the calls after it are skipped. /later <prompt> waits for the turn
 --- to end, as a prompt of its own.
 
+local type AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
@@ -170,6 +171,9 @@ local record Agent
     worker?: Worker.Set
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mcp?: AgentMcp.Set
+    --- What pushes to the origin on GitHub and opens pull requests, for [`Host.git_push`] and [`Host.github_pr`]
+    --- (cosmic.agent.github); nil for no GitHub credential.
+    github?: AgentGithub.Forge
     --- The build of cosmic, kept with each request.
     build?: string
     --- The conversation so far, each message as the API takes it; none by default.
@@ -194,6 +198,8 @@ local record Agent
   enum ResultKind "result" end
   --- The kind of a [`Agent.MessageEvent`].
   enum MessageKind "message" end
+  --- The kind of a [`Agent.DeltaEvent`].
+  enum DeltaKind "delta" end
   --- The kind of a [`Agent.RequestEvent`].
   enum RequestKind "request" end
 
@@ -226,6 +232,22 @@ local record Agent
     name: string
     --- What it gave.
     result: Tools.Result
+  end
+
+  --- The model is saying `text`, a piece of it as it streams in. Its
+  --- pieces come before the message kept, the request's end and the
+  --- [`Agent.TextEvent`] that holds them whole. A request whose stream
+  --- fails ends the turn after its pieces, with a "request" event that
+  --- says so: a UI drops the partial words there. A later prompt or
+  --- resume sends the request afresh.
+  record DeltaEvent
+    --- "delta".
+    kind: DeltaKind
+    --- The piece of the model's words.
+    text: string
+    --- The index of the content block it belongs to: it changes where
+    --- the model starts another text block.
+    index: integer
   end
 
   --- `message` was added to the conversation.
@@ -272,8 +294,8 @@ local record Agent
   --- or a snippet's call of the agent.
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, store.get, store.put, mcp.servers, mcp.tools or
-    --- mcp.call.
+    --- call's: history, store.get, store.put, git.add, git.commit, git.push,
+    --- github.pr, mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
     input: Tools.Object
@@ -319,12 +341,13 @@ local record Agent
   type After = function(call: Call, result: Tools.Result): Tools.Result?
 
   --- What an agent tells its `on` as it goes, each after what it tells
-  --- of is kept: `kind` tells them apart.
+  --- of is kept (but a "delta", which comes as the model's words arrive):
+  --- `kind` tells them apart.
   ---
   ---     agent.on = function(e: Agent.Event)
   ---       if e.kind == "text" then print(e.text) elseif e.kind == "tool" then print("> " .. e.name) end
   ---     end
-  type Event = TextEvent | ToolEvent | ResultEvent | BlockedEvent | MessageEvent | RequestEvent
+  type Event = TextEvent | ToolEvent | ResultEvent | BlockedEvent | MessageEvent | RequestEvent | DeltaEvent
 
   --- What a model costs, in USD a million tokens: a cache read, and
   --- input and output. A cache write is 1.25 times input for five
@@ -379,6 +402,8 @@ local record Agent
     mut worker?: Worker.Set
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mut mcp?: AgentMcp.Set
+    --- What pushes to the origin on GitHub and opens pull requests (cosmic.agent.github); nil for none.
+    mut github?: AgentGithub.Forge
     --- The build of cosmic, kept with each request.
     mut build?: string
     --- Hears each [`Agent.Event`]; nil for none. An error it raises does not
@@ -949,8 +974,12 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
     raw[#raw + 1] = chunk
     return chunk, ""
   end
-  local reply, stream_why = Streamed.message(read, function()
+  local reply, stream_why = Streamed.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
+    local words = piece.text
+    if words ~= nil and words ~= "" then
+      tell(s, { kind = "delta", text = words, index = piece.index })
+    end
   end)
   got.close()
   if reply == nil then
@@ -1233,7 +1262,7 @@ local function loop(s: Agent.Session): boolean, string
           else
             local context: Tools.Context = { cwd = s.cwd, db = s.db, session = s.id,
               policy = policy, worker = s.worker,
-              mcp = s.mcp, stopped = asking, deadline_ns = deadline, tools = s.tools,
+              mcp = s.mcp, github = s.github, stopped = asking, deadline_ns = deadline, tools = s.tools,
               commands = s.commands, modules = s.modules,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
@@ -1368,6 +1397,7 @@ local class AgentSession is Agent.Session
   mut modules?: {string}
   mut worker?: Worker.Set
   mut mcp?: AgentMcp.Set
+  mut github?: AgentGithub.Forge
   mut build?: string
   mut on?: function(event: Agent.Event)
   mut before?: Agent.Before
@@ -1438,7 +1468,8 @@ function Agent.new(options: Agent.Options): Agent.Session
       { tools = tools, commands = options.commands == true, loads = options.modules }),
     where = options.where or Prompt.where(options.cwd, servers_of(options.mcp)), cwd = options.cwd,
     send = options.send, sandbox = options.sandbox, commands = options.commands == true, modules = options.modules,
-    worker = options.worker, mcp = options.mcp, build = options.build, messages = held, db = options.db, id = options.id,
+    worker = options.worker, mcp = options.mcp, github = options.github,
+    build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, budget = options.budget,

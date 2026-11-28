@@ -26,7 +26,14 @@ local function test_a_streamed_reply_is_put_back_together()
     "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n" ..
     "data: {\"type\":\"message_stop\"}\n\n"
   local deltas = 0
-  local m = assert(Streamed.message(reading(wire), function() deltas = deltas + 1 end))
+  local words: mut {string} = {}
+  local m = assert(Streamed.message(reading(wire), function(piece: Streamed.Piece)
+    deltas = deltas + 1
+    local w = piece.text
+    if w ~= nil then words[#words + 1] = w end
+  end))
+  -- Only a text delta carries words; a citation's delta carries none.
+  assert(#words == 1 and words[1] == "hé", table.concat(words, "|"))
   local text = assert(Json.encode(m))
   assert(deltas == 2 and text == '{"content":[{"citations":[{"cited_text":"c"}],"text":"hé","type":"text"}],' ..
       '"id":"m","stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}', text)
