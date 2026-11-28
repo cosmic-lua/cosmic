@@ -2018,7 +2018,8 @@ local class Repository is Git.Repo
           end
         end
       end
-      if not covered and (best == nil or c.committer.time > best.committer.time) then best = c end
+      if not covered and (best == nil or c.committer.time > best.committer.time or
+          (c.committer.time == best.committer.time and c.oid < best.oid)) then best = c end
     end
     if best == nil then return false end
     return best.oid
@@ -2512,12 +2513,13 @@ local class Repository is Git.Repo
   end
 
   --- The text of what `r` records or the worktree holds, for a diff: a blob's bytes, or a submodule's commit line.
-  function diff_side(self, r: Recorded?, blob: string?): string?
-    if r == nil then return nil end
+  function diff_side(self, r: Recorded?, blob: string?): (string) | (nil, Failure)
+    if r == nil then return "" end
     if r.mode == 0xE000 then return "Subproject commit " .. Codec.hex(r.oid) .. "\n" end
     if blob ~= nil then return blob end
-    local object, _ = self:read(Codec.hex(r.oid))
-    if object == nil then return "" end
+    local object, trouble = self:read(Codec.hex(r.oid))
+    if object == nil then return nil, trouble end
+    if object.kind ~= "blob" then return refuse("is not a blob", Codec.hex(r.oid)) end
     return object.data
   end
 
@@ -2534,8 +2536,11 @@ local class Repository is Git.Repo
     else
       for _, given in ipairs(paths) do
         local named = given:gsub("^%./", ""):gsub("/+$", "")
+        if named == "." then named = "" end
         for path in pairs(changed) do
-          if path == named or path:sub(1, #named + 1) == named .. "/" then wanted[path] = true end
+          if named == "" or path == named or path:sub(1, #named + 1) == named .. "/" then
+            wanted[path] = true
+          end
         end
       end
     end
@@ -2611,9 +2616,13 @@ local class Repository is Git.Repo
       local seen, ntrouble = now(path)
       if seen == nil then return nil, ntrouble end
       local new, new_blob = seen.recorded, seen.blob
-      local old_text = self:diff_side(old, nil)
-      local new_text = self:diff_side(new, new_blob)
-      if old ~= nil and new ~= nil and old.mode & 0xF000 ~= new.mode & 0xF000 then
+      local old_text, otrouble = self:diff_side(old, nil)
+      if old_text == nil then return nil, otrouble end
+      local new_text, wtrouble = self:diff_side(new, new_blob)
+      if new_text == nil then return nil, wtrouble end
+      if old ~= nil and new ~= nil and old.oid == new.oid and old.mode == new.mode then
+        -- Staged, then put back as HEAD has it: git writes nothing.
+      elseif old ~= nil and new ~= nil and old.mode & 0xF000 ~= new.mode & 0xF000 then
         -- A change of type is a deletion and an addition, as git writes it.
         one(path, old, old_text, nil, nil)
         one(path, nil, nil, new, new_text)

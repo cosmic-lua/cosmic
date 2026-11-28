@@ -396,6 +396,9 @@ local function test_diff_is_what_git_writes(tmp: string)
   local under = assert(repo:diff({ "dir-x", "dir/" }))
   assert(under:find("diff --git a/dir-x/c.txt b/dir-x/c.txt\ndeleted file mode 100644\n", 1, true) == 1, under)
   assert(under:find("old mode 100644\nnew mode 100755\n", 1, true) ~= nil and under:find("a.txt", 1, true) == nil, under)
+  -- "." names every path; a file staged and put back as HEAD has it is not a change.
+  assert(assert(repo:diff({ "." })) == got)
+  assert(assert(repo:diff({ "./" })) == got)
 end
 
 --- The first commit of an unborn branch has no parent and an initial
