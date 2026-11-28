@@ -196,8 +196,18 @@ local record Git
     --- directories, which are listed whole and not entered, as `dir/`.
     --- No `info/exclude`, `core.excludesFile` or global rule is read, and a
     --- nested repository is not entered; the configuration's `core.ignorecase`
-    --- is read as everywhere in this module. Sorted.
+    --- is read from the repository's own files, so a user's global setting changes nothing. Sorted.
     ignored: function(Repo): ({string}) | (nil, Failure)
+    --- A unified diff of the worktree against HEAD, as `git diff HEAD` writes
+    --- it, for each changed path (those of `paths` where given: a path, or a
+    --- directory for all the changed paths under it; all changes where none):
+    --- `diff --git`, the `new file mode`, `deleted file mode` or `old mode` and
+    --- `new mode` lines, `index` with abbreviated oids, and the hunks. A new or
+    --- deleted file with no lines has no hunks, a link is the text of its target,
+    --- a submodule is a `Subproject commit` line, and a binary file is
+    --- `Binary files a/p and b/p differ`. A type change is a deletion and then an
+    --- addition. Untracked files are not in it.
+    diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
     --- longer there to record as deleted. A directory is refused.
@@ -1441,6 +1451,8 @@ local class Repository is Git.Repo
   --- The index file: `gitdir`/index, or GIT_INDEX_FILE.
   index_file: string
   config: Config
+  --- Only the repository's own files (no global or system file): what a read that must not depend on the user's host takes.
+  local_config: Config
   --- Every object directory: the repository's, then its alternates.
   object_dirs: {string}
   --- The packs of each object directory, read when first needed.
@@ -1910,7 +1922,10 @@ local class Repository is Git.Repo
     if pb == nil then return nil, ptb end
     if pa == pb then return pa end
     local shallow = self:shallow_set()
-    -- Each commit carries the sides it was reached from (1: a, 2: b); the newest commit that both sides reach is the base.
+    -- git's paint_down_to_common: each commit carries the sides it was reached from (1: a, 2: b); one both sides
+    -- reach is a result and goes stale, so what lies under it is painted stale in turn, and the walk stops once
+    -- only stale commits are left. With clock skew a result may come after a commit that is one of its ancestors,
+    -- so the results are then thinned of any that another result reaches.
     local flags: mut {string:integer} = { [pa] = 1, [pb] = 2 }
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
@@ -1933,15 +1948,26 @@ local class Repository is Git.Repo
     if started == nil then return nil, strouble end
     local also, atrouble = enqueue(pb)
     if also == nil then return nil, atrouble end
-    while #queue > 0 do
+    local STALE = 4
+    local results: mut {string:boolean} = {}
+    local function live(): boolean
+      for _, q in ipairs(queue) do
+        if (flags[q.oid] or 0) & STALE == 0 then return true end
+      end
+      return false
+    end
+    while live() do
       local c = table.remove(queue, 1)!
       queued[c.oid] = nil
-      local f = flags[c.oid] or 0
-      if f == 3 then return c.oid end
+      local f = (flags[c.oid] or 0) & 7
+      if f & 3 == 3 then
+        results[c.oid] = true
+        f = f | STALE
+      end
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
           local had = flags[parent] or 0
-          if had | f ~= had then
+          if had & f ~= f then
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, etrouble = enqueue(parent)
@@ -1951,11 +1977,57 @@ local class Repository is Git.Repo
         end
       end
     end
-    return false
+    local best: Git.Commit? = nil
+    local alive: mut {Git.Commit} = {}
+    for oid in pairs(results) do
+      if flags[oid]! & STALE == 0 and known[oid] ~= nil then
+        alive[#alive + 1] = known[oid]!
+      end
+    end
+    -- A result another result reaches is no best base.
+    local function reaches(from: string, target: string): (boolean) | (nil, Failure)
+      local seen: mut {string:boolean} = { [from] = true }
+      local todo: mut {string} = { from }
+      while #todo > 0 do
+        local oid = table.remove(todo)!
+        if oid == target then return true end
+        if shallow[oid] == nil then
+          local c, trouble = self:commit_info(oid)
+          if c == nil then return nil, trouble end
+          for _, parent in ipairs(c.parents) do
+            if seen[parent] == nil then
+              seen[parent] = true
+              todo[#todo + 1] = parent
+            end
+          end
+        end
+      end
+      return false
+    end
+    for _, c in ipairs(alive) do
+      local covered = false
+      if #alive > 1 then
+        for _, other in ipairs(alive) do
+          if other.oid ~= c.oid then
+            local got, rtrouble = reaches(other.oid, c.oid)
+            if got == nil then return nil, rtrouble end
+            if got then
+              covered = true
+              break
+            end
+          end
+        end
+      end
+      if not covered and (best == nil or c.committer.time > best.committer.time or
+          (c.committer.time == best.committer.time and c.oid < best.oid)) then best = c end
+    end
+    if best == nil then return false end
+    return best.oid
   end
 
   function is_shallow(self): boolean
-    return next(self:shallow_set()) ~= nil
+    local text, _ = Fs.read(self.commondir .. "/shallow")
+    return text ~= nil
   end
 
   function files(self, spec: string): ({string:Git.TreeEntry}) | (nil, Failure)
@@ -2280,18 +2352,23 @@ local class Repository is Git.Repo
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
+    local fold = config_bool(self.config, "core.ignorecase", false)
+    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
+    local function key(path: string): string
+      return if fold then path:lower() else path end
+    end
     for _, e in ipairs(index.entries) do
-      tracked[e.path] = true
-      if e.mode == 0xE000 then gitlinks[e.path] = true end
+      local epath = key(e.path)
+      tracked[epath] = true
+      if e.mode == 0xE000 then gitlinks[epath] = true end
       local at = 0
       while true do
-        local slash = e.path:find("/", at + 1, true)
+        local slash = epath:find("/", at + 1, true)
         if slash == nil then break end
-        tracked_dirs[e.path:sub(1, slash - 1)] = true
+        tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
       end
     end
-    local fold = config_bool(self.config, "core.ignorecase", false)
     local base_rules: mut {IgnoreRule} = {}
     local excludes = config_get(self.config, "core.excludesfile")
     if excludes == nil then
@@ -2339,15 +2416,15 @@ local class Repository is Git.Repo
         local kind = kinds[name]!
         if name ~= ".git" then
           if kind == "dir" then
-            if gitlinks[path] == nil and not is_ignored(rules, path, true, fold) then
-              if tracked_dirs[path] == nil and holds_repository(full .. "/" .. name) then
+            if gitlinks[key(path)] == nil and not is_ignored(rules, path, true, fold) then
+              if tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
                 found[#found + 1] = path .. "/"
               else
                 local ok, wtrouble = walk(path .. "/", rules)
                 if not ok then return nil, wtrouble end
               end
             end
-          elseif tracked[path] == nil and not is_ignored(rules, path, false, fold) then
+          elseif tracked[key(path)] == nil and not is_ignored(rules, path, false, fold) then
             found[#found + 1] = path
           end
         end
@@ -2366,18 +2443,23 @@ local class Repository is Git.Repo
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
+    local fold = config_bool(self.local_config, "core.ignorecase", false)
+    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
+    local function key(path: string): string
+      return if fold then path:lower() else path end
+    end
     for _, e in ipairs(index.entries) do
-      tracked[e.path] = true
-      if e.mode == 0xE000 then gitlinks[e.path] = true end
+      local epath = key(e.path)
+      tracked[epath] = true
+      if e.mode == 0xE000 then gitlinks[epath] = true end
       local at = 0
       while true do
-        local slash = e.path:find("/", at + 1, true)
+        local slash = epath:find("/", at + 1, true)
         if slash == nil then break end
-        tracked_dirs[e.path:sub(1, slash - 1)] = true
+        tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
       end
     end
-    local fold = config_bool(self.config, "core.ignorecase", false)
     local found: mut {string} = {}
     local function walk(dir: string, inherited: {IgnoreRule}): (true) | (nil, Failure)
       local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
@@ -2407,17 +2489,17 @@ local class Repository is Git.Repo
         local kind = kinds[name]!
         if name ~= ".git" then
           if kind == "dir" then
-            if gitlinks[path] == nil then
-              if tracked_dirs[path] == nil and is_ignored(rules, path, true, fold) then
+            if gitlinks[key(path)] == nil then
+              if tracked_dirs[key(path)] == nil and is_ignored(rules, path, true, fold) then
                 found[#found + 1] = path .. "/"
-              elseif tracked_dirs[path] == nil and holds_repository(full .. "/" .. name) then
+              elseif tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
                 -- A nested repository is not this one's to read.
               else
                 local ok, wtrouble = walk(path .. "/", rules)
                 if not ok then return nil, wtrouble end
               end
             end
-          elseif tracked[path] == nil and is_ignored(rules, path, false, fold) then
+          elseif tracked[key(path)] == nil and is_ignored(rules, path, false, fold) then
             found[#found + 1] = path
           end
         end
@@ -2428,6 +2510,127 @@ local class Repository is Git.Repo
     if not ok then return nil, trouble end
     table.sort(found)
     return found
+  end
+
+  --- The text of what `r` records or the worktree holds, for a diff: a blob's bytes, or a submodule's commit line.
+  function diff_side(self, r: Recorded?, blob: string?): (string) | (nil, Failure)
+    if r == nil then return "" end
+    if r.mode == 0xE000 then return "Subproject commit " .. Codec.hex(r.oid) .. "\n" end
+    if blob ~= nil then return blob end
+    local object, trouble = self:read(Codec.hex(r.oid))
+    if object == nil then return nil, trouble end
+    if object.kind ~= "blob" then return refuse("is not a blob", Codec.hex(r.oid)) end
+    return object.data
+  end
+
+  function diff(self, paths?: {string}): (string) | (nil, Failure)
+    local Diff = require("cosmic.diff")
+    local status, strouble = self:status()
+    if status == nil then return nil, strouble end
+    local changed: mut {string:boolean} = {}
+    for _, c in ipairs(status.staged) do changed[c.path] = true end
+    for _, c in ipairs(status.unstaged) do changed[c.path] = true end
+    local wanted: mut {string:boolean} = {}
+    if paths == nil or #paths == 0 then
+      wanted = changed
+    else
+      for _, given in ipairs(paths) do
+        local named = given:gsub("^%./", ""):gsub("/+$", "")
+        if named == "." then named = "" end
+        for path in pairs(changed) do
+          if named == "" or path == named or path:sub(1, #named + 1) == named .. "/" then
+            wanted[path] = true
+          end
+        end
+      end
+    end
+    local ordered: mut {string} = {}
+    for path in pairs(wanted) do ordered[#ordered + 1] = path end
+    table.sort(ordered)
+    local recorded: mut {string:Recorded} = {}
+    local head, htrouble = self:head()
+    if head == nil then return nil, htrouble end
+    if head ~= false then
+      local c, ctrouble = self:commit_info(head)
+      if c == nil then return nil, ctrouble end
+      local ok, ftrouble = self:flatten(c.tree, "", recorded)
+      if not ok then return nil, ftrouble end
+    end
+    local function abbrev(r: Recorded?): string
+      if r == nil then return "0000000" end
+      return Codec.hex(r.oid):sub(1, 7)
+    end
+    -- One side's file: its mode and bytes; a submodule's directory is its HEAD commit.
+    local function now(path: string): (Seen) | (nil, Failure)
+      local full = self.worktree .. "/" .. path
+      local st, _ = sys.lstat(full)
+      if st ~= nil and st.kind == "dir" and holds_repository(full) then
+        local sub = submodule_head(full)
+        if sub == nil then return {} end
+        return { recorded = { mode = 0xE000, oid = raw_of(sub) } }
+      end
+      local seen, trouble = self:hash_worktree(path, if recorded[path] ~= nil then recorded[path]!.mode else nil end)
+      if seen == nil then return nil, trouble end
+      return seen
+    end
+    local out: mut {string} = {}
+    -- One diff of `path` from `old` to `new` (either may be nil: absent).
+    local function one(path: string, old: Recorded?, old_text: string?, new: Recorded?, new_text: string?)
+      local head_lines: mut {string} = { "diff --git a/" .. path .. " b/" .. path }
+      if old == nil and new ~= nil then
+        head_lines[#head_lines + 1] = string.format("new file mode %o", new.mode)
+      elseif new == nil and old ~= nil then
+        head_lines[#head_lines + 1] = string.format("deleted file mode %o", old.mode)
+      elseif old ~= nil and new ~= nil and old.mode ~= new.mode then
+        head_lines[#head_lines + 1] = string.format("old mode %o", old.mode)
+        head_lines[#head_lines + 1] = string.format("new mode %o", new.mode)
+      end
+      local same_oid = old ~= nil and new ~= nil and old.oid == new.oid
+      if not same_oid then
+        local line = "index " .. abbrev(old) .. ".." .. abbrev(new)
+        if old ~= nil and new ~= nil and old.mode == new.mode then
+          line = line .. string.format(" %o", new.mode)
+        end
+        head_lines[#head_lines + 1] = line
+      end
+      local before = old_text or ""
+      local after = new_text or ""
+      if not same_oid and (before:find("\0", 1, true) ~= nil or after:find("\0", 1, true) ~= nil) then
+        head_lines[#head_lines + 1] = "Binary files " .. (if old == nil then "/dev/null" else "a/" .. path end) ..
+          " and " .. (if new == nil then "/dev/null" else "b/" .. path end) .. " differ"
+        local text = table.concat(head_lines, "\n") .. "\n"
+        out[#out + 1] = text
+        return
+      end
+      local hunks: {Diff.Hunk} = {}
+      if not same_oid then hunks = Diff.lines(before, after) end
+      local names: Diff.Names = {
+        old_name = if old == nil then "/dev/null" else "a/" .. path end,
+        new_name = if new == nil then "/dev/null" else "b/" .. path end,
+      }
+      local text = table.concat(head_lines, "\n") .. "\n" .. Diff.unified(hunks, names)
+      out[#out + 1] = text
+    end
+    for _, path in ipairs(ordered) do
+      local old = recorded[path]
+      local seen, ntrouble = now(path)
+      if seen == nil then return nil, ntrouble end
+      local new, new_blob = seen.recorded, seen.blob
+      local old_text, otrouble = self:diff_side(old, nil)
+      if old_text == nil then return nil, otrouble end
+      local new_text, wtrouble = self:diff_side(new, new_blob)
+      if new_text == nil then return nil, wtrouble end
+      if old ~= nil and new ~= nil and old.oid == new.oid and old.mode == new.mode then
+        -- Staged, then put back as HEAD has it: git writes nothing.
+      elseif old ~= nil and new ~= nil and old.mode & 0xF000 ~= new.mode & 0xF000 then
+        -- A change of type is a deletion and an addition, as git writes it.
+        one(path, old, old_text, nil, nil)
+        one(path, nil, nil, new, new_text)
+      elseif old ~= nil or new ~= nil then
+        one(path, old, old_text, new, new_text)
+      end
+    end
+    return table.concat(out)
   end
 
   --- `path` as an index path: relative to the top of the worktree,
@@ -2899,7 +3102,7 @@ function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
     end
   end
   local repo: Repository = {
-    gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config,
+    gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
     object_dirs = object_dirs, packs = nil, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
