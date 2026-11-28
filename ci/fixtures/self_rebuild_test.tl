@@ -829,7 +829,7 @@ local function test_a_tool_of_the_trees_build_directory_built_from_another_refus
     if index == 1 then recorded = "/where/the/checkout/was" end
     Fixture.retargeted(fixture_dir .. "/runtime.old", program, recorded, 0x1ed)
     local before_hash = Fixture.hash(program)
-    for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos" }, { "test", "build/embed_test.tl" } }) do
+    for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos", "list" }, { "test", "build/embed_test.tl" } }) do
       local argv = { program }
       for _, word in ipairs(verb) do argv[#argv + 1] = word end
       local outcome = Fixture.call_with_environment("moved-" .. assert(verb[1]), argv, tree, diagnostics, values)

@@ -79,6 +79,7 @@
 --- the calls after it are skipped. /later <prompt> waits for the turn
 --- to end, as a prompt of its own.
 
+local type AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
@@ -176,6 +177,9 @@ local record Agent
     worker?: Worker.Set
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mcp?: AgentMcp.Set
+    --- What pushes to the origin on GitHub and opens pull requests, for [`Host.git_push`] and [`Host.github_pr`]
+    --- (cosmic.agent.github); nil for no GitHub credential.
+    github?: AgentGithub.Forge
     --- The build of cosmic, kept with each request.
     build?: string
     --- The conversation so far, each message as the API takes it; none by default.
@@ -296,8 +300,8 @@ local record Agent
   --- or a snippet's call of the agent.
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, store.get, store.put, mcp.servers, mcp.tools or
-    --- mcp.call.
+    --- call's: history, store.get, store.put, git.add, git.commit, git.push,
+    --- github.pr, mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
     input: Tools.Object
@@ -406,6 +410,8 @@ local record Agent
     mut worker?: Worker.Set
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mut mcp?: AgentMcp.Set
+    --- What pushes to the origin on GitHub and opens pull requests (cosmic.agent.github); nil for none.
+    mut github?: AgentGithub.Forge
     --- The build of cosmic, kept with each request.
     mut build?: string
     --- Hears each [`Agent.Event`]; nil for none. An error it raises does not
@@ -1231,7 +1237,7 @@ local function loop(s: Agent.Session): boolean, string
           else
             local context: Tools.Context = { cwd = s.cwd, db = s.db, session = s.id,
               policy = policy, worker = s.worker,
-              mcp = s.mcp, stopped = asking, deadline_ns = deadline, tools = s.tools,
+              mcp = s.mcp, github = s.github, stopped = asking, deadline_ns = deadline, tools = s.tools,
               commands = s.commands, modules = s.modules,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
@@ -1377,6 +1383,7 @@ local class AgentSession is Agent.Session
   mut modules?: {string}
   mut worker?: Worker.Set
   mut mcp?: AgentMcp.Set
+  mut github?: AgentGithub.Forge
   mut build?: string
   mut on?: function(event: Agent.Event)
   mut before?: Agent.Before
@@ -1448,7 +1455,8 @@ function Agent.new(options: Agent.Options): Agent.Session
       { tools = tools, commands = options.commands == true, loads = options.modules }),
     where = options.where or Prompt.where(options.cwd, servers_of(options.mcp)), cwd = options.cwd,
     send = options.send, sandbox = options.sandbox, commands = options.commands == true, modules = options.modules,
-    worker = options.worker, mcp = options.mcp, build = options.build, messages = held, db = options.db, id = options.id,
+    worker = options.worker, mcp = options.mcp, github = options.github,
+    build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, budget = options.budget,

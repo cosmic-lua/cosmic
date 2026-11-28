@@ -5,36 +5,14 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Github = require("cosmic.github")
+local GithubFixture = require("build.github_fixture")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 
-local record Sent
-  method: string
-  url: string
-  headers: {string:string}
-  body: {string: Json.Value}
-end
-
---- A transport that answers each request with the next of `replies`
---- (status and JSON body) and appends what it was sent to `sent`.
-local record Reply
-  status: integer
-  body: string
-end
-
-local function fake(replies: {Reply}, sent: mut {Sent}): Github.Options
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
-    local reply = replies[#sent + 1]
-    local body: {string: Json.Value} = {}
-    if how.body ~= nil then body = assert(Json.decode_object(how.body!)) end
-    sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body }
-    if reply == nil then return nil, Failure.new("no reply for " .. url) end
-    return { status = reply.status, body = reply.body, headers = {} }
-  end
-  return { timeout_ns = Clock.seconds(30), request = request }
-end
+local type Sent = GithubFixture.Sent
+local fake = GithubFixture.fake
 
 local REPO <const> = "https://github.com/whilp/scratch"
 

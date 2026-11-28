@@ -71,7 +71,7 @@ waits, and a `timeout` counts the wait. Read-only verbs (`docs`, `uses`,
 held, they read the last build.
 
 Look things up with the tool, not grep: `bin/cosmic docs <symbol or
-words>`, `uses <symbol>`, `db`, `sql '<statement>'`, `todos <paths>`.
+words>`, `uses <symbol>`, `db`, `sql '<statement>'`, `todos list <paths>`.
 
 ## held findings
 
@@ -99,7 +99,7 @@ code block and `ci/testdata` hold no markers, so a finding there fails.
 Write a `TODO:` the moment one is due (a lesser fix, or a gap left alone),
 naming what it waits on. One that waits on the pin says "once
 ci/cosmic-driver.pin names ...", word for word. List the TODOs the work
-adds in the summary and the PR description from `bin/cosmic todos <changed-paths>`. A
+adds in the summary and the PR description from `bin/cosmic todos list <changed-paths>`. A
 comment says what the code cannot: a reason, an invariant, a hazard
 ([`doc/writing.md`]).
 
@@ -113,7 +113,7 @@ of [`doc/c.md`]. Read it before writing C.
 [`bin/zig`], [`bin/vendor`] and [`bin/verify-codesign`] run on the release
 [`ci/cosmic-driver.pin`] names, not on the tree, so a change reaches them
 only once the pin moves (`COSMIC_BOOTSTRAP=<path>` runs another cosmic). A
-change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos
+change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 '"cosmic-driver.pin"'` ([`doc/contributing.md`]).
 
 [`bin/cosmic`]: bin/cosmic

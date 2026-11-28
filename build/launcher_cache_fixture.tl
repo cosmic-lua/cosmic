@@ -7,6 +7,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 local record launcher_cache_fixture
@@ -40,6 +41,16 @@ function launcher_cache_fixture.launch(program: string, cache: string, dir: stri
   local r = assert(Child.run({ program, "ok.tl" }, { env = env, cwd = dir,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
   assert(r.ok and r.stdout == "ok\n", tostring(r.stderr))
+end
+
+--- Waits until startup will stamp the entry at `path`: it holds a stamp back until the second the entry last changed
+--- in is over. The wait is what is left of that second, not a second and a tenth on top of however long the
+--- test took to get here.
+function launcher_cache_fixture.settle(path: string)
+  local entry = assert(sys.lstat(path))
+  local ready_ns = (math.max(entry.ctime, entry.mtime) + 1) * Clock.seconds(1) + Clock.ms(100)
+  local wait_ns = ready_ns - Clock.now_ns()
+  if wait_ns > 0 then assert(Clock.sleep(wait_ns)) end
 end
 
 --- How many entries of `cache` are stamped.
