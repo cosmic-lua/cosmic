@@ -72,10 +72,7 @@ if [ "${1-}" = start ]; then
   # processes and cannot confine one of its own. The container's own
   # user is unprivileged for every step but the builder's creation, and
   # its /proc/sys is root's to write, as on the host.
-  # --cap-add SYS_ADMIN: the root step (root-tests.sh) runs the root caller's
-  # idmapped mounts, which the kernel gives CAP_SYS_ADMIN alone. Every other
-  # step runs as `runner`, which holds no capability of it.
-  docker run -d --name "$container" --init --cap-add SYS_ADMIN --security-opt systempaths=unconfined \
+  docker run -d --name "$container" --init --security-opt systempaths=unconfined \
     --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=unconfined \
     -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
     --entrypoint tail "$image" -f /dev/null
