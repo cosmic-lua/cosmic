@@ -19,7 +19,9 @@ local type _ = require("build.verb_list")
 --- What the MCP server script requires, as its standalone run loads it.
 local type _ = require("cosmic.mcp.server")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" }, { path = "/usr/bin/sleep", letters = "r" }, { path = "/usr/bin/setsid", letters = "r" } },
+-- The worker starts with every module of the tree it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "build", letters = "r" }, { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" }, { path = "/usr/bin/sleep", letters = "r" }, { path = "/usr/bin/setsid", letters = "r" } },
   -- CI's suites give a test 10 s. On a loaded macOS runner a worker test started with the suite ran past that
   -- (portable suite, run 45557741219). A test that hangs still ends at this bound.
   timeout = 30 }
