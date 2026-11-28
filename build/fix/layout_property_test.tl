@@ -108,10 +108,12 @@ local function test_the_indentation_an_author_wrote_does_not_reach_the_result()
   assert(moved > 20, "the indentation was drawn again in only " .. tostring(moved) .. " sources")
 end
 
-local function test_a_source_with_its_breaks_moved_is_laid_out_with_them_where_they_are()
+--- Asserts that each source of `CANON`, its breaks moved with each of `seeds`, is laid out with them where they are,
+--- and that the breaks moved in more than `fewest` of them.
+local function keeps_moved_breaks(seeds: {integer}, fewest: integer)
   local moved = 0
   for _, source in ipairs(CANON) do
-    for seed = 1, 8 do
+    for _, seed in ipairs(seeds) do
       local spoilt = Check.rebroken(source, seed)
       if Check.breaks_of(spoilt) ~= Check.breaks_of(source) then
         moved = moved + 1
@@ -123,7 +125,18 @@ local function test_a_source_with_its_breaks_moved_is_laid_out_with_them_where_t
       lays(Check.respaced(spoilt, seed), got)
     end
   end
-  assert(moved > 20, "the breaks were moved in only " .. tostring(moved) .. " sources")
+  assert(moved > fewest, "the breaks were moved in only " .. tostring(moved) .. " sources")
+end
+
+-- The seeds are two tests, so that a loaded runner, which takes about three times as long, keeps each one well
+-- within its deadline.
+
+local function test_a_source_with_its_breaks_moved_is_laid_out_with_them_where_they_are()
+  keeps_moved_breaks({ 1, 2, 3, 4 }, 10)
+end
+
+local function test_a_source_with_its_breaks_moved_another_way_is_laid_out_with_them_where_they_are()
+  keeps_moved_breaks({ 5, 6, 7, 8 }, 10)
 end
 
 local function test_a_source_with_every_break_joined_is_laid_out_with_breaks_added_only_where_a_rule_asks()
@@ -164,18 +177,33 @@ local function lines_of(text: string): integer
   return count
 end
 
---- Modules of the tree: they hold every construct a file has.
-local MODULES <const>: {string} = {
-  "build/fix/trivia.tl", "build/fix/roles.tl", "build/fix/blocks.tl", "build/fix/layout.tl",
-  "build/fix/layout_check.tl", "build/fix/near.tl", "build/fix/init.tl", "build/codec.tl", "build/paths.tl",
-  "lang/ast_dump.tl", "lang/literals.tl", "lang/flow.tl", "build/lsp/session_fixture.tl", "cosmic/string.tl",
-  "build/fix/continuation.tl", "build/fix/breaks.tl", "build/fix/equiv.tl", "build/fix/format.tl",
-}
-
-local function test_real_modules_keep_their_tokens_comments_and_tree_and_lay_out_to_a_fixed_point()
-  for _, path in ipairs(MODULES) do
+--- Asserts that each module of the tree at `paths` keeps its tokens, comments and tree, lays out to a fixed point
+--- ([`build.fix.layout_check`]'s `laid` holds both) and keeps its count of lines.
+local function keeps_its_lines(paths: {string})
+  for _, path in ipairs(paths) do
     local source = assert(Fs.read(path))
     local first = laid(source)
     assert(lines_of(first) == lines_of(source), path .. " gained or lost a line")
   end
+end
+
+-- Modules of the tree hold every construct a file has. They are three tests of about as many lines each, so that a
+-- loaded runner, which takes about three times as long, keeps each one well within its deadline.
+
+local function test_the_modules_of_the_formatter_keep_their_tokens_comments_and_tree_and_lay_out_to_a_fixed_point()
+  keeps_its_lines({ "build/fix/init.tl", "build/fix/format.tl", "build/fix/trivia.tl" })
+end
+
+local function test_the_modules_of_the_layout_keep_their_tokens_comments_and_tree_and_lay_out_to_a_fixed_point()
+  keeps_its_lines({
+    "build/codec.tl", "build/fix/layout.tl", "build/fix/layout_check.tl", "build/fix/near.tl", "build/fix/roles.tl",
+    "build/fix/blocks.tl", "build/fix/breaks.tl",
+  })
+end
+
+local function test_other_modules_keep_their_tokens_comments_and_tree_and_lay_out_to_a_fixed_point()
+  keeps_its_lines({
+    "build/paths.tl", "lang/ast_dump.tl", "lang/literals.tl", "lang/flow.tl", "build/lsp/session_fixture.tl",
+    "cosmic/string.tl", "build/fix/continuation.tl", "build/fix/equiv.tl",
+  })
 end
