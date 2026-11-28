@@ -275,6 +275,7 @@ end
 
 --- The salt of the digests of [`ShapeKey`], from the code that makes them.
 local function shaping_of(root: string, memo: Sqlite.Handle?): Shaping
+  tree_common.knows_built(root)
   return { memo = memo, salt = check_memo.salt(root, { "lang/ast.tl", "lang/lexer.tl", "lang/parser.tl", "build/shape_key.tl", "build/check_memo.tl" },
     "shape 3") }
 end
@@ -325,7 +326,7 @@ local function tree_of(given: {{string}}, salt: string, bindings?: {{string}}, w
       if shaping ~= nil and source.dialect == "tl" and source.pinned == "" then
         local key = check_memo.key(shaping.salt, "shape", source.text)
         local kept = if store ~= nil then check_memo.get(store, "shape", key) else nil end
-        local digest = kept or ShapeKey.digest(source.text, source.filename)
+        local digest = kept or tree_common.built_shape(exact) or ShapeKey.digest(source.text, source.filename)
         if kept == nil and store ~= nil then
           check_memo.put(store, "shape", key, digest)
         end
