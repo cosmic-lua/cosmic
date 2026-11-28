@@ -395,7 +395,7 @@ function PipelineCheck.compare(
       end
     end
   end
-  -- The working database stages every module of the tree but those of the trees of their own in it (`ci/`, `eval/`).
+  -- The working database stages every module of the tree but those of the trees of their own in it (`ci/`).
   local expected = 0
   for _, row in ipairs(rows) do
     if not identity.is_foreign_tree(identity.first_of(row.file)) then

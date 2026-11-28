@@ -4,10 +4,10 @@
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
-local Round = require("round")
+local Round = require("eval.round")
 local Fakes = require("cosmic.fake")
 
-Test.policy{ grants = { { path = "task/", letters = "r" } } }
+Test.policy{ grants = { { path = "eval/task/", letters = "r" } } }
 
 local function options(list: {string}): Round.Options
   local parsed, why = Round.parse(list)
@@ -31,7 +31,7 @@ end
 --- `all` is each task eval/task holds, no more and no fewer.
 local function test_all_is_every_task_there_is()
   local names: mut {string} = {}
-  local listing = assert(Fs.list("task"))
+  local listing = assert(Fs.list("eval/task"))
   for _, entry in ipairs(listing) do
     local task = entry:match("^(.*)%.md$")
     if task ~= nil then names[#names + 1] = task end

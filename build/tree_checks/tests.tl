@@ -195,7 +195,7 @@ local PROGRAM_EXEMPT: {string: string} = {
 --- Each `Proc.find("<program>")` of a `*_test.tl` file under `root` that names a program neither in
 --- the baseline (`sh`, `cat`, `env`), nor declared as `"program:<name>"` in the same file, nor exempt, as `<file>:<line>:
 --- looks for <program> ...`. A test that needs a program declares `requires = { "program:<name>" }` so a leg that
---- promises it fails when it is absent. eval/ is a tree of its own, which `sources_of` does not read.
+--- promises it fails when it is absent. ci/ is a tree of its own, which `sources_of` does not read.
 function tree_tests.undeclared_programs(root: string): {string}
   local sources, trouble = sources_of(root)
   if sources == nil then

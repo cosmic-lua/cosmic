@@ -128,13 +128,11 @@ local tool_dirs: {string:boolean} = {
 }
 
 --- Trees of their own that sit inside cosmic's: `ci/` is the project
---- the pinned CI driver runs from, and `eval/` the evals the pinned
---- release runs, each with its own `o/`, so this tree's build never
---- reads their modules or tests. It walks them, all but that `o/`, only
---- for the TODOs their files hold ([`build.work`]).
+--- the pinned CI driver runs from, with its own `o/`, so this tree's build never
+--- reads its modules or tests. It walks it, all but that `o/`, only
+--- for the TODOs its files hold ([`build.work`]).
 local foreign_trees: {string:boolean} = {
   ["ci"] = true,
-  ["eval"] = true,
 }
 
 --- Whether `name`, a directory at the root of cosmic's own tree, is a

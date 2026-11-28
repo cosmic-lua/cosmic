@@ -1,7 +1,7 @@
 --- [`summarize.tl`] over transcripts built here: what each line of
 --- its report counts, and what it skips.
 local Json = require("cosmic.json")
-local Summarize = require("summarize")
+local Summarize = require("eval.summarize")
 
 local arena <const> = "/work/arena"
 local repo <const> = "/src/cosmic"
