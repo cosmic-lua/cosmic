@@ -564,6 +564,11 @@ written before it is shown.
   the tokens and cost of each request, for scripts.
 - `cosmic agent rpc` runs a session for another program, with JSON
   commands on standard input and events on standard output.
+- `cosmic agent serve` runs one session, as `rpc` does, and shows it as
+  a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
+  with a secret token; open it once and the browser keeps a cookie. The
+  page sends prompts, steers and stops a turn. Close the page and the
+  session goes on; reopen it and the page shows what happened.
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a

@@ -1,0 +1,470 @@
+--- The web page of `cosmic agent serve`: a [`cosmic.web`] app that shows one
+--- `cosmic agent rpc` session in a browser on this machine.
+---
+--- The app holds no key and runs no tool. The rpc child does both, held to
+--- the sandbox its command line names; the app only passes the page's
+--- commands to the child's standard input and the child's events (one JSON
+--- object a line) to the page, as server-sent events. A page that loads
+--- late, or comes back, gets the events kept so far first.
+---
+--- Who may use the page: whoever holds the token that `serve` printed in
+--- its URL. `/login?token=...` swaps the token for a cookie of this server
+--- (HttpOnly, SameSite=Strict), and every other path needs that cookie.
+--- A request must name this machine's loopback as its Host, and a command
+--- must come from the page itself (a custom header, and an Origin that is
+--- this server's).
+
+local Child = require("cosmic.child")
+local Codec = require("cosmic.codec")
+local Cookies = require("cosmic.web.cookies")
+local Csp = require("cosmic.web.csp")
+local Hash = require("cosmic.hash")
+local Headers = require("cosmic.web.headers")
+local Json = require("cosmic.json")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Signal = require("cosmic.signal")
+local Stream = require("cosmic.stream")
+local Url = require("cosmic.url")
+local Rand = require("cosmic.rand")
+local Sse = require("cosmic.web.sse")
+local Web = require("cosmic.web")
+
+local record Serve
+  --- What [`Serve.build`] takes.
+  record Options
+    --- The secret of the URL that `serve` prints: its holder may log in.
+    token: string
+    --- Passes one JSON line to the rpc child's standard input: true, or
+    --- false and why not (the child has ended).
+    send: function(line: string): boolean, string
+    --- The port the page is served at, which its Origin names.
+    port: integer
+  end
+
+  --- A built page.
+  record Built
+    app: Web.App
+    --- Takes one line of the child's standard output.
+    feed: function(line: string)
+    --- Tells the page that the child ended, and with what text.
+    finish: function(why: string)
+    --- How many events are kept for a page that loads.
+    kept: function(): integer
+  end
+
+  --- The commands a page may send, and whether each takes text.
+  COMMANDS: {string: boolean}
+  --- The most events kept for a page that loads late.
+  KEPT: integer
+  --- The most bytes of events kept.
+  KEPT_BYTES: integer
+  --- The longest event the page is sent whole.
+  MAX_EVENT: integer
+
+  build: function(options: Serve.Options): Serve.Built
+  --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
+  --- or a signal comes. `say` writes a line to the person.
+  main: function(command: {string}, port: integer, say: function(line: string)): integer
+end
+
+Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
+Serve.KEPT = 2000
+Serve.KEPT_BYTES = 8 * 1024 * 1024
+Serve.MAX_EVENT = 1024 * 1024
+
+local INDEX <const> = [==[<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cosmic agent</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header><strong>cosmic agent</strong> <span id="session"></span><span id="status"></span></header>
+<main id="log" aria-live="polite"></main>
+<form id="form">
+<textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
+<div class="row">
+<button id="send" type="submit">Send</button>
+<button id="abort" type="button" hidden>Stop</button>
+<span id="cost"></span>
+</div>
+</form>
+<script src="/app.js"></script>
+</body>
+</html>
+]==]
+
+local STYLE <const> = [==[
+:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73; --line: #d2d2d7; --me: #e8f0fe;
+  --tool: #f5f5f7; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #f5f5f7; --bg: #1c1c1e; --dim: #98989d; --line: #3a3a3c; --me: #1f3350; --tool: #2c2c2e; --bad: #ff6b60; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg);
+  display: flex; flex-direction: column; height: 100dvh; }
+header { padding: 8px 16px; border-bottom: 1px solid var(--line); }
+header span { color: var(--dim); margin-left: 12px; font-size: 14px; }
+main { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: 48rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.user { align-self: flex-end; background: var(--me); padding: 8px 12px; border-radius: 12px; }
+.msg.bad { color: var(--bad); }
+.note { color: var(--dim); font-size: 14px; }
+details.tool { max-width: 48rem; background: var(--tool); border-radius: 8px; padding: 4px 12px; }
+details.tool summary { cursor: pointer; color: var(--dim); font-size: 14px; }
+details.tool.bad summary { color: var(--bad); }
+pre { margin: 8px 0; overflow-x: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+form { border-top: 1px solid var(--line); padding: 12px 16px; }
+textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; resize: vertical; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.row #cost { color: var(--dim); font-size: 14px; margin-left: auto; }
+button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--tool); color: inherit; cursor: pointer; }
+button[type=submit] { background: #0a60ff; border-color: #0a60ff; color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+[hidden] { display: none !important; }
+]==]
+
+local SCRIPT <const> = [==[
+"use strict";
+const $ = (id) => document.getElementById(id);
+const log = $("log"), form = $("form"), box = $("text"), send = $("send"), abort = $("abort");
+let busy = false, cost = 0, tokens = 0, tools = [];
+
+function setBusy(on) {
+  busy = on;
+  abort.hidden = !on;
+  send.textContent = on ? "Steer" : "Send";
+  $("status").textContent = on ? "working..." : "";
+}
+
+function add(cls, text) {
+  const el = document.createElement("div");
+  el.className = "msg " + cls;
+  el.textContent = text;
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+  log.appendChild(el);
+  if (stick) log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+function tool(name, input) {
+  const d = document.createElement("details");
+  d.className = "tool";
+  const s = document.createElement("summary");
+  s.textContent = name;
+  const pre = document.createElement("pre");
+  pre.textContent = input && typeof input.code === "string" ? input.code : JSON.stringify(input, null, 2);
+  d.append(s, pre);
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  tools.push(d);
+}
+
+function textOf(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter((b) => b && b.type === "text").map((b) => b.text).join("\n");
+}
+
+function onMessage(m) {
+  if (m.role === "assistant") {
+    const t = textOf(m.content);
+    if (t) add("assistant", t);
+    return;
+  }
+  const results = Array.isArray(m.content) ? m.content.filter((b) => b && b.type === "tool_result") : [];
+  if (results.length > 0) {
+    for (const r of results) {
+      const d = tools.shift();
+      const out = textOf(r.content);
+      if (d && out) {
+        const pre = document.createElement("pre");
+        pre.textContent = out.length > 4000 ? out.slice(0, 4000) + "\n... " + (out.length - 4000) + " more bytes" : out;
+        d.appendChild(pre);
+      }
+    }
+    return;
+  }
+  add("user", textOf(m.content));
+  setBusy(true);
+}
+
+function onEvent(e) {
+  switch (e.type) {
+    case "session": $("session").textContent = "session " + e.id; break;
+    case "message": onMessage(e.message); break;
+    case "tool": tool(e.name, e.input); break;
+    case "result": if (e.is_error && tools.length) tools[tools.length - 1].classList.add("bad"); break;
+    case "blocked": add("note", "blocked: " + e.name + ": " + e.reason); break;
+    case "request": {
+      const r = e.request || {};
+      cost += r.cost || 0;
+      tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
+      $("cost").textContent = tokens + " tokens, $" + cost.toFixed(4);
+      break;
+    }
+    case "end":
+      setBusy(false);
+      if (!e.ok) add("bad", e.error || "the turn failed");
+      break;
+    case "error": add("bad", e.error); break;
+    case "large": add("note", "(an event of " + e.bytes + " bytes was not sent)"); break;
+    case "exit": setBusy(false); add("bad", "the session ended: " + e.why); send.disabled = true; break;
+  }
+}
+
+const events = new EventSource("/events");
+events.addEventListener("agent", (ev) => {
+  try { onEvent(JSON.parse(ev.data)); } catch (err) { add("bad", String(err)); }
+});
+events.addEventListener("reset", () => location.reload());
+
+async function command(body) {
+  const res = await fetch("/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-agent-ui": "1" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) add("bad", (await res.text()).trim());
+  return res.ok;
+}
+
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const text = box.value;
+  if (!text.trim()) return;
+  if (await command({ type: busy ? "steer" : "prompt", text })) box.value = "";
+});
+box.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+});
+abort.addEventListener("click", () => command({ type: "abort" }));
+]==]
+
+local TOPIC <const> = "agent"
+local COOKIE <const> = "agent_serve"
+local MAX_COMMAND <const> = 256 * 1024
+
+--- An event whose line is too long for the page, as a small one that says so.
+local function stub(line: string): string
+  local object, _ = Json.decode_object(line)
+  local kind = if object ~= nil then object["type"] else nil end
+  local text, _ = Json.encode({ type = "large", of = if kind is string then kind else "event" end, bytes = #line })
+  return text or '{"type":"large"}'
+end
+
+--- The page, as a response of its own type and a cache of none.
+local function asset(body: string, content_type: string): Web.Response
+  return Web.text(body, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
+end
+
+--- A new random text: 24 bytes as base64url.
+local function random_text(): string
+  return Codec.base64url(assert(Rand.entropy(24)))
+end
+
+function Serve.build(options: Serve.Options): Serve.Built
+  local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
+  local sid = random_text()
+  local origin = "http://127.0.0.1:" .. tostring(options.port)
+  local origin_name = "http://localhost:" .. tostring(options.port)
+  local kept: mut {Sse.Event} = {}
+  local sizes: mut {integer} = {}
+  local total = 0
+  local seq = 0
+  local ended = false
+
+  local function keep(ev: Sse.Event)
+    local size = #(ev.data or "")
+    kept[#kept + 1] = ev
+    sizes[#sizes + 1] = size
+    total = total + size
+    while #kept > Serve.KEPT or total > Serve.KEPT_BYTES do
+      table.remove(kept, 1)
+      total = total - (table.remove(sizes, 1) or 0)
+    end
+  end
+
+  local function publish(data: string)
+    seq = seq + 1
+    local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
+    keep(ev)
+    hub:publish(TOPIC, ev)
+  end
+
+  local function signed_in(req: Web.Request): boolean
+    local jar = Cookies.parse(req:header("cookie"))
+    local given = jar[COOKIE]
+    return given ~= nil and Hash.equal(given, sid)
+  end
+
+  local function guard(inner: Web.Handler): Web.Handler
+    return function(req: Web.Request): Web.Response
+      if req.path == "/login" or signed_in(req) then return inner(req) end
+      return Web.text("this page is for the URL that `cosmic agent serve` printed\n", { status = 401 })
+    end
+  end
+
+  local function from_page(req: Web.Request): boolean
+    if req:header("x-agent-ui") ~= "1" then return false end
+    local from = req:header("origin")
+    return from == origin or from == origin_name
+  end
+
+  local routes: {Web.Route} = {
+    Web.get("/login", function(req: Web.Request): Web.Response
+      local query, why = req:query()
+      if query == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
+      local given = Url.query_first(query, "token")
+      if given == nil or not Hash.equal(given, options.token) then
+        return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
+      end
+      local res = Web.redirect("/")
+      local ok, trouble = Cookies.set(res, COOKIE, sid, { http_only = true, same_site = "Strict", path = "/" })
+      if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
+      return res
+    end),
+    Web.get("/", function(_req: Web.Request): Web.Response
+      return asset(INDEX, "text/html; charset=utf-8")
+    end),
+    Web.get("/app.js", function(_req: Web.Request): Web.Response
+      return asset(SCRIPT, "text/javascript; charset=utf-8")
+    end),
+    Web.get("/app.css", function(_req: Web.Request): Web.Response
+      return asset(STYLE, "text/css; charset=utf-8")
+    end),
+    Web.get("/events", function(req: Web.Request): Web.Response
+      local after = Sse.last_event_id(req)
+      -- A page that loads fresh is given all that is kept, and joins the hub
+      -- in the same step, so that nothing is between.
+      local initial: {Sse.Event} = {}
+      if after == nil then
+        local copy: mut {Sse.Event} = {}
+        for i, ev in ipairs(kept) do copy[i] = ev end
+        initial = copy
+      end
+      local sub, why = hub:subscribe({ TOPIC }, { after = after })
+      if sub == nil then
+        return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
+      end
+      return Sse.EventStream(req, sub, { retry_ms = 1000, initial = initial })
+    end),
+    Web.post("/command", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a command comes from the page\n", { status = 403 })
+      end
+      local body, why = req:text()
+      if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
+      if #body > MAX_COMMAND then
+        return Web.text("that command is too long\n", { status = 413 })
+      end
+      local command, bad = Json.decode_object(body)
+      if command == nil then
+        return Web.text("not a JSON object: " .. tostring(bad) .. "\n", { status = 400 })
+      end
+      local kind, text = command["type"], command["text"]
+      if not kind is string or Serve.COMMANDS[kind] == nil then
+        return Web.text("type is prompt, steer, follow_up, abort or resume\n", { status = 400 })
+      end
+      local line: string?
+      if Serve.COMMANDS[kind] == true then
+        if not text is string then return Web.text(kind .. " takes text\n", { status = 400 }) end
+        if text:match("^%s*$") then return Web.text(kind .. " takes text\n", { status = 400 }) end
+        line = Json.encode({ type = kind, text = text })
+      else
+        line = Json.encode({ type = kind })
+      end
+      local ok, trouble = options.send(assert(line))
+      if not ok then
+        return Web.text("the session has ended: " .. trouble .. "\n", { status = 503 })
+      end
+      return Web.empty(204)
+    end),
+  }
+
+  local app = Web.app{
+    routes = routes,
+    middleware = {
+      Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" },
+      guard,
+    },
+    trusted_hosts = { "127.0.0.1", "localhost" },
+    hubs = { hub },
+  }
+
+  return {
+    app = app,
+    feed = function(line: string)
+      if line:match("^%s*$") then return end
+      publish(if #line > Serve.MAX_EVENT then stub(line) else line end)
+    end,
+    finish = function(why: string)
+      if ended then return end
+      ended = true
+      local text, _ = Json.encode({ type = "exit", why = why })
+      publish(text or '{"type":"exit"}')
+    end,
+    kept = function(): integer return #kept end,
+  }
+end
+
+--- A new random text, which only this process knows: the token of the URL.
+function Serve.main(command: {string}, port: integer, say: function(line: string)): integer
+  local token = random_text()
+  local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+  if child == nil then
+    say("serve: the session did not start: " .. tostring(why))
+    return 2
+  end
+  local stdin = assert(child.stdin_stream)
+  local over = false
+  local built = Serve.build{
+    token = token,
+    port = port,
+    send = function(line: string): boolean, string
+      if over then return false, "its process ended" end
+      local ok, trouble = stdin:write(line .. "\n")
+      if ok == nil then return false, tostring(trouble) end
+      return true, ""
+    end,
+  }
+  local guard, _ = Signal.guard()
+  local code = 0
+  local served, trouble = Web.serve(built.app, {
+    listeners = { Net.tcp("127.0.0.1", port) },
+    on_ready = function(_addresses: {Net.Address}, server: Net.Server)
+      say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
+      Poll.spawn(function()
+        local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
+        for line in lines:each() do built.feed(line) end
+        over = true
+        local result = child:wait()
+        built.finish(if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end)
+        code = if result ~= nil and result.code ~= nil then result.code else 1 end
+        server:stop()
+      end)
+      if guard ~= nil then
+        Poll.spawn(function()
+          local taken, _ = guard:wait()
+          if taken ~= nil then server:stop() end
+        end)
+      end
+    end,
+  })
+  over = true
+  local _, _ = stdin:close()
+  local _, _ = child:close()
+  if guard ~= nil then local _, _ = guard:release() end
+  if served == nil then
+    say("serve: " .. tostring(trouble))
+    return 2
+  end
+  return code
+end
+
+return Serve
