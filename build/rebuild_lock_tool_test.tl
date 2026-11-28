@@ -146,28 +146,49 @@ local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string
   project(root, 0)
   assert(build_paths.prepare(root))
   local log = tmp .. "/held.log"
+  local ready = tmp .. "/ready.log"
+  -- Each run says it started before it asks for the lock, which the
+  -- test holds until all three have: they then all ask at once.
   local script = 'local Fs = require("cosmic.fs") local Clock = require("cosmic.clock") ' ..
     'local Poll = require("cosmic.poll") local lock = require("build.rebuild_lock") ' ..
+    'assert(Fs.append(' .. string.format("%q", ready) .. ', "x")) ' ..
     'local took, why = lock.hold(' .. string.format("%q", root) .. ', "write", "test") ' ..
     'assert(took ~= nil, why) ' ..
     'assert(Fs.append(' .. string.format("%q", log) .. ', "begin\\n")) ' ..
     'Poll.run(function() assert(Clock.sleep(Clock.ms(200))) end) ' ..
     'assert(Fs.append(' .. string.format("%q", log) .. ', "end\\n")) lock.release()'
+  assert(rebuild_lock.hold(root, "test", "test") == true)
   local children: mut {Child.Handle} = {}
-  for _ = 1, 3 do
-    local started = Test.cosmic({ "-e", script }, { timeout_ns = Clock.seconds(60), cwd = tmp,
-      env = Test.environment(), stdout = "capture", stderr = "capture" })
-    children[#children + 1] = assert(Child.start(started.argv, started.options))
-  end
-  local waited = 0
+  local ok, failure = pcall(function(): boolean
+    for _ = 1, 3 do
+      local started = Test.cosmic({ "-e", script }, { timeout_ns = Clock.seconds(30), cwd = tmp,
+        env = Test.environment(), stdout = "capture", stderr = "capture" })
+      local child = assert(Child.start(started.argv, started.options))
+      children[#children + 1] = child
+    end
+    await("the three runs to start", function(): boolean
+      return #(Fs.read(ready) or "") >= 3
+    end)
+    -- Time enough for each to find the lock held and say it waits.
+    assert(sys.nanosleep(Clock.seconds(1)))
+    rebuild_lock.release()
+    local waited = 0
+    for _, child in ipairs(children) do
+      local result = assert(child:wait(Clock.seconds(30)))
+      assert(result.ok, "a run failed: " .. (result.stderr or ""))
+      if (result.stderr or ""):find("waiting for it", 1, true) then waited = waited + 1 end
+    end
+    local text = assert(Fs.read(log))
+    assert(text == string.rep("begin\nend\n", 3), text)
+    assert(waited >= 1, "no run waited for another")
+    return true
+  end)
+  if rebuild_lock.holds(root) then rebuild_lock.release() end
   for _, child in ipairs(children) do
-    local result = assert(child:wait(Clock.seconds(60)))
-    assert(result.ok, "a run failed: " .. (result.stderr or ""))
-    if (result.stderr or ""):find("waiting for it", 1, true) then waited = waited + 1 end
+    local _, _ = child:stop()
+    local _, _ = child:wait(Clock.seconds(5))
   end
-  local text = assert(Fs.read(log))
-  assert(text == string.rep("begin\nend\n", 3), text)
-  assert(waited >= 1, "no run waited for another")
+  if not ok then error(failure) end
 end
 
 --- A run lets its checkout's lock go however it ends: once it has
