@@ -196,7 +196,7 @@ local record Git
     --- directories, which are listed whole and not entered, as `dir/`.
     --- No `info/exclude`, `core.excludesFile` or global rule is read, and a
     --- nested repository is not entered; the configuration's `core.ignorecase`
-    --- is read as everywhere in this module. Sorted.
+    --- is read from the repository's own files, so a user's global setting changes nothing. Sorted.
     ignored: function(Repo): ({string}) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
@@ -1441,6 +1441,8 @@ local class Repository is Git.Repo
   --- The index file: `gitdir`/index, or GIT_INDEX_FILE.
   index_file: string
   config: Config
+  --- Only the repository's own files (no global or system file): what a read that must not depend on the user's host takes.
+  local_config: Config
   --- Every object directory: the repository's, then its alternates.
   object_dirs: {string}
   --- The packs of each object directory, read when first needed.
@@ -1910,7 +1912,10 @@ local class Repository is Git.Repo
     if pb == nil then return nil, ptb end
     if pa == pb then return pa end
     local shallow = self:shallow_set()
-    -- Each commit carries the sides it was reached from (1: a, 2: b); the newest commit that both sides reach is the base.
+    -- git's paint_down_to_common: each commit carries the sides it was reached from (1: a, 2: b); one both sides
+    -- reach is a result and goes stale, so what lies under it is painted stale in turn, and the walk stops once
+    -- only stale commits are left. With clock skew a result may come after a commit that is one of its ancestors,
+    -- so the results are then thinned of any that another result reaches.
     local flags: mut {string:integer} = { [pa] = 1, [pb] = 2 }
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
@@ -1933,15 +1938,26 @@ local class Repository is Git.Repo
     if started == nil then return nil, strouble end
     local also, atrouble = enqueue(pb)
     if also == nil then return nil, atrouble end
-    while #queue > 0 do
+    local STALE = 4
+    local results: mut {string:boolean} = {}
+    local function live(): boolean
+      for _, q in ipairs(queue) do
+        if (flags[q.oid] or 0) & STALE == 0 then return true end
+      end
+      return false
+    end
+    while live() do
       local c = table.remove(queue, 1)!
       queued[c.oid] = nil
-      local f = flags[c.oid] or 0
-      if f == 3 then return c.oid end
+      local f = (flags[c.oid] or 0) & 7
+      if f & 3 == 3 then
+        results[c.oid] = true
+        f = f | STALE
+      end
       if shallow[c.oid] == nil then
         for _, parent in ipairs(c.parents) do
           local had = flags[parent] or 0
-          if had | f ~= had then
+          if had & f ~= f then
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, etrouble = enqueue(parent)
@@ -1951,11 +1967,53 @@ local class Repository is Git.Repo
         end
       end
     end
-    return false
+    local best: Git.Commit? = nil
+    local alive: mut {Git.Commit} = {}
+    for oid in pairs(results) do
+      if flags[oid]! & STALE == 0 and known[oid] ~= nil then
+        alive[#alive + 1] = known[oid]!
+      end
+    end
+    -- A result another result reaches is no best base.
+    local function reaches(from: string, target: string): (boolean) | (nil, Failure)
+      local seen: mut {string:boolean} = { [from] = true }
+      local todo: mut {string} = { from }
+      while #todo > 0 do
+        local oid = table.remove(todo)!
+        if oid == target then return true end
+        if shallow[oid] == nil then
+          local c, trouble = self:commit_info(oid)
+          if c == nil then return nil, trouble end
+          for _, parent in ipairs(c.parents) do
+            if seen[parent] == nil then
+              seen[parent] = true
+              todo[#todo + 1] = parent
+            end
+          end
+        end
+      end
+      return false
+    end
+    for _, c in ipairs(alive) do
+      local covered = false
+      if #alive > 1 then
+        for _, other in ipairs(alive) do
+          if other.oid ~= c.oid then
+            local got, rtrouble = reaches(other.oid, c.oid)
+            if got == nil then return nil, rtrouble end
+            if got then covered = true break end
+          end
+        end
+      end
+      if not covered and (best == nil or c.committer.time > best.committer.time) then best = c end
+    end
+    if best == nil then return false end
+    return best.oid
   end
 
   function is_shallow(self): boolean
-    return next(self:shallow_set()) ~= nil
+    local text, _ = Fs.read(self.commondir .. "/shallow")
+    return text ~= nil
   end
 
   function files(self, spec: string): ({string:Git.TreeEntry}) | (nil, Failure)
@@ -2280,18 +2338,23 @@ local class Repository is Git.Repo
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
+    local fold = config_bool(self.config, "core.ignorecase", false)
+    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
+    local function key(path: string): string
+      return if fold then path:lower() else path end
+    end
     for _, e in ipairs(index.entries) do
-      tracked[e.path] = true
-      if e.mode == 0xE000 then gitlinks[e.path] = true end
+      local epath = key(e.path)
+      tracked[epath] = true
+      if e.mode == 0xE000 then gitlinks[epath] = true end
       local at = 0
       while true do
-        local slash = e.path:find("/", at + 1, true)
+        local slash = epath:find("/", at + 1, true)
         if slash == nil then break end
-        tracked_dirs[e.path:sub(1, slash - 1)] = true
+        tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
       end
     end
-    local fold = config_bool(self.config, "core.ignorecase", false)
     local base_rules: mut {IgnoreRule} = {}
     local excludes = config_get(self.config, "core.excludesfile")
     if excludes == nil then
@@ -2339,15 +2402,15 @@ local class Repository is Git.Repo
         local kind = kinds[name]!
         if name ~= ".git" then
           if kind == "dir" then
-            if gitlinks[path] == nil and not is_ignored(rules, path, true, fold) then
-              if tracked_dirs[path] == nil and holds_repository(full .. "/" .. name) then
+            if gitlinks[key(path)] == nil and not is_ignored(rules, path, true, fold) then
+              if tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
                 found[#found + 1] = path .. "/"
               else
                 local ok, wtrouble = walk(path .. "/", rules)
                 if not ok then return nil, wtrouble end
               end
             end
-          elseif tracked[path] == nil and not is_ignored(rules, path, false, fold) then
+          elseif tracked[key(path)] == nil and not is_ignored(rules, path, false, fold) then
             found[#found + 1] = path
           end
         end
@@ -2366,18 +2429,23 @@ local class Repository is Git.Repo
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
     local gitlinks: mut {string:boolean} = {}
+    local fold = config_bool(self.local_config, "core.ignorecase", false)
+    -- Under ignorecase git finds a tracked path whatever its case: the sets are keyed by the folded name.
+    local function key(path: string): string
+      return if fold then path:lower() else path end
+    end
     for _, e in ipairs(index.entries) do
-      tracked[e.path] = true
-      if e.mode == 0xE000 then gitlinks[e.path] = true end
+      local epath = key(e.path)
+      tracked[epath] = true
+      if e.mode == 0xE000 then gitlinks[epath] = true end
       local at = 0
       while true do
-        local slash = e.path:find("/", at + 1, true)
+        local slash = epath:find("/", at + 1, true)
         if slash == nil then break end
-        tracked_dirs[e.path:sub(1, slash - 1)] = true
+        tracked_dirs[epath:sub(1, slash - 1)] = true
         at = slash
       end
     end
-    local fold = config_bool(self.config, "core.ignorecase", false)
     local found: mut {string} = {}
     local function walk(dir: string, inherited: {IgnoreRule}): (true) | (nil, Failure)
       local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
@@ -2407,17 +2475,17 @@ local class Repository is Git.Repo
         local kind = kinds[name]!
         if name ~= ".git" then
           if kind == "dir" then
-            if gitlinks[path] == nil then
-              if tracked_dirs[path] == nil and is_ignored(rules, path, true, fold) then
+            if gitlinks[key(path)] == nil then
+              if tracked_dirs[key(path)] == nil and is_ignored(rules, path, true, fold) then
                 found[#found + 1] = path .. "/"
-              elseif tracked_dirs[path] == nil and holds_repository(full .. "/" .. name) then
+              elseif tracked_dirs[key(path)] == nil and holds_repository(full .. "/" .. name) then
                 -- A nested repository is not this one's to read.
               else
                 local ok, wtrouble = walk(path .. "/", rules)
                 if not ok then return nil, wtrouble end
               end
             end
-          elseif tracked[path] == nil and is_ignored(rules, path, false, fold) then
+          elseif tracked[key(path)] == nil and is_ignored(rules, path, false, fold) then
             found[#found + 1] = path
           end
         end
@@ -2899,7 +2967,7 @@ function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
     end
   end
   local repo: Repository = {
-    gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config,
+    gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
     object_dirs = object_dirs, packs = nil, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
