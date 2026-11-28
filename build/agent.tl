@@ -86,6 +86,7 @@
 --- (build/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
+local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
@@ -481,6 +482,9 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   local sign, sign_why = Auth.from(r.io.env, base)
   if sign == nil then return nil, sign_why end
+  local forge, forge_why = AgentGithub.from(r.io.env)
+  if forge == nil then return nil, tostring(forge_why) end
+  local github = if forge ~= false then forge else nil end
   local here = cwd(r)
   local fresh, fork = got.set["--new"] == true, got.set["--fork"] == true
   if fresh and (newest or fork or got.set["--continue"] == true or got.values["--session"] ~= nil) then
@@ -572,10 +576,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
         ", " .. model .. unfinished .. "); --new starts a fresh one")
   end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base, cwd = here,
-    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here), { commands = commands, loads = modules }),
+    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
+      { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
-    mcp = AgentMcp.new(servers, here), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
@@ -1134,6 +1139,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
+  for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
     local url, server_policy = server.url, server.policy
@@ -1164,7 +1170,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- token's by its directory, where a token renamed over the old one (a
   -- projected one is a link into a directory swapped whole) is still read
   -- anew at each exchange.
-  local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "" }
+  local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
+    r.io.env("GITHUB_APP_KEY_FILE") or "" }
   for _, context in ipairs(Prompt.contexts(here)) do named[#named + 1] = context.path end
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then

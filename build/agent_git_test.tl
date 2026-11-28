@@ -1,8 +1,14 @@
 --- Under --sandbox write, a snippet's `.git` is read alone ([`cosmic.agent.policy`]): no write of it, by any call,
 --- sets a hook, a filter or a config a git program run later would obey. Host.git_add and Host.git_commit still
 --- commit, since the agent's own process serves them (cosmic/agent/tools.tl); under --sandbox read they are refused.
+--- Host.git_push and Host.github_pr are served there too, with the GitHub credential the snippet never holds.
+local AgentGithub = require("cosmic.agent.github")
+local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local type Github = require("cosmic.github")
+local Http = require("cosmic.http")
 local Policy = require("cosmic.agent.policy")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
@@ -68,4 +74,71 @@ local function test_a_read_only_session_commits_nothing()
   local r = Tools.run("run", { code = "require(\"cosmic.agent.host\").git_add({ \"a.txt\" })" }, context)
   Worker.close(w)
   assert(r.is_error and r.text:find("read the working directory alone", 1, true) ~= nil, r.text)
+end
+
+local function pkt(line: string): string
+  return ("%04x"):format(#line + 4) .. line
+end
+
+local function reply(kind: string, body: string): string
+  return "HTTP/1.1 200 OK\r\nContent-Type: " .. kind .. "\r\nContent-Length: " .. tostring(#body) ..
+    "\r\nConnection: close\r\n\r\n" .. body
+end
+
+--- A forge with the token `t` whose push is answered by an empty remote that takes `ref`, and whose API opens pull
+--- request 7, writing each request's URL and Authorization to `asked`.
+local function forge_for(ref: string, asked: mut {string}): AgentGithub.Forge
+  local advertised = pkt("# service=git-receive-pack\n") .. "0000" ..
+    pkt(string.rep("0", 40) .. " capabilities^{}\0report-status atomic\n") .. "0000"
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    local line = method .. " " .. url .. " " .. tostring((how.headers or {})["Authorization"])
+    asked[#asked + 1] = line
+    return { status = 201, body = '{"number": 7, "html_url": "https://github.com/o/r/pull/7"}', headers = {} }
+  end
+  return { prefix = "agent/", timeout_ns = Clock.seconds(30), pushed = {}, url = "http://github.test/o/r.git",
+    github = { timeout_ns = Clock.seconds(30), request = request },
+    token = function(_: Github.Repository): (string) | (nil, Failure) return "t" end,
+    script = { reply("application/x-git-receive-pack-advertisement", advertised),
+      reply("application/x-git-receive-pack-result", pkt("unpack ok\n") .. pkt("ok " .. ref .. "\n") .. "0000") } }
+end
+
+local PUSH <const> = [[
+local Host = require("cosmic.agent.host")
+local pushed = Host.git_push("agent/more")
+local pull = Host.github_pr({ branch = pushed.branch, title = "More", body = "Why." })
+local _, outside = pcall(Host.git_push, "main")
+return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostring(outside) }
+]]
+
+--- A snippet pushes HEAD to a prefixed branch and opens a pull request of it; the agent's process holds the token,
+--- and a branch outside the prefix is refused. With no credential, both calls say how to set one; under --sandbox
+--- read, neither is made.
+local function test_a_snippet_pushes_and_opens_a_pull_request()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  repository(dir)
+  local config = assert(Fs.read(dir .. "/.git/config"))
+  assert(Fs.write(dir .. "/.git/config", config .. "[remote \"origin\"]\n\turl = https://github.com/o/r\n"))
+  assert(Fs.mkdirs(dir .. "/.git/refs/remotes/origin"))
+  assert(Fs.write(dir .. "/.git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n"))
+  local head, head_why = assert(Git.open(dir)):head()
+  if not (head is string) then error("no HEAD: " .. tostring(head_why)) end
+  local asked: mut {string} = {}
+  local w = Worker.new()
+  local policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  local context: Tools.Context = { cwd = dir, worker = w, policy = policy, github = forge_for("refs/heads/agent/more", asked) }
+  local r = Tools.run("run", { code = PUSH }, context)
+  local none = Tools.run("run", { code = "require(\"cosmic.agent.host\").git_push(\"agent/x\")" },
+    { cwd = dir, worker = w, policy = policy })
+  local read_only = assert(Policy.of(dir, { mode = "read", network = false, grants = {} }))
+  local unwritten = Tools.run("run", { code = PUSH }, { cwd = dir, worker = w, policy = read_only,
+    github = forge_for("refs/heads/agent/more", asked) })
+  Worker.close(w)
+  assert(not r.is_error, r.text)
+  assert(r.text:find('"oid":"' .. head .. '"', 1, true) ~= nil and r.text:find('"number":7', 1, true) ~= nil,
+    r.text)
+  assert(r.text:find("does not start with agent/", 1, true) ~= nil, r.text)
+  assert(#asked == 1 and asked[1] == "POST https://api.github.com/repos/o/r/pulls Bearer t", tostring(asked[1]))
+  assert(none.is_error and none.text:find("no GitHub credential is set", 1, true) ~= nil, none.text)
+  assert(unwritten.is_error and unwritten.text:find("read the working directory alone", 1, true) ~= nil,
+    unwritten.text)
 end
