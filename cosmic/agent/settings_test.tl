@@ -44,3 +44,21 @@ local function test_a_setting_stands_in_for_an_unset_variable(tmp: string)
   end)
   assert(set("ANTHROPIC_API_KEY") == "from-env", "the environment wins")
 end
+
+local function test_a_secret_is_made_once_and_kept_across_opens(tmp: string)
+  local path = tmp .. "/settings.db"
+  local n = 0
+  local function make(): string
+    n = n + 1
+    return "s" .. tostring(n)
+  end
+  local db = assert(Settings.open(path))
+  assert(Settings.secret(db, "sid", make) == "s1")
+  assert(Settings.secret(db, "sid", make) == "s1")
+  assert(Settings.secret(db, "other", make) == "s2")
+  assert(db:close())
+  local again = assert(Settings.open(path))
+  assert(Settings.secret(again, "sid", make) == "s1")
+  assert(Settings.get(again, "sid") == nil, "a secret is no setting")
+  assert(again:close())
+end

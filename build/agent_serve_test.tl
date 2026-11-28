@@ -52,7 +52,7 @@ local OWN <const>: Tailscale.WhoIs = {
   own = true,
 }
 
-local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string): Fixture
+local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -62,6 +62,7 @@ local function fixture(library?: Serve.Library, origin?: string, changed?: funct
     origin = origin,
     changed = changed,
     login = login,
+    sid = sid,
     socket = if login ~= nil then SOCKET else nil end,
     whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
       if address == "100.64.0.1" then return OWN end
@@ -210,6 +211,17 @@ local function test_a_page_that_loads_late_is_given_what_was_kept()
         'data: {"type":"end","ok":true}\n\n', 1, true) ~= nil, first)
     fx.built.feed('{"type":"error","error":"x"}')
     assert(wrote(body, 1) == 'event: agent\nid: 3\ndata: {"type":"error","error":"x"}\n\n')
+    assert(body:close())
+  end)
+end
+
+local function test_a_kept_sid_signs_in_a_page_from_before_the_restart_and_it_is_counted()
+  local fx = fixture(nil, nil, nil, nil, "kept-sid")
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    assert(get(client, "/", { headers = { cookie = "agent_serve_8765=other" } }).status == 401)
+    assert(fx.built.watchers() == 0)
+    local body = events(client, { cookie = "agent_serve_8765=kept-sid" })
+    assert(fx.built.watchers() == 1)
     assert(body:close())
   end)
 end

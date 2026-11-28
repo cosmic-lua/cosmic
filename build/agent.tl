@@ -85,6 +85,7 @@ local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.agent")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -98,6 +99,7 @@ local String = require("cosmic.string")
 local Poll = require("cosmic.poll")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
+local Rand = require("cosmic.rand")
 local Prompt = require("cosmic.agent.prompt")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
@@ -1335,7 +1337,7 @@ end
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
-local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true }
+local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true }
 
 local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   if #got.words > 0 then
@@ -1371,7 +1373,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     i = i + 1
     local name = word:match("^(%-%-[%w-]+)=") or word
     if name == word and SERVE_ONLY[word] == true then
-      i = i + 1
+      if word ~= "--open" then i = i + 1 end
     elseif SERVE_ONLY[name] ~= true then
       command[#command + 1] = word
     end
@@ -1419,10 +1421,38 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       return true, ""
     end,
   }
+  -- The cookie's value is kept, so a page stays signed in from run to run: one per port, as the cookie is.
+  local sid: string? = nil
+  local kept_path, _ = settings_path(r)
+  if kept_path ~= nil then
+    local db, _ = Settings.open(kept_path)
+    if db ~= nil then
+      local made, why = Settings.secret(db, "serve-sid:" .. tostring(port), function(): string
+        return Codec.base64url(assert(Rand.entropy(24)))
+      end)
+      local _, _ = db:close()
+      if made == nil then r.complain("serve: the sign-in is new each run: " .. why) end
+      sid = made
+    end
+  end
+  local open: function(url: string)? = nil
+  if got.set["--open"] == true then
+    local names, _ = sys.uname()
+    local opener = if names ~= nil and names.sysname == "Darwin" then "open" else "xdg-open" end
+    open = function(url: string)
+      -- The URL holds the token: it goes to the opener's argv, never to the log.
+      local ran, why = Child.run({ opener, url }, { timeout_ns = 10 * 1000 * 1000 * 1000 })
+      if ran == nil then
+        r.complain("serve: " .. opener .. ": " .. tostring(why))
+      elseif ran.code ~= 0 then
+        r.complain("serve: " .. opener .. " ended, code " .. tostring(ran.code))
+      end
+    end
+  end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   return require("build.agent_serve").main{
     command = command, port = port, say = r.complain, library = library, origin = origin,
-    socket = socket, login = login,
+    socket = socket, login = login, sid = sid, open = open,
     ready = function(): boolean
       local sign, _ = Auth.from(env_of(r), base)
       return sign ~= nil

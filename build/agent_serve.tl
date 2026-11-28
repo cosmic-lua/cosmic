@@ -68,6 +68,10 @@ local record Serve
     --- (a Tailscale Service's); it comes with `login`. Only the daemon and this user
     --- may reach it, or anyone could send the headers.
     socket?: string
+    --- The value of the sign-in cookie. Kept from run to run (in settings.db, as
+    --- [`Settings.secret`]), a page stays signed in when the server starts again;
+    --- nil makes a new one, which signs every page out.
+    sid?: string
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
   end
@@ -101,6 +105,11 @@ local record Serve
     socket?: string
     --- As in [`Serve.Options`]; it takes a socket and an origin.
     login?: string
+    --- As in [`Serve.Options`].
+    sid?: string
+    --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
+    --- after the server is up: so a restart under a page that is open opens no other.
+    open?: function(url: string)
   end
 
   --- A built page.
@@ -112,6 +121,8 @@ local record Serve
     finish: function(why: string)
     --- How many events are kept for a page that loads.
     kept: function(): integer
+    --- How many pages are reading the events now.
+    watchers: function(): integer
   end
 
   --- The commands a page may send, and whether each takes text.
@@ -124,6 +135,8 @@ local record Serve
   MAX_EVENT: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
+  --- How long a server that is up waits for a page to come back before it opens one.
+  OPEN_WAIT_NS: integer
   --- How long a signal waits for the turn in progress to end before the server stops.
   DRAIN_NS: integer
   --- Waits while `still()` is true, for at most `limit_ns`: true where it ended, false where the time ran out.
@@ -144,6 +157,7 @@ Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
+Serve.OPEN_WAIT_NS = 3 * 1000 * 1000 * 1000
 Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
 
 --- How often a drain looks again for the turn's end.
@@ -588,7 +602,7 @@ end
 
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
-  local sid = random_text()
+  local sid = options.sid or random_text()
   -- Cookies of a host do not part by port, so the port names this server's cookie:
   -- two servers on one machine keep apart, and one does not take the other's sid.
   local cookie = "agent_serve_" .. tostring(options.port)
@@ -818,6 +832,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       publish(text or '{"type":"exit"}')
     end,
     kept = function(): integer return #kept end,
+    watchers = function(): integer return hub:subscribers(TOPIC) end,
   }
 end
 
@@ -883,6 +898,7 @@ function Serve.main(setup: Serve.Setup): integer
     origin = origin,
     login = setup.login,
     socket = socket,
+    sid = setup.sid,
     started = function(): boolean return child ~= nil end,
     changed = function()
       local ok, why = begin()
@@ -933,6 +949,16 @@ function Serve.main(setup: Serve.Setup): integer
         say("serve: open " .. url)
       else
         say("serve: open " .. url .. " and set the API key under Settings: the session starts then")
+      end
+      local opener = setup.open
+      if opener ~= nil and setup.login == nil then
+        local link = url
+        -- A page open before a restart reconnects in about a second (the events' retry), and is
+        -- still signed in where the sid is kept: then there is no tab to open.
+        Poll.spawn(function()
+          local _, _ = Clock.sleep(Serve.OPEN_WAIT_NS)
+          if not over and built.watchers() == 0 then opener(link) end
+        end)
       end
       if guard ~= nil then
         Poll.spawn(function()
