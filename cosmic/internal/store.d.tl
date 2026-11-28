@@ -67,6 +67,11 @@ local record store
   --- Private: the running core's exact bytes, checked against its manifest,
   --- which a host program is made from.
   trusted_core: function(): Core?, string
+
+  --- Private: the bytes of the database the running artifact carries, a
+  --- host program's or a portable one's. Nil and why for a bare core
+  --- started on a database.
+  trusted_database: function(): string?, string
 end
 
 return store
