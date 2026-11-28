@@ -1334,6 +1334,9 @@ end
 --- `serve`: the page of one rpc session ([`build.agent_serve`]). The session is
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
+--- The options of `serve` alone, which its rpc child is not given.
+local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true }
+
 local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   if #got.words > 0 then
     r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
@@ -1350,6 +1353,12 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
     origin = normal
   end
+  local socket, login = got.values["--socket"], got.values["--login"]
+  if login ~= nil and (socket == nil or origin == nil) then
+    -- Over a port, any local process could send the header that names the login.
+    r.complain("serve: --login takes --socket and --origin: only a socket that the proxy alone reaches makes its header true")
+    return bare.refused
+  end
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
@@ -1360,9 +1369,10 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   while i <= #argv do
     local word = argv[i] or ""
     i = i + 1
-    if word == "--port" or word == "--origin" then
+    local name = word:match("^(%-%-[%w-]+)=") or word
+    if name == word and SERVE_ONLY[word] == true then
       i = i + 1
-    elseif word:sub(1, 7) ~= "--port=" and word:sub(1, 9) ~= "--origin=" then
+    elseif SERVE_ONLY[name] ~= true then
       command[#command + 1] = word
     end
   end
@@ -1412,6 +1422,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   return require("build.agent_serve").main{
     command = command, port = port, say = r.complain, library = library, origin = origin,
+    socket = socket, login = login,
     ready = function(): boolean
       local sign, _ = Auth.from(env_of(r), base)
       return sign ~= nil

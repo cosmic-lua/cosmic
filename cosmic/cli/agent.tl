@@ -39,7 +39,10 @@
 ---   tool; the session behind it does, held to the sandbox as every
 ---   session is. Close the page and the session goes on; reopen it and the
 ---   page shows what happened. Behind a proxy such as `tailscale serve`,
----   `--origin https://name` names the address the browser opens.
+---   `--origin https://name` names the address the browser opens. With
+---   `--socket path --login you@example.com`, serve listens at a Unix
+---   socket that only the proxy reaches, and signs in that tailnet login
+---   by the header `tailscale serve` sets: no token, no login URL.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -187,6 +190,8 @@ local function serve_spec(): mut {string: Flags.Option}
   local spec = waiting_spec()
   spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
   spec["--origin"] = { value = "url", about = "the address a proxy in front serves the page at (https://pi.example.ts.net)" }
+  spec["--socket"] = { value = "path", about = "serve at this Unix socket (made 0600), not the port" }
+  spec["--login"] = { value = "login", about = "with --socket and --origin: sign in this tailnet login by the Tailscale-User-Login header of `tailscale serve`, with no token" }
   return spec
 end
 

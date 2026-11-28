@@ -6,6 +6,9 @@ local Serve = require("build.agent_serve")
 local type Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
+local Net = require("cosmic.net")
+local type Failure = require("cosmic.failure")
+local type Tailscale = require("cosmic.tailscale")
 
 local TOKEN <const> = "secret-token"
 local ORIGIN <const> = "http://127.0.0.1:8765"
@@ -36,7 +39,20 @@ local LIBRARY <const>: Serve.Library = {
   set = function(_name: string, _value?: string): boolean, string return true, "" end,
 }
 
-local function fixture(library?: Serve.Library, origin?: string, changed?: function()): Fixture
+--- The socket a test's tailnet server is reached at.
+local SOCKET <const> = "/run/user/1000/cosmic.sock"
+
+--- This node itself, as whois names it: any process here, the serve proxy too, connects from its address.
+local OWN <const>: Tailscale.WhoIs = {
+  node = { id = 1, stable_id = "nSELF", name = "box.tail1234.ts.net", host_name = "box", os = "linux",
+    user_id = 42, addresses = { "100.64.0.1" }, tags = {} },
+  user = { id = 42, login_name = "me@example.com", display_name = "Me" },
+  tagged = false,
+  caps = {},
+  own = true,
+}
+
+local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -45,6 +61,12 @@ local function fixture(library?: Serve.Library, origin?: string, changed?: funct
     library = library or LIBRARY,
     origin = origin,
     changed = changed,
+    login = login,
+    socket = if login ~= nil then SOCKET else nil end,
+    whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+      if address == "100.64.0.1" then return OWN end
+      return false
+    end,
     send = function(line: string): boolean, string
       if not open then return false, "gone" end
       sent[#sent + 1] = line
@@ -457,5 +479,45 @@ local function test_a_setting_that_is_not_from_the_page_or_not_known_is_refused(
     local res = setting(client, { name = "ANTHROPIC_API_KEY", value = "" })
     assert(res.status == 400 and res.body:find("not empty", 1, true) ~= nil, res.body)
     assert(next(store) == nil and calls == 0)
+  end)
+end
+
+local function test_the_tailnet_login_is_signed_in_with_no_token()
+  local public = "https://cosmic.example.ts.net"
+  local fx = fixture(nil, public, nil, "me@example.com")
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    client.scheme = "https"
+    local at, side = Net.unix(SOCKET), Net.unix("")
+    local function from(who?: string, more?: {string: string}): {string: string}
+      local all: mut {string: string} = { ["host"] = "cosmic.example.ts.net" }
+      if who ~= nil then all["tailscale-user-login"] = who end
+      for name, value in pairs(more or {}) do all[name] = value end
+      return all
+    end
+    local function sessions(who?: string, listener?: Net.Address, more?: {string: string}): integer
+      return client:get("/sessions", { peer = side, listener = listener or at, headers = from(who, more) }).status
+    end
+    assert(sessions("me@example.com") == 200)
+    assert(sessions("someone@example.com") == 401)
+    assert(sessions() == 401)
+    -- Only at the socket: the same header over the loopback, or at another socket, is anyone's.
+    assert(client:get("/sessions", { headers = from("me@example.com") }).status == 401)
+    assert(sessions("me@example.com", Net.unix("/run/other.sock")) == 401)
+    -- Through Funnel, or from this node's own address, the header names nobody.
+    assert(sessions("me@example.com", nil, { ["tailscale-funnel-request"] = "?1" }) == 401)
+    assert(sessions("me@example.com", nil, { ["x-forwarded-for"] = "100.64.0.1" }) == 401)
+    local sent = from("me@example.com", { ["x-agent-ui"] = "1", ["origin"] = public })
+    local res = client:post("/command", { peer = side, listener = at, json = { type = "prompt", text = "hi" }, headers = sent })
+    assert(res.status == 204, res.body)
+    local foreign = from("me@example.com", { ["x-agent-ui"] = "1", ["origin"] = "https://evil.example" })
+    assert(client:post("/command", { peer = side, listener = at, json = { type = "prompt", text = "hi" }, headers = foreign }).status == 403)
+  end)
+end
+
+local function test_a_server_with_no_login_takes_no_header()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    local res = get(client, "/sessions", { headers = { ["tailscale-user-login"] = "me@example.com" } })
+    assert(res.status == 401, tostring(res.status))
   end)
 end

@@ -36,6 +36,9 @@ local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
+local type Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local type Tailscale = require("cosmic.tailscale")
 local type Sessions = require("cosmic.agent.sessions")
 local Settings = require("cosmic.agent.settings")
 
@@ -58,6 +61,15 @@ local record Serve
     started?: function(): boolean
     --- Called after the page sets a setting.
     changed?: function()
+    --- The tailnet login whose requests are signed in with no token, as [`Web.tailnet`]
+    --- finds it in the headers `tailscale serve` sets on a request at `socket`.
+    login?: string
+    --- The Unix socket a Serve configuration filed outside serve passes requests to
+    --- (a Tailscale Service's); it comes with `login`. Only the daemon and this user
+    --- may reach it, or anyone could send the headers.
+    socket?: string
+    --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
+    whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
   end
 
   --- What the page reads of the kept sessions: the newest of this
@@ -84,6 +96,11 @@ local record Serve
     --- Whether the session has what it needs to start: a credential. Until it has, serve waits,
     --- and the page asks for the key.
     ready: function(): boolean
+    --- A Unix socket to serve at, not the port of 127.0.0.1. It is made 0600, so only
+    --- this user and root (tailscaled) reach it.
+    socket?: string
+    --- As in [`Serve.Options`]; it takes a socket and an origin.
+    login?: string
   end
 
   --- A built page.
@@ -592,6 +609,11 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   local function signed_in(req: Web.Request): boolean
+    local login = options.login
+    if login ~= nil then
+      local who = Web.who(req).tailnet
+      if who ~= nil and Hash.equal(who.login_name, login) then return true end
+    end
     local jar = Cookies.parse(req:header("cookie"))
     local given = jar[cookie]
     return given ~= nil and Hash.equal(given, sid)
@@ -751,12 +773,16 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
   }
 
+  local middleware: mut {Web.Middleware} = { Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" } }
+  if options.login ~= nil then
+    -- Who asked, from the daemon's headers at the socket alone; elsewhere nobody, and the token as before.
+    middleware[#middleware + 1] = Web.tailnet{ socket = assert(options.socket, "a login comes with a socket"),
+      required = false, whois = options.whois }
+  end
+  middleware[#middleware + 1] = guard
   local app = Web.app{
     routes = routes,
-    middleware = {
-      Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" },
-      guard,
-    },
+    middleware = middleware,
     trusted_hosts = hosts,
     hubs = { hub },
   }
@@ -778,7 +804,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 end
 
 function Serve.main(setup: Serve.Setup): integer
-  local command, port, say, origin = setup.command, setup.port, setup.say, setup.origin
+  local command, port, say, origin, socket = setup.command, setup.port, setup.say, setup.origin, setup.socket
   local token = random_text()
   local child: Child.Handle? = nil
   local over = false
@@ -825,6 +851,8 @@ function Serve.main(setup: Serve.Setup): integer
     port = port,
     library = setup.library,
     origin = origin,
+    login = setup.login,
+    socket = socket,
     started = function(): boolean return child ~= nil end,
     changed = function()
       local ok, why = begin()
@@ -841,10 +869,27 @@ function Serve.main(setup: Serve.Setup): integer
   }
   made = built
   local failed = ""
+  local listener = Net.tcp("127.0.0.1", port)
+  if socket ~= nil then
+    -- A socket left by a server that ended is in the way of the bind; anything else at the path stays.
+    local old = Fs.status(socket)
+    if old ~= nil and old.stat ~= nil and old.stat.kind == "socket" then
+      local _, _ = Fs.remove(socket)
+    end
+    listener = Net.unix(socket)
+  end
   local served, trouble = Web.serve(built.app, {
-    listeners = { Net.tcp("127.0.0.1", port) },
+    listeners = { listener },
     on_ready = function(_addresses: {Net.Address}, at: Net.Server)
       server = at
+      if socket ~= nil then
+        local held, why = Fs.chmod(socket, 384) -- 0600
+        if held == nil then
+          failed = "the socket: " .. tostring(why)
+          at:stop()
+          return
+        end
+      end
       local ok, why = begin()
       if not ok and why ~= "" then
         failed = why
@@ -852,6 +897,7 @@ function Serve.main(setup: Serve.Setup): integer
         return
       end
       local url = (origin or ("http://127.0.0.1:" .. tostring(port))) .. "/login?token=" .. token
+      if setup.login ~= nil then url = assert(origin) .. " (as " .. setup.login .. ")" end
       if ok then
         say("serve: open " .. url)
       else
