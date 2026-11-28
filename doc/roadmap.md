@@ -163,11 +163,6 @@ The sandbox's own next steps, none of which a caller needs yet:
 - a report mode that allows what the policy would refuse and logs each
   refusal, to learn the grants a program needs.
 
-Run the root caller's idmapped-mount tests in CI. The linux-x86_64 leg runs the
-root caller's modules as root (.github/scripts/root-tests.sh), but its container
-holds no CAP_SYS_ADMIN, so the cases that need an idmapped mount skip there
-(cosmic/child_policy_root_user_test.tl).
-
 ## surface
 
 design.md's core tier names modules the tree does not have yet. the ones the

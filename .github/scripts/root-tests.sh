@@ -4,8 +4,8 @@
 # worker is never root, so the full suite skips them. The tool is the one the
 # build step made for the unprivileged runner (ci.yml's COSMIC_ROOT_TOOL);
 # root keeps its caches apart, so it re-owns nothing of the runner's.
-# The container holds no CAP_SYS_ADMIN, so a case that needs an idmapped
-# mount skips; a start that a root caller's child refuses (a cache leaf, a
+# The container holds CAP_SYS_ADMIN (leg-container.sh), as the idmapped
+# mounts of a root caller's child need; a start it refuses (a cache leaf, a
 # core's mode) fails here.
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo 'root tests require root' >&2; exit 1; }
