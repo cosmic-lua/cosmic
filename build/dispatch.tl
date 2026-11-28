@@ -312,7 +312,7 @@ local function index_help(): string
     before = table.concat({
       "cosmic -- a runtime for self-contained command-line software",
       "",
-      "cosmic runs Teal and Lua programs with a standard library that needs",
+      "cosmic runs Teal programs with a standard library that needs",
       "nothing installed, and builds them into single executables. Its",
       "verbs run code, work on a project, do quick jobs at the shell, and",
       "look things up.",
@@ -853,7 +853,7 @@ end
 --- a chunk the checker refuses does not run, and exits 4 ([`exit_status.uncompiled`]) with the checker's own messages. It reaches the standard library as a file does, by
 --- `require("cosmic.json")` with a literal name, and may require the tool's own modules too, which are the
 --- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
---- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`); what it
+--- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`) and its `arg`, set as a file run sets it; what it
 --- returns is the exit code as a file run's is -- see build/exit_status.tl -- except a table or [`Json.null`], which is printed as
 --- JSON and exits 0.
 --- @param argv the whole command line, `-e` at slot 1
@@ -882,13 +882,18 @@ local function evaluate(argv: {string}, name?: string): integer
     return if outcome.refused then exit_status.uncompiled else 1 end
   end
   local arguments: mut {string} = {}
+  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`.
+  local given_words: mut {integer: string} = {}
   local slot = 3
   local given = argv[slot]
   while given ~= nil do
     arguments[#arguments + 1] = given
+    given_words[slot - 2] = given
     slot = slot + 1
     given = argv[slot]
   end
+  given_words[0] = name or "-e"
+  rawset(_G as {string:any}, "arg", given_words) -- checked: cast_refused, unchecked_binding
   local returned = loaded(table.unpack(arguments))
   -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
   -- status (nothing, a number, text) loads no JSON.

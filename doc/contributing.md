@@ -333,6 +333,9 @@ second stage, the tree's own generator applied to the tree's own source), and
 the second stage compiles everything up to [`build.boot`]. The seed's source
 may use only what that release parses; a boot whose seed refuses it fails
 naming the file and line, and the pin must move to a release that parses it.
+the guide examples in `doc/guides/` are checked while the tool boots, with
+the seed's checker, so an example cannot show a checker rule or a language
+change until the pin moves to a release that has it.
 a change to what the generator in [`lang/codegen.tl`] writes also differs from
 the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
 naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
