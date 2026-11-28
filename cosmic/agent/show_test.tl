@@ -48,6 +48,14 @@ local function test_json_writes_a_line_an_event_but_text()
   assert(lines[4] == '{"message":{"content":"go","role":"user"},"type":"message"}', lines[4])
 end
 
+local function test_a_delta_is_a_json_line_and_not_shown_at_a_terminal()
+  local lines: mut {string} = {}
+  Show.json(function(line: string) lines[#lines + 1] = line end)({ kind = "delta", text = "hé \"x\"", index = 0 })
+  assert(#lines == 1 and lines[1] == '{"index":0,"text":"hé \\"x\\"","type":"delta"}', lines[1])
+  local outs, errs = shown({ { kind = "delta", text = "hi", index = 0 } })
+  assert(#outs == 0 and #errs == 0)
+end
+
 local function test_text_sends_words_on_the_way_to_err()
   local outs, errs = shown({ { kind = "text", text = "looking", calls = true }, { kind = "text", text = "done" } })
   assert(#outs == 1 and outs[1] == "done", outs[1])

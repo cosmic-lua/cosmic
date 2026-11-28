@@ -41,7 +41,7 @@
 ---
 --- The turn's answer goes to standard output. Each tool call, and what
 --- the model says on the way, go to standard error. `ask --json` and `rpc` print events instead, one JSON
---- object a line, each after what it tells of is kept:
+--- object a line, each after what it tells of is kept (but a delta):
 ---
 ---     {"type":"session","id":7}            the session (rpc adds
 ---                                          "unfinished", true or false)
@@ -49,6 +49,12 @@
 ---                                          conversation, as the API
 ---                                          takes it: a prompt, a reply,
 ---                                          or tool results
+---     {"type":"delta","text":"...","index":0}   a piece of the model's
+---                                          words as they arrive, before
+---                                          the message that holds them;
+---                                          index is its content block.
+---                                          A failed stream ends the turn
+---                                          after its pieces: drop them
 ---     {"type":"tool","name":"run","input":{...}}   a tool call starts
 ---     {"type":"result","name":"run","is_error":false}   it ended
 ---     {"type":"request","request":{...}}   a request ended: its model,
