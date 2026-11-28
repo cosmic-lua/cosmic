@@ -32,9 +32,11 @@ local LIBRARY <const>: Serve.Library = {
       { role = "user", content = { { type = "tool_result", tool_use_id = "t1", content = "1" } } },
     } }, ""
   end,
+  settings = function(): {string: boolean}?, string return {}, "" end,
+  set = function(_name: string, _value?: string): boolean, string return true, "" end,
 }
 
-local function fixture(library?: Serve.Library, origin?: string): Fixture
+local function fixture(library?: Serve.Library, origin?: string, changed?: function()): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -42,6 +44,7 @@ local function fixture(library?: Serve.Library, origin?: string): Fixture
     port = 8765,
     library = library or LIBRARY,
     origin = origin,
+    changed = changed,
     send = function(line: string): boolean, string
       if not open then return false, "gone" end
       sent[#sent + 1] = line
@@ -322,6 +325,8 @@ local function test_sessions_that_cannot_be_read_say_why()
   local fx = fixture({
     list = function(): {Sessions.Summary}?, string return nil, "no data directory" end,
     load = function(_id: integer): Sessions.Loaded?, string return nil, "no data directory" end,
+    settings = LIBRARY.settings,
+    set = LIBRARY.set,
   })
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
@@ -336,6 +341,8 @@ local function test_no_sessions_are_an_empty_list()
     load = function(_id: integer): Sessions.Loaded?, string
       return { model = "m", restarts = 0, ended = true, messages = {} }, ""
     end,
+    settings = LIBRARY.settings,
+    set = LIBRARY.set,
   })
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
@@ -380,5 +387,75 @@ local function test_a_loopback_cookie_is_not_secure()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     local login = get(client, "/login", { query = { token = TOKEN } })
     assert((login.headers["set-cookie"] or ""):find("Secure", 1, true) == nil)
+  end)
+end
+
+--- A library whose settings are kept in a table, as the file keeps them.
+local function keeping(store: mut {string: string}): Serve.Library
+  return {
+    list = LIBRARY.list,
+    load = LIBRARY.load,
+    settings = function(): {string: boolean}?, string
+      local set: mut {string: boolean} = {}
+      for name in pairs(store) do set[name] = true end
+      return set, ""
+    end,
+    set = function(name: string, value?: string): boolean, string
+      if value == "" then return false, "a setting is not empty" end
+      if value == nil then store[name] = nil else store[name] = value end
+      return true, ""
+    end,
+  }
+end
+
+local function setting(client: Web.TestClient, body: Json.Value, given?: {string: string}): Web.TestResponse
+  return client:post("/settings", { json = body, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
+end
+
+local function test_the_page_says_which_settings_are_set_but_not_their_values()
+  local store: mut {string: string} = { ANTHROPIC_API_KEY = "sk-secret" }
+  local fx = fixture(keeping(store))
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    assert(get(client, "/settings").status ~= 200)
+    signed_in(client)
+    local res = get(client, "/settings")
+    assert(res.status == 200, tostring(res.status))
+    assert(res.body:find("sk-secret", 1, true) == nil, res.body)
+    assert(res.headers["cache-control"] == "no-store")
+    local got = assert(Json.decode_object(res.body))
+    local first = assert(Json.object_of(Json.array_of(got["settings"])![1]))
+    assert(first["name"] == "ANTHROPIC_API_KEY" and first["set"] == true, res.body)
+    assert(got["started"] == true, res.body)
+  end)
+end
+
+local function test_the_page_sets_and_forgets_a_setting()
+  local store: mut {string: string} = {}
+  local calls = 0
+  local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = setting(client, { name = "ANTHROPIC_API_KEY", value = "sk-1" })
+    assert(res.status == 204, res.body)
+    assert(store["ANTHROPIC_API_KEY"] == "sk-1" and calls == 1)
+    assert(setting(client, { name = "ANTHROPIC_API_KEY", value = Json.null }).status == 204)
+    assert(store["ANTHROPIC_API_KEY"] == nil and calls == 2)
+  end)
+end
+
+local function test_a_setting_that_is_not_from_the_page_or_not_known_is_refused()
+  local store: mut {string: string} = {}
+  local calls = 0
+  local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local body = { name = "ANTHROPIC_API_KEY", value = "sk-1" }
+    assert(setting(client, body, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
+    assert(setting(client, body, { origin = ORIGIN }).status == 403)
+    assert(setting(client, { name = "PATH", value = "/bin" }).status == 400)
+    assert(setting(client, { name = "ANTHROPIC_API_KEY", value = 3 }).status == 400)
+    local res = setting(client, { name = "ANTHROPIC_API_KEY", value = "" })
+    assert(res.status == 400 and res.body:find("not empty", 1, true) ~= nil, res.body)
+    assert(next(store) == nil and calls == 0)
   end)
 end

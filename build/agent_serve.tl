@@ -37,6 +37,7 @@ local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
 local type Sessions = require("cosmic.agent.sessions")
+local Settings = require("cosmic.agent.settings")
 
 local record Serve
   --- What [`Serve.build`] takes.
@@ -53,6 +54,10 @@ local record Serve
     --- The origin the browser opens when it is not this machine's
     --- loopback, as [`Serve.origin`] gives it.
     origin?: string
+    --- Whether the session runs.
+    started?: function(): boolean
+    --- Called after the page sets a setting.
+    changed?: function()
   end
 
   --- What the page reads of the kept sessions: the newest of this
@@ -60,6 +65,25 @@ local record Serve
   record Library
     list: function(): {Sessions.Summary}?, string
     load: function(id: integer): Sessions.Loaded?, string
+    --- Which settings ([`cosmic.agent.settings`]) are set, by name: never their values.
+    settings: function(): {string: boolean}?, string
+    --- Sets a setting, or lets it go with no value: true, or false and why.
+    set: function(name: string, value?: string): boolean, string
+  end
+
+  --- What [`Serve.main`] takes.
+  record Setup
+    --- `cosmic agent rpc ...`, run as the child that holds the session.
+    command: {string}
+    port: integer
+    --- Writes a line to the person.
+    say: function(line: string)
+    library: Serve.Library
+    --- As in [`Serve.Options`].
+    origin?: string
+    --- Whether the session has what it needs to start: a credential. Until it has, serve waits,
+    --- and the page asks for the key.
+    ready: function(): boolean
   end
 
   --- A built page.
@@ -89,9 +113,9 @@ local record Serve
   --- lowercased and with no trailing slash. Nil and why where it is a URL
   --- with more (a path, query, fragment or user) or not one.
   origin: function(text: string): string?, string
-  --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
-  --- or a signal comes. `say` writes a line to the person. `origin` is as in [`Serve.Options`].
-  main: function(command: {string}, port: integer, say: function(line: string), library: Serve.Library, origin?: string): integer
+  --- Runs the session's child and serves it at the port until it ends or a signal comes. Where the
+  --- session is not ready, the child starts once a setting the page sets makes it so.
+  main: function(setup: Serve.Setup): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
@@ -113,8 +137,10 @@ local INDEX <const> = [==[<!doctype html>
 </head>
 <body>
 <header><strong>cosmic agent</strong> <span id="session"></span><span id="status"></span>
-<button id="sessions" type="button">Sessions</button></header>
+<button id="sessions" type="button">Sessions</button>
+<button id="config" type="button">Settings</button></header>
 <nav id="list" hidden></nav>
+<section id="settings" hidden></section>
 <main id="log" aria-live="polite"></main>
 <main id="past" hidden></main>
 <form id="form">
@@ -148,6 +174,11 @@ nav#list button { text-align: left; border: 0; background: none; padding: 6px 8p
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 nav#list button:hover { background: var(--tool); }
 nav#list small { color: var(--dim); margin-right: 8px; }
+section#settings { border-bottom: 1px solid var(--line); padding: 8px 16px; }
+section#settings form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+section#settings label { font-weight: 600; }
+section#settings small { color: var(--dim); flex-basis: 100%; }
+section#settings input { flex: 1; min-width: 12em; font: inherit; padding: 6px; }
 main { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .msg { max-width: 48rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; background: var(--me); padding: 8px 12px; border-radius: 12px; }
@@ -174,7 +205,7 @@ local SCRIPT <const> = [==[
 "use strict";
 const $ = (id) => document.getElementById(id);
 const log = $("log"), past = $("past"), list = $("list"), form = $("form"), box = $("text");
-const send = $("send"), abort = $("abort");
+const send = $("send"), abort = $("abort"), settings = $("settings");
 let busy = false, cost = 0, tokens = 0, resume = null;
 const tools = new Map();
 const LIMIT = 4000;
@@ -367,6 +398,64 @@ box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
 });
 abort.addEventListener("click", () => command({ type: "abort" }));
+
+// Settings: each is shown as set or not, never with its value; a new value replaces it.
+async function showSettings(note) {
+  let got;
+  try { got = await getJson("/settings"); } catch (err) { add("bad", String(err.message || err)); return; }
+  settings.replaceChildren();
+  if (note) add("note", note, settings);
+  else if (got.started === false) add("note", "The session starts once the API key is set.", settings);
+  else add("note", "A new value is used by the next session.", settings);
+  for (const one of Array.isArray(got.settings) ? got.settings : []) {
+    const f = document.createElement("form");
+    const label = document.createElement("label");
+    label.textContent = one.name + (one.set ? " (set)" : " (not set)");
+    const about = document.createElement("small");
+    about.textContent = one.about || "";
+    const input = document.createElement("input");
+    input.type = "password";
+    input.autocomplete = "off";
+    input.placeholder = one.set ? "a new value" : "the value";
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.textContent = "Save";
+    f.append(label, about, input, save);
+    if (one.set) {
+      const forget = document.createElement("button");
+      forget.type = "button";
+      forget.textContent = "Forget";
+      forget.addEventListener("click", () => setting(one.name, null));
+      f.appendChild(forget);
+    }
+    f.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (input.value.trim()) setting(one.name, input.value.trim());
+    });
+    settings.appendChild(f);
+  }
+  settings.hidden = false;
+  return got;
+}
+
+async function setting(name, value) {
+  const res = await fetch("/settings", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-agent-ui": "1" },
+    body: JSON.stringify({ name, value }),
+  });
+  if (!res.ok) { add("bad", (await res.text()).trim(), settings); return; }
+  await showSettings(value === null ? name + " is forgotten." : name + " is saved.");
+}
+
+$("config").addEventListener("click", () => {
+  if (!settings.hidden) { settings.hidden = true; return; }
+  showSettings();
+});
+
+getJson("/settings").then((got) => {
+  if (got && got.started === false) showSettings();
+}).catch(() => {});
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 ]==]
@@ -573,6 +662,46 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Web.json({ id = id, model = loaded.model, ended = loaded.ended, messages = Json.array(loaded.messages) },
         { headers = { ["cache-control"] = "no-store" } })
     end),
+    Web.get("/settings", function(_req: Web.Request): Web.Response
+      local set, why = options.library.settings()
+      if set == nil then return Web.text("the settings: " .. why .. "\n", { status = 500 }) end
+      local names: mut {string} = {}
+      for name in pairs(Settings.NAMES) do names[#names + 1] = name end
+      table.sort(names)
+      local out: mut {Json.Value} = {}
+      for _, name in ipairs(names) do
+        out[#out + 1] = { name = name, about = Settings.NAMES[name] or "", set = set[name] == true }
+      end
+      local started = options.started
+      return Web.json({ settings = Json.array(out), started = started == nil or started() },
+        { headers = { ["cache-control"] = "no-store" } })
+    end),
+    Web.post("/settings", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a setting comes from the page\n", { status = 403 })
+      end
+      local body, why = req:text()
+      if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
+      if #body > Settings.MAX_VALUE * 2 then
+        return Web.text("that setting is too long\n", { status = 413 })
+      end
+      local given, bad = Json.decode_object(body)
+      if given == nil then
+        return Web.text("not a JSON object: " .. tostring(bad) .. "\n", { status = 400 })
+      end
+      local name, value = given["name"], given["value"]
+      if not name is string or Settings.NAMES[name] == nil then
+        return Web.text("name is a setting's name\n", { status = 400 })
+      end
+      if value ~= nil and value ~= Json.null and not value is string then
+        return Web.text("value is text, or null to let it go\n", { status = 400 })
+      end
+      local ok, trouble = options.library.set(name, if value is string then value else nil end)
+      if not ok then return Web.text(trouble .. "\n", { status = 400 }) end
+      local changed = options.changed
+      if changed ~= nil then changed() end
+      return Web.empty(204)
+    end),
     Web.get("/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
       -- A page that loads fresh is given all that is kept, and joins the hub
@@ -616,7 +745,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local ok, trouble = options.send(assert(line))
       if not ok then
-        return Web.text("the session has ended: " .. trouble .. "\n", { status = 503 })
+        return Web.text("the session: " .. trouble .. "\n", { status = 503 })
       end
       return Web.empty(204)
     end),
@@ -648,68 +777,109 @@ function Serve.build(options: Serve.Options): Serve.Built
   }
 end
 
---- A new random text, which only this process knows: the token of the URL.
-function Serve.main(command: {string}, port: integer, say: function(line: string), library: Serve.Library, origin?: string): integer
+function Serve.main(setup: Serve.Setup): integer
+  local command, port, say, origin = setup.command, setup.port, setup.say, setup.origin
   local token = random_text()
-  local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
-  if child == nil then
-    say("serve: the session did not start: " .. tostring(why))
-    return 2
-  end
-  local stdin = assert(child.stdin_stream)
+  local child: Child.Handle? = nil
   local over = false
+  local guard, _ = Signal.guard()
+  local code = 0
+  local signalled: integer? = nil
+  local server: Net.Server? = nil
+  local made: Serve.Built? = nil
+
+  --- The pump of the child's lines to `built`, until it ends; then the server goes too.
+  local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
+    local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
+    for line in lines:each() do built.feed(line) end
+    over = true
+    -- A line past the most `lines` holds ends the read with the rest unread, and a
+    -- child left writing to a pipe nobody reads never ends: stop it first.
+    local cut = lines:failure()
+    if cut ~= "" then local _, _ = running:stop() end
+    local result = running:wait()
+    if signalled ~= nil then return end
+    local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
+    built.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
+    code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
+    -- The page reads the exit event before the server goes.
+    local _, _ = Clock.sleep(Serve.LINGER_NS)
+    at:stop()
+  end
+
+  --- Starts the child where it is not running and the session is ready: true, or false and why not.
+  local function begin(): boolean, string
+    if child ~= nil then return true, "" end
+    local at = server
+    if at == nil or not setup.ready() then return false, "" end
+    local started, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+    if started == nil then return false, tostring(why) end
+    child = started
+    local built = assert(made)
+    Poll.spawn(function() pump(started, at, built) end)
+    return true, ""
+  end
+
   local built = Serve.build{
     token = token,
     port = port,
-    library = library,
+    library = setup.library,
     origin = origin,
+    started = function(): boolean return child ~= nil end,
+    changed = function()
+      local ok, why = begin()
+      if not ok and why ~= "" then say("serve: the session did not start: " .. why) end
+    end,
     send = function(line: string): boolean, string
+      local running = child
+      if running == nil then return false, "it has not started: set the API key under Settings" end
       if over then return false, "its process ended" end
-      local ok, trouble = stdin:write(line .. "\n")
+      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
       if ok == nil then return false, tostring(trouble) end
       return true, ""
     end,
   }
-  local guard, _ = Signal.guard()
-  local code = 0
-  local signalled: integer? = nil
+  made = built
+  local failed = ""
   local served, trouble = Web.serve(built.app, {
     listeners = { Net.tcp("127.0.0.1", port) },
-    on_ready = function(_addresses: {Net.Address}, server: Net.Server)
-      local at = origin or ("http://127.0.0.1:" .. tostring(port))
-      say(("serve: open %s/login?token=%s"):format(at, token))
-      Poll.spawn(function()
-        local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
-        for line in lines:each() do built.feed(line) end
-        over = true
-        -- A line past the most `lines` holds ends the read with the rest unread, and a
-        -- child left writing to a pipe nobody reads never ends: stop it first.
-        local cut = lines:failure()
-        if cut ~= "" then local _, _ = child:stop() end
-        local result = child:wait()
-        if signalled ~= nil then return end
-        local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
-        built.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
-        code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
-        -- The page reads the exit event before the server goes.
-        local _, _ = Clock.sleep(Serve.LINGER_NS)
-        server:stop()
-      end)
+    on_ready = function(_addresses: {Net.Address}, at: Net.Server)
+      server = at
+      local ok, why = begin()
+      if not ok and why ~= "" then
+        failed = why
+        at:stop()
+        return
+      end
+      local url = (origin or ("http://127.0.0.1:" .. tostring(port))) .. "/login?token=" .. token
+      if ok then
+        say("serve: open " .. url)
+      else
+        say("serve: open " .. url .. " and set the API key under Settings: the session starts then")
+      end
       if guard ~= nil then
         Poll.spawn(function()
           local taken, _ = guard:wait()
           if taken ~= nil then
             signalled = taken
-            server:stop()
+            at:stop()
           end
         end)
       end
     end,
   })
   over = true
-  local _, _ = stdin:close()
-  local _, _ = child:close()
+  local running = child
+  if running ~= nil then
+    local stdin = running.stdin_stream
+    if stdin ~= nil then local _, _ = stdin:close() end
+    local _, _ = running:close()
+  end
   if guard ~= nil then local _, _ = guard:release() end
+  if failed ~= "" then
+    say("serve: the session did not start: " .. failed)
+    return 2
+  end
   if served == nil then
     say("serve: " .. tostring(trouble))
     return 2

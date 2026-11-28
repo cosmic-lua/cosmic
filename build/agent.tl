@@ -102,6 +102,7 @@ local Prompt = require("cosmic.agent.prompt")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
+local Settings = require("cosmic.agent.settings")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -280,6 +281,20 @@ local function store(r: Run): Sqlite.Handle?, string
   local dir, why = Fs.data_dir("cosmic", { environment = r.environment })
   if dir == nil then return nil, "no data directory: " .. tostring(why) end
   return Sessions.open(dir .. "/agent/sessions.db")
+end
+
+--- The settings file ([`cosmic.agent.settings`]) beside sessions.db, or nil and why.
+local function settings_path(r: Run): string?, string
+  local dir, why = Fs.data_dir("cosmic", { environment = r.environment })
+  if dir == nil then return nil, "no data directory: " .. tostring(why) end
+  return dir .. "/agent/settings.db", ""
+end
+
+--- The environment, with the settings standing in for what it does not set.
+local function env_of(r: Run): function(name: string): string?
+  local path, _ = settings_path(r)
+  if path == nil then return r.io.env end
+  return Settings.env(path, r.io.env)
 end
 
 --- What `--modules` lets snippets load code from ([`Worker.Options`] `modules`): nil where it is not given, {} for
@@ -474,7 +489,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     elseif name == "haiku" then Agent.MODELS.haiku else nil end
   if model == nil then return nil, "--model is opus, sonnet or haiku" end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-  local sign, sign_why = Auth.from(r.io.env, base)
+  local sign, sign_why = Auth.from(env_of(r), base)
   if sign == nil then return nil, sign_why end
   local here = cwd(r)
   local fresh, fork = got.set["--new"] == true, got.set["--fork"] == true
@@ -1370,8 +1385,38 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if loaded == nil then return nil, load_why end
       return loaded, ""
     end,
+    settings = function(): {string: boolean}?, string
+      local path, why = settings_path(r)
+      if path == nil then return nil, why end
+      local db, open_why = Settings.open(path)
+      if db == nil then return nil, open_why end
+      local out: mut {string: boolean} = {}
+      for name in pairs(Settings.NAMES) do
+        local value, _ = Settings.get(db, name)
+        out[name] = value ~= nil
+      end
+      local _, _ = db:close()
+      return out, ""
+    end,
+    set = function(name: string, value?: string): boolean, string
+      local path, why = settings_path(r)
+      if path == nil then return false, why end
+      local db, open_why = Settings.open(path)
+      if db == nil then return false, open_why end
+      local ok, set_why = Settings.set(db, name, value)
+      local _, _ = db:close()
+      if not ok then return false, set_why end
+      return true, ""
+    end,
   }
-  return require("build.agent_serve").main(command, port, r.complain, library, origin)
+  local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+  return require("build.agent_serve").main{
+    command = command, port = port, say = r.complain, library = library, origin = origin,
+    ready = function(): boolean
+      local sign, _ = Auth.from(env_of(r), base)
+      return sign ~= nil
+    end,
+  }
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
