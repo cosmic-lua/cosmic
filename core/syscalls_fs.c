@@ -1253,6 +1253,53 @@ COSMIC_SYSCALL(fchmod, 2) {
   return cosmic_ok(L);
 }
 
+COSMIC_SYSCALL(chmodat, 3) {
+  int dir = cosmic_checkfd(L, 1);
+  const char *name = cosmic_path(L, 2);
+  if (name == NULL || !one_name(name)) return cosmic_fail_effect(L, EINVAL);
+  int mode = cosmic_checkint(L, 3);
+  luaL_argcheck(L, mode >= 0 && mode <= 07777, 3, "the mode is outside 0 to 0xfff");
+  const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
+  struct stat st;
+#if defined(__linux__)
+  /* The name is opened for no access (O_PATH), which a file without
+   * read permission allows, and its mode set through that descriptor. */
+  int fd;
+  do {
+    fd = openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  } while (fd < 0 && errno == EINTR);
+  if (fd < 0) return cosmic_fail_effect(L, errno);
+  int number = fstat(fd, &st) != 0 ? errno : 0;
+  if (number == 0 && S_ISLNK(st.st_mode)) number = ELOOP;
+  else if (number == 0 && !S_ISREG(st.st_mode)) number = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+  else if (number == 0 && artifact != NULL && (uint64_t)st.st_dev == artifact->device
+           && (uint64_t)st.st_ino == artifact->inode) number = EACCES;
+  if (number == 0 && syscall(SYS_fchmodat2, fd, "", (mode_t)mode, AT_EMPTY_PATH) != 0) {
+    number = errno;
+    char path[32];
+    /* A kernel before 6.6, or a filter that knows no fchmodat2, fails it
+     * with ENOSYS or EPERM: the descriptor's /proc name is the same file. */
+    if ((number == ENOSYS || number == EPERM) && probe_name(fd, path, sizeof path)) {
+      if (chmod(path, (mode_t)mode) == 0) number = 0;
+      else if (errno != ENOENT) number = errno;
+    }
+  }
+  close(fd);
+  if (number != 0) return cosmic_fail_effect(L, number);
+  return cosmic_ok(L);
+#else
+  if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return cosmic_fail_effect(L, errno);
+  if (S_ISLNK(st.st_mode)) return cosmic_fail_effect(L, ELOOP);
+  if (S_ISDIR(st.st_mode)) return cosmic_fail_effect(L, EISDIR);
+  if (!S_ISREG(st.st_mode)) return cosmic_fail_effect(L, EINVAL);
+  if (artifact != NULL && (uint64_t)st.st_dev == artifact->device && (uint64_t)st.st_ino == artifact->inode) {
+    return cosmic_fail_effect(L, EACCES);
+  }
+  if (fchmodat(dir, name, (mode_t)mode, AT_SYMLINK_NOFOLLOW) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#endif
+}
+
 COSMIC_SYSCALL(flock, 3) {
   int fd = cosmic_checkfd(L, 1);
   static const char *const names[] = {"exclusive", "shared", "unlock", NULL};
