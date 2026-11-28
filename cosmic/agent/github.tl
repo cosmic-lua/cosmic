@@ -12,8 +12,8 @@
 ---
 --- An App's installation token is narrowed to the origin repository, with Contents and Pull requests to write, and
 --- made again before its hour ends. Every branch pushed starts with COSMIC_AGENT_BRANCH_PREFIX (`agent/` where it
---- is not set), so the default branch is never one. A branch is made new, or moved forward from what this session
---- pushed to it: never forced.
+--- is not set), which ends with `/`, and is not the origin's default branch. A branch is made new, or moved forward
+--- from what this session pushed to it: never forced.
 ---
 ---     local forge = assert(AgentGithub.from(Env.get))
 ---     if forge then
@@ -123,7 +123,7 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
   end
   local prefix = env("COSMIC_AGENT_BRANCH_PREFIX") or "agent/"
   local bad = bad_branch(prefix .. "x")
-  if prefix == "" then bad = "is empty, so a push could name the default branch" end
+  if prefix:sub(-1) ~= "/" then bad = "does not end with '/', so a push could name the default branch" end
   if bad ~= nil then return refuse("COSMIC_AGENT_BRANCH_PREFIX " .. bad) end
   local options: Github.Options = github or { timeout_ns = TIMEOUT_NS }
   if client == nil then
@@ -187,12 +187,25 @@ local function origin(repo: Git.Repo): (Github.Repository) | (nil, Failure)
   return Github.repository(url)
 end
 
+--- The origin's default branch, as the clone recorded it: `main` for `refs/remotes/origin/HEAD` naming
+--- `refs/remotes/origin/main`.
+local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
+  local text, _ = Fs.read(repo.commondir .. "/refs/remotes/origin/HEAD")
+  local name = if text ~= nil then text:match("^ref: refs/remotes/origin/(%S+)") else nil end
+  if name == nil then
+    return refuse("the repository records no default branch of origin (refs/remotes/origin/HEAD): name the base")
+  end
+  return name
+end
+
 --- Pushes HEAD of `repo` to its origin as `branch`: a new branch, or one this session pushed, moved forward. Refused
 --- where the branch does not start with the prefix, where it exists on the remote and this session did not push it,
---- or where HEAD does not descend from what this session pushed to it.
+--- where it is the origin's default branch, or where HEAD does not descend from what this session pushed to it.
 function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Pushed) | (nil, Failure)
   local why_not = refused_branch(forge, branch)
   if why_not ~= nil then return refuse(why_not) end
+  local default, _ = default_branch(repo)
+  if default == branch then return refuse("the branch " .. branch .. " is the origin's default branch") end
   local remote, remote_why = origin(repo)
   if remote == nil then return nil, remote_why end
   local head, head_why = repo:head()
@@ -215,17 +228,6 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   if done == nil then return nil, push_why end
   forge.pushed[branch] = head
   return { branch = branch, oid = head }
-end
-
---- The origin's default branch, as the clone recorded it: `main` for `refs/remotes/origin/HEAD` naming
---- `refs/remotes/origin/main`.
-local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
-  local text, _ = Fs.read(repo.commondir .. "/refs/remotes/origin/HEAD")
-  local name = if text ~= nil then text:match("^ref: refs/remotes/origin/(%S+)") else nil end
-  if name == nil then
-    return refuse("the repository records no default branch of origin (refs/remotes/origin/HEAD): name the base")
-  end
-  return name
 end
 
 --- Opens the pull request `pull` on the origin of `repo`, a draft unless `draft` is false: its number and page.

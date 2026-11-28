@@ -111,7 +111,8 @@ return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostr
 ]]
 
 --- A snippet pushes HEAD to a prefixed branch and opens a pull request of it; the agent's process holds the token,
---- and a branch outside the prefix is refused. With no credential, both calls say how to set one.
+--- and a branch outside the prefix is refused. With no credential, both calls say how to set one; under --sandbox
+--- read, neither is made.
 local function test_a_snippet_pushes_and_opens_a_pull_request()
   local dir = assert(Fs.mkdtemp("agent-git-"))
   repository(dir)
@@ -128,6 +129,9 @@ local function test_a_snippet_pushes_and_opens_a_pull_request()
   local r = Tools.run("run", { code = PUSH }, context)
   local none = Tools.run("run", { code = "require(\"cosmic.agent.host\").git_push(\"agent/x\")" },
     { cwd = dir, worker = w, policy = policy })
+  local read_only = assert(Policy.of(dir, { mode = "read", network = false, grants = {} }))
+  local unwritten = Tools.run("run", { code = PUSH }, { cwd = dir, worker = w, policy = read_only,
+    github = forge_for("refs/heads/agent/more", asked) })
   Worker.close(w)
   assert(not r.is_error, r.text)
   assert(r.text:find('"oid":"' .. head .. '"', 1, true) ~= nil and r.text:find('"number":7', 1, true) ~= nil,
@@ -135,4 +139,6 @@ local function test_a_snippet_pushes_and_opens_a_pull_request()
   assert(r.text:find("does not start with agent/", 1, true) ~= nil, r.text)
   assert(#asked == 1 and asked[1] == "POST https://api.github.com/repos/o/r/pulls Bearer t", tostring(asked[1]))
   assert(none.is_error and none.text:find("no GitHub credential is set", 1, true) ~= nil, none.text)
+  assert(unwritten.is_error and unwritten.text:find("read the working directory alone", 1, true) ~= nil,
+    unwritten.text)
 end

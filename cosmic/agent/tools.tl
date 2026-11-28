@@ -455,18 +455,23 @@ local function ran_cosmic(context: Tools.Context, given: {string: Json.Value}, b
   return out
 end
 
+--- Why the policy of `context` refuses the call `name`, which changes the repository or what it is shared as: it
+--- lets the snippet read the working directory alone (--sandbox read). Nil where it lets it write.
+local function read_alone(context: Tools.Context, name: string): Failure?
+  local policy = context.policy
+  if policy == nil then return nil end
+  local writes, _ = Sandbox.allows(policy, context.cwd, "w")
+  if writes then return nil end
+  return Failure.new(name .. ": the sandbox lets this session read the working directory alone")
+end
+
 --- What `git.add` or `git.commit` did, for a snippet of `context`, in the agent's own process: the snippet's policy
 --- holds the repository to read alone (cosmic.agent.policy), so that no hook or filter is written there, and the
 --- agent writes for it what cosmic.git writes, running no git program. Refused where the policy does not let the
 --- snippet write the working directory (--sandbox read).
 local function served_git(context: Tools.Context, name: string, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  local policy = context.policy
-  if policy ~= nil then
-    local writes, _ = Sandbox.allows(policy, context.cwd, "w")
-    if not writes then
-      return nil, Failure.new(name .. ": the sandbox lets this session read the working directory alone")
-    end
-  end
+  local read_only = read_alone(context, name)
+  if read_only ~= nil then return nil, read_only end
   local repo, open_why = Git.open(context.cwd)
   if repo == nil then return nil, open_why end
   if name == "git.add" then
@@ -490,7 +495,7 @@ end
 
 --- What `git.push` or `github.pr` did, for a snippet of `context`, in the agent's own process, which alone holds the
 --- GitHub credential: the branch pushed and its commit, or the pull request's number and page. Refused where no
---- credential is set.
+--- credential is set, or where the policy does not let the snippet write the working directory (--sandbox read).
 local function served_github(context: Tools.Context, name: string, given: {string: Json.Value}):
     (Json.Value) | (nil, Failure)
   local forge = context.github
@@ -498,6 +503,8 @@ local function served_github(context: Tools.Context, name: string, given: {strin
     return nil, Failure.new(name .. ": no GitHub credential is set: the agent's user sets GITHUB_TOKEN, or " ..
         "GITHUB_APP_CLIENT_ID and GITHUB_APP_KEY_FILE")
   end
+  local read_only = read_alone(context, name)
+  if read_only ~= nil then return nil, read_only end
   local repo, open_why = Git.open(context.cwd)
   if repo == nil then return nil, open_why end
   local branch = given["branch"]
@@ -684,9 +691,9 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
 end
 
 --- What serves the calls a snippet of `context` makes of the agent (history, a read-only query of sessions.db, store.get,
---- store.put, git.add, git.commit, mcp.servers, mcp.tools, mcp.call, and use, a tool's call by [`Host.use`]), each asked of its guard first
---- and given to its amend after, failed or not; use by the tool's own name. A call of no other name is refused before
---- either is asked.
+--- store.put, git.add, git.commit, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a tool's call by
+--- [`Host.use`]), each asked of its guard first and given to its amend after, failed or not; use by the tool's own
+--- name. A call of no other name is refused before either is asked.
 local function served(context: Tools.Context): Worker.Serve
   local answer_of = served_unguarded(context)
   return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
@@ -702,7 +709,8 @@ local function served(context: Tools.Context): Worker.Serve
     end
     if SERVED[name] ~= true then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, mcp.servers, mcp.tools, mcp.call, use " ..
+          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.push, github.pr, mcp.servers, " ..
+          "mcp.tools, mcp.call, use " ..
           "and answer")
     end
     local fields, _ = Json.to_object(args)

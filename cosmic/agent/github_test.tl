@@ -136,8 +136,8 @@ local function test_from_reads_one_credential()
   refused(got, why, "both GITHUB_TOKEN and GITHUB_APP_CLIENT_ID are set")
   got, why = AgentGithub.from(env({ GITHUB_APP_CLIENT_ID = "Iv1" }))
   refused(got, why, "GITHUB_APP_CLIENT_ID is set with no GITHUB_APP_KEY_FILE")
-  for prefix, want in pairs({ [""] = "is empty", ["a b/"] = "holds a character", ["-x/"] = "has a part that starts with",
-      ["a..b/"] = "holds '..'" }) do
+  for prefix, want in pairs({ [""] = "does not end with '/'", ["ma"] = "does not end with '/'",
+      ["a b/"] = "holds a character", ["-x/"] = "has a part that starts with", ["a..b/"] = "holds '..'" }) do
     got, why = AgentGithub.from(env({ GITHUB_TOKEN = "t", COSMIC_AGENT_BRANCH_PREFIX = prefix }))
     refused(got, why, "COSMIC_AGENT_BRANCH_PREFIX " .. want)
   end
@@ -145,8 +145,8 @@ local function test_from_reads_one_credential()
   assert(forge.prefix == "agent/", "the default prefix")
   local repo = assert(Github.repository(ORIGIN))
   assert(forge.token(repo) == "t")
-  forge = set_up({ GITHUB_TOKEN = "t", COSMIC_AGENT_BRANCH_PREFIX = "bot-" })
-  assert(forge.prefix == "bot-", "a set prefix")
+  forge = set_up({ GITHUB_TOKEN = "t", COSMIC_AGENT_BRANCH_PREFIX = "bot/" })
+  assert(forge.prefix == "bot/", "a set prefix")
 end
 
 --- An App's installation token is made for the origin once, and used again within its time; a key that cannot be
@@ -198,13 +198,13 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   assert(got == nil and tostring(why):find("agent/y", 1, true) ~= nil, tostring(why))
 end
 
---- A branch outside the prefix, the prefix alone, a name git refuses, and a repository with no GitHub origin, are
---- refused before anything is sent.
+--- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, and the
+--- origin's default branch, are refused before anything is sent.
 local function test_push_refuses_before_sending(tmp: string)
   local repo = scratch(tmp .. "/a", ORIGIN)
   local forge = forge_of({})
-  local cases: {{string}} = { { "main", "does not start with agent/" }, { "agent/", "ends a part with" }, { "other/x", "does not start with agent/" },
-    { "agent/a..b", "holds '..' or '//'" }, { "agent/x.lock", "ends a part with" }, { "agent/a b", "holds a character" } }
+  local cases: {{string}} = { { "main", "does not start with agent/" }, { "agent/", "ends a part with" },
+    { "other/x", "does not start with agent/" }, { "agent/a..b", "holds '..' or '//'" }, { "agent/x.lock", "ends a part with" }, { "agent/a b", "holds a character" } }
   for _, case in ipairs(cases) do
     local branch, want = case[1]!, case[2]!
     local pushed, push_why = AgentGithub.push(forge, repo, branch)
@@ -216,6 +216,10 @@ local function test_push_refuses_before_sending(tmp: string)
   refused(got, why, "the repository has no remote origin to push to")
   got, why = AgentGithub.push(forge, scratch(tmp .. "/c", "https://gitlab.com/a/b"), "agent/x")
   refused(got, why, "not a github.com repository URL")
+  assert(Fs.mkdirs(repo.commondir .. "/refs/remotes/origin"))
+  assert(Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/agent/main\n"))
+  got, why = AgentGithub.push(forge, repo, "agent/main")
+  refused(got, why, "the branch agent/main is the origin's default branch")
 end
 
 --- A pull request opens as a draft into the origin's default branch, or into the base named, with the token as

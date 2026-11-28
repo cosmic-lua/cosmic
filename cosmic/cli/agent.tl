@@ -117,8 +117,10 @@
 --- snippets push HEAD to a branch of the working directory's `origin`
 --- with Host.git_push and open draft pull requests with Host.github_pr.
 --- The agent's own process holds the credential: no snippet reads it,
---- unless `--sandbox off`. Each branch starts with
---- `COSMIC_AGENT_BRANCH_PREFIX` (`agent/`), and none is forced.
+--- unless `--sandbox off`, or the key file is in a folder snippets read
+--- (the working directory): keep it outside. Each branch starts with
+--- `COSMIC_AGENT_BRANCH_PREFIX` (`agent/`, ending with `/`), is not the
+--- origin's default branch, and none is forced.
 ---
 --- Output and sessions:
 ---
