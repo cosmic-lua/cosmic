@@ -882,18 +882,15 @@ local function evaluate(argv: {string}, name?: string): integer
     return if outcome.refused then exit_status.uncompiled else 1 end
   end
   local arguments: mut {string} = {}
-  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`.
-  local given_words: mut {integer: string} = {}
   local slot = 3
   local given = argv[slot]
   while given ~= nil do
     arguments[#arguments + 1] = given
-    given_words[slot - 2] = given
     slot = slot + 1
     given = argv[slot]
   end
-  given_words[0] = name or "-e"
-  rawset(_G as {string:any}, "arg", given_words) -- checked: cast_refused, unchecked_binding
+  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`.
+  require("build.standalone").set_arg(argv, name or "-e")
   local returned = loaded(table.unpack(arguments))
   -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
   -- status (nothing, a number, text) loads no JSON.
