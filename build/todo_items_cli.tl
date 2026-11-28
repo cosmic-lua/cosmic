@@ -1,0 +1,612 @@
+local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
+local Flags = require("cosmic.flags")
+local Log = require("cosmic.log")
+local Sqlite = require("cosmic.sqlite")
+local plural = require("build.plural")
+local Todos = require("build.todo_items")
+
+local log = Log.new("todos")
+
+local DIR: Flags.Option = {
+  value = "dir",
+  about = "the log's folder (default: $TODO_DIR)",
+}
+
+local function dir_of(got: Flags.Parsed): string
+  return got.values["--dir"] or Env.get("TODO_DIR") or ""
+end
+
+local function open(got: Flags.Parsed): Sqlite.Handle?
+  if dir_of(got) == "" then
+    log:complain("give the log's folder: --dir <folder>, or set $TODO_DIR")
+    return nil
+  end
+  local db, why = Todos.open(dir_of(got))
+  if db == nil then
+    log:complain(tostring(why))
+    return nil
+  end
+  return db
+end
+
+local function show_all(found: {Todos.Todo})
+  for _, todo in ipairs(found) do print(Todos.format(todo)) end
+end
+
+local function print_line(todo: Todos.Todo)
+  print(todo.title .. "  [" .. todo.kind .. ", " .. Todos.state(todo) .. "]  " .. todo.what)
+end
+
+local function title_arg(got: Flags.Parsed, what: string): string?
+  local title = got.words[1]
+  if title == nil or got.words[2] ~= nil then
+    log:complain("give one title: cosmic todos items " .. what .. " <title>")
+    return nil
+  end
+  return title
+end
+
+--- Runs a command on one titled item through `act`, which returns how many it changed.
+local function on_title(got: Flags.Parsed, name: string, did: string, act: function(Sqlite.Handle, string): (integer) | (nil, Failure)): integer
+  local title = title_arg(got, name)
+  if title == nil then return Flags.REFUSED end
+  local db = open(got)
+  if db == nil then return Flags.FAILED end
+  local count, why = act(db, title)
+  local _, _ = db:close()
+  if count == nil then
+    log:complain(tostring(why))
+    return Flags.FAILED
+  end
+  if count == 0 then
+    log:complain(title .. " is missing, or already " .. did)
+    return Flags.UNDONE
+  end
+  print(did .. " " .. title)
+  return 0
+end
+
+local TOPICS: {string:Flags.Topic} = {
+  kinds = {
+    about = "what each kind of item needs",
+    text = [[
+idea      --what (20-400 bytes: what to do), --why (10-400: why it matters) and
+          --check (10-400: how to tell it is fixed). --cost holds cost or
+          risk; keep it out of --why.
+friction  --what (20-600: what wasted time or tokens), --evidence (10-800:
+          when and where: thread, PR or run link), --cost (5-400: clock time
+          or tokens), --fix (10-400: a fix idea) and --check (10-400: how to
+          tell it is fixed).
+flake     --what (20-1000: how the test failed, with the error text) and
+          --evidence (10-1500: the test, the time, and the branch or run
+          link). --why may hold a guess at the cause.
+
+Every item also needs --title (lowercase kebab words, at most 80 bytes,
+starting with its area and a dash), --area (see `cosmic todos items areas`) and --source
+(your thread's title, or "project chat").
+
+--check names a file, PR, run link or command that shows the item is fixed,
+such as "cosmic fix --check . prints one line". Flakes need none.
+
+Log a problem that will return, not one event. A friction or flake that
+reads as a one-off ("one-off", "this once") is refused: use `cosmic todos items seen` on
+the item it belongs to.
+
+A problem is refused with what to change. An item close to one of the same
+kind already logged is refused too: log nothing, `cosmic todos items seen` for a repeat
+sighting, or --distinct "how yours differs".]],
+    see = { "add", "areas", "seen" },
+  },
+  states = {
+    about = "how an item moves: picked, done, dropped",
+    text = [[
+An item is open until stamped. A stamp is a time, kept in the item's file:
+picked_at (with picked_by), done_at (with done_ref, the PR or commit) and
+dropped_at (with dropped_why). The state shown is the heaviest stamp set:
+dropped, then done, then picked, else open.
+
+  cosmic todos items pick --by "<thread or PR>" <title>
+  cosmic todos items done --ref "#1234" <title>
+  cosmic todos items drop --why "<reason>" <title>
+
+When your PR fixes an item, run `cosmic todos items done --ref "#1234" <title>` in the
+same session. Find items with `cosmic todos items search <words>`.
+
+A check of the code is not a stamp of work: `cosmic todos items verify --as
+fixed|open|obsolete --evidence "..." <title>` records the verdict and when,
+and replaces an earlier one. For a fixed item, also run `cosmic todos items done`.
+
+A stamp is set once; a second try says so. To change what an item says, use
+`cosmic todos items edit`; to add a sighting of a flake or friction, `cosmic todos items seen`.]],
+    see = { "pick", "done", "drop", "verify", "edit", "seen" },
+  },
+  finding = {
+    about = "find and read items",
+    text = [[
+  cosmic todos items list [--kind K] [--state S] [--area A] [--full]   open items, oldest first
+  cosmic todos items search <words>      full-text search over title, what, why, evidence, fix, notes
+  cosmic todos items show <title>        one item in full
+  cosmic todos items index <file>        write the index as SQLite; then
+                           cosmic sql --db <file> 'select title, state from todo_state'
+
+Tables in the index: todo, todo_state (a view with `state`), area, todo_fts.]],
+    see = { "list", "search", "show", "index" },
+  },
+  ranking = {
+    about = "how items are grouped and ranked",
+    text = [[
+Each open item may carry a work group (`cosmic todos items groups`), an impact from 1 to 5,
+and an effort of S, M or L (`cosmic todos items triage --help`). The score is
+impact x the group's weight / effort size (S 1, M 2, L 4). Weights follow the
+project's priorities: 4 security, 3 repo failures and the queue, 2 agent work
+and the local loop, 1 the rest.
+
+  cosmic todos items groups                      the groups, with open and triaged counts
+  cosmic todos items rank [--group G] [--top N]  triaged open items, best score first
+  cosmic todos items triage --group G --impact N --effort E [--note T] [--part-of L] [--blocked-by X] <title>
+  cosmic todos items rank --quick                items of effort S and impact 3 or more
+  cosmic todos items rank --unblocked            leave out items that name a blocker
+  cosmic todos items brief --cluster L           a thread brief (Markdown) for one cluster, or --group G
+  cosmic todos items clusters                    labels (--part-of) that group items one change would fix
+  cosmic todos items list --untriaged            items still to triage
+  cosmic todos items list --stale                triaged items that got a sighting since: triage them again
+  cosmic todos items merge --into KEEP DROP      fold a duplicate: its text becomes a sighting on KEEP
+
+A thread that works an item should `cosmic todos items pick` it first: picked items leave `rank`,
+so no second thread takes it.
+
+Impact 5 blocks everyone, 4 costs every thread minutes, 3 costs some threads,
+2 is a rough edge, 1 a nuisance. Triage again to change a score.]],
+    see = { "groups", "rank", "triage" },
+  },
+  files = {
+    about = "where items live, and how to run this program",
+    text = [[
+Each item is one JSON file in <dir>/items/ (the folder is --dir or $TODO_DIR). Every run loads the files into an in-memory
+SQLite database, so there is no shared database file to lock; two threads
+add different files. Write only through this program.]],
+    see = { "add", "index" },
+  },
+}
+
+local KINDS = { "idea", "friction", "flake" }
+
+local commands: {string:Flags.Command} = {
+  add = {
+    about = "Log an idea, a friction or a flaky test (every field is checked).",
+    usage = "--kind K --title T --area A --source S --what W [more, by kind]",
+    spec = {
+      ["--dir"] = DIR,
+      ["--kind"] = { value = "kind", choices = KINDS, default = "idea", about = "idea, friction or flake" },
+      ["--title"] = { value = "area-words", required = true, about = "kebab words, starting with the area: agent-sort-lines" },
+      ["--area"] = { value = "area", required = true, about = "see `cosmic todos items areas`" },
+      ["--source"] = { value = "thread", required = true, about = "the thread title, or \"project chat\"" },
+      ["--what"] = { value = "text", required = true, about = "idea: what to do (20-400). friction: what wasted time (20-600). flake: the failure and its error text (20-1000)" },
+      ["--why"] = { value = "text", about = "idea: why it matters (10-400, required). flake: a guess at the cause" },
+      ["--cost"] = { value = "text", about = "idea: cost or risk. friction: clock time or tokens wasted (required)" },
+      ["--evidence"] = { value = "text", about = "friction and flake: when and where, as a thread, PR, branch or run link (required)" },
+      ["--fix"] = { value = "text", about = "friction: a fix idea (required)" },
+      ["--check"] = { value = "text", about = "idea and friction: how to tell it is fixed: a file, PR, run link or command (10-400, required)" },
+      ["--notes"] = { value = "text", about = "PRs, measurements, anything else" },
+      ["--distinct"] = { value = "text", about = "how this differs from the similar items shown, to log it anyway" },
+    },
+    examples = {
+      { line = "--title json-skip-bom --area json --source \"Review JSON\" --what \"Decode skips a UTF-8 BOM.\" --why \"Files from Windows tools start with one.\" --check \"cosmic/json_test.tl decodes a BOM file\"", about = "log an idea" },
+      { line = "--kind friction --title build-slow-fix --area build --source \"My thread\" --what \"fix --check . takes 8 min.\" --evidence \"2026-11-26, PR #1\" --cost \"8 min per run\" --fix \"check only the changed files\" --check \"fix --check . runs under 2 min\"", about = "log friction" },
+      { line = "--kind flake --title http-refused-timing --area http --source \"My thread\" --what \"test_x compared 'after 0 ms' with 'after 2 ms'.\" --evidence \"local run, 2026-11-22\"", about = "log a flaky test (for a repeat, use `cosmic todos items seen`)" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local added, why = Todos.add(db, dir_of(got), {
+        kind = got.values["--kind"] or "idea", title = got.values["--title"] or "",
+        area = got.values["--area"] or "", source_thread = got.values["--source"] or "",
+        what = got.values["--what"] or "", why = got.values["--why"] or "", cost = got.values["--cost"] or "",
+        evidence = got.values["--evidence"] or "", fix = got.values["--fix"] or "",
+        check_how = got.values["--check"] or "", notes = got.values["--notes"] or "",
+      }, got.values["--distinct"])
+      local _, _ = db:close()
+      if added == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      if #added.problems > 0 then
+        for _, line in ipairs(added.problems) do log:complain(line) end
+        return Flags.REFUSED
+      end
+      if added.id == nil then
+        log:complain("not logged: close to " .. tostring(#added.similar) .. " item(s) already there:")
+        show_all(added.similar)
+        log:complain("log nothing, `cosmic todos items seen <title> --evidence ...` for a repeat sighting, or pass --distinct \"how yours differs\"")
+        return Flags.UNDONE
+      end
+      print("logged " .. (got.values["--title"] or ""))
+      return 0
+    end,
+  },
+  list = {
+    about = "List items, oldest first.",
+    usage = "[options]",
+    spec = {
+      ["--dir"] = DIR,
+      ["--kind"] = { value = "kind", choices = { "idea", "friction", "flake", "all" }, default = "all", about = "which kind" },
+      ["--state"] = { value = "state", choices = { "open", "picked", "done", "dropped", "all" }, default = "open", about = "which state" },
+      ["--area"] = { value = "area", about = "only this area" },
+      ["--full"] = { about = "show every field" },
+      ["--untriaged"] = { about = "only items with no group, impact and effort yet" },
+      ["--stale"] = { about = "only triaged items that got a sighting after their triage" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local found, why = Todos.list(db, got.values["--kind"] or "all", got.values["--state"] or "open", got.values["--area"])
+      local _, _ = db:close()
+      if found == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      if got.set["--untriaged"] == true then
+        local rest: mut {Todos.Todo} = {}
+        for _, todo in ipairs(found) do
+          if todo.impact == 0 then rest[#rest + 1] = todo end
+        end
+        found = rest
+      end
+      if got.set["--stale"] == true then
+        local rest: mut {Todos.Todo} = {}
+        for _, todo in ipairs(found) do
+          if Todos.fresh_sightings(todo) > 0 then rest[#rest + 1] = todo end
+        end
+        found = rest
+      end
+      if got.set["--full"] == true then
+        show_all(found)
+      else
+        for _, todo in ipairs(found) do print_line(todo) end
+      end
+      return 0
+    end,
+  },
+  search = {
+    about = "Find items by words (full-text search).",
+    usage = "[options] <words...>",
+    spec = {
+      ["--dir"] = DIR,
+    },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local found, why = Todos.search(db, table.concat(got.words, " "))
+      local _, _ = db:close()
+      if found == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      for _, todo in ipairs(found) do print_line(todo) end
+      return 0
+    end,
+  },
+  show = {
+    about = "Show one item in full.",
+    usage = "[options] <title>",
+    spec = { ["--dir"] = DIR },
+    run = function(got: Flags.Parsed): integer
+      local title = title_arg(got, "show")
+      if title == nil then return Flags.REFUSED end
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local found, why = Todos.find(db, title)
+      local _, _ = db:close()
+      if found == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      if #found == 0 then
+        log:complain("no item " .. title)
+        return Flags.UNDONE
+      end
+      show_all(found)
+      return 0
+    end,
+  },
+  edit = {
+    about = "Change fields of one item (checked as `add` checks them).",
+    usage = "[--what T] [--why T] [--cost T] [--evidence T] [--fix T] [--check T] [--notes T] [--area A] [--source S] <title>",
+    spec = {
+      ["--dir"] = DIR,
+      ["--what"] = { value = "text", about = "replace what" },
+      ["--why"] = { value = "text", about = "replace why" },
+      ["--cost"] = { value = "text", about = "replace cost" },
+      ["--evidence"] = { value = "text", about = "replace evidence (to add a sighting, use `cosmic todos items seen`)" },
+      ["--fix"] = { value = "text", about = "replace the fix idea" },
+      ["--check"] = { value = "text", about = "replace how to tell it is fixed" },
+      ["--notes"] = { value = "text", about = "replace notes" },
+      ["--area"] = { value = "area", about = "move to another area (the title must start with the area, so this is refused unless it fits)" },
+      ["--source"] = { value = "thread", about = "replace who logged it" },
+    },
+    examples = {
+      { line = "--cost \"about 5 min per run\" build-slow-fix", about = "fill in a field" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local title = title_arg(got, "edit")
+      if title == nil then return Flags.REFUSED end
+      local changes: mut {string:string} = {}
+      for flag, field in pairs({
+          ["--what"] = "what", ["--why"] = "why", ["--cost"] = "cost", ["--evidence"] = "evidence",
+          ["--fix"] = "fix", ["--check"] = "check_how", ["--notes"] = "notes", ["--area"] = "area", ["--source"] = "source_thread",
+      }) do
+        local value = got.values[flag]
+        if value ~= nil then changes[field] = value end
+      end
+      if next(changes) == nil then
+        log:complain("give a field to change, like --why \"...\"; see `cosmic todos items edit --help`")
+        return Flags.REFUSED
+      end
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local edited, why = Todos.edit(db, dir_of(got), title, changes)
+      local _, _ = db:close()
+      if edited == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      if #edited.problems > 0 then
+        for _, line in ipairs(edited.problems) do log:complain(line) end
+        return Flags.REFUSED
+      end
+      if edited.changed == 0 then
+        log:complain("no item " .. title)
+        return Flags.UNDONE
+      end
+      print("edited " .. title)
+      return 0
+    end,
+  },
+  seen = {
+    about = "Add a sighting to an item: a flake that failed again, a friction met again.",
+    usage = "--evidence <when and where> <title>",
+    spec = { ["--dir"] = DIR, ["--evidence"] = { value = "text", required = true, about = "when and where: thread, PR, branch or run link, with the error if it differs" } },
+    run = function(got: Flags.Parsed): integer
+      return on_title(got, "seen", "noted", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.seen(db, dir_of(got), title, got.values["--evidence"] or "")
+      end)
+    end,
+  },
+  verify = {
+    about = "Record what a check of the code found: fixed, open or obsolete.",
+    usage = "--as fixed|open|obsolete --evidence <file:line, PR or command> <title>",
+    spec = {
+      ["--dir"] = DIR,
+      ["--as"] = { value = "verdict", required = true, choices = { "fixed", "open", "obsolete" }, about = "what the check found" },
+      ["--evidence"] = { value = "text", required = true, about = "what shows it: file and line, PR or command (10-800)" },
+    },
+    examples = {
+      { line = "--as fixed --evidence \"cosmic/json.tl:546 decodes a top-level null\" json-null-top-level", about = "record a check; then `cosmic todos items done` if fixed" },
+    },
+    run = function(got: Flags.Parsed): integer
+      return on_title(got, "verify", "verified", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.verify(db, dir_of(got), title, got.values["--as"] or "", got.values["--evidence"] or "")
+      end)
+    end,
+  },
+  pick = {
+    about = "Stamp an item as picked.",
+    usage = "--by <thread or PR> <title>",
+    spec = { ["--dir"] = DIR, ["--by"] = { value = "who", required = true, about = "the thread or PR that took it" } },
+    run = function(got: Flags.Parsed): integer
+      return on_title(got, "pick", "picked", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.stamp(db, dir_of(got), title, "picked", got.values["--by"])
+      end)
+    end,
+  },
+  done = {
+    about = "Stamp an item as done, with the PR that fixed it.",
+    usage = "[--ref <PR>] <title>",
+    spec = { ["--dir"] = DIR, ["--ref"] = { value = "pr", about = "the PR or commit that fixed it" } },
+    run = function(got: Flags.Parsed): integer
+      return on_title(got, "done", "done", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.stamp(db, dir_of(got), title, "done", got.values["--ref"])
+      end)
+    end,
+  },
+  drop = {
+    about = "Stamp an item as dropped, with the reason.",
+    usage = "--why <reason> <title>",
+    spec = { ["--dir"] = DIR, ["--why"] = { value = "reason", required = true, about = "why it is dropped" } },
+    run = function(got: Flags.Parsed): integer
+      return on_title(got, "drop", "dropped", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.stamp(db, dir_of(got), title, "dropped", got.values["--why"])
+      end)
+    end,
+  },
+  triage = {
+    about = "Set an item's work group, impact and effort; `cosmic todos items rank` orders by them.",
+    usage = "--group G --impact 1-5 --effort S|M|L [--note T] [--part-of L] [--blocked-by X] <title>",
+    spec = {
+      ["--dir"] = DIR,
+      ["--group"] = { value = "group", required = true, about = "see `cosmic todos items groups`" },
+      ["--impact"] = { value = "1-5", required = true, about = "1 a nuisance to 5 blocks work for everyone" },
+      ["--effort"] = { value = "size", required = true, choices = { "S", "M", "L" }, about = "S under an hour, M a PR, L several PRs" },
+      ["--note"] = { value = "text", about = "why it ranks so (up to 400 bytes)" },
+      ["--part-of"] = { value = "label", about = "a label shared by the items one change or PR series would fix (see `cosmic todos items clusters`)" },
+      ["--blocked-by"] = { value = "title-or-pr", about = "an item title or PR that must land first" },
+    },
+    examples = {
+      { line = "--group boot-stale-and-locks --impact 4 --effort M --note \"every thread waits 3 min\" build-readonly-file-runs-take-tree-lock", about = "triage one item" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local impact = math.tointeger(tonumber(got.values["--impact"] or "") or 0) or 0
+      return on_title(got, "triage", "triaged", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.triage(db, dir_of(got), title, got.values["--group"] or "", impact,
+          got.values["--effort"] or "", got.values["--note"] or "",
+          got.values["--part-of"], got.values["--blocked-by"])
+      end)
+    end,
+  },
+  merge = {
+    about = "Fold a duplicate into another item: its text becomes a sighting there, and it is dropped.",
+    usage = "--into <keep-title> <drop-title>",
+    spec = { ["--dir"] = DIR, ["--into"] = { value = "title", required = true, about = "the item that stays" } },
+    run = function(got: Flags.Parsed): integer
+      local keep = got.values["--into"] or ""
+      return on_title(got, "merge", "merged", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.merge(db, dir_of(got), title, keep)
+      end)
+    end,
+  },
+  brief = {
+    about = "Write a thread brief (Markdown) for a cluster or group, from its open items.",
+    usage = "--cluster L | --group G",
+    spec = {
+      ["--dir"] = DIR,
+      ["--cluster"] = { value = "label", about = "a --part-of label (see `cosmic todos items clusters`)" },
+      ["--group"] = { value = "group", about = "a work group (see `cosmic todos items groups`)" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local cluster, group = got.values["--cluster"], got.values["--group"]
+      if (cluster == nil) == (group == nil) then
+        log:complain("give one of --cluster <label> or --group <group>")
+        return Flags.REFUSED
+      end
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local by, name = "cluster", cluster or ""
+      if group ~= nil then by, name = "group", group end
+      local items, why = Todos.members(db, by, name)
+      local _, _ = db:close()
+      if items == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      if #items == 0 then
+        log:complain("no open items in " .. by .. " " .. name)
+        return Flags.UNDONE
+      end
+      print(Todos.brief(name, items))
+      return 0
+    end,
+  },
+  clusters = {
+    about = "List the labels items share (--part-of): items one change or PR series would fix, best first.",
+    usage = "[options]",
+    spec = { ["--dir"] = DIR },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local found, why = Todos.clusters(db)
+      local _, _ = db:close()
+      if found == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      for _, each in ipairs(found) do
+        print(string.format("%5.2f", each.score) .. "  " .. plural.count(each.count, "item") .. "  " .. each.label)
+      end
+      return 0
+    end,
+  },
+  groups = {
+    about = "List the work groups: weight, open items, and how many are triaged.",
+    usage = "[options]",
+    spec = { ["--dir"] = DIR },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local rows, why = db:rows("SELECT group_name, count(*), sum(impact > 0) FROM todo_state WHERE state = 'open' GROUP BY group_name", {})
+      local _, _ = db:close()
+      if rows == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      local open_of: mut {string: string} = {}
+      for _, row in ipairs(rows) do
+        open_of[row:text(1)] = tostring(row:integer(2)) .. " open, " .. tostring(row:integer(3)) .. " triaged"
+      end
+      for _, group in ipairs(Todos.GROUPS) do
+        print(group.name .. "  weight " .. tostring(group.weight) .. "  " .. (open_of[group.name] or "0 open") .. "  " .. group.about)
+      end
+      print("(no group)  " .. (open_of[""] or "0 open"))
+      return 0
+    end,
+  },
+  rank = {
+    about = "Open triaged items, best first: impact x group weight / effort size.",
+    usage = "[--group G] [--top N]",
+    spec = {
+      ["--dir"] = DIR,
+      ["--group"] = { value = "group", about = "only this group" },
+      ["--top"] = { value = "n", default = "20", about = "how many to show" },
+      ["--quick"] = { about = "only quick wins: effort S and impact 3 or more" },
+      ["--unblocked"] = { about = "leave out items that name a blocker" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local top = math.tointeger(tonumber(got.values["--top"] or "20") or 20) or 20
+      local found, why = Todos.rank(db, got.values["--group"], 1000)
+      local _, _ = db:close()
+      if found == nil then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      local shown = 0
+      for _, todo in ipairs(found) do
+        local keep = shown < top
+        if got.set["--quick"] == true and not (todo.effort == "S" and todo.impact >= 3) then
+          keep = false
+        end
+        if got.set["--unblocked"] == true and todo.blocked_by ~= "" then keep = false end
+        if keep then
+          shown = shown + 1
+          print(string.format("%5.2f", Todos.score(todo)) .. "  " .. todo.group_name .. "  i" .. tostring(todo.impact) ..
+              " " .. todo.effort .. "  " .. todo.title .. (if todo.blocked_by ~= "" then "  [blocked by " .. todo.blocked_by .. "]" else "" end) ..
+              (if todo.part_of ~= "" then "  {" .. todo.part_of .. "}" else "" end))
+        end
+      end
+      return 0
+    end,
+  },
+  areas = {
+    about = "List the areas an item may name.",
+    usage = "",
+    spec = {},
+    run = function(_: Flags.Parsed): integer
+      for _, area in ipairs(Todos.AREAS) do print(area.name .. "  " .. area.about) end
+      return 0
+    end,
+  },
+  index = {
+    about = "Write the index as a SQLite file, to query with `cosmic sql --db`.",
+    usage = "[options] <file>",
+    spec = { ["--dir"] = DIR },
+    run = function(got: Flags.Parsed): integer
+      local target = got.words[1]
+      if target == nil then
+        log:complain("give a file: cosmic todos items index <file>")
+        return Flags.REFUSED
+      end
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local ok, why = db:exec("VACUUM INTO " .. Sqlite.literal(target))
+      local _, _ = db:close()
+      if not ok then
+        log:complain(tostring(why))
+        return Flags.FAILED
+      end
+      print("wrote " .. target)
+      return 0
+    end,
+  },
+}
+
+--- Runs `cosmic todos items <command>`; `argv` starts at the command.
+return function(argv: {string}): integer
+  local ran, why = Flags.dispatch(argv, 1, commands, "cosmic todos items", { topics = TOPICS })
+  if ran == nil then
+    log:complain(why)
+    return Flags.REFUSED
+  end
+  if ran.help ~= "" then print(ran.help) end
+  return ran.code
+end
