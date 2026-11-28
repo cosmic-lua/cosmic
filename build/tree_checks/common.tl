@@ -8,6 +8,10 @@ local SyntaxNode = require("build.syntax_node")
 local TestReturns = require("build.test_returns")
 local String = require("cosmic.string")
 local Hash = require("cosmic.hash")
+local Sqlite = require("cosmic.sqlite")
+local build_paths = require("build.paths")
+local work_schema = require("build.work_schema")
+local importer = require("build.importer")
 local _ = require("build.reads.all")
 
 local record tree_common
@@ -135,6 +139,77 @@ end
 function tree_common.known_of(source: string, file: string): {string}?, {{string}}?
   local key = requires_key(Hash.hex_sha256(source), file)
   return requires_known[key], returns_known[key]
+end
+
+--- The digest of each `.tl` text by what the modules that require it read of it ([`build.shape_key`]), by the hex
+--- digest of the text, as the build's own parse of it found ([`tree_common.knows_built`]).
+local shapes_known: mut {string: string} = {}
+
+--- The trees whose build [`tree_common.knows_built`] has read in this run.
+local built_read: mut {string: boolean} = {}
+
+--- Keeps what the build of the tree at `root` found as it parsed each `.tl` file of the tree ([`build.parse_derive`]):
+--- the modules each requires, in order, and the digest the modules that require it read ([`build.shape_key`]). The
+--- checks then read these rather than parse the whole tree again, which is most of the time of a check of one file. A row
+--- is keyed by the text's hash and is a function of those bytes alone, and the build drops every row when its parser
+--- changes ([`build.work_schema`]): what it holds is what a parse here finds once a build has run. The rows are read
+--- only where the analyzer that derived them ([`importer.analyzer_identity`]) is the one running, so that a check run
+--- before the build caught up with an edit to the parser keeps nothing a parse here would not find. The rows are read
+--- once a run; where there is no build, it does not open or its analyzer differs, nothing is kept and each file is
+--- parsed as it is met.
+function tree_common.knows_built(root: string)
+  if built_read[root] == true then return end
+  built_read[root] = true
+  local db, _ = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
+  if db == nil then return end
+  local named, running = pcall(importer.analyzer_identity)
+  local recorded, _ = db:rows("SELECT value FROM meta WHERE key = 'analyzer'")
+  if named and recorded ~= nil and #recorded > 0 and recorded[1]:text(1) == running then
+    tree_common.knows_rows(db)
+  end
+  local _, _ = db:close()
+end
+
+--- Keeps what the working database `db` holds of the parse of each `.tl` file of its tree, as [`tree_common.knows_built`]
+--- does: what each requires, and its shape digest.
+function tree_common.knows_rows(db: work_schema.Database)
+  local files, _ = db:rows("SELECT path, sha256 FROM files WHERE path GLOB '*.tl'")
+  local parsed, _ = db:rows("SELECT p.source_hash, s.digest FROM parsed AS p " ..
+      "LEFT JOIN shapes AS s ON s.source_hash = p.source_hash")
+  local requires, _ = db:rows("SELECT source_hash, name FROM requires ORDER BY source_hash, ordinal")
+  if files == nil or parsed == nil or requires == nil then return end
+  local names: mut {string: mut {string}} = {}
+  for _, row in ipairs(parsed) do
+    local hash = row:text(1)
+    names[hash] = {}
+    if not row:is_null(2) then shapes_known[hash] = row:text(2) end
+  end
+  for _, row in ipairs(requires) do
+    local list = names[row:text(1)]
+    local name = row:text(2)
+    if list ~= nil then list[#list + 1] = name end
+  end
+  -- A text is parsed by the dialect its path names, which is part of the key, and the build parsed it once: a text
+  -- that paths of both dialects hold is parsed here.
+  local keys: mut {string: string} = {}
+  local mixed: mut {string: boolean} = {}
+  for _, row in ipairs(files) do
+    local hash = row:text(2)
+    local key = requires_key(hash, row:text(1))
+    if keys[hash] ~= nil and keys[hash] ~= key then mixed[hash] = true end
+    keys[hash] = key
+  end
+  for hash, key in pairs(keys) do
+    local list = names[hash]
+    if list ~= nil and mixed[hash] ~= true and requires_known[key] == nil then
+      requires_known[key] = list
+    end
+  end
+end
+
+--- The digest the build kept of the `.tl` text whose hex digest is `digest` ([`tree_common.knows_built`]), or nil.
+function tree_common.built_shape(digest: string): string?
+  return shapes_known[digest]
 end
 
 function tree_common.required_modules(source: string, file: string, digest: string): {string}
