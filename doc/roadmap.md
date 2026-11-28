@@ -163,15 +163,10 @@ The sandbox's own next steps, none of which a caller needs yet:
 - a report mode that allows what the policy would refuse and logs each
   refusal, to learn the grants a program needs.
 
-Add a CI leg that runs the suite as root. Every leg's runner is
-unprivileged, so the path a root runner takes -- each sandboxed worker run
-as a user of its own, mapped from outside (cosmic.sandbox's `user_id`),
-and its fallback to unsandboxed workers where the host refuses that user a
-user namespace -- runs only on developers' and agents' hosts,
-and core/syscalls_tool_test.tl checks the drop itself only in a run as root
-unsandboxed. So does a policy's child for a root caller, whose user is its
-own, with a grant it cannot use idmapped or refused
-(cosmic/child_policy_user_test.tl).
+Run the root caller's idmapped-mount tests in CI. The linux-x86_64 leg runs the
+root caller's modules as root (.github/scripts/root-tests.sh), but its container
+holds no CAP_SYS_ADMIN, so the cases that need an idmapped mount skip there
+(cosmic/child_policy_root_user_test.tl).
 
 ## surface
 

@@ -4,8 +4,8 @@
 --- sandboxed worker, and CI's) checks that its child runs its own core;
 --- the copy a root caller's child runs (/run/cosmic-sandbox-cores) is
 --- checked only by a run as root unsandboxed (`COSMIC_TEST_SANDBOX=0`),
---- as cosmic/child_policy_user_test.tl's root cases are, until a leg of
---- CI runs as root.
+--- as cosmic/child_policy_user_test.tl's root cases are: CI's linux-x86_64
+--- leg does so in .github/scripts/root-tests.sh.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
