@@ -123,7 +123,9 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
   end
   local prefix = env("COSMIC_AGENT_BRANCH_PREFIX") or "agent/"
   local bad = bad_branch(prefix .. "x")
-  if prefix:sub(-1) ~= "/" then bad = "does not end with '/', so a push could name the default branch" end
+  if prefix:sub(-1) ~= "/" then
+    bad = "does not end with '/', so a push could name the default branch"
+  end
   if bad ~= nil then return refuse("COSMIC_AGENT_BRANCH_PREFIX " .. bad) end
   local options: Github.Options = github or { timeout_ns = TIMEOUT_NS }
   if client == nil then
@@ -205,7 +207,9 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   local why_not = refused_branch(forge, branch)
   if why_not ~= nil then return refuse(why_not) end
   local default, _ = default_branch(repo)
-  if default == branch then return refuse("the branch " .. branch .. " is the origin's default branch") end
+  if default == branch then
+    return refuse("the branch " .. branch .. " is the origin's default branch")
+  end
   local remote, remote_why = origin(repo)
   if remote == nil then return nil, remote_why end
   local head, head_why = repo:head()

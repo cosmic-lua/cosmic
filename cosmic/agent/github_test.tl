@@ -2,14 +2,12 @@
 --- program runs and no network is reached.
 
 local AgentGithub = require("cosmic.agent.github")
-local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
-local Http = require("cosmic.http")
-local Json = require("cosmic.json")
+local GithubFixture = require("build.github_fixture")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
 
@@ -23,38 +21,8 @@ local ORIGIN <const> = "https://github.com/whilp/scratch"
 --- An App key, made once: RSA, as GitHub makes them.
 local KEY <const> = Key.generate("rsa")
 
---- A request GitHub's API was sent.
-local record Sent
-  --- Its method.
-  method: string
-  --- Its URL.
-  url: string
-  --- Its headers.
-  headers: {string:string}
-  --- Its JSON body, `{}` for none.
-  body: {string: Json.Value}
-end
-
---- A reply of the fake API.
-local record Reply
-  --- Its status.
-  status: integer
-  --- Its JSON body.
-  body: string
-end
-
---- Options whose `request` answers each request with the next of `replies` and appends what it was sent to `sent`.
-local function fake(replies: {Reply}, sent: mut {Sent}): Github.Options
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
-    local reply = replies[#sent + 1]
-    local body: {string: Json.Value} = {}
-    if how.body ~= nil then body = assert(Json.decode_object(how.body!)) end
-    sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body }
-    if reply == nil then return nil, Failure.new("no reply for " .. url) end
-    return { status = reply.status, body = reply.body, headers = {} }
-  end
-  return { timeout_ns = Clock.seconds(30), request = request }
-end
+local type Sent = GithubFixture.Sent
+local fake = GithubFixture.fake
 
 --- What `vars` sets, as [`Env.get`] reads it.
 local function env(vars: {string: string}): function(string): string?
