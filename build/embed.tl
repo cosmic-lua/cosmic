@@ -28,6 +28,7 @@
 local build_paths = require("build.paths")
 local Verb = require("cosmic.cli.build")
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -148,6 +149,26 @@ embed.portable = {
     return require("build.reboot").every_core_into(argv)
   end,
 }
+
+--- The core of the system `name` (`--arch`) that this tool carries, for a host program of that system:
+--- from the prefix a portable program is made of ([`artifact.core_of`]). A tool with no such prefix (a host
+--- program, which carries its own core alone) has none to give.
+--- @param name a system as [`artifact.systems`] names them, such as linux-aarch64
+function embed.arch_core(name: string): raw_store.Core?, string
+  local prefix, trouble = embed.portable.prefix()
+  if prefix == nil then
+    return nil, "--arch " .. name .. ": " .. trouble
+  end
+  local core, core_trouble = artifact.core_of(prefix, name, function(frame: string, length: integer): string?, string
+    local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
+    if bytes == nil then return nil, tostring(why) end
+    return bytes, ""
+  end)
+  if core == nil then
+    return nil, "--arch " .. name .. ": " .. core_trouble
+  end
+  return core, ""
+end
 
 --- The `<name>` of `cmd/<name>/main.tl`, from its import path.
 local function name_of(main: string): string?
@@ -868,7 +889,7 @@ end
 -- The build of [`embed.tree`], under the rebuild lock it takes.
 local function build_tree(root: string, host?: boolean, under?: {string},
                           roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
-                          report?: embed.Report): {string}?, string
+                          report?: embed.Report, arch?: string): {string}?, string
   -- A failure before the programs are known (the tree's standing, the working database, the staging) says nothing
   -- of any program, and withdraws none.
   local standing, standing_trouble = tree.standing(root, carried)
@@ -1011,7 +1032,9 @@ local function build_tree(root: string, host?: boolean, under?: {string},
 
   local prefix, core: string?, raw_store.Core?
   local source_trouble: string
-  if host == true then
+  if host == true and arch ~= nil then
+    core, source_trouble = embed.arch_core(arch)
+  elseif host == true then
     core, source_trouble = artifact.trusted_core()
   else
     local trusted, trusted_trouble = embed.portable.prefix()
@@ -1112,14 +1135,15 @@ end
 --- @param out a directory, made when the first executable is written to it, to which each executable is also
 ---   written under its name
 --- @param report filled with the refusals, the programs not made and the executables removed
+--- @param arch with `host`, the system whose core the host programs carry ([`embed.arch_core`]) instead of this one's
 function embed.tree(root: string, host?: boolean, under?: {string},
                     roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
-                    report?: embed.Report): {string}?, string
+                    report?: embed.Report, arch?: string): {string}?, string
   -- One build of a tree at a time: two would share `cosmic.db.partial` and the `--out` manifest, and one could
   -- remove what the other reads. A holder that has the lock already (`cosmic test`, a rebuild) goes on under it.
   local took, lock_trouble = rebuild_lock.hold(root, "write", "build")
   if took == nil then return nil, lock_trouble end
-  local names, trouble = build_tree(root, host, under, roots, carried, outcome, out, report)
+  local names, trouble = build_tree(root, host, under, roots, carried, outcome, out, report, arch)
   if took then rebuild_lock.release() end
   if names == nil then return nil, trouble end
   return names, ""
@@ -1184,7 +1208,8 @@ end
 --- ([`reboot.stale_exit`]). A boot chose which cores the tool carries, so `--host`, `--roots` and paths, which
 --- choose among a project's programs and how each is made, are refused.
 local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: string?, started: integer): integer
-  if parsed.set["--host"] == true or parsed.values["--roots"] ~= nil or #parsed.words > 0 then
+  if parsed.set["--host"] == true or parsed.values["--arch"] ~= nil or parsed.values["--roots"] ~= nil or
+      #parsed.words > 0 then
     log:complain("build: this is cosmic's own tree, whose program is the tool bin/zig build boot builds: " ..
         "it takes --out alone")
     return 2
@@ -1210,7 +1235,7 @@ end
 --- kind: this tool's core and the program's database, written to `dir/<name of program>`. Needs no tree.
 --- @param from the program's path
 --- @param out the directory to write it to
-local function run_from(from: string, out: string, started: integer): integer
+local function run_from(from: string, out: string, started: integer, arch?: string): integer
   local target = out .. "/" .. (from:match("([^/]+)$") or from)
   -- Never write over the program being read: by name, through a link, or as the same file by another name.
   local source = Fs.stat(from)
@@ -1229,7 +1254,12 @@ local function run_from(from: string, out: string, started: integer): integer
     log:complain("build: --from " .. from .. ": " .. split_trouble)
     return 1
   end
-  local core, core_trouble = artifact.trusted_core()
+  local core, core_trouble: raw_store.Core?, string
+  if arch ~= nil then
+    core, core_trouble = embed.arch_core(arch)
+  else
+    core, core_trouble = artifact.trusted_core()
+  end
   if core == nil then
     log:complain("build: " .. core_trouble)
     return 1
@@ -1250,7 +1280,7 @@ local function run_from(from: string, out: string, started: integer): integer
     return 1
   end
   log:say(target)
-  local _, _ = logger.summary("build", target .. " (host, from " .. from .. "), " .. clock.took(started))
+  local _, _ = logger.summary("build", target .. " (" .. (arch or "host") .. ", from " .. from .. "), " .. clock.took(started))
   return 0
 end
 
@@ -1272,7 +1302,8 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
     log:complain("build: " .. parse_trouble)
     return 2
   end
-  local host = parsed.set["--host"] == true
+  local arch = parsed.values["--arch"]
+  local host = parsed.set["--host"] == true or arch ~= nil
   local roots = parsed.values["--roots"]
   if roots ~= nil and roots ~= "minimal" and roots ~= "mozilla" then
     log:complain("build: --roots takes minimal or mozilla, not " .. roots:sub(1, 40))
@@ -1282,7 +1313,7 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   if from ~= nil then
     local given_out = parsed.values["--out"]
     if not host or #parsed.words > 0 or roots ~= nil or given_out == nil then
-      log:complain("build: --from takes --host and --out, and no --roots or path")
+      log:complain("build: --from takes --host (or --arch) and --out, and no --roots or path")
       return 2
     end
     local out_root, out_root_trouble = Fs.absolute(at or ".")
@@ -1295,7 +1326,7 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
       log:complain("build: " .. out_trouble)
       return 2
     end
-    return run_from(from, out_dir, started)
+    return run_from(from, out_dir, started, arch)
   end
   local root, root_trouble = Fs.absolute(at or ".")
   if root == nil then
@@ -1321,7 +1352,7 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   local outcome: importer.Outcome = { refused = false }
   local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
   local names, trouble = embed.tree(root, host, narrow.paths(root, parsed.words), roots, carried, outcome, out,
-    report)
+    report, arch)
   -- The refusals are named whatever else happens; a failure to read, stage or write is 1 and outranks them
   -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
   local refused = report.refusal ~= ""
@@ -1348,7 +1379,7 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   local bin = build_paths.resolve(root).bin
   for _, name in ipairs(names) do
     log:say(bin .. "/" .. name)
-    outputs[#outputs + 1] = bin .. "/" .. name .. (if host then " (host)" else "" end) ..
+    outputs[#outputs + 1] = bin .. "/" .. name .. (if arch ~= nil then " (" .. arch .. ")" elseif host then " (host)" else "" end) ..
       (if out ~= nil then " and " .. out .. "/" .. name else "" end)
   end
   if refused then
