@@ -107,3 +107,21 @@ local function test_the_user_stops_and_steers_a_turn()
   assert(s:prompt("go"))
   assert(#a.sent == 2 and said(a, 2):find('"one more thing"', 1, true) ~= nil, said(a, 2))
 end
+
+--- The model's words reach `on` as they stream in, before the text event that holds them whole.
+local function test_the_words_stream_to_on_before_the_whole_text()
+  local s = kept({ text_reply("hello there") })
+  local order: mut {string} = {}
+  local pieces: mut {string} = {}
+  s.on = function(e: Agent.Event)
+    if e.kind == "delta" then
+      order[#order + 1] = "delta"
+      pieces[#pieces + 1] = e.text
+    elseif e.kind == "text" then
+      order[#order + 1] = "text"
+    end
+  end
+  assert(s:prompt("go"))
+  assert(table.concat(order, ",") == "delta,delta,text", table.concat(order, ","))
+  assert(table.concat(pieces) == "hello there", table.concat(pieces, "|"))
+end
