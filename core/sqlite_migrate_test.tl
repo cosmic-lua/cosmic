@@ -6,7 +6,12 @@ local Sqlite = require("cosmic.sqlite")
 
 --- The one text cell `sql` returns on `db`.
 local function answer(db: Sqlite.Handle, sql: string): string
-  return assert(assert(db:rows(sql))[1]):as_text(1) or ""
+  return assert(assert(db:rows(sql))[1]):text(1)
+end
+
+--- The one integer cell `sql` returns on `db`.
+local function figure(db: Sqlite.Handle, sql: string): integer
+  return assert(assert(db:rows(sql))[1]):integer(1)
 end
 
 local FIRST <const> = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
@@ -24,7 +29,7 @@ local function test_steps_run_once_each_in_order(tmp: string)
   local path = tmp .. "/m.db"
   local db = assert(Sqlite.open(path, { writable = true }))
   assert(migrated(db, { FIRST }) == 1)
-  assert(answer(db, "PRAGMA user_version") == "1")
+  assert(figure(db, "PRAGMA user_version") == 1)
   assert(db:run("INSERT INTO notes (body) VALUES ('kept')"))
   assert(db:close())
   local again = assert(Sqlite.open(path, { writable = true }))
@@ -37,7 +42,7 @@ local function test_steps_run_once_each_in_order(tmp: string)
   assert(migrated(again, steps) == 3)
   assert(ran == 1, tostring(ran))
   assert(answer(again, "SELECT body || made FROM notes") == "kept7")
-  assert(answer(again, "PRAGMA user_version") == "3")
+  assert(figure(again, "PRAGMA user_version") == 3)
   assert(again:close())
   -- A read-only handle at the version reads it and writes nothing.
   local reader = assert(Sqlite.open(path))
@@ -52,8 +57,8 @@ local function test_a_failing_step_changes_nothing()
   assert(version == nil and tostring(why):find("step 2: ", 1, true) ~= nil, tostring(why))
   assert(tostring(why):find("no such table", 1, true) ~= nil, tostring(why))
   assert(assert(why).code == Sqlite.ERROR, tostring(why))
-  assert(answer(db, "PRAGMA user_version") == "0")
-  assert(answer(db, "SELECT count(*) FROM sqlite_schema") == "0")
+  assert(figure(db, "PRAGMA user_version") == 0)
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema") == 0)
   local said, said_why = db:migrate({ function(_: Sqlite.Handle): (true) | (nil, Failure)
     return nil, Failure.new("not today")
   end })
@@ -64,7 +69,7 @@ local function test_a_failing_step_changes_nothing()
     end })
   end)
   assert(not called and raised == "boom", tostring(raised))
-  assert(answer(db, "SELECT count(*) FROM sqlite_schema") == "0")
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema") == 0)
   assert(db:close())
 end
 
@@ -95,7 +100,7 @@ local function test_migrate_nests_in_a_transaction()
     return nil, Failure.new("undo it")
   end)
   assert(not ok)
-  assert(answer(db, "PRAGMA user_version") == "0")
+  assert(figure(db, "PRAGMA user_version") == 0)
   assert(migrated(db, {}) == 0)
   assert(db:close())
 end
@@ -125,8 +130,8 @@ local function test_a_step_that_commits_stops_the_rest()
   local db = assert(Sqlite.memory())
   local version, why = db:migrate({ "CREATE TABLE a (x); COMMIT", "CREATE TABLE b (x)" })
   assert(version == nil and tostring(why):find("step 1 ended the transaction", 1, true) ~= nil, tostring(why))
-  assert(answer(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'b'") == "0")
-  assert(answer(db, "PRAGMA user_version") == "0")
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'b'") == 0)
+  assert(figure(db, "PRAGMA user_version") == 0)
   assert(db:close())
 end
 
@@ -135,7 +140,7 @@ local function test_sqlites_own_tables_and_a_negative_version()
   local db = assert(Sqlite.memory())
   assert(db:exec("CREATE TABLE gone (x); CREATE INDEX gone_x ON gone (x); INSERT INTO gone VALUES (1); ANALYZE; " ..
       "DROP TABLE gone"))
-  assert(answer(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'sqlite_stat1'") == "1")
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'sqlite_stat1'") == 1)
   assert(migrated(db, STEPS) == 2)
   assert(db:close())
   local negative = assert(Sqlite.memory())

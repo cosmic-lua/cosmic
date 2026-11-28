@@ -155,6 +155,19 @@ local function test_a_seed_that_differs_from_stage_two_is_refused_naming_the_fil
   local booted = boot(tmp, tree_of(tmp, ENTRY .. "-- the pin's generator wrote this differently\n"))
   assert(booted.code == 1, "exit " .. tostring(booted.code))
   assert(booted.stderr:find("differs from the build compiled by itself in build/seed.tl", 1, true), booted.stderr)
+  -- It names the first line that differs, as the seed and stage two have it.
+  assert(booted.stderr:find("build/seed.tl: line ", 1, true) and booted.stderr:find("the seed has `-- the pin's generator wrote this differently`", 1, true),
+    booted.stderr)
+end
+
+local function test_a_module_of_the_tree_the_seed_requires_and_the_list_lacks_names_the_list(tmp: string)
+  local tree = tree_of(tmp, 'require("lang.helper")\n' .. ENTRY)
+  assert(Fs.write(tree .. "/build/seed.txt", "build/seed.tl\n"))
+  assert(Fs.write(tree .. "/build/seed.tl", 'require("lang.helper")\n' .. ENTRY))
+  local booted = boot(tmp, tree)
+  assert(booted.code == 1, "exit " .. tostring(booted.code) .. ": " .. booted.stderr)
+  assert(booted.stderr:find("add lang/helper.tl to it", 1, true) and booted.stderr:find("build/seed.txt does not list", 1, true),
+    booted.stderr)
 end
 
 local function test_a_difference_the_tree_declares_is_let_through(tmp: string)
