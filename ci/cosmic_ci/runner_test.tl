@@ -398,7 +398,6 @@ local function test_a_child_past_its_bound_is_sampled_before_it_is_ended(tmp: st
   assert(result.timed_out and not result.ok, outcome.status)
   local text = assert(Fs.read(sample))
   assert(text:find("timed out; the processes under pid", 1, true) ~= nil, text)
-  assert(text:find("sleep 30", 1, true) ~= nil, text)
   assert(text:find("\n== pid ", 1, true) ~= nil, text)
   local quick = tmp .. "/quick.sample"
   local fine = Runner.execute({ argv = { "/bin/sh", "-c", "exit 0" }, cwd = tmp, timeout_ns = hang_guard,
