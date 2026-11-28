@@ -208,7 +208,7 @@ end
 --- in a code fence named output, and of what any call that failed said,
 --- in one named error, then each file a snippet changed: an edit as an edit call shows, a write as
 --- "write <path> (n lines)". An output of no lines shows no fence. No control
---- byte but tab and newline is shown. The other events show nothing.
+--- byte but tab and newline is shown. The other events, deltas too, show nothing.
 function Show.text(out: function(line: string), err: function(line: string), layout?: Show.Arrange):
     function(event: Agent.Event)
   local raw_out, raw_err = out, err
@@ -241,10 +241,12 @@ function Show.text(out: function(line: string), err: function(line: string), lay
 end
 
 --- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
---- message that holds it carries): `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
+--- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
+--- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
 --- `{type = "message", message}`, or `{type = "request", request = {model, status, ms, the token counts, cost, warm}}`, warm true
 --- for a request that asked for no reply ([`Agent.Session.warm`]).
 function Show.object(e: Agent.Event): Json.Value?
+  if e.kind == "delta" then return { type = "delta", text = e.text, index = e.index } end
   if e.kind == "tool" then return { type = "tool", name = e.name, input = e.input } end
   if e.kind == "result" then
     return { type = "result", name = e.name, is_error = e.result.is_error }
