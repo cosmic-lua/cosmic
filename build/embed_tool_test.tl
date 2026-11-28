@@ -764,6 +764,53 @@ end
   assert(r.stdout == "--artifact=x|y\n", tostring(r.stdout))
 end
 
+--- A program reads its own database ([`Store.own_database`]), and `build --host --from` makes the native
+--- form of a built program: the same database, this tool's core, no tree. The copy runs and reads the same
+--- database.
+local function test_from_makes_the_native_form_of_a_built_program(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/digest"))
+  assert(Fs.write(tmp .. "/cmd/digest/main.tl", [[
+local Hash = require("cosmic.hash")
+local Store = require("cosmic.store")
+return function(): integer
+  print(Hash.hex_sha256(assert(Store.own_database())))
+  return 0
+end
+]]))
+  local names, trouble = embed.tree(tmp, true)
+  assert(names ~= nil and names[1] == "digest", trouble)
+  local built = support.build_dir(tmp) .. "/bin/digest"
+  local function says(path: string): string
+    local r = assert(Child.run({ path }, { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+    assert(r.ok, "exit " .. tostring(r.code) .. ": " .. tostring(r.stderr))
+    return assert(r.stdout)
+  end
+  local parts = assert(artifact.split(assert(Fs.read(built))))
+  local expected = Hash.hex_sha256(parts.database) .. "\n"
+  assert(says(built) == expected, "a program reads the database it carries")
+
+  local code = embed.run({ "build", "--host", "--from", built, "--out", tmp .. "/native" }, tmp)
+  assert(code == 0, "build --from exits " .. tostring(code))
+  assert(says(tmp .. "/native/digest") == expected, "the copy carries the same database")
+  assert(Fs.read(tmp .. "/native/digest") == Fs.read(built), "from a host program, the same program")
+  assert(embed.run({ "build", "--host", "--from", tmp .. "/native/digest", "--out", tmp .. "/native" }, tmp) == 2,
+    "a program is never written over itself")
+  assert(Fs.symlink(tmp .. "/native", tmp .. "/alias"))
+  assert(embed.run({ "build", "--host", "--from", tmp .. "/native/digest", "--out", tmp .. "/alias" }, tmp) == 2,
+    "nor through a link to its directory")
+end
+
+--- `--from` takes a program cosmic built, with `--host` and `--out`, and never overwrites the program it reads.
+local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
+  assert(Fs.write(tmp .. "/plain", "not a program"))
+  assert(embed.run({ "build", "--host", "--from", tmp .. "/plain", "--out", tmp .. "/o" }, tmp) == 1)
+  assert(embed.run({ "build", "--host", "--from", tmp .. "/missing", "--out", tmp .. "/o" }, tmp) == 1)
+  assert(embed.run({ "build", "--from", tmp .. "/plain", "--out", tmp .. "/o" }, tmp) == 2, "needs --host")
+  assert(embed.run({ "build", "--host", "--from", tmp .. "/plain" }, tmp) == 2, "needs --out")
+  assert(embed.run({ "build", "--host", "--from", tmp .. "/plain", "--out", tmp, "cmd/x" }, tmp) == 2, "takes no path")
+  assert(Fs.read(tmp .. "/plain") == "not a program" and not assert(Fs.status(tmp .. "/o")).exists)
+end
+
 --- A host program runs without checking its own core's digest, but the
 --- identity it would report is checked first, and one whose manifest names
 --- another digest reports none.
@@ -1881,4 +1928,51 @@ local function test_a_projects_test_of_its_help_reads_the_documentation_it_decla
   write_till(tmp)
   local ran = verbs_fixture.run(tmp, { "test" })
   assert(ran.code == 0 and ran.stdout:find("5 tests passed", 1, true) ~= nil, ran.stdout .. ran.stderr)
+end
+
+--- A tool that carries a core for each of three systems, stood in by byte strings that no machine runs: it
+--- is enough to tell which core a native program carries.
+local function carrying_tool(): embed.Portable
+  local records = table.concat({
+    "1\t1\trelease\tx86\tLinux\tx86_64",
+    "2\t1\trelease\tarm\tLinux\taarch64",
+    "3\t1\trelease\tmac\tDarwin\tarm64",
+  }, "\n") .. "\n"
+  local prefix = assert(artifact.prefix(records, {
+    x86 = "CORE-x86\0one", arm = "CORE-arm\0two", mac = "CORE-mac\0three",
+  }))
+  return {
+    prefix = function(): string?, string return prefix, "" end,
+    every_core = function(_argv: {string}): string? return "no boot here" end,
+  }
+end
+
+--- `--arch` writes the native form of a tree's program with the core of the system it names, from a tool that
+--- carries one for each, and `--from` does the same of a built program. A system the tool has no core for is
+--- refused, naming those it has, and writes nothing.
+local function test_arch_writes_the_native_program_with_that_systems_core(tmp: string)
+  write_two_programs(tmp)
+  local tool = carrying_tool()
+  local built = build_on(tool, tmp, { "build", "--arch", "linux-aarch64", "cmd/one" })
+  assert(built.code == 0, tostring(built.code) .. built.stderr)
+  local bin = support.build_dir(tmp) .. "/bin"
+  local program = assert(Fs.read(bin .. "/one"))
+  assert(program:sub(1, 12) == "CORE-arm\0two", "not the aarch64 core")
+  local parts = assert(artifact.split(program))
+  assert(parts.host, "a native program")
+  assert(built.stderr:find("(linux-aarch64)", 1, true) ~= nil, built.stderr)
+
+  local copy = tmp .. "/copy"
+  local from = build_on(tool, tmp, { "build", "--arch", "macos-arm64", "--from", bin .. "/one", "--out", copy })
+  assert(from.code == 0, tostring(from.code) .. from.stderr)
+  local made = assert(Fs.read(copy .. "/one"))
+  assert(made:sub(1, 14) == "CORE-mac\0three", "not the macos core")
+  assert(assert(artifact.split(made)).database == parts.database, "the database is the program's")
+
+  local refused = build_on(tool, tmp, { "build", "--arch", "linux-riscv64", "cmd/one" })
+  assert(refused.code == 1 and refused.stderr:find("carries linux-x86_64", 1, true) ~= nil,
+    tostring(refused.code) .. refused.stderr)
+  local nothing = build_on(host_only_tool({}), tmp, { "build", "--arch", "linux-aarch64", "cmd/one" })
+  assert(nothing.code == 1 and nothing.stderr:find("--arch linux-aarch64", 1, true) ~= nil,
+    tostring(nothing.code) .. nothing.stderr)
 end

@@ -41,6 +41,16 @@ int main (void) {
   expect(cosmic_cache_roots_entry(2000, USER, USER, NOBODY, COSMIC_USERNS_UNKNOWN), false, "another user's entry, namespace not visible");
   expect(cosmic_cache_roots_entry(USER, USER, USER, NOBODY, COSMIC_USERNS_YES), false, "the user's own 0555 entry");
   expect(cosmic_cache_roots_entry(NOBODY, USER, NOBODY, NOBODY, COSMIC_USERNS_UNKNOWN), false, "a user that is the overflow id");
+  /* The leaf: this user's or root's; an unmapped user's only in a namespace,
+   * and then flagged, so the entry is hashed and no stamp trusted. */
+  bool foreign;
+  expect(cosmic_cache_leaf_trusted(USER, USER, NOBODY, COSMIC_USERNS_NO, &foreign) && !foreign, true, "the user's leaf");
+  expect(cosmic_cache_leaf_trusted(ROOT, USER, NOBODY, COSMIC_USERNS_NO, &foreign) && !foreign, true, "root's leaf");
+  expect(cosmic_cache_leaf_trusted(NOBODY, USER, NOBODY, COSMIC_USERNS_YES, &foreign) && foreign, true, "an unmapped user's leaf in a namespace");
+  expect(cosmic_cache_leaf_trusted(NOBODY, USER, NOBODY, COSMIC_USERNS_UNKNOWN, &foreign) && foreign, true, "an unmapped user's leaf, namespace not visible");
+  expect(cosmic_cache_leaf_trusted(NOBODY, USER, NOBODY, COSMIC_USERNS_NO, &foreign), false, "an unmapped user's leaf in no namespace");
+  expect(cosmic_cache_leaf_trusted(2000, USER, NOBODY, COSMIC_USERNS_YES, &foreign), false, "another user's leaf in a namespace");
+  expect(cosmic_cache_leaf_trusted(NOBODY, NOBODY, NOBODY, COSMIC_USERNS_YES, &foreign) && !foreign, true, "a user that is the overflow id owns its leaf");
   if (failed) return 1;
   puts("cache_owner: PASS (the map, root's copy, an unnamed root, the refusals)");
   return 0;

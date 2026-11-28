@@ -738,10 +738,14 @@ local function fresh_tool(tmp: string, stamp_of: string): reboot.Seen, string, p
   assert(Fs.mkdirs(project))
   local layout = paths.resolve(checkout)
   assert(Fs.mkdirs(layout.bin))
-  -- Past the settle window, so the stage trusts the files' stats.
-  assert(sys.nanosleep(Clock.seconds(3)))
   local handle = assert(work.open(checkout))
-  assert(work.stage(handle, { own = true }))
+  -- A stage that sees a clock past the settle window trusts the files' stats.
+  local real_now = work.now_ns
+  work.now_ns = function(): integer return real_now() + Clock.seconds(3) end
+  local ran, staged, why = pcall(work.stage, handle, { own = true })
+  work.now_ns = real_now
+  assert(ran, staged)
+  assert(staged, why)
   local fingerprint = assert(identity.record_fingerprint(handle.db, checkout))
   assert(work.close(handle))
   local settled: {string:string} = { built_from = assert(tree.built_from(checkout)), boot_hash = fingerprint.boot,

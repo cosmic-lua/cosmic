@@ -163,23 +163,16 @@ function State.suite_rows(db: Sqlite.Handle): {State.SuiteRun}
   local present = assert(db:rows(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'suite_runs'"))
   if #present == 0 then return {} end
-  local selected: mut {string} = {}
-  for _, name in ipairs(SUITE_COLUMNS) do
-    selected[#selected + 1] = name .. " IS NULL, COALESCE(CAST(" .. name .. " AS TEXT), '')"
-  end
-  -- An operations database written before a column was lacks it.
+  -- An operations database written before a column was lacks it: that column reads as NULL.
   local columns = suite_columns_of(db)
-  for _, part in ipairs(KEY_PARTS) do
-    if columns[part.column] == true then
-      selected[#selected + 1] = part.column .. " IS NULL, COALESCE(" .. part.column .. ", '')"
-    else
-      selected[#selected + 1] = "1, ''"
-    end
-  end
-  if columns["held"] == true then
-    selected[#selected + 1] = "held IS NULL, COALESCE(held, '')"
-  else
-    selected[#selected + 1] = "1, ''"
+  local selected: mut {string} = {}
+  for _, name in ipairs(SUITE_COLUMNS) do selected[#selected + 1] = name end
+  local extra: mut {string} = { "held" }
+  for _, part in ipairs(KEY_PARTS) do extra[#extra + 1] = part.column end
+  for _, name in ipairs(extra) do
+    local read = "NULL"
+    if columns[name] == true then read = name end
+    selected[#selected + 1] = read
   end
   local rows = assert(db:rows("SELECT " .. table.concat(selected, ", ") ..
       " FROM suite_runs ORDER BY id"))
@@ -187,23 +180,24 @@ function State.suite_rows(db: Sqlite.Handle): {State.SuiteRun}
   for _, cells in ipairs(rows) do
     local texts: mut {string:string} = {}
     local figures: mut {string:integer} = {}
-    local column = 1
-    for _, name in ipairs(SUITE_COLUMNS) do
-      if cells:as_text(column) ~= "1" then
-        local value = (cells:as_text(column + 1) or "")
-        local count: integer?
-        if integer_columns[name] == true then count = math.tointeger(tonumber(value)) end
-        if count ~= nil then figures[name] = count else texts[name] = value end
+    for index, name in ipairs(SUITE_COLUMNS) do
+      if not cells:is_null(index) then
+        if integer_columns[name] == true then
+          figures[name] = cells:integer(index)
+        else
+          texts[name] = cells:text(index)
+        end
       end
-      column = column + 2
     end
-    local parts: mut {string:string} = {}
-    for _, part in ipairs(KEY_PARTS) do
-      if cells:as_text(column) ~= "1" then parts[part.said] = (cells:as_text(column + 1) or "") end
-      column = column + 2
-    end
+    local column = #SUITE_COLUMNS + 1
     local held: string?
-    if cells:as_text(column) ~= "1" then held = (cells:as_text(column + 1) or "") end
+    if not cells:is_null(column) then held = cells:text(column) end
+    local parts: mut {string:string} = {}
+    for position, part in ipairs(KEY_PARTS) do
+      if not cells:is_null(column + position) then
+        parts[part.said] = cells:text(column + position)
+      end
+    end
     out[#out + 1] = { worker = texts["worker"] or "", run = texts["run"] or "",
       attempt = texts["attempt"] or "", phase = texts["phase"] or "",
       suite = texts["suite"] or "", status = texts["status"] or "",

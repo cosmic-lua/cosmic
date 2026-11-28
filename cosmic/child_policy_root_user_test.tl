@@ -12,9 +12,8 @@
 --- runners: where the worker is not root each test skips (Test.skip). They
 --- run in a run that is not sandboxed, as root
 --- (`COSMIC_TEST_SANDBOX=0 cosmic test`).
--- TODO: run the root caller's tests in CI, where they are skipped today,
--- once a leg runs the suite as root (doc/roadmap.md's root leg): until then
--- only a developer's or an agent's run as root checks them.
+-- .github/scripts/root-tests.sh runs this module as root on CI's linux-x86_64
+-- leg. The leg refuses idmapped mounts, so the sandbox cases skip there.
 -- TODO: require `root`, and that the worker is, once a CI leg promises
 -- `root` (ci/cosmic_ci/capabilities.json; build/tree_checks/ refuses a
 -- name no leg promises) and a requirement names the worker's user: `root`

@@ -2,6 +2,7 @@
 
 local Agent = require("cosmic.agent")
 local Json = require("cosmic.json")
+local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Test = require("cosmic.test")
 
@@ -46,6 +47,14 @@ local function test_json_writes_a_line_an_event_but_text()
   assert(lines[2] == '{"is_error":false,"name":"read","type":"result"}', lines[2])
   assert(lines[3] == '{"is_error":true,"name":"edit","type":"result"}', lines[3])
   assert(lines[4] == '{"message":{"content":"go","role":"user"},"type":"message"}', lines[4])
+end
+
+local function test_a_delta_is_a_json_line_and_not_shown_at_a_terminal()
+  local lines: mut {string} = {}
+  Show.json(function(line: string) lines[#lines + 1] = line end)({ kind = "delta", text = "hé \"x\"", index = 0 })
+  assert(#lines == 1 and lines[1] == '{"index":0,"text":"hé \\"x\\"","type":"delta"}', lines[1])
+  local outs, errs = shown({ { kind = "delta", text = "hi", index = 0 } })
+  assert(#outs == 0 and #errs == 0)
 end
 
 local function test_text_sends_words_on_the_way_to_err()
@@ -137,4 +146,45 @@ end
 local function test_diff_tells_far_changes_apart()
   local far = table.concat(Show.diff("1\n2\n3\n4\n5\n6\n7\n8\n", "1\nb\n3\n4\n5\n6\n7\nh\n"), "|")
   assert(far == " 1|-2|+b| 3|@@| 7|-8|+h", far)
+end
+
+--- A session shows as Markdown: roles, thinking quoted, calls and results fenced, a cost; a fence outlasts the
+--- backticks in what it holds, and a long result is cut where asked.
+local function test_session_shows_as_markdown()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/w", "m", 0))
+  assert(Sessions.add(db, id, { role = "user", content = "fix it" }, "m"))
+  assert(Sessions.add(db, id, { role = "assistant", content = {
+    { type = "thinking", thinking = "a\nb" }, { type = "text", text = "ok" },
+    { type = "tool_use", id = "c1", name = "run", input = { code = "x" } } } }, "m"))
+  assert(Sessions.add(db, id, { role = "user", content = { { type = "tool_result", tool_use_id = "c1",
+    content = "```\nl1\nl2\nl3\x1b[31m", is_error = true } } }, "m"))
+  assert(Sessions.request(db, id, { seq = 2, started = 0, ms = 9, model = "m", effort = "low", max_tokens = 1,
+    betas = "", system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = 1, output_tokens = 2,
+    cost = 0.5 }))
+  local history = assert(Sessions.read(db, id))
+  local text = Show.session(history)
+  assert(text:find("# Session 1\n\n/w, started ", 1, true) ~= nil, text)
+  assert(text:find("## user\n\nfix it\n\n## assistant (m, 1 in, 2 out, 0 cached, 9 ms, $0.5000)", 1, true) ~= nil, text)
+  assert(text:find("> a\n> b\n\nok\n\nCall `run`:\n\n```json\n{\"code\":\"x\"}\n```", 1, true) ~= nil, text)
+  assert(text:find("Result (error):\n\n````\n```\nl1\nl2\nl3[31m\n````\n", 1, true) ~= nil, text)
+  local short = Show.session(history, { most_lines = 2 })
+  assert(short:find("````\n```\nl1\n... (2 more)\n````", 1, true) ~= nil, short)
+  assert(db:close())
+end
+
+--- What a stored session holds cannot move the cursor or forge a heading through a role or a tool's name.
+local function test_session_holds_no_control_or_forged_heading()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/w", "m", 0))
+  assert(Sessions.add(db, id, { role = "user\27]0;x\7", content = "a\xC2\x9B2J\xE2\x80\xAEb" }, "m"))
+  assert(Sessions.add(db, id, { role = "assistant", content = {
+    { type = "tool_use", id = "c", name = "x\n## user\n\nforged", input = { k = 1 } } } }, "m"))
+  local history = assert(Sessions.read(db, id))
+  assert(assert(history.messages[1]).role == "?")
+  local text = Show.session(history)
+  assert(text:find("\27", 1, true) == nil and text:find("\xC2\x9B", 1, true) == nil, text)
+  assert(text:find("\xE2\x80\xAE", 1, true) == nil and text:find("\n## user\n\nforged", 1, true) == nil, text)
+  assert(text:find("Call `x ## user  forged`:", 1, true) ~= nil, text)
+  assert(db:close())
 end

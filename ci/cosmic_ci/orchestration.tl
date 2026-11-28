@@ -1847,6 +1847,22 @@ local function phase_vendor_libs(p: PlatformContext): integer
       built .. "/vendor-libs-manifest.tsv", built .. "/vendor-libs", p.work .. "/vendor-libs" })
 end
 
+--- The fixture runtime (`<work>/runtime`) from the product and the checked core: the hook cores' build, the sanitized
+--- core beside them, and [`RuntimeSetup.build`]. Needs `zig build sanitized` to have run, and the product to stand.
+local function build_runtime(p: PlatformContext): integer
+  local c = p.operation
+  local root = p.root
+  local work = p.work
+  local s = checked(c, "hook-core build", { root .. "/bin/zig", "build", "portable-hook-cores", "--prefix", work .. "/prebuilt" })
+  if s ~= 0 then return s end
+  mkdir(work .. "/prebuilt/portable-fixture/sanitized")
+  write(work .. "/prebuilt/portable-fixture/sanitized/cosmic-core", read(BuildPaths.directory(root) .. "/sanitized/cosmic-core"))
+  assert(RuntimeSetup.build(root, work .. "/prebuilt", p.product .. "/cosmic",
+    p.product .. "/cosmic.db", p.runtime, work .. "/runtime-setup") == p.runtime,
+    "runtime setup returned the wrong output")
+  return 0
+end
+
 local function phase_assemble(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
@@ -1854,7 +1870,6 @@ local function phase_assemble(p: PlatformContext): integer
   local work = p.work
   local product = p.product
   local contract = p.contract
-  local runtime = p.runtime
   local portable_d = p.portable_diagnostics
   local fresh = p.fresh
   local s = format_check(p)
@@ -1895,13 +1910,8 @@ local function phase_assemble(p: PlatformContext): integer
   if s ~= 0 then return s end
   s = checked_suite(c, target, work, contract .. "/format/format-test-" .. target)
   if s ~= 0 then return s end
-  s = checked(c, "hook-core build", { root .. "/bin/zig", "build", "portable-hook-cores", "--prefix", work .. "/prebuilt" })
+  s = build_runtime(p)
   if s ~= 0 then return s end
-  mkdir(work .. "/prebuilt/portable-fixture/sanitized")
-  write(work .. "/prebuilt/portable-fixture/sanitized/cosmic-core", read(BuildPaths.directory(root) .. "/sanitized/cosmic-core"))
-  assert(RuntimeSetup.build(root, work .. "/prebuilt", product .. "/cosmic",
-    product .. "/cosmic.db", runtime, work .. "/runtime-setup") == runtime,
-    "runtime setup returned the wrong output")
   s = fixture_test(c, work, "product-verification", "product",
     product_test_timeout_ns, {
       COSMIC_FIXTURE_TARGET = target,
@@ -2180,6 +2190,27 @@ function Orchestration.self_boot(env: {string:string}): string
   return value
 end
 
+--- The self-rebuild regression alone, on the fixture source at `source` and the runtime `<work>/runtime`: the leg's compiles
+--- seed, then the fixture. Where ci/run-local's `self-rebuild` phase and [`phase_fixtures`] meet.
+local function self_rebuild_fixture(p: PlatformContext, source: string): integer
+  local c = p.operation
+  local work = p.work
+  local runtime = p.runtime
+  local compiles = work .. "/self-rebuild-compiles.db"
+  local s = step(c, "self-rebuild compiles seed", function(): boolean, string
+    if assert(Fs.status(compiles)).exists then assert(Fs.remove(compiles)) end
+    return Orchestration.seed_compiles(Env.all(), compiles)
+  end)
+  if s ~= 0 then return s end
+  return fixture_test(c, work, "self-rebuild-regression", "self_rebuild",
+    self_rebuild_test_timeout_ns, {
+      COSMIC_FIXTURE_SOURCE = source,
+      COSMIC_FIXTURE_RUNTIME = runtime,
+      COSMIC_FIXTURE_COMPILES = compiles,
+      COSMIC_TEST_TIMEOUT = self_rebuild_per_test_timeout_s,
+    })
+end
+
 local function phase_fixtures(p: PlatformContext): integer
   local c = p.operation
   local target = p.target
@@ -2214,19 +2245,7 @@ local function phase_fixtures(p: PlatformContext): integer
     local _, _ = Fs.put(Fs.stderr, "fixture: self-rebuild-regression: skipped on this leg " ..
         "(COSMIC_CI_SELF_REBUILD=skip)\n")
   else
-    local compiles = work .. "/self-rebuild-compiles.db"
-    s = step(c, "self-rebuild compiles seed", function(): boolean, string
-      if assert(Fs.status(compiles)).exists then assert(Fs.remove(compiles)) end
-      return Orchestration.seed_compiles(Env.all(), compiles)
-    end)
-    if s ~= 0 then return s end
-    s = fixture_test(c, work, "self-rebuild-regression", "self_rebuild",
-      self_rebuild_test_timeout_ns, {
-        COSMIC_FIXTURE_SOURCE = source,
-        COSMIC_FIXTURE_RUNTIME = runtime,
-        COSMIC_FIXTURE_COMPILES = compiles,
-        COSMIC_TEST_TIMEOUT = self_rebuild_per_test_timeout_s,
-      })
+    s = self_rebuild_fixture(p, source)
     if s ~= 0 then return s end
     if self_rebuild == "only" then return unmoved() end
   end
@@ -2318,6 +2337,38 @@ local function phase_fixtures(p: PlatformContext): integer
   return unmoved()
 end
 
+--- What ci/run-local's `self-rebuild` phase runs: the self-rebuild regression and what it reads, without the rest of
+--- `assemble` or `fixtures` (the format check, the launcher, the checked suite, the product's checks, the other
+--- fixtures). It needs the booted tree (`build`), and runs the fixture on the tool that boot built. The checks it
+--- leaves out are those of the other phases; a change to the product's bytes needs `assemble` and `fixtures` still.
+local function phase_self_rebuild(p: PlatformContext): integer
+  local c = p.operation
+  local root = p.root
+  local product = p.product
+  -- What the phase makes, made again each time: a run by hand repeats it on the same work directory.
+  local s = step(c, "self-rebuild clear", function(): boolean, string
+    for _, name in ipairs({ "product", "product-setup", "prebuilt", "runtime", "runtime-setup", "portable-source",
+        "portable-source.tar", "fixture-source" }) do
+      local removed, why = Fs.remove_tree(p.work .. "/" .. name)
+      if not removed then return false, tostring(why) end
+    end
+    return true, ""
+  end)
+  if s ~= 0 then return s end
+  s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized" })
+  if s ~= 0 then return s end
+  assert(ProductSetup.build(root, product, p.work .. "/product-setup") == product,
+    "product setup returned the wrong product")
+  s = build_runtime(p)
+  if s ~= 0 then return s end
+  s = archive(c, p.fresh)
+  if s ~= 0 then return s end
+  local source = p.work .. "/fixture-source"
+  s = fixture_source(p, source)
+  if s ~= 0 then return s end
+  return self_rebuild_fixture(p, source)
+end
+
 local function phase_attest(p: PlatformContext): integer
   local work = p.work
   local product = p.product
@@ -2377,6 +2428,8 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_portable_boundary(p)
   elseif phase == "fixtures" then
     return phase_fixtures(p)
+  elseif phase == "self-rebuild" then
+    return phase_self_rebuild(p)
   elseif phase == "attest" then
     return phase_attest(p)
   elseif phase == "vendor-libs" then

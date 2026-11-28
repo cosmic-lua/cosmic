@@ -21,3 +21,15 @@ bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
   return leaf_owner == user && owner != user && owner == overflow &&
          state != COSMIC_USERNS_NO;
 }
+
+bool cosmic_cache_leaf_trusted (uid_t leaf_owner, uid_t user, uid_t overflow,
+                                enum cosmic_userns state, bool *foreign) {
+  *foreign = false;
+  if (leaf_owner == user || leaf_owner == 0) return true;
+  if (leaf_owner == overflow && user != overflow &&
+      state != COSMIC_USERNS_NO) {
+    *foreign = true;
+    return true;
+  }
+  return false;
+}

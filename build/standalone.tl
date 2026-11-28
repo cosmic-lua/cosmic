@@ -403,6 +403,18 @@ local function project_module(file: string, source: string): string?
   return nil
 end
 
+--- Sets the global `arg` as `lua file a b` does: `arg[0]` is `file` and `arg[1]...` are the words of `argv` from slot 3.
+--- @return the table it set
+function standalone.set_arg(argv: {string}, file: string): {integer: string}
+  -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
+  local arguments: mut {integer: string} = {}
+  for slot = 3, #argv do arguments[slot - 2] = assert(argv[slot]) end
+  arguments[0] = file
+  -- Its top level finds them in `arg`, as `lua file a b` gives them.
+  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  return arguments
+end
+
 --- Runs `argv[2]` standalone, or with `--check` at slot 2 checks `argv[3]` and does not run it (exit 0 when it is clean; when not,
 --- the refusals on standard error and [`exit_status.uncompiled`]): `argv` is the whole command line, `--standalone`
 --- at slot 1, so the file sees what follows its own path, and its path at
@@ -451,12 +463,7 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
   if only then
     return 0
   end
-  -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
-  local arguments: mut {integer: string} = {}
-  for slot = 3, #argv do arguments[slot - 2] = assert(argv[slot]) end
-  arguments[0] = file
-  -- Its top level finds them in `arg`, as `lua file a b` gives them.
-  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  local arguments = standalone.set_arg(argv, file)
   local main = standalone.entry(chunk(name))
   if main == nil then
     return 0
