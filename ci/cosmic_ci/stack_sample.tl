@@ -32,6 +32,29 @@ local function captured(argv: {string}): string
   return out
 end
 
+--- Every process, a line each with the pid first and the parent second. BSD and procps `ps` take the first form;
+--- busybox `ps` (Alpine) refuses it, so the forms that follow are tried until one lists a process.
+local ps_forms <const>: {{string}} = {
+  { "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" },
+  { "/usr/bin/env", "ps", "-o", "pid,ppid,pgid,stat,etime,time,args" },
+  { "/usr/bin/env", "ps" },
+}
+
+--- The first of `ps_forms` that works, or the notes of every one that did not.
+function StackSample.listing(): string
+  local notes: mut {string} = {}
+  for _, argv in ipairs(ps_forms) do
+    local result, why = Child.run(argv, { timeout_ns = command_timeout_ns, stdout = "capture", stderr = "capture" })
+    if result ~= nil and result.ok and (result.stdout or ""):match("%d") ~= nil then
+      return result.stdout or ""
+    end
+    notes[#notes + 1] = "(" .. table.concat(argv, " ") .. ": " ..
+      (if result == nil then tostring(why) else "exit " .. tostring(result.code) .. " " .. (result.stderr or "") end) ..
+      ")\n"
+  end
+  return table.concat(notes)
+end
+
 --- `root` and every process under it, by the parent each line of `listing` (`pid ppid ...`) names, `root` first.
 function StackSample.descendants(listing: string, root: integer): {integer}
   local children: mut {integer: mut {integer}} = {}
@@ -80,7 +103,7 @@ local function written(path: string, label: string, pid: integer)
   local began = Clock.monotonic_ns()
   local names, _ = sys.uname()
   local darwin = names ~= nil and names.sysname == "Darwin"
-  local listing = captured({ "/usr/bin/env", "ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,time=,command=" })
+  local listing = StackSample.listing()
   local pids = StackSample.descendants(listing, pid)
   local parts: mut {string} = { label .. ": timed out; the processes under pid " .. tostring(pid) .. ":\n" }
   local mine: mut {integer: boolean} = {}
