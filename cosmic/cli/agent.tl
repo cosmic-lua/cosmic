@@ -111,6 +111,15 @@
 ---   asked of the proxy, which reaches its own host's loopback.
 --- - `--grant path[:rwxc]` adds a path.
 ---
+--- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
+--- fine-grained token with Contents and Pull requests to write), or
+--- `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_KEY_FILE` (a GitHub App's), and
+--- snippets push HEAD to a branch of the working directory's `origin`
+--- with Host.git_push and open draft pull requests with Host.github_pr.
+--- The agent's own process holds the credential: no snippet reads it,
+--- unless `--sandbox off`. Each branch starts with
+--- `COSMIC_AGENT_BRANCH_PREFIX` (`agent/`), and none is forced.
+---
 --- Output and sessions:
 ---
 --- - The turn's answer goes to standard output. Each tool call, as
