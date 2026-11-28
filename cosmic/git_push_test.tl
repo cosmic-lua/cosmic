@@ -283,6 +283,27 @@ local function test_push_refuses_a_ref_the_remote_moved(tmp: string)
   refused(tmp .. "/c", { { ref = "refs/heads/main", new = "main", old = SECOND } },
     { advertised({}) }, "refs/heads/main is not on " .. URL)
   refused(tmp .. "/d", { { ref = "main", new = "main" } }, { advertised({}) }, "not a full ref name: main")
+  refused(tmp .. "/e", { { ref = "refs/heads/a", new = "main" }, { ref = "refs/heads/a", new = "main~1" } },
+    { advertised({}) }, "refs/heads/a is in the updates twice")
+end
+
+--- Several updates go only to a remote that sets them all or none.
+local function test_push_refuses_several_updates_without_atomic(tmp: string)
+  refused(tmp, { { ref = "refs/heads/a", new = "main" }, { ref = "refs/heads/b", new = "main~1" } }, {
+    reply("200 OK", "application/x-git-receive-pack-advertisement",
+      pkt("# service=git-receive-pack\n") .. "0000" .. pkt(ZERO .. " capabilities^{}\0report-status\n") .. "0000"),
+  }, "does not offer atomic")
+end
+
+--- Credentials in the URL would reach every error that names it.
+local function test_push_refuses_credentials_in_the_url(tmp: string)
+  assert(Fs.mkdirs(tmp))
+  local repo = assert(Git.open(scratch(tmp)))
+  local ok, why = repo:push("https://x-access-token:SECRET@cosmic.test/o/r.git",
+    { { ref = "refs/heads/a", new = "main" } }, { timeout_ns = Clock.seconds(30), script = {} })
+  assert(ok == nil and tostring(why):find("https://cosmic.test/o/r.git has credentials in its URL", 1, true) ~= nil,
+    tostring(why))
+  assert(tostring(why):find("SECRET", 1, true) == nil, tostring(why))
 end
 
 --- What the remote reports after the pack: a ref it refused, a pack it
@@ -291,6 +312,8 @@ local function test_push_names_what_the_remote_refused(tmp: string)
   local one: {Git.Update} = { { ref = "refs/heads/agent/x", new = "main" } }
   refused(tmp .. "/a", one, { advertised({}), report({ "unpack ok", "ng refs/heads/agent/x protected branch" }) },
     "refused refs/heads/agent/x (protected branch)")
+  refused(tmp .. "/d", one, { advertised({}), report({ "unpack ok", "ng refs/heads/agent/x" }) },
+    "refused refs/heads/agent/x (no reason given)")
   refused(tmp .. "/b", one, { advertised({}), report({ "unpack index-pack failed" }) },
     "could not unpack the push: unpack index-pack failed")
   refused(tmp .. "/c", one, { advertised({}), report({ "unpack ok" }) }, "refs/heads/agent/x (no report)")
@@ -301,6 +324,7 @@ end
 local function test_push_names_a_server_it_cannot_push_to(tmp: string)
   local one: {Git.Update} = { { ref = "refs/heads/agent/x", new = "main" } }
   refused(tmp .. "/a", one, { reply("401 Unauthorized", "text/plain", "no") }, "refused the credentials")
+  refused(tmp .. "/h", one, { reply("500 Internal Server Error", "text/plain", "no") }, "answered status 500")
   refused(tmp .. "/b", one, { reply("200 OK", "text/plain", "ref: refs/heads/main\n") },
     "is not a git smart-HTTP server")
   refused(tmp .. "/c", one, { reply("200 OK", "application/x-git-receive-pack-advertisement", "zzzz") },

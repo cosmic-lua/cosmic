@@ -153,7 +153,8 @@ local record Git
     --- The commit to set it to: anything `rev` reads.
     new: string
     --- The oid the remote's ref must have now, or nil when the ref must
-    --- not exist: the push is refused when the remote's ref moved.
+    --- not exist: the push is refused when the remote's ref moved. Like
+    --- `git push --force-with-lease`, `new` need not descend from `old`.
     old?: string
   end
 
@@ -246,9 +247,11 @@ local record Git
     --- refuses an update whose `old` is not what the remote has, sends
     --- the commits the remote lacks, and returns true when the remote
     --- set every ref. An update the remote already has is skipped, so a
-    --- push tried again is done. With several updates it asks the
-    --- remote to set all or none. It does not delete refs, push tags,
-    --- follow redirects, or push to a shallow remote.
+    --- push tried again is done. Several updates are set all or none,
+    --- and a remote without `atomic` is refused them. A URL with
+    --- credentials in it is refused: they go in `opts.headers`, which
+    --- no error names. It does not delete refs, push tags, follow
+    --- redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
   end
 end
@@ -2885,6 +2888,8 @@ local class Repository is Git.Repo
   -- push
   ----------------------------------------------------------------
 
+  -- TODO: apply url.<base>.insteadOf and pushInsteadOf once a remote
+  -- the agent pushes to is configured with them.
   function remote_url(self, name: string): string?
     return config_get(self.config, "remote." .. name .. ".pushurl") or
       config_get(self.config, "remote." .. name .. ".url")
@@ -3062,6 +3067,10 @@ local class Repository is Git.Repo
 
   function push(self, url: string, updates: {Git.Update}, opts: Git.PushOptions): (true) | (nil, Failure)
     local Http = require("cosmic.http")
+    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
+    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
+      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
+    end
     local base = (url:gsub("/+$", ""))
     local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
     for k, v in pairs(opts.headers or {}) do headers[k] = v end
@@ -3117,12 +3126,18 @@ local class Repository is Git.Repo
     if ad.caps["report-status"] == nil then
       return refuse(url .. " does not offer report-status")
     end
+    if #updates > 1 and ad.caps["atomic"] == nil then
+      return refuse(url .. " does not offer atomic, so it could set some refs and not others; push one at a time")
+    end
     local commands: mut {string} = {}
     local tips: mut {string} = {}
+    local named: mut {string:boolean} = {}
     for _, u in ipairs(updates) do
       if u.ref:find("^refs/") == nil or not valid_ref(u.ref) then
         return refuse("not a full ref name: " .. u.ref)
       end
+      if named[u.ref] ~= nil then return refuse(u.ref .. " is in the updates twice") end
+      named[u.ref] = true
       local new, ntrouble = self:rev(u.new)
       if new == nil then return nil, ntrouble end
       local peeled, ptrouble = self:peel(new)
@@ -3159,7 +3174,7 @@ local class Repository is Git.Repo
     local data, ptrouble = self:pack(tips, haves)
     if data == nil then return nil, ptrouble end
     local caps = "report-status agent=git/cosmic"
-    if #commands > 1 and ad.caps["atomic"] == true then
+    if #commands > 1 then
       caps = "report-status atomic agent=git/cosmic"
     end
     local request: mut {string} = { pkt(commands[1]! .. "\0" .. caps) }
@@ -3191,11 +3206,11 @@ local class Repository is Git.Repo
       local line = report[i]!
       if line == "" then break end
       local ok_ref = line:match("^ok (.+)$")
-      local ng_ref, why = line:match("^ng (%S+) (.*)$")
+      local ng_ref, why = line:match("^ng (%S+) ?(.*)$")
       if ok_ref ~= nil then
         done[ok_ref] = true
       elseif ng_ref ~= nil then
-        refused[#refused + 1] = ng_ref .. " (" .. why! .. ")"
+        refused[#refused + 1] = ng_ref .. " (" .. (if why ~= nil and why ~= "" then why else "no reason given" end) .. ")"
       end
     end
     for _, command in ipairs(commands) do
