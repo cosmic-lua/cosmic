@@ -48,7 +48,9 @@
 ---   manager that restarts it goes on with the same session.
 ---   The sign-in cookie is kept in settings.db, so a page stays signed in
 ---   when serve starts again; `--open` opens the login URL only when no
----   page comes back, so a restart opens no new tab.
+---   page comes back, so a restart opens no new tab. In a container
+---   whose port the host publishes (at its own 127.0.0.1), `--bind
+---   0.0.0.0` binds the port where the published port reaches it.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -198,6 +200,7 @@ local function serve_spec(): mut {string: Flags.Option}
   spec["--origin"] = { value = "url", about = "the address a proxy in front serves the page at (https://pi.example.ts.net)" }
   spec["--socket"] = { value = "path", about = "serve at this Unix socket (made 0600), not the port" }
   spec["--login"] = { value = "login", about = "with --socket and --origin: sign in this tailnet login by the Tailscale-User-Login header of `tailscale serve`, with no token" }
+  spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1; 0.0.0.0 in a container whose port the host publishes)" }
   spec["--open"] = { about = "open the login URL in the browser (open, or xdg-open) when no page comes back within 3 seconds of the start" }
   return spec
 end

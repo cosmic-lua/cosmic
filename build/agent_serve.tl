@@ -107,6 +107,9 @@ local record Serve
     login?: string
     --- As in [`Serve.Options`].
     sid?: string
+    --- The address the port is bound at (default 127.0.0.1): 0.0.0.0 in a container whose
+    --- port the host publishes, which reaches its address and not its loopback.
+    bind?: string
     --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)
@@ -916,7 +919,7 @@ function Serve.main(setup: Serve.Setup): integer
   }
   made = built
   local failed = ""
-  local listener = Net.tcp("127.0.0.1", port)
+  local listener = Net.tcp(setup.bind or "127.0.0.1", port)
   if socket ~= nil then
     -- A socket left by a server that ended is in the way of the bind; anything else at the path stays.
     local old = Fs.status(socket)
