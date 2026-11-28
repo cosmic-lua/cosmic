@@ -901,6 +901,12 @@ local function ask(r: Run, got: Flags.Parsed): integer
   local events = if json then Show.json(r.io.out) else Show.text(r.io.out, r.io.err, laid_out) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
     if json then emit(r, { type = "session", id = s.id or 0 }) end
+    -- Before the unfinished turn: that one is a paid request the audio's refusal should not follow.
+    if #clips > 0 and not s.provider.takes_audio then
+      r.complain("ask: --audio: the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
+          "with a model that hears")
+      return bare.refused
+    end
     -- A turn the last run left unfinished is finished first.
     if s:unfinished() then
       local ok, trouble = turn(r, s, events, resuming)

@@ -878,6 +878,11 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   -- A warming request asks for no tokens, which the API takes only unstreamed: it reads the prefix (from the cache)
   -- and replies with no output.
   local provider = s.provider
+  -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
+  if not provider.takes_audio and Audio.held(s.messages) then
+    return failed("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
+        "go on with --provider openrouter, or start a fresh session with --new")
+  end
   local body = provider.body(input_of(s, warming))
   if warming ~= nil then r.max_tokens = 0 end
   local text, why = Json.encode(body)

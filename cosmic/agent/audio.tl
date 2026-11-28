@@ -41,6 +41,8 @@ local record Audio
   new: function(data: string): Audio.Clip?, string
   --- The clip as the content block the conversation keeps: `{type = "input_audio", input_audio = {data, format}}`.
   block: function(clip: Audio.Clip): Json.Value
+  --- Whether any of the conversation's `messages` (the Messages API's form) holds an `input_audio` block.
+  held: function(messages: {Json.Value}): boolean
   --- Whether `clips` may go with one prompt: true, or false and why.
   check: function(clips: {Audio.Clip}): boolean, string
 end
@@ -53,9 +55,12 @@ Audio.MAX_TOTAL = 20 * 1024 * 1024
 local function sniff(data: string): string?
   if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WAVE" then return "wav" end
   if data:sub(1, 3) == "ID3" then return "mp3" end
-  -- A frame without a tag starts with eleven set bits.
+  -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
+  -- (not 0, which ADTS AAC has).
   local first, second = data:byte(1, 2)
-  if first == 255 and second ~= nil and second >= 224 then return "mp3" end
+  if first == 255 and second ~= nil and second >= 224 and (second >> 3) & 3 ~= 1 and (second >> 1) & 3 ~= 0 then
+    return "mp3"
+  end
   return nil
 end
 
@@ -84,6 +89,22 @@ end
 --- The clip as the content block the conversation keeps.
 function Audio.block(clip: Audio.Clip): Json.Value
   return { type = "input_audio", input_audio = { data = Codec.base64(clip.data), format = clip.format } }
+end
+
+--- Whether any of `messages` holds an `input_audio` block.
+function Audio.held(messages: {Json.Value}): boolean
+  for _, item in ipairs(messages) do
+    local message, _ = Json.to_object(item)
+    local content = message and message["content"]
+    local blocks = Json.array_of(content)
+    if blocks ~= nil then
+      for _, b in ipairs(blocks) do
+        local block, _ = Json.to_object(b)
+        if block ~= nil and block["type"] == "input_audio" then return true end
+      end
+    end
+  end
+  return false
 end
 
 --- Whether `clips` may go with one prompt: true, or false and why.
