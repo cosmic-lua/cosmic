@@ -39,6 +39,11 @@ local log = require("build.logger").log
 local _ = require("build.reads.links")
 
 local record work
+  --- The clock a stage judges whether a file's stat has settled by, in
+  --- nanoseconds. A test stands in for it and so need not wait out the
+  --- settle window.
+  mut now_ns: function(): integer
+
   --- How the tool stands against the working database of `root` read
   --- without writing it ([`work.tool_read_unwritten`]).
   enum Unwritten
@@ -984,6 +989,7 @@ local scanned_limit = 1024 * 1024
 --- How long a file's modification and change times must be in the past before
 --- a stat is trusted to stand for its bytes.
 local settle_ns = Clock.seconds(2)
+work.now_ns = function(): integer return Clock.now_ns() end
 
 --- Whether a file now stated as `st` differs from the row `was` recorded
 --- for it: there is no row, or its size, time, inode or device moved.
@@ -1445,7 +1451,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
   local put_linked = assert(put["linked"], "every put was prepared")
   local put_todo = assert(put["todo"], "every put was prepared")
   local put_miss = assert(put["miss"], "every put was prepared")
-  local now = Clock.now_ns()
+  local now = work.now_ns()
   local staged: work.Staged = { files = 0, read = 0, notes = {} }
   -- The real path of `root`, once a static asset asks for it, and the
   -- static paths seen by their lowercase spelling.
