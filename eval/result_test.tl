@@ -3,7 +3,7 @@
 --- what a run does not supply.
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local Result = require("result")
+local Result = require("eval.result")
 local Fake = require("cosmic.fake")
 
 local function line(value: {string: Json.Value}): string

@@ -564,7 +564,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
       end
       for _, file in ipairs(templates) do
         local named = path .. "/" .. file
-        -- A template of a tree of its own (eval/report.tmpl) is that tree's to check, as its Teal is.
+        -- A template of a tree of its own is that tree's to check, as its Teal is.
         local absolute, _ = Fs.absolute(named)
         if not (own and absolute ~= nil and foreign_tree_in(root, absolute) ~= nil) then
           templates_out[#templates_out + 1] = named
@@ -1419,15 +1419,12 @@ local function rename_first(ctx: Fix): integer?
   return nil
 end
 
---- Starts the check of `ci/` on the pinned release beside a run over the whole tree, and tells that `eval/` is not
---- checked: it is a project of its own, which the tree's own checks read none of, checked beside them as CI does.
+--- Starts the check of `ci/` on the pinned release beside a run over the whole tree.
 local function start_projects(ctx: Fix)
   if not assert(ctx.picked).whole then return end
   if PinnedCi.applies(assert(ctx.root)) then
     ctx.ci = PinnedCi.start(assert(ctx.root))
   end
-  log:say("fix: eval/ is a project of its own and is not checked here: run `cosmic fix --check` with eval/ as the " ..
-      "working directory (CI does)")
 end
 
 --- Chooses the files the run covers, narrowing them for `--changed`.
