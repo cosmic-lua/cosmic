@@ -188,27 +188,24 @@ local class Dir
 
   --- Sets the permission bits of the regular file `name` (0 to 0xfff,
   --- setuid and sticky included), as [`Fs.chmod`] does, on the file
-  --- opened from this directory: a link at the name, or any file that is
-  --- not a regular file, fails. The file is opened to read it, so a file
-  --- its owner cannot read is not changed.
+  --- reached from this directory: a link at the name, or any file that is
+  --- not a regular file, fails. The file is not opened to read, so a file
+  --- with no permission at all is changed too.
   function chmod(self, name: string, mode: integer): (true) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     if mode < 0 or mode > 0xfff then
       error("fs: mode " .. tostring(mode) .. " is outside 0 to 0xfff", 2)
     end
-    local fd, why, errno = sys.openat(self.fd, name, sys.O_RDONLY | sys.O_NONBLOCK)
-    if fd == nil then return nil, dir_failure(errno, why, named) end
-    local st, st_why, st_errno = sys.fstat(fd)
-    if st == nil or st.kind ~= "file" then
-      local _, _ = sys.close(fd)
-      if st == nil then return nil, dir_failure(st_errno, st_why, named) end
-      return nil, Failure.new("no file (" .. st.kind .. "): a Dir changes the mode of files", named)
+    local set, why, errno = sys.chmodat(self.fd, name, mode)
+    if set then return true end
+    if errno == sys.EISDIR or errno == sys.EINVAL then
+      local st, _, _ = sys.fstatat(self.fd, name)
+      if st ~= nil then
+        return nil, Failure.new("no file (" .. st.kind .. "): a Dir changes the mode of files", named)
+      end
     end
-    local set, set_why, set_errno = sys.fchmod(fd, mode)
-    local _, _ = sys.close(fd)
-    if not set then return nil, dir_failure(set_errno, set_why, named) end
-    return true
+    return nil, dir_failure(errno, why, named)
   end
 
   --- What is at `name`, a link as itself, as [`Fs.status`] returns it.

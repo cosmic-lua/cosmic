@@ -33,6 +33,13 @@
 ---   /bin/sh, or a host with nowhere to write. It writes the same
 ---   bin/<name>, and replaces a launcher build of it (and the other way
 ---   round).
+--- - `--host --from <program> --out <dir>` takes a program already built
+---   (portable or native) and writes <dir>/<name>: this core and that
+---   program's database, so a portable program becomes native with no
+---   tree. A program can do the same of itself with
+---   [`Store.own_database`] and [`Store.host_program`]. The core is this
+---   cosmic's, so a program built by another cosmic runs here with this
+---   cosmic's runtime.
 ---
 --- Certificates and time zones:
 ---
@@ -70,9 +77,12 @@ local command: Flags.Command = {
   examples = {
     { line = "", about = "write an executable per program" },
     { line = "--host cmd/tally", about = "write one program, native to this system" },
+    { line = "--host --from ./tally --out native", about = "make native/tally of a built, portable tally" },
   },
   spec = {
     ["--host"] = { about = "this system's native executable: no launcher, runs only here" },
+    ["--from"] = { value = "program", about = "with --host: make the native executable of a built program (portable " ..
+        "or native) instead of building the tree; writes dir/<name> for --out dir" },
     ["--out"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..
         "not built leaves none there or in bin/" },
     ["--roots"] = { value = "set", about = "the CA roots its requests trust by default: minimal (the default) " ..

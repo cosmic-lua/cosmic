@@ -44,7 +44,7 @@ conflict with the parent's squash.
    (`COSMIC_BUILD_CACHE` names another file, `0` none) are shared by
    every checkout, so a fresh worktree compiles little. A boot that
    builds the core with zig links the vendored libraries prebuilt by a
-   full run where `bin/vendor-libs.pin` names bundles built from the same
+   full run where [`bin/vendor-libs.pin`] names bundles built from the same
    inputs ([`build/vendor_libs.tl`]; `COSMIC_VENDOR_LIBS=0` compiles
    them). Each key's bundles are the release `vendor-libs-<key>`, which
    the first full run of that key publishes. After a change to those
@@ -94,6 +94,11 @@ conflict with the parent's squash.
 - a change to a harness module needs nothing recorded: every key holds
   the harness's code. see "changing the harness" in [`doc/testing.md`]
   for the `epoch` bump a change outside its code may need.
+- a change to how the running tool rebuilds itself (`build/reboot`,
+  `build/identity`, the seed, the startup handshake): `ci/run-local build
+  self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
+  on it, as only the full run-local does otherwise; about 3 minutes after the
+  build ([`ci/README.md`]).
 - a documentation-only edit needs no test run, but still
   `bin/cosmic fix` on the doc. comments follow [`doc/writing.md`].
 
@@ -333,6 +338,9 @@ second stage, the tree's own generator applied to the tree's own source), and
 the second stage compiles everything up to [`build.boot`]. The seed's source
 may use only what that release parses; a boot whose seed refuses it fails
 naming the file and line, and the pin must move to a release that parses it.
+the guide examples in `doc/guides/` are checked while the tool boots, with
+the seed's checker, so an example cannot show a checker rule or a language
+change until the pin moves to a release that has it.
 a change to what the generator in [`lang/codegen.tl`] writes also differs from
 the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
 naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
@@ -352,6 +360,7 @@ the tool named can be older than the tree's generator.
 [`AGENTS.md`]: ../AGENTS.md
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/cosmic`]: ../bin/cosmic
+[`bin/vendor-libs.pin`]: ../bin/vendor-libs.pin
 [`bin/vendor`]: ../bin/vendor
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig

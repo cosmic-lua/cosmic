@@ -73,7 +73,6 @@ local Csv = require("cosmic.csv")
 local Failure = require("cosmic.failure")
 local type Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
-local Diff = require("cosmic.diff")
 local Git = require("cosmic.git")
 local Proc = require("cosmic.proc")
 local Shell = require("cosmic.shell")
@@ -493,8 +492,8 @@ local TOOLING <const>: {string: boolean} = {
 --- [`Host.docs`] of the module names. A plain string, to print: where the docs cannot be read, it says why. `index`
 --- stands in for the docs' index ([`Doc.index`]), for a test.
 function Host.modules(index?: {Doc.Summary}): string
+  local Docs = require("cosmic.doc")
   if index == nil then
-    local Docs = require("cosmic.doc")
     local Store = require("cosmic.store")
     -- The binary's own database alone, the last searched: a project's own would make the list differ by the project.
     local databases = Store.databases()
@@ -506,25 +505,7 @@ function Host.modules(index?: {Doc.Summary}): string
     if read == nil then return "host: modules: " .. tostring(index_why) end
     index = read
   end
-  local out: mut {string} = {}
-  for _, summary in ipairs(index) do
-    local name = summary.module:match("^cosmic%.([%w_]+)$")
-    if name ~= nil and TOOLING[name] == nil then
-      local about = summary.text:gsub("%s+", " "):gsub("^ ", "")
-      -- The first clause past its first few words, and at most 60 bytes: each line is read on every request, and
-      -- Host.docs has the rest.
-      local stop = about:find("[.:;] ", 25)
-      local dash = about:find(" %-%- ", 25)
-      if dash ~= nil and (stop == nil or dash < stop) then stop = dash end
-      if stop ~= nil then about = about:sub(1, stop - 1) end
-      about = about:gsub("%.$", "")
-      if #about > 60 then
-        about = String.cut(about, 58):gsub("%s%S*$", ""):gsub("[%s,;:(]+$", "") .. "..."
-      end
-      out[#out + 1] = "cosmic." .. name .. (if about ~= "" then ": " .. about else "" end)
-    end
-  end
-  return table.concat(out, "\n")
+  return Docs.library(index, TOOLING)
 end
 
 --- What `cosmic docs` prints of `query`, from this binary's docs: a module (`"cosmic.fs"`), a function
@@ -773,67 +754,15 @@ function Host.git_log(limit?: integer, from?: string): {Git.Commit}
   return commits
 end
 
---- The text of the file `path` (from the top of the worktree) at HEAD, or nil where HEAD has none.
-local function head_text(repo: Git.Repo, path: string): string?
-  local head, _ = repo:head()
-  if head == nil or head == false then return nil end
-  local commit, _ = repo:commit_info(head)
-  if commit == nil then return nil end
-  local oid = commit.tree
-  for name in path:gmatch("[^/]+") do
-    local entries, _ = repo:tree(oid)
-    local found: string? = nil
-    for _, entry in ipairs(entries or {}) do
-      if entry.name == name then found = entry.oid end
-    end
-    if found == nil then return nil end
-    oid = found
-  end
-  local blob, _ = repo:read(oid)
-  if blob == nil or blob.kind ~= "blob" then return nil end
-  return blob.data
-end
-
---- A unified diff of each changed file (those of `paths` where named; each path is from the top of the worktree)
---- of the working tree against HEAD, as `git diff HEAD` writes it, for text files: a file that is binary is named in
---- a line of its own, a new one has `/dev/null` for its old side. Untracked files are not in it (they are in
---- `Host.git_status().untracked`). Raises where the directory is in no repository.
+--- A unified diff of each changed file (those of `paths` where named: a file, or a directory for the changes under it;
+--- each path is from the top of the worktree) of the working tree against HEAD, as `git diff HEAD` writes it
+--- ([`Git.Repo.diff`]): new and deleted file modes, `index` lines, links, submodules, and a binary file as one
+--- `Binary files` line. Untracked files are not in it (they are in `Host.git_status().untracked`). Raises where the
+--- directory is in no repository.
 function Host.git_diff(paths?: {string}): string
-  local repo = repo_here("git_diff")
-  local status, why = repo:status()
-  if status == nil then error("host: git_diff: " .. tostring(why), 2) end
-  local changed: mut {string: boolean} = {}
-  for _, c in ipairs(status.staged) do changed[c.path] = true end
-  for _, c in ipairs(status.unstaged) do changed[c.path] = true end
-  local wanted: {string} = {}
-  if paths ~= nil and #paths > 0 then
-    wanted = paths
-  else
-    local all: mut {string} = {}
-    for path in pairs(changed) do all[#all + 1] = path end
-    table.sort(all)
-    wanted = all
-  end
-  local out: mut {string} = {}
-  for _, path in ipairs(wanted) do
-    if changed[path] ~= nil then
-      local old = head_text(repo, path)
-      local new, _ = Fs.read(repo.worktree .. "/" .. path)
-      if (old ~= nil and old:find("\0", 1, true) ~= nil) or (new ~= nil and new:find("\0", 1, true) ~= nil) then
-        out[#out + 1] = "Binary file " .. path .. " differs\n"
-      else
-        local hunks = Diff.lines(old or "", new or "")
-        if #hunks > 0 then
-          local names: Diff.Names = {
-            old_name = if old == nil then "/dev/null" else "a/" .. path end,
-            new_name = if new == nil then "/dev/null" else "b/" .. path end,
-          }
-          out[#out + 1] = "diff --git a/" .. path .. " b/" .. path .. "\n" .. Diff.unified(hunks, names)
-        end
-      end
-    end
-  end
-  return table.concat(out)
+  local text, why = repo_here("git_diff"):diff(paths)
+  if text == nil then error("host: git_diff: " .. tostring(why), 2) end
+  return text
 end
 
 --- Stages `paths` (each from the top of the worktree: a file, a link, or a path deleted from the tree), as

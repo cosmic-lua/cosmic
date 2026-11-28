@@ -41,7 +41,7 @@
 ---
 --- The turn's answer goes to standard output. Each tool call, and what
 --- the model says on the way, go to standard error. `ask --json` and `rpc` print events instead, one JSON
---- object a line, each after what it tells of is kept:
+--- object a line, each after what it tells of is kept (but a delta):
 ---
 ---     {"type":"session","id":7}            the session (rpc adds
 ---                                          "unfinished", true or false)
@@ -49,6 +49,12 @@
 ---                                          conversation, as the API
 ---                                          takes it: a prompt, a reply,
 ---                                          or tool results
+---     {"type":"delta","text":"...","index":0}   a piece of the model's
+---                                          words as they arrive, before
+---                                          the message that holds them;
+---                                          index is its content block.
+---                                          A failed stream ends the turn
+---                                          after its pieces: drop them
 ---     {"type":"tool","name":"run","input":{...}}   a tool call starts
 ---     {"type":"result","name":"run","is_error":false}   it ended
 ---     {"type":"request","request":{...}}   a request ended: its model,
@@ -964,6 +970,46 @@ local function sessions(r: Run, got: Flags.Parsed): integer
   return bare.ok
 end
 
+--- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.
+local function show(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("show: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "show" }))
+    return bare.refused
+  end
+  local id: integer? = nil
+  local given = got.values["--session"]
+  if given ~= nil then
+    local n, _ = Number.integer(given)
+    if n == nil then
+      r.complain("show: --session takes a session's id")
+      return bare.refused
+    end
+    id = n
+  end
+  local db, why = store(r)
+  if db == nil then
+    r.complain("show: " .. why)
+    return bare.failed
+  end
+  if id == nil then
+    local latest, latest_why = Sessions.latest(db, cwd(r))
+    if latest == nil then
+      local _, _ = db:close()
+      r.complain("show: " .. (if latest_why == "" then "no session in " .. cwd(r) else latest_why end))
+      return bare.failed
+    end
+    id = latest
+  end
+  local history, read_why = Sessions.read(db, id)
+  local _, _ = db:close()
+  if history == nil then
+    r.complain("show: " .. read_why)
+    return bare.failed
+  end
+  r.io.out((Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
+  return bare.ok
+end
+
 local function prompt(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("prompt: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "prompt" }))
@@ -1316,7 +1362,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
-  ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, prompt = prompt, policy = policy,
+  ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
 }
 
@@ -1331,7 +1377,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, chat, resume, rpc, sessions, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, chat, resume, rpc, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return bare.refused
   end
@@ -1362,7 +1408,7 @@ verb.spec = {
   tests = { "build.agent_test", "build.agent_held_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "ask, chat, resume, rpc, sessions, prompt, policy or worker, and its options",
+  takes = "ask, chat, resume, rpc, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (build/agent_test.tl)",
 }

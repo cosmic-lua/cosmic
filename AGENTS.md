@@ -58,6 +58,11 @@ directory with the worktree.
 4. Test what you changed: `bin/cosmic test <their *_test.tl files>`.
    Before pushing, the full suite: `timeout 2700 bin/cosmic test` (about 8
    minutes fresh; [`doc/testing.md`] has timings).
+   A change to `build/reboot`, `build/identity`, the seed or the
+   startup handshake also needs `ci/run-local build self-rebuild` (about
+   3 minutes after the build; [`ci/README.md`]): CI's self-rebuild
+   fixtures run on the new tool. Only the full [`ci/run-local`] run them
+   otherwise, in 45 minutes or more.
 5. Commit, push and open the pull request as [`doc/contributing.md`] says.
 
 One `cosmic test`, rebuild or boot runs per checkout at a time; another
@@ -120,6 +125,8 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`build/paths.tl`]: build/paths.tl
 [`build/tree_checks/`]: build/tree_checks/init.tl
 [`ci/cosmic-driver.pin`]: ci/cosmic-driver.pin
+[`ci/README.md`]: ci/README.md
+[`ci/run-local`]: ci/run-local
 [`doc/c.md`]: doc/c.md
 [`doc/contributing.md`]: doc/contributing.md
 [`doc/decisions/0001-friction-triage.md`]: doc/decisions/0001-friction-triage.md
