@@ -154,7 +154,7 @@ hi: true, bye: false
 hi
 ```
 
-`test`, `fix` and `todos` take paths the same way. `uses` takes paths
+`test`, `fix` and `todos list` take paths the same way. `uses` takes paths
 after its symbol, and `db` counts only the rows about the sources under
 them. `docs` takes
 words to search for, `sql` one statement, `refresh` the datasets to fetch,

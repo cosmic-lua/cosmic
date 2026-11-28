@@ -23,6 +23,7 @@
 local work_schema = require("build.work_schema")
 local type Database = work_schema.Database
 local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local Signal = require("cosmic.signal")
 local Code = require("build.todo_code")
 local Items = require("build.todo_items_cli")
@@ -914,6 +915,31 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
   return { all = all, blamed = blamed, misses = misses, ranks = ranks }
 end
 
+--- The overlay folder `argv` names (`--overlay DIR` or `--overlay=DIR`, anywhere), or else `$TODO_DIR`,
+--- and `argv` without it. An empty `--overlay ""` or `$TODO_DIR` turns the overlay off.
+--- @param argv the command line
+--- @return the folder ("" for none), or nil where nothing names one
+--- @return the command line with the option taken out
+local function overlay_of(argv: {string}): string?, {string}
+  local kept: mut {string} = {}
+  local folder: string? = nil
+  local slot = 1
+  while argv[slot] ~= nil do
+    local word = argv[slot]
+    if word == "--overlay" and argv[slot + 1] ~= nil then
+      folder = argv[slot + 1]
+      slot = slot + 1
+    elseif word:sub(1, 10) == "--overlay=" then
+      folder = word:sub(11)
+    else
+      kept[#kept + 1] = word
+    end
+    slot = slot + 1
+  end
+  if folder == nil then folder = Env.get("TODO_DIR") end
+  return folder, kept
+end
+
 --- `cosmic todos [--oldest] [path...]`: stages the tree as a build
 --- does, which indexes its TODOs, blames the ones not yet blamed, and
 --- lists them one per line, in file order or, with `--oldest`, oldest
@@ -933,10 +959,25 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     return 1
   end
   local root: string = found_root
-  if argv[2] == "items" then
-    local rest: mut {string} = {}
-    for index = 3, #argv do rest[#rest + 1] = argv[index] end
-    return Items(rest, function(): ({Code.Row}) | (nil, string)
+  local overlay, rest = overlay_of(argv)
+  local verb = rest[2]
+  if verb == nil then
+    log:complain("todos: give a command (list, items, code, add, search, show, ...); usage: cosmic todos " ..
+        tostring(Verb.usage))
+    return 2
+  end
+  if verb:sub(1, 1) == "-" then
+    log:complain("todos: no such option: " .. verb .. "; usage: cosmic todos " .. tostring(Verb.usage))
+    return 2
+  end
+  if verb ~= "list" then
+    local given: mut {string} = { verb }
+    if overlay ~= nil and verb ~= "areas" then -- "" turns the overlay off, even against $TODO_DIR
+      given[#given + 1] = "--overlay"
+      given[#given + 1] = overlay
+    end
+    for index = 3, #rest do given[#given + 1] = rest[index] end
+    return Items(given, function(): ({Code.Row}) | (nil, string)
       local indexed, exit = todos.index(root, "", seen)
       if indexed == nil then
         return nil, "reading the tree's TODOs failed (exit " .. tostring(exit) .. ")"
@@ -962,7 +1003,10 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   if code ~= nil then
     return code
   end
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
+  local listing: mut {string} = { rest[1] or "todos" }
+  for index = 3, #rest do listing[#listing + 1] = rest[index] end
+  local list_spec: {string: boolean | Flags.Option} = { ["--oldest"] = { about = "list the oldest first, even when searching" } }
+  local parsed, parse_trouble = Flags.parse(listing, 2, list_spec)
   if parsed == nil then
     log:complain("todos: " .. parse_trouble .. "; usage: cosmic todos " .. tostring(Verb.usage))
     return 2
@@ -1008,7 +1052,7 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local noted = ""
   for _, note in ipairs(notes) do noted = noted .. "; " .. note end
-  if ranks ~= nil and #listed == 0 then
+  if ranks ~= nil and #listed == 0 and not (overlay ~= nil and overlay ~= "" and #paths == 0) then
     local _, _ = logger.summary("todos", "no TODO matches '" .. query .. "', " ..
         clock.took(started) .. noted)
     return 1
@@ -1040,6 +1084,14 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local _, _ = logger.summary("todos", plural.count(#listed, "todo") .. " in " .. plural.count(file_count, "file") ..
       ", " .. plural.count(blamed, "file") .. " blamed, " .. clock.took(started) .. noted)
+  if overlay ~= nil and overlay ~= "" and #paths == 0 then
+    -- The overlay's items follow the TODOs: those that match the words, or all the open ones.
+    local shown: mut {string} = (if #words > 0 then { "search", "--no-code" } else { "items" } end)
+    shown[#shown + 1] = "--overlay"
+    shown[#shown + 1] = overlay
+    for _, word in ipairs(words) do shown[#shown + 1] = word end
+    return Items(shown)
+  end
   return 0
 end
 

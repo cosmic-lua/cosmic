@@ -188,15 +188,22 @@ function tree_root.move(argv: {string},
           end
         end
       end
-      if option is Flags.Option and option.value ~= nil and word:find("=", 1, true) == nil then
+      if argv[1] == "todos" and word:sub(1, 10) == "--overlay=" and #word > 10 then
+        -- The overlay folder is a path from where the command was run.
+        rewrites[slot] = "--overlay=" .. from_root(word:sub(11), from, root)
+      elseif option is Flags.Option and option.value ~= nil and word:find("=", 1, true) == nil then
         slot = slot + 1
+        if argv[1] == "todos" and word == "--overlay" and argv[slot] ~= nil and argv[slot] ~= "" then
+          rewrites[slot] = from_root(argv[slot], from, root)
+        end
       end
     else
       seen = seen + 1
       local name = word
       if argv[1] == "test" then name = word:match("^(.-):[^:/]*$") or word end
       local takes = kind == "all" or (kind == "rest" and seen > 1)
-      if not takes and kind == "named" then
+      -- `todos`' first word names its command, which is no path.
+      if not takes and kind == "named" and not (argv[1] == "todos" and seen == 1) then
         local there_status, _ = Fs.status(name)
         local there = there_status ~= nil and there_status.exists
         takes = there == true
