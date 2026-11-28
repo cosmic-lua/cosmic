@@ -2011,7 +2011,10 @@ local class Repository is Git.Repo
           if other.oid ~= c.oid then
             local got, rtrouble = reaches(other.oid, c.oid)
             if got == nil then return nil, rtrouble end
-            if got then covered = true break end
+            if got then
+              covered = true
+              break
+            end
           end
         end
       end
@@ -2580,7 +2583,9 @@ local class Repository is Git.Repo
       local same_oid = old ~= nil and new ~= nil and old.oid == new.oid
       if not same_oid then
         local line = "index " .. abbrev(old) .. ".." .. abbrev(new)
-        if old ~= nil and new ~= nil and old.mode == new.mode then line = line .. string.format(" %o", new.mode) end
+        if old ~= nil and new ~= nil and old.mode == new.mode then
+          line = line .. string.format(" %o", new.mode)
+        end
         head_lines[#head_lines + 1] = line
       end
       local before = old_text or ""

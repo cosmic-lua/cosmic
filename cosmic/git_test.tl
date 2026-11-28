@@ -317,7 +317,9 @@ local function test_status_of_a_gitlink(tmp: string)
   end
   sub_head(recorded)
   local at_rest = assert(assert(Git.open(root, true)):status())
-  for _, c in ipairs(at_rest.unstaged) do assert(c.path ~= "sub", "at_rest submodule listed " .. c.kind) end
+  for _, c in ipairs(at_rest.unstaged) do
+    assert(c.path ~= "sub", "at_rest submodule listed " .. c.kind)
+  end
   sub_head(string.rep("cd", 20))
   local moved = assert(assert(Git.open(root, true)):status())
   local kinds: mut {string} = {}
@@ -387,7 +389,7 @@ local function test_diff_is_what_git_writes(tmp: string)
     "+++ b/nonl.txt\n",
     "@@ -0,0 +1 @@\n",
     "+no newline\n",
-    "\\ No newline at end of file\n"
+    "\\ No newline at end of file\n",
   })
   local got = assert(repo:diff())
   assert(got == expected, got)
