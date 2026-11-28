@@ -14,7 +14,7 @@ local ADD = {
 }
 
 local function with_dir(dir: string, words: {string}): {string}
-  local argv: mut {string} = { "add", "--dir", dir }
+  local argv: mut {string} = { "add", "--overlay", dir }
   for index = 2, #words do argv[#argv + 1] = words[index] end
   return argv
 end
@@ -22,12 +22,12 @@ end
 local function test_items_add_list_show_and_done()
   local dir = assert(Fs.mkdtemp("items-cli-"))
   assert(Items(with_dir(dir, ADD)) == 0)
-  assert(Items({ "list", "--dir", dir }) == 0)
-  assert(Items({ "show", "--dir", dir, "json-skip-bom" }) == 0)
-  assert(Items({ "search", "--dir", dir, "BOM" }) == 0)
-  assert(Items({ "done", "--dir", dir, "--ref", "#1", "json-skip-bom" }) == 0)
+  assert(Items({ "items", "--overlay", dir }) == 0)
+  assert(Items({ "show", "--overlay", dir, "json-skip-bom" }) == 0)
+  assert(Items({ "search", "--overlay", dir, "BOM" }) == 0)
+  assert(Items({ "done", "--overlay", dir, "--ref", "#1", "json-skip-bom" }) == 0)
   -- A second stamp is refused, not repeated.
-  assert(Items({ "done", "--dir", dir, "--ref", "#1", "json-skip-bom" }) ~= 0)
+  assert(Items({ "done", "--overlay", dir, "--ref", "#1", "json-skip-bom" }) ~= 0)
 end
 
 local function test_items_refuses_a_near_duplicate_and_an_unknown_command()
@@ -52,23 +52,23 @@ local function test_items_promote_tracks_a_code_todo_and_check_follows_it()
   assert(rows ~= nil and rows[1] ~= nil)
   local key = rows[1].key
   local tree = a_tree()
-  assert(Items({ "promote", "--dir", dir, "--title", "build-split-boot", "--area", "build", key }, tree) == 0)
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot", "--area", "build", key }, tree) == 0)
   -- A second promote of the same TODO is refused.
-  assert(Items({ "promote", "--dir", dir, "--title", "build-split-boot-again", "--area", "build", key }, tree) ~= 0)
-  assert(Items({ "code", "--dir", dir, "--unlogged" }, tree) == 0)
-  assert(Items({ "code", "--dir", dir, "--pin" }, tree) == 0)
-  assert(Items({ "show", "--dir", dir, "build-split-boot" }, tree) == 0)
-  assert(Items({ "search", "--dir", dir, "boot" }, tree) == 0)
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot-again", "--area", "build", key }, tree) ~= 0)
+  assert(Items({ "code", "--overlay", dir, "--unlogged" }, tree) == 0)
+  assert(Items({ "code", "--overlay", dir, "--pin" }, tree) == 0)
+  assert(Items({ "show", "--overlay", dir, "build-split-boot" }, tree) == 0)
+  assert(Items({ "search", "--overlay", dir, "boot" }, tree) == 0)
   -- Nothing drifted yet.
-  assert(Items({ "code", "--dir", dir, "--check" }, tree) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check" }, tree) == 0)
   -- The TODO goes from the tree while its item is open: that is drift.
   local gone = function(): ({Code.Row}) | (nil, string)
     return Code.rows({ { path = "build/y.tl", line = 9, text = "tidy the other thing", date = "2026-02-01", commit = "def" } })
   end
-  assert(Items({ "code", "--dir", dir, "--check" }, gone) ~= 0)
+  assert(Items({ "code", "--overlay", dir, "--check" }, gone) ~= 0)
 end
 
 local function test_items_code_needs_a_tree()
   local dir = assert(Fs.mkdtemp("items-cli-"))
-  assert(Items({ "code", "--dir", dir }) ~= 0)
+  assert(Items({ "code", "--overlay", dir }) ~= 0)
 end
