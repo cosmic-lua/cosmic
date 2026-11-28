@@ -101,3 +101,12 @@ local function test_a_refusal_tells_what_to_do()
   assert(has(OpenRouter.provider.explain(404, "{}"), "openrouter.ai/models"))
   assert(OpenRouter.provider.explain(500, "boom") == "HTTP 500: boom")
 end
+
+local function test_parallel_calls_sent_whole_at_one_index_stay_apart()
+  local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"run","arguments":"{\\"a\\":1}"}}]}}]}') ..
+    chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"b","function":{"name":"run","arguments":"{\\"b\\":2}"}}]},' ..
+        '"finish_reason":"tool_calls"}]}') .. "data: [DONE]\n\n"
+  local m = assert(OpenRouter.provider.message(reading(wire)))
+  local text = assert(Json.encode(m))
+  assert(has(text, '{"id":"a","input":{"a":1},"name":"run","type":"tool_use"},{"id":"b","input":{"b":2},"name":"run","type":"tool_use"}'), text)
+end

@@ -516,7 +516,11 @@ Agent.EFFORT = "medium"
 -- $0.0010-0.0011, every run passed at both.
 local EFFORTS <const>: {string: string} = { ["claude-haiku-5-5"] = "low" }
 --- The effort of `model` unless one is named: low for Haiku, [`Agent.EFFORT`] for the rest.
-function Agent.effort(model: string): string return EFFORTS[model] or Agent.EFFORT end
+function Agent.effort(model: string): string
+  -- A haiku named through OpenRouter (anthropic/claude-haiku-4.5) is as quick as the direct one.
+  if model:find("claude-haiku", 1, true) ~= nil then return "low" end
+  return EFFORTS[model] or Agent.EFFORT
+end
 Agent.BUDGET_SPENT = "the turn's budget is spent"
 --- How often a turn is started again before resume gives up on it.
 local RESTARTS <const> = 5

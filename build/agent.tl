@@ -504,6 +504,10 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
     return { provider = OpenRouter.provider, model = name, sign = sign, base = base }, ""
   end
   local model = name
+  if asked == nil and kept ~= nil and kept:find("/", 1, true) ~= nil then
+    return nil, "the session's model " .. kept .. " is an OpenRouter model: use --provider openrouter, or name " ..
+      "--model opus, sonnet or haiku"
+  end
   if asked ~= nil or kept == nil then
     local alias = asked or Agent.MODEL
     model = if alias == "opus" then Agent.MODELS.opus elseif alias == "sonnet" then Agent.MODELS.sonnet

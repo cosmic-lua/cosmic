@@ -257,12 +257,20 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
           local given = tc["index"]
           local at = if given is integer then given elseif given is number then math.tointeger(given) or n - 1 else n - 1 end
           local call = calls[at]
+          local c_id = tc["id"]
+          -- Some providers send each parallel call whole, all at one index: a new id is a new call.
+          if call ~= nil and c_id is string and c_id ~= "" and call.id ~= "" and c_id ~= call.id then
+            call = nil
+            for k, other in pairs(calls) do
+              if other.id == c_id then at, call = k, other end
+            end
+            if call == nil then at = 1000000 + #order end
+          end
           if call == nil then
             call = { id = "", name = "", args = {} }
             calls[at] = call
             order[#order + 1] = at
           end
-          local c_id = tc["id"]
           if c_id is string and c_id ~= "" and call.id == "" then call.id = c_id end
           local fn, _ = Json.to_object(tc["function"])
           local name, args = fn and fn["name"], fn and fn["arguments"]
