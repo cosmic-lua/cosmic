@@ -1,5 +1,6 @@
 --- [`cosmic.markdown`]: the blocks and inline forms it reads, and that
 --- hostile text never becomes script, an attribute or a loaded resource.
+local Clock = require("cosmic.clock")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local String = require("cosmic.string")
@@ -127,18 +128,31 @@ local function test_deep_nesting_stays_text_and_does_not_overflow()
   assert(#render(table.concat(list, "\n")) > 0)
 end
 
---- `text` repeated up to `size` bytes, rendered: a run that grows with the square of its size runs into the test's timeout.
-local function timed(text: string, size: integer): string
-  return render(text:rep(size // #text))
+local SMALL, LARGE = 10000, 80000
+
+--- Nanoseconds to render `text` repeated up to `size` bytes; the fastest of `runs`.
+local function nanoseconds(text: string, size: integer, runs: integer): integer
+  local input = text:rep(size // #text)
+  local best = math.maxinteger
+  for _ = 1, runs do
+    local start = Clock.monotonic_ns()
+    local _ = render(input)
+    best = math.min(best, Clock.monotonic_ns() - start)
+  end
+  return best
 end
 
+--- Rendering eight times the text takes about eight times as long, not sixty-four. The two sizes run back to back, so
+--- machine load slows both alike and the ratio holds; a limit on elapsed time would not.
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
       "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n" }) do
-    local _ = timed(piece, 200000)
+    local small = math.max(nanoseconds(piece, SMALL, 3), 1000000)
+    local large = nanoseconds(piece, LARGE, 1)
+    assert(large < small * 24, ("%q: %dx the text took %.1fx as long"):format(piece, LARGE // SMALL, large / small))
   end
-  assert(#timed("[a](b)", 200000) > 0)
-  assert(#timed("*a* ", 200000) > 0)
+  assert(#render(("[a](b) "):rep(30000)) > 0)
+  assert(#render(("*a* "):rep(30000)) > 0)
   -- Many nested pairs at once: tags are joined once, not rebuilt per pair.
   local n = 60000
   assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)
