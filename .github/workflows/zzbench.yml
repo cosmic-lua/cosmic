@@ -1,0 +1,71 @@
+# TEMPORARY: bench the core's hardening on macOS and arm64 Linux. Delete.
+{
+  name: "zzbench",
+  "on": {push: {branches: ["claude/project-thread-goqlzv-bench"]}},
+  permissions: {contents: "read"},
+  jobs: {
+    build: {
+      name: "build ${{ matrix.os }} ${{ matrix.variant }}",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 60,
+      strategy: {
+        "fail-fast": false,
+        matrix: {
+          include: [
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "all", off: "all"},
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "full", off: ""},
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "pac", off: "pac"},
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "ssp", off: "ssp"},
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "pic", off: "pic"},
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "init", off: "init"},
+            {os: "arm", runner: "ubuntu-24.04-arm", variant: "nolto", off: "nolto"},
+            {os: "mac", runner: "macos-15", variant: "all", off: "all"},
+            {os: "mac", runner: "macos-15", variant: "full", off: ""},
+            {os: "mac", runner: "macos-15", variant: "ssp", off: "ssp"},
+            {os: "mac", runner: "macos-15", variant: "init", off: "init"},
+          ],
+        },
+      },
+      steps: [
+        {uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"},
+        {
+          name: "build",
+          shell: "bash",
+          env: {OFF: "${{ matrix.off }}", COSMIC_VENDOR_LIBS: "0"},
+          run: "export COSMIC_BUILD_HOME=\"$RUNNER_TEMP/home\"; start=$(date +%s); if [ -n \"$OFF\" ]; then bin/zig build boot -Dharden-off=\"$OFF\"; else bin/zig build boot; fi; echo \"built in $(( $(date +%s)-start ))s\"; mkdir -p out/${{ matrix.variant }}; cp \"$(ls $COSMIC_BUILD_HOME/*/bin/cosmic)\" out/${{ matrix.variant }}/cosmic; ls -l out/${{ matrix.variant }}/cosmic; file out/${{ matrix.variant }}/cosmic || true",
+        },
+        {
+          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          with: {name: "bin-${{ matrix.os }}-${{ matrix.variant }}", path: "out/${{ matrix.variant }}/cosmic"},
+        },
+      ],
+    },
+    bench: {
+      name: "bench ${{ matrix.os }}",
+      needs: ["build"],
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 60,
+      strategy: {
+        "fail-fast": false,
+        matrix: {
+          include: [
+            {os: "arm", runner: "ubuntu-24.04-arm", variants: "all,full,pac,ssp,pic,init,nolto"},
+            {os: "mac", runner: "macos-15", variants: "all,full,ssp,init"},
+          ],
+        },
+      },
+      steps: [
+        {uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"},
+        {
+          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          with: {pattern: "bin-${{ matrix.os }}-*", path: "bins"},
+        },
+        {
+          name: "bench",
+          shell: "bash",
+          run: "set -e; for d in bins/bin-${{ matrix.os }}-*; do v=${d##*bin-${{ matrix.os }}-}; mkdir -p cmp/$v; cp $d/cosmic cmp/$v/cosmic; done; nproc 2>/dev/null || sysctl -n hw.ncpu; python3 .github/zzbench/run.py 9 \"$PWD/cmp\" ${{ matrix.variants }} | tee $GITHUB_STEP_SUMMARY",
+        },
+      ],
+    },
+  },
+}

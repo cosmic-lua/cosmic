@@ -2274,7 +2274,7 @@ fn vendorLibraries(
     }
     for (libraries.items) |library| {
         harden(b, library.root_module, configuration, library.name);
-        if (linkTimeOptimized(library.root_module.resolved_target.?.result, configuration)) library.lto = .full;
+        if (linkTimeOptimized(b, library.root_module.resolved_target.?.result, configuration)) library.lto = .full;
     }
     return libraries.items;
 }
@@ -2411,8 +2411,8 @@ fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration, n
 /// using LLD"), so the macOS cores are not. LTO more than pays for the
 /// hardening of [`harden`]: with it the Lua-heavy benches run faster than an
 /// unhardened core without it.
-fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
-    return !configuration.sanitize and target.os.tag == .linux;
+fn linkTimeOptimized(b: *std.Build, target: std.Target, configuration: Configuration) bool {
+    return !configuration.sanitize and target.os.tag == .linux and !hardenOff(b, "nolto");
 }
 
 fn coreOptimize(configuration: Configuration) std.lang.Optimize {
@@ -2538,7 +2538,7 @@ fn core(
     // A release core on Linux is a static PIE, so ASLR moves its code and
     // data as it moves the stack's; on macOS every executable is one.
     if (!configuration.sanitize and target.result.os.tag == .linux and !hardenOff(b, "pie")) exe.pie = true;
-    if (linkTimeOptimized(target.result, configuration)) exe.lto = .full;
+    if (linkTimeOptimized(b, target.result, configuration)) exe.lto = .full;
     // One section per function and per object, so the linker's garbage
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one
