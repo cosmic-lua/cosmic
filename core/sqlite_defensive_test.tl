@@ -7,7 +7,12 @@ local Sqlite = require("cosmic.sqlite")
 
 --- The one text cell `sql` returns on `db`.
 local function answer(db: Sqlite.Handle, sql: string): string
-  return assert(assert(db:rows(sql))[1]):as_text(1) or ""
+  return assert(assert(db:rows(sql))[1]):text(1)
+end
+
+--- The one integer cell `sql` returns on `db`.
+local function figure(db: Sqlite.Handle, sql: string): integer
+  return assert(assert(db:rows(sql))[1]):integer(1)
 end
 
 local function test_a_handle_cannot_write_its_schema()
@@ -17,9 +22,9 @@ local function test_a_handle_cannot_write_its_schema()
   local written, why = db:exec("UPDATE sqlite_schema SET sql = 'CREATE TABLE t (b)' WHERE name = 't'")
   assert(not written, "the schema was written")
   assert(tostring(why):find("may not be modified", 1, true) ~= nil, tostring(why))
-  local before = answer(db, "PRAGMA schema_version")
+  local before = figure(db, "PRAGMA schema_version")
   assert(db:exec("PRAGMA schema_version = 99"))
-  assert(answer(db, "PRAGMA schema_version") == before, "the schema cookie was written")
+  assert(figure(db, "PRAGMA schema_version") == before, "the schema cookie was written")
   assert(db:close())
 end
 
@@ -42,18 +47,17 @@ end
 
 local function test_each_cell_is_checked_as_it_is_read()
   local db = assert(Sqlite.memory())
-  assert(answer(db, "PRAGMA cell_size_check") == "1")
+  assert(figure(db, "PRAGMA cell_size_check") == 1)
   assert(db:close())
 end
 
 local function test_defensive_false_lets_the_schema_be_written(tmp: string)
   local db = assert(Sqlite.open(tmp .. "/raw.db", { writable = true, defensive = false }))
   assert(db:exec("CREATE TABLE t (a)"))
-  local before = math.tointeger(tonumber(answer(db, "PRAGMA schema_version")))
-  assert(before ~= nil)
+  local before = figure(db, "PRAGMA schema_version")
   assert(db:exec("PRAGMA schema_version = " .. tostring(before + 5)))
-  assert(answer(db, "PRAGMA schema_version") == tostring(before + 5))
+  assert(figure(db, "PRAGMA schema_version") == before + 5)
   assert(answer(db, "PRAGMA journal_mode = OFF") == "off")
-  assert(answer(db, "PRAGMA cell_size_check") == "1")
+  assert(figure(db, "PRAGMA cell_size_check") == 1)
   assert(db:close())
 end

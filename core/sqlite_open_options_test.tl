@@ -8,7 +8,12 @@ local sys = require("cosmic.sys")
 
 --- The one text cell `sql` returns on `db`.
 local function answer(db: Sqlite.Handle, sql: string): string
-  return assert(assert(db:rows(sql))[1]):as_text(1) or ""
+  return assert(assert(db:rows(sql))[1]):text(1)
+end
+
+--- The one integer cell `sql` returns on `db`.
+local function figure(db: Sqlite.Handle, sql: string): integer
+  return assert(assert(db:rows(sql))[1]):integer(1)
 end
 
 --- Whether calling `f` raises an error that holds `wanted`.
@@ -21,12 +26,12 @@ end
 local function test_a_file_opens_in_wal_mode_with_its_synchronous(tmp: string)
   local db = assert(Sqlite.open(tmp .. "/w.db", { writable = true, wal = true, synchronous = "normal" }))
   assert(answer(db, "PRAGMA journal_mode") == "wal")
-  assert(answer(db, "PRAGMA synchronous") == "1")
+  assert(figure(db, "PRAGMA synchronous") == 1)
   assert(db:close())
   -- Opened again with no options, the file is still in WAL mode.
   local again = assert(Sqlite.open(tmp .. "/w.db", { writable = true, synchronous = "full" }))
   assert(answer(again, "PRAGMA journal_mode") == "wal")
-  assert(answer(again, "PRAGMA synchronous") == "2")
+  assert(figure(again, "PRAGMA synchronous") == 2)
   assert(again:wal())
   assert(again:close())
 end

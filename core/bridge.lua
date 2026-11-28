@@ -464,7 +464,20 @@ local function requirer(codes, label)
     local held = loaded[name]
     if held ~= nil then return held end
     local record = codes[name]
-    if not record then return require(name) end
+    if not record then
+      -- A module of the tree that no line of the seed list names fails far from its cause, so say where the line goes.
+      local ok, result = pcall(require, name)
+      if ok then return result end
+      local path = name:gsub('%.', '/')
+      local file = path .. '.tl'
+      if not read_all(root .. '/' .. file) then file = path .. '/init.tl' end
+      local present = read_all(root .. '/' .. file)
+      if present and tostring(result):find("module '" .. name .. "' not found", 1, true) then
+        error(tostring(result) .. '\n' .. label .. ': ' .. name .. ' is a file of the tree that a seed file requires ' ..
+          'and ' .. seed_list_file .. ' does not list: add ' .. file .. ' to it', 0)
+      end
+      error(result, 0)
+    end
     local chunk, err = load_compiled(record.code, '@' .. record.file, env)
     if not chunk then error(label .. ': ' .. err, 0) end
     local result = chunk(name, record.file)
@@ -549,6 +562,26 @@ end
 -- The file names a source path a line ([`lang/codegen.tl`]); build/lang_proof.tl, which holds the same file to the proof of lang/, reads
 -- that spelling and its older bare output names (`codegen.lua`) both.
 
+-- Where two texts of Lua first differ, as a line: its number and the line of each (cut to 100 characters).
+local function first_difference(seed_text, stage_two_text)
+  local function lines(text)
+    local out = {}
+    for line in (text .. '\n'):gmatch('([^\n]*)\n') do out[#out + 1] = line end
+    return out
+  end
+  local function cut(line)
+    if line == nil then return '(the end)' end
+    return '`' .. (#line > 100 and line:sub(1, 100) .. '...' or line) .. '`'
+  end
+  local a, b = lines(seed_text), lines(stage_two_text)
+  for index = 1, math.max(#a, #b) do
+    if a[index] ~= b[index] then
+      return 'line ' .. index .. ': the seed has ' .. cut(a[index]) .. ', stage two ' .. cut(b[index])
+    end
+  end
+  return 'the texts differ'
+end
+
 -- Holds the files whose Lua stage two writes otherwise than the seed does to `lang/SEED_DIFFERS`, both ways. Raises
 -- the complaint, naming the files, for a seed that miscompiles or a change to the generator the file does not declare,
 -- for a file it lists that does not differ, for a name that is no file of the seed list and for an empty file.
@@ -585,8 +618,16 @@ local function hold_to_declared(list, seed, stage_two, seed_dir, variables)
     end
   end
   if next(undeclared) then
+    local firsts = {}
+    for _, relative in ipairs(list) do
+      if undeclared[relative] then
+        firsts[#firsts + 1] = '\n  ' .. relative .. ': ' .. first_difference(seed[relative], stage_two[relative])
+        dump('seed.' .. relative:gsub('/', '.'), seed[relative])
+        dump('stage-two.' .. relative:gsub('/', '.'), stage_two[relative])
+      end
+    end
     error('the seed in ' .. seed_dir .. ' differs from the build compiled by itself in ' .. joined(undeclared) ..
-      ': a seed that miscompiles, or a change to what the generator writes, which ' .. seed_differs_file ..
+      table.concat(firsts) .. '\n(with COSMIC_BRIDGE_DUMP set, the Lua of both is written there): a seed that miscompiles, or a change to what the generator writes, which ' .. seed_differs_file ..
       ' declares (one source path a line) until ci/cosmic-driver.pin names a release that carries it', 0)
   elseif next(stale) then
     error(seed_differs_file .. ' declares that the seed in ' .. seed_dir .. ' differs in ' .. joined(stale) ..
