@@ -38,7 +38,7 @@
 --- captured pipe cannot hold up a wait.
 ---
 --- A child started with [`Child.start`] keeps running if a signal ends this process, which then never closes
---- its handle -- unless a `sandbox` that unveils holds it, whose pid
+--- its handle -- unless it asks for `ends_with_parent`, or a `sandbox` that unveils holds it, whose pid
 --- namespace ends with this process. Only [`Child.run`] holds SIGINT
 --- and SIGTERM for you. A supervisor takes a [`Signal.guard`] and asks
 --- `g:cancelled()` after each round of [`Child.wait_any`] or
@@ -84,7 +84,7 @@ local Innermost = require("cosmic.internal.innermost_guard")
 local Signal = require("cosmic.signal")
 local Rules = require("cosmic.sandbox")
 local Tailnet = require("cosmic.sandbox.tailnet")
-local type Tailscale = require("cosmic.tailscale")
+local type TsStatus = require("cosmic.tailscale.node")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
@@ -315,6 +315,18 @@ local record Options
   --- and ends with it; true by default. False for a child meant to
   --- outlive the call that started it.
   process_group?: boolean
+  --- Whether the kernel ends the child (SIGKILL) when this process ends,
+  --- even by a SIGKILL that no handler sees; false by default. For a child
+  --- that serves this process alone (a worker, a session, an app under a
+  --- supervisor), which a parent that is killed would leave running. The
+  --- child alone: what it starts is not ended with it, unless it is under
+  --- `isolate` "file", whose processes end with it. A parent gone before
+  --- the start completes fails the start. Linux (PR_SET_PDEATHSIG, which a
+  --- program that gains privilege at exec clears -- set-user-ID,
+  --- set-group-ID or file capabilities -- unless `credentials` holds
+  --- no_new_privs); on macOS the child outlives this process,
+  --- as without it.
+  ends_with_parent?: boolean
   --- How long the child may run, from its start, before it is ended as an
   --- expired [`Handle.wait`] ends it -- SIGTERM, a grace period, then
   --- SIGKILL, its group included -- its Result `timed_out`. Every start
@@ -451,11 +463,12 @@ local record Options
   --- - `connect` may name nodes of the machine's tailnet: `tag:db:5432`
   ---   grants each address of every peer tagged `tag:db`, and
   ---   `user:will@example.com:*` of every untagged peer that user owns, as
-  ---   tailscaled's status lists them when the start runs (`tailscale`
-  ---   names the daemon). Only addresses of Tailscale's ranges are
-  ---   granted. A peer that joins later is not granted; a start whose
-  ---   daemon cannot be asked, whose node is not running, or one of whose
-  ---   targets names no peer fails, naming the target.
+  ---   the status of `tailscale`, the client the start is given, lists
+  ---   them when the start runs. Only addresses of Tailscale's ranges are
+  ---   granted. A peer that joins later is not granted; a start with no
+  ---   `tailscale`, whose daemon cannot be asked, whose node is not
+  ---   running, or one of whose targets names no peer fails, naming the
+  ---   target.
   --- - `connect` gives the child a network namespace of its own, with
   ---   its loopback up and inet sockets, whose only way out is the network
   ---   relay this start runs: a process of this
@@ -656,12 +669,13 @@ local record Options
   --- error fails the start. A policy with no `connect` starts no relay, and
   --- this has no effect.
   relay_log?: RelayLog | integer
-  --- The tailscaled a policy's tailnet `connect` targets (`tag:db:5432`,
+  --- The client a policy's tailnet `connect` targets (`tag:db:5432`,
   --- `user:will@example.com:*`) are resolved through, once, as the start
-  --- runs ([`cosmic.sandbox.tailnet`]): [`Tailscale.connect`]'s options,
-  --- the machine's own daemon when nil. A daemon that cannot be asked, or
-  --- a node that is not running, fails the start.
-  tailscale?: Tailscale.Daemon
+  --- runs ([`cosmic.sandbox.tailnet`]): a [`cosmic.tailscale`] client,
+  --- [`Tailscale.connect()`]. A policy with such a target and no client, a
+  --- daemon that cannot be asked, or a node that is not running fails the
+  --- start.
+  tailscale?: TsStatus.Source
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -3147,7 +3161,7 @@ local record RelayPrep
   dir: string
   --- The policy the relay's process is started under.
   policy: Rules.Policy
-  --- The relay's config, one line of JSON.
+  --- The relay's config, one line of query text ([`RelayConfig.encode`]).
   config: string
   --- Where its decision lines go.
   log: RelayLog | integer
@@ -3610,7 +3624,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     terminal = if pty.name ~= nil then pty.name else true end
   end
   local called, pid, trouble, errno = pcall(raw.spawn, path, run_argv, env, cwd, -- checked: overload_none -- untyped: call
-    slots[0], slots[1], slots[2], grouped, extra, sandbox, credentials, terminal)
+    slots[0], slots[1], slots[2], grouped, extra, sandbox, credentials, terminal, opts.ends_with_parent == true)
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil
