@@ -192,28 +192,77 @@ local function report(lines: {string}): string
   return reply("200 OK", "application/x-git-receive-pack-result", table.concat(out))
 end
 
-local function push(tmp: string, updates: {Git.Update}, script: {string}): (true) | (nil, Failure)
+--- Pushes `updates` from a copy of the scratch repository at `tmp`
+--- against `script`; what each request wrote goes to `sent`.
+local function push(tmp: string, updates: {Git.Update}, script: {string},
+                    sent?: mut {string}): (true) | (nil, Failure)
   assert(Fs.mkdirs(tmp))
   local repo = assert(Git.open(scratch(tmp)))
-  return repo:push(URL, updates, { timeout_ns = Clock.seconds(30), script = script,
+  return repo:push(URL, updates, { timeout_ns = Clock.seconds(30), script = script, sent = sent,
     headers = { Authorization = "Basic eC1hY2Nlc3MtdG9rZW46dA==" } })
+end
+
+--- The commands a receive-pack request sends and how many objects its
+--- pack holds.
+local function request_of(sent: string): ({string}, integer)
+  local body = sent:match("\r\n\r\n(.*)$")
+  assert(body ~= nil, "no body in " .. sent:sub(1, 200))
+  local commands: mut {string} = {}
+  local at = 1
+  while body:sub(at, at + 3) ~= "0000" do
+    local n = math.tointeger(tonumber(body:sub(at, at + 3), 16))!
+    commands[#commands + 1] = body:sub(at + 4, at + n - 1)
+    at = at + n
+  end
+  local pack = body:sub(at + 4)
+  assert(pack:sub(1, 4) == "PACK", "no pack after the commands")
+  return commands, (string.unpack(">I4", pack, 9))
 end
 
 --- A push to an empty remote, and one that moves a ref, are done when
 --- the remote reports each ref set.
 local function test_push_sets_refs_the_remote_reports_set(tmp: string)
+  local sent: mut {string} = {}
   local ok, why = push(tmp .. "/a", { { ref = "refs/heads/agent/x", new = "main" } }, {
     advertised({}), report({ "unpack ok", "ok refs/heads/agent/x" }),
-  })
+  }, sent)
   assert(ok, tostring(why))
+  assert(sent[1]!:find("^GET /owner/repo.git/info/refs%?service=git%-receive%-pack ") ~= nil, sent[1]!)
+  assert(sent[2]!:find("^POST /owner/repo.git/git%-receive%-pack ") ~= nil, sent[2]!)
+  assert(sent[2]!:find("Authorization: Basic eC1hY2Nlc3MtdG9rZW46dA==\r\n", 1, true) ~= nil, sent[2]!)
+  local commands, count = request_of(sent[2]!)
+  assert(#commands == 1 and commands[1] == ZERO .. " " .. THIRD .. " refs/heads/agent/x\0report-status agent=git/cosmic",
+    commands[1])
+  assert(count == #ALL_OF_THIRD, tostring(count))
+  -- Moving a ref sends what the remote's refs do not reach.
+  sent = {}
   ok, why = push(tmp .. "/b", { { ref = "refs/heads/main", new = "main", old = SECOND } }, {
     advertised({ { "refs/heads/main", SECOND } }), report({ "unpack ok", "ok refs/heads/main" }),
-  })
+  }, sent)
   assert(ok, tostring(why))
-  -- A ref the remote has at `new` already sends nothing: one reply only.
-  ok, why = push(tmp .. "/c", { { ref = "refs/heads/main", new = THIRD, old = THIRD } }, {
-    advertised({ { "refs/heads/main", THIRD } }),
-  })
+  commands, count = request_of(sent[2]!)
+  assert(commands[1] == SECOND .. " " .. THIRD .. " refs/heads/main\0report-status agent=git/cosmic", commands[1])
+  assert(count == #THIRD_ONLY, tostring(count))
+  -- So does what the remote holds through its alternates, and several
+  -- refs go together.
+  sent = {}
+  ok, why = push(tmp .. "/c", { { ref = "refs/heads/a", new = "main" }, { ref = "refs/heads/b", new = "main~1" } }, {
+    advertised({ { ".have", SECOND } }), report({ "unpack ok", "ok refs/heads/a", "ok refs/heads/b" }),
+  }, sent)
+  assert(ok, tostring(why))
+  commands, count = request_of(sent[2]!)
+  assert(#commands == 2 and commands[1] == ZERO .. " " .. THIRD .. " refs/heads/a\0report-status atomic agent=git/cosmic" and
+      commands[2] == ZERO .. " " .. SECOND .. " refs/heads/b", table.concat(commands, " | "))
+  assert(count == #THIRD_ONLY, tostring(count))
+  -- A ref the remote has at `new` already sends nothing: one reply only,
+  -- whatever `old` said, so a push tried again is done.
+  for i, old in ipairs({ THIRD, SECOND }) do
+    ok, why = push(tmp .. "/d" .. tostring(i), { { ref = "refs/heads/main", new = THIRD, old = old } }, {
+      advertised({ { "refs/heads/main", THIRD } }),
+    })
+    assert(ok, tostring(why))
+  end
+  ok, why = push(tmp .. "/e", { { ref = "refs/heads/main", new = THIRD } }, { advertised({ { "refs/heads/main", THIRD } }) })
   assert(ok, tostring(why))
 end
 
@@ -229,7 +278,7 @@ local function test_push_refuses_a_ref_the_remote_moved(tmp: string)
   refused(tmp .. "/a", { { ref = "refs/heads/main", new = "main", old = FIRST } },
     { advertised({ { "refs/heads/main", SECOND } }) },
     "refs/heads/main is at " .. SECOND .. " on " .. URL .. ", not " .. FIRST)
-  refused(tmp .. "/b", { { ref = "refs/heads/main", new = "main" } },
+  refused(tmp .. "/b", { { ref = "refs/heads/main", new = "main~2" } },
     { advertised({ { "refs/heads/main", SECOND } }) }, "refs/heads/main is on " .. URL .. " already")
   refused(tmp .. "/c", { { ref = "refs/heads/main", new = "main", old = SECOND } },
     { advertised({}) }, "refs/heads/main is not on " .. URL)
@@ -256,8 +305,27 @@ local function test_push_names_a_server_it_cannot_push_to(tmp: string)
     "is not a git smart-HTTP server")
   refused(tmp .. "/c", one, { reply("200 OK", "application/x-git-receive-pack-advertisement", "zzzz") },
     "is not pkt-lines at byte 1")
+  refused(tmp .. "/e", one, { reply("200 OK", "application/x-git-receive-pack-advertisement", "0003") },
+    "is not pkt-lines at byte 1")
+  refused(tmp .. "/f", one, { reply("200 OK", "application/x-git-receive-pack-advertisement",
+    pkt("# service=git-receive-pack\n") .. "0000" .. pkt(SECOND .. " refs/heads/main\0" .. CAPS .. "\n") ..
+      pkt("shallow " .. FIRST .. "\n") .. "0000") }, "is a shallow repository")
+  refused(tmp .. "/g", one, { "HTTP/1.1 301 Moved\r\nLocation: https://elsewhere.test/r.git/info/refs\r\n" ..
+      "Content-Length: 0\r\nConnection: close\r\n\r\n" }, "redirects to https://elsewhere.test/r.git/info/refs")
   refused(tmp .. "/d", one, {
     reply("200 OK", "application/x-git-receive-pack-advertisement",
       pkt("# service=git-receive-pack\n") .. "0000" .. pkt(ZERO .. " capabilities^{}\0atomic\n") .. "0000"),
   }, "does not offer report-status")
+end
+
+--- A remote's URL is its pushurl, else its url.
+local function test_remote_url_prefers_pushurl(tmp: string)
+  local root = scratch(tmp)
+  local config = assert(Fs.read(root .. "/.git/config"))
+  assert(Fs.write(root .. "/.git/config", config .. "[remote \"origin\"]\n\turl = https://a.test/r.git\n" ..
+      "[remote \"Up\"]\n\turl = https://b.test/r.git\n\tpushurl = https://c.test/r.git\n"))
+  local repo = assert(Git.open(root))
+  assert(repo:remote_url("origin") == "https://a.test/r.git", tostring(repo:remote_url("origin")))
+  assert(repo:remote_url("Up") == "https://c.test/r.git", tostring(repo:remote_url("Up")))
+  assert(repo:remote_url("up") == nil and repo:remote_url("none") == nil)
 end

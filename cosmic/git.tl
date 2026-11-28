@@ -164,6 +164,8 @@ local record Git
     timeout_ns: integer
     --- For tests: the server's two replies, as [`Http.Options.script`].
     script?: {string}
+    --- For tests with a `script`: what each request wrote is appended.
+    sent?: mut {string}
   end
 
   --- An open repository. Each method reads the files it needs when it
@@ -243,8 +245,10 @@ local record Git
     --- as `git push` does over smart HTTP: it reads the remote's refs,
     --- refuses an update whose `old` is not what the remote has, sends
     --- the commits the remote lacks, and returns true when the remote
-    --- set every ref. An update the remote already has is skipped.
-    --- With several updates it asks the remote to set all or none.
+    --- set every ref. An update the remote already has is skipped, so a
+    --- push tried again is done. With several updates it asks the
+    --- remote to set all or none. It does not delete refs, push tags,
+    --- follow redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
   end
 end
@@ -1540,7 +1544,9 @@ local function parse_advertisement(body: string, url: string): (Advertisement) |
     end
     local oid, name = line:match("^(%x+) (.+)$")
     if line:find("^shallow ") ~= nil then
-      -- A shallow remote names its cut-off commits; nothing here needs them.
+      -- A pack is cut against the haves' whole history, which a shallow
+      -- remote lacks.
+      return refuse(url .. " is a shallow repository")
     elseif oid == nil or name == nil or not is_oid(oid) then
       return refuse(url .. " sent a malformed ref line: " .. line:sub(1, 100))
     elseif name == ".have" then
@@ -3059,8 +3065,41 @@ local class Repository is Git.Repo
     local base = (url:gsub("/+$", ""))
     local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
     for k, v in pairs(opts.headers or {}) do headers[k] = v end
-    local got, gtrouble = Http.request("GET", base .. "/info/refs?service=git-receive-pack", {
-      headers = headers, timeout_ns = opts.timeout_ns, script = opts.script, max_bytes = MAX_REPLY,
+    -- One request, read whole; what it wrote goes to `opts.sent`. A
+    -- redirect is not followed: a POST it turned into a GET would not push.
+    local function exchange(target: string, how: Http.OpenOptions): (Http.Body) | (nil, Failure)
+      local response, trouble = Http.open(target, how)
+      if response == nil then return nil, trouble end
+      local parts: mut {string} = {}
+      local got = 0
+      while true do
+        local chunk, rtrouble = response:read(65536)
+        if chunk == nil then
+          local _, _ = response:close()
+          return nil, rtrouble
+        end
+        if chunk == false then break end
+        got = got + #chunk
+        if got > MAX_REPLY then
+          local _, _ = response:close()
+          return refuse(target .. " sent more than " .. tostring(MAX_REPLY // (1 << 20)) .. " MiB")
+        end
+        parts[#parts + 1] = chunk
+      end
+      local record_to = opts.sent
+      if record_to ~= nil then
+        local wrote = response:sent()
+        record_to[#record_to + 1] = wrote
+      end
+      local _, _ = response:close()
+      if response.status // 100 == 3 then
+        return refuse(target .. " redirects to " .. tostring(response.headers["location"]) ..
+            "; push to that URL")
+      end
+      return { status = response.status, body = table.concat(parts), headers = response.headers }
+    end
+    local got, gtrouble = exchange(base .. "/info/refs?service=git-receive-pack", {
+      headers = headers, timeout_ns = opts.timeout_ns, script = opts.script, follow = false,
     })
     if got == nil then return nil, gtrouble end
     if got.status == 401 or got.status == 403 or got.status == 404 then
@@ -3090,7 +3129,7 @@ local class Repository is Git.Repo
       if peeled == nil then return nil, ptrouble end
       if peeled ~= new then return refuse("push sends commits, and " .. u.new .. " is a tag") end
       local there = ad.refs[u.ref]
-      if there ~= u.old then
+      if there ~= u.old and there ~= new then
         if there == nil then
           return refuse(u.ref .. " is not on " .. url .. ", and the update expects " .. u.old!)
         elseif u.old == nil then
@@ -3112,7 +3151,10 @@ local class Repository is Git.Repo
       end
     end
     for _, oid in ipairs(ad.haves) do
-      if self:has(oid) then haves[#haves + 1] = oid end
+      if self:has(oid) then
+        local peeled, _ = self:peel(oid)
+        if peeled ~= nil then haves[#haves + 1] = peeled end
+      end
     end
     local data, ptrouble = self:pack(tips, haves)
     if data == nil then return nil, ptrouble end
@@ -3130,9 +3172,9 @@ local class Repository is Git.Repo
     post_headers["Accept"] = "application/x-git-receive-pack-result"
     local script = opts.script
     if script ~= nil then script = { table.unpack(script, 2) } end
-    local sent, strouble = Http.request("POST", base .. "/git-receive-pack", {
-      headers = post_headers, timeout_ns = opts.timeout_ns, script = script,
-      body = table.concat(request), max_bytes = MAX_REPLY,
+    local sent, strouble = exchange(base .. "/git-receive-pack", {
+      method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, script = script,
+      body = table.concat(request), follow = false,
     })
     if sent == nil then return nil, strouble end
     if sent.status ~= 200 then
