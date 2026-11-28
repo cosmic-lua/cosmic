@@ -40,6 +40,12 @@
 ---   [`Store.own_database`] and [`Store.host_program`]. The core is this
 ---   cosmic's, so a program built by another cosmic runs here with this
 ---   cosmic's runtime.
+--- - `--arch <system>` writes the same native form for another system,
+---   with that system's core from this cosmic: `linux-x86_64`,
+---   `linux-aarch64` or `macos-arm64`. It stands for `--host`, takes the same
+---   other options, and needs a cosmic that carries every core (a release, or
+---   a boot with `-Dboot-cores=all`), not a native tool, which carries its
+---   own alone. The result runs only on that system.
 ---
 --- Certificates and time zones:
 ---
@@ -78,9 +84,12 @@ local command: Flags.Command = {
     { line = "", about = "write an executable per program" },
     { line = "--host cmd/tally", about = "write one program, native to this system" },
     { line = "--host --from ./tally --out native", about = "make native/tally of a built, portable tally" },
+    { line = "--arch linux-aarch64 cmd/tally", about = "write one program, native to linux-aarch64" },
   },
   spec = {
     ["--host"] = { about = "this system's native executable: no launcher, runs only here" },
+    ["--arch"] = { value = "system", about = "like --host, for another system's native executable: linux-x86_64, " ..
+        "linux-aarch64 or macos-arm64; it runs only there" },
     ["--from"] = { value = "program", about = "with --host: make the native executable of a built program (portable " ..
         "or native) instead of building the tree; writes dir/<name> for --out dir" },
     ["--out"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..

@@ -662,6 +662,102 @@ function artifact.keyed_head(head: string): string
     table.concat(entries), head:sub(at, #head) })
 end
 
+--- The name a system is chosen by (`--arch`): its `uname` system lowercased,
+--- with Darwin as macos, and its machine, as in linux-x86_64 or macos-arm64.
+local function system_name(uname_os: string, uname_arch: string): string
+  local name = if uname_os == "Darwin" then "macos" else uname_os:lower() end
+  return name .. "-" .. uname_arch
+end
+
+--- The systems a portable `prefix` (what [`artifact.trusted_prefix`] gives, or
+--- the head of a portable program) has an arm for, by [`artifact.core_of`]'s names.
+function artifact.systems(prefix: string): {string}
+  local names: mut {string} = {}
+  for os_name, machine in prefix:sub(1, shell_length):gmatch("\n  '(%S+) (%S+)'%) cosmic_os=") do
+    names[#names + 1] = system_name(os_name, machine)
+  end
+  return names
+end
+
+--- The core of the system `name` ([`artifact.systems`]) that a portable
+--- `prefix` carries, decoded and checked against the digest its manifest names,
+--- as a [`raw_store.Core`] for [`artifact.host_program`]. `decode` expands a
+--- zstd frame to `length` bytes (the caller passes it, as it passes
+--- [`artifact.Packing`]'s `compress`, so that this module needs no library
+--- module). A prefix that holds a placeholder for that core
+--- ([`artifact.placeholder`]) has no core to give, and says so.
+function artifact.core_of(prefix: string, name: string,
+                          decode: function(frame: string, length: integer): string?, string): raw_store.Core?, string
+  if #prefix < manifest_length + shell_length then
+    return nil, "not a portable program's prefix"
+  end
+  local manifest_at = #prefix - manifest_length + 1
+  if prefix:sub(manifest_at, manifest_at + 7) ~= manifest_magic then
+    return nil, "the prefix has no manifest where it ends"
+  end
+  local manifest_version, encoded_length, prefix_length, count, size, at =
+    string.unpack(">I4I4I8I4I4", prefix, manifest_at + 8)
+  if manifest_version ~= version or encoded_length ~= manifest_length or
+      prefix_length ~= #prefix or count < 1 or count > max_entries or size ~= entry_length then
+    return nil, "the prefix's manifest is not this version's"
+  end
+  local target_id, configuration_id: integer?, integer?
+  local known: mut {string} = {}
+  local shell = prefix:sub(1, shell_length)
+  for os_name, machine, target_text, configuration_text in shell:gmatch(
+      "\n  '(%S+) (%S+)'%) cosmic_os=%S+; cosmic_target_id=(%d+); cosmic_configuration_id=(%d+);") do
+    local arm = system_name(os_name, machine)
+    known[#known + 1] = arm
+    if arm == name then
+      target_id = math.tointeger(tonumber(target_text))
+      configuration_id = math.tointeger(tonumber(configuration_text))
+    end
+  end
+  if target_id == nil or configuration_id == nil then
+    return nil, "no core for " .. name .. "; this one carries " .. table.concat(known, ", ")
+  end
+  for _ = 1, count do
+    local target, configuration, kind, codec, offset, stored_length:
+      integer, integer, integer, integer, integer, integer
+    target, configuration, kind, codec, offset, stored_length, at =
+      string.unpack(">I4I4I4I4I8I8", prefix, at)
+    local stored_digest = prefix:sub(at, at + 31)
+    local length: integer
+    length, at = string.unpack(">I8", prefix, at + 32)
+    local digest = prefix:sub(at, at + 31)
+    at = at + 32
+    if kind == kind_core and target == target_id and configuration == configuration_id then
+      if (codec ~= codec_raw and codec ~= codec_zstd) or offset < 0 or stored_length <= 0 or length <= 0 or
+          offset > manifest_at - 1 - stored_length then
+        return nil, "the prefix's entry for " .. name .. " is out of range"
+      end
+      local stored = prefix:sub(offset + 1, offset + stored_length)
+      if sha256(stored) ~= stored_digest then
+        return nil, "the stored core for " .. name .. " does not match its digest"
+      end
+      local bytes: string?
+      if codec == codec_raw then
+        bytes = stored
+      else
+        local decoded, trouble = decode(stored, length)
+        if decoded == nil then
+          return nil, "the core for " .. name .. " cannot be decoded: " .. trouble
+        end
+        bytes = decoded
+      end
+      if #bytes ~= length or sha256(bytes) ~= digest then
+        return nil, "the decoded core for " .. name .. " does not match its digest"
+      end
+      if bytes:sub(1, #placeholder_head) == placeholder_head then
+        return nil, "this tool carries no core for " .. name .. ": it was booted for its host alone; " ..
+          "bin/zig build boot -Dboot-cores=all carries every core"
+      end
+      return { bytes = bytes, target_id = target, configuration_id = configuration, digest = digest }, ""
+    end
+  end
+  return nil, "the prefix's manifest has no core for " .. name
+end
+
 --- The artifact `split` read `parts` from, with `database` in place of
 --- its own: the same head, and a trailer of the same kind whose last
 --- field is the new database's length.

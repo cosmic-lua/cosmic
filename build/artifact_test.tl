@@ -534,3 +534,60 @@ local function test_a_release_frame_is_the_same_every_time_and_names_its_size()
   assert(descriptor & 0xc0 ~= 0 or descriptor & 0x20 ~= 0, "the frame names its content size")
   assert(assert(Stream.run(assert(Compress.decoder("zstd", { max_window = 1 << 23 })), one)) == core)
 end
+
+--- What [`artifact.core_of`] asks of the caller to expand a frame, as the build verb gives it.
+local function expand(frame: string, length: integer): string?, string
+  local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
+  if bytes == nil then return nil, tostring(why) end
+  return bytes, ""
+end
+
+--- A portable prefix names its systems, and gives the core of each, raw or
+--- as the zstd frame a release stores, checked against its manifest's digest.
+local function test_core_of_gives_the_core_of_each_system()
+  local real: artifact.Packing = {
+    stubs = stubs,
+    compress = function(core: string): string?, string
+      local frame, why = Compress.encode("zstd", core)
+      if frame == nil then return nil, tostring(why) end
+      return frame, ""
+    end,
+  }
+  local raw = assert(artifact.prefix(records, cores))
+  local packed = assert(artifact.prefix(records, cores, nil, real))
+  local wanted = { "linux-x86_64", "linux-aarch64", "macos-arm64" }
+  local named = { ["linux-x86_64"] = "x86", ["linux-aarch64"] = "arm", ["macos-arm64"] = "mac" }
+  for _, prefix in ipairs({ raw, packed }) do
+    assert(table.concat(artifact.systems(prefix), " ") == table.concat(wanted, " "),
+      table.concat(artifact.systems(prefix), " "))
+    for index, name in ipairs(wanted) do
+      local core = assert(artifact.core_of(prefix, name, expand))
+      assert(core.bytes == core_named(assert(named[name])), name)
+      assert(core.target_id == index and core.digest == Hash.sha256(core.bytes), name)
+    end
+  end
+  local none, why = artifact.core_of(raw, "linux-riscv64", expand)
+  assert(none == nil and why:find("carries linux-x86_64, linux-aarch64, macos-arm64", 1, true) ~= nil, tostring(why))
+end
+
+--- A core a boot left a placeholder for, a frame that does not decode and a
+--- core whose bytes were changed are each refused, naming the system.
+local function test_core_of_refuses_what_it_cannot_vouch_for()
+  local placeholder = artifact.placeholder("arm")
+  local host_only = assert(artifact.prefix(records,
+    { x86 = core_named("x86"), arm = placeholder, mac = artifact.placeholder("mac") }))
+  assert(artifact.core_of(host_only, "linux-x86_64", expand))
+  local none, why = artifact.core_of(host_only, "linux-aarch64", expand)
+  assert(none == nil and why:find("no core for linux-aarch64", 1, true) ~= nil, tostring(why))
+
+  local raw = assert(artifact.prefix(records, cores))
+  local failing, trouble = artifact.core_of(assert(artifact.prefix(records, cores, nil, packing())), "macos-arm64",
+    function(_frame: string, _length: integer): string?, string return nil, "bad frame" end)
+  assert(failing == nil and trouble:find("bad frame", 1, true) ~= nil, tostring(trouble))
+
+  local at = assert(raw:find(core_named("arm"), 1, true))
+  local changed = raw:sub(1, at - 1) .. "X" .. raw:sub(at + 1)
+  local altered, altered_why = artifact.core_of(changed, "linux-aarch64", expand)
+  assert(altered == nil and altered_why:find("digest", 1, true) ~= nil, tostring(altered_why))
+  assert(artifact.core_of("short", "linux-x86_64", expand) == nil)
+end

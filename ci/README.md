@@ -709,6 +709,9 @@ of them, and each item says what failed without it:
    `seccomp-profile.sh` narrows `.github/seccomp/default.json` (moby's
    default at a pinned commit, checked by its sha256) to allow just
    those five, not `seccomp=unconfined`, which drops every other rule.
+   The container holds no extra capability. The root step (`root-tests.sh`)
+   therefore skips the idmapped-mount tests (19 sandbox tests), which the leg
+   refuses with EINVAL; the todo `ci-leg-idmapped-mount-skips` tracks the cause.
 3. Docker's default AppArmor profile denies mount: with the narrowed
    seccomp profile alone, unveil still failed with EACCES. So the
    container runs unconfined by AppArmor.
