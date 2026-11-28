@@ -24,6 +24,7 @@ local work_schema = require("build.work_schema")
 local type Database = work_schema.Database
 local Child = require("cosmic.child")
 local Signal = require("cosmic.signal")
+local Items = require("build.todo_items_cli")
 local Verb = require("cosmic.cli.todos")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -42,6 +43,14 @@ local work = require("build.work")
 local logger = require("build.logger")
 local log = logger.log
 local verb_spec = require("build.verb_spec")
+
+--- One comment `db` holds that opens with a near miss of the indexed
+--- spelling ([`build.todo_scan.misses`]): where, and the opening as written.
+local record Miss
+  file: string
+  line: integer
+  spelling: string
+end
 
 local record todos
   --- The verb's registration: see build/verb_spec.tl.
@@ -81,6 +90,15 @@ local record todos
   record Listing
     todos: {Todo}
     blamed: integer
+  end
+
+  --- What `index` found.
+  record Indexed
+    all: {Todo}
+    blamed: integer
+    misses: {Miss}
+    --- Each matching TODO's rank, for a search; nil for none.
+    ranks: {integer:integer}?
   end
 
   --- A command line split by `arguments`.
@@ -597,14 +615,6 @@ local function read(db: Database, root: string): todos.Listing?, string
   return listing_of(rows, 0), ""
 end
 
---- One comment `db` holds that opens with a near miss of the indexed
---- spelling ([`build.todo_scan.misses`]): where, and the opening as written.
-local record Miss
-  file: string
-  line: integer
-  spelling: string
-end
-
 --- Every near miss `db` holds, in file order, but a bare `TODO` in Markdown,
 --- where a `#` or `*` line is a heading or a list item rather than a
 --- comment. Read apart here, since a row is the bytes' alone and says
@@ -759,48 +769,19 @@ function todos.arguments(root: string, argv: {string}): todos.Arguments
   return { paths = narrow.paths(root, named), named = written, words = words }
 end
 
---- `cosmic todos [--oldest] [path...]`: stages the tree as a build
---- does, which indexes its TODOs, blames the ones not yet blamed, and
---- lists them one per line, in file order or, with `--oldest`, oldest
---- commit first, then its summary on stderr. Where another run holds
---- the working database's write lock, or the check of the tool went on
---- unchecked ([`reboot.unchecked`]), it lists what is committed there
---- (`read`), staging nothing and waiting for none.
---- @param argv the command line, re-entered if this binary embeds a
----   stale copy of [`build.todos`] itself -- see [`build.reboot.stale_exit`]
---- @param at the tree, the working directory by default
+--- The index `cosmic todos` reads: stages the tree as a build does (or
+--- reads what is committed, where another run holds the working
+--- database), blames the files that moved, and searches for `query`
+--- when it is not empty. Returns nil and the exit status when it
+--- cannot, having said why.
+--- @param root the tree
+--- @param query the words to search the TODOs' text for, "" for none
 --- @param seen how a test has the check see the running tool ([`reboot.Seen`])
-function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
-  local started = Clock.monotonic_ns()
-  local found_root, root_trouble = Fs.absolute(at or ".")
-  if found_root == nil then
-    log:complain("todos: " .. tostring(root_trouble))
-    return 1
-  end
-  local root: string = found_root
-  -- TODO: list TODOs when only the core is stale, since nothing here
-  -- runs it: after a C edit build.reboot's guard boots before any verb
-  -- goes on (or refuses, under COSMIC_AUTO_BOOT=0). A read-only verb
-  -- could go on once the Teal side is fresh, which build.reboot's
-  -- state_of would have to tell apart from both.
-  local code = reboot.stale_exit(argv, true, root, seen)
-  if code ~= nil then
-    return code
-  end
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    log:complain("todos: " .. parse_trouble .. "; usage: cosmic todos " .. tostring(Verb.usage))
-    return 2
-  end
-  local oldest = parsed.set["--oldest"] == true
-  local arguments = todos.arguments(root, parsed.words)
-  local paths, words = arguments.paths, arguments.words
-  local query = table.concat(words, " ")
-
+function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.Indexed) | (nil, integer)
   local standing, standing_trouble = reboot.standing(root, seen)
   if standing == nil then
     log:complain("todos: " .. standing_trouble)
-    return 1
+    return nil, 1
   end
   -- Made again where it is of another schema and no run holds it, as a
   -- build makes it; where the check above went on without holding the
@@ -813,7 +794,7 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     local opening, open_trouble = work.try_open_remaking(root)
     if opening == nil then
       log:complain("todos: " .. open_trouble)
-      return 1
+      return nil, 1
     end
     handle, other = opening.handle, opening.other_schema
   end
@@ -829,7 +810,7 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     if staged == nil then
       local _, _ = work.abort(handle)
       log:complain("todos: " .. stage_trouble)
-      return 1
+      return nil, 1
     end
     db = handle.db
   else
@@ -840,13 +821,13 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
       local opened, read_trouble = Sqlite.open(working)
       if opened == nil then
         log:complain("todos: " .. working .. ": " .. tostring(read_trouble))
-        return 1
+        return nil, 1
       end
       local found, schema_trouble = work.other_schema(opened)
       if found == nil and schema_trouble ~= "" then
         local _, _ = opened:close()
         log:complain("todos: " .. schema_trouble)
-        return 1
+        return nil, 1
       end
       if found == nil then
         readable = opened
@@ -858,20 +839,20 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     if readable == nil then
       work.tell_other_schema("todos", working, other or "", root)
       log:complain("todos: no TODOs listed, the working database being another tool's")
-      return 1
+      return nil, 1
     end
     -- Rows this process did not stage: another code's it reads none of.
     local staged_by, staged_by_trouble = work.other_code(readable)
     if staged_by == nil and staged_by_trouble ~= "" then
       local _, _ = readable:close()
       log:complain("todos: " .. staged_by_trouble)
-      return 1
+      return nil, 1
     end
     if staged_by ~= nil then
       local _, _ = readable:close()
       work.tell_other_code("todos", working, staged_by, root)
       log:complain("todos: no TODOs listed, the working database being staged by another tool's code")
-      return 1
+      return nil, 1
     end
     -- A file whose tables are not this tool's, though its stamps say so, is read no more than another tool's is.
     local typed, typed_trouble = Sqlite.hold(readable, work_schema.Database)
@@ -879,11 +860,11 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
       local _, _ = readable:close()
       if typed_trouble.code ~= nil then
         log:complain("todos: " .. tostring(typed_trouble))
-        return 1
+        return nil, 1
       end
       work.tell_other_schema("todos", working, "of another shape", root)
       log:complain("todos: no TODOs listed, the working database being another tool's")
-      return 1
+      return nil, 1
     end
     db = typed
   end
@@ -905,18 +886,18 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     listing, list_trouble = read(db, root)
   end
   if listing == nil then
-    return failed(list_trouble)
+    return nil, failed(list_trouble)
   end
   local all, blamed = listing.todos, listing.blamed
   local misses, misses_trouble = misses_of(db)
   if misses == nil then
-    return failed(misses_trouble)
+    return nil, failed(misses_trouble)
   end
   local ranks: {integer:integer}? = nil
   if query ~= "" then
     local found, search_trouble = todos.search(db, query)
     if found == nil then
-      return failed(search_trouble)
+      return nil, failed(search_trouble)
     end
     ranks = found
   end
@@ -924,11 +905,62 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     local closed, close_trouble = work.close(handle)
     if not closed then
       log:complain("todos: " .. close_trouble)
-      return 1
+      return nil, 1
     end
   else
     local _, _ = db:close()
   end
+  return { all = all, blamed = blamed, misses = misses, ranks = ranks }
+end
+
+--- `cosmic todos [--oldest] [path...]`: stages the tree as a build
+--- does, which indexes its TODOs, blames the ones not yet blamed, and
+--- lists them one per line, in file order or, with `--oldest`, oldest
+--- commit first, then its summary on stderr. Where another run holds
+--- the working database's write lock, or the check of the tool went on
+--- unchecked ([`reboot.unchecked`]), it lists what is committed there
+--- (`read`), staging nothing and waiting for none.
+--- @param argv the command line, re-entered if this binary embeds a
+---   stale copy of [`build.todos`] itself -- see [`build.reboot.stale_exit`]
+--- @param at the tree, the working directory by default
+--- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
+  local started = Clock.monotonic_ns()
+  local found_root, root_trouble = Fs.absolute(at or ".")
+  if found_root == nil then
+    log:complain("todos: " .. tostring(root_trouble))
+    return 1
+  end
+  local root: string = found_root
+  if argv[2] == "items" then
+    local rest: mut {string} = {}
+    for index = 3, #argv do rest[#rest + 1] = argv[index] end
+    return Items(rest)
+  end
+  -- TODO: list TODOs when only the core is stale, since nothing here
+  -- runs it: after a C edit build.reboot's guard boots before any verb
+  -- goes on (or refuses, under COSMIC_AUTO_BOOT=0). A read-only verb
+  -- could go on once the Teal side is fresh, which build.reboot's
+  -- state_of would have to tell apart from both.
+  local code = reboot.stale_exit(argv, true, root, seen)
+  if code ~= nil then
+    return code
+  end
+  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
+  if parsed == nil then
+    log:complain("todos: " .. parse_trouble .. "; usage: cosmic todos " .. tostring(Verb.usage))
+    return 2
+  end
+  local oldest = parsed.set["--oldest"] == true
+  local arguments = todos.arguments(root, parsed.words)
+  local paths, words = arguments.paths, arguments.words
+  local query = table.concat(words, " ")
+
+  local indexed, exit = todos.index(root, query, seen)
+  if indexed == nil then
+    return exit
+  end
+  local all, blamed, misses, ranks = indexed.all, indexed.blamed, indexed.misses, indexed.ranks
 
   local listed: mut {todos.Todo} = {}
   for _, todo in ipairs(all) do
