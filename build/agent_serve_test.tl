@@ -34,13 +34,14 @@ local LIBRARY <const>: Serve.Library = {
   end,
 }
 
-local function fixture(library?: Serve.Library): Fixture
+local function fixture(library?: Serve.Library, origin?: string): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
     token = TOKEN,
     port = 8765,
     library = library or LIBRARY,
+    origin = origin,
     send = function(line: string): boolean, string
       if not open then return false, "gone" end
       sent[#sent + 1] = line
@@ -340,5 +341,44 @@ local function test_no_sessions_are_an_empty_list()
     signed_in(client)
     assert(get(client, "/sessions").body == "[]")
     assert(get(client, "/sessions/1").body:find('"messages":[]', 1, true) ~= nil)
+  end)
+end
+
+local function test_an_origin_is_a_scheme_a_host_and_a_port()
+  assert(Serve.origin("https://Pi.Example.ts.net") == "https://pi.example.ts.net")
+  assert(Serve.origin("https://pi.example.ts.net/") == "https://pi.example.ts.net")
+  assert(Serve.origin("https://pi:443") == "https://pi")
+  assert(Serve.origin("http://pi:8080") == "http://pi:8080")
+  for _, bad in ipairs({ "pi", "ftp://pi", "https://pi/x", "https://pi?a=1", "https://pi#x", "https://u@pi" }) do
+    local got, why = Serve.origin(bad)
+    assert(got == nil and why ~= "", bad)
+  end
+end
+
+local function test_the_proxied_origin_is_taken_with_a_secure_cookie()
+  local public = "https://pi.example.ts.net"
+  local fx = fixture(nil, public)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    -- The browser is on the proxy's https page, so it sends the Secure cookie.
+    client.scheme = "https"
+    local login = client:get("/login", { query = { token = TOKEN }, headers = { host = "pi.example.ts.net" } })
+    assert(login.status == 303, tostring(login.status))
+    assert((login.headers["set-cookie"] or ""):find("Secure", 1, true) ~= nil)
+    local at: {string: string} = { ["host"] = "pi.example.ts.net", ["x-agent-ui"] = "1", ["origin"] = public }
+    assert(client:get("/", { headers = { host = "pi.example.ts.net" } }).status == 200)
+    assert(client:post("/command", { json = { type = "abort" }, headers = at }).status == 204)
+    -- The loopback page still works, and another site still does not.
+    assert(command(client, { type = "abort" }).status == 204)
+    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
+    assert(get(client, "/", { headers = { host = "evil.example" } }).status ~= 200)
+    assert(#fx.sent == 2)
+  end)
+end
+
+local function test_a_loopback_cookie_is_not_secure()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    local login = get(client, "/login", { query = { token = TOKEN } })
+    assert((login.headers["set-cookie"] or ""):find("Secure", 1, true) == nil)
   end)
 end

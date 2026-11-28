@@ -14,6 +14,11 @@
 --- A request must name this machine's loopback as its Host, and a command
 --- must come from the page itself (a custom header, and an Origin that is
 --- this server's).
+---
+--- Behind a proxy such as `tailscale serve`, `origin` names the address the
+--- browser opens (`https://pi.example.ts.net`): its host is taken as a Host
+--- too, its Origin as the page's, the printed URL is at it, and an https
+--- origin gives a Secure cookie.
 
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
@@ -45,6 +50,9 @@ local record Serve
     port: integer
     --- The kept sessions the page may show.
     library: Serve.Library
+    --- The origin the browser opens when it is not this machine's
+    --- loopback, as [`Serve.origin`] gives it.
+    origin?: string
   end
 
   --- What the page reads of the kept sessions: the newest of this
@@ -77,9 +85,13 @@ local record Serve
   LINGER_NS: integer
 
   build: function(options: Serve.Options): Serve.Built
+  --- `text` as an origin: `http` or `https`, a host, and maybe a port,
+  --- lowercased and with no trailing slash. Nil and why where it is a URL
+  --- with more (a path, query, fragment or user) or not one.
+  origin: function(text: string): string?, string
   --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
-  --- or a signal comes. `say` writes a line to the person.
-  main: function(command: {string}, port: integer, say: function(line: string), library: Serve.Library): integer
+  --- or a signal comes. `say` writes a line to the person. `origin` is as in [`Serve.Options`].
+  main: function(command: {string}, port: integer, say: function(line: string), library: Serve.Library, origin?: string): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
@@ -428,6 +440,23 @@ local function asset(body: string, content_type: string): Web.Response
   return Web.text(body, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
 end
 
+function Serve.origin(text: string): string?, string
+  local parts, why = Url.parse(text)
+  if parts == nil then return nil, "not a URL: " .. tostring(why) end
+  if parts.scheme ~= "http" and parts.scheme ~= "https" then
+    return nil, "not http or https: " .. text
+  end
+  if parts.host == "" then return nil, "names no host: " .. text end
+  if parts.userinfo ~= nil or (parts.path ~= "" and parts.path ~= "/") or parts.query ~= nil or parts.fragment ~= nil then
+    return nil, "an origin is a scheme, a host and a port, with nothing more: " .. text
+  end
+  local host = if parts.host:find(":", 1, true) ~= nil then "[" .. parts.host .. "]" else parts.host end
+  local port = parts.port
+  local default = if parts.scheme == "http" then 80 else 443 end
+  if port == nil or port == default then return parts.scheme .. "://" .. host, "" end
+  return parts.scheme .. "://" .. host .. ":" .. tostring(port), ""
+end
+
 --- A new random text: 24 bytes as base64url.
 local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
@@ -441,6 +470,14 @@ function Serve.build(options: Serve.Options): Serve.Built
   local cookie = "agent_serve_" .. tostring(options.port)
   local origin = "http://127.0.0.1:" .. tostring(options.port)
   local origin_name = "http://localhost:" .. tostring(options.port)
+  local public = options.origin
+  local hosts: mut {string} = { "127.0.0.1", "localhost" }
+  local secure = false
+  if public ~= nil then
+    local parts = assert(Url.parse(public))
+    hosts[#hosts + 1] = parts.host
+    secure = parts.scheme == "https"
+  end
   local kept: mut {Sse.Event} = {}
   local sizes: mut {integer} = {}
   local total = 0
@@ -481,7 +518,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function from_page(req: Web.Request): boolean
     if req:header("x-agent-ui") ~= "1" then return false end
     local from = req:header("origin")
-    return from == origin or from == origin_name
+    return from ~= nil and (from == origin or from == origin_name or from == public)
   end
 
   local routes: {Web.Route} = {
@@ -493,7 +530,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
       end
       local res = Web.redirect("/")
-      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, same_site = "Strict", path = "/" })
+      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, secure = secure, same_site = "Strict", path = "/" })
       if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
       return res
     end),
@@ -591,7 +628,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" },
       guard,
     },
-    trusted_hosts = { "127.0.0.1", "localhost" },
+    trusted_hosts = hosts,
     hubs = { hub },
   }
 
@@ -612,7 +649,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 end
 
 --- A new random text, which only this process knows: the token of the URL.
-function Serve.main(command: {string}, port: integer, say: function(line: string), library: Serve.Library): integer
+function Serve.main(command: {string}, port: integer, say: function(line: string), library: Serve.Library, origin?: string): integer
   local token = random_text()
   local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   if child == nil then
@@ -625,6 +662,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     token = token,
     port = port,
     library = library,
+    origin = origin,
     send = function(line: string): boolean, string
       if over then return false, "its process ended" end
       local ok, trouble = stdin:write(line .. "\n")
@@ -638,7 +676,8 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local served, trouble = Web.serve(built.app, {
     listeners = { Net.tcp("127.0.0.1", port) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
-      say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
+      local at = origin or ("http://127.0.0.1:" .. tostring(port))
+      say(("serve: open %s/login?token=%s"):format(at, token))
       Poll.spawn(function()
         local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
         for line in lines:each() do built.feed(line) end

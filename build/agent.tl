@@ -1325,6 +1325,16 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     return bare.refused
   end
   local port = got.integers["--port"] or 8765
+  local origin: string? = nil
+  local given = got.values["--origin"]
+  if given ~= nil then
+    local normal, why = Serve.origin(given)
+    if normal == nil then
+      r.complain("serve: --origin: " .. why)
+      return bare.refused
+    end
+    origin = normal
+  end
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
@@ -1335,9 +1345,9 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   while i <= #argv do
     local word = argv[i] or ""
     i = i + 1
-    if word == "--port" then
+    if word == "--port" or word == "--origin" then
       i = i + 1
-    elseif word:sub(1, 7) ~= "--port=" then
+    elseif word:sub(1, 7) ~= "--port=" and word:sub(1, 9) ~= "--origin=" then
       command[#command + 1] = word
     end
   end
@@ -1361,7 +1371,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       return loaded, ""
     end,
   }
-  return require("build.agent_serve").main(command, port, r.complain, library)
+  return require("build.agent_serve").main(command, port, r.complain, library, origin)
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {

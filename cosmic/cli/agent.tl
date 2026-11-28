@@ -38,7 +38,8 @@
 ---   prompts, steers and stops a turn. The server holds no key and runs no
 ---   tool; the session behind it does, held to the sandbox as every
 ---   session is. Close the page and the session goes on; reopen it and the
----   page shows what happened.
+---   page shows what happened. Behind a proxy such as `tailscale serve`,
+---   `--origin https://name` names the address the browser opens.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -185,6 +186,7 @@ end
 local function serve_spec(): mut {string: Flags.Option}
   local spec = waiting_spec()
   spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
+  spec["--origin"] = { value = "url", about = "the address a proxy in front serves the page at (https://pi.example.ts.net)" }
   return spec
 end
 
