@@ -111,7 +111,7 @@ local function test_new_items_need_a_check_and_not_a_one_off()
     evidence = "2026-11-26, run 1234567", fix = "retry the job automatically", check_how = "ci.yml retries the job",
     notes = "" }
   local text = table.concat(assert(Todos.add(db, dir, once, nil)).problems, "\n")
-  assert(text:find("one-off", 1, true) ~= nil and text:find("items seen", 1, true) ~= nil, text)
+  assert(text:find("one-off", 1, true) ~= nil and text:find("todos seen", 1, true) ~= nil, text)
   assert(db:close())
   assert(Fs.remove_tree(dir))
 end

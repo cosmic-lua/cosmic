@@ -466,7 +466,7 @@ function Todos.new_problems(todo: Todos.Todo): {string}
     local text = (todo.what .. " " .. todo.notes):lower()
     for _, phrase in ipairs(ONE_OFF) do
       if text:find(phrase, 1, true) ~= nil then
-        out[#out + 1] = "this reads as a one-off event (\"" .. phrase .. "\"); log it with `cosmic todos items seen <title> " ..
+        out[#out + 1] = "this reads as a one-off event (\"" .. phrase .. "\"); log it with `cosmic todos seen <title> " ..
           "--evidence ...` on the item it belongs to, or say what will make it happen again"
         break
       end
@@ -567,8 +567,8 @@ function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct:
     local clash, trouble = db:rows("SELECT id FROM todo WHERE title = ?1", { todo.title })
     if clash == nil then return nil, Failure.new(tostring(trouble)) end
     if clash[1] ~= nil then
-      result.problems = { "--title " .. todo.title .. " exists; `cosmic todos items show " .. todo.title ..
-          "`, and `cosmic todos items seen` adds a sighting to it" }
+      result.problems = { "--title " .. todo.title .. " exists; `cosmic todos show " .. todo.title ..
+          "`, and `cosmic todos seen` adds a sighting to it" }
       return true
     end
     local similar, bad = Todos.similar(db, todo, Todos.SAME, 5)
@@ -666,7 +666,7 @@ end
 
 --- Records what a check of the code found: sets `verified_at`, `verified_as` and
 --- `verified_evidence`, replacing an earlier verdict. It does not set `done_at`:
---- for a fixed item, also `cosmic todos items done`. Returns how many items it changed (0 when
+--- for a fixed item, also `cosmic todos done`. Returns how many items it changed (0 when
 --- none has the title).
 --- @param db the database
 --- @param dir the log's folder
@@ -854,9 +854,9 @@ function Todos.brief(name: string, items: {Todos.Todo}): string
     "Work these " .. tostring(#items) .. " open `todo` items (total score " .. string.format("%.1f", total) ..
       "). They share one cause or one change, so plan one design first, then land it in as few PRs as you can.",
     "",
-    "Start: `sh /mnt/project-files/ideas/bin/todo list --state open` and `cosmic todos items show <title>` for the full text of each item.",
-    "Before you work an item: `cosmic todos items pick --by \"<your thread>\" <title>`. When a PR fixes it: `cosmic todos items done --ref \"#PR\" <title>`.",
-    "Log new problems you meet with `cosmic todos items add` (a repeat is `cosmic todos items seen`). Follow the project's instructions for tests, review and hand-off.",
+    "Start: `sh /mnt/project-files/ideas/bin/todo list --state open` and `cosmic todos show <title>` for the full text of each item.",
+    "Before you work an item: `cosmic todos pick --by \"<your thread>\" <title>`. When a PR fixes it: `cosmic todos done --ref \"#PR\" <title>`.",
+    "Log new problems you meet with `cosmic todos add` (a repeat is `cosmic todos seen`). Follow the project's instructions for tests, review and hand-off.",
     "",
     "## Items, best first",
     "",
@@ -882,7 +882,7 @@ function Todos.brief(name: string, items: {Todos.Todo}): string
   return table.concat(lines, "\n")
 end
 
---- How many sightings (`cosmic todos items seen`) an item got after it was triaged: when this is not 0, its
+--- How many sightings (`cosmic todos seen`) an item got after it was triaged: when this is not 0, its
 --- impact may be out of date. 0 for an item that is not triaged.
 --- @param todo the item
 function Todos.fresh_sightings(todo: Todos.Todo): integer
