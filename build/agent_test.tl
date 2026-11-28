@@ -20,7 +20,9 @@ local type _ = require("build.verb_list")
 local sys = require("cosmic.sys")
 
 -- No test here starts a host program: run's worker is cosmic itself.
-Test.policy{ profiles = { "cosmic" }, env = { "PATH", "TMPDIR" } }
+-- The worker starts with every module of the tree it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "build", letters = "r" } }, env = { "PATH", "TMPDIR" } }
 
 local type Api = agent_fixture.Api
 
