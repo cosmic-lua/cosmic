@@ -521,3 +521,16 @@ local function test_a_server_with_no_login_takes_no_header()
     assert(res.status == 401, tostring(res.status))
   end)
 end
+
+--- A drain ends once the turn does, and gives up once its time runs out.
+local function test_a_drain_waits_for_the_turn_and_no_longer_than_its_limit()
+  assert(Serve.drain(function(): boolean return false end, 0) == true)
+  local left = 2
+  local function still(): boolean
+    left = left - 1
+    return left >= 0
+  end
+  assert(Serve.drain(still, Serve.DRAIN_NS) == true)
+  assert(left < 0, tostring(left))
+  assert(Serve.drain(function(): boolean return true end, 0) == false)
+end

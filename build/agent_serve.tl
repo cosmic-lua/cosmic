@@ -124,6 +124,10 @@ local record Serve
   MAX_EVENT: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
+  --- How long a signal waits for the turn in progress to end before the server stops.
+  DRAIN_NS: integer
+  --- Waits while `still()` is true, for at most `limit_ns`: true where it ended, false where the time ran out.
+  drain: function(still: function(): boolean, limit_ns: integer): boolean
 
   build: function(options: Serve.Options): Serve.Built
   --- `text` as an origin: `http` or `https`, a host, and maybe a port,
@@ -140,6 +144,20 @@ Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
+Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
+
+--- How often a drain looks again for the turn's end.
+local DRAIN_STEP_NS <const> = 100 * 1000 * 1000
+
+function Serve.drain(still: function(): boolean, limit_ns: integer): boolean
+  local waited = 0
+  while still() do
+    if waited >= limit_ns then return false end
+    local _, _ = Clock.sleep(DRAIN_STEP_NS)
+    waited = waited + DRAIN_STEP_NS
+  end
+  return true
+end
 
 local INDEX <const> = [==[<!doctype html>
 <html lang="en">
@@ -813,11 +831,23 @@ function Serve.main(setup: Serve.Setup): integer
   local signalled: integer? = nil
   local server: Net.Server? = nil
   local made: Serve.Built? = nil
+  -- Whether a turn is in progress: from a command the page sends to the child's `end`.
+  local busy = false
+
+  --- The `type` of a JSON line, or "".
+  local function kind_of(line: string): string
+    local object, _ = Json.decode_object(line)
+    local kind = if object ~= nil then object["type"] else nil end
+    return if kind is string then kind else "" end
+  end
 
   --- The pump of the child's lines to `built`, until it ends; then the server goes too.
   local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
     local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
-    for line in lines:each() do built.feed(line) end
+    for line in lines:each() do
+      built.feed(line)
+      if line:find('"end"', 1, true) ~= nil and kind_of(line) == "end" then busy = false end
+    end
     over = true
     -- A line past the most `lines` holds ends the read with the rest unread, and a
     -- child left writing to a pipe nobody reads never ends: stop it first.
@@ -864,6 +894,7 @@ function Serve.main(setup: Serve.Setup): integer
       if over then return false, "its process ended" end
       local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
       if ok == nil then return false, tostring(trouble) end
+      if kind_of(line) ~= "abort" then busy = true end
       return true, ""
     end,
   }
@@ -908,6 +939,14 @@ function Serve.main(setup: Serve.Setup): integer
           local taken, _ = guard:wait()
           if taken ~= nil then
             signalled = taken
+            -- A signal during a turn (the agent's own restart, say) waits for the turn to end, so
+            -- its last reply is kept, and the next run goes on with the session.
+            if busy and not over then
+              say("serve: a signal came during a turn; the server stops when the turn ends")
+              if not Serve.drain(function(): boolean return busy and not over end, Serve.DRAIN_NS) then
+                say("serve: the turn did not end in time; stopping anyway")
+              end
+            end
             at:stop()
           end
         end)

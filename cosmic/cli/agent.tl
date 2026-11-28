@@ -43,6 +43,9 @@
 ---   `--socket path --login you@example.com`, serve listens at a Unix
 ---   socket that only the proxy reaches, and signs in that tailnet login
 ---   by the header `tailscale serve` sets: no token, no login URL.
+---   A TERM signal during a turn waits for the turn to end, up to ten
+---   minutes, so an agent can rebuild serve and signal it, and a service
+---   manager that restarts it goes on with the same session.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
