@@ -4,8 +4,8 @@
 --- sandboxed worker, and CI's) checks that its child runs its own core;
 --- the copy a root caller's child runs (/run/cosmic-sandbox-cores) is
 --- checked only by a run as root unsandboxed (`COSMIC_TEST_SANDBOX=0`),
---- as cosmic/child_policy_user_test.tl's root cases are, until a leg of
---- CI runs as root.
+--- as cosmic/child_policy_user_test.tl's root cases are: CI's linux-x86_64
+--- leg does so in .github/scripts/root-tests.sh.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -60,6 +60,16 @@ end
 local function test_this_program_runs_under_a_policy_that_grants_none_of_it(tmp: string)
   local work = scripted(tmp, 'print("ran")\n')
   local result = ran({ work .. "/run.tl" }, { grants = { { path = work, letters = "rwc" } } }, work)
+  assert(result.code == 0 and result.stdout == "ran\n", tostring(result.code) .. ": " ..
+      tostring(result.stdout) .. tostring(result.stderr))
+end
+
+--- As root, `isolate` proc runs the child as a user of one id in a namespace
+--- of its own, where the leaf of root's copy of the core shows as the
+--- overflow uid: startup takes root's 0555 copy there, hashed on every start.
+local function test_this_program_runs_in_a_process_space_of_its_own(tmp: string)
+  local work = scripted(tmp, 'print("ran")\n')
+  local result = ran({ work .. "/run.tl" }, { isolate = { "proc" }, grants = { { path = work, letters = "rwc" } } }, work)
   assert(result.code == 0 and result.stdout == "ran\n", tostring(result.code) .. ": " ..
       tostring(result.stdout) .. tostring(result.stderr))
 end

@@ -587,6 +587,23 @@
           shell: "leg-shell --root {0}",
           run: "sh .github/scripts/run-local-proof.sh",
         },
+        # The root caller's sandbox paths, which no sandboxed worker (never
+        # root) runs: a short list of modules as root, unsandboxed, on the
+        # tool the build step made (.github/scripts/root-tests.sh). On pull
+        # requests too, so a root-only refusal fails before the queue.
+        {
+          name: "name the built tool for the root tests",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'suite')",
+          "working-directory": ".",
+          run: "echo \"COSMIC_ROOT_TOOL=$(bin/cosmic-bootstrap --standalone build/paths.tl \"$PWD\")/bin/cosmic\" >> \"$GITHUB_ENV\"",
+        },
+        {
+          name: "run the root caller's tests as root",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'suite')",
+          "working-directory": ".",
+          shell: "leg-shell --root {0}",
+          run: "sh .github/scripts/root-tests.sh",
+        },
         # The macOS leg's darwin-branch tests, which stand on no verdict
         # (ci/darwin-tests.txt).
         {
