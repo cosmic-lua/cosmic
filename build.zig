@@ -2272,7 +2272,10 @@ fn vendorLibraries(
             std.process.exit(1);
         }
     }
-    for (libraries.items) |library| harden(b, library.root_module, configuration);
+    for (libraries.items) |library| {
+        harden(b, library.root_module, configuration, library.name);
+        if (linkTimeOptimized(library.root_module.resolved_target.?.result, configuration)) library.lto = .full;
+    }
     return libraries.items;
 }
 
@@ -2358,28 +2361,58 @@ fn ownCoreFiles(b: *std.Build, configuration: Configuration, portable_startup_te
 /// The checked core is left as it is: its sanitizers catch what these
 /// would hide, and zeroed locals would hide an uninitialized read.
 /// The flags go first, so a file's own flags can override one.
-fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration) void {
+var harden_list: ?[]const u8 = null;
+var harden_read = false;
+fn hardenOff(b: *std.Build, token: []const u8) bool {
+    if (!harden_read) {
+        harden_read = true;
+        harden_list = b.option([]const u8, "harden-off", "EXPERIMENT: comma list of hardening to leave off");
+    }
+    const list = harden_list orelse return false;
+    if (std.mem.eql(u8, list, "all")) return true;
+    var it = std.mem.splitScalar(u8, list, ',');
+    while (it.next()) |t| if (std.mem.eql(u8, t, token)) return true;
+    return false;
+}
+
+fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration, name: []const u8) void {
     if (configuration.sanitize) return;
     const t = mod.resolved_target.?.result;
-    mod.stack_protector = true;
-    if (t.os.tag == .linux) mod.pic = true;
+    const skipped = hardenOff(b, b.fmt("skip:{s}", .{name})) or (!std.mem.eql(u8, name, "core") and hardenOff(b, "skip:libs"));
+    mod.stack_protector = !hardenOff(b, "ssp") and !skipped;
+    if (skipped) {
+        if (t.os.tag == .linux and !hardenOff(b, "pic")) mod.pic = true;
+        return;
+    }
+    if (t.os.tag == .linux and !hardenOff(b, "pic")) mod.pic = true;
     var flags: std.ArrayList([]const u8) = .empty;
-    flags.append(b.allocator, "-ftrivial-auto-var-init=zero") catch @panic("OOM");
+    if (t.os.tag == .linux and hardenOff(b, "usepie") and !hardenOff(b, "pic")) flags.append(b.allocator, "-fPIE") catch @panic("OOM");
+    flags.append(b.allocator, if (hardenOff(b, "ssp") or hardenOff(b, b.fmt("ssp@{s}", .{name}))) "-fno-stack-protector" else if (hardenOff(b, "sspbasic")) "-fstack-protector" else "-fstack-protector-strong") catch @panic("OOM");
+    if (!hardenOff(b, "init") and !hardenOff(b, b.fmt("init@{s}", .{name}))) flags.append(b.allocator, "-ftrivial-auto-var-init=zero") catch @panic("OOM");
     // Darwin's clang has no stack-clash probes; its kernel's guard pages
     // and the 16 KiB pages that hold them are what it has.
-    if (t.os.tag == .linux) flags.append(b.allocator, "-fstack-clash-protection") catch @panic("OOM");
+    if (t.os.tag == .linux and !hardenOff(b, "clash") and !hardenOff(b, b.fmt("clash@{s}", .{name}))) flags.append(b.allocator, "-fstack-clash-protection") catch @panic("OOM");
     // TODO: landing pads (BTI, IBT) and shadow stacks once the link
     // marks the core with them: the kernel enforces them only for a
     // program whose GNU property note says so, and the note is written
     // only when every object has it, so musl, compiler-rt and the Zig
     // code leave the core unmarked and the pads would be dead weight.
-    if (t.cpu.arch == .aarch64 and t.os.tag == .linux) flags.append(b.allocator, "-mbranch-protection=pac-ret") catch @panic("OOM");
+    if (t.cpu.arch == .aarch64 and t.os.tag == .linux and !hardenOff(b, "pac")) flags.append(b.allocator, "-mbranch-protection=pac-ret") catch @panic("OOM");
     const extra = flags.items;
     for (mod.link_objects.items) |object| switch (object) {
         .c_source_file => |file| file.flags = std.mem.concat(b.allocator, []const u8, &.{ extra, file.flags }) catch @panic("OOM"),
         .c_source_files => |files| files.flags = std.mem.concat(b.allocator, []const u8, &.{ extra, files.flags }) catch @panic("OOM"),
         else => {},
     };
+}
+
+/// The release core and its vendored libraries are linked with LTO on Linux,
+/// where zig links with LLD. Zig's Mach-O linker cannot do LTO ("LTO requires
+/// using LLD"), so the macOS cores are not. LTO more than pays for the
+/// hardening of [`harden`]: with it the Lua-heavy benches run faster than an
+/// unhardened core without it.
+fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
+    return !configuration.sanitize and target.os.tag == .linux;
 }
 
 fn coreOptimize(configuration: Configuration) std.lang.Optimize {
@@ -2448,8 +2481,13 @@ fn core(
 
     // The core sees the library through the same configuration it was
     // built with, or the headers would describe another library.
+    // `-fno-lto`: a native object LTO cannot see into. The coverage check
+    // compares a core's two links block by block, and LTO inlines the core's
+    // own C differently when the map beside it changes; the vendored
+    // libraries, which hold the time, are still optimized together.
     const core_flags = own_c ++ [_][]const u8{
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+        "-fno-lto",
     } ++ mbedtls_config;
     // Only the core's own C is instrumented: the vendored libraries have
     // their own tests, and their blocks would outnumber the core's.
@@ -2485,21 +2523,22 @@ fn core(
     // same order: the table is data and adds none.
     switch (native_coverage) {
         .off => {},
-        .first_link => sources.own.add(empty_map, &.{"core/coverage_map_empty.c"}, &.{ "-std=c11", debug_dir }),
+        .first_link => sources.own.add(empty_map, &.{"core/coverage_map_empty.c"}, &.{ "-std=c11", debug_dir, "-fno-lto" }),
         // No debug information for the generated map: it is data, and its
         // file's name is its zig-cache output directory, new on every
         // relink, which would move the checked core's bytes with it.
-        .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0" } }),
+        .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0", "-fno-lto" } }),
     }
 
-    harden(b, mod, configuration);
+    harden(b, mod, configuration, "core");
     const exe = b.addExecutable(.{
         .name = "cosmic-core",
         .root_module = mod,
     });
     // A release core on Linux is a static PIE, so ASLR moves its code and
     // data as it moves the stack's; on macOS every executable is one.
-    if (!configuration.sanitize and target.result.os.tag == .linux) exe.pie = true;
+    if (!configuration.sanitize and target.result.os.tag == .linux and !hardenOff(b, "pie")) exe.pie = true;
+    if (linkTimeOptimized(target.result, configuration)) exe.lto = .full;
     // One section per function and per object, so the linker's garbage
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one
