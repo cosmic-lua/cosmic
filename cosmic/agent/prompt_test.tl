@@ -73,6 +73,10 @@ local function test_the_prompt_names_the_tools_offered_and_whether_programs_run(
   local quiet = Prompt.build("/", {})
   assert(quiet:find("bash", 1, true) == nil and quiet:find("- Tools may run in a sandbox", 1, true) ~= nil, quiet)
   assert(Prompt.build("/", {}, { tools = {} }):find("<tools>", 1, true) == nil)
+  -- A GitHub credential adds how a snippet pushes and opens a pull request, under its prefix; none, no word of it.
+  local github = Prompt.build("/w", {}, { github = "bot/" })
+  assert(github:find('Host.git_push("bot/name") pushes HEAD to a new branch of the origin', 1, true) ~= nil, github)
+  assert(quiet:find("git_push", 1, true) == nil and quiet:find("github_pr", 1, true) == nil, quiet)
 end
 
 -- The whole prompt, byte for byte: the template's trim markers decide each
