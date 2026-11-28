@@ -3,6 +3,7 @@
 
 local Json = require("cosmic.json")
 local Serve = require("build.agent_serve")
+local type Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
 
@@ -17,12 +18,29 @@ local record Fixture
   hang_up: function()
 end
 
-local function fixture(): Fixture
+--- Two kept sessions: 4 holds a call and its result, and every other id is missing.
+local LIBRARY <const>: Serve.Library = {
+  list = function(): {Sessions.Summary}?, string
+    return { { id = 4, started = "2026-11-28 18:00:00", model = "m", messages = 3, first = "hi", cost = 0.5, context = 9 },
+      { id = 2, started = "2026-11-27 10:00:00", model = "m", messages = 1, first = "<b>x</b>", cost = 0, context = 1 } }, ""
+  end,
+  load = function(id: integer): Sessions.Loaded?, string
+    if id ~= 4 then return nil, "no session " .. tostring(id) end
+    return { model = "m", restarts = 0, ended = false, messages = {
+      { role = "user", content = "hi" },
+      { role = "assistant", content = { { type = "tool_use", id = "t1", name = "run", input = { code = "1" } } } },
+      { role = "user", content = { { type = "tool_result", tool_use_id = "t1", content = "1" } } },
+    } }, ""
+  end,
+}
+
+local function fixture(library?: Serve.Library): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
     token = TOKEN,
     port = 8765,
+    library = library or LIBRARY,
     send = function(line: string): boolean, string
       if not open then return false, "gone" end
       sent[#sent + 1] = line
@@ -243,5 +261,84 @@ local function test_the_script_writes_no_markup()
     for _, word in ipairs({ "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(" }) do
       assert(script:find(word, 1, true) == nil, word)
     end
+  end)
+end
+
+local function test_the_manifest_and_icon_open_without_the_cookie()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    local manifest = get(client, "/manifest.webmanifest")
+    assert(manifest.status == 200 and manifest.headers["content-type"] == "application/manifest+json")
+    local parsed = assert(Json.decode_object(manifest.body))
+    assert(parsed["start_url"] == "/" and parsed["display"] == "standalone")
+    local icon = get(client, "/icon.svg")
+    assert(icon.status == 200 and icon.headers["content-type"] == "image/svg+xml" and icon.body:find("<svg", 1, true) ~= nil)
+    for _, path in ipairs({ "/sw.js", "/sessions", "/sessions/4" }) do
+      assert(get(client, path).status == 401, path)
+    end
+  end)
+end
+
+local function test_the_worker_keeps_only_the_shell()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local worker = get(client, "/sw.js")
+    assert(worker.status == 200 and worker.headers["content-type"] == "text/javascript; charset=utf-8")
+    assert(worker.body:find('"/events"', 1, true) == nil and worker.body:find('"/command"', 1, true) == nil, worker.body)
+    assert(worker.body:find('method !== "GET"', 1, true) ~= nil)
+    assert(get(client, "/").body:find('rel="manifest"', 1, true) ~= nil)
+  end)
+end
+
+local function test_the_page_lists_the_kept_sessions()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/sessions")
+    assert(res.status == 200 and res.headers["cache-control"] == "no-store", tostring(res.status))
+    local list = Json.decode_array(res.body)!
+    local first, second = Json.object_of(list[1])!, Json.object_of(list[2])!
+    assert(#list == 2 and first["id"] == 4 and first["first"] == "hi" and second["first"] == "<b>x</b>")
+  end)
+end
+
+local function test_the_page_shows_one_kept_session()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/sessions/4")
+    assert(res.status == 200, tostring(res.status))
+    local got = assert(Json.decode_object(res.body))
+    assert(got["id"] == 4 and got["ended"] == false and #Json.array_of(got["messages"])! == 3)
+    assert(get(client, "/sessions/9").status == 404)
+    assert(get(client, "/sessions/x").status == 404)
+    assert(get(client, "/sessions/1e3").status == 404)
+  end)
+end
+
+local function test_sessions_that_cannot_be_read_say_why()
+  local fx = fixture({
+    list = function(): {Sessions.Summary}?, string return nil, "no data directory" end,
+    load = function(_id: integer): Sessions.Loaded?, string return nil, "no data directory" end,
+  })
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/sessions")
+    assert(res.status == 500 and res.body:find("no data directory", 1, true) ~= nil, res.body)
+  end)
+end
+
+local function test_no_sessions_are_an_empty_list()
+  local fx = fixture({
+    list = function(): {Sessions.Summary}?, string return {}, "" end,
+    load = function(_id: integer): Sessions.Loaded?, string
+      return { model = "m", restarts = 0, ended = true, messages = {} }, ""
+    end,
+  })
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(get(client, "/sessions").body == "[]")
+    assert(get(client, "/sessions/1").body:find('"messages":[]', 1, true) ~= nil)
   end)
 end

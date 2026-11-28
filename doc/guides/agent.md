@@ -569,6 +569,11 @@ written before it is shown.
   with a secret token; open it once and the browser keeps a cookie. The
   page sends prompts, steers and stops a turn. Close the page and the
   session goes on; reopen it and the page shows what happened.
+  Sessions lists the sessions kept in this directory, and shows one
+  read only. Where the last turn did not finish, the page offers to
+  finish it. The browser can install the page as an app. The token
+  and cookie are new each run, so open the printed URL again after a
+  restart.
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a

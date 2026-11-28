@@ -9,7 +9,8 @@
 ---
 --- Who may use the page: whoever holds the token that `serve` printed in
 --- its URL. `/login?token=...` swaps the token for a cookie of this server
---- (HttpOnly, SameSite=Strict), and every other path needs that cookie.
+--- (HttpOnly, SameSite=Strict), and every other path needs that cookie,
+--- but the manifest and icon, which a browser fetches without it.
 --- A request must name this machine's loopback as its Host, and a command
 --- must come from the page itself (a custom header, and an Origin that is
 --- this server's).
@@ -30,6 +31,7 @@ local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
+local type Sessions = require("cosmic.agent.sessions")
 
 local record Serve
   --- What [`Serve.build`] takes.
@@ -41,6 +43,15 @@ local record Serve
     send: function(line: string): boolean, string
     --- The port the page is served at, which its Origin names.
     port: integer
+    --- The kept sessions the page may show.
+    library: Serve.Library
+  end
+
+  --- What the page reads of the kept sessions: the newest of this
+  --- directory, and one by its id. Each is nil and why where it cannot.
+  record Library
+    list: function(): {Sessions.Summary}?, string
+    load: function(id: integer): Sessions.Loaded?, string
   end
 
   --- A built page.
@@ -68,7 +79,7 @@ local record Serve
   build: function(options: Serve.Options): Serve.Built
   --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
   --- or a signal comes. `say` writes a line to the person.
-  main: function(command: {string}, port: integer, say: function(line: string)): integer
+  main: function(command: {string}, port: integer, say: function(line: string), library: Serve.Library): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
@@ -82,12 +93,18 @@ local INDEX <const> = [==[<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a60ff">
 <title>cosmic agent</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header><strong>cosmic agent</strong> <span id="session"></span><span id="status"></span></header>
+<header><strong>cosmic agent</strong> <span id="session"></span><span id="status"></span>
+<button id="sessions" type="button">Sessions</button></header>
+<nav id="list" hidden></nav>
 <main id="log" aria-live="polite"></main>
+<main id="past" hidden></main>
 <form id="form">
 <textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
 <div class="row">
@@ -110,13 +127,21 @@ local STYLE <const> = [==[
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg);
   display: flex; flex-direction: column; height: 100dvh; }
-header { padding: 8px 16px; border-bottom: 1px solid var(--line); }
-header span { color: var(--dim); margin-left: 12px; font-size: 14px; }
+header { padding: 8px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
+header span { color: var(--dim); font-size: 14px; }
+header #sessions { margin-left: auto; padding: 2px 12px; font-size: 14px; }
+nav#list { border-bottom: 1px solid var(--line); max-height: 40dvh; overflow-y: auto; padding: 8px 16px;
+  display: flex; flex-direction: column; gap: 4px; }
+nav#list button { text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav#list button:hover { background: var(--tool); }
+nav#list small { color: var(--dim); margin-right: 8px; }
 main { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .msg { max-width: 48rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; background: var(--me); padding: 8px 12px; border-radius: 12px; }
 .msg.bad { color: var(--bad); }
 .note { color: var(--dim); font-size: 14px; }
+.note button { margin-left: 8px; padding: 2px 12px; font-size: 14px; }
 details.tool { max-width: 48rem; background: var(--tool); border-radius: 8px; padding: 4px 12px; }
 details.tool summary { cursor: pointer; color: var(--dim); font-size: 14px; }
 details.tool.bad summary { color: var(--bad); }
@@ -136,8 +161,11 @@ button:disabled { opacity: .5; cursor: default; }
 local SCRIPT <const> = [==[
 "use strict";
 const $ = (id) => document.getElementById(id);
-const log = $("log"), form = $("form"), box = $("text"), send = $("send"), abort = $("abort");
-let busy = false, cost = 0, tokens = 0, tools = new Map();
+const log = $("log"), past = $("past"), list = $("list"), form = $("form"), box = $("text");
+const send = $("send"), abort = $("abort");
+let busy = false, cost = 0, tokens = 0, resume = null;
+const tools = new Map();
+const LIMIT = 4000;
 
 function setBusy(on) {
   busy = on;
@@ -146,17 +174,17 @@ function setBusy(on) {
   $("status").textContent = on ? "working..." : "";
 }
 
-function add(cls, text) {
+function add(cls, text, into = log) {
   const el = document.createElement("div");
   el.className = "msg " + cls;
   el.textContent = text;
-  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
-  log.appendChild(el);
-  if (stick) log.scrollTop = log.scrollHeight;
+  const stick = into.scrollTop + into.clientHeight >= into.scrollHeight - 40;
+  into.appendChild(el);
+  if (stick) into.scrollTop = into.scrollHeight;
   return el;
 }
 
-function tool(id, name, input) {
+function toolBox(name, input, into) {
   const d = document.createElement("details");
   d.className = "tool";
   const s = document.createElement("summary");
@@ -164,9 +192,9 @@ function tool(id, name, input) {
   const pre = document.createElement("pre");
   pre.textContent = input && typeof input.code === "string" ? input.code : JSON.stringify(input, null, 2);
   d.append(s, pre);
-  log.appendChild(d);
-  log.scrollTop = log.scrollHeight;
-  tools.set(id, d);
+  into.appendChild(d);
+  into.scrollTop = into.scrollHeight;
+  return d;
 }
 
 function textOf(content) {
@@ -175,36 +203,61 @@ function textOf(content) {
   return content.filter((b) => b && b.type === "text").map((b) => b.text).join("\n");
 }
 
-function onMessage(m) {
+function output(d, r) {
+  if (r.is_error) d.classList.add("bad");
+  const out = textOf(r.content);
+  if (!out) return;
+  const pre = document.createElement("pre");
+  pre.textContent = out.length > LIMIT ? out.slice(0, LIMIT) + "\n... " + (out.length - LIMIT) + " more bytes" : out;
+  d.appendChild(pre);
+}
+
+// Draws one message into `into`; `boxes` maps a tool_use id to its box, so a result finds its call.
+function draw(m, into, boxes) {
+  const blocks = Array.isArray(m.content) ? m.content : [];
   if (m.role === "assistant") {
     const t = textOf(m.content);
-    if (t) add("assistant", t);
-    if (Array.isArray(m.content)) for (const b of m.content) if (b && b.type === "tool_use") tool(b.id, b.name, b.input);
-    return;
+    if (t) add("assistant", t, into);
+    for (const b of blocks) if (b && b.type === "tool_use") boxes.set(b.id, toolBox(b.name, b.input, into));
+    return "assistant";
   }
-  const results = Array.isArray(m.content) ? m.content.filter((b) => b && b.type === "tool_result") : [];
+  const results = blocks.filter((b) => b && b.type === "tool_result");
   if (results.length > 0) {
     for (const r of results) {
-      const d = tools.get(r.tool_use_id);
-      tools.delete(r.tool_use_id);
-      if (d && r.is_error) d.classList.add("bad");
-      const out = textOf(r.content);
-      if (d && out) {
-        const pre = document.createElement("pre");
-        pre.textContent = out.length > 4000 ? out.slice(0, 4000) + "\n... " + (out.length - 4000) + " more bytes" : out;
-        d.appendChild(pre);
-      }
+      const d = boxes.get(r.tool_use_id);
+      boxes.delete(r.tool_use_id);
+      if (d) output(d, r);
     }
-    return;
+    return "results";
   }
-  add("user", textOf(m.content));
-  setBusy(true);
+  add("user", textOf(m.content), into);
+  return "user";
+}
+
+function dropResume() {
+  if (resume) resume.remove();
+  resume = null;
+}
+
+function offerResume() {
+  dropResume();
+  resume = add("note", "This session's last turn did not finish.");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = "Finish it";
+  b.addEventListener("click", async () => { if (await command({ type: "resume" })) { dropResume(); setBusy(true); } });
+  resume.appendChild(b);
 }
 
 function onEvent(e) {
   switch (e.type) {
-    case "session": $("session").textContent = "session " + e.id; break;
-    case "message": onMessage(e.message); break;
+    case "session":
+      $("session").textContent = "session " + e.id;
+      if (e.unfinished) offerResume();
+      break;
+    case "message":
+      if (draw(e.message, log, tools) === "user") { dropResume(); setBusy(true); }
+      break;
     case "blocked": add("note", "blocked: " + e.name + ": " + e.reason); break;
     case "request": {
       const r = e.request || {};
@@ -215,6 +268,7 @@ function onEvent(e) {
     }
     case "end":
       setBusy(false);
+      dropResume();
       if (!e.ok) add("bad", e.error || "the turn failed");
       break;
     case "error": add("bad", e.error); break;
@@ -228,6 +282,8 @@ events.addEventListener("agent", (ev) => {
   try { onEvent(JSON.parse(ev.data)); } catch (err) { add("bad", String(err)); }
 });
 events.addEventListener("reset", () => location.reload());
+events.addEventListener("open", () => { if (!busy) $("status").textContent = ""; });
+events.addEventListener("error", () => { $("status").textContent = "not connected"; });
 
 async function command(body) {
   const res = await fetch("/command", {
@@ -239,6 +295,56 @@ async function command(body) {
   return res.ok;
 }
 
+async function getJson(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error((await res.text()).trim());
+  return res.json();
+}
+
+function showLive() {
+  past.hidden = true;
+  log.hidden = false;
+  form.hidden = false;
+}
+
+async function showPast(s) {
+  list.hidden = true;
+  let got;
+  try { got = await getJson("/sessions/" + s.id); } catch (err) { add("bad", String(err.message || err)); return; }
+  past.replaceChildren();
+  const top = add("note", "session " + got.id + (got.model ? " (" + got.model + ")" : "") + ", read only", past);
+  const back = document.createElement("button");
+  back.type = "button";
+  back.id = "live";
+  back.textContent = "Back to this session";
+  back.addEventListener("click", showLive);
+  top.appendChild(back);
+  const boxes = new Map();
+  for (const m of Array.isArray(got.messages) ? got.messages : []) draw(m, past, boxes);
+  log.hidden = true;
+  form.hidden = true;
+  past.hidden = false;
+}
+
+$("sessions").addEventListener("click", async () => {
+  if (!list.hidden) { list.hidden = true; return; }
+  let all;
+  try { all = await getJson("/sessions"); } catch (err) { add("bad", String(err.message || err)); return; }
+  if (!Array.isArray(all)) all = [];
+  list.replaceChildren();
+  if (all.length === 0) add("note", "no sessions kept in this directory yet", list);
+  for (const s of all) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const when = document.createElement("small");
+    when.textContent = "#" + s.id + " " + (s.started || "");
+    b.append(when, document.createTextNode(s.first || "(no prompt)"));
+    b.addEventListener("click", () => showPast(s));
+    list.appendChild(b);
+  }
+  list.hidden = false;
+});
+
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = box.value;
@@ -249,7 +355,62 @@ box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
 });
 abort.addEventListener("click", () => command({ type: "abort" }));
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 ]==]
+
+--- The service worker: it keeps the page's shell, so the installed app opens
+--- (and says the server is gone) when the server is not running. It asks the
+--- network first, so a page never runs an old script while the server is up.
+--- Events, commands and sessions always go to the network.
+local WORKER <const> = [==[
+"use strict";
+const CACHE = "cosmic-agent-v1";
+const SHELL = ["/", "/app.js", "/app.css", "/icon.svg", "/manifest.webmanifest"];
+
+self.addEventListener("install", (ev) => {
+  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (ev) => {
+  ev.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener("fetch", (ev) => {
+  const url = new URL(ev.request.url);
+  if (ev.request.method !== "GET" || url.origin !== self.location.origin || !SHELL.includes(url.pathname)) return;
+  ev.respondWith(fetch(ev.request).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(ev.request, copy)); }
+    return res;
+  }).catch(() => caches.match(ev.request)));
+});
+]==]
+
+-- TODO: add PNG icons (192 and 512) if a browser will not install the app from the SVG alone.
+local MANIFEST <const> = [==[{
+  "name": "cosmic agent",
+  "short_name": "agent",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0a60ff",
+  "background_color": "#1c1c1e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
+]==]
+
+local ICON <const> = [==[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<rect width="64" height="64" rx="14" fill="#0a60ff"/>
+<circle cx="32" cy="32" r="14" fill="none" stroke="#fff" stroke-width="5"/>
+<circle cx="47" cy="17" r="5" fill="#fff"/>
+</svg>
+]==]
+
+--- The paths a request without the cookie may have: the login, and the
+--- manifest and icon, which a browser fetches without credentials.
+local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmanifest"] = true, ["/icon.svg"] = true }
 
 local TOPIC <const> = "agent"
 local MAX_COMMAND <const> = 256 * 1024
@@ -312,7 +473,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local function guard(inner: Web.Handler): Web.Handler
     return function(req: Web.Request): Web.Response
-      if req.path == "/login" or signed_in(req) then return inner(req) end
+      if OPEN[req.path] == true or signed_in(req) then return inner(req) end
       return Web.text("this page is for the URL that `cosmic agent serve` printed\n", { status = 401 })
     end
   end
@@ -344,6 +505,36 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/app.css", function(_req: Web.Request): Web.Response
       return asset(STYLE, "text/css; charset=utf-8")
+    end),
+    Web.get("/sw.js", function(_req: Web.Request): Web.Response
+      return asset(WORKER, "text/javascript; charset=utf-8")
+    end),
+    Web.get("/manifest.webmanifest", function(_req: Web.Request): Web.Response
+      return asset(MANIFEST, "application/manifest+json")
+    end),
+    Web.get("/icon.svg", function(_req: Web.Request): Web.Response
+      return asset(ICON, "image/svg+xml")
+    end),
+    Web.get("/sessions", function(_req: Web.Request): Web.Response
+      local list, why = options.library.list()
+      if list == nil then return Web.text("the sessions: " .. why .. "\n", { status = 500 }) end
+      local out: mut {Json.Value} = {}
+      for i, one in ipairs(list) do
+        out[i] = { id = one.id, started = one.started, model = one.model, messages = one.messages,
+          first = one.first, cost = one.cost, context = one.context }
+      end
+      return Web.json(Json.array(out), { headers = { ["cache-control"] = "no-store" } })
+    end),
+    Web.get("/sessions/:id", function(req: Web.Request): Web.Response
+      local given = req.params["id"] or ""
+      local id = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+      if id == nil then
+        return Web.text("a session's id is a number\n", { status = 404 })
+      end
+      local loaded, why = options.library.load(id)
+      if loaded == nil then return Web.text(why .. "\n", { status = 404 }) end
+      return Web.json({ id = id, model = loaded.model, ended = loaded.ended, messages = Json.array(loaded.messages) },
+        { headers = { ["cache-control"] = "no-store" } })
     end),
     Web.get("/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
@@ -421,7 +612,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 end
 
 --- A new random text, which only this process knows: the token of the URL.
-function Serve.main(command: {string}, port: integer, say: function(line: string)): integer
+function Serve.main(command: {string}, port: integer, say: function(line: string), library: Serve.Library): integer
   local token = random_text()
   local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   if child == nil then
@@ -433,6 +624,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local built = Serve.build{
     token = token,
     port = port,
+    library = library,
     send = function(line: string): boolean, string
       if over then return false, "its process ended" end
       local ok, trouble = stdin:write(line .. "\n")

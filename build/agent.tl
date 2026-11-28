@@ -101,6 +101,7 @@ local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
+local type Serve = require("build.agent_serve")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -1340,7 +1341,27 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       command[#command + 1] = word
     end
   end
-  return require("build.agent_serve").main(command, port, r.complain)
+  -- Each read opens the store and closes it again, so the page holds no handle while the child writes.
+  local here = cwd(r)
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local list, list_why = Sessions.list(db, here, 50)
+      local _, _ = db:close()
+      if list == nil then return nil, list_why end
+      return list, ""
+    end,
+    load = function(id: integer): Sessions.Loaded?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local loaded, load_why = Sessions.load(db, id)
+      local _, _ = db:close()
+      if loaded == nil then return nil, load_why end
+      return loaded, ""
+    end,
+  }
+  return require("build.agent_serve").main(command, port, r.complain, library)
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
