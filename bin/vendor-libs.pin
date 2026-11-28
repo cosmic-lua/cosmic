@@ -1,0 +1,4 @@
+key 99f07f5200c41a6dacc90f43bb8f865805bdbe470f7b749c3bf65864e0f31d6b
+aarch64-linux-musl https://github.com/cosmic-lua/cosmic/releases/download/vendor-libs-99f07f5200c41a6dacc90f43bb8f865805bdbe470f7b749c3bf65864e0f31d6b/vendor-libs-aarch64-linux-musl.tar.zst 28ca59ccaa8ac4f70c99eadef4cd7572258e5c93303988dc616638e4e187ca2e
+aarch64-macos https://github.com/cosmic-lua/cosmic/releases/download/vendor-libs-99f07f5200c41a6dacc90f43bb8f865805bdbe470f7b749c3bf65864e0f31d6b/vendor-libs-aarch64-macos.tar.zst 5dcd884cbd870ea394771189904e4282132d8e881e3a3bb8fe83d5a19746d874
+x86_64-linux-musl https://github.com/cosmic-lua/cosmic/releases/download/vendor-libs-99f07f5200c41a6dacc90f43bb8f865805bdbe470f7b749c3bf65864e0f31d6b/vendor-libs-x86_64-linux-musl.tar.zst 9000d5fc7c22c5ea0e540c2021c6a585585651f90620b1533de7060409ebe26a
