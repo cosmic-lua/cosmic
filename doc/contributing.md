@@ -94,6 +94,11 @@ conflict with the parent's squash.
 - a change to a harness module needs nothing recorded: every key holds
   the harness's code. see "changing the harness" in [`doc/testing.md`]
   for the `epoch` bump a change outside its code may need.
+- a change to how the running tool rebuilds itself (`build/reboot`,
+  `build/identity`, the seed, the startup handshake): `ci/run-local build
+  self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
+  on it, as only the full run-local does otherwise; about 3 minutes after the
+  build ([`ci/README.md`]).
 - a documentation-only edit needs no test run, but still
   `bin/cosmic fix` on the doc. comments follow [`doc/writing.md`].
 
