@@ -971,7 +971,9 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   local reply, stream_why = Streamed.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local words = piece.text
-    if words ~= nil and words ~= "" then tell(s, { kind = "delta", text = words, index = piece.index }) end
+    if words ~= nil and words ~= "" then
+      tell(s, { kind = "delta", text = words, index = piece.index })
+    end
   end)
   got.close()
   if reply == nil then
