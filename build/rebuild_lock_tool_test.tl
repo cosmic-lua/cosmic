@@ -135,6 +135,41 @@ local function test_a_second_run_waits_for_the_first_then_passes(tmp: string)
   assert(text:find("test: %d+ tests? passed in "), text)
 end
 
+--- Runs started at once, as an editor's, a watcher's and a terminal's are
+--- when the tool is stale, take the lock one at a time: each holds it
+--- from its first line to its last, and the others wait for it. This is
+--- the race the self-rebuild fixture's concurrent-runs case guards, with
+--- no rebuild: each run logs that it began, waits and logs that it ended,
+--- so holders that overlap show as two begins in a row.
+local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string)
+  local root = tmp .. "/project"
+  project(root, 0)
+  assert(build_paths.prepare(root))
+  local log = tmp .. "/held.log"
+  local script = 'local Fs = require("cosmic.fs") local Clock = require("cosmic.clock") ' ..
+    'local Poll = require("cosmic.poll") local lock = require("build.rebuild_lock") ' ..
+    'local took, why = lock.hold(' .. string.format("%q", root) .. ', "write", "test") ' ..
+    'assert(took ~= nil, why) ' ..
+    'assert(Fs.append(' .. string.format("%q", log) .. ', "begin\\n")) ' ..
+    'Poll.run(function() assert(Clock.sleep(Clock.ms(200))) end) ' ..
+    'assert(Fs.append(' .. string.format("%q", log) .. ', "end\\n")) lock.release()'
+  local children: mut {Child.Handle} = {}
+  for _ = 1, 3 do
+    local started = Test.cosmic({ "-e", script }, { timeout_ns = Clock.seconds(60), cwd = tmp,
+      env = Test.environment(), stdout = "capture", stderr = "capture" })
+    children[#children + 1] = assert(Child.start(started.argv, started.options))
+  end
+  local waited = 0
+  for _, child in ipairs(children) do
+    local result = assert(child:wait(Clock.seconds(60)))
+    assert(result.ok, "a run failed: " .. (result.stderr or ""))
+    if (result.stderr or ""):find("waiting for it", 1, true) then waited = waited + 1 end
+  end
+  local text = assert(Fs.read(log))
+  assert(text == string.rep("begin\nend\n", 3), text)
+  assert(waited >= 1, "no run waited for another")
+end
+
 --- A run lets its checkout's lock go however it ends: once it has
 --- failed, and once it is interrupted mid-run, a run after it takes the
 --- lock at once.
