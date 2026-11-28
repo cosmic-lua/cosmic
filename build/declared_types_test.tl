@@ -25,7 +25,9 @@ local test = require("build.test")
 local todo_scan = require("build.todo_scan")
 local TypeWatch = require("build.type_watch")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+-- The worker starts with every module of the tree it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
+Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "build", letters = "r" } } }
 
 --- Fails, listing what `during` met under build/, unless it met nothing.
 local function honest(what: string, fn: function())

@@ -28,9 +28,12 @@ local support = require("build.test_support_fixture")
 --- whose core a program it builds runs on.
 --- `store`: [`embed.database`] reads every `cosmic.*` module's rows, and
 --- `docs` searches them.
+-- The worker starts with every module of the tree it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 Test.policy{
   profiles = { "cosmic" },
   grants = {
+    { path = "build", letters = "r" },
     { path = "o/bin", letters = "rx" },
     { path = "vendor/cacert/", letters = "r" },
     { path = "vendor/tzdata/", letters = "r" },
