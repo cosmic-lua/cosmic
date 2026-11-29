@@ -47,6 +47,7 @@ local Proc = require("cosmic.proc")
 local progress = require("build.progress")
 local Sqlite = require("cosmic.sqlite")
 local tree_build = require("build.tree_checks.build")
+local tree_common = require("build.tree_checks.common")
 local tree_checked = require("build.tree_checks.checked")
 local tree_ci = require("build.tree_checks.ci")
 local tree_declares = require("build.tree_checks.declares")
@@ -557,11 +558,21 @@ end
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the plurals, public docs, rendered docs and doc references of those files,
 --- and their scopes, declarations, checker and untyped calls, judged against the modules they require and nothing else.
---- A file outside them, the help, and what only every file can tell wait for a run of the whole tree.
-function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string}): {string}
+--- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
+--- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
+function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string},
+                           fresh?: boolean): {string}
   local findings: mut {string} = {}
   for _, line in ipairs(tree_checks.named_plurals("", named)) do findings[#findings + 1] = line end
-  local db, projection_trouble = tree_build.projection(root, standing)
+  local db: Build? = nil
+  local projection_trouble = ""
+  if fresh == true then
+    local opened, open_trouble = Sqlite.open(build_paths.resolve(root).projection, { schema = build_schema.Build })
+    db = opened
+    if open_trouble ~= nil then projection_trouble = tostring(open_trouble) end
+  else
+    db, projection_trouble = tree_build.projection(root, standing)
+  end
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
     return findings
@@ -593,22 +604,27 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   -- ([`build.check_memo`]): what a run of the whole tree would find in them, minutes before it. The pipeline's
   -- comparison of the build's own compile waits for that run.
   local memo, _ = Sqlite.open(built.translate_check, { writable = true })
-  for _, line in ipairs(tree_checked.scoped(root, memo, nil, paths)) do
-    findings[#findings + 1] = "scopes: " .. line
-  end
-  for _, line in ipairs(tree_checked.declared(root, memo, nil, paths)) do
-    findings[#findings + 1] = "declarations: " .. line
-  end
-  for _, line in ipairs(tree_checked.checked(root, memo, nil, nil, paths)) do
-    findings[#findings + 1] = "checker: " .. line
-  end
-  for _, line in ipairs(tree_checked.untyped(root, memo, nil, paths)) do
-    findings[#findings + 1] = "untyped: " .. line
-  end
+  -- The four read the tree's sources and its bindings once between them. The syntax they shared and the memo are let
+  -- go of even when one of them fails, so a later run in this process reads the files afresh.
+  local ok, why = pcall(tree_common.holding, root, function()
+    for _, line in ipairs(tree_checked.scoped(root, memo, nil, paths)) do
+      findings[#findings + 1] = "scopes: " .. line
+    end
+    for _, line in ipairs(tree_checked.declared(root, memo, nil, paths)) do
+      findings[#findings + 1] = "declarations: " .. line
+    end
+    for _, line in ipairs(tree_checked.checked(root, memo, nil, nil, paths)) do
+      findings[#findings + 1] = "checker: " .. line
+    end
+    for _, line in ipairs(tree_checked.untyped(root, memo, nil, paths)) do
+      findings[#findings + 1] = "untyped: " .. line
+    end
+  end)
   tree_checked.release()
   if memo ~= nil then
     local _, _ = memo:close()
   end
+  if not ok then error(why, 0) end
   return findings
 end
 
