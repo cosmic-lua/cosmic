@@ -61,7 +61,7 @@ local function prove(argv: {string}): integer
 set -eu
 [ "$(id -u)" = "$PROOF_UID" ] && [ "$(id -g)" = "$PROOF_GID" ]
 grep -Eq '^Groups:[[:space:]]*$' /proc/self/status
-[ -z "$COSMIC_ZIG_CACHE_FROM" ]
+[ "$(cat "$COSMIC_ZIG_CACHE_FROM/entry")" = seeded ] && [ -w "$COSMIC_ZIG_CACHE_FROM/entry" ]
 [ -r "$SSL_CERT_FILE" ] && [ "$(cat "$SSL_CERT_FILE")" = ca-proof ]
 [ "$GIT_CONFIG_COUNT" = 2 ] && [ "$GIT_CONFIG_KEY_0" = proof.keep ]
 [ "$GIT_CONFIG_VALUE_0" = original ] && [ "$GIT_CONFIG_KEY_1" = safe.directory ]
@@ -86,6 +86,7 @@ printf 'error: fixture phase\n'
     local private = scratch .. "/private"
     assert(sys.mkdir(private, 0x1c0))
     assert(sys.mkdir(private .. "/seed", 0x1c0))
+    assert(Fs.write(private .. "/seed/entry", "seeded"))
     assert(Fs.write(private .. "/ca", "ca-proof", 0x180))
     local outside = scratch .. "/outside"
     assert(sys.mkdir(outside, 0x1ed))

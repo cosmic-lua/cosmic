@@ -439,8 +439,23 @@ local function execute(argv: {string}, program: string): integer
         string.format("%q", root .. "/ci/cosmic_ci/driver.tl") .. ", s.R_OK))", env), "driver access")
     if present(seed) and not probe("local s = require('cosmic.sys') assert(s.access(" ..
           string.format("%q", seed) .. ", s.R_OK | s.X_OK))", env).ok then
-      say(user .. " cannot read " .. seed .. "; the candidate builds without it")
-      seed = ""
+      -- Root reads the seed where the driver's user cannot (a private home
+      -- directory), so hand that user a copy; without one the candidate
+      -- builds cold, minutes slower.
+      local copy = state .. "/zig-seed"
+      say(user .. " cannot read " .. seed .. "; copying it to " .. copy)
+      local ok, why = pcall(function()
+        assert(Fs.remove_tree(copy))
+        assert(Fs.copy_tree(resolved(seed), copy))
+        reown(copy, true)
+      end)
+      if ok then
+        seed = copy
+      else
+        say("could not copy the seed (" .. tostring(why) .. "); the candidate builds without it")
+        local _, _ = Fs.remove_tree(copy)
+        seed = ""
+      end
     end
     local named_state = env["COSMIC_CI_LOCAL"]
     if named_state ~= nil and named_state ~= "" then
