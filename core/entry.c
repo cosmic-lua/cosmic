@@ -1,8 +1,12 @@
 #include "startup.h"
 
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <mimalloc.h>
+#endif
 
 #include "executable.h"
 #include "portable.h"
@@ -10,6 +14,15 @@
 
 int main (int argc, char **argv) {
 #if defined(__linux__)
+  /* mimalloc is a Linux core's malloc (build.zig's vendorLibraries), and
+   * this reference is what links it. It hands a freed page back to the
+   * kernel once the page has been free for this long, in milliseconds,
+   * where its own default is 1 s, times 4 for its arenas: a build forks
+   * its compile copies seconds apart, and each copy would hold and copy
+   * on write every page its parent had not yet handed back. At 10 ms a
+   * Lua loop that frees and allocates hundreds of megabytes ran no
+   * slower than at 1 s. MIMALLOC_PURGE_DELAY still overrides it. */
+  if (getenv("MIMALLOC_PURGE_DELAY") == NULL) mi_option_set(mi_option_purge_delay, 10);
   if (cosmic_sandbox_init_asked(argc, argv)) cosmic_sandbox_init();
 #endif
 #if defined(__APPLE__)
