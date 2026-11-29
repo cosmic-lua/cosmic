@@ -16,7 +16,7 @@
 --- [`cosmic.agent.anthropic`] is the Messages API and
 --- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
 --- through OpenAI's chat completions API. `cosmic agent` picks one with
---- `--provider`; a program sets `provider` of [`Agent.Options`].
+--- `--provider`; a program sets `provider` of [`cosmic.agent.Options`].
 ---
 ---     local Agent = require("cosmic.agent")
 ---     local OpenRouter = require("cosmic.agent.openrouter")
