@@ -1,0 +1,77 @@
+--- @public
+--- Where `cosmic agent` sends its conversation: a provider says how one
+--- request to a model's API is made and how its streamed reply is read.
+--- The conversation itself is kept in the Messages API's form whichever
+--- provider serves it, so a session goes on across providers.
+---
+--- A provider gives:
+---
+--- - `body`, the request's JSON, from an [`Provider.Input`];
+--- - `headers`, the request's headers, from those a credential signs with;
+--- - `message`, a streamed reply read as one Messages API message (its
+---   content blocks whole, a tool call's input decoded, its usage); and
+--- - `explain`, what a failed request's status and body say to the
+---   person (or the model) who must act on them.
+---
+--- [`cosmic.agent.anthropic`] is the Messages API and
+--- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
+--- through OpenAI's chat completions API. `cosmic agent` picks one with
+--- `--provider`; a program sets `provider` of [`Agent.Options`].
+---
+---     local Agent = require("cosmic.agent")
+---     local OpenRouter = require("cosmic.agent.openrouter")
+---     local sign = assert(OpenRouter.sign(Env.get))
+---     local agent = Agent.new({ provider = OpenRouter.provider, sign = sign, cwd = ".",
+---       model = "anthropic/claude-haiku-4.5" })
+
+local Json = require("cosmic.json")
+local Stream = require("cosmic.agent.stream")
+
+local record Provider
+  --- What one request is made from.
+  record Input
+    --- The model, as the provider names it.
+    model: string
+    --- How hard it thinks: low, medium, high, xhigh or max.
+    effort: string
+    --- The system prompt, which every session with the same project reads alike.
+    system: string
+    --- What follows the system prompt: the working directory and the MCP servers; "" for none.
+    where: string
+    --- The tools, as [`Tools.definitions`] gives them (the Messages API's form).
+    tools: Json.Value
+    --- The conversation, in the Messages API's form.
+    messages: {Json.Value}
+    --- The most the reply may be.
+    max_tokens: integer
+    --- Whether the reply is streamed; false only for a warming request.
+    stream: boolean
+    --- The id of the last reply, for a provider that diagnoses its cache; nil for none, "" to ask for it again.
+    last_reply?: string
+  end
+
+  --- The provider's name, as `--provider` says it.
+  name: string
+  --- The API's root, unless one is given.
+  base_url: string
+  --- Where a request goes, after the root.
+  path: string
+  --- The beta features a request asks for, kept with it; "" for none.
+  betas: string
+  --- Whether a request that asks for no reply keeps the conversation in the provider's cache.
+  warms: boolean
+  --- Whether a reply says why the cache missed, against the reply before.
+  diagnoses: boolean
+  --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
+  reports_cost: boolean
+  --- The request's headers, from those the credential signs with.
+  headers: function(signed: {string: string}): {string: string}
+  --- The request's body.
+  body: function(input: Provider.Input): {string: Json.Value}
+  --- The message a streamed reply says, or nil and why. `delta` is told of each piece as it comes.
+  message: function(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
+  --- What a request that failed with `status` and `body` says, for the one who reads it.
+  explain: function(status: integer, body: string): string
+end
+
+return Provider

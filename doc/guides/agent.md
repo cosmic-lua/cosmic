@@ -63,6 +63,20 @@ cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, 
 `cosmic docs cosmic.agent.auth` lists the other ways to sign in: an
 OAuth token, or Workload Identity Federation for CI with no stored key.
 
+To use OpenRouter instead, make a key at https://openrouter.ai/keys,
+export it as `OPENROUTER_API_KEY`, and name a model with its maker and name:
+
+```text
+export OPENROUTER_API_KEY="$(cat ~/.config/openrouter/key)"
+cosmic agent ask --model anthropic/claude-haiku-4.5 'hi'
+```
+
+A model name with a slash selects OpenRouter. `--provider
+anthropic|openrouter` or `COSMIC_AGENT_PROVIDER` sets it outright. The
+model must support tools. `cosmic docs cosmic.agent.openrouter` lists
+what differs: no compaction, no cache warming, and the cost is the one
+OpenRouter reports.
+
 ## a first question
 
 Go to the directory to work in, and ask:
