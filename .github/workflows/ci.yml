@@ -11,9 +11,8 @@
     # what main's daily run does, macOS only when it asks (`macos`).
     push: {branches: ["main"]},
     # A pull request runs a light check (linux-x86_64's leg, below, with the
-    # launcher fixtures where it changes what they check, the pinned CI
-    # driver's check where it changes ci/ or .github/, and macOS's suite
-    # once it is not a draft), which reports the `ci` check the merge queue
+    # launcher fixtures where it changes what they check, and macOS's
+    # suite once it is not a draft), which reports the `ci` check the merge queue
     # requires of it. Marking it ready (`ready_for_review`) runs it again.
     pull_request: {types: ["opened", "synchronize", "reopened", "ready_for_review"]},
     # main takes changes only through the merge queue, which waits on
@@ -119,8 +118,7 @@
     # the complete product, its regressions and its portable suite, the
     # bytes it ran uploaded for the join. The merge queue runs what main's
     # push runs on Linux, so a commit that breaks a push breaks its queue
-    # entry first: the same three legs and the checked jobs, and the `driver`
-    # job's check of the pinned CI driver. Each queue leg is two jobs at
+    # entry first: the same three legs and the checked jobs. Each queue leg is two jobs at
     # once, so an entry takes about as long as the longer half: its
     # native suite (part `suite`), and assemble, the regressions, the
     # portable suite and the product (part `product`); the tree's format
