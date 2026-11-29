@@ -2,8 +2,11 @@
 ---
 --- A row has a key that survives line moves: its path, a `#`, and the first
 --- ten hex digits of the SHA-256 of its text with the case and the spaces
---- normalized. A second TODO with the same text in the same file gets
---- `.2`, `.3` and so on. An item keeps the key of the TODO it tracks in
+--- normalized. TODOs with the same text in the same file are told apart by
+--- the line that follows each (the first that is neither blank nor part of a
+--- TODO): `.` and the first four hex digits of its hash. Deleting one of
+--- them leaves the key of the others as it was. Two with the same line after
+--- them get `.2`, `.3` and so on past the first. An item keeps the key of the TODO it tracks in
 --- `code_ref`, so a later read of the tree tells whether the TODO is
 --- still there.
 
@@ -31,6 +34,9 @@ local record Code
     date: string
     --- The abbreviated commit, or "".
     commit: string
+    --- The first line after the TODO that is neither blank nor part of a
+    --- TODO, or nil where it is not known. It tells a repeated TODO from its twins.
+    after?: string
   end
 
   --- What the tree says about one key.
@@ -62,13 +68,28 @@ end
 --- @param found the TODOs
 function Code.rows(found: {Code.Source}): {Code.Row}
   local rows: mut {Code.Row} = {}
-  local seen: mut {string: integer} = {}
+  local bases: mut {string} = {}
+  local total: mut {string: integer} = {}
   for _, each in ipairs(found) do
     local base = Code.key(each.path, each.text)
-    local count = (seen[base] or 0) + 1
-    seen[base] = count
+    bases[#bases + 1] = base
+    total[base] = (total[base] or 0) + 1
+  end
+  local seen: mut {string: integer} = {}
+  for index, each in ipairs(found) do
+    local base = assert(bases[index], "every TODO has a base key")
+    local key = base
+    if (total[base] or 1) > 1 then
+      local after = each.after
+      if after ~= nil then
+        key = base .. "." .. Hash.hex_sha256(normal(after)):sub(1, 4)
+      end
+      local count = (seen[key] or 0) + 1
+      seen[key] = count
+      if count > 1 then key = key .. "." .. tostring(count) end
+    end
     rows[#rows + 1] = {
-      key = (if count == 1 then base else base .. "." .. tostring(count) end), path = each.path,
+      key = key, path = each.path,
       line = each.line, date = each.date, commit = each.commit, text = each.text,
     }
   end
@@ -134,7 +155,8 @@ end
 --- @param title the title of the item that tracks it, or nil
 --- @param most the most bytes of text shown
 function Code.line(row: Code.Row, title: string?, most: integer): string
-  local stamp = (if row.date ~= "" then " " .. row.date .. " " .. row.commit else "" end)
+  local stamp = (if row.date ~= "" then " " .. row.date .. " " .. row.commit
+    elseif row.commit ~= "" then " ? " .. row.commit else "" end)
   local mark = (if title ~= nil then " [item " .. title .. "]" else " [no item]" end)
   return row.path .. ":" .. tostring(row.line) .. stamp .. mark .. " " .. short(row.text, most) .. "  {" .. row.key .. "}"
 end
@@ -157,6 +179,13 @@ end
 function Code.state(rows: {Code.Row}, key: string, alike: function(string, string): number, said: string): Code.Found
   local row = Code.find(rows, key)
   if row ~= nil then return { state = "present", row = row } end
+  -- A repeated TODO's key ends in what follows it; with its twins gone it
+  -- has the plain key, and is the same TODO.
+  local plain = key:match("^(.-#%x%x%x%x%x%x%x%x%x%x)%.")
+  if plain ~= nil then
+    local sole = Code.find(rows, plain)
+    if sole ~= nil then return { state = "present", row = sole } end
+  end
   local path = key:match("^(.-)#")
   local best: Code.Row? = nil
   local best_score = 0.0

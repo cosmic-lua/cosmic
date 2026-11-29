@@ -223,7 +223,7 @@ local function test_render_marks_unblamed_and_boundary_rows()
   row.commit = "0123456789abcdef0123456789abcdef01234567"
   row.author_time = 1700000000
   row.boundary = true
-  assert(todos.render(row) == "a.tl:3: 2023-11-14 ^0123456 do it", todos.render(row))
+  assert(todos.render(row) == "a.tl:3: unknown    ^0123456 do it", todos.render(row))
 end
 
 --- A tree in no repository is listed unblamed without git: none is
@@ -696,4 +696,21 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   local through_env = invoke.run({ "todos", "list" }, { cwd = root,
     env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")), TODO_DIR = overlay } })
   assert(through_env.stdout:find("json-skip-bom", 1, true) ~= nil, through_env.stdout .. through_env.stderr)
+end
+
+--- A command's own `--help` is its text, not the top-level one; a
+--- recorded git output under testdata/todos_git/ is not listed.
+local function test_a_command_has_its_own_help_and_fixtures_are_not_listed(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/testdata/todos_git"))
+  assert(Fs.write(root .. "/a.tl", text({ "-- TODO: tidy the data reader once the pin moves" })))
+  assert(Fs.write(root .. "/testdata/todos_git/b.tl", text({ "-- TODO: a recorded line, not a real one" })))
+  local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
+  local listed = invoke.run({ "todos", "list" }, { cwd = root, env = env })
+  assert(listed.code == 0 and listed.stdout:find("a.tl:1: ", 1, true) ~= nil and
+      listed.stdout:find("recorded line", 1, true) == nil, listed.stdout .. listed.stderr)
+  local topic = invoke.run({ "todos", "--overlay", tmp, "help", "finding" }, { cwd = root, env = env })
+  assert(topic.code == 0 and topic.stdout:find("finding", 1, true) ~= nil, topic.stdout .. topic.stderr)
+  local code = invoke.run({ "todos", "code", "--help" }, { cwd = root, env = env })
+  assert(code.code == 0 and code.stdout:find("usage: cosmic todos code", 1, true) ~= nil, code.stdout .. code.stderr)
 end
