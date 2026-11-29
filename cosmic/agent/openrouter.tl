@@ -113,14 +113,20 @@ local function chat_messages(input: Provider.Input): {Json.Value}
     local role = message and message["role"]
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
-      local pictures: mut {Json.Value} = {}
+      local extras: mut {Json.Value} = {}
       for _, b in ipairs(blocks_of(message["content"])) do
         local block, _ = Json.to_object(b)
         local kind = block and block["type"]
         if block ~= nil and kind == "image" then
           local url = image_url(block["source"])
           if url ~= nil then
-            pictures[#pictures + 1] = { type = "image_url", image_url = { url = url } }
+            extras[#extras + 1] = { type = "image_url", image_url = { url = url } }
+          end
+        elseif block ~= nil and kind == "input_audio" then
+          local heard = Json.object_of(block["input_audio"])
+          local data, format = heard and heard["data"], heard and heard["format"]
+          if data is string and format is string then
+            extras[#extras + 1] = { type = "input_audio", input_audio = { data = data, format = format } }
           end
         elseif block ~= nil and kind == "tool_result" then
           local text = result_text(block["content"])
@@ -132,13 +138,13 @@ local function chat_messages(input: Provider.Input): {Json.Value}
           if said is string then words[#words + 1] = said end
         end
       end
-      if #pictures > 0 then
-        -- Parts, the words first: the text of a message that holds images.
+      if #extras > 0 then
+        -- Parts, the words first: the text of a message that holds images or audio.
         local parts: mut {Json.Value} = {}
         if #words > 0 then
           parts[#parts + 1] = { type = "text", text = table.concat(words, "\n") }
         end
-        for _, picture in ipairs(pictures) do parts[#parts + 1] = picture end
+        for _, extra in ipairs(extras) do parts[#parts + 1] = extra end
         out[#out + 1] = { role = "user", content = Json.array(parts) }
       elseif #words > 0 then
         out[#out + 1] = { role = "user", content = table.concat(words, "\n") }
@@ -408,6 +414,9 @@ local function explain(status: integer, text: string): string
   elseif (status == 404 or status == 400) and (told:lower():find("support image", 1, true) ~= nil or told:lower():find("image input", 1, true) ~= nil) then
     return "OpenRouter has no endpoint that takes images for this model (" .. at .. "): pick a model that does " ..
       "(https://openrouter.ai/models?input_modalities=image), or send the prompt without --image. " .. told
+  elseif (status == 404 or status == 400) and told:lower():find("no endpoints found", 1, true) ~= nil and told:lower():find("audio", 1, true) ~= nil then
+    return "OpenRouter has no endpoint that takes audio for this model (" .. at .. "): pick a model that does " ..
+      "(https://openrouter.ai/models?input_modalities=audio), or send the prompt without --audio. " .. told
   elseif status == 404 then
     return "OpenRouter has no such model, or none that takes tools (" .. at .. "): check --model, as maker/model, " ..
       "against https://openrouter.ai/models. " .. told
@@ -423,6 +432,7 @@ OpenRouter.provider = {
   warms = false,
   diagnoses = false,
   reports_cost = true,
+  takes_audio = true,
   headers = headers,
   body = body,
   message = message,
