@@ -201,6 +201,9 @@ local record Check
     --- The names of the fields a table literal with a spread copies from its source, in the order the record declares
     --- them, by the id of the literal's node: what the code generator writes before the fields given after the spread.
     spreads: {integer: {string}}
+    --- The generic `for` statements that loop over the values of an array (`for x in list do`), by the id of the
+    --- statement: what the code generator writes as a loop over `ipairs(list)`.
+    lists: {integer: boolean}
     --- How the code generator tests `v is R` for a record `R` that a run-time tag tells apart, by the id of the tested
     --- type's node: the tag field and then the strings it holds in `R` (`{ "kind", "circle" }`), or `{ "" }` where `R`
     --- is the one table the value may be, which `type(v) == "table"` tells.
@@ -2000,7 +2003,20 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       iterator = made
     end
   end
-  if iterator == nil or iterator.tag == "invalid" then
+  if iterator ~= nil and iterator.tag == "array" and #s.iterators == 1 then
+    -- `for x in list do`: the values of an array, in order, as `for _, x in ipairs(list) do` does.
+    ctx.lists[s.id] = true
+    local surplus, value = s.vars[2], s.vars[1]
+    if surplus ~= nil and value ~= nil then
+      report(ctx, "iterator_variables", surplus, quoted(surplus.name) .. " is variable 2 of a `for` over a list, and a list " ..
+          "answers one value at a time (each value, in order), so it is always nil",
+        "write `for " .. surplus.name .. " in list do`, or `for " .. value.name .. ", " .. surplus.name ..
+          " in ipairs(list) do` where the index is needed")
+    end
+    for i = 1, #s.vars do
+      types[i] = if i == 1 then iterator.element else ctx.invalid end
+    end
+  elseif iterator == nil or iterator.tag == "invalid" then
     for i = 1, #s.vars do
       types[i] = ctx.invalid
     end
@@ -2049,7 +2065,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
         ", which is no iterator function",
-      "iterate a collection with `ipairs(...)` or `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
+      "iterate a list with `for x in list do`, a map with `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
     for i = 1, #s.vars do
       types[i] = ctx.invalid
     end
@@ -2693,7 +2709,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
-    literals = {}, spreads = {}, tags = {}, declared = {}, union_fields = {}, spine = {},
+    literals = {}, spreads = {}, tags = {}, lists = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
     loops = {}, ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, unfilled_n = 0, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
@@ -2855,7 +2871,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     return a.param < b.param
   end)
   return {
-    errors = ctx.errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, narrowed = narrowed, boundaries = boundaries,
+    errors = ctx.errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, narrowed = narrowed, boundaries = boundaries,
     types = ctx.types, callees = ctx.callees, warnings = warnings,
   }
 end

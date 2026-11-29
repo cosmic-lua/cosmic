@@ -2088,6 +2088,20 @@ local u = 0
 return { State.ON, State.LOST, M.Code.OK, u }]])
 end
 
+--- A `for x in list do` is a loop over `ipairs(list)` that the checker marked, written on the line it has.
+local function test_a_for_over_a_list_is_written_as_ipairs()
+  local source = "local xs: {string} = {\"a\", \"b\"}\nfor s in xs do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
+    "for row in ys do for v in row do print(v) end end\n"
+  local checked = Programs.run(source)
+  assert(#checked.before == 0 and Programs.codes(checked) == "", Programs.codes(checked))
+  local lists = checked.result.lists
+  local written = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, nil, nil, nil, lists).text
+  assert(written:find("for _, s in ipairs(xs) do", 1, true) ~= nil, written)
+  assert(written:find("for _, row in ipairs(ys) do for _, v in ipairs(row) do", 1, true) ~= nil, written)
+  local plain = Codegen.generate(checked.chunk, checked.scoped).text
+  assert(plain:find("for s in xs do", 1, true) ~= nil, plain)
+end
+
 local function test_the_least_integer_is_written_so_that_it_reads_back_an_integer()
   local least, kind, found, name = run(program(
     "local enum Edge: integer",
