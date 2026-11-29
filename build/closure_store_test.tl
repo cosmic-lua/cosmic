@@ -717,3 +717,21 @@ local function test_a_code_edit_in_a_seed_file_moves_the_key_of_a_reader_alone(t
   local read_after = keyed("reads_test", { reader, "reads_test" }, after)
   assert(read_before ~= read_after, "a code edit in a seed file left the key of a test that reads image_hash")
 end
+
+--- A store is written while another connection holds the write lock of the projection it reads: copies of the
+--- keying process ([`build.test_key`]) write stores from the one projection at once, and a write that took its
+--- lock would make them wait on each other one after another.
+local function test_a_closure_store_is_written_beside_a_writer_of_its_projection(tmp: string)
+  local root = tmp .. "/a"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/greet_test.tl", 'local greet = require("greet")\n' ..
+      "local function test_hello()\n  assert(greet.hello() ~= \"\")\nend\n"))
+  assert(work.close(build_and_write(root, "world", tmp .. "/whole.db")))
+  local basis = assert(closure_store.basis(tmp .. "/whole.db"))
+  local holder = assert(Sqlite.open(tmp .. "/whole.db", { writable = true }))
+  assert(holder:exec("BEGIN IMMEDIATE"))
+  local written, why = closure_store.write(tmp .. "/whole.db", tmp .. "/held.db", { "greet", "greet_test" }, basis)
+  assert(holder:exec("ROLLBACK"))
+  assert(holder:close())
+  assert(written, "a write beside a writer of the projection failed: " .. tostring(why))
+end
