@@ -216,7 +216,15 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   -- a build would write again ([`build.run_stamp`]), so none is derived, compiled or written.
   local stamp_key = run_stamp.key(handle.db, root, found.standing.own, tool, run_stamp.whole)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, projection) then
-    local _, _ = work.close(handle)
+    -- Still a build in the tree's history ([`work.record`]): the last passing build's modules, all cached.
+    -- Not the plan table: a failed build since may have left it part filled.
+    local last, _ = handle.db:one(
+      "SELECT compiled + cached FROM builds WHERE verdict = 'PASS' ORDER BY run DESC LIMIT 1")
+    local cached = if last ~= nil then last:integer(1) else 0 end
+    local recorded, record_why = work.record(handle, clock.elapsed_ms(started), staged, 0, cached, "PASS")
+    local closed, close_why = work.close(handle)
+    if not recorded then return false, record_why end
+    if not closed then return false, close_why end
     return true, ""
   end
   local result, compile_trouble = importer.compile(handle,
