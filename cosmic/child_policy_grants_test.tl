@@ -15,11 +15,10 @@ local confine = require("build.confine")
 local Fake = require("cosmic.fake")
 local ChildPolicy = require("build.child_policy_fixture")
 
---- As cosmic/child_policy_isolate_test.tl: the system's files, the temporary
---- directory, and a sandbox that nests (a root of its own cannot be made
---- under a worker held by a Landlock ruleset).
+--- As cosmic/child_policy_isolate_test.tl: the temporary directory, and a
+--- sandbox that nests (a root of its own cannot be made under a worker held
+--- by a Landlock ruleset).
 Test.policy{
-  profiles = { "system" },
   grants = { { calls = "nest" } },
   env = { "TMPDIR" },
   requires = { "nest" },
