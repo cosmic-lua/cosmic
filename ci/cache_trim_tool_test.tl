@@ -1,6 +1,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
@@ -43,13 +44,7 @@ error("the original signal was swallowed")
   assert(Fs.write(project .. "/cancel.tl", script))
   local handle <close> = assert(Child.start({ assert(Proc.executable()), project .. "/cancel.tl" },
     { timeout_ns = Child.FOREVER, cwd = project, env = Env.all(), stdout = "capture", stderr = "capture" }))
-  local deadline = Clock.monotonic_ns() + Clock.seconds(120)
-  local said, _ = Fs.read(ready)
-  while said == nil and Clock.monotonic_ns() < deadline do
-    assert(Clock.sleep(Clock.ms(10)))
-    said, _ = Fs.read(ready)
-  end
-  assert(said ~= nil, "maintenance child did not enter its guarded wait")
+  assert(Fixture.appears(ready, Clock.seconds(120)), "maintenance child did not enter its guarded wait")
   assert(handle:stop(sys.SIGTERM))
   local result = assert(handle:wait(Clock.seconds(60)))
   assert(result.signal == sys.SIGTERM, (result.stderr or "") .. tostring(result.code))

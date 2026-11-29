@@ -2189,10 +2189,7 @@ local function gone(pid: integer): boolean
 end
 
 local function pid_of(path: string): integer
-  local waited = Clock.monotonic_ns()
-  while not assert(Fs.status(path)).exists and Clock.monotonic_ns() - waited < lane_hang_guard do
-    assert(Clock.sleep(Clock.ms(10)))
-  end
+  assert(Fixture.appears(path, lane_hang_guard), "the command never wrote " .. path)
   return assert(math.tointeger(tonumber((assert(Fs.read(path)):gsub("%s", "")))))
 end
 
