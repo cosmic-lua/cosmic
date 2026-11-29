@@ -160,27 +160,38 @@ local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string
   assert(rebuild_lock.hold(root, "test", "test") == true)
   local children: mut {Child.Handle} = {}
   local ok, failure = pcall(function(): boolean
-    for _ = 1, 3 do
+    local errors: mut {string} = {}
+    for i = 1, 3 do
+      -- Each run's stderr goes to a file, where its "waiting for it" shows once it has found the lock held.
+      local file = tmp .. "/run" .. tostring(i) .. ".err"
+      errors[#errors + 1] = file
+      local fd = assert(Fs.open_write(file))
       local started = Test.cosmic({ "-e", script }, { timeout_ns = Clock.seconds(30), cwd = tmp,
-        env = Test.environment(), stdout = "capture", stderr = "capture" })
+        env = Test.environment(), stdout = "capture", stderr = fd })
       local child = assert(Child.start(started.argv, started.options))
+      assert(Fs.close(fd))
       children[#children + 1] = child
     end
     await("the three runs to start", function(): boolean
       return #(Fs.read(ready) or "") >= 3
     end)
-    -- Time enough for each to find the lock held and say it waits.
-    assert(sys.nanosleep(Clock.seconds(1)))
+    await("the three runs to say they wait", function(): boolean
+      for _, file in ipairs(errors) do
+        if not (Fs.read(file) or ""):find("waiting for it", 1, true) then return false end
+      end
+      return true
+    end)
     rebuild_lock.release()
-    local waited = 0
     for _, child in ipairs(children) do
       local result = assert(child:wait(Clock.seconds(30)))
-      assert(result.ok, "a run failed: " .. (result.stderr or ""))
-      if (result.stderr or ""):find("waiting for it", 1, true) then waited = waited + 1 end
+      local said: mut {string} = {}
+      for _, file in ipairs(errors) do
+        said[#said + 1] = Fs.read(file) or ""
+      end
+      assert(result.ok, "a run failed: " .. table.concat(said, "\n"))
     end
     local text = assert(Fs.read(log))
     assert(text == string.rep("begin\nend\n", 3), text)
-    assert(waited >= 1, "no run waited for another")
     return true
   end)
   if rebuild_lock.holds(root) then rebuild_lock.release() end
