@@ -90,6 +90,7 @@ local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local Image = require("cosmic.agent.image")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
@@ -801,9 +802,9 @@ local function laid_out(code: string): string?
   return (laid:gsub("\n+$", ""))
 end
 
-local function prompting(text: string): Go
+local function prompting(text: string, images?: {Image.Picture}): Go
   return function(s: Agent.Session): boolean, string
-    return s:prompt(text)
+    return s:prompt(text, images)
   end
 end
 
@@ -840,6 +841,43 @@ local function ask(r: Run, got: Flags.Parsed): integer
     r.complain("ask: give a prompt, as words or on standard input; " .. Flags.usage(Verb, "cosmic agent", { "ask" }))
     return bare.refused
   end
+  -- The images are read before a session starts, so a bad file leaves none.
+  local images: mut {Image.Picture} = {}
+  local stdin_taken = false
+  for _, path in ipairs(got.all["--image"] or {}) do
+    local image, image_why: Image.Picture?, string = nil, ""
+    if path == "-" then
+      -- Standard input is read once: the prompt, where it reads it, has it.
+      if wants or stdin_taken then
+        r.complain("ask: --image -: standard input is the prompt's or another image's; name a file")
+        return bare.refused
+      end
+      if r.io.tty() then
+        r.complain("ask: --image -: standard input is a terminal: pipe an image in, or name a file")
+        return bare.refused
+      end
+      stdin_taken = true
+      local bytes, bytes_why = r.io.read_all()
+      if bytes == nil then
+        r.complain("ask: --image -: " .. bytes_why)
+        return bare.undone
+      end
+      image, image_why = Image.new(bytes)
+      if image == nil then image_why = "standard input: " .. image_why end
+    else
+      image, image_why = Image.from_file(path)
+    end
+    if image == nil then
+      r.complain("ask: --image " .. image_why)
+      return bare.refused
+    end
+    images[#images + 1] = image
+  end
+  local fits, fit_why = Image.check(images)
+  if not fits then
+    r.complain("ask: --image: " .. fit_why)
+    return bare.refused
+  end
   local json = got.set["--json"] == true
   local events = if json then Show.json(r.io.out) else Show.text(r.io.out, r.io.err, laid_out) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
@@ -853,7 +891,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
         if s.stopped then return bare.failed end
       end
     end
-    local ok, trouble = turn(r, s, events, prompting(text))
+    local ok, trouble = turn(r, s, events, prompting(text, images))
     if json then emit_end(r, ok, trouble) end
     if not ok then
       -- A spent turn is over: resume finds nothing to finish, and a new prompt goes on.

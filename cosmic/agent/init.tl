@@ -85,6 +85,7 @@ local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
+local Image = require("cosmic.agent.image")
 local Worker = require("cosmic.agent.worker")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
@@ -462,8 +463,10 @@ local record Agent
     --- its turn: true, or false and why. Why is the API's trouble, the
     --- model's refusal, or that the user stopped it; the conversation
     --- keeps what was said before it. A blank prompt is refused, as the
-    --- API refuses it.
-    prompt: function(Session, text: string): boolean, string
+    --- API refuses it. With `images` ([`cosmic.agent.image`], at most
+    --- 20), the model reads them with the words: a model that takes no
+    --- image is refused by its provider, and the error says so.
+    prompt: function(Session, text: string, images?: {Image.Picture}): boolean, string
     --- Takes the unfinished turn up again, as `prompt` runs one: a
     --- request the run ended in the middle of is sent again. At most 5
     --- times a turn: false and why after that, or where no turn is
@@ -1312,15 +1315,25 @@ local function loop(s: Agent.Session): boolean, string
 end
 
 --- Adds `text` to `s` as the user's, and runs the loop until the model ends its turn.
-local function prompt(s: Agent.Session, text: string): boolean, string
+local function prompt(s: Agent.Session, text: string, images?: {Image.Picture}): boolean, string
   if text:match("^%s*$") then return false, "the prompt is blank" end
+  if images ~= nil then
+    local fits, fit_why = Image.check(images)
+    if not fits then return false, fit_why end
+  end
   s.stopped, s.spent = false, false
   local marked, mark_why = mark(s, 0, false)
   if not marked then return false, mark_why end
   local budget = s.budget
   -- The budget goes in the turn's message, not the system prompt, so the cache holds whatever the budget.
-  local content: Json.Value = if budget == nil then text else
-    Json.array({ { type = "text", text = text }, { type = "text", text = budget_note(budget) } }) end
+  -- The words come first, then the images, then the budget: a session's list shows the first block.
+  local content: Json.Value = text
+  if budget ~= nil or (images ~= nil and #images > 0) then
+    local blocks: mut {Json.Value} = { { type = "text", text = text } }
+    for _, image in ipairs(images or {}) do blocks[#blocks + 1] = Image.block(image) end
+    if budget ~= nil then blocks[#blocks + 1] = { type = "text", text = budget_note(budget) } end
+    content = Json.array(blocks)
+  end
   local kept, keep_why = add(s, { role = "user", content = content })
   if not kept then return false, keep_why end
   return loop(s)
@@ -1389,8 +1402,8 @@ local class AgentSession is Agent.Session
   mut sent_ns?: integer
   mut budget?: Agent.Budget
 
-  function prompt(self, text: string): boolean, string
-    return prompt(self, text)
+  function prompt(self, text: string, images?: {Image.Picture}): boolean, string
+    return prompt(self, text, images)
   end
 
   function resume(self): boolean, string

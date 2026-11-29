@@ -90,7 +90,8 @@ local function test_checks_block_calls_and_after_changes_results()
   end
   assert(s:prompt("go"))
   local answers = said(a, 2)
-  assert(answers:find('"content":"[redacted]"', 1, true) ~= nil and answers:find("42", 1, true) == nil, answers)
+  -- The secret's words, not its digits: the scratch directory's random name can hold "42".
+  assert(answers:find('"content":"[redacted]"', 1, true) ~= nil and answers:find("secret is", 1, true) == nil, answers)
   assert(answers:find("Blocked: the agent has called read 1 time, its budget", 1, true) ~= nil, answers)
   assert(answers:find("Blocked: the agent may not write " .. dir .. "/c.txt", 1, true) ~= nil, answers)
   local made, _ = Fs.read(dir .. "/c.txt")

@@ -1776,7 +1776,7 @@ local function test_mains_push_repeats_nothing_the_queue_checked()
   assert(leg_changed["run"] == "cosmic-driver cosmic_ci/driver.tl changed-paths" and
       (leg_changed["if"] or ""):find(macos_queue, 1, true) ~= nil,
     "the macOS leg names no paths changed in the queue: " .. tostring(leg_changed["if"]))
-  local check, leg_check_at = step_running(steps, "cosmic-driver test cosmic_ci")
+  local check, leg_check_at = step_running(steps, "cosmic-driver test --check-types cosmic_ci")
   assert(check["if"] == "!cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || " ..
       "(github.event_name == 'merge_group' && matrix.leg == 'macos-aarch64' && steps.changed.outputs.driver != 'skip'))" and
       map_of(check.env)["COSMIC_TEST_SANDBOX"] == "${{ runner.os == 'Linux' && '1' || '0' }}" and
@@ -1798,7 +1798,7 @@ local function test_mains_push_repeats_nothing_the_queue_checked()
   for _, s in ipairs(own) do
     assert((s.run or ""):find("platform boot", 1, true) == nil, "the driver's job boots the tree")
   end
-  local queued = step_running(own, "cosmic-driver test cosmic_ci")
+  local queued = step_running(own, "cosmic-driver test --check-types cosmic_ci")
   assert(queued["if"] == "steps.changed.outputs.driver != 'skip'" and map_of(queued.env)["COSMIC_TEST_SANDBOX"] == "1" and
       map_of(queued.env)["COSMIC_SANDBOX"] == "must",
     "the queue checks the pinned driver otherwise: " .. tostring(queued["if"]))

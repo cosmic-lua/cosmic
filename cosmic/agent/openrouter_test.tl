@@ -64,6 +64,25 @@ local function test_a_conversation_is_written_as_chat_messages()
   assert(has(plain, '"content":"a\\n\\nb"') and not has(plain, "tools"), plain)
 end
 
+local function test_an_image_goes_as_a_data_url_after_the_words()
+  local messages = assert(Json.decode_array('[{"role":"user","content":[{"type":"text","text":"what is this?"},' ..
+      '{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}},' ..
+      '{"type":"text","text":"budget"}]},' ..
+      '{"role":"user","content":[{"type":"text","text":"and words alone"}]}]'))
+  local out = OpenRouter.provider.body({ model = "m/n", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })
+  local text = assert(Json.encode(out))
+  assert(has(text, '{"content":[{"text":"what is this?\\nbudget","type":"text"},' ..
+      '{"image_url":{"url":"data:image/png;base64,AAEC"},"type":"image_url"}],"role":"user"}'), text)
+  assert(has(text, '{"content":"and words alone","role":"user"}'), text)
+end
+
+local function test_a_model_with_no_image_input_is_told_so()
+  local said = OpenRouter.provider.explain(404, '{"error":{"message":"No endpoints found that support image input"}}')
+  assert(has(said, "takes images") and has(said, "--image"), said)
+  assert(has(OpenRouter.provider.explain(404, "{}"), "takes tools"))
+end
+
 local function test_a_streamed_reply_is_put_back_together()
   local wire = ": OPENROUTER PROCESSING\n\n" ..
     chunk('{"id":"g","model":"m/n","choices":[{"delta":{"content":"he"}}]}') ..
