@@ -434,9 +434,10 @@ end
 
 --- A build ([`build.driver`]) over the tree at `root`: its prelude and the standard library's declarations as its
 --- globals, the files of `tree` as its modules ([`build.tree_program`]).
-local function tree_build(root: string, tree: Tree, types?: boolean, stubs?: {string: Driver.Source}): Driver.Build
+local function tree_build(root: string, tree: Tree, types?: boolean, stubs?: {string: Driver.Source},
+                          reads?: mut {string: Driver.Read}): Driver.Build
   local globals = TreeProgram.tree_globals(root)
-  return TreeProgram.build(tree.index, globals, types, stubs)
+  return TreeProgram.build(tree.index, globals, types, stubs, nil, nil, reads)
 end
 
 --- Asks `build` for the result of each module of `rows` (with its bodies checked where `bodies`), and gives
@@ -469,6 +470,34 @@ end
 --- What one copy of a fan of the checks holds beyond the process it was forked from, as [`fanout.copies`] counts it:
 --- the syntax and the declarations of the modules it lowers.
 local check_copy_bytes <const> = 1024 * 1024 * 1024
+
+--- The reads of the sources that the passes of a run narrowed to a few files share ([`tree_checked.release`]).
+local shared: mut {string: Driver.Read} = {}
+
+--- The table the build of a pass over `missed` reads its sources into: `shared` where `only` narrows the run and the rows
+--- are too few for a fan ([`fanned`]), so the passes of the run (declarations, checker, untyped) parse the closure of a
+--- file once and not once each. None otherwise: a whole run, or the copies of a fan, retire each module they check, and
+--- keep no syntax beyond the one they hold.
+local function sharing(only: {string: boolean}?, missed: {DeclareFile}): (mut {string: Driver.Read})?
+  if only == nil then return nil end
+  local seen: mut {string: boolean} = {}
+  local count = 0
+  for _, row in ipairs(missed) do
+    if seen[row.module] ~= true then
+      seen[row.module] = true
+      count = count + 1
+    end
+  end
+  if fanout.copies(count, Proc.cpu_count(), check_copy_bytes) > 0 then return nil end
+  return shared
+end
+
+--- Lets go of the syntax the passes of a narrowed run shared.
+function tree_checked.release()
+  for key in pairs(shared) do
+    shared[key] = nil
+  end
+end
 
 --- What [`fanned`] returns: the memo text `judge` gave each file of the rows, by file, and the problems the build met,
 --- in the order one process meets them.
@@ -680,7 +709,7 @@ function tree_checked.declared(root: string, memo?: Sqlite.Handle, marking?: Cei
   end
   local outcomes, missed = kept_outcomes(memo, "declared", tree, kept_declarations)
   if #missed > 0 then
-    local build = tree_build(root, tree)
+    local build = tree_build(root, tree, nil, nil, sharing(only, missed))
     local fan = fanned(build, tree, missed, false, false, function(_row: DeclareFile, result: Driver.Outcome?): string?
       local outcome: DeclareOutcome = { errors = {}, unjudged = true }
       if result ~= nil and not result.broken then
@@ -730,7 +759,7 @@ function tree_checked.checked(root: string, memo?: Sqlite.Handle, phases?: {stri
   local outcomes, missed = kept_outcomes(memo, "checked", tree, kept_checks)
   local problems: {string} = {}
   if #missed > 0 then
-    local build = tree_build(root, tree)
+    local build = tree_build(root, tree, nil, nil, sharing(only, missed))
     local fan = fanned(build, tree, missed, true, true, function(row: DeclareFile, result: Driver.Outcome?): string?
       local outcome: DeclareOutcome = { errors = {}, unjudged = true }
       if result ~= nil and row.dialect == "tl" and not result.broken then
@@ -862,7 +891,7 @@ function tree_checked.untyped(root: string, memo?: Sqlite.Handle, marking?: Ceil
     end
   end
   if #missed > 0 then
-    local build = tree_build(root, tree, true)
+    local build = tree_build(root, tree, true, nil, sharing(only, missed))
     local fan = fanned(build, tree, missed, true, true, function(_row: DeclareFile, result: Driver.Outcome?): string?
       local subject: Report.Subject? = nil
       if result ~= nil then subject = Report.of(build.program, result) end

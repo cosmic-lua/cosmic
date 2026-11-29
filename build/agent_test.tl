@@ -20,7 +20,9 @@ local type _ = require("build.verb_list")
 local sys = require("cosmic.sys")
 
 -- No test here starts a host program: run's worker is cosmic itself.
-Test.policy{ profiles = { "cosmic" }, env = { "PATH", "TMPDIR" } }
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "build", letters = "r" } }, env = { "PATH", "TMPDIR" } }
 
 local type Api = agent_fixture.Api
 
@@ -393,6 +395,22 @@ local function test_the_sandbox_on_the_command_line()
   assert(shown.out:find(no_bash) ~= nil, shown.out)
   local with_bash = cli({ "policy", "--commands" }, KEYED, {})
   assert(with_bash.out:find("^programs: Host.bash runs") ~= nil, with_bash.out)
+end
+
+local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()
+  home = scratch()
+  local keyed: {string: string} = { OPENROUTER_API_KEY = "k" }
+  local bare = cli({ "ask", "--new", "--provider", "openrouter", "x" }, keyed, {})
+  assert(bare.code == Flags.REFUSED and bare.err:find("needs --model vendor/name", 1, true) ~= nil, bare.err)
+  local alias = cli({ "ask", "--new", "--provider", "openrouter", "--model", "haiku", "x" }, keyed, {})
+  assert(alias.code == Flags.REFUSED and alias.err:find("is not an OpenRouter model", 1, true) ~= nil, alias.err)
+  local keyless = cli({ "ask", "--new", "--model", "anthropic/claude-haiku-4.5", "x" }, {}, {})
+  assert(keyless.code ~= 0 and keyless.err:find("OPENROUTER_API_KEY", 1, true) ~= nil, keyless.err)
+  local unknown = cli({ "ask", "--new", "--provider", "mythos", "x" }, keyed, {})
+  assert(unknown.code == Flags.REFUSED, unknown.err)
+  local env: {string: string} = { COSMIC_AGENT_PROVIDER = "openrouter", OPENROUTER_API_KEY = "k" }
+  local named = cli({ "ask", "--new", "x" }, env, {})
+  assert(named.err:find("needs --model vendor/name", 1, true) ~= nil, named.err)
 end
 
 local function test_the_command_line_is_refused_where_it_should_be()

@@ -88,7 +88,10 @@
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
+local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local OpenRouter = require("cosmic.agent.openrouter")
+local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.agent")
 local Clock = require("cosmic.clock")
@@ -463,6 +466,64 @@ end
 --- A session and the descriptor of its lock ([`hold_session`]), or nil where none was held.
 local type Opened = {session: Agent.Session, lock: integer?}
 
+--- Where a run sends its conversation, and how it signs.
+local record Backend
+  provider: Provider
+  --- The model, as the provider names it.
+  model: string
+  sign: Auth.Sign
+  --- The API's root.
+  base: string
+end
+
+--- The backend `got` names: --provider, else COSMIC_AGENT_PROVIDER, else openrouter where the model is named
+--- vendor/name (`kept`, the model a session used last, where --model is not given), else anthropic. Nil and why where
+--- it cannot be had.
+local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, string
+  local asked = got.values["--model"]
+  local name = asked or kept
+  local named = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")
+  if named == "" then named = nil end
+  if named ~= nil and named ~= "anthropic" and named ~= "openrouter" then
+    return nil, "--provider is anthropic or openrouter"
+  end
+  if named == nil then
+    named = if name ~= nil and name:find("/", 1, true) ~= nil then "openrouter" else "anthropic" end
+  end
+  if named == "openrouter" then
+    if name == nil then
+      return nil, "--provider openrouter needs --model vendor/name, such as anthropic/claude-haiku-4.5 " ..
+        "(the models are listed at https://openrouter.ai/models)"
+    end
+    if name:find("/", 1, true) == nil then
+      return nil, "--model " .. name .. " is not an OpenRouter model: name it vendor/name, such as " ..
+        "anthropic/claude-haiku-4.5 (https://openrouter.ai/models)"
+    end
+    local base = OpenRouter.base_url(r.io.env)
+    local sign, sign_why = OpenRouter.sign(r.io.env)
+    if sign == nil then return nil, sign_why end
+    return { provider = OpenRouter.provider, model = name, sign = sign, base = base }, ""
+  end
+  local model = name
+  if asked == nil and kept ~= nil and kept:find("/", 1, true) ~= nil then
+    return nil, "the session's model " .. kept .. " is an OpenRouter model: use --provider openrouter, or name " ..
+      "--model opus, sonnet or haiku"
+  end
+  if asked ~= nil or kept == nil then
+    local alias = asked or Agent.MODEL
+    model = if alias == "opus" then Agent.MODELS.opus elseif alias == "sonnet" then Agent.MODELS.sonnet
+      elseif alias == "haiku" then Agent.MODELS.haiku else nil end
+    if model == nil then
+      return nil, "--model takes opus, sonnet or haiku, not " .. tostring(alias) ..
+        " (with --provider openrouter, name it vendor/name)"
+    end
+  end
+  local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+  local sign, sign_why = Auth.from(r.io.env, base)
+  if sign == nil then return nil, sign_why end
+  return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }, ""
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
 --- unless --new, and a fresh one starts where there is none, or another run holds it.
@@ -475,13 +536,6 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if b == nil then return nil, budget_why end
     budget = b
   end
-  local name = got.values["--model"] or Agent.MODEL
-  local model = if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
-    elseif name == "haiku" then Agent.MODELS.haiku else nil end
-  if model == nil then return nil, "--model is opus, sonnet or haiku" end
-  local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-  local sign, sign_why = Auth.from(r.io.env, base)
-  if sign == nil then return nil, sign_why end
   local forge, forge_why = AgentGithub.from(r.io.env)
   if forge == nil then return nil, tostring(forge_why) end
   local github = if forge ~= false then forge else nil end
@@ -523,6 +577,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     return nil, why
   end
   local held: {Json.Value} = {}
+  local kept_model: string? = nil
   local restarts, ended = 0, true
   local forked: integer? = nil
   if id ~= nil then
@@ -530,9 +585,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if loaded == nil then return refused(why) end
     held, restarts, ended = loaded.messages, loaded.restarts, loaded.ended
     -- A session goes on with the model it used last, unless one is named.
-    if got.values["--model"] == nil then model = loaded.model end
+    kept_model = loaded.model
     if fork then forked, id, restarts = id, nil, 0 end
   end
+  local chosen, chosen_why = backend(r, got, kept_model)
+  if chosen == nil then return refused(chosen_why) end
+  local model, sign, base = chosen.model, chosen.sign, chosen.base
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
   local policy, policy_why = policy_of(r, got, here)
   if policy == nil and policy_why ~= "" then return refused(policy_why) end
@@ -575,13 +633,14 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
         ", " .. model .. unfinished .. "); --new starts a fresh one")
   end
-  local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base, cwd = here,
+  local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
+    provider = chosen.provider, cwd = here,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
     mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
-  if budget ~= nil and budget.cost ~= nil and Agent.cost(model, {}) == nil then
+  if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
@@ -1139,6 +1198,14 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
+  -- OpenRouter's too, where it is asked for or its key is set.
+  local wanted = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")
+  local routed = wanted == "openrouter" or (got.values["--model"] or ""):find("/", 1, true) ~= nil or
+    (r.io.env("OPENROUTER_API_KEY") or "") ~= ""
+  if routed then
+    local via = target_of(OpenRouter.base_url(r.io.env))
+    if via ~= nil then connect[#connect + 1] = via end
+  end
   for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
@@ -1368,6 +1435,34 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   return code
 end
 
+--- `serve`: the page of one rpc session ([`build.agent_serve`]). The session is
+--- the `rpc` of this command line without `--port`, run as a child, so it is held
+--- to the sandbox the line names, as any rpc is.
+local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
+  if #got.words > 0 then
+    r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
+    return bare.refused
+  end
+  local port = got.integers["--port"] or 8765
+  local program, missing = Proc.executable()
+  if program == nil then
+    r.complain("serve: this program: " .. tostring(missing))
+    return bare.refused
+  end
+  local command: mut {string} = { program, "agent", "rpc" }
+  local i = 3
+  while i <= #argv do
+    local word = argv[i] or ""
+    i = i + 1
+    if word == "--port" then
+      i = i + 1
+    elseif word:sub(1, 7) ~= "--port=" then
+      command[#command + 1] = word
+    end
+  end
+  return require("build.agent_serve").main(command, port, r.complain)
+end
+
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
@@ -1384,7 +1479,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, chat, resume, rpc, sessions, show, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return bare.refused
   end
@@ -1400,6 +1495,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     if value ~= nil then environment[name] = value end
   end
   local r: Run = { io = to, complain = complain, environment = environment }
+  if sub == "serve" then return serve(r, parsed, argv) end
   if SESSIONS[sub] == true and io == nil then
     local code = held(r, parsed, argv)
     if code ~= nil then return code end
@@ -1412,10 +1508,10 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "build.agent_test", "build.agent_held_test" },
+  tests = { "build.agent_test", "build.agent_held_test", "build.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "ask, chat, resume, rpc, sessions, show, prompt, policy or worker, and its options",
+  takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (build/agent_test.tl)",
 }
