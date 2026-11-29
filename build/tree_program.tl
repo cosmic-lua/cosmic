@@ -132,7 +132,8 @@ function TreeProgram.reserved(entries: {{string}}, names: {string: boolean}): st
   return Driver.reserved(entries, skipped, names)
 end
 
-function TreeProgram.splice(build: Driver.Build, module: string, file: string): boolean?, string
+function TreeProgram.splice(build: Driver.Build, module: string, file: string,
+                            wanted?: function(module: string): boolean): boolean?, string
   local read = build:parsed(module)
   if read == nil then
     return nil, file .. ": the new checker's build has no module " .. module
@@ -144,10 +145,40 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   -- met the module when its text is replaced, so the replacement keeps its program, and what the reading lowered of the
   -- modules the module requires is not kept here as syntax.
   local scratch = build:scratch()
+  -- A module the reading lowers in passing that has calls of its own to resolve is kept, and read here again when its
+  -- turn comes; one whose turn is not to come here (`wanted`: another copy of a fan streams it) is not.
+  local function kept(other: string, text: string): boolean
+    return other ~= module and RecordSplices.mentions(text) and (wanted == nil or wanted(other))
+  end
+  -- The modules the module requires are lowered one at a time, each after what it requires, and each retired once it is
+  -- lowered: lowered together, as the module's own lowering would, a closure such as build.lsp.session_fixture's held
+  -- 300 MB of syntax at once in each copy of a fix --check fan.
+  local seen: mut {string: boolean} = {}
+  local function visit(name: string)
+    if seen[name] == true or scratch:retired(name) then
+      return
+    end
+    seen[name] = true
+    local outcome = scratch:parsed(name)
+    if outcome == nil then
+      return
+    end
+    for _, required in ipairs(SyntaxNode.requires(outcome.chunk)) do
+      visit(required)
+    end
+    if outcome.module ~= module then
+      scratch:lower({ name })
+      if not kept(outcome.module, outcome.text) then
+        scratch:retire(name)
+      end
+    end
+  end
+  if RecordSplices.lowers(read) then
+    visit(module)
+  end
   local resolved, trouble = RecordSplices.resolve(scratch, module, file, read.text)
-  -- A module the reading lowered in passing that has calls of its own to resolve is read here again, when its turn comes.
   scratch:retire_all(function(other: Driver.Outcome): boolean
-    return other.module ~= module and RecordSplices.mentions(other.text)
+    return kept(other.module, other.text)
   end)
   if resolved == nil then
     return nil, trouble
@@ -239,7 +270,9 @@ function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {
     if spliced then
       local read = build:parsed(module)
       if read ~= nil then
-        local done, refusal = TreeProgram.splice(build, module, read.source.filename)
+        local done, refusal = TreeProgram.splice(build, module, read.source.filename, function(name: string): boolean
+          return pending[name] == true
+        end)
         if done == nil then
           refused[#refused + 1] = refusal
           build.problems[#build.problems + 1] = refusal
