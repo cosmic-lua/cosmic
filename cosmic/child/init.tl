@@ -4217,6 +4217,8 @@ end
 --- alive after SIGKILL, a policy `tmp` not removed -- is in the Result's
 --- `remains`, and is not a failure of the run.
 ---
+--- The child starts with SIGINT and SIGTERM at their default, though this
+--- process ignores them (a shell's `cmd &` ignores SIGINT).
 --- While the child runs, SIGINT and SIGTERM are held in a [`Signal.guard`]:
 --- either one ends the child and its group, then the caller's
 --- dispositions are restored and the signal delivered again. The run

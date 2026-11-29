@@ -136,8 +136,10 @@ void close_child_descriptors (int from, long limit) {
 /* Darwin's start ([`start_child`]): posix_spawn, given as its attributes
  * and file actions what Linux's child does itself before exec
  * (core/sandbox_root.c's `spawn_child`), less the sandbox Darwin has none of -- its process
- * group, its directory, its descriptors, the parent's mask, and SIGPIPE
- * at its default where cosmic ignored it; a signal the parent catches
+ * group, its directory, its descriptors, the parent's mask, SIGPIPE
+ * at its default where cosmic ignored it, and SIGINT and SIGTERM at
+ * their default always (a parent started in the background has SIGINT
+ * ignored, which its child must not inherit); a signal the parent catches
  * the exec itself sets back to its default. Every descriptor not handed
  * on is closed at exec (POSIX_SPAWN_CLOEXEC_DEFAULT): an inherited
  * stdio one is handed on as it is, a closed one staying closed. Each
@@ -292,10 +294,12 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
     if (!failure) {
       int flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK;
       if (plan->process_group && !leads_session) flags |= POSIX_SPAWN_SETPGROUP;
-      if (sigpipe_ignored_here) flags |= POSIX_SPAWN_SETSIGDEF;
+      flags |= POSIX_SPAWN_SETSIGDEF;
       sigset_t defaults;
       sigemptyset(&defaults);
-      sigaddset(&defaults, SIGPIPE);
+      if (sigpipe_ignored_here) sigaddset(&defaults, SIGPIPE);
+      sigaddset(&defaults, SIGINT);
+      sigaddset(&defaults, SIGTERM);
       failure = posix_spawnattr_setflags(&attributes, (short)flags);
       if (!failure) failure = posix_spawnattr_setsigmask(&attributes, &plan->mask);
       if (!failure) failure = posix_spawnattr_setsigdefault(&attributes, &defaults);

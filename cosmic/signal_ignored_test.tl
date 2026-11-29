@@ -61,3 +61,29 @@ end
   local got, _ = Fs.read(report)
   assert(got == "0", tostring(got))
 end
+
+--- A child starts with SIGINT and SIGTERM at their default, though this
+--- process ignores them (`cosmic test &`): the process holds them in a
+--- guard and passes them on, so a child that inherited the ignore would
+--- shrug off what its parent passes, and a test that signals its own
+--- process would find none delivered.
+local function test_a_child_of_a_process_that_ignores_sigint_starts_with_it_at_its_default(tmp: string)
+  local report = tmp .. "/report"
+  local fixture = tmp .. "/parent.tl"
+  assert(Fs.write(fixture, [[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+return function(argv: {string}): integer
+  local r = assert(Child.run({ "/bin/sh", "-c", "kill -INT $$; exit 0" }, { timeout_ns = Child.FOREVER }))
+  assert(Fs.write((argv[1] or ""), tostring(r.signal)))
+  return 0
+end
+]]))
+  local r = assert(Child.run({ "/bin/sh", "-c", "trap '' INT; exec \"$0\" \"$@\"",
+    assert(Proc.executable()), fixture, report },
+    { env = nested_cosmic_environment(), stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(r.ok, "code=" .. tostring(r.code) .. " signal=" .. tostring(r.signal) ..
+      " " .. tostring(r.stderr))
+  local got, _ = Fs.read(report)
+  assert(got == "2", "the child's signal was " .. tostring(got))
+end
