@@ -42,6 +42,12 @@
 --- Model and session:
 ---
 --- - `--model opus|sonnet|haiku` picks the latest of each (default opus).
+--- - `--provider anthropic|openrouter` picks where the conversation goes
+---   (default anthropic, or `COSMIC_AGENT_PROVIDER`). With openrouter,
+---   `--model` names any OpenRouter model that takes tools, as maker and
+---   model (`--model anthropic/claude-haiku-4.5`; a name with a slash
+---   picks openrouter by itself), and `OPENROUTER_API_KEY` signs
+---   (`cosmic docs cosmic.agent.openrouter`).
 --- - `--effort low|medium|high|xhigh|max` sets how hard it thinks
 ---   (default low for haiku, medium for the rest).
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each
@@ -140,8 +146,11 @@
 
 local Flags = require("cosmic.flags")
 
-local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku (default opus, or the session's own)",
-  choices = { "opus", "sonnet", "haiku" } }
+local model: Flags.Option = { value = "name",
+  about = "opus, sonnet or haiku, the latest of each (default opus, or the session's own); with --provider openrouter, vendor/name" }
+local provider: Flags.Option = { value = "name", about = "where the conversation goes: anthropic (the default) or " ..
+    "openrouter, which needs OPENROUTER_API_KEY (default COSMIC_AGENT_PROVIDER)",
+  choices = { "anthropic", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
 local continue_: Flags.Option = { about = "go on with the newest session in this directory " ..
@@ -170,7 +179,7 @@ local mcp: Flags.Option = { value = "file",
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
-    ["--model"] = model, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
+    ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,

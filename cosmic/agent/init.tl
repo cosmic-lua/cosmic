@@ -81,6 +81,7 @@
 
 local type AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
+local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
@@ -92,6 +93,7 @@ local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Streamed = require("cosmic.agent.stream")
 local Prompt = require("cosmic.agent.prompt")
+local Provider = require("cosmic.agent.provider")
 local Tools = require("cosmic.agent.tools")
 
 local record Agent
@@ -145,8 +147,11 @@ local record Agent
     model?: string
     --- How hard it thinks: low, medium, high, xhigh or max; the model's ([`Agent.effort`]) by default.
     effort?: string
-    --- The API's root; https://api.anthropic.com by default.
+    --- The API's root; the provider's by default.
     base_url?: string
+    --- Where the conversation goes ([`cosmic.agent.provider`]): the Messages API ([`cosmic.agent.anthropic`])
+    --- by default. `model` is named as the provider names it, and `sign` signs for it.
+    provider?: Provider
     --- The tools the model is offered (cosmic.agent.tools); [`Tools.all`]'s, run alone, by default.
     tools?: {Tools.Tool}
     --- The system prompt; [`Prompt.build`]'s for `cwd` and `tools` by default.
@@ -374,8 +379,10 @@ local record Agent
     mut effort: string
     --- What signs each request (cosmic.agent.auth).
     mut sign: Auth.Sign
-    --- The API's root; https://api.anthropic.com where nil.
+    --- The API's root; the provider's where nil.
     mut base_url?: string
+    --- Where the conversation goes ([`cosmic.agent.provider`]).
+    mut provider: Provider
     --- The tools the model is offered, read at each request: a call to
     --- one not here gets a result of not found. The system prompt is not
     --- built again when they change: set `system` to
@@ -515,7 +522,11 @@ Agent.EFFORT = "medium"
 -- $0.0010-0.0011, every run passed at both.
 local EFFORTS <const>: {string: string} = { ["claude-haiku-5-5"] = "low" }
 --- The effort of `model` unless one is named: low for Haiku, [`Agent.EFFORT`] for the rest.
-function Agent.effort(model: string): string return EFFORTS[model] or Agent.EFFORT end
+function Agent.effort(model: string): string
+  -- A haiku named through OpenRouter (anthropic/claude-haiku-4.5) is as quick as the direct one.
+  if model:find("claude-haiku", 1, true) ~= nil then return "low" end
+  return EFFORTS[model] or Agent.EFFORT
+end
 Agent.BUDGET_SPENT = "the turn's budget is spent"
 --- How often a turn is started again before resume gives up on it.
 local RESTARTS <const> = 5
@@ -534,7 +545,6 @@ local PRICES <const>: {string: Agent.Price} = {
   ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01 },
 }
 
-local VERSION <const> = "2026-10-21"
 local MAX_TOKENS <const> = 32000
 
 --- What an error says, where even its tostring raises.
@@ -705,51 +715,22 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   return shown, ""
 end
 
---- The body of the next request of `s`.
-local function request_body(s: Agent.Session): Json.Value
-  local body: mut {string: Json.Value} = {
-    model = s.model,
-    max_tokens = MAX_TOKENS,
-    tools = Tools.definitions(s.tools, s.commands),
-    messages = Json.array(s.messages),
-    stream = true,
-    thinking = { type = "adaptive" },
-    output_config = { effort = s.effort },
-    cache_control = { type = "ephemeral" },
-    -- Each model falls back to another on the server where it refuses
-    -- and the server has one for it.
-    fallbacks = "default",
-    -- Past 150k tokens of input, the server sums up what came before (a
-    -- compaction block), and later requests are read from there on.
-    context_management = { edits = Json.array({ { type = "compact_20260112" } }) },
-  }
-  -- The system prompt has a cache mark of its own, as the tools have:
-  -- both are read by each session whose project has the same
-  -- instructions, whatever its directory and messages. The working
-  -- directory comes after the mark. The API takes no empty block.
-  local system: mut {Json.Value} = {}
-  if s.system ~= "" then
-    system[#system + 1] = { type = "text", text = s.system, cache_control = { type = "ephemeral" } }
+--- What the next request of `s` is made from: its conversation up to `upto` messages (all where nil), and `stream`.
+local function input_of(s: Agent.Session, upto?: integer): Provider.Input
+  local sent: mut {Json.Value} = {}
+  for i, m in ipairs(s.messages) do
+    if upto ~= nil and i > upto then break end
+    sent[#sent + 1] = m
   end
-  if s.where ~= "" then system[#system + 1] = { type = "text", text = s.where } end
-  if #system > 0 then body["system"] = Json.array(system) end
-  -- The reply says why the cache missed, against the last reply; naming
-  -- none still asks, so that the API keeps this one to name next.
-  local last = s.last_reply
-  body["diagnostics"] = { previous_message_id = if last ~= nil and last ~= "" then last else Json.null end }
-  return body
+  return { model = s.model, effort = s.effort, system = s.system, where = s.where,
+    tools = Tools.definitions(s.tools, s.commands), messages = sent, max_tokens = (if upto ~= nil then 0 else MAX_TOKENS end),
+    stream = upto == nil, last_reply = s.last_reply }
 end
-
-local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12"
 
 local function headers(s: Agent.Session): {string: string}?, string
   local signed, why = s.sign()
   if signed == nil then return nil, why end
-  local h: mut {string: string} = { ["content-type"] = "application/json", ["anthropic-version"] = VERSION }
-  for k, v in pairs(signed) do h[k] = v end
-  local more = signed["anthropic-beta"]
-  h["anthropic-beta"] = if more ~= nil then BETAS .. "," .. more else BETAS end
-  return h, ""
+  return s.provider.headers(signed), ""
 end
 
 --- What `usage` costs on `model`, in USD: nil for a model with no price.
@@ -848,13 +829,15 @@ local function counted(s: Agent.Session, r: Sessions.Request, reply: {string: Js
     r.cache_write_5m = count_of(split["ephemeral_5m_input_tokens"]) or 0
     r.cache_write_1h = count_of(split["ephemeral_1h_input_tokens"]) or 0
   end
-  r.cost = Agent.billed(r.served or s.model, usage)
+  -- A provider that reports the cost of a request (OpenRouter) has no price table here.
+  local reported = usage["cost"]
+  r.cost = if reported is number then reported else Agent.billed(r.served or s.model, usage) end
 end
 
 --- A request of `s`'s, as it is to be kept: what `call` fills in.
 local function request_of(s: Agent.Session): Sessions.Request
   return { started = Clock.now_ns() // Clock.ms(1), ms = 0, model = s.model, effort = s.effort,
-    max_tokens = MAX_TOKENS, betas = BETAS, system = s.system, status = 0, headers = "{}", shape = "{}",
+    max_tokens = MAX_TOKENS, betas = s.provider.betas, system = s.system, status = 0, headers = "{}", shape = "{}",
     build = s.build }
 end
 
@@ -885,22 +868,11 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   if s.last_reply == nil and db ~= nil and id ~= nil then
     s.last_reply = Sessions.last_reply(db, id)
   end
-  local body = request_body(s)
-  if warming ~= nil then
-    local whole, _ = Json.to_object(body)
-    local warm: mut {string: Json.Value} = {}
-    for k, v in pairs(whole or {}) do warm[k] = v end
-    local sent: mut {Json.Value} = {}
-    for i, m in ipairs(s.messages) do
-      if i > warming then break end
-      sent[#sent + 1] = m
-    end
-    -- No tokens asked for, which the API takes only unstreamed: it reads
-    -- the prefix (from the cache) and replies with no output.
-    warm["messages"], warm["max_tokens"], warm["stream"] = Json.array(sent), 0, false
-    body = warm
-    r.max_tokens = 0
-  end
+  -- A warming request asks for no tokens, which the API takes only unstreamed: it reads the prefix (from the cache)
+  -- and replies with no output.
+  local provider = s.provider
+  local body = provider.body(input_of(s, warming))
+  if warming ~= nil then r.max_tokens = 0 end
   local text, why = Json.encode(body)
   if text == nil then return failed(tostring(why)) end
   -- The body less what is kept elsewhere: the messages, the system
@@ -913,10 +885,10 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   local shape, _ = Json.encode(rest)
   r.shape = shape or "{}"
   local send: Agent.Send = s.send or open
-  local url = (s.base_url or "https://api.anthropic.com") .. "/v1/messages"
+  local url = (s.base_url or provider.base_url) .. provider.path
   local signed, sign_why = headers(s)
   if signed == nil then return failed(sign_why) end
-  r.betas = signed["anthropic-beta"] or BETAS
+  r.betas = signed["anthropic-beta"] or provider.betas
   r.request_headers = kept_headers(signed)
   local got, send_why = send(url, { method = "POST", headers = signed, body = text,
     -- A stream may run long; one that stalls (no byte in two minutes,
@@ -938,13 +910,13 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
     -- An id the API will not diagnose against (another model's, or one
     -- gone) is no reason to fail: the request goes again naming none.
     local named = s.last_reply
-    if got.status == 400 and named ~= nil and named ~= "" and
+    if provider.diagnoses and got.status == 400 and named ~= nil and named ~= "" and
         (said:find("previous_message_id", 1, true) ~= nil or said:find("diagnostics", 1, true) ~= nil) then
       s.last_reply = ""
       return call(s, r, warming)
     end
     r.reply = said
-    return failed("HTTP " .. tostring(got.status) .. ": " .. said)
+    return failed(provider.explain(got.status, said))
   end
   if warming ~= nil then
     local parts: mut {string} = {}
@@ -974,7 +946,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
     raw[#raw + 1] = chunk
     return chunk, ""
   end
-  local reply, stream_why = Streamed.message(read, function(piece: Streamed.Piece)
+  local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local words = piece.text
     if words ~= nil and words ~= "" then
@@ -989,13 +961,13 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   local assembled, _ = Json.encode(reply)
   r.reply = assembled
   local reply_id = reply["id"]
-  if reply_id is string then s.last_reply = reply_id end
+  if reply_id is string and provider.diagnoses then s.last_reply = reply_id end
   r.ms = (Clock.now_ns() - started) // Clock.ms(1)
   local served, stop = reply["model"], reply["stop_reason"]
   r.served = if served is string then served else nil end
   r.stop_reason = if stop is string then stop else nil end
   counted(s, r, reply)
-  if not compacted(reply) then s.sent_ns = started end
+  if provider.warms and not compacted(reply) then s.sent_ns = started end
   return reply, ""
 end
 
@@ -1387,6 +1359,7 @@ local class AgentSession is Agent.Session
   mut effort: string
   mut sign: Auth.Sign
   mut base_url?: string
+  mut provider: Provider
   mut tools: {Tools.Tool}
   mut system: string
   mut where: string
@@ -1463,6 +1436,7 @@ function Agent.new(options: Agent.Options): Agent.Session
   local model = options.model or Agent.MODELS.opus
   local agent: AgentSession = {
     model = model, effort = options.effort or Agent.effort(model), sign = options.sign, base_url = options.base_url,
+    provider = options.provider or Anthropic.provider,
     tools = tools,
     system = options.system or Prompt.build(options.cwd, Prompt.contexts(options.cwd),
       { tools = tools, commands = options.commands == true, loads = options.modules }),
