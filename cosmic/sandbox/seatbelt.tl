@@ -321,6 +321,9 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   end
   -- A cap is a deny after every allow, which the last rule to match makes
   -- the verdict: what a grant above gives, a cap takes back beneath it.
+  -- file-write* covers a hard link from a capped path or into it too
+  -- (checked with sandbox-exec on macOS 27: ln of a capped file is
+  -- refused), so no alias of a capped inode is made to write through.
   for i, cap in ipairs(rules.caps(merged)) do
     local name = "CAP_" .. tostring(i)
     parameters[name] = cap.at_most
