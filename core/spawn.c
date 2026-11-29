@@ -624,17 +624,22 @@ struct spawn_options {
   int rlimit_count;
   int granting;
   int grant_count;
-  const char *grant_paths[GRANT_MAX];
-  unsigned grant_letters[GRANT_MAX];
+  /* The grants, in arrays of the room made for them, in Lua userdata the
+   * stack slots `grants_anchor` and `unveil_anchor` hold. */
+  const char **grant_paths;
+  unsigned *grant_letters;
+  int grants_anchor;
   /* Each unveiled path, the name it is bound at instead of its own or
-   * NULL, and what is said of it. */
+   * NULL, and what is said of it: `unveil_room` entries of each. */
   int unveiling;
   int unveil_count;
-  const char *unveiled[UNVEIL_MAX];
-  const char *unveiled_at[UNVEIL_MAX];
-  int unveiled_writable[UNVEIL_MAX];
-  int unveiled_noexec[UNVEIL_MAX];
-  int unveiled_idmap[UNVEIL_MAX];
+  int unveil_room;
+  int unveil_anchor;
+  const char **unveiled;
+  const char **unveiled_at;
+  int *unveiled_writable;
+  int *unveiled_noexec;
+  int *unveiled_idmap;
   int idmapping;
   int offline;
   int online;
@@ -687,6 +692,26 @@ static const char *bound_name (lua_State *L, const struct spawn_options *o, cons
  * malformed one. */
 static void read_unveil (lua_State *L, struct spawn_options *o) {
   o->unveiling = 1;
+  /* Room for each path of `reads`, `writes` and `binds`, made once from
+   * their lengths: Lua owns it, so an error below frees it. */
+  lua_Integer wanted = 0;
+  static const char *const lists[] = { "reads", "writes", "binds" };
+  for (int l = 0; l < 3; l++) {
+    lua_pushstring(L, lists[l]);
+    lua_rawget(L, -2);
+    if (lua_istable(L, -1)) wanted += (lua_Integer)lua_rawlen(L, -1);
+    lua_pop(L, 1);
+  }
+  if (wanted > UNVEIL_MAX) luaL_argerror(L, 10, "too many unveiled paths");
+  size_t room = (size_t)wanted + 1;
+  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 3 * sizeof(int)), 0);
+  lua_replace(L, o->unveil_anchor);
+  o->unveiled = (const char **)block;
+  o->unveiled_at = o->unveiled + room;
+  o->unveiled_writable = (int *)(o->unveiled_at + room);
+  o->unveiled_noexec = o->unveiled_writable + room;
+  o->unveiled_idmap = o->unveiled_noexec + room;
+  o->unveil_room = (int)room;
   for (int w = 0; w < 2; w++) {
     lua_pushstring(L, w == 0 ? "reads" : "writes");
     lua_rawget(L, -2);
@@ -697,7 +722,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
         lua_rawgeti(L, -1, i);
         const char *unveil_path = plain_string(L, -1, "unveiled path");
         if (unveil_path[0] != '/') luaL_argerror(L, 10, "an unveiled path must be absolute");
-        if (o->unveil_count >= UNVEIL_MAX) luaL_argerror(L, 10, "too many unveiled paths");
+        if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 10, "too many unveiled paths");
         o->unveiled[o->unveil_count] = unveil_path;
         o->unveiled_at[o->unveil_count] = NULL;
         o->unveiled_writable[o->unveil_count] = w;
@@ -719,7 +744,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     for (lua_Integer i = 1; i <= n; i++) {
       lua_rawgeti(L, -1, i);
       if (!lua_istable(L, -1)) luaL_argerror(L, 10, "a bind is a table");
-      if (o->unveil_count >= UNVEIL_MAX) luaL_argerror(L, 10, "too many unveiled paths");
+      if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 10, "too many unveiled paths");
       lua_pushliteral(L, "path");
       lua_rawget(L, -2);
       const char *bind_path = plain_string(L, -1, "a bind's path");
@@ -957,6 +982,13 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "grants must be a list");
     o->granting = 1;
+    lua_Integer given = (lua_Integer)lua_rawlen(L, -1);
+    if (given > GRANT_MAX) return luaL_argerror(L, 10, "too many grants");
+    size_t room = (size_t)given + 1;
+    char *block = lua_newuserdatauv(L, room * (sizeof(char *) + sizeof(unsigned)), 0);
+    lua_replace(L, o->grants_anchor);
+    o->grant_paths = (const char **)block;
+    o->grant_letters = (unsigned *)(o->grant_paths + room);
     o->grant_count = read_grants(L, lua_gettop(L), 10, o->grant_paths, o->grant_letters);
   }
   lua_pop(L, 1);
@@ -1051,8 +1083,8 @@ static void read_credentials (lua_State *L, struct spawn_options *o) {
 struct spawn_root {
   char root_dir[PATH_MAX];
   char *resolved;
-  char *resolved_paths[UNVEIL_MAX];
-  char *given_names[UNVEIL_MAX];
+  char **resolved_paths;
+  char **given_names;
   char path_abs[PATH_MAX];
   char cwd_abs[PATH_MAX];
 };
@@ -1289,6 +1321,16 @@ COSMIC_SYSCALL(spawn, 13) {
   if (descriptor_error != 0) return cosmic_fail(L, descriptor_error);
   struct spawn_options o;
   memset(&o, 0, sizeof o);
+  /* Stack slots that hold what is made for the grants, the unveiled paths
+   * and the rest of the start as userdata, so an error frees it. They sit
+   * past the 13 arguments, which a caller may pass fewer of. */
+  lua_settop(L, 13);
+  lua_pushnil(L);
+  o.grants_anchor = lua_gettop(L);
+  lua_pushnil(L);
+  o.unveil_anchor = lua_gettop(L);
+  lua_pushnil(L);
+  int tail_anchor = lua_gettop(L);
   o.relay_channel = -1;
   o.relay_ports[0] = 3128;
   o.relay_ports[1] = 1080;
@@ -1297,11 +1339,18 @@ COSMIC_SYSCALL(spawn, 13) {
     if (refused != 0) return refused;
   }
   if (!lua_isnoneornil(L, 11)) read_credentials(L, &o);
+  /* What each unveiled path needs of the start itself. */
+  size_t unveiled_room = (size_t)o.unveil_count + 1;
+  char *tail = lua_newuserdatauv(L, unveiled_room * (2 * sizeof(char *) + 2 * sizeof(int)), 0);
+  lua_replace(L, tail_anchor);
+  char **tail_resolved = (char **)tail;
+  char **tail_given = tail_resolved + unveiled_room;
+  int *idmap_fds = (int *)(tail_given + unveiled_room);
+  int *unveiled_unix = idmap_fds + unveiled_room;
   /* The Landlock ruleset `grants` make, built below, or -1. */
   int confine = -1;
   /* An idmapped bind's mount descriptors, and the index of the path whose
    * mount the child could not make, as `struct spawn_plan` has them. */
-  int idmap_fds[UNVEIL_MAX];
   int idmap_failed = -1;
   char idmap_path[PATH_MAX];
   idmap_path[0] = '\0';
@@ -1419,6 +1468,8 @@ COSMIC_SYSCALL(spawn, 13) {
     return cosmic_fail(L, promote_error);
   }
   struct spawn_root root;
+  root.resolved_paths = tail_resolved;
+  root.given_names = tail_given;
   root.root_dir[0] = '\0';
   root.resolved = NULL;
   if (o.unveiling || o.offline) {
@@ -1446,8 +1497,7 @@ COSMIC_SYSCALL(spawn, 13) {
   unsigned held = 0;
   char grant_message[PATH_MAX + 512];
   int unix_guard = 0;
-  int unveiled_unix[UNVEIL_MAX];
-  memset(unveiled_unix, 0, sizeof unveiled_unix);
+  memset(unveiled_unix, 0, unveiled_room * sizeof *unveiled_unix);
 #if defined(__linux__)
   /* A start that promises `nest` has no ruleset ([`cosmic.child`] gives it no
    * grants), so the root alone holds its unix sockets, at any Landlock ABI: it

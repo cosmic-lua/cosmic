@@ -4,6 +4,7 @@
 --- cases, a run of `cosmic test` under the policy, are in
 --- build/test_policy_tool_test.tl.
 
+local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local confine = require("build.confine")
@@ -143,4 +144,28 @@ local function test_a_workers_policy_has_the_runners_descriptor_limit()
   local shaped = test_policy.worker(plan_of({}, {}, {}, {}), effective())
   local held = sys.getrlimit(sys.RLIMIT_NOFILE)
   assert(shaped ~= nil and held ~= nil and assert(shaped.limits).open_files == math.min(held.hard, 1048576)) -- checked: compare_disjoint
+end
+
+--- A worker is refused for the paths its start would hold, counted as the
+--- start counts them: /proc under `isolate` "file", tmp's directory, and
+--- the core and database of a sealed start.
+local function test_held_paths_are_counted_as_the_start_counts_them(tmp: string)
+  local function many(count: integer): {Sandbox.Grant}
+    local grants: mut {Sandbox.Grant} = {}
+    for i = 1, count do grants[i] = { path = "/tree/f" .. tostring(i), letters = "r" } end
+    return grants
+  end
+  local most = confine.unveil_max
+  assert(test_policy.held({ grants = many(most) }) == "")
+  assert(test_policy.held({ grants = many(most + 1) }):find("past the most", 1, true) ~= nil)
+  -- /proc takes one under `isolate` "file".
+  assert(test_policy.held({ isolate = { "file" }, grants = many(most - 1) }) == "")
+  assert(test_policy.held({ isolate = { "file" }, grants = many(most) }):find("/proc", 1, true) ~= nil)
+  -- A sealed start adds two.
+  local database = tmp .. "/program.db"
+  assert(Fs.write(database, "not read here"))
+  local sealed: Sandbox.Policy = { grants = many(most - 2), setup = { database = { path = database } } }
+  assert(test_policy.held(sealed) == "")
+  local over: Sandbox.Policy = { grants = many(most - 1), setup = { database = { path = database } } }
+  assert(test_policy.held(over):find("past the most", 1, true) ~= nil)
 end

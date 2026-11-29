@@ -1,4 +1,4 @@
---- `cosmic agent <ask|chat|policy|prompt|resume|rpc|sessions|worker> ...`: a
+--- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -19,6 +19,9 @@
 --- - `ask [prompt...]` runs one prompt to the end. The prompt is the
 ---   words, else all of standard input. A word `-` stands for standard
 ---   input (`cat log | cosmic agent ask 'why does this fail:' -`).
+---   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 3.75 MiB)
+---   with it; repeat it for more, up to 20
+---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. A failed turn does not end the chat.
@@ -32,6 +35,13 @@
 ---   each such request costs 0.05x of the conversation's input price, and
 ---   the cache miss it saves costs 1.25x. rpc tells each as a request
 ---   event, with `"warm": true`.
+--- - `serve` runs one session, as `rpc` does, and shows it as a web page on
+---   this machine (`--port`, default 8765). It prints a URL with a secret
+---   token: open it once, and the browser keeps a cookie. The page sends
+---   prompts, steers and stops a turn. The server holds no key and runs no
+---   tool; the session behind it does, held to the sandbox as every
+---   session is. Close the page and the session goes on; reopen it and the
+---   page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -42,6 +52,12 @@
 --- Model and session:
 ---
 --- - `--model opus|sonnet|haiku` picks the latest of each (default opus).
+--- - `--provider anthropic|openrouter` picks where the conversation goes
+---   (default anthropic, or `COSMIC_AGENT_PROVIDER`). With openrouter,
+---   `--model` names any OpenRouter model that takes tools, as maker and
+---   model (`--model anthropic/claude-haiku-4.5`; a name with a slash
+---   picks openrouter by itself), and `OPENROUTER_API_KEY` signs
+---   (`cosmic docs cosmic.agent.openrouter`).
 --- - `--effort low|medium|high|xhigh|max` sets how hard it thinks
 ---   (default low for haiku, medium for the rest).
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each
@@ -140,8 +156,11 @@
 
 local Flags = require("cosmic.flags")
 
-local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku (default opus, or the session's own)",
-  choices = { "opus", "sonnet", "haiku" } }
+local model: Flags.Option = { value = "name",
+  about = "opus, sonnet or haiku, the latest of each (default opus, or the session's own); with --provider openrouter, vendor/name" }
+local provider: Flags.Option = { value = "name", about = "where the conversation goes: anthropic (the default) or " ..
+    "openrouter, which needs OPENROUTER_API_KEY (default COSMIC_AGENT_PROVIDER)",
+  choices = { "anthropic", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
 local continue_: Flags.Option = { about = "go on with the newest session in this directory " ..
@@ -152,7 +171,7 @@ local fork: Flags.Option = { about = "copy the newest session here, or --session
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
-local network: Flags.Option = { about = "let snippets (Host.fetch, cosmic.http) and their programs reach the network" }
+local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http) and their programs reach the network" }
 local connect: Flags.Option = { value = "host:port", about = "let the tools reach this target too: an address " ..
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local grant: Flags.Option = { value = "path[:rwxc]",
@@ -170,7 +189,7 @@ local mcp: Flags.Option = { value = "file",
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
-    ["--model"] = model, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
+    ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
@@ -185,12 +204,21 @@ local function waiting_spec(): mut {string: Flags.Option}
   return spec
 end
 
+--- The options of `serve`: a waiting session's, and the port.
+local function serve_spec(): mut {string: Flags.Option}
+  local spec = waiting_spec()
+  spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
+  return spec
+end
+
 local ask_spec = session_spec()
+ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 3.75 MiB) with the prompt; " ..
+    "may be repeated, up to 20" }
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|policy|prompt|resume|rpc|sessions|show|worker> ...",
+  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -203,6 +231,7 @@ local command: Flags.Command = {
     chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
     rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
+    serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
       spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },

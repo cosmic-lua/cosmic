@@ -83,8 +83,10 @@ local record TreeProgram
   --- whose stub is read in place of their source, are resolved ahead of the index, and `standard` after it. The bindings of C
   --- that neither declares are left untyped (`external`). With `types` the checker keeps the type of each node. A `require`
   --- that names no module is told what it may have meant by `meant`, which is [`TreeProgram.meant`] of `index` where none is given.
+  --- Given `reads`, the build reads each source into it and takes from it a source another build read ([`Driver.Options.reads`]).
   build: function(index: Driver.Index, globals: Globals, types?: boolean, stubs?: {string: Driver.Source},
-    standard?: Driver.Provider, meant?: function(name: string, file: string): {string}): Driver.Build
+    standard?: Driver.Provider, meant?: function(name: string, file: string): {string},
+    reads?: mut {string: Driver.Read}): Driver.Build
 
   --- What a `require` of `name` in the file `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules of
   --- `index` ending in `.name` that `file` may require ([`positions.permits`]), so that no hint names a module the next check
@@ -390,7 +392,8 @@ end
 
 function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, types?: boolean,
                            stubs?: {string: Driver.Source}, standard?: Driver.Provider,
-                           meant?: function(name: string, file: string): {string}): Driver.Build
+                           meant?: function(name: string, file: string): {string},
+                           reads?: mut {string: Driver.Read}): Driver.Build
   -- A binding of C is typed when the tree has the header its declaration is derived from, and is left untyped (`external`)
   -- where it does not.
   local external: mut {string} = {}
@@ -402,7 +405,7 @@ function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, ty
   local build = Driver.new({
     globals = globals.sources, adjust = globals.adjust, external = external, types = types == true,
     library = TreeProgram.library_modules(globals),
-    meant = meant or TreeProgram.meant(index, true),
+    meant = meant or TreeProgram.meant(index, true), reads = reads,
   })
   if stubs ~= nil then
     -- The modules whose stub is read in place of their source are resolved ahead of the tree's files.
