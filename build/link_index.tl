@@ -184,6 +184,22 @@ local raw_links =
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind " ..
   "ORDER BY 2, 3, 4"
 
+--- One digest of the rows of [`raw_links`], worked out in SQLite: what [`recorded_digest`] compares with the one a
+--- memo kept, without reading each row out.
+local rows_digest_sql =
+  "WITH r (a, b, c, d, e, f, g, h, i, j) AS (" .. raw_links .. ") " ..
+  "SELECT lower(hex(sha256(coalesce(group_concat(coalesce(a, '') || char(0) || coalesce(b, '') || char(0) || " ..
+  "coalesce(c, '') || char(0) || coalesce(d, '') || char(0) || coalesce(e, '') || char(0) || coalesce(f, '') || " ..
+  "char(0) || coalesce(g, '') || char(0) || coalesce(h, '') || char(0) || coalesce(i, '') || char(0) || " ..
+  "coalesce(j, ''), char(10)), '')))) FROM r"
+
+--- The digest of [`rows_digest_sql`] in `db`, or nil where it cannot be read.
+local function rows_digest(db: Database): string?
+  local row, _ = db:one(rows_digest_sql)
+  if row == nil then return nil end
+  return row:as_text(1)
+end
+
 --- A context over the tree at `root` on disk that keeps each result in
 --- `memo`, and gives one already kept without asking again; its
 --- symbols are `symbols` and `member`'s.
@@ -311,7 +327,7 @@ end
 --- the disk's results: the rows themselves, the root they are resolved
 --- from, and the code that resolves them.
 local function memo_fingerprint(code: string, root: string, rows: {link_index.Raw}): string
-  local parts: mut {string} = { "link-memo-1", code, root }
+  local parts: mut {string} = { "link-memo-2", code, root }
   for _, raw in ipairs(rows) do
     parts[#parts + 1] = table.concat({ raw.from_module, raw.from_file, tostring(raw.line),
       tostring(raw.column), raw.form, raw.source, raw.text, raw.target,
@@ -356,8 +372,8 @@ local function recalled(db: Database, fingerprint: string): link_index.Memo?, bo
       asked = value == "1"
     elseif what == "digest" then
       kept_signed, kept_digest = path, value
-    elseif what == "code" then
-      -- The code the fingerprint names, which [`link_index.digest`] reads to ask again.
+    elseif what == "code" or what == "root" or what == "rows" then
+      -- What the fingerprint is of, which [`recorded_digest`] reads to ask again.
     elseif what == "kind" then
       local st, _ = Fs.stat(path)
       if (if st == nil then "" else (if st.kind == "dir" then "dir" else "file" end) end) ~= value then
@@ -383,8 +399,8 @@ end
 --- Keeps `memo` under `fingerprint` for [`recalled`], in the working
 --- transaction, replacing any other. A failure to keep it costs a later
 --- call its resolution and nothing else.
-local function remember(db: Database, fingerprint: string, code: string, memo: link_index.Memo, asked: boolean,
-                        signed: string, digest: string)
+local function remember(db: Database, fingerprint: string, code: string, root: string, memo: link_index.Memo,
+                        asked: boolean, signed: string, digest: string)
   local prepared, _ = db:prepare(
     "INSERT INTO link_answers (kind, path, value, found) VALUES (?1, ?2, ?3, ?4)")
   if prepared == nil then return end
@@ -398,6 +414,8 @@ local function remember(db: Database, fingerprint: string, code: string, memo: l
     add("asked", "", if asked then "1" else "0" end)
     add("digest", signed, digest)
     add("code", "", code)
+    add("root", "", root)
+    add("rows", "", rows_digest(db))
     for path, kind in pairs(memo.kinds) do add("kind", path, kind) end
     for path, answer in pairs(memo.reals) do add("real", path, answer[1]) end
     for path, answer in pairs(memo.reads) do add("read", path, answer[1]) end
@@ -479,7 +497,7 @@ function link_index.pending(db: Database, root: string,
     digest = digest_of(root, memo, rows, signed)
     if fingerprint ~= nil then
       if recalled_memo == nil then
-        remember(db, fingerprint, assert(code), memo, library_asked, signed or "", digest)
+        remember(db, fingerprint, assert(code), root, memo, library_asked, signed or "", digest)
       else
         -- Results kept before the digest was, or by a call that signed another library in.
         local _, _ = db:run("DELETE FROM link_answers WHERE kind = 'digest'")
@@ -496,12 +514,16 @@ end
 --- `db` has now under that code, every result of the disk is still the same ([`recalled`]), and it signed in what
 --- `library` would: what that call would find again, asked nothing more. Nil where any is not so. It writes nothing.
 local function recorded_digest(db: Database, root: string, library: link_index.Library?): string?
-  local row, _ = db:one("SELECT value FROM link_answers WHERE kind = 'code'")
-  if row == nil then return nil end
-  local code = row:text(1)
-  local rows, _ = raw_rows(db)
-  if rows == nil then return nil end
-  local memo, asked, kept_digest, kept_signed = recalled(db, memo_fingerprint(code, root, rows))
+  local kept_rows, _ = db:rows("SELECT kind, value FROM link_answers WHERE kind IN ('fingerprint', 'root', 'rows')")
+  if kept_rows == nil then return nil end
+  local kept: mut {string: string} = {}
+  for _, row in ipairs(kept_rows) do kept[row:text(1)] = row:text(2) end
+  -- The rows and the root the fingerprint was made of, the same now: the fingerprint is what it would be.
+  local fingerprint = kept["fingerprint"]
+  if fingerprint == nil or kept["root"] ~= root or kept["rows"] == nil or kept["rows"] ~= rows_digest(db) then
+    return nil
+  end
+  local memo, asked, kept_digest, kept_signed = recalled(db, fingerprint)
   if memo == nil or kept_digest == nil then return nil end
   local signed = if library ~= nil and asked then library.identity else "" end
   if kept_signed ~= signed then return nil end

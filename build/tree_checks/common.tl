@@ -13,6 +13,7 @@ local build_paths = require("build.paths")
 local work_schema = require("build.work_schema")
 local importer = require("build.importer")
 local _ = require("build.reads.all")
+local TreeProgram = require("build.tree_program")
 
 local record tree_common
 end
@@ -61,12 +62,37 @@ function tree_common.told_marks(file: string, judged: Ceilings.Judged, sink: Cei
   return told
 end
 
---- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
---- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
---- `o/` (never read) and `ci/` hold none the tree owns: `ci/` is a project of its own, whose modules are named from its own
---- root and checked there (`cosmic fix --check` run in `ci/`, which build/ci_check_test.tl runs). The declarations of the globals ([`lang/prelude.d.tl`],
---- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`build.tree_program`]), no module of it.
-function tree_common.sources_of(root: string): {{string}}?, string
+--- The reads [`tree_common.holding`] keeps for its call, by root.
+local record Held
+  mut sources?: {{string}}
+  mut bindings?: {{string}}
+end
+local held: mut {string: Held} = {}
+
+--- Calls `run` with the tree at `root` read once for it: each check of [`build.tree_checks.checked`] that `run` makes
+--- reads the same sources ([`tree_common.sources_of`]) and bindings ([`tree_common.bindings_of`]), which nothing writes
+--- while the checks of one run read them.
+function tree_common.holding(root: string, run: function())
+  local outer = held[root]
+  if outer == nil then held[root] = {} end
+  local ok, why = pcall(run)
+  if outer == nil then held[root] = nil end
+  if not ok then error(why, 0) end
+end
+
+--- The bindings of C the tree's headers declare ([`build.tree_program`]'s [`bindings_of`]), once for a
+--- [`tree_common.holding`] call.
+function tree_common.bindings_of(root: string): {{string}}
+  local kept = held[root]
+  local had = if kept ~= nil then kept.bindings else nil end
+  if had ~= nil then return had end
+  local made = TreeProgram.bindings_of(root)
+  if kept ~= nil then kept.bindings = made end
+  return made
+end
+
+--- The `.tl` files of the tree at `root`, read from disk ([`tree_common.sources_of`]).
+local function read_sources(root: string): {{string}}?, string
   local listed, trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
     return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o" or
       identity.is_foreign_tree(relative))
@@ -85,6 +111,21 @@ function tree_common.sources_of(root: string): {{string}}?, string
     end
   end
   return out, ""
+end
+
+--- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
+--- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
+--- `o/` (never read) and `ci/` hold none the tree owns: `ci/` is a project of its own, whose modules are named from its own
+--- root and checked there (`cosmic fix --check` run in `ci/`, which build/ci_check_test.tl runs). The declarations of the globals ([`lang/prelude.d.tl`],
+--- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`build.tree_program`]), no module of it.
+function tree_common.sources_of(root: string): {{string}}?, string
+  local kept = held[root]
+  local had = if kept ~= nil then kept.sources else nil end
+  if had ~= nil then return had, "" end
+  local read, trouble = read_sources(root)
+  if read == nil then return nil, trouble end
+  if kept ~= nil then kept.sources = read end
+  return read, ""
 end
 
 --- The modules a source requires by a literal name, as `require("m")` or `pcall(require, "m")`: the parser's own
