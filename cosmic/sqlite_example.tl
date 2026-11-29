@@ -112,7 +112,9 @@ function Example.query()
   do
     local q <close> = assert(db:query(
       "SELECT id FROM events WHERE level = ?1 ORDER BY id", { { text = "warn" } }))
-    for row in q:each() do print(row:integer(1)) end
+    for row in q:each() do
+      print(row:integer(1))
+    end
     assert(q:failure() == nil, q:failure())
   end
   assert(db:close())

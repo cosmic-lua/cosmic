@@ -1201,7 +1201,9 @@ local function object_bytes(node: Node, ref_size: integer): string
   local refs = node.refs or {}
   local parts: mut {string} = { if kind == "array" then sized(0xA0, #refs) else sized(0xD0, #refs // 2) end }
   local format = ">I" .. tostring(ref_size)
-  for _, ref in ipairs(refs) do put(parts, string.pack(format, ref)) end
+  for _, ref in ipairs(refs) do
+    put(parts, string.pack(format, ref))
+  end
   return table.concat(parts)
 end
 
@@ -1225,7 +1227,9 @@ local function encode_binary(w: Writing, value: Plist.Value): string?, string
   local whole_why = too_much(w)
   if whole_why ~= "" then return nil, whole_why end
   local offset_format = ">I" .. tostring(width_of(at))
-  for _, offset in ipairs(offsets) do put(out, string.pack(offset_format, offset)) end
+  for _, offset in ipairs(offsets) do
+    put(out, string.pack(offset_format, offset))
+  end
   put(out, string.pack(">I5BBBI8I8I8", 0, 0, width_of(at), ref_size, count, top, at))
   return table.concat(out), ""
 end

@@ -300,16 +300,22 @@ local function test_stored_edges_equal_the_parsed_ones()
     assert(#parsed.errors == 0, name .. ": " .. (if first_error ~= nil then first_error.msg else "" end))
     local found = SyntaxNode.requires(parsed.chunk)
     local set: mut {string:boolean} = {}
-    for _, required in ipairs(found) do set[required] = true end
+    for _, required in ipairs(found) do
+      set[required] = true
+    end
     local wanted: mut {string} = {}
-    for required in pairs(set) do wanted[#wanted + 1] = required end
+    for required in pairs(set) do
+      wanted[#wanted + 1] = required
+    end
     table.sort(wanted)
     local stored = assert(binary:rows(
       "SELECT requires FROM decl_imports WHERE path = ?1 AND requires <> '' " ..
         "ORDER BY requires",
       { { text = name } }))
     local got: mut {string} = {}
-    for index, edge in ipairs(stored) do got[index] = edge:text(1) end
+    for index, edge in ipairs(stored) do
+      got[index] = edge:text(1)
+    end
     assert(table.concat(got, ",") == table.concat(wanted, ","),
       name .. ": stored " .. table.concat(got, ",") .. ", parsed " .. table.concat(wanted, ","))
   end

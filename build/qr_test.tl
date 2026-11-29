@@ -15,7 +15,9 @@ end
 
 local function run(words: {string}, stdin?: string, write_fails?: boolean): Ran
   local argv: mut {string} = { "qr" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local written: mut {string: string} = {}
   local ran: Ran = { code = -1, out = "", err = "", written = written }
   ran.code = qr.run(argv, {
@@ -116,7 +118,9 @@ local function test_read_prints_the_text_of_each_drawing()
   local drawings: {{string}} = { { "--invert" }, { "--ascii", "--border", "0" }, {}, { "--color" } }
   for _, words in ipairs(drawings) do
     local argv: mut {string} = {}
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     argv[#argv + 1] = text
     local drawn = run(argv)
     local read = run({ "read" }, drawn.out)

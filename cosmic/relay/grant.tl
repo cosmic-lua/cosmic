@@ -115,7 +115,9 @@ local function groups(list: string, tail4: boolean): {integer}?
   local parts: mut {string} = {}
   local out: mut {integer} = {}
   if list == "" then return out end
-  for part in (list .. ":"):gmatch("([^:]*):") do parts[#parts + 1] = part end
+  for part in (list .. ":"):gmatch("([^:]*):") do
+    parts[#parts + 1] = part
+  end
   for i, part in ipairs(parts) do
     if part:find(".", 1, true) then
       local v4: {integer}? = nil
@@ -152,15 +154,21 @@ local function parse6(text: string): {integer}?
   local second = groups(tail, true)
   if first == nil or second == nil then return nil end
   local all: mut {integer} = {}
-  for _, g in ipairs(first) do all[#all + 1] = g end
+  for _, g in ipairs(first) do
+    all[#all + 1] = g
+  end
   local gap = 8 - #first - #second
   if elided then
     if gap < 1 then return nil end
-    for _ = 1, gap do all[#all + 1] = 0 end
+    for _ = 1, gap do
+      all[#all + 1] = 0
+    end
   elseif gap ~= 0 then
     return nil
   end
-  for _, g in ipairs(second) do all[#all + 1] = g end
+  for _, g in ipairs(second) do
+    all[#all + 1] = g
+  end
   local out: mut {integer} = {}
   for _, g in ipairs(all) do
     out[#out + 1] = g >> 8

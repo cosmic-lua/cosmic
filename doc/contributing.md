@@ -179,7 +179,11 @@ formatter holds and a reviewer need not:
 - one statement per line. a block stays on one line only if each body
   holds at most one statement, that statement is not a block, an `if`
   has at most two branches, and the whole ends by column 100. otherwise
-  it opens fully. the formatter adds no other break and removes none;
+  it opens fully. a `for` loop always opens, except in code written as
+  it stands (an `if` expression, a declaration on one line): its body
+  begins its own line. a marker comment (`-- checked: code`) stays on
+  the line it was on, so when a block opens, put the marker on the line
+  of its finding. the formatter adds no other break and removes none;
   it does not wrap a long line.
 - a line that starts with a binary operator moves the operator to the
   end of the line before.

@@ -212,7 +212,9 @@ function Vendor.fetch(url: string, path: string, digests: {Vendor.Digest}): stri
   -- trusts every root rather than the minimal set a request trusts by
   -- default.
   local want: mut {Hash.Algorithm:string} = {}
-  for _, digest in ipairs(digests) do want[digest.algorithm] = digest.hex end
+  for _, digest in ipairs(digests) do
+    want[digest.algorithm] = digest.hex
+  end
   local ok, trouble = Http.download(url, path, { timeout_ns = Http.FOREVER, roots = "mozilla", digests = want })
   if not ok then
     return nil, tostring(trouble)

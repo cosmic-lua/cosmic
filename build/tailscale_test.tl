@@ -140,7 +140,9 @@ local function file_answer(ran: Ran, req: Server.Request): Server.Reply?
   end
   if target == "/localapi/v0/files/" or target:match("^/localapi/v0/files/%?") ~= nil then
     local names: mut {string} = {}
-    for file in pairs(ran.waiting) do names[#names + 1] = file end
+    for file in pairs(ran.waiting) do
+      names[#names + 1] = file
+    end
     table.sort(names)
     local items: mut {string} = {}
     for _, file in ipairs(names) do
@@ -215,7 +217,9 @@ local function run(tmp: string, words: {string}, status?: string, no_socket?: bo
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local path = assert(Array.at(addresses, 1).path)
       local argv: mut {string} = { "tailscale" }
-      for _, word in ipairs(words) do argv[#argv + 1] = word end
+      for _, word in ipairs(words) do
+        argv[#argv + 1] = word
+      end
       if no_socket ~= true then
         argv[#argv + 1] = "--socket"
         argv[#argv + 1] = path

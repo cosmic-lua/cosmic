@@ -439,12 +439,16 @@ local function test_select_answers_the_rfc_examples()
   end
   local function values(found: {Json.Match}): string
     local out: mut {string} = {}
-    for i, m in ipairs(found) do out[i] = assert(Json.encode_any(m.value)) end
+    for i, m in ipairs(found) do
+      out[i] = assert(Json.encode_any(m.value))
+    end
     return table.concat(out, " ")
   end
   local function pointers(found: {Json.Match}): string
     local out: mut {string} = {}
-    for i, m in ipairs(found) do out[i] = assert(Json.pointer(m.steps)) end
+    for i, m in ipairs(found) do
+      out[i] = assert(Json.pointer(m.steps))
+    end
     return table.concat(out, " ")
   end
   assert(values(run("$.store.book[*].author")) == '"Nigel Rees" "Evelyn Waugh" "Herman Melville" "J. R. R. Tolkien"')

@@ -366,7 +366,9 @@ end
 --- handed on to a child that would take it (`handed_variable`).
 function rebuild_lock.hand(environment: {string:string}, root: string): {string:string}
   local out: mut {string:string} = {}
-  for name, value in pairs(environment) do out[name] = value end
+  for name, value in pairs(environment) do
+    out[name] = value
+  end
   out[handed_variable] = build_paths.resolve(root).lock
   return out
 end
@@ -375,7 +377,9 @@ end
 --- what a `cosmic test` run starts: none of it holds this run's lock.
 function rebuild_lock.unhanded(environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
-  for name, value in pairs(environment) do out[name] = value end
+  for name, value in pairs(environment) do
+    out[name] = value
+  end
   out[handed_variable] = nil
   return out
 end

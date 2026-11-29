@@ -336,7 +336,9 @@ local function test_duplicate_keys_are_refused()
   assert(decode_failure("{a: 1, 'a': 3}", { json5 = true }) ==
       "json: duplicate key at line 1, column 8 (pointer \"/a\")", "a single-quoted key")
   local many: mut {string} = {}
-  for i = 1, 40 do many[#many + 1] = ('"k%d": %d'):format(i, i) end
+  for i = 1, 40 do
+    many[#many + 1] = ('"k%d": %d'):format(i, i)
+  end
   many[#many + 1] = '"k7": 0'
   many[#many + 1] = '"k3": 0'
   local wide = "{" .. table.concat(many, ", ") .. "}"
@@ -580,12 +582,16 @@ end
 
 local function test_a_large_document_round_trips()
   local list: mut {Json.Value} = {}
-  for i = 1, 5000 do list[i] = 0 end
+  for i = 1, 5000 do
+    list[i] = 0
+  end
   local text = encoded(list)
   local back = assert(Json.decode_array(text))
   assert(#back == 5000 and back[5000] == 0, "every element")
   local big: mut {string: Json.Value} = {}
-  for i = 1, 2000 do big["key" .. tostring(i)] = Json.array({ i, tostring(i), i + 0.5 }) end
+  for i = 1, 2000 do
+    big["key" .. tostring(i)] = Json.array({ i, tostring(i), i + 0.5 })
+  end
   assert(same(decoded(encoded(big)), big), "a wide object round-trips whole")
 end
 
@@ -662,7 +668,9 @@ local function test_any_bytes_are_answered()
       text = base:sub(1, at - 1) .. string.char(pick(0, 255)) .. base:sub(at + 1)
     else
       local bytes: mut {string} = {}
-      for j = 1, pick(0, 12) do bytes[j] = string.char(pick(0, 255)) end
+      for j = 1, pick(0, 12) do
+        bytes[j] = string.char(pick(0, 255))
+      end
       text = table.concat(bytes)
     end
     local value, err = Json.decode(text)
@@ -691,7 +699,9 @@ local function test_an_encode_failure_says_where()
   assert(encode_failure(print) == "json: cannot encode a function", "nothing to say at the top")
   local long = string.rep("k", 60)
   local deep: {string: any} = { [long] = print } -- checked: any_use
-  for _ = 1, 8 do deep = { [long] = deep } end -- checked: any_use
+  for _ = 1, 8 do
+    deep = { [long] = deep } -- checked: any_use
+  end
   local where = encode_failure(deep)
   assert(where == 'json: cannot encode a function at pointer ending "' .. string.rep("/" .. long, 3) .. '"',
     "a pointer too long keeps its innermost segments, whole: " .. where)
@@ -787,7 +797,9 @@ local function test_json_lines()
   -- Each line's repaired copy (a lone surrogate) goes with its line, and
   -- a value of every later line is still read.
   local many: mut {string} = {}
-  for i = 1, 3000 do many[i] = if i % 2 == 0 then '["\\ud83d"]' else tostring(i) end end
+  for i = 1, 3000 do
+    many[i] = if i % 2 == 0 then '["\\ud83d"]' else tostring(i) end
+  end
   local read = assert(Json.decode_lines(table.concat(many, "\n"), { lone_surrogates = true }))
   assert(#read == 3000 and read[2999] == 2999, #read)
   assert(assert(Json.to_array(read[3000]))[1] == "\u{FFFD}")
@@ -1338,7 +1350,9 @@ local function test_to_value_reuses_a_shared_table_copied_as_deep_or_deeper()
   assert(got16 ~= nil, tostring(why16))
   local value = known_value(got16)
   local down: mut {integer | string} = {}
-  for i = 1, 999 do down[i] = 1 end
+  for i = 1, 999 do
+    down[i] = 1
+  end
   local deep, _ = Json.get(value, down)
   local shallow, _ = Json.get(value, { 2 })
   assert(rawequal(deep, shallow))
@@ -1368,7 +1382,9 @@ end
 
 local function paths(differences: {Json.Difference}): string
   local out: mut {string} = {}
-  for _, difference in ipairs(differences) do out[#out + 1] = difference.path end
+  for _, difference in ipairs(differences) do
+    out[#out + 1] = difference.path
+  end
   return table.concat(out, " ")
 end
 
@@ -1459,7 +1475,9 @@ end
 --- `levels` arrays inside one another around a 1.
 local function nested(levels: integer, leaf: Json.Value): Json.Value
   local value = leaf
-  for _ = 1, levels do value = Json.array({ value }) end
+  for _ = 1, levels do
+    value = Json.array({ value })
+  end
   return value
 end
 
@@ -1512,33 +1530,43 @@ end
 
 local function bench_decode_small(b: Bench.B)
   b.bytes = #SMALL
-  for _ = 1, b.n do local _ = decoded(SMALL) end
+  for _ = 1, b.n do
+    local _ = decoded(SMALL)
+  end
 end
 
 local function bench_decode_1000_records(b: Bench.B)
   local text = assert(Json.encode(records()))
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = decoded(text) end
+  for _ = 1, b.n do
+    local _ = decoded(text)
+  end
 end
 
 local function bench_encode_1000_records(b: Bench.B)
   local value = records()
   b.reset()
-  for _ = 1, b.n do assert(Json.encode(value)) end
+  for _ = 1, b.n do
+    assert(Json.encode(value))
+  end
 end
 
 local function bench_encode_small(b: Bench.B)
   local value = decoded(SMALL)!
   b.reset()
-  for _ = 1, b.n do assert(Json.encode(value)) end
+  for _ = 1, b.n do
+    assert(Json.encode(value))
+  end
 end
 
 --- An object of 41 members whose member `user` is one of 41 too, as a tweet is: each step of a Json.get
 --- classifies the table it steps into.
 local function tweet(): Json.Value
   local parts: mut {string} = {}
-  for i = 1, 40 do parts[i] = ('"field%d":%d'):format(i, i) end
+  for i = 1, 40 do
+    parts[i] = ('"field%d":%d'):format(i, i)
+  end
   local wide = "{" .. table.concat(parts, ",")
   return decoded(wide .. ',"user":' .. wide .. ',"screen_name":"cosmic"}}')!
 end
@@ -1546,7 +1574,9 @@ end
 --- A plain table of 41 members, not decoded, so it carries no layout mark.
 local function tweet_user(): {string: Json.Value}
   local user: mut {string: Json.Value} = { screen_name = "cosmic" }
-  for i = 1, 40 do user["field" .. tostring(i)] = i end
+  for i = 1, 40 do
+    user["field" .. tostring(i)] = i
+  end
   return user
 end
 
@@ -1562,19 +1592,25 @@ end
 local function bench_layout_41_keys(b: Bench.B)
   local user = tweet_user()
   b.reset()
-  for _ = 1, b.n do assert(Json.layout(user) == "object") end
+  for _ = 1, b.n do
+    assert(Json.layout(user) == "object")
+  end
 end
 
 local function bench_members_41_keys(b: Bench.B)
   local user = tweet_user()
   b.reset()
-  for _ = 1, b.n do assert(#Json.members(user).keys == 41) end
+  for _ = 1, b.n do
+    assert(#Json.members(user).keys == 41)
+  end
 end
 
 --- A decoded record of 41 members, each an object, and a nested `user`, as a tweet is: walked, laid out and diffed.
 local function tweet_record_text(): string
   local parts: mut {string} = {}
-  for i = 1, 40 do parts[#parts + 1] = ('"k%d":{"a":%d,"b":"x"}'):format(i, i) end
+  for i = 1, 40 do
+    parts[#parts + 1] = ('"k%d":{"a":%d,"b":"x"}'):format(i, i)
+  end
   return "{" .. table.concat(parts, ",") .. ',"user":{"id":1,"name":"n","x":2,"y":3,"z":4,"w":5,"tags":["a","b","c"]}}'
 end
 
@@ -1595,27 +1631,35 @@ local function bench_get_user_tags_3(b: Bench.B) getting(b, { "user", "tags", 3 
 local function bench_members_41_keys_decoded(b: Bench.B)
   local members_of = assert(Json.to_object(decoded(tweet_record_text())!))
   b.reset()
-  for _ = 1, b.n do local _ = Json.members(members_of) end
+  for _ = 1, b.n do
+    local _ = Json.members(members_of)
+  end
 end
 
 local function bench_layout_41_keys_decoded(b: Bench.B)
   local members_of = assert(Json.to_object(decoded(tweet_record_text())!))
   b.reset()
-  for _ = 1, b.n do local _ = Json.layout(members_of) end
+  for _ = 1, b.n do
+    local _ = Json.layout(members_of)
+  end
 end
 
 local function bench_diff_equal_41_keys(b: Bench.B)
   local text = tweet_record_text()
   local one, other = decoded(text)!, decoded(text)!
   b.reset()
-  for _ = 1, b.n do local _ = Json.diff(one, other) end
+  for _ = 1, b.n do
+    local _ = Json.diff(one, other)
+  end
 end
 
 local function bench_decode_only_2_fields(b: Bench.B)
   local text = tweet_record_text()
   local opts: Json.DecodeOptions = { only = { { "user", "name" }, { "k7", "a" } } }
   b.bytes = #text
-  for _ = 1, b.n do local _ = decoded(text, opts) end
+  for _ = 1, b.n do
+    local _ = decoded(text, opts)
+  end
 end
 
 --- A table of 1000 rows as JSON text.
@@ -1631,12 +1675,16 @@ local function bench_format_expanded_1000_rows(b: Bench.B)
   local text = table_text()
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Json.format(text, { layout = "expanded" })! end
+  for _ = 1, b.n do
+    local _ = Json.format(text, { layout = "expanded" })!
+  end
 end
 
 local function bench_format_fractured_1000_rows(b: Bench.B)
   local text = table_text()
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Json.format(text, { layout = "fractured" })! end
+  for _ = 1, b.n do
+    local _ = Json.format(text, { layout = "fractured" })!
+  end
 end

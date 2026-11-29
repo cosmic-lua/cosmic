@@ -59,7 +59,9 @@ local function test_parse_keys_refuses_an_empty_weak_or_surplus_entry()
   keys, why = Secret.parse_keys(GOOD .. ",short", "KEYS")
   assert(keys == nil and tostring(why):find("entry 2", 1, true) ~= nil and not tostring(why):find("short,", 1, true), tostring(why))
   local six: mut {string} = {}
-  for i = 1, 6 do six[i] = Secret.generate() end
+  for i = 1, 6 do
+    six[i] = Secret.generate()
+  end
   keys, why = Secret.parse_keys(table.concat(six, ","))
   assert(keys == nil and tostring(why):find("at most 5", 1, true) ~= nil, tostring(why))
 end

@@ -45,7 +45,9 @@ local function make_app(opts?: Headers.Options, more?: {Web.Route}, spec?: Web.A
       return Web.empty(304)
     end),
   }
-  for _, each in ipairs(more or {}) do routes[#routes + 1] = each end
+  for _, each in ipairs(more or {}) do
+    routes[#routes + 1] = each
+  end
   return Web.app({ ...(spec or {}), sink = { line = function(_self: Web.Sink, _text: string) end },
     middleware = { Headers.middleware(opts) }, routes = routes })
 end
@@ -101,7 +103,9 @@ local function test_a_response_a_handler_shares_is_not_changed()
   assert(client:get("/shared").headers["content-security-policy"] ~= nil)
   assert(client:get("/shared").headers["x-frame-options"] == "DENY")
   local count = 0
-  for _ in pairs(assert(shared.headers)) do count = count + 1 end
+  for _ in pairs(assert(shared.headers)) do
+    count = count + 1
+  end
   assert(count == 1, "the shared table still holds its one header")
 end
 

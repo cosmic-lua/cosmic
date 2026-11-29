@@ -60,7 +60,9 @@ end
 --- @return integer | nil the doc line
 function doctest.relocate(source: string, at: integer): integer?
   local lines: mut {string} = {}
-  for each in (source .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = each end
+  for each in (source .. "\n"):gmatch("(.-)\n") do
+    lines[#lines + 1] = each
+  end
   local opened: mut {string:integer} = {}
   for _, each in ipairs(lines) do
     local name, line = each:match("^%-%- line ([%w_]+) (%d+)$")

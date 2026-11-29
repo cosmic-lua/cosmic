@@ -12,7 +12,9 @@ end
 function test_inputs_fixture.effective(files: {string}): test_inputs.Effective
   local out: test_inputs.Effective = { files = {}, reads = {}, host = {}, env = {}, network = {},
     tool = false, store = false }
-  for _, file in ipairs(files) do out.files[file] = true end
+  for _, file in ipairs(files) do
+    out.files[file] = true
+  end
   return out
 end
 

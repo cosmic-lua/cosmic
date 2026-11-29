@@ -352,7 +352,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       local initial: {Sse.Event} = {}
       if after == nil then
         local copy: mut {Sse.Event} = {}
-        for i, ev in ipairs(kept) do copy[i] = ev end
+        for i, ev in ipairs(kept) do
+          copy[i] = ev
+        end
         initial = copy
       end
       local sub, why = hub:subscribe({ TOPIC }, { after = after })
@@ -449,7 +451,9 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
       say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
       Poll.spawn(function()
         local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
-        for line in lines:each() do built.feed(line) end
+        for line in lines:each() do
+          built.feed(line)
+        end
         over = true
         -- A line past the most `lines` holds ends the read with the rest unread, and a
         -- child left writing to a pipe nobody reads never ends: stop it first.

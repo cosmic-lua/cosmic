@@ -75,7 +75,9 @@ local function test_the_file_calls_answer_as_their_commands(tmp: string)
       distinct = distinct + 1
     end
     local keys = 0
-    for _ in pairs(counts) do keys = keys + 1 end
+    for _ in pairs(counts) do
+      keys = keys + 1
+    end
     assert(keys == distinct, shown .. " uniq: " .. tostring(keys) .. " keys, " .. tostring(distinct) .. " lines")
     -- sed s/needle/X/g, line by line, the end as it was.
     local _ = assert(Shell.sed(path, needle, "X", true))
@@ -94,14 +96,18 @@ local function test_find_lists_what_find_lists(tmp: string)
     assert(Fs.mkdirs(root))
     for _, name in ipairs(case.made) do
       local parts: mut {string} = {}
-      for part in name:gmatch("[^/]+") do parts[#parts + 1] = part end
+      for part in name:gmatch("[^/]+") do
+        parts[#parts + 1] = part
+      end
       parts[#parts] = nil
       assert(Fs.mkdirs(table.concat({ root, table.unpack(parts) }, "/")))
       assert(Fs.write(root .. "/" .. name, ""))
     end
     local function relative(found: {string}): string
       local out: mut {string} = {}
-      for _, path in ipairs(found) do out[#out + 1] = path:sub(#root + 2) end
+      for _, path in ipairs(found) do
+        out[#out + 1] = path:sub(#root + 2)
+      end
       return table.concat(Shell.sort(out), "\n")
     end
     local label = "case " .. tostring(number)

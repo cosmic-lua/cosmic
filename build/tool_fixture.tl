@@ -41,7 +41,9 @@ function tool_fixture.loaded(dir: string): {string: boolean}
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
     local text, _ = Fs.read(dir .. "/" .. name)
-    for module in (text or ""):gmatch("%[require:([^%]]+)%] %d") do out[module] = true end
+    for module in (text or ""):gmatch("%[require:([^%]]+)%] %d") do
+      out[module] = true
+    end
   end
   return out
 end

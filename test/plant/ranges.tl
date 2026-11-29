@@ -10,7 +10,9 @@ end
 --- The ranges of `list` with those that overlap or touch joined, sorted by `first`. A new list: `list` is not changed.
 function Ranges.merge(list: {Ranges.Range}): {Ranges.Range}
   local sorted: mut {Ranges.Range} = {}
-  for _, r in ipairs(list) do sorted[#sorted + 1] = { first = r.first, last = r.last } end
+  for _, r in ipairs(list) do
+    sorted[#sorted + 1] = { first = r.first, last = r.last }
+  end
   table.sort(sorted, function(a: Ranges.Range, b: Ranges.Range): boolean
     return a.first < b.first
   end)

@@ -86,7 +86,9 @@ function App.new(spec: Types.AppSpec): Types.App
   local proxy_entries: {string}? = nil
   if proxies ~= nil then
     local entries: mut {string} = {}
-    for i, entry in ipairs(assert(spec.trusted_proxy)) do entries[i] = entry end
+    for i, entry in ipairs(assert(spec.trusted_proxy)) do
+      entries[i] = entry
+    end
     proxy_entries = entries
   end
   local kept: Types.AppSpec = {
@@ -198,7 +200,9 @@ end
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local sink = assert(app.spec.sink)
   local listeners: mut {Net.Address} = {}
-  for _, address in ipairs(opts.listeners or {}) do listeners[#listeners + 1] = address end
+  for _, address in ipairs(opts.listeners or {}) do
+    listeners[#listeners + 1] = address
+  end
   local tls = opts.tls
   local clear = opts.clear
   local handle = app.handle
@@ -232,7 +236,9 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     local Tailnet = require("cosmic.web.tailnet")
     local reached, why = Tailnet.serving(if tailnet is boolean then {} else tailnet end)
     if reached == nil then return nil, why end
-    for _, address in ipairs(reached.listeners) do listeners[#listeners + 1] = address end
+    for _, address in ipairs(reached.listeners) do
+      listeners[#listeners + 1] = address
+    end
     tls = reached.certs
     put_up, unplace, socket, forwarded = reached.put_up, reached.cleanup, reached.socket, reached.caps
   end
@@ -244,7 +250,9 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local function machine_only(address: Net.Address): boolean
     return address.kind ~= "unix" and Net.is_loopback(address)
   end
-  for _, address in ipairs(clear or {}) do everywhere[#everywhere + 1] = address end
+  for _, address in ipairs(clear or {}) do
+    everywhere[#everywhere + 1] = address
+  end
   if app.spec.dev == true then
     if app.proxies ~= nil then
       return declined(Failure.new("web: an app in development mode (Dev.app) cannot also have a trusted_proxy"))
@@ -324,7 +332,9 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
           if trouble ~= nil then sink:line("on_stop: " .. trouble) end
         end
         local open: mut {function()} = {}
-        for _, close in pairs(app.streams) do open[#open + 1] = close end
+        for _, close in pairs(app.streams) do
+          open[#open + 1] = close
+        end
         for _, close in ipairs(open) do
           local trouble = raised_by(close)
           if trouble ~= nil then sink:line("on_stop: " .. trouble) end

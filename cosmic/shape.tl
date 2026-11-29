@@ -378,7 +378,9 @@ end
 --- What `values` ask for, for a message.
 local function wanted(values: {string}): string
   local parts: mut {string} = {}
-  for i, v in ipairs(values) do parts[i] = shown(v) end
+  for i, v in ipairs(values) do
+    parts[i] = shown(v)
+  end
   return "one of " .. table.concat(parts, ", ")
 end
 
@@ -445,7 +447,9 @@ local function unknown_key(t: {any: any}, names: {string}, path: string): string
     return ""
   end
   local known: mut {string: boolean} = {}
-  for _, name in ipairs(names) do known[name] = true end
+  for _, name in ipairs(names) do
+    known[name] = true
+  end
   for _, k in ipairs(members.keys) do
     if k is string and known[k] ~= true then
       return field_path(path, k) .. ": unknown key"
@@ -719,7 +723,9 @@ local function build_list<A>(mode: Shape.Mode, of: Shape.Spec<A>): Shape.Spec<{A
       local items, why = list_of(value, path, kept.check, true)
       if items == nil then return nil, why end
       local indices: mut {integer} = {}
-      for k in pairs(items) do indices[#indices + 1] = k end
+      for k in pairs(items) do
+        indices[#indices + 1] = k
+      end
       table.sort(indices)
       -- The elements kept, renumbered from 1 in index order, so the result is an array again.
       local out: mut {integer: A} = {}
@@ -784,9 +790,13 @@ local BUILD: Shape.Build = {
     end
     if found ~= nil then return found, "" end
     local fields: mut {string} = {}
-    for i, name in ipairs(names) do fields[i] = name end
+    for i, name in ipairs(names) do
+      fields[i] = name
+    end
     table.sort(fields)
-    for i, name in ipairs(fields) do fields[i] = quoted(name) end
+    for i, name in ipairs(fields) do
+      fields[i] = quoted(name)
+    end
     return nil, ("%s: want a record with one of the fields %s"):format(path, table.concat(fields, ", "))
   end,
 }

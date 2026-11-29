@@ -79,7 +79,9 @@ end
 local function bench_build_500_rects(b: Bench.B)
   for _ = 1, b.n do
     local bars: mut {Svg.Node} = {}
-    for i = 1, 500 do bars[i] = Svg.rect(i * 2, 0, 1, i % 50, { fill = "#369" }) end
+    for i = 1, 500 do
+      bars[i] = Svg.rect(i * 2, 0, 1, i % 50, { fill = "#369" })
+    end
     local _ = Svg.svg(1000, 100, {}, Svg.all(bars))
   end
 end

@@ -59,9 +59,15 @@ end
 --- place, which a list that is not `mut` does not allow.
 local function splice(list: {string}, at: integer, drop: integer, put: {string}): mut {string}
   local out: mut {string} = {}
-  for i = 1, at - 1 do out[#out + 1] = support.nth(list, i) end
-  for _, entry in ipairs(put) do out[#out + 1] = entry end
-  for i = at + drop, #list do out[#out + 1] = support.nth(list, i) end
+  for i = 1, at - 1 do
+    out[#out + 1] = support.nth(list, i)
+  end
+  for _, entry in ipairs(put) do
+    out[#out + 1] = entry
+  end
+  for i = at + drop, #list do
+    out[#out + 1] = support.nth(list, i)
+  end
   return out
 end
 
@@ -97,7 +103,9 @@ local function canonical(d: Drawn): Drawn
       if name ~= "" then values[name] = value end
     end
     local names: mut {string} = {}
-    for name in pairs(values) do names[#names + 1] = name end
+    for name in pairs(values) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     local pairs_out: mut {string} = {}
     for _, name in ipairs(names) do
@@ -119,7 +127,9 @@ local function pack(d: Drawn): string
     local value = c.scalars[name]
     fields[#fields + 1] = if value == nil then "-" else ("+" .. value) end
   end
-  for _, name in ipairs(LISTS) do fields[#fields + 1] = Fuzz.pack(list_of(c, name)) end
+  for _, name in ipairs(LISTS) do
+    fields[#fields + 1] = Fuzz.pack(list_of(c, name))
+  end
   return Fuzz.pack(fields)
 end
 
@@ -130,16 +140,22 @@ local function unpack(packed: string): Drawn
     local value = support.nth(fields, i)
     if value:sub(1, 1) == "+" then d.scalars[name] = value:sub(2) end
   end
-  for i, name in ipairs(LISTS) do d.lists[name] = Fuzz.unpack(support.nth(fields, #SCALARS + i)) end -- checked: view_as_mut
+  for i, name in ipairs(LISTS) do
+    d.lists[name] = Fuzz.unpack(support.nth(fields, #SCALARS + i)) -- checked: view_as_mut
+  end
   return d
 end
 
 local function copy(d: Drawn): Drawn
   local out: Drawn = { scalars = {}, lists = {} }
-  for name, value in pairs(d.scalars) do out.scalars[name] = value end
+  for name, value in pairs(d.scalars) do
+    out.scalars[name] = value
+  end
   for name, list in pairs(d.lists) do
     local each: mut {string} = {}
-    for i, entry in ipairs(list) do each[i] = entry end
+    for i, entry in ipairs(list) do
+      each[i] = entry
+    end
     out.lists[name] = each
   end
   return out
@@ -219,7 +235,9 @@ local function edit(src: Fuzz.Source, d: Drawn): Drawn
     elseif kind == 3 and #list >= step then
       -- One dropped.
       local at = (src:int(1, #list // step) - 1) * step + 1
-      for _ = 1, step do table.remove(list, at) end
+      for _ = 1, step do
+        table.remove(list, at)
+      end
     else
       -- One added.
       for _ = 1, step do
@@ -243,12 +261,18 @@ end
 -- paths to the key alone.
 local function spec_of(d: Drawn, host: string): declared_key.Spec
   local files: mut {string:boolean} = {}
-  for _, file in ipairs(list_of(d, "files")) do files[file] = true end
+  for _, file in ipairs(list_of(d, "files")) do
+    files[file] = true
+  end
   local hosts: mut {string} = {}
-  for _, path in ipairs(list_of(d, "hosts")) do hosts[#hosts + 1] = host .. "/" .. path end
+  for _, path in ipairs(list_of(d, "hosts")) do
+    hosts[#hosts + 1] = host .. "/" .. path
+  end
   local function named(list: {string}): mut {string:string}
     local out: mut {string:string} = {}
-    for i = 1, #list - 1, 2 do out[support.nth(list, i)] = support.nth(list, i + 1) end
+    for i = 1, #list - 1, 2 do
+      out[support.nth(list, i)] = support.nth(list, i + 1)
+    end
     return out
   end
   local environment = named(list_of(d, "environment"))

@@ -136,7 +136,9 @@ end
 --- How many parameters `text`, of numbers between `;` or `:`, holds.
 local function count_parameters(text: string): integer
   local count = 1
-  for _ in text:gmatch("[;:]") do count = count + 1 end
+  for _ in text:gmatch("[;:]") do
+    count = count + 1
+  end
   return count
 end
 
@@ -168,7 +170,9 @@ function TermFilter.new(): Filter
     prefix = "", parameters = "", ends_at_bel = false, out = {}, answers = {},
     attributes_set = false, region_set = false }
   local modes: mut {integer:boolean} = {}
-  for number, default in pairs(MODE_DEFAULTS) do modes[number] = default end
+  for number, default in pairs(MODE_DEFAULTS) do
+    modes[number] = default
+  end
 
   local ground: function(integer)
 
@@ -218,7 +222,9 @@ function TermFilter.new(): Filter
         if number == nil or MODE_DEFAULTS[number] == nil then return end
         listed[#listed + 1] = number
       end
-      for _, number in ipairs(listed) do modes[number] = f == "h" end
+      for _, number in ipairs(listed) do
+        modes[number] = f == "h"
+      end
       st.out[#st.out + 1] = "\27[?" .. p .. f
     end
   end
@@ -380,7 +386,9 @@ function TermFilter.new(): Filter
     -- DECSTBM homes the cursor, so the cursor is saved around it.
     if st.region_set then resets[#resets + 1] = "\0277\27[r\0278" end
     local numbers: mut {integer} = {}
-    for number in pairs(modes) do numbers[#numbers + 1] = number end
+    for number in pairs(modes) do
+      numbers[#numbers + 1] = number
+    end
     table.sort(numbers)
     for _, number in ipairs(numbers) do
       local default = MODE_DEFAULTS[number]

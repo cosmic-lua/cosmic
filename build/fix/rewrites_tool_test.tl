@@ -11,7 +11,9 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 
 local function fix(root: string, args: {string}): string
   local words: mut {string} = { "fix" }
-  for _, a in ipairs(args) do words[#words + 1] = a end
+  for _, a in ipairs(args) do
+    words[#words + 1] = a
+  end
   local started = Test.cosmic(words, { cwd = root, stdout = "capture", stderr = "stdout",
     timeout_ns = Clock.seconds(120) })
   return assert((assert(Child.run(started.argv, started.options))).stdout)

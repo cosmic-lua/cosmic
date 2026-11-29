@@ -28,7 +28,9 @@ Test.policy{ loopback = { "127.0.0.1" } }
 --- Writes back each line until the peer ends what it sends.
 local function echo(conn: Net.Conn)
   local lines = Stream.lines(conn)
-  for line in lines:each() do assert(conn:write(line .. "\n")) end
+  for line in lines:each() do
+    assert(conn:write(line .. "\n"))
+  end
   assert(lines:failure() == "", lines:failure())
 end
 
@@ -747,7 +749,9 @@ local function stopped_with_an_idle_client(closing: boolean, grace_ns: integer):
   }
   if closing then
     spec.on_stop = function(_server: Net.Server)
-      for conn in pairs(idle) do local _, _ = conn:close() end
+      for conn in pairs(idle) do
+        local _, _ = conn:close()
+      end
     end
   end
   assert(Net.serve(spec))

@@ -219,7 +219,9 @@ local function insert_after(lines: {string}, marker: string,
     out[#out + 1] = line
     if line == marker then
       found = true
-      for _, one in ipairs(extra) do out[#out + 1] = one end
+      for _, one in ipairs(extra) do
+        out[#out + 1] = one
+      end
     end
   end
   assert(found, "marker line not found: " .. marker)
@@ -790,7 +792,9 @@ local function test_a_cosmic_outside_the_tree_is_a_project_to_it_and_rebuilds_no
       { "db", "--an-option-this-tool-lacks" },
   }) do
     local argv = { program }
-    for _, word in ipairs(verb) do argv[#argv + 1] = word end
+    for _, word in ipairs(verb) do
+      argv[#argv + 1] = word
+    end
     local outcome = Fixture.call_with_environment("foreign-" .. (assert(verb[1]):gsub("/", "-")),
       argv, tree, diagnostics, values)
     local err = Fixture.read(outcome.err)
@@ -831,7 +835,9 @@ local function test_a_tool_of_the_trees_build_directory_built_from_another_refus
     local before_hash = Fixture.hash(program)
     for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos", "list" }, { "test", "build/embed_test.tl" } }) do
       local argv = { program }
-      for _, word in ipairs(verb) do argv[#argv + 1] = word end
+      for _, word in ipairs(verb) do
+        argv[#argv + 1] = word
+      end
       local outcome = Fixture.call_with_environment("moved-" .. assert(verb[1]), argv, tree, diagnostics, values)
       assert(outcome.result.code ~= 0, assert(verb[1]) .. ": went on as if the tree were a project")
       Fixture.contains(outcome.err, "run bin/zig build boot")

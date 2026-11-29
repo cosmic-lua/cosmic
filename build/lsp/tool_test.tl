@@ -289,7 +289,9 @@ local function asked_while_checking(root: string, opening: string, write: functi
     "return helper\n"
   write(opening)
   -- The initialize's response, the helper's publication and each dependent's.
-  for _ = 1, DEPENDENTS + 2 do assert(frames:next()) end
+  for _ = 1, DEPENDENTS + 2 do
+    assert(frames:next())
+  end
   write(protocol.frame(session_fixture.change(root, "helper.tl", text)))
   local own = assert(frames:next())
   assert(own:match('"uri":"[^"]*/helper%.tl"') ~= nil, own)

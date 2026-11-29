@@ -56,7 +56,9 @@ local function run(root: string, output: string, env: {string:string},
                    words: {string}): string, boolean
   local fd = assert(Fs.open_write(output))
   local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local started = Test.cosmic(argv, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
     timeout_ns = Clock.seconds(90),

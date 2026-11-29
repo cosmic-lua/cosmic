@@ -84,7 +84,9 @@ local function items(ran: Ran, id: integer): {string: Item}
   local sent = assert(COMPLETION_SENT:decode_into(answer(ran, id)))
   local listed = assert(sent.result, "no list: " .. answer(ran, id) .. ran.err)
   local out: mut {string: Item} = {}
-  for _, item in ipairs(listed.items) do out[item.label] = item end
+  for _, item in ipairs(listed.items) do
+    out[item.label] = item
+  end
   return out
 end
 
@@ -105,7 +107,9 @@ end
 --- The number of items in `found`.
 local function count(found: {string: Item}): integer
   local n = 0
-  for _ in pairs(found) do n = n + 1 end
+  for _ in pairs(found) do
+    n = n + 1
+  end
   return n
 end
 
@@ -348,7 +352,9 @@ local function marked(text: string): string, integer, integer
   local _, line = before:gsub("\n", "")
   local row = before:match("[^\n]*$") or ""
   local units = 0
-  for _, code in utf8.codes(row) do units = units + (if code >= 0x10000 then 2 else 1 end) end
+  for _, code in utf8.codes(row) do
+    units = units + (if code >= 0x10000 then 2 else 1 end)
+  end
   return before .. text:sub(mark + 1), line, units
 end
 
@@ -1284,6 +1290,10 @@ local function test_a_name_a_function_statement_declares_is_no_call()
   })
   assert(count(items(ran, 3)) > 0 and items(ran, 3)["area"] ~= nil, ran.err)
   assert(items(ran, 2)["origin"] ~= nil, ran.err)
-  for _, item in pairs(items(ran, 2)) do assert(item.insertTextFormat == nil, item.label) end
-  for _, item in pairs(items(ran, 3)) do assert(item.insertTextFormat == nil, item.label) end
+  for _, item in pairs(items(ran, 2)) do
+    assert(item.insertTextFormat == nil, item.label)
+  end
+  for _, item in pairs(items(ran, 3)) do
+    assert(item.insertTextFormat == nil, item.label)
+  end
 end

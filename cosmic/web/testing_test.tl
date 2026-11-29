@@ -13,7 +13,9 @@ local function echo(): Web.App
     Web.route({ "GET", "POST", "PUT", "PATCH", "DELETE" }, "/echo", function(req: Web.Request): Web.Response
       local query = assert(req:query())
       local pairs_: mut {string} = {}
-      for _, pair in ipairs(query.pairs) do pairs_[#pairs_ + 1] = pair.name .. "=" .. pair.value end
+      for _, pair in ipairs(query.pairs) do
+        pairs_[#pairs_ + 1] = pair.name .. "=" .. pair.value
+      end
       return Web.json({ method = req.method, query = pairs_, body = req:text() or "", ct = req:header("content-type") or "",
         cookie = req:header("cookie") or "", length = req:header("content-length") or "" })
     end),
@@ -226,7 +228,9 @@ local function test_the_lifespan_runs_at_the_first_request_and_cleans_up_on_clos
     assert(#events == 3)
   end
   assert(table.concat(events, " ") == "start request request stop", table.concat(events, " "))
-  for _ = 1, #events do table.remove(events) end
+  for _ = 1, #events do
+    table.remove(events)
+  end
   Web.with_client(make(), function(client: Web.TestClient)
     assert(#events == 1)
     client:get("/")

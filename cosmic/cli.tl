@@ -49,7 +49,9 @@ local GROUPS <const>: {{string}} = {
 local function order_of(groups: {{string}}): {string}
   local out: mut {string} = {}
   for _, group in ipairs(groups) do
-    for slot = 2, #group do out[#out + 1] = group[slot] end
+    for slot = 2, #group do
+      out[#out + 1] = group[slot]
+    end
   end
   return out
 end

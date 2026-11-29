@@ -213,7 +213,9 @@ end
 local function test_help_is_a_short_index_of_every_verb(tmp: string)
   local all = verbs_fixture.expect(tmp, "help", { "help" }, 0).stdout
   local lines = 0
-  for _ in all:gmatch("\n") do lines = lines + 1 end
+  for _ in all:gmatch("\n") do
+    lines = lines + 1
+  end
   -- A usage too wide to share its line with the summary takes a line of
   -- its own.
   local alone = 0

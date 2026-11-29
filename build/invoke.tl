@@ -101,12 +101,16 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
         "modules into the process: start the binary instead", 2)
   end
   local argv: mut {string} = {}
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
 
   local dir = assert(Fs.mkdtemp("cosmic-invoke-"))
   local held: mut {integer} = {}
   local function release()
-    for _, fd in ipairs(held) do local _, _ = sys.close(fd) end
+    for _, fd in ipairs(held) do
+      local _, _ = sys.close(fd)
+    end
     local _, _ = Fs.remove_tree(dir)
   end
   local function hold(fd: integer?, trouble: string?, what: string): integer
@@ -169,7 +173,9 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
       sys.getenv = function(name: string): string? return given_env[name] end -- checked: field_fixed
       sys.environ = function(): {string:string} -- checked: field_fixed
         local copy: mut {string:string} = {}
-        for name, value in pairs(given_env) do copy[name] = value end
+        for name, value in pairs(given_env) do
+          copy[name] = value
+        end
         return copy
       end
     end

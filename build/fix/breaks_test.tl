@@ -24,8 +24,6 @@ end
 
 local function test_a_block_of_one_short_statement_stays_on_its_line()
   keeps("if x then return 1 end\n")
-  keeps("for i = 1, 10 do print(i) end\n")
-  keeps("for k, v in pairs(t) do print(k) end\n")
   keeps("while a > 0 do a = a - 1 end\n")
   keeps("repeat a = 1 until a > 0\n")
   keeps("local function f() return 1 end\n")
@@ -44,6 +42,20 @@ local function test_a_block_of_two_statements_is_opened()
   lays("while x do a() b() end\n", "while x do\n  a()\n  b()\nend\n")
   lays("for i = 1, 2 do a() b() end\n", "for i = 1, 2 do\n  a()\n  b()\nend\n")
   lays("do a() b() end\n", "do\n  a()\n  b()\nend\n")
+end
+
+--- A `for` loop is always opened: its body begins a line of its own, however short it is.
+local function test_a_for_loop_is_always_opened()
+  lays("for i = 1, 10 do print(i) end\n", "for i = 1, 10 do\n  print(i)\nend\n")
+  lays("for k, v in pairs(t) do print(k) end\n", "for k, v in pairs(t) do\n  print(k)\nend\n")
+  lays("local p = f() for _, s in ipairs(p.items) do print(s) end\n",
+    "local p = f()\nfor _, s in ipairs(p.items) do\n  print(s)\nend\n")
+  -- A function holding a `for` is opened too, as one holding any block is.
+  lays("local function f() for i = 1, 2 do g(i) end end\n",
+    "local function f()\n  for i = 1, 2 do\n    g(i)\n  end\nend\n")
+  keeps("for i = 1, 10 do\n  print(i)\nend\n")
+  keeps("for i = 1, 10 do\nend\n")
+  lays("for i = 1, 2 do end\n", "for i = 1, 2 do\nend\n")
 end
 
 --- A block holding a block is opened; the one inside stays on its line when it holds one statement.

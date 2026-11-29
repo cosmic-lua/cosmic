@@ -12,7 +12,9 @@ end
 
 local function lines_of(text: string): {string}
   local out: mut {string} = {}
-  for line in text:gmatch("[^\n]*\n") do out[#out + 1] = line end
+  for line in text:gmatch("[^\n]*\n") do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -84,7 +86,9 @@ end
 local function test_rows_pair_removed_with_added_lines()
   local rows = Merge.rows("a\nb\nc\n", "a\nB\nB2\nc\n")
   local kinds: mut {string} = {}
-  for _, row in ipairs(rows) do kinds[#kinds + 1] = row.kind end
+  for _, row in ipairs(rows) do
+    kinds[#kinds + 1] = row.kind
+  end
   assert(table.concat(kinds, ",") == "same,change,add,same", table.concat(kinds, ","))
   local change = assert(rows[2])
   assert(change.old == "b" and change.new == "B" and change.old_line == 2 and change.new_line == 2)
@@ -137,7 +141,9 @@ end
 local function test_comm_sorts_lines_into_three_columns()
   local rows = Merge.comm({ "a", "b", "d" }, { "b", "c", "d" })
   local got: mut {string} = {}
-  for _, row in ipairs(rows) do got[#got + 1] = tostring(row.column) .. row.text end
+  for _, row in ipairs(rows) do
+    got[#got + 1] = tostring(row.column) .. row.text
+  end
   assert(table.concat(got, " ") == "1a 3b 2c 3d", table.concat(got, " "))
   assert(#Merge.comm({}, {}) == 0)
   assert(#Merge.comm({ "x" }, {}) == 1 and assert(Merge.comm({ "x" }, {})[1]).column == 1)
@@ -221,7 +227,9 @@ local function bench_sdiff_2k_lines(b: Bench.B)
   local old, new = edited_pair(2000, 20)
   b.bytes = #old + #new
   b.reset()
-  for _ = 1, b.n do local _ = Merge.sdiff(old, new) end
+  for _ = 1, b.n do
+    local _ = Merge.sdiff(old, new)
+  end
 end
 
 --- Bench: first difference of two texts of 20000 lines, 1 percent of them edited.
@@ -229,7 +237,9 @@ local function bench_compare_20k_lines(b: Bench.B)
   local old, new = edited_pair(20000, 10)
   b.bytes = #old + #new
   b.reset()
-  for _ = 1, b.n do local _ = Merge.compare(old, new) end
+  for _ = 1, b.n do
+    local _ = Merge.compare(old, new)
+  end
 end
 
 --- Bench: three-way merge of 2000 lines, where one side adds a line at the end of the other.
@@ -238,5 +248,7 @@ local function bench_merge_2k_lines(b: Bench.B)
   local theirs = new .. "tail\n"
   b.bytes = #old + #new * 2
   b.reset()
-  for _ = 1, b.n do local _ = Merge.three(old, new, theirs) end
+  for _ = 1, b.n do
+    local _ = Merge.three(old, new, theirs)
+  end
 end

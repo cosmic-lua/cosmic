@@ -54,7 +54,9 @@ end
 --- `count` lines "line n", with the numbers in `changed` spelled otherwise.
 local function numbered(count: integer, changed: {integer: string}): string
   local out: mut {string} = {}
-  for n = 1, count do out[#out + 1] = changed[n] or ("line " .. tostring(n)) end
+  for n = 1, count do
+    out[#out + 1] = changed[n] or ("line " .. tostring(n))
+  end
   return table.concat(out, "\n") .. "\n"
 end
 

@@ -68,7 +68,9 @@ local function release_spec(own: {string: boolean | Flags.Option}): {string: boo
     ["--commit"] = { value = "hex", about = "the release whose commit starts with this, 7 to 40 hex digits" },
     ["--until"] = { value = "time", about = "the newest published at or before this RFC 3339 time, or by the end of this date (UTC)" },
   }
-  for name, option in pairs(own) do spec[name] = option end
+  for name, option in pairs(own) do
+    spec[name] = option
+  end
   return spec
 end
 
@@ -78,7 +80,9 @@ local function kept(own: {string: boolean | Flags.Option}): {string: boolean | F
     ["-o"] = { value = "file", about = "write the verified binary here, mode 0755" },
     ["--cache"] = { about = "write the verified binary into bin/cosmic-bootstrap's cache and print its path" },
   }
-  for name, option in pairs(own) do spec[name] = option end
+  for name, option in pairs(own) do
+    spec[name] = option
+  end
   return spec
 end
 

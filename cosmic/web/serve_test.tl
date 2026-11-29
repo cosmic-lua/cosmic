@@ -349,7 +349,9 @@ end
 local function test_header_blanks_in_a_reply_cost_time_linear_in_their_run()
   local app = Web.app{ routes = { Web.get("/pad", function(_req: Web.Request): Web.Response
     local res = Web.text("ok")
-    for i = 1, 40 do Web.add_header(res, "X-Pad-" .. tostring(i), "a" .. (" "):rep(6000) .. "y") end
+    for i = 1, 40 do
+      Web.add_header(res, "X-Pad-" .. tostring(i), "a" .. (" "):rep(6000) .. "y")
+    end
     Web.add_header(res, "X-Plain", "v")
     return res
   end) } }

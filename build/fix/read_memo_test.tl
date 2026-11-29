@@ -29,7 +29,9 @@ local source = table.concat({
 
 local function sorted_keys(set: {string: boolean}): string
   local keys: mut {string} = {}
-  for k in pairs(set) do keys[#keys + 1] = k end
+  for k in pairs(set) do
+    keys[#keys + 1] = k
+  end
   table.sort(keys)
   return table.concat(keys, ",")
 end
@@ -87,7 +89,9 @@ local function test_the_code_a_read_runs_holds_no_other_part_of_fix_or_the_tree_
     if not (seen[name] == true) then
       seen[name] = true
       local needs = assert(store_lookups.requires(name))
-      for _, need in ipairs(needs) do stack[#stack + 1] = need end
+      for _, need in ipairs(needs) do
+        stack[#stack + 1] = need
+      end
     end
   end
   local allowed: {string: boolean} = { ["build.fix.read"] = true, ["build.fix.read_memo"] = true,

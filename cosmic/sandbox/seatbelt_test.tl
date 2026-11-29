@@ -22,7 +22,9 @@ local function test_empty_policy_denies_every_file_network_and_process_fork()
   local out = compile({})
   assert(out.text == BASE, out.text)
   local held = 0
-  for _, _ in pairs(out.parameters) do held = held + 1 end
+  for _, _ in pairs(out.parameters) do
+    held = held + 1
+  end
   assert(out.parameters["ROOT"] == "/" and held == 1)
   local held_files = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
   assert(out.rlimits["nofile"] == math.min(1024, held_files.hard) and out.rlimits["core"] == 0)
@@ -352,12 +354,16 @@ local function test_system_profile_means_the_same_raw_merged_and_through_json()
   for _, other in ipairs({ profile, merged, decoded }) do
     assert(#Sandbox.profiles(other) == 0)
     local seen: mut {string:string} = {}
-    for _, grant in ipairs(Sandbox.paths(other)) do seen[grant.path] = grant.letters end
+    for _, grant in ipairs(Sandbox.paths(other)) do
+      seen[grant.path] = grant.letters
+    end
     assert(seen["/System/Library"] == "r" and seen["/sbin"] == "r" and seen["/lib64"] == nil)
     assert(seen["/private/var/db/dyld"] == "r" and seen["/dev/dtracehelper"] == "rw")
     local got = compile(other, paths)
     assert(got.text == want.text, got.text)
-    for name, value in pairs(want.parameters) do assert(got.parameters[name] == value, name) end
+    for name, value in pairs(want.parameters) do
+      assert(got.parameters[name] == value, name)
+    end
   end
 end
 

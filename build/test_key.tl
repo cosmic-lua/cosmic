@@ -453,13 +453,17 @@ local function closure_of(roots: {string}, own: {string},
     seen[name] = true
     names[#names + 1] = name
   end
-  for _, name in ipairs(roots) do stack[#stack + 1] = name end
+  for _, name in ipairs(roots) do
+    stack[#stack + 1] = name
+  end
   while #stack > 0 do
     local name = table.remove(stack)
     if seen[name] ~= true then -- checked: nil_not_allowed
       seen[name] = true -- checked: nil_not_allowed
       names[#names + 1] = name -- checked: nil_not_allowed
-      for _, required in ipairs(requires_of(name)) do stack[#stack + 1] = required end -- checked: nil_not_allowed
+      for _, required in ipairs(requires_of(name)) do -- checked: nil_not_allowed
+        stack[#stack + 1] = required
+      end
     end
   end
   return names
@@ -480,7 +484,9 @@ local function module_code(db: Sqlite.Handle): {string:string}?, string
       "WHERE kind IN ('module', 'main') AND bytecode IS NOT NULL")
   if modules == nil then return nil, tostring(trouble) end
   local code: mut {string:string} = {}
-  for _, row in ipairs(modules) do code[row:text(1)] = row:blob(2) end
+  for _, row in ipairs(modules) do
+    code[row:text(1)] = row:blob(2)
+  end
   return code, ""
 end
 
@@ -604,7 +610,9 @@ end
 local function harness_runs(): {string}
   local runs: mut {string} = {}
   for _, list in ipairs({ worker.loads, harness_own }) do
-    for _, name in ipairs(list) do runs[#runs + 1] = name end
+    for _, name in ipairs(list) do
+      runs[#runs + 1] = name
+    end
   end
   return runs
 end
@@ -697,7 +705,9 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
     stripped[name] = digest
   end
   local each: mut {string:string} = {}
-  for _, name in ipairs(names) do each[name] = declared_key.harness({ name }, stripped) end
+  for _, name in ipairs(names) do
+    each[name] = declared_key.harness({ name }, stripped)
+  end
   local salted = store_code(imports)
   local compiled: mut {string:string} = {}
   for _, name in ipairs(salted) do
@@ -720,7 +730,9 @@ end
 --- why for a text of another shape.
 local function stamped_harness(binary: Sqlite.Handle, spelled: string): Harness?, string
   local lines: mut {string} = {}
-  for line in spelled:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in spelled:gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   local digest, salt = lines[1], lines[2]
   if digest == nil or salt == nil then
     return nil, "the binary's stamp of its harness names no digest"
@@ -739,7 +751,9 @@ local function stamped_harness(binary: Sqlite.Handle, spelled: string): Harness?
     "SELECT path FROM modules WHERE kind IN ('module', 'main')")
   if modules == nil then return nil, tostring(trouble) end
   local carried: mut {string:boolean} = {}
-  for _, row in ipairs(modules) do carried[row:text(1)] = true end
+  for _, row in ipairs(modules) do
+    carried[row:text(1)] = true
+  end
   return { modules = each, digest = digest, names = names, runs = harness_runs(), store_salt = salt,
     carried = carried }, ""
 end
@@ -1036,7 +1050,9 @@ function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
     rows = plain
   end
   local out: mut {{string}} = {}
-  for i, row in ipairs(rows) do out[i] = row:texts() end
+  for i, row in ipairs(rows) do
+    out[i] = row:texts()
+  end
   return out, ""
 end
 
@@ -1046,7 +1062,9 @@ local function stamped_extras(spelled: string): {{string}}
   local out: mut {{string}} = {}
   for line in (spelled .. "\n"):gmatch("([^\n]*)\n") do
     local values: mut {string} = {}
-    for value in (line .. "\t"):gmatch("([^\t]*)\t") do values[#values + 1] = value end
+    for value in (line .. "\t"):gmatch("([^\t]*)\t") do
+      values[#values + 1] = value
+    end
     out[#out + 1] = values
   end
   return out
@@ -1077,7 +1095,9 @@ local function extras_digest(rec: Recording): string
   local digest = "unread"
   if rows ~= nil then
     local in_tree: mut {string:boolean} = {}
-    for _, name in ipairs(rec.tree_names) do in_tree[name] = true end
+    for _, name in ipairs(rec.tree_names) do
+      in_tree[name] = true
+    end
     local lines: mut {string} = {}
     for _, row in ipairs(rows) do
       if in_tree[row[1] or ""] ~= true then
@@ -1167,7 +1187,9 @@ local function closure_set(rec: Recording, m: Module): {string:boolean}
   local held = rec.closure_sets[m.path]
   local set: mut {string: boolean} = held or {}
   if held == nil then
-    for _, name in ipairs(rec.closures[m.path] or {}) do set[name] = true end
+    for _, name in ipairs(rec.closures[m.path] or {}) do
+      set[name] = true
+    end
     rec.closure_sets[m.path] = set
   end
   return set
@@ -1245,8 +1267,12 @@ local worker_view_memo: mut {{string:string}} = {}
 --- the same variables set by hand. Called before any key is made.
 function test_key.set_worker_variables(variables: {string:string})
   local view: mut {string:string} = {}
-  for name, value in pairs(test_key.worker_environment(Env.all())) do view[name] = value end
-  for name, value in pairs(variables) do view[name] = value end
+  for name, value in pairs(test_key.worker_environment(Env.all())) do
+    view[name] = value
+  end
+  for name, value in pairs(variables) do
+    view[name] = value
+  end
   worker_view_memo[1] = view
 end
 
@@ -1360,7 +1386,9 @@ end
 local function sweep_stores(rec: Recording)
   local directory = stores_directory(rec.root)
   local named: mut {string:boolean} = {}
-  for _, address in pairs(rec.stores) do named[address .. ".db"] = true end
+  for _, address in pairs(rec.stores) do
+    named[address .. ".db"] = true
+  end
   named[base_name(assert(rec.base_store))] = true
   local listed, _ = Fs.list(directory)
   for _, entry in ipairs(listed or {}) do
@@ -1725,7 +1753,9 @@ function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
         { { text = name } })
       if rows == nil then return nil, tostring(trouble) end
       local out: mut {string} = {}
-      for _, row in ipairs(rows) do out[#out + 1] = row:text(1) end
+      for _, row in ipairs(rows) do
+        out[#out + 1] = row:text(1)
+      end
       return out, ""
     end)
     return names
@@ -1813,7 +1843,9 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
         "SELECT name FROM program.sqlite_master WHERE name IN ('web_assets', 'stubs', 'places')")
       if held == nil then return nil, held_trouble end
       local absent: mut {string:boolean} = { web_assets = true, stubs = true, places = true }
-      for _, row in ipairs(held) do absent[row:text(1)] = nil end
+      for _, row in ipairs(held) do
+        absent[row:text(1)] = nil
+      end
       -- A pure closure store leaves out the tables of text-derived rows ([`build.closure_store`]'s `write`).
       local carried, carried_trouble = db:rows(
         "SELECT name FROM closure.sqlite_master WHERE name = 'places'")
@@ -2063,7 +2095,9 @@ end
 local function verify_sample(rec: Recording)
   if rec.written > 0 then return end
   local addresses: mut {string} = {}
-  for address in pairs(rec.store_digests) do addresses[#addresses + 1] = address end
+  for address in pairs(rec.store_digests) do
+    addresses[#addresses + 1] = address
+  end
   if #addresses == 0 then return end
   table.sort(addresses)
   local started = Clock.monotonic_ns()
@@ -2206,7 +2240,9 @@ function test_key.requirements(m: Module): {string}
   local names: mut {string} = {}
   local declared = m.inputs
   if declared == nil then return names end
-  for _, name in ipairs(declared.requires) do names[#names + 1] = name end
+  for _, name in ipairs(declared.requires) do
+    names[#names + 1] = name
+  end
   if #declared.network > 0 then
     local written = false
     for _, name in ipairs(names) do
@@ -2326,13 +2362,19 @@ function test_key.gather(rec: Recording, from: Gather): string?
   local records, records_path, selected_modules = from.records, from.records_path, from.selected
   local identity = from.identity
   local by_path: mut {string:Module} = {}
-  for _, m in ipairs(from.modules) do by_path[m.path] = m end
+  for _, m in ipairs(from.modules) do
+    by_path[m.path] = m
+  end
   local declaration_rows, declaration_trouble = records:rows(
     "SELECT path, file FROM inputs WHERE " .. analysis_schema.declaration("kind"))
   if declaration_rows == nil then return records_path .. ": " .. tostring(declaration_trouble) end
   local declarations: mut {string:string} = {}
-  for _, row in ipairs(declaration_rows) do declarations[row:text(1)] = row:text(2) end
-  for path in pairs(by_path) do rec.tree_names[#rec.tree_names + 1] = path end
+  for _, row in ipairs(declaration_rows) do
+    declarations[row:text(1)] = row:text(2)
+  end
+  for path in pairs(by_path) do
+    rec.tree_names[#rec.tree_names + 1] = path
+  end
   table.sort(rec.tree_names)
   -- A module the binary carries that is no module of the tree -- in a
   -- project's tree, the standard library's -- is no key's either way
@@ -2366,7 +2408,9 @@ function test_key.gather(rec: Recording, from: Gather): string?
     "SELECT path, signature, sha256 FROM digests")
   if remembered == nil then return records_path .. ": " .. tostring(remembered_trouble) end
   local earlier: mut {{string}} = {}
-  for _, row in ipairs(remembered) do earlier[#earlier + 1] = row:texts() end
+  for _, row in ipairs(remembered) do
+    earlier[#earlier + 1] = row:texts()
+  end
   rec.digests = declared_key.digests(from.root, earlier)
   -- A core that carries debug information, as the checked core does,
   -- is keyed by its image (build.core_image): its DWARF names the
@@ -2811,7 +2855,9 @@ function test_key.keep_waiting(rec: Recording)
   waiting = {}
   local digests = rec.digests
   if digests ~= nil then declared_key.freeze(digests) end
-  for _, one in ipairs(taken) do keep_now(one.rec, one.job, one.judged, one.elapsed) end
+  for _, one in ipairs(taken) do
+    keep_now(one.rec, one.job, one.judged, one.elapsed)
+  end
   if digests ~= nil then declared_key.thaw(digests) end
 end
 
@@ -3018,7 +3064,9 @@ end
 --- ([`confine.held_variable`]).
 local function police(s: Starting): Prepared?
   local given: mut {string:string} = {}
-  for name, value in pairs(s.env) do given[name] = value end
+  for name, value in pairs(s.env) do
+    given[name] = value
+  end
   given[confine.held_variable] = s.hold ~= "none" and s.job.m.path or nil -- checked: and_ternary
   s.env = given
   -- The grants hold the worker from its first instruction, but the core it

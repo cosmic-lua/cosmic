@@ -40,7 +40,9 @@ end
 
 local function run(world: World, words: {string}): Ran
   local argv: mut {string} = { "acme" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = acme.run(argv, {
     out = function(text: string): boolean, string
@@ -127,7 +129,9 @@ local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_tak
   for _, case in ipairs(cases) do
     local line, expected = assert(case[1]), assert(case[2])
     local words: mut {string} = {}
-    for word in line:gmatch("%S+") do words[#words + 1] = word end
+    for word in line:gmatch("%S+") do
+      words[#words + 1] = word
+    end
     local ran = run(world, words)
     assert(ran.code == 2 and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
   end
@@ -210,7 +214,9 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
   for _, case in ipairs(cases) do
     local line, expected = assert(case[1]), assert(case[2])
     local words: mut {string} = {}
-    for word in line:gmatch("%S+") do words[#words + 1] = word end
+    for word in line:gmatch("%S+") do
+      words[#words + 1] = word
+    end
     local ran = run(world, words)
     assert(ran.code == 2 and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
   end

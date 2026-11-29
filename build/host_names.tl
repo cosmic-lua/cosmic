@@ -146,7 +146,9 @@ end
 table.sort(host_names.system_names)
 
 host_names.names = {}
-for name in pairs(shapes) do host_names.names[#host_names.names + 1] = name end
+for name in pairs(shapes) do
+  host_names.names[#host_names.names + 1] = name
+end
 table.sort(host_names.names)
 
 --- Takes `name` apart, or nil and the rule it breaks: a name the table does

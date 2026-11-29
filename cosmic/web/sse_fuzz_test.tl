@@ -37,7 +37,9 @@ local function gen_event(src: Fuzz.Source): string
     texts[#texts + 1] = text
   end
   local fields: mut {string} = { present }
-  for _, text in ipairs(texts) do fields[#fields + 1] = text end
+  for _, text in ipairs(texts) do
+    fields[#fields + 1] = text
+  end
   fields[#fields + 1] = tostring(Fuzz.pick(src, { 0, 1, 3000, 7, 7, 0, 5000, -1 }))
   return Fuzz.pack(fields)
 end

@@ -51,7 +51,9 @@ function alias_members.references(declared: alias_members.Declared): {string}
   local bases = declared.signature:match("^[%a ]*record [%w_]+ is ([%w_%.,%s]+)$") or
     declared.signature:match("^[%a ]*interface [%w_]+ is ([%w_%.,%s]+)$")
   if bases ~= nil then
-    for base in bases:gmatch("[%w_%.]+") do out[#out + 1] = base end
+    for base in bases:gmatch("[%w_%.]+") do
+      out[#out + 1] = base
+    end
   end
   return out
 end

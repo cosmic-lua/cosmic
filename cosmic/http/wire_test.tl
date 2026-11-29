@@ -229,7 +229,9 @@ local function test_a_chunked_body_is_decoded_and_held_to_its_limits()
     assert(why == "bad", bare .. ": " .. why)
   end
   local zeros: mut {string} = {}
-  for _ = 1, 40 do zeros[#zeros + 1] = string.rep("0", 40) .. "1\r\nx\r\n" end
+  for _ = 1, 40 do
+    zeros[#zeros + 1] = string.rep("0", 40) .. "1\r\nx\r\n"
+  end
   local _, padded = body_of(head .. table.concat(zeros) .. "0\r\n\r\n")
   assert(padded == "over", padded)
   local _, long_extension = body_of(head .. "1;" .. string.rep("e", 1000) .. "\r\nx\r\n0\r\n\r\n")
@@ -241,7 +243,9 @@ end
 local function test_many_small_chunks_pass_as_one_large_one()
   local limits: wire.Limits = { head_bytes = 1024, body_bytes = 50000 }
   local parts: mut {string} = { "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" }
-  for _ = 1, 20000 do parts[#parts + 1] = "1\r\nx\r\n" end
+  for _ = 1, 20000 do
+    parts[#parts + 1] = "1\r\nx\r\n"
+  end
   parts[#parts + 1] = "0\r\n\r\n"
   local got, state = body_of(table.concat(parts), limits)
   assert(state == "done" and #got == 20000, state)
@@ -417,7 +421,9 @@ local function test_a_reader_breaking_its_contract_cuts_the_reply_short()
     { length = 2, pieces = { "abHTTP/1.1 200 OK\r\n\r\n" } } }
   for _, case in ipairs(cases) do
     local pieces: mut {string} = {}
-    for i, piece in ipairs(case.pieces) do pieces[i] = piece end
+    for i, piece in ipairs(case.pieces) do
+      pieces[i] = piece
+    end
     local body: Giving = { pieces = pieces, skip = nil }
     local sink = Stream.collect()
     local sent = wire.send(sink, { status = 200, body = body, length = case.length, method = "GET",

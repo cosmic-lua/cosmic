@@ -132,7 +132,9 @@ function symbol_index.add(index: symbol_index.Index, row: symbol_index.Row)
     return
   end
   put(index.named, symbol, row) -- checked: view_as_mut
-  for at in symbol:gmatch("()[.:]") do put(index.named, symbol:sub(at + 1), row) end -- checked: view_as_mut
+  for at in symbol:gmatch("()[.:]") do
+    put(index.named, symbol:sub(at + 1), row) -- checked: view_as_mut
+  end
   local dotted = symbol:gsub(":", ".")
   local dotted_source = source:gsub(":", ".")
   put(index.members, module .. "\n" .. dotted, row) -- checked: view_as_mut

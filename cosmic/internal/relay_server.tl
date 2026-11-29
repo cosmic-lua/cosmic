@@ -744,7 +744,9 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- the metadata and unspecified classes are not excepted,
     -- since the caller, not the sandbox, chose this name.
     local widened: mut {string} = {}
-    for _, grant in ipairs(run.spec.grants) do widened[#widened + 1] = grant end
+    for _, grant in ipairs(run.spec.grants) do
+      widened[#widened + 1] = grant
+    end
     for _, answer in ipairs(answers) do
       local own = target(answer.address, port)
       widened[#widened + 1] = own
@@ -756,7 +758,9 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     return { addresses = {}, refused = refusal(("%s: %s"):format(shown, trouble), 403, "not_allowed") }
   end
   local addresses: mut {string} = {}
-  for i, answer in ipairs(chosen) do addresses[i] = answer.address end
+  for i, answer in ipairs(chosen) do
+    addresses[i] = answer.address
+  end
   return { addresses = addresses }
 end
 
@@ -1258,7 +1262,9 @@ local function accept_loop(run: Running, listener: Net.Listener, protocol: strin
           local _, _ = conn:close()
           local held = run.live[id]
           if held ~= nil then
-            for _, c in ipairs(held) do local _, _ = c:close() end
+            for _, c in ipairs(held) do
+              local _, _ = c:close()
+            end
           end
           run.live[id] = nil
           run.tasks[id] = nil
@@ -1349,7 +1355,9 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
     end,
     stopping = false, pending = 0, open = 0, accepted = 0, refused = 0, next_id = 0, live = {}, tasks = {}, acceptors = {}, lookups = {},
   }
-  for _, note in ipairs(notes) do run.log(note) end
+  for _, note in ipairs(notes) do
+    run.log(note)
+  end
   local spec_upstream = spec.upstream
   if spec_upstream ~= nil then
     local up = spec_upstream
@@ -1366,18 +1374,28 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
   end
   listen(spec.http, "connect")
   listen(spec.socks, "socks5")
-  for _, listener in ipairs(spec.mixed or {}) do listen(listener, "mixed") end
+  for _, listener in ipairs(spec.mixed or {}) do
+    listen(listener, "mixed")
+  end
   local server: Relay.Serving = {
     stop = function(_: Relay.Serving)
       run.stopping = true
-      for _, task in ipairs(run.acceptors) do task:cancel() end
-      for lookup in pairs(run.lookups) do lookup:cancel() end
+      for _, task in ipairs(run.acceptors) do
+        task:cancel()
+      end
+      for lookup in pairs(run.lookups) do
+        lookup:cancel()
+      end
       for _, conns in pairs(run.live) do
-        for _, conn in ipairs(conns) do local _, _ = conn:close() end
+        for _, conn in ipairs(conns) do
+          local _, _ = conn:close()
+        end
       end
     end,
     wait = function(_: Relay.Serving)
-      for _, task in ipairs(run.acceptors) do local _, _ = task:join() end
+      for _, task in ipairs(run.acceptors) do
+        local _, _ = task:join()
+      end
       while true do
         local pending: Poll.Task? = nil
         for _, task in pairs(run.tasks) do

@@ -188,7 +188,9 @@ end
 local function base256_field_12(n: integer): string
   local bytes: mut {string} = {}
   local fill = if n < 0 then 0xFF else 0x00 end
-  for _ = 1, 4 do bytes[#bytes + 1] = string.char(fill) end
+  for _ = 1, 4 do
+    bytes[#bytes + 1] = string.char(fill)
+  end
   for k = 7, 0, -1 do
     bytes[#bytes + 1] = string.char((n >> (k * 8)) & 0xFF)
   end
@@ -197,8 +199,12 @@ end
 
 local function recompute_checksum(block: string): string
   local sum = 256
-  for i = 1, 148 do sum = sum + String.byte_at(block, i) end
-  for i = 157, 512 do sum = sum + String.byte_at(block, i) end
+  for i = 1, 148 do
+    sum = sum + String.byte_at(block, i)
+  end
+  for i = 157, 512 do
+    sum = sum + String.byte_at(block, i)
+  end
   local checksum = string.format("%06o", sum) .. "\0 "
   return block:sub(1, 148) .. checksum .. block:sub(157)
 end
@@ -724,13 +730,17 @@ end
 local function sample_archive(): string
   local out = Stream.collect()
   local w = Tar.writer(out, { deterministic = true })
-  for i = 1, 1000 do assert(w:add_file("dir/f" .. tostring(i), string.rep(tostring(i), 20))) end
+  for i = 1, 1000 do
+    assert(w:add_file("dir/f" .. tostring(i), string.rep(tostring(i), 20)))
+  end
   assert(w:close())
   return out:result()
 end
 
 local function bench_writer_1000_files(b: Bench.B)
-  for _ = 1, b.n do local _ = sample_archive() end
+  for _ = 1, b.n do
+    local _ = sample_archive()
+  end
 end
 
 local function bench_reader_1000_files(b: Bench.B)

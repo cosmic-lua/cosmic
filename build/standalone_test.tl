@@ -90,7 +90,9 @@ local function test_loading_standalone_loads_no_checker()
     if seen[name] == nil then
       seen[name] = true
       assert(name ~= "build.pipeline", "build.standalone loads the checker as it loads")
-      for _, required in ipairs(loaded_at_top(name)) do stack[#stack + 1] = required end
+      for _, required in ipairs(loaded_at_top(name)) do
+        stack[#stack + 1] = required
+      end
     end
   end
 end

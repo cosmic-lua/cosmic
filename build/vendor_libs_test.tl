@@ -28,14 +28,18 @@ local function test_the_libraries_are_build_zigs()
   local from = assert(source:find("const vendor_library_names = ", 1, true))
   local to = assert(source:find("};", from, true))
   local names: mut {string} = {}
-  for name in source:sub(from, to):gmatch('"([^"]+)"') do names[#names + 1] = name end
+  for name in source:sub(from, to):gmatch('"([^"]+)"') do
+    names[#names + 1] = name
+  end
   assert(table.concat(names, " ") == table.concat(VendorLibs.libraries, " "), table.concat(names, " "))
 end
 
 --- Each patched tree `vendorLibraries` compiles from is one the key names.
 local function test_the_trees_are_those_the_libraries_compile_from()
   local named: mut {string:boolean} = {}
-  for _, tree in ipairs(VendorLibs.trees) do named[tree] = true end
+  for _, tree in ipairs(VendorLibs.trees) do
+    named[tree] = true
+  end
   local count = 0
   for field in vendor_libraries_source():gmatch("sources%.([%w_]+)") do
     if field ~= "own" and field ~= "config" then

@@ -668,7 +668,9 @@ end
 local function txt_fits(txt: {string}): boolean
   if #txt > MAX_TXT_STRINGS then return false end
   local bytes = #txt
-  for _, text in ipairs(txt) do bytes = bytes + #text end
+  for _, text in ipairs(txt) do
+    bytes = bytes + #text
+  end
   return bytes <= MAX_TXT_BYTES
 end
 
@@ -1123,7 +1125,9 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
     return nil, ("mdns: '%s' is a sub-type, which a responder does not publish"):format(given.service)
   end
   local whole: mut {string} = { given.name }
-  for _, label in ipairs(labels) do whole[#whole + 1] = label end
+  for _, label in ipairs(labels) do
+    whole[#whole + 1] = label
+  end
   local instance, misnamed = Dns.name(whole)
   if instance == nil then
     return nil, ("mdns: the instance name '%s': %s"):format(given.name, misnamed)
@@ -1179,7 +1183,9 @@ end
 --- response, and so that the response has room beside them for the questions it repeats.
 local function unanswerable(held: Publication, name: string): string
   local records: mut {Dns.Record} = { held.pointer, held.srv, held.txt }
-  for _, record in ipairs(held.addresses) do records[#records + 1] = record end
+  for _, record in ipairs(held.addresses) do
+    records[#records + 1] = record
+  end
   local bytes, unwritten = Dns.encode({ ...Dns.query(".", Dns.PTR, 0), questions = {}, answers = records })
   if bytes == nil then return ("mdns: the instance '%s': %s"):format(name, unwritten) end
   if #bytes > MAX_MESSAGE - QUESTION_BYTES then

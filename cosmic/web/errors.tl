@@ -60,7 +60,9 @@ local function respond(req: Types.Request, status: integer, detail?: string,
   else
     res = default_answer(req, status, detail, extra)
   end
-  for name, value in pairs(headers or {}) do Response.set_header(res, name, value) end
+  for name, value in pairs(headers or {}) do
+    Response.set_header(res, name, value)
+  end
   return res
 end
 

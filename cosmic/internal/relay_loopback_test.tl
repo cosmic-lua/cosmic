@@ -63,7 +63,9 @@ end
 local function test_a_loopback_relay_without_a_token_does_not_start(tmp: string)
   local loopback = assert(RelayStart.loopback_listeners())
   local fds: mut {integer:integer} = {}
-  for i, socket in ipairs(loopback.sockets) do fds[2 + i] = socket:fd() end
+  for i, socket in ipairs(loopback.sockets) do
+    fds[2 + i] = socket:fd()
+  end
   Poll.run(function()
     local relay <close> = relay_started(tmp, fds)
     local feed, lines = assert(relay.stdin_stream), Stream.lines(assert(relay.stdout_stream))
@@ -75,7 +77,9 @@ local function test_a_loopback_relay_without_a_token_does_not_start(tmp: string)
     local result = assert(relay:wait(Clock.seconds(20)))
     assert(result.code == 1, tostring(result.code))
   end)
-  for _, socket in ipairs(loopback.sockets) do assert(socket:close()) end
+  for _, socket in ipairs(loopback.sockets) do
+    assert(socket:close())
+  end
 end
 
 --- The relay serves both protocols at the port it is handed, on 127.0.0.1
@@ -92,10 +96,14 @@ local function test_a_loopback_relay_listens_itself_and_serves_both_protocols_be
     local loopback = assert(RelayStart.loopback_listeners())
     local port = loopback.port
     local fds: mut {integer:integer} = {}
-    for i, socket in ipairs(loopback.sockets) do fds[2 + i] = socket:fd() end
+    for i, socket in ipairs(loopback.sockets) do
+      fds[2 + i] = socket:fd()
+    end
     local relay <close> = relay_started(tmp, fds)
     -- The relay holds the port now; this process's hold goes.
-    for _, socket in ipairs(loopback.sockets) do assert(socket:close()) end
+    for _, socket in ipairs(loopback.sockets) do
+      assert(socket:close())
+    end
     local feed, lines = assert(relay.stdin_stream), Stream.lines(assert(relay.stdout_stream))
     assert(feed:write(RelayConfig.encode({ grants = { "127.0.0.1:" .. tostring(granted) }, own_addresses = {},
       log = "null", token = TOKEN, listeners = #loopback.sockets }) .. "\n"))

@@ -13,7 +13,9 @@ local function show(events: {Xml.Event}): string
     local attributes = e.attributes
     if attributes ~= nil then
       local names: mut {string} = {}
-      for name in pairs(attributes) do names[#names + 1] = name end
+      for name in pairs(attributes) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       for _, name in ipairs(names) do
         parts[#parts + 1] = name .. "=" .. assert(attributes[name])
@@ -57,9 +59,13 @@ local function test_chunks_split_anywhere()
     local p <close> = assert(Xml.parser())
     local all: mut {Xml.Event} = {}
     for at = 1, #text, size do
-      for _, e in ipairs((assert(p:feed(text:sub(at, at + size - 1))))) do all[#all + 1] = e end
+      for _, e in ipairs((assert(p:feed(text:sub(at, at + size - 1))))) do
+        all[#all + 1] = e
+      end
     end
-    for _, e in ipairs((assert(p:finish()))) do all[#all + 1] = e end
+    for _, e in ipairs((assert(p:finish()))) do
+      all[#all + 1] = e
+    end
     assert(show(all) == whole, "split by " .. tostring(size) .. ": " .. show(all))
   end
 end
@@ -303,7 +309,9 @@ local function test_subtrees_come_whole_at_their_path()
         got[#got + 1] = line
       end
     end
-    for at = 1, #text, size do take((assert(p:feed(text:sub(at, at + size - 1))))) end
+    for at = 1, #text, size do
+      take((assert(p:feed(text:sub(at, at + size - 1)))))
+    end
     take((assert(p:finish())))
     assert(table.concat(got, " ") == "1:a 2:bc", table.concat(got, " "))
   end
@@ -455,14 +463,18 @@ local function bench_tree_1000_items(b: Bench.B)
   local text = sample_items()
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Xml.tree(text)! end
+  for _ = 1, b.n do
+    local _ = Xml.tree(text)!
+  end
 end
 
 local function bench_events_1000_items(b: Bench.B)
   local text = sample_items()
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Xml.events(text)! end
+  for _ = 1, b.n do
+    local _ = Xml.events(text)!
+  end
 end
 
 local function bench_write_1000_items(b: Bench.B)
@@ -470,5 +482,7 @@ local function bench_write_1000_items(b: Bench.B)
   local events = Xml.events(text)!
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Xml.write(events)! end
+  for _ = 1, b.n do
+    local _ = Xml.write(events)!
+  end
 end

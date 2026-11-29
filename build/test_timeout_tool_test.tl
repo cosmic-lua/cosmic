@@ -48,7 +48,9 @@ local function invoke(root: string, output: string, words: {string}): string
   env["COSMIC_TEST_TIMEOUT"] = nil
   env["TMPDIR"] = Fs.dirname(output)
   local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local started = Test.cosmic(argv, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(150),

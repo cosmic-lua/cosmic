@@ -571,7 +571,9 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
         i = i + 1
       elseif indent(l) >= width and not (blanks > 0 and #body == 1 and body[1] == "") then
         if blanks > 0 then loose = true end
-        for _ = 1, blanks do body[#body + 1] = "" end
+        for _ = 1, blanks do
+          body[#body + 1] = ""
+        end
         blanks = 0
         body[#body + 1] = l:sub(width + 1)
         i = i + 1

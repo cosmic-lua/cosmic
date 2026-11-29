@@ -53,7 +53,9 @@ local function answer(daemon: Daemon, req: Server.Request): Server.Reply
     local listing = daemon.listing
     if listing ~= nil then return { status = 200, body = listing } end
     local names: mut {string} = {}
-    for file in pairs(daemon.waiting) do names[#names + 1] = file end
+    for file in pairs(daemon.waiting) do
+      names[#names + 1] = file
+    end
     table.sort(names, function(a: string, b: string): boolean return a > b end)
     local items: mut {string} = {}
     for _, file in ipairs(names) do

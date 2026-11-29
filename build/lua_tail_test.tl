@@ -173,7 +173,9 @@ local function test_each_instruction_is_placed_at_the_line_of_its_statement()
   local bytecode = assert(LuaTail.bytecode_of(source, "m", "m.tl"))
   local lines = assert(LuaTail.instruction_lines(bytecode, "m"))
   local seen: mut {integer:boolean} = {}
-  for _, line in ipairs(lines) do seen[line] = true end
+  for _, line in ipairs(lines) do
+    seen[line] = true
+  end
   assert(seen[1] == true and seen[4] == true and seen[6] == true,
     "a statement's line holds no instruction: " .. table.concat(lines, ","))
   assert(seen[2] == nil, "a blank line holds an instruction")

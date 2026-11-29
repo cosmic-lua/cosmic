@@ -160,7 +160,9 @@ function PinnedCi.finish(started: PinnedCi.Started): {string}, {string}
   local waiting = Clock.monotonic_ns()
   local findings: mut {string} = {}
   local passed: mut {string} = {}
-  for _, line in ipairs(started.refused) do findings[#findings + 1] = line end
+  for _, line in ipairs(started.refused) do
+    findings[#findings + 1] = line
+  end
   for i, handle in ipairs(started.handles) do
     local name = started.names[i] or "a check"
     local result, why = handle:wait(TIMEOUT_NS)

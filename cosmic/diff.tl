@@ -199,8 +199,12 @@ local function numbered(a: {string}, b: {string}): ({integer}, {integer})
   end
   local x: mut {integer} = {}
   local y: mut {integer} = {}
-  for i, line in ipairs(a) do x[i] = id(line) end
-  for j, line in ipairs(b) do y[j] = id(line) end
+  for i, line in ipairs(a) do
+    x[i] = id(line)
+  end
+  for j, line in ipairs(b) do
+    y[j] = id(line)
+  end
   return x, y
 end
 
@@ -226,9 +230,13 @@ local function mark(x: {integer}, y: {integer}, cost: integer, removed: mut {int
       a1, b1 = a1 - 1, b1 - 1
     end
     if a0 == a1 then
-      for j = b0 + 1, b1 do added[j] = true end
+      for j = b0 + 1, b1 do
+        added[j] = true
+      end
     elseif b0 == b1 then
-      for i = a0 + 1, a1 do removed[i] = true end
+      for i = a0 + 1, a1 do
+        removed[i] = true
+      end
     else
       local n, m = a1 - a0, b1 - b0
       local delta = n - m
@@ -300,8 +308,12 @@ local function mark(x: {integer}, y: {integer}, cost: integer, removed: mut {int
       end
       if px <= 0 and py <= 0 or px >= n and py >= m or px < 0 then
         -- No split that makes both halves smaller: the part is all change.
-        for i = a0 + 1, a1 do removed[i] = true end
-        for j = b0 + 1, b1 do added[j] = true end
+        for i = a0 + 1, a1 do
+          removed[i] = true
+        end
+        for j = b0 + 1, b1 do
+          added[j] = true
+        end
       else
         parts[#parts + 1] = { a0, a0 + px, b0, b0 + py }
         parts[#parts + 1] = { a0 + px, a1, b0 + py, b1 }
@@ -334,8 +346,12 @@ function Diff.lines(old: string, new: string, opts?: Diff.Options): {Diff.Hunk}
   -- A line the other text lacks is a change whatever else is chosen, so only the lines both texts hold are searched.
   local in_x: mut {integer: boolean} = {}
   local in_y: mut {integer: boolean} = {}
-  for _, v in ipairs(x) do in_x[v] = true end
-  for _, v in ipairs(y) do in_y[v] = true end
+  for _, v in ipairs(x) do
+    in_x[v] = true
+  end
+  for _, v in ipairs(y) do
+    in_y[v] = true
+  end
   local kept_x: mut {integer} = {}
   local at_x: mut {integer} = {}
   local removed: mut {integer: boolean} = {}
@@ -361,8 +377,12 @@ function Diff.lines(old: string, new: string, opts?: Diff.Options): {Diff.Hunk}
   local small_removed: mut {integer: boolean} = {}
   local small_added: mut {integer: boolean} = {}
   mark(kept_x, kept_y, cost, small_removed, small_added)
-  for k, _ in pairs(small_removed) do removed[assert(at_x[k])] = true end
-  for k, _ in pairs(small_added) do added[assert(at_y[k])] = true end
+  for k, _ in pairs(small_removed) do
+    removed[assert(at_x[k])] = true
+  end
+  for k, _ in pairs(small_added) do
+    added[assert(at_y[k])] = true
+  end
   -- Walk both texts in step: `i` and `j` are the next old and new line, `pending` the context seen since the
   -- last change.
   local i, j = 1, 1
@@ -777,11 +797,17 @@ function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): 
   local out: mut {string} = {}
   local done = 0
   for _, spot in ipairs(spots) do
-    for n = done + 1, spot.at do out[#out + 1] = assert(lines[n]) end
-    for _, piece in ipairs(spot.news) do out[#out + 1] = piece end
+    for n = done + 1, spot.at do
+      out[#out + 1] = assert(lines[n])
+    end
+    for _, piece in ipairs(spot.news) do
+      out[#out + 1] = piece
+    end
     done = spot.at + spot.count
   end
-  for n = done + 1, #lines do out[#out + 1] = assert(lines[n]) end
+  for n = done + 1, #lines do
+    out[#out + 1] = assert(lines[n])
+  end
   return { text = table.concat(out), placed = placed, rejects = rejects }
 end
 

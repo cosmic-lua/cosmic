@@ -45,7 +45,9 @@ function must_confine_fixture.run_in(tmp: string, module: string, name: string, 
     must_confine_fixture.Said
   local env = Test.environment()
   env["COSMIC_SANDBOX"] = nil
-  for key, value in pairs(set or {}) do env[key] = value end
+  for key, value in pairs(set or {}) do
+    env[key] = value
+  end
   local started = Test.cosmic(test_child.words(tmp, module, name, args),
     { env = env, cwd = tmp, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))

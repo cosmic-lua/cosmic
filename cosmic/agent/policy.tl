@@ -311,7 +311,9 @@ local function program_dirs(path: string, user_home: string?, guarded: {string},
     home = real
   end
   local held: mut {string} = {}
-  for _, g in ipairs(guarded) do held[#held + 1] = g end
+  for _, g in ipairs(guarded) do
+    held[#held + 1] = g
+  end
   if home ~= nil then held[#held + 1] = home end
   local out_of: mut {string} = {}
   for _, k in ipairs(kept_out) do
@@ -362,7 +364,9 @@ end
 local function connect_of(config: Policy.Config): {string}
   local out: mut {string} = {}
   if config.network then out[#out + 1] = "*:*" end
-  for _, target in ipairs(config.connect or {}) do out[#out + 1] = target end
+  for _, target in ipairs(config.connect or {}) do
+    out[#out + 1] = target
+  end
   return out
 end
 
@@ -409,7 +413,9 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   if dotgit ~= nil and dotgit.exists then table.insert(repository, 1, root .. "/.git") end
   if config.mode == "write" then
-    for _, dir in ipairs(repository) do grants[#grants + 1] = { at_most = dir, letters = "r" } end
+    for _, dir in ipairs(repository) do
+      grants[#grants + 1] = { at_most = dir, letters = "r" }
+    end
   end
   for _, path in ipairs(READS) do
     local real, _ = Fs.absolute(path)
@@ -512,13 +518,19 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- It needs a root of its own, so Linux alone, and gives up Landlock:
   -- files are then held by that root alone.
   local calls: {Sandbox.Promise} = if linux then { "fork", "fattr", "jit", "nest" } else { "fork", "fattr", "jit" } end
-  for _, promise in ipairs(calls) do grants[#grants + 1] = { calls = promise } end
-  for _, target in ipairs(connect_of(config)) do grants[#grants + 1] = { connect = target } end
+  for _, promise in ipairs(calls) do
+    grants[#grants + 1] = { calls = promise }
+  end
+  for _, target in ipairs(connect_of(config)) do
+    grants[#grants + 1] = { connect = target }
+  end
   for _, name in ipairs({ "system", "programs", "proc" }) do
     grants[#grants + 1] = { profile = name }
   end
   local passed: {string} = if config.path ~= nil then { "LANG", "LC_ALL", "TERM" } else { "PATH", "LANG", "LC_ALL", "TERM" } end
-  for _, name in ipairs(passed) do grants[#grants + 1] = { env = name } end
+  for _, name in ipairs(passed) do
+    grants[#grants + 1] = { env = name }
+  end
   local own: Sandbox.Policy = {
     grants = grants,
     setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert) },
@@ -554,7 +566,9 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
       -- agent's root holds at its own name.
       grants[#grants + 1] = { path = g.from or g.path, letters = g.letters }
     end
-    for _, promise in ipairs(Sandbox.calls(policy)) do grants[#grants + 1] = { calls = promise } end
+    for _, promise in ipairs(Sandbox.calls(policy)) do
+      grants[#grants + 1] = { calls = promise }
+    end
     for _, target in ipairs(Sandbox.connects(policy)) do
       grants[#grants + 1] = { connect = target }
     end
@@ -569,12 +583,20 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   for _, cap in ipairs(Sandbox.caps(tools)) do
     if cap.letters == "r" then grants[#grants + 1] = { path = cap.at_most, letters = "rwc" } end
   end
-  for _, dir in ipairs(session.keeps) do grants[#grants + 1] = { path = dir, letters = "rwc" } end
-  for _, file in ipairs(session.reads) do grants[#grants + 1] = { path = file, letters = "r" } end
-  for _, target in ipairs(session.connect) do grants[#grants + 1] = { connect = target } end
+  for _, dir in ipairs(session.keeps) do
+    grants[#grants + 1] = { path = dir, letters = "rwc" }
+  end
+  for _, file in ipairs(session.reads) do
+    grants[#grants + 1] = { path = file, letters = "r" }
+  end
+  for _, target in ipairs(session.connect) do
+    grants[#grants + 1] = { connect = target }
+  end
   grants[#grants + 1] = { calls = "fork" }
   grants[#grants + 1] = { calls = "nest" }
-  for _, name in ipairs(session.env) do grants[#grants + 1] = { env = name } end
+  for _, name in ipairs(session.env) do
+    grants[#grants + 1] = { env = name }
+  end
   local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" },
     setup = { tmp = true, set_env = { COSMIC_AGENT_HELD = "1" } } })
   if session_policy == nil then return nil, tostring(why) end
@@ -618,11 +640,15 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   out[#out + 1] = "network: " .. (if #connect > 0 then table.concat(connect, " ") else "none" end)
   out[#out + 1] = "grants (r reads, w writes, x runs, c creates and removes):"
   local grants: mut {Sandbox.Path} = {}
-  for _, g in ipairs(Sandbox.paths(p)) do grants[#grants + 1] = g end
+  for _, g in ipairs(Sandbox.paths(p)) do
+    grants[#grants + 1] = g
+  end
   table.sort(grants, function(a: Sandbox.Path, b: Sandbox.Path): boolean
     return a.path < b.path
   end)
-  for _, g in ipairs(grants) do out[#out + 1] = string.format("  %-5s %s", g.letters, g.path) end
+  for _, g in ipairs(grants) do
+    out[#out + 1] = string.format("  %-5s %s", g.letters, g.path)
+  end
   local caps = Sandbox.caps(p)
   if #caps > 0 then
     out[#out + 1] = "caps (no more than these letters, there and beneath):"
@@ -643,9 +669,13 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   end
   out[#out + 1] = "env passed on: " .. table.concat(Sandbox.env(p), " ")
   local names: mut {string} = {}
-  for k, _ in pairs(set) do names[#names + 1] = k end
+  for k, _ in pairs(set) do
+    names[#names + 1] = k
+  end
   table.sort(names)
-  for _, k in ipairs(names) do out[#out + 1] = string.format("env set: %s=%s", k, set[k]) end
+  for _, k in ipairs(names) do
+    out[#out + 1] = string.format("env set: %s=%s", k, set[k])
+  end
   return out
 end
 

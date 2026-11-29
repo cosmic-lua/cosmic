@@ -392,7 +392,9 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
   -- not cosmic.mcp's.
   local all_modules: mut {string: boolean} = {}
   if judged ~= nil then
-    for _, row in ipairs(shown) do all_modules[row:text(1)] = true end
+    for _, row in ipairs(shown) do
+      all_modules[row:text(1)] = true
+    end
   end
   local function judged_key(key: string): boolean
     if judged == nil then return true end
@@ -457,7 +459,9 @@ function docs_checks.references(db: Build, help?: {string: string},
   local dangling = allowed or unresolved
   local danglers: mut {string: boolean} = {}
   local known: mut {string: boolean} = { exit = true }
-  for _, verb in ipairs(verbs or Cli.order) do known[verb] = true end
+  for _, verb in ipairs(verbs or Cli.order) do
+    known[verb] = true
+  end
   local read_view, view_trouble = docs.view({ db }, { true })
   if read_view == nil then
     return { "reading the view: " .. view_trouble }
@@ -517,7 +521,9 @@ function docs_checks.references(db: Build, help?: {string: string},
   -- several words passes here.
   local function resolves(query: string): boolean
     local words: mut {string} = {}
-    for word in query:gmatch("%S+") do words[#words + 1] = word end
+    for word in query:gmatch("%S+") do
+      words[#words + 1] = word
+    end
     local asked = Doc.asked(words)
     if asked == nil then
       return true

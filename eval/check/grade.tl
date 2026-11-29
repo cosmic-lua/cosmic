@@ -1258,7 +1258,9 @@ end
 --- Checks one field of each named job's report.
 local function each_job(g: Grade, report: {string: Json.Value}, key: string, want: {string: Json.Value})
   local names: mut {string} = {}
-  for name in pairs(want) do names[#names + 1] = name end
+  for name in pairs(want) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local wrong: mut {string} = {}
   for _, name in ipairs(names) do
@@ -1545,7 +1547,9 @@ local function request(port: integer, method: string, target: string,
     "Connection: close" }
   local given = headers or {}
   local names: mut {string} = {}
-  for name in pairs(given) do names[#names + 1] = name end
+  for name in pairs(given) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     lines[#lines + 1] = name .. ": " .. assert(given[name], "name is a key of given")
@@ -1571,7 +1575,9 @@ end
 local function asks(g: Grade, site: Site, method: string, target: string,
                     headers: {string: string}, codes: {integer}): Answer?
   local shown_headers: mut {string} = {}
-  for name, value in pairs(headers) do shown_headers[#shown_headers + 1] = name .. ": " .. value end
+  for name, value in pairs(headers) do
+    shown_headers[#shown_headers + 1] = name .. ": " .. value
+  end
   table.sort(shown_headers)
   local what = method .. " " .. target ..
     (if #shown_headers > 0 then " (" .. table.concat(shown_headers, ", ") .. ")" else "" end)
@@ -1588,7 +1594,9 @@ local function asks(g: Grade, site: Site, method: string, target: string,
     end
   end
   local wanted: mut {string} = {}
-  for _, code in ipairs(codes) do wanted[#wanted + 1] = tostring(code) end
+  for _, code in ipairs(codes) do
+    wanted[#wanted + 1] = tostring(code)
+  end
   fail(g, what .. ": status " .. tostring(answer.status) .. ", wanted " .. table.concat(wanted, " or "))
   return nil
 end
@@ -1612,9 +1620,13 @@ end
 
 local function mirror_files(): {string: string}
   local bytes: mut {string} = {}
-  for i = 0, 255 do bytes[#bytes + 1] = string.char(i) end
+  for i = 0, 255 do
+    bytes[#bytes + 1] = string.char(i)
+  end
   local lines: mut {string} = {}
-  for i = 1, 250 do lines[#lines + 1] = string.format("line %04d of the big file\n", i) end
+  for i = 1, 250 do
+    lines[#lines + 1] = string.format("line %04d of the big file\n", i)
+  end
   return {
     ["a.txt"] = "alpha\n",
     ["big.txt"] = table.concat(lines),
@@ -1758,7 +1770,9 @@ local function holds(path: string, files: {string: string}): boolean, string
     seen = seen + 1
   end
   local want = 0
-  for _ in pairs(files) do want = want + 1 end
+  for _ in pairs(files) do
+    want = want + 1
+  end
   if seen ~= want then return false, tostring(seen) .. " of " .. tostring(want) .. " files" end
   return true, ""
 end
@@ -1767,7 +1781,9 @@ end
 local function pulls(g: Grade, args: {string}, lines: mut {string})
   local result = run(g, args)
   local got: mut {string} = {}
-  for line in (result.stdout or ""):gmatch("[^\n]+") do got[#got + 1] = String.trim(line) end
+  for line in (result.stdout or ""):gmatch("[^\n]+") do
+    got[#got + 1] = String.trim(line)
+  end
   table.sort(got)
   table.sort(lines)
   local want = table.concat(lines, "; ")
@@ -1868,7 +1884,9 @@ local function packed(g: Grade, site: Site, name: string, dirs: boolean): boolea
   end
   local trouble = ""
   local paths: mut {string} = {}
-  for path in pairs(site.files) do paths[#paths + 1] = path end
+  for path in pairs(site.files) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   if dirs then
     for _, dir in ipairs({ "sub", "sub/deep" }) do
@@ -1914,7 +1932,9 @@ local function mirror_archives(g: Grade, site: Site)
         end
         local dest = "from-" .. name:gsub("%.", "-")
         local fetched: mut {string} = {}
-        for path in pairs(site.files) do fetched[#fetched + 1] = "fetched " .. path end
+        for path in pairs(site.files) do
+          fetched[#fetched + 1] = "fetched " .. path
+        end
         pulls(g, { "pull", "http://127.0.0.1:" .. tostring(port) .. "/", dest }, fetched)
         local same_files, trouble = holds(g.empty .. "/" .. dest, site.files)
         check(g, same_files, "pull from " .. name .. " copies every file", trouble)
@@ -1933,7 +1953,9 @@ end
 
 local function mirror(g: Grade)
   local files = mirror_files()
-  for path, data in pairs(files) do write(g, "site/" .. path, data) end
+  for path, data in pairs(files) do
+    write(g, "site/" .. path, data)
+  end
   write(g, "secret.txt", "TOP SECRET\n")
   local served = serves(g, { "serve", "site", "0" })
   if served == nil then
@@ -2485,7 +2507,9 @@ function Grader.run(argv: {string}, program: string): integer
   local name, dir = argv[1], argv[2]
   if name == nil or TASKS[name] == nil or dir == nil or argv[3] ~= nil then
     local names: mut {string} = {}
-    for each in pairs(TASKS) do names[#names + 1] = each end
+    for each in pairs(TASKS) do
+      names[#names + 1] = each
+    end
     table.sort(names)
     local _, _ = Fs.put(Fs.stderr, "usage: eval/check/<task> <dir>, where <task> is one of " ..
         table.concat(names, ", ") .. "\n")

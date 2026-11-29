@@ -259,7 +259,9 @@ local function test_the_ratio_check_passes_deflates_most_compressible_stream()
     local enc = assert(Compress.encoder(format, { level = 9 }))
     local parts: mut {string} = {}
     local zeros = string.rep("\0", 1 << 20)
-    for _ = 1, size >> 20 do parts[#parts + 1] = assert(enc:update(zeros)) end
+    for _ = 1, size >> 20 do
+      parts[#parts + 1] = assert(enc:update(zeros))
+    end
     parts[#parts + 1] = assert(enc:finish())
     local packed = table.concat(parts)
     assert(#packed * 1000 < size, format .. " packed to " .. tostring(#packed))
@@ -1076,7 +1078,9 @@ local function test_zstd_decoder_survives_many_empty_updates_mid_frame()
   local dec = assert(Compress.decoder("zstd"))
   local first = assert(dec:update(hello_zst:sub(1, 10)))
   local parts: mut {string} = { first }
-  for _ = 1, 40 do parts[#parts + 1] = assert(dec:update("")) end
+  for _ = 1, 40 do
+    parts[#parts + 1] = assert(dec:update(""))
+  end
   parts[#parts + 1] = assert(dec:update(hello_zst:sub(11)))
   parts[#parts + 1] = assert(dec:finish())
   assert(table.concat(parts) == "hello, cosmic!")
@@ -1095,7 +1099,9 @@ end
 
 local function test_zstd_round_trips_at_every_level_and_chunking()
   local noise: mut {string} = {}
-  for i = 1, 4096 do noise[i] = string.char((i * 2654435761 >> 13) % 256) end
+  for i = 1, 4096 do
+    noise[i] = string.char((i * 2654435761 >> 13) % 256)
+  end
   local plain = string.rep("the quick brown fox jumps over the lazy dog. ", 2000) .. table.concat(noise)
   local levels: {integer} = { 1, 3, 9, 19 }
   local sizes: {integer} = { 1000, #plain }
@@ -1221,7 +1227,9 @@ end
 
 local function test_xz_encoder_round_trips_at_presets_and_chunkings()
   local noise: mut {string} = {}
-  for i = 1, 4096 do noise[i] = string.char((i * 2654435761 >> 13) % 256) end
+  for i = 1, 4096 do
+    noise[i] = string.char((i * 2654435761 >> 13) % 256)
+  end
   local plain = xz_sample() .. table.concat(noise)
   local presets: {integer} = { 0, 1, 3, 4, 6 }
   local sizes: {integer} = { 100, 1000, #plain }
@@ -1334,7 +1342,9 @@ end
 
 local function test_bz2_round_trips_at_every_level_and_chunking()
   local noise: mut {string} = {}
-  for i = 1, 4096 do noise[i] = string.char((i * 2654435761 >> 13) % 256) end
+  for i = 1, 4096 do
+    noise[i] = string.char((i * 2654435761 >> 13) % 256)
+  end
   -- Over 100 kB, so level 1 cuts it into blocks.
   local plain = string.rep("the quick brown fox jumps over the lazy dog. ", 3000) .. table.concat(noise)
   local levels: {integer} = { 1, 2, 5, 9 }
@@ -1542,7 +1552,9 @@ local function encoding(b: Bench.B, format: Compress.Format)
   local text = repeating_mib()
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Compress.encode(format, text)! end
+  for _ = 1, b.n do
+    local _ = Compress.encode(format, text)!
+  end
 end
 
 local function decoding(b: Bench.B, format: Compress.Format)
@@ -1550,7 +1562,9 @@ local function decoding(b: Bench.B, format: Compress.Format)
   local packed = assert(Compress.encode(format, text))
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Compress.decode(format, packed)! end
+  for _ = 1, b.n do
+    local _ = Compress.decode(format, packed)!
+  end
 end
 
 local function bench_encode_gzip_1_mib(b: Bench.B) encoding(b, "gzip") end

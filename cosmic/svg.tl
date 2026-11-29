@@ -106,9 +106,13 @@ function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.N
     error("svg: " .. string.format("%q", name) .. " is no element name", 2)
   end
   local own: mut {string: Svg.Value} = {}
-  for k, v in pairs(attrs or {}) do own[k] = v end
+  for k, v in pairs(attrs or {}) do
+    own[k] = v
+  end
   local kids: mut {Svg.Node} = {}
-  for _, kid in ipairs({ ... }) do kids[#kids + 1] = kid end
+  for _, kid in ipairs({ ... }) do
+    kids[#kids + 1] = kid
+  end
   return { name = name, attrs = own, kids = kids }
 end
 
@@ -117,7 +121,9 @@ end
 --- @return Svg.Node The group
 function Svg.all(list: {Svg.Node}): Svg.Node
   local kids: mut {Svg.Node} = {}
-  for _, kid in ipairs(list) do kids[#kids + 1] = kid end
+  for _, kid in ipairs(list) do
+    kids[#kids + 1] = kid
+  end
   return { name = "", attrs = {}, kids = kids }
 end
 
@@ -161,8 +167,12 @@ end
 --- `attrs` and `more` in one table, `more` over `attrs`.
 local function merged(attrs: {string: Svg.Value}, more: {string: Svg.Value}?): {string: Svg.Value}
   local out: mut {string: Svg.Value} = {}
-  for k, v in pairs(attrs) do out[k] = v end
-  for k, v in pairs(more or {}) do out[k] = v end
+  for k, v in pairs(attrs) do
+    out[k] = v
+  end
+  for k, v in pairs(more or {}) do
+    out[k] = v
+  end
   return out
 end
 
@@ -281,7 +291,9 @@ local function write(node: Svg.Node, o: mut {string})
     if node.text ~= nil or next(node.attrs) ~= nil then
       error("svg: a group holds neither text nor attributes", 0)
     end
-    for _, kid in ipairs(node.kids) do write(kid, o) end
+    for _, kid in ipairs(node.kids) do
+      write(kid, o)
+    end
     return
   end
   if node.name:find(NAME) == nil then
@@ -289,7 +301,9 @@ local function write(node: Svg.Node, o: mut {string})
   end
   o[#o + 1] = "<" .. node.name
   local names: mut {string} = {}
-  for name in pairs(node.attrs) do names[#names + 1] = name end
+  for name in pairs(node.attrs) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     if name:find(NAME) == nil then
@@ -306,7 +320,9 @@ local function write(node: Svg.Node, o: mut {string})
     local said = escape(text, false)
     o[#o + 1] = said
   end
-  for _, kid in ipairs(node.kids) do write(kid, o) end
+  for _, kid in ipairs(node.kids) do
+    write(kid, o)
+  end
   o[#o + 1] = "</" .. node.name .. ">"
 end
 

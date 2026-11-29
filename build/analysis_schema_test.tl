@@ -21,7 +21,9 @@ local paths: {string} = {
 local function test_the_view_and_teal_kinds_of_a_path_agree(_: string)
   local db = assert(Sqlite.memory())
   assert(db:run("CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT, data BLOB) WITHOUT ROWID"))
-  for _, statement in ipairs(analysis_schema.statements) do assert(db:run(statement)) end
+  for _, statement in ipairs(analysis_schema.statements) do
+    assert(db:run(statement))
+  end
   for _, path in ipairs(paths) do
     assert(db:run("INSERT INTO files (path, sha256, data) VALUES (?1, 'h', '')", { { text = path } }))
   end
@@ -83,14 +85,18 @@ local function test_a_declaration_is_a_binding_only_given_the_line_on_a_line_of_
   }
   local db = assert(Sqlite.memory())
   assert(db:run("CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT, data BLOB) WITHOUT ROWID"))
-  for _, statement in ipairs(analysis_schema.statements) do assert(db:run(statement)) end
+  for _, statement in ipairs(analysis_schema.statements) do
+    assert(db:run(statement))
+  end
   for _, case in ipairs(cases) do
     assert(db:run("INSERT INTO files (path, sha256, data) VALUES (?1, 'h', ?2)",
       { { text = case.path }, { text = case.text } }))
   end
   local rows = assert(db:rows("SELECT file, kind FROM inputs"))
   local said: mut {string: string} = {}
-  for _, row in ipairs(rows) do said[row:text(1)] = row:text(2) end
+  for _, row in ipairs(rows) do
+    said[row:text(1)] = row:text(2)
+  end
   for _, case in ipairs(cases) do
     local path, text, wanted = case.path, case.text, case.kind
     assert(said[path] == wanted, path .. ": the view says " .. tostring(said[path]) .. ", wanted " .. wanted)
@@ -126,7 +132,9 @@ end
 local function test_the_declaration_predicate_selects_what_the_comparisons_did(_: string)
   local db = assert(Sqlite.memory())
   assert(db:run("CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT, data BLOB) WITHOUT ROWID"))
-  for _, statement in ipairs(analysis_schema.statements) do assert(db:run(statement)) end
+  for _, statement in ipairs(analysis_schema.statements) do
+    assert(db:run(statement))
+  end
   local kinds = { "decl", "module", "main", "test", "example", "vendor", "binding", "language", "" }
   for index, kind in ipairs(kinds) do
     assert(db:run("INSERT INTO derived (file, path, kind, origin, from_hash, source, source_hash) " ..
@@ -136,7 +144,9 @@ local function test_the_declaration_predicate_selects_what_the_comparisons_did(_
   local function selected(where: string): string
     local rows = assert(db:rows("SELECT path FROM inputs WHERE " .. where .. " ORDER BY path"))
     local out: mut {string} = {}
-    for _, row in ipairs(rows) do out[#out + 1] = row:text(1) end
+    for _, row in ipairs(rows) do
+      out[#out + 1] = row:text(1)
+    end
     return table.concat(out, " ")
   end
   -- A binding is a declaration; nothing else is added to what `kind = 'decl'` selected.

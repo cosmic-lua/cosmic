@@ -60,9 +60,13 @@ local function closure(roots: {string}): {Module}, {string:string}
     local requires = assert(Store.requires(name))
     bytecode[name] = code
     found[#found + 1] = { name = name, kind = "module", source = "", requires = requires }
-    for _, required in ipairs(requires) do visit(required) end
+    for _, required in ipairs(requires) do
+      visit(required)
+    end
   end
-  for _, root in ipairs(roots) do visit(root) end
+  for _, root in ipairs(roots) do
+    visit(root)
+  end
   return found, bytecode
 end
 
@@ -83,8 +87,12 @@ function database_start_fixture.write_database(path: string, modules: {Module}, 
   local bytecode: mut {string:string} = {}
   if made.library then
     local library, codes = closure(LIBRARY)
-    for _, module in ipairs(library) do rows[#rows + 1] = module end
-    for name, code in pairs(codes) do bytecode[name] = code end
+    for _, module in ipairs(library) do
+      rows[#rows + 1] = module
+    end
+    for name, code in pairs(codes) do
+      bytecode[name] = code
+    end
   end
   for _, module in ipairs(modules) do
     rows[#rows + 1] = module

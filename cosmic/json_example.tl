@@ -121,7 +121,9 @@ function Example.explore()
   assert(rows ~= nil, why)
   assert(rows[3] == nil)
   for _, row in ipairs(rows) do
-    for key in pairs(row) do print(key) end
+    for key in pairs(row) do
+      print(key)
+    end
   end
 end
 
@@ -131,7 +133,9 @@ function Example.decode_lines()
   local events, err = Json.decode_lines('{"level": "info"}\n{"level": "warn"}\n')
   assert(events ~= nil, err)
   assert(#events == 2)
-  for _, event in ipairs(events) do print(assert(Json.encode_any(event))) end
+  for _, event in ipairs(events) do
+    print(assert(Json.encode_any(event)))
+  end
 end
 
 --- JSON Lines read from a stream a value at a time, in bounded memory
@@ -262,7 +266,9 @@ function Example.paths()
   assert(got4 ~= nil, tostring(why4))
   assert(got4 == "bob", "a negative index counts from the end")
   local names = assert(Json.select(doc, (assert(Json.query("$.users[*].name")))))
-  for _, found in ipairs(names) do print(assert(Json.pointer(found.steps)), found.value) end
+  for _, found in ipairs(names) do
+    print(assert(Json.pointer(found.steps)), found.value)
+  end
 end
 
 --- Lay a few settings over configuration read from a file: each

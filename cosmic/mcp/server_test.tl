@@ -253,7 +253,9 @@ local function test_stdio_answers_a_line_for_each_request()
   local output = Stream.collect()
   assert(adder():serve_stdio(input, output))
   local lines: mut {string} = {}
-  for line in output:result():gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in output:result():gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   assert(#lines == 2, output:result())
   assert(decoded(assert(lines[1]))["id"] == 1 and decoded(assert(lines[2]))["id"] == 2)
 end
@@ -379,7 +381,9 @@ local function test_an_answer_json_cannot_hold_is_an_internal_error_and_the_serv
   local output = Stream.collect()
   assert(server:serve_stdio(input, output))
   local lines: mut {string} = {}
-  for line in output:result():gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in output:result():gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   assert(#lines == 2, output:result())
   assert(object(decoded(assert(lines[1]))["error"])["code"] == Mcp.INTERNAL_ERROR)
   assert(decoded(assert(lines[2]))["result"] ~= nil, "the next request is answered")
@@ -465,7 +469,9 @@ local function test_over_stdio_progress_comes_before_the_answer_and_a_cancel_end
   local output = Stream.collect()
   assert(stepper(seen):serve_stdio(input, output))
   local said: mut {{string: Json.Value}} = {}
-  for line in output:result():gmatch("[^\n]+") do said[#said + 1] = decoded(line) end
+  for line in output:result():gmatch("[^\n]+") do
+    said[#said + 1] = decoded(line)
+  end
   local kinds: mut {string} = {}
   for _, m in ipairs(said) do
     kinds[#kinds + 1] = if m["method"] == "notifications/progress" then "p" .. tostring(object(m["params"])["progressToken"]) else
@@ -714,7 +720,9 @@ end
 local function test_a_cancel_is_read_while_the_server_is_full()
   local seen: mut {string} = {}
   local text: mut {string} = {}
-  for i = 1, 33 do text[#text + 1] = request(i, "tools/call", '"name":"long"') end
+  for i = 1, 33 do
+    text[#text + 1] = request(i, "tools/call", '"name":"long"')
+  end
   for i = 1, 33 do
     text[#text + 1] = '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":' .. tostring(i) .. "}}"
   end
@@ -772,17 +780,23 @@ local function completer(troubles: mut {string}): Server.Instance
       end
       if asked.value == "exactly" then
         local hundred: mut {string} = {}
-        for i = 1, Mcp.MAX_COMPLETIONS do hundred[i] = tostring(i) end
+        for i = 1, Mcp.MAX_COMPLETIONS do
+          hundred[i] = tostring(i)
+        end
         return { values = hundred }
       end
       if asked.value == "uncounted" then
         local many: mut {string} = {}
-        for i = 1, 120 do many[i] = tostring(i) end
+        for i = 1, 120 do
+          many[i] = tostring(i)
+        end
         return { values = many, total = -5 }
       end
       if asked.argument == "style" then
         local many: mut {string} = {}
-        for i = 1, 150 do many[i] = "style-" .. tostring(i) end
+        for i = 1, 150 do
+          many[i] = "style-" .. tostring(i)
+        end
         return { values = many, total = 150 }
       end
       if asked.template ~= nil then

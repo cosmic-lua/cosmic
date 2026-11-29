@@ -45,7 +45,9 @@ local function test_the_analyzer_runs_under_build_zigs_own_warnings()
   local source = assert(Fs.read("build.zig"))
   local block = assert(source:match("const own_warnings = %[_%]%[%]const u8{(.-)\n};"))
   local listed: mut {string} = {}
-  for flag in block:gmatch('"([^"]+)"') do listed[#listed + 1] = flag end
+  for flag in block:gmatch('"([^"]+)"') do
+    listed[#listed + 1] = flag
+  end
   assert(table.concat(listed, " ") == table.concat(c.own_warnings, " "),
     "build.zig's own_warnings are " .. table.concat(listed, " "))
 end
@@ -57,6 +59,8 @@ local function test_the_analyzed_files_are_build_zigs()
     listed[#listed + 1] = flag
   end
   local extra = assert(source:match("fn analyze%(.-const extra = %[_%]%[%]const u8{(.-)};"))
-  for flag in extra:gmatch('"([^"]+)"') do listed[#listed + 1] = flag end
+  for flag in extra:gmatch('"([^"]+)"') do
+    listed[#listed + 1] = flag
+  end
   assert(table.concat(listed, " ") == table.concat(c.analyzed, " "), "build.zig analyzes " .. table.concat(listed, " "))
 end

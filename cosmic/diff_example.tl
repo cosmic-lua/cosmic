@@ -13,7 +13,9 @@ function Example.lines()
   local h = assert(hunks[1])
   assert(h.old_start == 1 and h.old_count == 3 and h.new_count == 3)
   local ops: mut {string} = {}
-  for _, l in ipairs(h.lines) do ops[#ops + 1] = l.op end
+  for _, l in ipairs(h.lines) do
+    ops[#ops + 1] = l.op
+  end
   assert(table.concat(ops, " ") == "context del add context")
   assert(#Diff.lines("same\n", "same\n") == 0)
   -- `context` sets the lines kept around a change.

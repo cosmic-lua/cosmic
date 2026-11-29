@@ -359,7 +359,9 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     local t = now()
     local held = pending(session, key, t)
     local count = 0
-    for _ in pairs(held) do count = count + 1 end
+    for _ in pairs(held) do
+      count = count + 1
+    end
     while count >= MAX_PENDING do
       local oldest: string? = nil
       local oldest_at = math.maxinteger

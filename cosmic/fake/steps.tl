@@ -146,10 +146,14 @@ function Steps.list(path: string): integer?
   local names, trouble = Fs.list(path)
   if names == nil then return Steps.fail(path, tostring(trouble)) end
   local sorted: mut {string} = {}
-  for _, name in ipairs(names) do sorted[#sorted + 1] = name end
+  for _, name in ipairs(names) do
+    sorted[#sorted + 1] = name
+  end
   table.sort(sorted)
   local lines: mut {string} = {}
-  for _, name in ipairs(sorted) do lines[#lines + 1] = name .. "\n" end
+  for _, name in ipairs(sorted) do
+    lines[#lines + 1] = name .. "\n"
+  end
   return Steps.put(1, table.concat(lines))
 end
 
@@ -506,7 +510,9 @@ function Steps.find_writable(root: string): integer?
     local entries, _ = sys.readdir(directory)
     if entries ~= nil then
       local names: mut {string} = {}
-      for name in pairs(entries) do names[#names + 1] = name end
+      for name in pairs(entries) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       for _, name in ipairs(names) do
         local path = directory .. "/" .. name
@@ -538,7 +544,9 @@ end
 function Steps.run_isolated(argv: {string}, loopback?: {string}, letters?: string): integer?
   if #argv == 0 then return Steps.fail("run-isolated", "no program") end
   local grants: mut {Sandbox.Grant} = { { path = argv[1]!, letters = "rx" }, { path = ".", letters = letters or "r" } }
-  for _, address in ipairs(loopback or {}) do grants[#grants + 1] = { loopback = address } end
+  for _, address in ipairs(loopback or {}) do
+    grants[#grants + 1] = { loopback = address }
+  end
   local result, trouble = Child.run(argv, { timeout_ns = Child.FOREVER, policy = {
     isolate = { "file" }, grants = grants }, stdout = "capture", stderr = "stdout" })
   if result == nil then return Steps.print(tostring(trouble)) end
@@ -567,7 +575,9 @@ end
 function Steps.dispatch(fake: string, cases: {string:Steps.Case}, argv: {string}): integer
   local name = argv[1] or ""
   local words: mut {string} = {}
-  for i = 2, #argv do words[#words + 1] = argv[i] end
+  for i = 2, #argv do
+    words[#words + 1] = argv[i]
+  end
   local case = cases[name]
   if case == nil then return Steps.fail(fake, "no case " .. name) end
   return case(words)

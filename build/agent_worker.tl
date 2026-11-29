@@ -139,7 +139,9 @@ local CHANGES_BYTES <const> = 64 * 1024
 --- The lines of `text`, split at each newline: "a\n" is "a" and "".
 local function lines_in(text: string): {string}
   local out: mut {string} = {}
-  for line in (text .. "\n"):gmatch("([^\n]*)\n") do out[#out + 1] = line end
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -156,7 +158,9 @@ local function trimmed(old: string, new: string): (string, string)
   local from = math.max(head, 1)
   local function part(lines: {string}): string
     local kept: mut {string} = {}
-    for i = from, math.min(#lines - tail + 1, #lines) do kept[#kept + 1] = lines[i]! end
+    for i = from, math.min(#lines - tail + 1, #lines) do
+      kept[#kept + 1] = lines[i]!
+    end
     return String.cut(String.as_utf8(table.concat(kept, "\n")), CHANGE_BYTES)
   end
   return part(a), part(b)
@@ -324,7 +328,9 @@ local type Call = function(arguments?: {string: Json.Value}): Json.Value
 --- `result` as the table a snippet reads as a [`Host.Result`].
 local function result_value(result: Host.Result): Json.Value
   local content: mut {Json.Value} = {}
-  for i, block in ipairs(result.content) do content[i] = block end
+  for i, block in ipairs(result.content) do
+    content[i] = block
+  end
   local out: mut {string: Json.Value} = { text = result.text, content = Json.array(content) }
   local structured = result.structured
   if structured ~= nil then out["structured"] = structured end
@@ -602,7 +608,9 @@ local function refresh(loading: Loading, code: string)
     end
   end
   if moved then
-    for name in pairs(loading.found) do loading.found[name] = nil end
+    for name in pairs(loading.found) do
+      loading.found[name] = nil
+    end
     loading.kept = Pipeline.kept_alone(SNIPPET, loading.options)
   end
 end
@@ -675,8 +683,12 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   local lua = made.code
   if lua == nil then
     local lines: mut {Json.Value} = {}
-    for _, said in ipairs(made.lines) do lines[#lines + 1] = said end
-    for _, said in ipairs(shadowed(loading, code)) do lines[#lines + 1] = said end
+    for _, said in ipairs(made.lines) do
+      lines[#lines + 1] = said
+    end
+    for _, said in ipairs(shadowed(loading, code)) do
+      lines[#lines + 1] = said
+    end
     local refusal: mut {string: Json.Value} = { id = id, refused = Json.array(lines) }
     if #fixed > 0 then refusal["fixed"] = Json.array(fixed) end
     return refusal
@@ -685,7 +697,9 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   local values: mut {string: {string: Call}} = {}
   for module, functions in pairs(modules.values) do
     local copy: mut {string: Call} = {}
-    for name, call in pairs(functions) do copy[name] = call end
+    for name, call in pairs(functions) do
+      copy[name] = call
+    end
     values[module] = copy
   end
   local nearby: mut {string: standalone.Near} = {}
@@ -705,7 +719,9 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
     if value == nil then return { ok = true } end
     return { ok = true, value = value_of(value) }
   end)
-  for k, v in pairs(answer) do ran[k] = v end
+  for k, v in pairs(answer) do
+    ran[k] = v
+  end
   ran["id"] = id
   if #fixed > 0 then ran["fixed"] = Json.array(fixed) end
   if #channel.changes > 0 then ran["changes"] = changes_of(channel.changes) end

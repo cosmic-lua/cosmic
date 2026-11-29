@@ -66,7 +66,9 @@ end
 --- lays a file out.
 local function test_the_salt_is_the_same_for_the_same_code_and_the_closure_is_the_formatters()
   local names: mut {string: boolean} = {}
-  for _, name in ipairs(Store.closure({ "build.fix.format" })) do names[name] = true end
+  for _, name in ipairs(Store.closure({ "build.fix.format" })) do
+    names[name] = true
+  end
   for _, name in ipairs({ "build.fix.layout", "build.fix.equiv", "build.fix.breaks", "build.fix.roles", "build.fix.trivia",
       "lang.lexer", "lang.parser" }) do
     assert(names[name] == true, name .. " is not loaded by the formatter, so the salt would not name it")

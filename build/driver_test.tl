@@ -478,7 +478,9 @@ local function test_paired_tells_every_pair_in_the_order_of_the_declarations()
   }, "\n")
   assert(Driver.declared(entries, nothing, false) == want, Driver.declared(entries, nothing, false))
   local reversed: mut {{string}} = {}
-  for i = #entries, 1, -1 do reversed[#reversed + 1] = assert(entries[i]) end
+  for i = #entries, 1, -1 do
+    reversed[#reversed + 1] = assert(entries[i])
+  end
   assert(Driver.declared(reversed, nothing, false) == want)
 end
 
@@ -554,7 +556,9 @@ local function test_unnamed_tells_every_declaration_that_says_nothing()
   local want = table.concat({ unnamed_words("a.d.tl"), unnamed_words("c/init.d.tl"), unnamed_words("z.d.tl") }, "\n")
   assert(Driver.declared(entries, testdata, false) == want, Driver.declared(entries, testdata, false))
   local reversed: mut {{string}} = {}
-  for i = #entries, 1, -1 do reversed[#reversed + 1] = assert(entries[i]) end
+  for i = #entries, 1, -1 do
+    reversed[#reversed + 1] = assert(entries[i])
+  end
   assert(Driver.declared(reversed, testdata, false) == want)
   assert(Driver.declared(entries, nothing, false):find(unnamed_words("testdata/t.d.tl"), 1, true) ~= nil)
   assert(Driver.declared({ { "ok.d.tl", DECLARATION }, { "m.tl", SOURCE } }, nothing, false) == "")

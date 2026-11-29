@@ -453,7 +453,9 @@ local function program_key(path: string, search: string?): string?, string
   local line = data:match("^#![ \t]*([^\n]*)")
   if line == nil then return key, "" end
   local words: mut {string} = {}
-  for word in line:gmatch("%S+") do words[#words + 1] = word end
+  for word in line:gmatch("%S+") do
+    words[#words + 1] = word
+  end
   --- The digest of the file at `named`, as an interpreter's, or a marker where it cannot be keyed.
   local function interpreter_digest(named: string?): string
     if named == nil then return "absent" end

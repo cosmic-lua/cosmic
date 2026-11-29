@@ -299,7 +299,9 @@ local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: s
       "FROM " .. from .. " GROUP BY " .. of)
   if rows == nil then return nil, tostring(trouble) end
   local out: mut {string:string} = {}
-  for _, row in ipairs(rows) do out[row:text(1)] = row:text(2) end
+  for _, row in ipairs(rows) do
+    out[row:text(1)] = row:text(2)
+  end
   return out, ""
 end
 
@@ -370,13 +372,17 @@ local function remembered(whole: string, token: string): closure_store.Basis?
     for _ = 1, next_count() do
       local path = next_string()
       local required: mut {string} = {}
-      for i = 1, next_count() do required[i] = next_string() end
+      for i = 1, next_count() do
+        required[i] = next_string()
+      end
       out.text_edges[path] = required
     end
     for _ = 1, next_count() do
       local path = next_string()
       local required: mut {string} = {}
-      for i = 1, next_count() do required[i] = next_string() end
+      for i = 1, next_count() do
+        required[i] = next_string()
+      end
       out.type_requires[path] = required
     end
     for _ = 1, next_count() do
@@ -387,7 +393,9 @@ local function remembered(whole: string, token: string): closure_store.Basis?
       local path = next_string()
       out.decls[path] = next_string()
       local required: mut {string} = {}
-      for i = 1, next_count() do required[i] = next_string() end
+      for i = 1, next_count() do
+        required[i] = next_string()
+      end
       out.decl_requires[path] = required
       out.pure_decls[path] = next_string()
     end
@@ -398,7 +406,9 @@ local function remembered(whole: string, token: string): closure_store.Basis?
     for _ = 1, next_count() do
       local path = next_string()
       local required: mut {string} = {}
-      for i = 1, next_count() do required[i] = next_string() end
+      for i = 1, next_count() do
+        required[i] = next_string()
+      end
       out.edges[path] = required
     end
     if reading.at ~= #data + 1 then return end
@@ -419,7 +429,9 @@ local function remember(whole: string, token: string, basis: closure_store.Basis
   put_string(basis.image)
   -- In the order `pairs` has them: a reader takes them by name.
   local modules = 0
-  for _ in pairs(basis.modules) do modules = modules + 1 end
+  for _ in pairs(basis.modules) do
+    modules = modules + 1
+  end
   put_count(modules)
   for path, line in pairs(basis.modules) do
     put_string(path)
@@ -431,48 +443,68 @@ local function remember(whole: string, token: string, basis: closure_store.Basis
     put_string(basis.texts[path] or "")
   end
   local edged = 0
-  for _ in pairs(basis.text_edges) do edged = edged + 1 end
+  for _ in pairs(basis.text_edges) do
+    edged = edged + 1
+  end
   put_count(edged)
   for path, required in pairs(basis.text_edges) do
     put_string(path)
     put_count(#required)
-    for _, name in ipairs(required) do put_string(name) end
+    for _, name in ipairs(required) do
+      put_string(name)
+    end
   end
   local typed = 0
-  for _ in pairs(basis.type_requires) do typed = typed + 1 end
+  for _ in pairs(basis.type_requires) do
+    typed = typed + 1
+  end
   put_count(typed)
   for path, required in pairs(basis.type_requires) do
     put_string(path)
     put_count(#required)
-    for _, name in ipairs(required) do put_string(name) end
+    for _, name in ipairs(required) do
+      put_string(name)
+    end
   end
   put_count(#basis.pairable)
-  for _, path in ipairs(basis.pairable) do put_string(path) end
+  for _, path in ipairs(basis.pairable) do
+    put_string(path)
+  end
   local declared = 0
-  for _ in pairs(basis.decls) do declared = declared + 1 end
+  for _ in pairs(basis.decls) do
+    declared = declared + 1
+  end
   put_count(declared)
   for path, line in pairs(basis.decls) do
     put_string(path)
     put_string(line)
     local required = basis.decl_requires[path] or {}
     put_count(#required)
-    for _, name in ipairs(required) do put_string(name) end
+    for _, name in ipairs(required) do
+      put_string(name)
+    end
     put_string(basis.pure_decls[path] or "")
   end
   local sourced = 0
-  for _ in pairs(basis.sources) do sourced = sourced + 1 end
+  for _ in pairs(basis.sources) do
+    sourced = sourced + 1
+  end
   put_count(sourced)
   for path, digest in pairs(basis.sources) do
     put_string(path)
     put_string(digest)
   end
   local listed = 0
-  for _ in pairs(basis.edges) do listed = listed + 1 end
+  for _ in pairs(basis.edges) do
+    listed = listed + 1
+  end
   put_count(listed)
   for path, required in pairs(basis.edges) do
     put_string(path)
     put_count(#required)
-    for _, name in ipairs(required) do put_string(name) end
+    for _, name in ipairs(required) do
+      put_string(name)
+    end
   end
   local aside = memo_path(whole) .. "." .. tostring(Proc.pid()) .. ".building"
   local written, _ = Fs.write(aside, table.concat(parts))
@@ -520,7 +552,9 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
     }
     for _, group in ipairs(groups) do
       local columns: mut {string} = {}
-      for column in group.columns:gmatch("%S+") do columns[#columns + 1] = column end
+      for column in group.columns:gmatch("%S+") do
+        columns[#columns + 1] = column
+      end
       local digests, group_trouble = grouped(db, group.owner, columns, group.from, group.order)
       if digests == nil then return nil, group_trouble end
       carried[#carried + 1] = digests
@@ -571,7 +605,9 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
     end
     -- The first three groups are the imports, the declaration imports and the bound names.
     local kept: mut {{string:string}} = {}
-    for i = 1, 3 do kept[i] = assert(carried[i], "the first three groups are read") end
+    for i = 1, 3 do
+      kept[i] = assert(carried[i], "the first three groups are read")
+    end
     -- Only for a run that holds the pure store: stripping every chunk is for it alone, and a chunk it refuses
     -- would otherwise stop a run that never reads the result.
     local pure_rows: {Sqlite.Row} = {}
@@ -605,7 +641,9 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
       "SELECT path, " .. digest .. " FROM modules WHERE kind NOT IN ('test', 'example') " ..
         "AND length(source) > 0 ORDER BY path")
     if hashed == nil then return nil, tostring(hashed_trouble) end
-    for _, row in ipairs(hashed) do basis.sources[row:text(1)] = row:text(2) end
+    for _, row in ipairs(hashed) do
+      basis.sources[row:text(1)] = row:text(2)
+    end
     local imported, imported_trouble = db:rows("SELECT path, requires FROM imports ORDER BY path, requires")
     if imported == nil then return nil, tostring(imported_trouble) end
     local lists: mut {string:mut {string}} = {}
@@ -614,11 +652,15 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
       lists[row:text(1)] = list
       table.insert(list, row:text(2))
     end
-    for path, list in pairs(lists) do basis.edges[path] = list end
+    for path, list in pairs(lists) do
+      basis.edges[path] = list
+    end
     for _, row in ipairs(pure_rows) do
       local path = row:text(1)
       local line: mut {string} = { path, row:text(2), row:text(3), row:text(4) }
-      for _, digests in ipairs(kept) do line[#line + 1] = digests[path] or "" end
+      for _, digests in ipairs(kept) do
+        line[#line + 1] = digests[path] or ""
+      end
       basis.pure[path] = table.concat(line, "\t")
       local code = row:blob(5)
       basis.bytecode[path] = Hash.hex_sha256(code)
@@ -718,7 +760,9 @@ local function declared(basis: closure_store.Basis, names: {string}): {string}
   local stack: mut {string} = {}
   for _, name in ipairs(names) do
     stack[#stack + 1] = name
-    for _, beside in ipairs(declared_beside[name] or {}) do stack[#stack + 1] = beside end
+    for _, beside in ipairs(declared_beside[name] or {}) do
+      stack[#stack + 1] = beside
+    end
   end
   while #stack > 0 do
     local name = table.remove(stack)
@@ -726,7 +770,9 @@ local function declared(basis: closure_store.Basis, names: {string}): {string}
       seen[name] = true
       out[#out + 1] = name
       local requires = assert(basis.decl_requires[name], "a declaration is stored with its requires")
-      for _, required in ipairs(requires) do stack[#stack + 1] = required end
+      for _, required in ipairs(requires) do
+        stack[#stack + 1] = required
+      end
     end
   end
   table.sort(out)
@@ -740,17 +786,23 @@ end
 --- bytecode, stripped, and no text.
 local function text_kept(basis: closure_store.Basis, names: {string}, roots: {string}): {string}
   local held: mut {string:boolean} = {}
-  for _, name in ipairs(stored(basis, names)) do held[name] = true end
+  for _, name in ipairs(stored(basis, names)) do
+    held[name] = true
+  end
   local seen: mut {string:boolean} = {}
   local out: mut {string} = {}
   local stack: mut {string} = {}
-  for _, name in ipairs(roots) do stack[#stack + 1] = name end
+  for _, name in ipairs(roots) do
+    stack[#stack + 1] = name
+  end
   while #stack > 0 do
     local name = table.remove(stack)
     if name ~= nil and seen[name] ~= true and held[name] == true and basis.texts[name] ~= nil then
       seen[name] = true
       out[#out + 1] = name
-      for _, required in ipairs(basis.text_edges[name] or {}) do stack[#stack + 1] = required end
+      for _, required in ipairs(basis.text_edges[name] or {}) do
+        stack[#stack + 1] = required
+      end
     end
   end
   table.sort(out)
@@ -761,7 +813,9 @@ end
 --- ([`build.code_walk`]'s `markers`).
 local function declares(names: {string}, word: string): boolean
   local present: mut {string:boolean} = {}
-  for _, name in ipairs(names) do present[name] = true end
+  for _, name in ipairs(names) do
+    present[name] = true
+  end
   for marker, spelled in pairs(CodeWalk.markers) do
     if spelled == word and present[marker] == true then return true end
   end

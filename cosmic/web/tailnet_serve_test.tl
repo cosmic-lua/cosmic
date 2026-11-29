@@ -129,7 +129,9 @@ local function answer(d: Daemon, req: Server.Request): Server.Reply
     local text = assert(Stream.read_all(req.body))
     local config = assert(Json.decode_object(text))
     local stored: mut {string: Json.Value} = {}
-    for name, value in pairs(config) do stored[name] = value end
+    for name, value in pairs(config) do
+      stored[name] = value
+    end
     d.config = stored
     local proxy = text:match('"Proxy":"unix:([^"]+)"') or ""
     local shown = text:gsub('unix:[^"]+', "unix:SOCKET")

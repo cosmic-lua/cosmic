@@ -97,7 +97,9 @@ function SessionCookie.store(opts: SessionCookie.Options): Session.Store
       local held, _ = Json.to_object(body["d"])
       if held == nil then return false end
       local values: mut {string: Json.Value} = {}
-      for key, entry in pairs(held) do values[key] = entry end
+      for key, entry in pairs(held) do
+        values[key] = entry
+      end
       if expires <= now then return false end
       return { values = values, created = created, expires = expires, stale = verified > 1 }
     end,

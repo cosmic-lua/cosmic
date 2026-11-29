@@ -25,7 +25,9 @@ end
 --- words of a parent line, which no parent is read from.
 local function commit(parents: {string}): string
   local lines: mut {string} = { "tree " .. string.rep("9", 40) }
-  for _, parent in ipairs(parents) do lines[#lines + 1] = "parent " .. parent end
+  for _, parent in ipairs(parents) do
+    lines[#lines + 1] = "parent " .. parent
+  end
   lines[#lines + 1] = "author t <t@example.com> 1767225600 +0000"
   lines[#lines + 1] = "encoding parent " .. string.rep("7", 40)
   return table.concat(lines, "\n") .. "\n\nsubject\n\nparent " .. string.rep("8", 40) .. "\n"

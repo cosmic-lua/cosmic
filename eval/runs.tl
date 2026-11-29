@@ -158,7 +158,9 @@ CREATE VIEW IF NOT EXISTS causes AS
 --- `counts` as a JSON object.
 local function counted(counts: {string: integer}): string
   local object: mut {string: Json.Value} = {}
-  for key, n in pairs(counts) do object[key] = n end
+  for key, n in pairs(counts) do
+    object[key] = n
+  end
   return assert(Json.encode(object))
 end
 
@@ -262,7 +264,9 @@ function Runs.put(db: Runs.Store, round: string, arm: Runs.Arm, model: string, r
       values[#values + 1] = v
     end
   else
-    for _ = 1, 18 do values[#values + 1] = Sqlite.NULL end
+    for _ = 1, 18 do
+      values[#values + 1] = Sqlite.NULL
+    end
   end
   local ok, why = db:run("INSERT OR REPLACE INTO runs (round, arm, task, rep, model, binary, grade, why, wall, requests, " ..
       "input, output, cache_read, cache_write, cost, seconds, tools, runs, refused, first_read, resends, sorts, codes, " ..
@@ -304,7 +308,9 @@ function Runs.results(db: Runs.Store, round: string): ({Runs.Result}) | (nil, st
   local found, why = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 ORDER BY rowid", { { text = round } })
   if found == nil then return nil, tostring(why) end
   local results: mut {Runs.Result} = {}
-  for _, row in ipairs(found) do results[#results + 1] = result_of(row) end
+  for _, row in ipairs(found) do
+    results[#results + 1] = result_of(row)
+  end
   return results
 end
 
@@ -313,7 +319,9 @@ function Runs.arms(db: Runs.Store, round: string): ({string}) | (nil, string)
   local found, why = db:rows("SELECT name FROM arms WHERE round = ?1 ORDER BY rowid", { { text = round } })
   if found == nil then return nil, tostring(why) end
   local names: mut {string} = {}
-  for _, row in ipairs(found) do names[#names + 1] = row:text(1) end
+  for _, row in ipairs(found) do
+    names[#names + 1] = row:text(1)
+  end
   return names
 end
 
@@ -340,8 +348,12 @@ function Runs.earlier(db: Runs.Store, round: string): ({string: Runs.Earlier}) |
       local into = by_arm[name] or { refused = 0, runs = 0, causes = {}, layers = {} }
       into.refused = into.refused + s.refused
       into.runs = into.runs + 1
-      for cause, k in pairs(s.causes) do into.causes[cause] = (into.causes[cause] or 0) + k end
-      for tag, k in pairs(s.layers) do into.layers[tag] = (into.layers[tag] or 0) + k end
+      for cause, k in pairs(s.causes) do
+        into.causes[cause] = (into.causes[cause] or 0) + k
+      end
+      for tag, k in pairs(s.layers) do
+        into.layers[tag] = (into.layers[tag] or 0) + k
+      end
       by_arm[name] = into
     end
   end

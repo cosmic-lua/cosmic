@@ -79,11 +79,19 @@ end
 
 --- A tree like `analyzer_tree` at `root`, with `changed` written over it.
 local function analyzer_checkout(root: string, changed?: {string:string})
-  for _, dir in ipairs({ "build", "core" }) do assert(Fs.mkdirs(root .. "/" .. dir)) end
+  for _, dir in ipairs({ "build", "core" }) do
+    assert(Fs.mkdirs(root .. "/" .. dir))
+  end
   local files: mut {string:string} = {}
-  for name, source in pairs(analyzer_tree) do files[name] = source end
-  for name, source in pairs(changed or {}) do files[name] = source end
-  for name, source in pairs(files) do assert(Fs.write(root .. "/" .. name, source)) end
+  for name, source in pairs(analyzer_tree) do
+    files[name] = source
+  end
+  for name, source in pairs(changed or {}) do
+    files[name] = source
+  end
+  for name, source in pairs(files) do
+    assert(Fs.write(root .. "/" .. name, source))
+  end
 end
 
 --- A boot's fixed point: a boot names its analyzer by the `requires`
@@ -96,7 +104,9 @@ local function test_a_boot_takes_only_the_parses_its_own_analyzer_made(tmp: stri
   tmp = assert(Fs.absolute(tmp))
   local path = tmp .. "/cache/cache.db"
   local count = 0
-  for _ in pairs(analyzer_tree) do count = count + 1 end
+  for _ in pairs(analyzer_tree) do
+    count = count + 1
+  end
   analyzer_checkout(tmp .. "/first")
   local parses, named, rows = boot(tmp .. "/first", path)
   assert(parses.parsed == count and parses.shared == 0, tostring(parses.parsed) .. " " .. tostring(parses.shared))
@@ -158,7 +168,9 @@ local function test_a_taken_analyzer_the_parse_moves_is_parsed_afresh(tmp: strin
   local having: mut {string:string} = {
     ["build/extra.tl"] = "local record extra\n  n: integer\nend\nextra.n = 4\nreturn extra\n",
   }
-  for name, source in pairs(reaching) do having[name] = source end
+  for name, source in pairs(reaching) do
+    having[name] = source
+  end
   analyzer_checkout(tmp .. "/having", having)
   local _, having_named, having_rows = boot(tmp .. "/having", path)
   assert(having_named ~= lacking_named)
@@ -171,7 +183,9 @@ local function test_a_taken_analyzer_the_parse_moves_is_parsed_afresh(tmp: strin
   assert(cache:run("DELETE FROM parsed_v1 WHERE analyzer = ?1", { { text = having_named } }))
   assert(cache:close())
   local count = 0
-  for _ in pairs(analyzer_tree) do count = count + 1 end
+  for _ in pairs(analyzer_tree) do
+    count = count + 1
+  end
   analyzer_checkout(tmp .. "/again", having)
   local parses, named, rows = boot(tmp .. "/again", path)
   assert(parses.parsed == count + 1 and parses.shared == 0, tostring(parses.parsed) .. " " .. tostring(parses.shared))

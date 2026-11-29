@@ -31,7 +31,9 @@ end
 function fixture.invoke(root: string, output: string, args: {string},
                         env?: {string:string}): Child.Result
   local words: mut {string} = { "test" }
-  for _, value in ipairs(args) do words[#words + 1] = value end
+  for _, value in ipairs(args) do
+    words[#words + 1] = value
+  end
   local fd = assert(Fs.open_write(output))
   local environment = env or fixture.environment()
   local started = Test.cosmic(words, {

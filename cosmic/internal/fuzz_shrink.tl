@@ -55,14 +55,18 @@ end
 --- The value of each draw, in order: the input to replay them.
 function Shrink.values_of(draws: {Shrink.Draw}): {integer}
   local out: mut {integer} = {}
-  for i, d in ipairs(draws) do out[i] = d.value end
+  for i, d in ipairs(draws) do
+    out[i] = d.value
+  end
   return out
 end
 
 --- The value of each draw, in order, but the draw at `at` takes `value`.
 local function values_with(draws: {Shrink.Draw}, at: integer, value: integer): {integer}
   local out: mut {integer} = {}
-  for i, d in ipairs(draws) do out[i] = if i == at then value else d.value end end
+  for i, d in ipairs(draws) do
+    out[i] = if i == at then value else d.value end
+  end
   return out
 end
 
@@ -91,7 +95,9 @@ function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
 
   local function key(values: {integer}): string
     local parts: mut {string} = {}
-    for i, value in ipairs(values) do parts[i] = string.pack("<i8", value) end
+    for i, value in ipairs(values) do
+      parts[i] = string.pack("<i8", value)
+    end
     return table.concat(parts)
   end
 

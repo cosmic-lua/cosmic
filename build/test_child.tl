@@ -89,13 +89,17 @@ function test_child.words(dir: string, module: string, name: string, args?: {str
     ') do\n  | (true, _) then\n  | (false, why) then error(why)\nend\n' ..
     'return test_child.run(' .. string.format("%q", name) .. ', select(2, ...))'
   local words: mut {string} = { "-e", chunk, path }
-  for _, word in ipairs(args or {}) do words[#words + 1] = word end
+  for _, word in ipairs(args or {}) do
+    words[#words + 1] = word
+  end
   return words
 end
 
 function test_child.loaded(): string
   local names: mut {string} = {}
-  for name in pairs(package.loaded) do names[#names + 1] = tostring(name) end
+  for name in pairs(package.loaded) do
+    names[#names + 1] = tostring(name)
+  end
   table.sort(names, function(a: string, b: string): boolean return a < b end)
   return table.concat(names, " ")
 end

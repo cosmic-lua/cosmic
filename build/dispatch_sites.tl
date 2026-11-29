@@ -214,14 +214,18 @@ local function branch_of(span: c_functions.Span, lines: {string}, at: integer): 
     end
   end
   local found: mut {integer} = {}
-  for line = opened, stop do found[#found + 1] = line end
+  for line = opened, stop do
+    found[#found + 1] = line
+  end
   return found
 end
 
 --- The lines of `span` in `lines`, all of them.
 local function whole(span: c_functions.Span, lines: {string}): {integer}
   local found: mut {integer} = {}
-  for at = span.first, last_of(span, lines) do found[#found + 1] = at end
+  for at = span.first, last_of(span, lines) do
+    found[#found + 1] = at
+  end
   return found
 end
 
@@ -273,7 +277,9 @@ end
 local function answering(spans: {c_functions.Span}, lines: {string},
                          names: {string}): {dispatch_sites.Reach}
   local named: mut {string:boolean} = {}
-  for _, name in ipairs(names) do named[name] = true end
+  for _, name in ipairs(names) do
+    named[name] = true
+  end
   local out: mut {dispatch_sites.Reach} = {}
   for _, span in ipairs(spans) do
     if named[name_of(span)] == true then
@@ -297,7 +303,9 @@ function dispatch_sites.reaching(spans: {c_functions.Span},
       local site = assert(sites[path])
       local chosen: {dispatch_sites.Reach} = {}
       if next(site.reads) ~= nil then chosen = in_site(those, lines) end
-      for _, each in ipairs(chosen) do out[#out + 1] = each end
+      for _, each in ipairs(chosen) do
+        out[#out + 1] = each
+      end
       -- A file that reads a feature but compiles no code for one on this
       -- core (core/vector.c on aarch64) gives nothing of the processor's.
       if next(site.reads) == nil or #chosen > 0 then
@@ -324,11 +332,15 @@ function dispatch_sites.failure(reaches: {dispatch_sites.Reach}, hits: {string:{
     end
   end
   local keys: mut {string} = {}
-  for key in pairs(ran) do keys[#keys + 1] = key end
+  for key in pairs(ran) do
+    keys[#keys + 1] = key
+  end
   if #keys == 0 then return "" end
   table.sort(keys)
   local lines: mut {string} = {}
-  for _, key in ipairs(keys) do lines[#lines + 1] = "  " .. tostring(ran[key]) end
+  for _, key in ipairs(keys) do
+    lines[#lines + 1] = "  " .. tostring(ran[key])
+  end
   return "the test runs C that chooses code by the processor's features or answers them, which its key does not " ..
     "hold, so its pass would stand on a host of another processor:\n" .. table.concat(lines, "\n") ..
     "\n  declare cpu_features = true in the module's Test.policy, which keys its tests by the " ..

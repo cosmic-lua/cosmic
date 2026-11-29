@@ -33,7 +33,9 @@ local function test_a_withheld_source_is_said_so_and_not_taken_for_absent(tmp: s
     local standard = Pipeline.carried()
     local function show(label: string, ...: any)
       local words: mut {string} = {}
-      for i = 1, select("#", ...) do words[i] = tostring((select(i, ...))) end
+      for i = 1, select("#", ...) do
+        words[i] = tostring((select(i, ...)))
+      end
       print(label .. "\t" .. table.concat(words, "\t"))
     end
     local function provided(name: string): string

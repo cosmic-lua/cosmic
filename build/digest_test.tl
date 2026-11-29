@@ -12,14 +12,20 @@ local digest = require("build.digest")
 --- padding's edge at 55 and 56), every byte in order, and a megabyte.
 local function samples(): {string}
   local out: mut {string} = { "" }
-  for byte = 0, 255 do out[#out + 1] = string.char(byte) end
+  for byte = 0, 255 do
+    out[#out + 1] = string.char(byte)
+  end
   for length = 1, 130 do
     local bytes: mut {string} = {}
-    for i = 1, length do bytes[i] = string.char((i * 37 + length * 11) % 256) end
+    for i = 1, length do
+      bytes[i] = string.char((i * 37 + length * 11) % 256)
+    end
     out[#out + 1] = table.concat(bytes)
   end
   local all: mut {string} = {}
-  for byte = 0, 255 do all[#all + 1] = string.char(byte) end
+  for byte = 0, 255 do
+    all[#all + 1] = string.char(byte)
+  end
   out[#out + 1] = table.concat(all)
   out[#out + 1] = table.concat(all):rep(4096)
   return out
@@ -29,7 +35,9 @@ end
 --- digest.
 local function chunked(data: string, size: integer): string
   local hasher = assert(digest.sha256_hasher())
-  for at = 1, #data, size do hasher:update(data:sub(at, at + size - 1)) end
+  for at = 1, #data, size do
+    hasher:update(data:sub(at, at + size - 1))
+  end
   return (assert(hasher:digest()))
 end
 

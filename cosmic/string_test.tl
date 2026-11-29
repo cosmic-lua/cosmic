@@ -5,7 +5,9 @@ local Bench = require("cosmic.bench")
 
 local function collected(text: string): {string}
   local out: mut {string} = {}
-  for line in String.lines(text) do out[#out + 1] = line end
+  for line in String.lines(text) do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -193,14 +195,18 @@ local BENCH_LINES <const> = string.rep("alpha beta gamma delta epsilon zeta eta 
 
 local function bench_split_lines_1_mib(b: Bench.B)
   b.bytes = #BENCH_LINES
-  for _ = 1, b.n do local _ = String.split(BENCH_LINES, "\n") end
+  for _ = 1, b.n do
+    local _ = String.split(BENCH_LINES, "\n")
+  end
 end
 
 local function bench_lines_iterate_1_mib(b: Bench.B)
   b.bytes = #BENCH_LINES
   for _ = 1, b.n do
     local count = 0
-    for _ in String.lines(BENCH_LINES) do count = count + 1 end
+    for _ in String.lines(BENCH_LINES) do
+      count = count + 1
+    end
   end
 end
 
@@ -208,10 +214,14 @@ local function bench_trim_1_mib(b: Bench.B)
   local padded = "   " .. BENCH_LINES .. "   "
   b.bytes = #BENCH_LINES
   b.reset()
-  for _ = 1, b.n do local _ = String.trim(padded) end
+  for _ = 1, b.n do
+    local _ = String.trim(padded)
+  end
 end
 
 local function bench_contains_miss_1_mib(b: Bench.B)
   b.bytes = #BENCH_LINES
-  for _ = 1, b.n do local _ = String.contains(BENCH_LINES, "needle") end
+  for _ = 1, b.n do
+    local _ = String.contains(BENCH_LINES, "needle")
+  end
 end

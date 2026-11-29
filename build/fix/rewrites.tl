@@ -37,7 +37,9 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
   local made: FixRewrites.Made = { told = told, written = written, failures = failures, notes = notes }
   if #files == 0 then return made end
   local wanted: mut {string: boolean} = {}
-  for _, file in ipairs(files) do wanted[file] = true end
+  for _, file in ipairs(files) do
+    wanted[file] = true
+  end
   local options, options_trouble = Pipeline.options(root, own)
   if options == nil then
     notes[#notes + 1] = "no rewrites: " .. options_trouble
@@ -86,7 +88,9 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
           local result = checked(source.module, file, now, now == text)
           return if result ~= nil then Pipeline.edits(result) else {} end
         end, ROUNDS)
-        for _, line in ipairs(Rewrite.told(file, applied.made)) do told[#told + 1] = line end
+        for _, line in ipairs(Rewrite.told(file, applied.made)) do
+          told[#told + 1] = line
+        end
         if not checking and applied.text ~= text then
           local ok, write_trouble = Fs.write(path, lay(applied.text, file) or applied.text)
           if ok then

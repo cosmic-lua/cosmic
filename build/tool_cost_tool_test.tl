@@ -51,7 +51,9 @@ local function running(b: Bench.B, words: {string})
   end
   run()
   b.reset()
-  for _ = 1, b.n do run() end
+  for _ = 1, b.n do
+    run()
+  end
 end
 
 local function bench_fix_check_one_file(b: Bench.B) running(b, { "fix", "--check", "tally.tl" }) end

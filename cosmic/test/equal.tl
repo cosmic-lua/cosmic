@@ -45,7 +45,9 @@ function Equal.equal(want: string, got: string, what?: string)
   end
   local text = Diff.unified(Diff.lines(want, got), { old_name = "want", new_name = "got" })
   local lines: mut {string} = {}
-  for line in text:gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  for line in text:gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
   local shown: mut {string} = {}
   for i, line in ipairs(lines) do
     if i > DIFF_LINES then break end

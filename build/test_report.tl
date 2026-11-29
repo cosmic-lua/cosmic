@@ -183,7 +183,9 @@ function test_report.skips(skips: {string}): {string}
   local across: mut {string: boolean} = {}
   for why, of in pairs(modules) do
     local n = 0
-    for _ in pairs(of) do n = n + 1 end
+    for _ in pairs(of) do
+      n = n + 1
+    end
     if n > 1 then
       across[why] = true
     end
@@ -203,7 +205,9 @@ function test_report.skips(skips: {string}): {string}
   end
   for why in pairs(across) do
     local n = 0
-    for _ in pairs(modules[why] or {}) do n = n + 1 end
+    for _ in pairs(modules[why] or {}) do
+      n = n + 1
+    end
     lines[#lines + 1] = "test: SKIP  " .. plural.count(tests[why] or 0, "test") .. " in " .. plural.count(n, "module") ..
       ", " .. why
   end
@@ -216,7 +220,9 @@ end
 function test_report.unchecked(ids: mut {string}): {string}
   table.sort(ids)
   local lines: mut {string} = {}
-  for _, id in ipairs(ids) do lines[#lines + 1] = "test: NO ASSERT  " .. id end
+  for _, id in ipairs(ids) do
+    lines[#lines + 1] = "test: NO ASSERT  " .. id
+  end
   if #lines > 0 then
     lines[#lines + 1] = "  hint: a test that cannot check its subject here calls Test.skip(reason) of cosmic.test, and is listed as " ..
       "skipped; one that returns early passes unchecked"
@@ -233,7 +239,9 @@ function test_report.deliberate(reasons: {string}): {string}
     counts[reason] = if seen == nil then 1 else seen + 1 end
   end
   local order: mut {Tally} = {}
-  for reason, count in pairs(counts) do order[#order + 1] = { reason = reason, count = count } end
+  for reason, count in pairs(counts) do
+    order[#order + 1] = { reason = reason, count = count }
+  end
   table.sort(order, function(a: Tally, b: Tally): boolean
     return a.reason < b.reason
   end)
@@ -258,7 +266,9 @@ function test_report.stopped(entries: mut {string}): {string}
   table.sort(entries)
   if #entries == 0 then return {} end
   local names: mut {string} = {}
-  for i, entry in ipairs(entries) do names[i] = entry:match("^(.-) in %d+ s") or entry end
+  for i, entry in ipairs(entries) do
+    names[i] = entry:match("^(.-) in %d+ s") or entry
+  end
   return { "test: fuzz: " .. plural.count(#entries, "property", "properties") ..
       " stopped by FUZZ_SECONDS: " .. table.concat(names, ", ") }
 end
@@ -326,7 +336,9 @@ end
 --- module that failed to load (CI reads the `test: FAIL` alone).
 function test_report.failures(given: {test_report.Failure}, prefix: string): {string}
   local failures: mut {test_report.Failure} = {}
-  for _, failure in ipairs(unloaded(given)) do failures[#failures + 1] = failure end
+  for _, failure in ipairs(unloaded(given)) do
+    failures[#failures + 1] = failure
+  end
   table.sort(failures, function(a: test_report.Failure, b: test_report.Failure): boolean
     return a.message < b.message
   end)
@@ -353,7 +365,9 @@ function test_report.failures(given: {test_report.Failure}, prefix: string): {st
     end
     local printed = failure.printed
     if printed ~= nil then
-      for _, line in ipairs(printed_lines(printed)) do lines[#lines + 1] = line end
+      for _, line in ipairs(printed_lines(printed)) do
+        lines[#lines + 1] = line
+      end
     end
   end
   return lines
@@ -369,7 +383,9 @@ function test_report.shown(shown: mut {test_report.Shown}): {string}
   local lines: mut {string} = {}
   for _, one in ipairs(shown) do
     lines[#lines + 1] = "test: PASS  " .. one.id
-    for _, line in ipairs(printed_lines(one.printed, true)) do lines[#lines + 1] = line end
+    for _, line in ipairs(printed_lines(one.printed, true)) do
+      lines[#lines + 1] = line
+    end
   end
   return lines
 end
@@ -443,7 +459,9 @@ test_report.other_text = "came from runs on other text"
 --- each with why ([`build.test`]'s `decode_hits`).
 local function modules_left_out(stale: {string:string}): integer
   local count = 0
-  for _ in pairs(stale) do count = count + 1 end
+  for _ in pairs(stale) do
+    count = count + 1
+  end
   return count
 end
 
