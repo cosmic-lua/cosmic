@@ -151,7 +151,9 @@ local function render(base: {string}, group: {Change}, from: integer, to: intege
   local at = from
   for _, c in ipairs(group) do
     copy(out, base, at, c.from)
-    for _, line in ipairs(c.lines) do out[#out + 1] = line end
+    for _, line in ipairs(c.lines) do
+      out[#out + 1] = line
+    end
     at = c.to
   end
   copy(out, base, at, to)
@@ -160,7 +162,9 @@ end
 
 --- Appends `lines` to `out`, ending the last with `\n` so that a marker may follow.
 local function append_ended(out: mut {string}, lines: {string})
-  for _, line in ipairs(lines) do out[#out + 1] = line end
+  for _, line in ipairs(lines) do
+    out[#out + 1] = line
+  end
   local last = lines[#lines]
   if last ~= nil and last:sub(-1) ~= "\n" then
     table.remove(out)
@@ -190,11 +194,15 @@ function Merge.three(base: string, ours: string, theirs: string, opts?: Merge.Op
     local a, b = mine[i], yours[j]
     if a ~= nil and (b == nil or (a.from <= b.from and not overlap(a, b))) then
       copy(out, lines, at, a.from)
-      for _, line in ipairs(a.lines) do out[#out + 1] = line end
+      for _, line in ipairs(a.lines) do
+        out[#out + 1] = line
+      end
       at, i = a.to, i + 1
     elseif b ~= nil and (a == nil or not overlap(a, b)) then
       copy(out, lines, at, b.from)
-      for _, line in ipairs(b.lines) do out[#out + 1] = line end
+      for _, line in ipairs(b.lines) do
+        out[#out + 1] = line
+      end
       at, j = b.to, j + 1
     else
       local first, last = assert(a), assert(b)
@@ -219,7 +227,9 @@ function Merge.three(base: string, ours: string, theirs: string, opts?: Merge.Op
       local left, right = render(lines, mine_group, from, to), render(lines, yours_group, from, to)
       local left_text, right_text = table.concat(left), table.concat(right)
       if left_text == right_text then
-        for _, line in ipairs(left) do out[#out + 1] = line end
+        for _, line in ipairs(left) do
+          out[#out + 1] = line
+        end
       else
         conflicts = conflicts + 1
         out[#out + 1] = open

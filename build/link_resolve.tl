@@ -342,15 +342,21 @@ end
 local function relative_from(resolver: link_resolve.Resolver, from: string, path: string): string
   local root = resolver.context.root
   local here: mut {string} = {}
-  for part in Fs.dirname(from):sub(#root + 2):gmatch("[^/]+") do here[#here + 1] = part end
+  for part in Fs.dirname(from):sub(#root + 2):gmatch("[^/]+") do
+    here[#here + 1] = part
+  end
   local there: mut {string} = {}
-  for part in path:gmatch("[^/]+") do there[#there + 1] = part end
+  for part in path:gmatch("[^/]+") do
+    there[#there + 1] = part
+  end
   local shared = 0
   while shared < #here and shared < #there - 1 and here[shared + 1] == there[shared + 1] do
     shared = shared + 1
   end
   local out: mut {string} = {}
-  for _ = shared + 1, #here do out[#out + 1] = ".." end
+  for _ = shared + 1, #here do
+    out[#out + 1] = ".."
+  end
   for at, part in ipairs(there) do
     if at > shared then out[#out + 1] = part end
   end
@@ -720,7 +726,9 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
         return nil, provisional
       end
       local spelled: mut {string} = {}
-      for _, member in ipairs(members) do spelled[#spelled + 1] = link_resolve.spelled(member) end
+      for _, member in ipairs(members) do
+        spelled[#spelled + 1] = link_resolve.spelled(member)
+      end
       local none = module .. " has no " .. rest
       if #members == 0 then none = none .. moved(resolver, dotted) end
       local problem = alike(resolver, dotted, members) or one_of(spelled, none)
@@ -933,7 +941,9 @@ function link_resolve.answer(resolver: link_resolve.Resolver, kind: string, ask:
     return kind_at(resolver, ask) or ""
   elseif kind == "h" then
     local names: mut {string} = {}
-    for name in pairs(headings_of(resolver, ask)) do names[#names + 1] = name end
+    for name in pairs(headings_of(resolver, ask)) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     return table.concat(names, "\n")
   elseif kind == "s" then

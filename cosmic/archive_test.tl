@@ -59,7 +59,9 @@ local function test_open_detects_a_plain_tar_by_its_ustar_magic(tmp: string)
   make_tar(path)
   local entries = assert(Archive.list(path))
   local by: mut {string:Archive.Entry} = {}
-  for _, e in ipairs(entries) do by[e.path] = e end
+  for _, e in ipairs(entries) do
+    by[e.path] = e
+  end
   local adir, short, link = by["adir/"], by["adir/short.txt"], by["adir/link"]
   assert(adir ~= nil and adir.kind == "dir")
   assert(short ~= nil and short.kind == "file" and short.size == 11)
@@ -76,7 +78,9 @@ local function test_a_zstd_zip_lists_and_extracts_through_archive(tmp: string)
   assert(zw:close())
   local entries = assert(Archive.list(path))
   local by: mut {string:Archive.Entry} = {}
-  for _, e in ipairs(entries) do by[e.path] = e end
+  for _, e in ipairs(entries) do
+    by[e.path] = e
+  end
   assert(assert(by["adir/z.txt"]).size == #text and assert(by["adir/s.txt"]).size == #text)
   local dest = tmp .. "/out"
   assert(Archive.extract(path, dest))
@@ -91,7 +95,9 @@ local function test_open_detects_a_zip_by_its_local_header_signature(tmp: string
   make_zip(path)
   local entries = assert(Archive.list(path))
   local by: mut {string:Archive.Entry} = {}
-  for _, e in ipairs(entries) do by[e.path] = e end
+  for _, e in ipairs(entries) do
+    by[e.path] = e
+  end
   local adir, short = by["adir/"], by["adir/short.txt"]
   assert(adir ~= nil and adir.kind == "dir")
   assert(short ~= nil and short.kind == "file" and short.size == 11)
@@ -138,7 +144,9 @@ local function test_open_of_a_stream_reads_gzip_xz_bzip2_and_zstd_tars()
     local bytes = assert(Codec.unbase64(b64))
     local by = walked((assert(Archive.open(Stream.from_string(bytes)))))
     local n = 0
-    for _ in pairs(by) do n = n + 1 end
+    for _ in pairs(by) do
+      n = n + 1
+    end
     assert(n > 0)
   end
 end
@@ -393,7 +401,9 @@ local function test_extract_a_zstd_compressed_tar_made_by_system_tar(tmp: string
   local dest = tmp .. "/out"
   local extracted = assert(Archive.extract(path, dest))
   local written: mut {string} = {}
-  for _, name in ipairs(extracted) do written[#written + 1] = name end
+  for _, name in ipairs(extracted) do
+    written[#written + 1] = name
+  end
   table.sort(written)
   assert(#written == 3, table.concat(written, ","))
   assert(assert(Fs.read(dest .. "/src/short.txt")) == "hello there")
@@ -541,8 +551,12 @@ local function nul_pax_tar(key: string, typeflag: string, name: string): string
   local pax = c2:result():sub(1, 1024)
   local block = pax:sub(1, 156) .. "x" .. pax:sub(158, 512)
   local sum = 256
-  for i = 1, 148 do sum = sum + String.byte_at(block, i) end
-  for i = 157, 512 do sum = sum + String.byte_at(block, i) end
+  for i = 1, 148 do
+    sum = sum + String.byte_at(block, i)
+  end
+  for i = 157, 512 do
+    sum = sum + String.byte_at(block, i)
+  end
   block = block:sub(1, 148) .. string.format("%06o", sum) .. "\0 " .. block:sub(157)
   return block .. pax:sub(513, 1024) .. ustar
 end
@@ -612,8 +626,12 @@ local function test_extract_fails_on_a_hardlink(tmp: string)
   local block = raw:sub(1025, 1536)
   block = block:sub(1, 156) .. "1" .. block:sub(158)
   local sum = 256
-  for i = 1, 148 do sum = sum + String.byte_at(block, i) end
-  for i = 157, 512 do sum = sum + String.byte_at(block, i) end
+  for i = 1, 148 do
+    sum = sum + String.byte_at(block, i)
+  end
+  for i = 157, 512 do
+    sum = sum + String.byte_at(block, i)
+  end
   block = block:sub(1, 148) .. string.format("%06o", sum) .. "\0 " .. block:sub(157)
   assert(Fs.write(archive, raw:sub(1, 1024) .. block .. raw:sub(1537)))
   local written, trouble = Archive.extract(archive, tmp .. "/out")
@@ -681,15 +699,21 @@ local function tar_claiming(name: string, claimed: integer): string
   local block = c:result():sub(1, 512)
   block = block:sub(1, 124) .. string.format("%011o", claimed) .. "\0" .. block:sub(137)
   local sum = 256
-  for i = 1, 148 do sum = sum + String.byte_at(block, i) end
-  for i = 157, 512 do sum = sum + String.byte_at(block, i) end
+  for i = 1, 148 do
+    sum = sum + String.byte_at(block, i)
+  end
+  for i = 157, 512 do
+    sum = sum + String.byte_at(block, i)
+  end
   return block:sub(1, 148) .. string.format("%06o", sum) .. "\0 " .. block:sub(157) .. "tiny"
 end
 
 --- A zip of the files `bodies` names, deflated; `bodies` is ordered.
 local function zip_of(path: string, names: {string}, bodies: {string})
   local zw = Zip.writer((assert(Stream.create(path))))
-  for i, name in ipairs(names) do assert(zw:add_file(name, Array.at(bodies, i))) end
+  for i, name in ipairs(names) do
+    assert(zw:add_file(name, Array.at(bodies, i)))
+  end
   assert(zw:close())
 end
 
@@ -995,7 +1019,9 @@ local function test_extract_creates_a_zip_symlink_as_a_symlink(tmp: string)
   assert(Fs.write(archive, (assert(Codec.unbase64(ZIP_B64)))))
   local entries = assert(Archive.list(archive))
   local kinds: mut {string:string} = {}
-  for _, e in ipairs(entries) do kinds[e.path] = e.kind end
+  for _, e in ipairs(entries) do
+    kinds[e.path] = e.kind
+  end
   assert(kinds["src/adir/alink"] == "symlink")
   local dest = tmp .. "/out"
   assert(Archive.extract(archive, dest, { links = "create" }))
@@ -1290,7 +1316,9 @@ local function test_create_a_bzip2_tar_with_an_empty_file(tmp: string)
     assert(w:close())
     local entries = assert(Archive.list(path))
     local names: mut {string} = {}
-    for _, e in ipairs(entries) do names[#names + 1] = e.path end
+    for _, e in ipairs(entries) do
+      names[#names + 1] = e.path
+    end
     table.sort(names)
     assert(table.concat(names, ",") == "empty,full", table.concat(names, ","))
     local dest = tmp .. "/out-" .. name

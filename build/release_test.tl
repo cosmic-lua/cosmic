@@ -71,14 +71,18 @@ end
 --- these commits (or these tags, as [`tag_for`] takes them).
 local function refs(...: string): string
   local items: mut {string} = {}
-  for i, commit in ipairs({ ... }) do items[i] = '{"ref":"refs/tags/' .. tag_for(commit) .. '"}' end
+  for i, commit in ipairs({ ... }) do
+    items[i] = '{"ref":"refs/tags/' .. tag_for(commit) .. '"}'
+  end
   return ok("[" .. table.concat(items, ",") .. "]")
 end
 
 --- A page of main's history: these commits, newest first.
 local function history(...: string): string
   local items: mut {string} = {}
-  for i, commit in ipairs({ ... }) do items[i] = '{"sha":"' .. commit .. '"}' end
+  for i, commit in ipairs({ ... }) do
+    items[i] = '{"sha":"' .. commit .. '"}'
+  end
   return ok("[" .. table.concat(items, ",") .. "]")
 end
 
@@ -89,7 +93,9 @@ local function newest_then(...: string): {string}
     history(newest, older, oldest),
     ok(entry(newest, "2026-10-18T10:00:00Z")),
   }
-  for _, one in ipairs({ ... }) do script[#script + 1] = one end
+  for _, one in ipairs({ ... }) do
+    script[#script + 1] = one
+  end
   return script
 end
 
@@ -102,9 +108,13 @@ end
 
 local function run(words: {string}, script: {string}, env?: {string:string}, api?: string): Ran
   local argv: mut {string} = { "release" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local scripts: mut {{string}} = {}
-  for i, one in ipairs(script) do scripts[i] = { one } end
+  for i, one in ipairs(script) do
+    scripts[i] = { one }
+  end
   local out: mut {string} = {}
   local err: mut {string} = {}
   local asked: mut {string} = {}
@@ -224,11 +234,15 @@ end
 
 local function test_a_prefix_naming_too_many_tags_is_refused()
   local many: mut {string} = {}
-  for i = 1, 11 do many[i] = string.format("1234567%033x", i) end
+  for i = 1, 11 do
+    many[i] = string.format("1234567%033x", i)
+  end
   failed(run({ "--commit", "1234567" }, { refs(table.unpack(many)) }), "11 tags are of commits starting with 1234567")
   -- Ten are each asked for, none with a release.
   local ten: mut {string} = { refs(table.unpack(many, 1, 10)) }
-  for _ = 2, 11 do ten[#ten + 1] = reply("404 Not Found", "{}") end
+  for _ = 2, 11 do
+    ten[#ten + 1] = reply("404 Not Found", "{}")
+  end
   failed(run({ "--commit", "1234567" }, ten), "no release matches, among the tags")
 end
 
@@ -284,10 +298,14 @@ end
 --- requests) is asked for once.
 local function test_history_is_read_past_a_page_without_a_tag()
   local untagged: mut {string} = {}
-  for i = 1, 99 do untagged[i] = string.format("%040x", i) end
+  for i = 1, 99 do
+    untagged[i] = string.format("%040x", i)
+  end
   untagged[#untagged + 1] = older
   local blank: mut {string} = {}
-  for i = 1, 100 do blank[i] = string.format("%040x", 1000 + i) end
+  for i = 1, 100 do
+    blank[i] = string.format("%040x", 1000 + i)
+  end
   local ran = run({ "list" }, {
     refs(newest, older, oldest),
     history(table.unpack(blank)),
@@ -305,7 +323,9 @@ end
 --- the script holds no next page. With no tags it reads no history.
 local function test_history_ends_once_every_tag_is_passed()
   local page: mut {string} = { older }
-  for i = 2, 100 do page[#page + 1] = string.format("%040x", i) end
+  for i = 2, 100 do
+    page[#page + 1] = string.format("%040x", i)
+  end
   local ran = run({ "list" }, { refs(older), history(table.unpack(page)), ok(entry(older, "2026-10-17T10:00:00Z")) })
   assert(ran.code == 0, ran.err)
   assert(ran.out == "2026-10-17T10:00:00Z  " .. older .. "\n", ran.out)
@@ -318,7 +338,9 @@ end
 --- give part of the history.
 local function test_history_past_100_pages_fails()
   local blank: mut {string} = {}
-  for i = 1, 100 do blank[i] = string.format("%040x", i) end
+  for i = 1, 100 do
+    blank[i] = string.format("%040x", i)
+  end
   local script: mut {string} = { refs(newest) }
   for _ = 2, 101 do
     local page = history(table.unpack(blank))
@@ -466,7 +488,9 @@ local function test_a_launcher_it_cannot_write_is_refused(tmp: string)
   }
   for _, case in ipairs(cases) do
     local words: mut {string} = {}
-    for at = 2, #case do words[#words + 1] = assert(case[at]) end
+    for at = 2, #case do
+      words[#words + 1] = assert(case[at])
+    end
     local ran = run(words, {})
     assert(ran.code == 2, table.concat(words, " ") .. ": " .. tostring(ran.code) .. " " .. ran.err)
     assert(ran.err:find(assert(case[1]), 1, true) ~= nil, ran.err)
@@ -554,7 +578,9 @@ local function test_a_refusal_ends_in_its_own_usage()
       { "no such subcommand: show; usage: cosmic release [list", "show" },
   }) do
     local words: mut {string} = {}
-    for at = 2, #case do words[#words + 1] = assert(case[at]) end
+    for at = 2, #case do
+      words[#words + 1] = assert(case[at])
+    end
     local ran = run(words, {})
     assert(ran.code == 2, table.concat(words, " ") .. ": " .. tostring(ran.code) .. " " .. ran.err)
     assert(ran.err:find(assert(case[1]), 1, true) ~= nil, ran.err)

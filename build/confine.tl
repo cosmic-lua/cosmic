@@ -153,8 +153,12 @@ local runtime_paths: {string} = { "/dev/null", "/dev/zero", "/dev/full", "/dev/u
 --- this host has it (and, in a sandboxed worker, where the worker was
 --- given it): the system's paths and the runtime's.
 local system: mut {string} = {}
-for _, path in ipairs(system_paths) do system[#system + 1] = path end
-for _, path in ipairs(runtime_paths) do system[#system + 1] = path end
+for _, path in ipairs(system_paths) do
+  system[#system + 1] = path
+end
+for _, path in ipairs(runtime_paths) do
+  system[#system + 1] = path
+end
 
 --- A [`confine.Confinement`] with each list given and each path
 --- absolute, as `absolute` makes it.
@@ -243,8 +247,12 @@ local function absolute(wanted: confine.Confinement): Resolved
   end
   local reads: mut {string} = {}
   local writes: mut {string} = {}
-  for _, path in ipairs(wanted.reads or {}) do reads[#reads + 1] = from_here(path) end
-  for _, path in ipairs(wanted.writes or {}) do writes[#writes + 1] = from_here(path) end
+  for _, path in ipairs(wanted.reads or {}) do
+    reads[#reads + 1] = from_here(path)
+  end
+  for _, path in ipairs(wanted.writes or {}) do
+    writes[#writes + 1] = from_here(path)
+  end
   return { reads = reads, writes = writes }
 end
 
@@ -516,9 +524,13 @@ function confine.worker_unveil(cwd: string?, scratch: string,
     reads[#reads + 1] = path
   end
   if with_system == true then
-    for _, path in ipairs(system_paths) do add(path) end
+    for _, path in ipairs(system_paths) do
+      add(path)
+    end
   end
-  for _, path in ipairs(runtime_paths) do add(path) end
+  for _, path in ipairs(runtime_paths) do
+    add(path)
+  end
   -- The program is withheld only where it is not also what runs: a
   -- host program (its core with the database appended, which the
   -- kernel runs itself) is its own core, which every worker needs.
@@ -617,14 +629,20 @@ function confine.forbid_running(programs: {string}, within?: {string}): boolean,
     local listed, _ = now.readdir(if dir == "" then "/" else dir end)
     if listed == nil then return end
     local names: mut {string} = {}
-    for name in pairs(listed) do names[#names + 1] = name end
+    for name in pairs(listed) do
+      names[#names + 1] = name
+    end
     table.sort(names)
-    for _, name in ipairs(names) do visit(dir .. "/" .. name) end
+    for _, name in ipairs(names) do
+      visit(dir .. "/" .. name)
+    end
   end
   if within ~= nil then
     -- A process a policy holds to its grants cannot list /: it is told the
     -- paths it may run, and what the grants leave beneath them is theirs.
-    for _, path in ipairs(within) do visit(path) end
+    for _, path in ipairs(within) do
+      visit(path)
+    end
   else
     walk("")
   end
@@ -671,7 +689,9 @@ function confine.resolution(path: string): string
   -- The loop ends only on a path some prefix of which resolved.
   assert(real ~= nil) -- checked: compare_disjoint
   local names: mut {string} = {}
-  for name in path:sub(finish + 1):gmatch("[^/]+") do names[#names + 1] = name end
+  for name in path:sub(finish + 1):gmatch("[^/]+") do
+    names[#names + 1] = name
+  end
   if #names == 0 then return real end
   return (if real == "/" then "" else real end) .. "/" .. table.concat(names, "/")
 end
@@ -1008,7 +1028,9 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
   -- The call the stand-in wraps: what `spawn` was as it began.
   local spawn = process.spawn
   local owned: mut {string} = {}
-  for _, directory in ipairs(own or {}) do owned[#owned + 1] = directory end
+  for _, directory in ipairs(own or {}) do
+    owned[#owned + 1] = directory
+  end
   local entry: Entry = { own = owned, sandboxed = sandboxed == true, unseen = {}, ended = false }
   process.spawn = function(path: string, argv: {string}, environment: {string:string}?, -- checked: field_fixed, not_assignable
                            cwd: string?, stdin: integer?, stdout: integer?,
@@ -1088,7 +1110,9 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
         local there, _ = asked.stat(given)
         if there ~= nil then reads[#reads + 1] = given end
       end
-      for _, given in ipairs(declared.reads) do reads[#reads + 1] = given end
+      for _, given in ipairs(declared.reads) do
+        reads[#reads + 1] = given
+      end
       local writes: mut {string} = {}
       for _, given in ipairs(owned) do
         local there, _ = asked.stat(given)

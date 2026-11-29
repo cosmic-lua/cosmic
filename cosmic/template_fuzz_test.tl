@@ -1378,8 +1378,12 @@ end
 --- `a` and `b` together, sorted and joined.
 local function merged(a: {string}, b: {string}): string
   local all: mut {string} = {}
-  for _, x in ipairs(a) do all[#all + 1] = x end
-  for _, x in ipairs(b) do all[#all + 1] = x end
+  for _, x in ipairs(a) do
+    all[#all + 1] = x
+  end
+  for _, x in ipairs(b) do
+    all[#all + 1] = x
+  end
   table.sort(all)
   return table.concat(all, " ")
 end

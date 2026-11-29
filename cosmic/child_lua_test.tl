@@ -496,7 +496,9 @@ local function test_a_wait_holds_a_streamed_output_to_its_limit()
   local _, _ = Clock.sleep(Clock.ms(100))
   assert(assert(h:try_wait()).finished)
   local queued = 0
-  for _, stream in ipairs(h._streams or {}) do queued = queued + stream.size end
+  for _, stream in ipairs(h._streams or {}) do
+    queued = queued + stream.size
+  end
   assert(queued <= 1024, "the wait queued " .. tostring(queued) .. " bytes")
   local chunk = chunk_of(assert(h.stdout_stream))
   assert(#chunk > 0)

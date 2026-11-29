@@ -14,7 +14,9 @@ end
 --- The rows as text, one `key=value` a row.
 local function spelled(rows: {{string}}): string
   local out: mut {string} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = tostring(row[1]) .. "=" .. tostring(row[2]) end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = tostring(row[1]) .. "=" .. tostring(row[2])
+  end
   return table.concat(out, " ")
 end
 

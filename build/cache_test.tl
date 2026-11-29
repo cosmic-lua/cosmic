@@ -11,7 +11,9 @@ local support = require("build.test_support_fixture")
 
 local function database(path: string, schema: {string}): Sqlite.Handle
   local db = assert(Sqlite.open(path, { writable = true }))
-  for _, sql in ipairs(schema) do assert(db:exec(sql)) end
+  for _, sql in ipairs(schema) do
+    assert(db:exec(sql))
+  end
   return db
 end
 
@@ -52,7 +54,9 @@ end
 local function test_bridge_rows_are_trimmed_with_the_compiles(tmp: string)
   local path = tmp .. "/cache.db"
   local db = database(path, formats.compiles)
-  for _, statement in ipairs(formats.bridge_statements) do assert(db:exec(statement)) end
+  for _, statement in ipairs(formats.bridge_statements) do
+    assert(db:exec(statement))
+  end
   assert(db:exec("INSERT INTO bridge_v2 VALUES ('old','modules','',x'00','d',1,4)"))
   assert(db:exec("INSERT INTO bridge_v2 VALUES ('new','modules','',x'00','d',1,6)"))
   assert(db:close())
@@ -160,14 +164,22 @@ local function test_only_exact_retired_basename_siblings_are_removed(tmp: string
   local retired = { ".corrupt-1", ".corrupt-1234567890123456789-wal", ".corrupt-2-shm" }
   local kept = { ".corrupt-notes", ".corrupt-", ".corrupt--1", ".corrupt-1.extra",
     ".corrupt-1-wal.extra", ".corrupt-1-shm.extra", ".corrupt-1-journal", "-wal", "-shm" }
-  for _, suffix in ipairs(retired) do assert(Fs.write(path .. suffix, "retired")) end
-  for _, suffix in ipairs(kept) do assert(Fs.write(path .. suffix, "unowned")) end
+  for _, suffix in ipairs(retired) do
+    assert(Fs.write(path .. suffix, "retired"))
+  end
+  for _, suffix in ipairs(kept) do
+    assert(Fs.write(path .. suffix, "unowned"))
+  end
   local other = tmp .. "/other.db.corrupt-1"
   assert(Fs.write(other, "other"))
   local result = trim(path, "compiles", 5)
   assert(result.complete and #support.nth(result.report.files, 1).removed_set_aside == #retired)
-  for _, suffix in ipairs(retired) do assert(not assert(Fs.status(path .. suffix)).exists) end
-  for _, suffix in ipairs(kept) do assert(assert(Fs.read(path .. suffix)) == "unowned") end
+  for _, suffix in ipairs(retired) do
+    assert(not assert(Fs.status(path .. suffix)).exists)
+  end
+  for _, suffix in ipairs(kept) do
+    assert(assert(Fs.read(path .. suffix)) == "unowned")
+  end
   assert(assert(Fs.read(other)) == "other")
 end
 

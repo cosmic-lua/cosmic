@@ -65,7 +65,9 @@ function lines.align(old: string, new: string): lines.Alignment
   local before, after = lines.lines_of(old), lines.lines_of(new)
   local old_texts, new_texts = before.texts, after.texts
   local same_as: mut {integer: integer} = {}
-  for n = 1, #new_texts do same_as[n] = 0 end
+  for n = 1, #new_texts do
+    same_as[n] = 0
+  end
   local unknown: mut {integer: boolean} = {}
   local function solve(o1: integer, o2: integer, n1: integer, n2: integer)
     while o1 <= o2 and n1 <= n2 and old_texts[o1] == new_texts[n1] do
@@ -82,7 +84,9 @@ function lines.align(old: string, new: string): lines.Alignment
       -- shared[i][j]: how many lines the old lines from i and the new lines from j share, in order.
       local width = columns + 1
       local shared: mut {integer: integer} = {}
-      for k = 1, (rows + 1) * width do shared[k] = 0 end
+      for k = 1, (rows + 1) * width do
+        shared[k] = 0
+      end
       for i = rows, 0, -1 do
         for j = columns, 0, -1 do
           if i < rows and j < columns then
@@ -131,7 +135,9 @@ function lines.align(old: string, new: string): lines.Alignment
       end
     end
     if #anchor_new == 0 then
-      for n = n1, n2 do unknown[n] = true end
+      for n = n1, n2 do
+        unknown[n] = true
+      end
       return
     end
     -- The longest run of anchors whose old lines rise too: tails[k] is the anchor that ends the best run of length k.

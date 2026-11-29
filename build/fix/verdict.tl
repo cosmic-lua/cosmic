@@ -86,7 +86,9 @@ local function tree_parts(root: string): {string}?, string
     if part == nil then return nil, why end
     parts[#parts + 1] = part
   end
-  for _, part in ipairs(others) do parts[#parts + 1] = part end
+  for _, part in ipairs(others) do
+    parts[#parts + 1] = part
+  end
   table.sort(parts)
   return parts, ""
 end
@@ -110,12 +112,18 @@ function verdict.key(inputs: verdict.Inputs): string?, string
   add("root\0" .. inputs.root)
   add("tool\0" .. Codec.hex(tool))
   add("argv " .. tostring(#inputs.argv))
-  for _, word in ipairs(inputs.argv) do add(word) end
+  for _, word in ipairs(inputs.argv) do
+    add(word)
+  end
   add("environment " .. tostring(#names))
-  for _, name in ipairs(names) do add(name .. "=" .. assert(inputs.environment[name])) end
+  for _, name in ipairs(names) do
+    add(name .. "=" .. assert(inputs.environment[name]))
+  end
   add("git\0" .. inputs.git)
   add("tree " .. tostring(#tree))
-  for _, part in ipairs(tree) do add(part) end
+  for _, part in ipairs(tree) do
+    add(part)
+  end
   local digest, why = hasher:digest()
   if digest == nil then return nil, why end
   return Codec.hex(digest), ""

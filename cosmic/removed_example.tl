@@ -45,9 +45,13 @@ end
 --- returns values from that positive or negative position.
 function Example.iteration_select()
   local sum = 0
-  for _, n in ipairs({ 2, 3, 5 }) do sum = sum + n end
+  for _, n in ipairs({ 2, 3, 5 }) do
+    sum = sum + n
+  end
   local seen: mut {string:boolean} = {}
-  for key in pairs({ a = 1, b = 2 }) do seen[key] = true end
+  for key in pairs({ a = 1, b = 2 }) do
+    seen[key] = true
+  end
   local function tail(...: string): string, integer
     return assert(select(2, ...)), select("#", ...)
   end
@@ -229,7 +233,9 @@ function Example.utf8_operations()
   assert(utf8.len(text) == 2 and utf8.codepoint(text) == 0x03bb)
   assert(utf8.offset(text, 1) == 1 and utf8.offset(text, 2) == 3)
   local count = 0
-  for _ in utf8.codes(text) do count = count + 1 end
+  for _ in utf8.codes(text) do
+    count = count + 1
+  end
   assert(count == 2 and string.match(text, utf8.charpattern) ~= nil)
 end
 

@@ -186,7 +186,9 @@ local function serving(body: function(granted: integer, ungranted: integer))
     local second = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
     local tasks = { echoing(first), echoing(second) }
     body(assert(first.address.port), assert(second.address.port))
-    for _, task in ipairs(tasks) do task:cancel() end
+    for _, task in ipairs(tasks) do
+      task:cancel()
+    end
     assert(first:close())
     assert(second:close())
   end)

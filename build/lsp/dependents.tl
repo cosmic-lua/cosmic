@@ -152,7 +152,9 @@ function dependents.next(q: Queue, o: publish.Open, waiting: function(): boolean
   keyed(q, o)
   if next(q.due) ~= nil then
     local names: mut {string} = {}
-    for name in pairs(q.due) do names[#names + 1] = name end
+    for name in pairs(q.due) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     q.due = {}
     for _, name in ipairs(names) do

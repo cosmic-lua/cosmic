@@ -1441,7 +1441,9 @@ local function wanted_digests(opts: Http.DownloadOptions): {Given}
     by[algorithm] = hex:lower()
   end
   local out: mut {Given} = {}
-  for algorithm, hex in pairs(by) do out[#out + 1] = { algorithm = algorithm, wanted = hex } end
+  for algorithm, hex in pairs(by) do
+    out[#out + 1] = { algorithm = algorithm, wanted = hex }
+  end
   table.sort(out, function(a: Given, b: Given): boolean
     return assert(DIGEST_RANKS[a.algorithm]) < assert(DIGEST_RANKS[b.algorithm])
   end)
@@ -1510,7 +1512,9 @@ local function downloading(url: string, path: string,
     return { kind = "failed", reason = tostring(create_trouble), failure = create_trouble }
   end
   local sink: Stream.Writer = file
-  for _, check in ipairs(checks) do sink = Stream.tee(sink, check.hashing) end
+  for _, check in ipairs(checks) do
+    sink = Stream.tee(sink, check.hashing)
+  end
   local source: Stream.Reader = response
   local cancelled = opts.cancelled
   if cancelled ~= nil then source = cancellable(response, cancelled) end

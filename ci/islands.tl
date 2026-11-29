@@ -105,7 +105,9 @@ function Islands.files(root: string): {string}?, string
   if runs == nil then return nil, runs_why end
   -- ci/build_paths.tl runs it by the driver's own path, as the resolver of the build directory.
   local run_paths: mut {string} = { "build/paths.tl" }
-  for _, path in ipairs(runs) do run_paths[#run_paths + 1] = path end
+  for _, path in ipairs(runs) do
+    run_paths[#run_paths + 1] = path
+  end
   for _, path in ipairs(run_paths) do
     if known[path] ~= true then
       return nil, path .. " is run on the pinned release's binary (by build/zig.tl, or as the build directory's resolver " ..
@@ -121,8 +123,12 @@ end
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
   local driver = BuildPaths.driver({}, env)
   local argv: mut {string} = {}
-  for _, word in ipairs(driver.argv) do argv[#argv + 1] = word end
-  for _, word in ipairs({ "--standalone", "--check", path }) do argv[#argv + 1] = word end
+  for _, word in ipairs(driver.argv) do
+    argv[#argv + 1] = word
+  end
+  for _, word in ipairs({ "--standalone", "--check", path }) do
+    argv[#argv + 1] = word
+  end
   local answer, why = Child.run(argv, { env = driver.env, fds = driver.fds, cwd = root, stdin = "null",
     stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(60) })
   if answer == nil then return "could not run the driver: " .. tostring(why) end
@@ -165,7 +171,9 @@ end
 --- is reached only here.
 function Islands.project(project: string, env: {string:string}): string?
   local values: mut {string:string} = {}
-  for name, value in pairs(env) do values[name] = value end
+  for name, value in pairs(env) do
+    values[name] = value
+  end
   local driver = BuildPaths.driver({ "fix", "--check" }, values)
   local answer, why = Child.run(driver.argv, { env = driver.env, fds = driver.fds, cwd = project, stdin = "null",
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) })

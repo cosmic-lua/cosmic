@@ -195,7 +195,9 @@ local function numeric_field(src: Fuzz.Source, width: integer, v: integer): stri
     return string.char(String.byte_at(b, 1) | 0x80) .. b:sub(2)
   elseif how == 9 then
     local b: mut {string} = { string.char(0x80 | src:int(0, 0x7f)) }
-    for _ = 2, width do b[#b + 1] = string.char(src:int(0, 255)) end
+    for _ = 2, width do
+      b[#b + 1] = string.char(src:int(0, 255))
+    end
     return table.concat(b)
   elseif how == 10 then
     return field(Fuzz.pick(src, NOT_OCTAL) .. ("%o"):format(v), width)
@@ -295,7 +297,9 @@ local function header(src: Fuzz.Source, typeflag: string, size: integer): string
   }
   local block = table.concat(parts)
   local sum = 0
-  for i = 1, #block do sum = sum + String.byte_at(block, i) end
+  for i = 1, #block do
+    sum = sum + String.byte_at(block, i)
+  end
   if src:int(0, 15) == 0 then sum = sum + src:int(1, 64) end
   return block:sub(1, 148) .. ("%06o\0 "):format(sum) .. block:sub(157)
 end

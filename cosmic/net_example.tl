@@ -163,7 +163,9 @@ function Example.serve()
     grace_ns = Clock.seconds(1),
     serve = function(conn: Net.Conn)
       local lines = Stream.lines(conn)
-      for line in lines:each() do assert(conn:write(line .. "\n")) end
+      for line in lines:each() do
+        assert(conn:write(line .. "\n"))
+      end
     end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local client <close> = assert(Net.connect(assert(addresses[1]), { timeout_ns = Clock.seconds(5) }))
@@ -182,7 +184,9 @@ end
 --- the server is gone once it returns.
 function Example.with_loopback()
   Net.with_loopback(function(conn: Net.Conn)
-    for line in Stream.lines(conn):each() do assert(conn:write(line .. "\n")) end
+    for line in Stream.lines(conn):each() do
+      assert(conn:write(line .. "\n"))
+    end
   end, function(port: integer)
     local client <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
     assert(client:write("hello\n"))

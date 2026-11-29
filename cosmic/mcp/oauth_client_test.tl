@@ -197,13 +197,17 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
       assert(assert(wrote.content[1]).text == "written")
       assert(opened[1] == 2 and seen.last_scope == "files:read files:write", seen.last_scope)
       -- Every token refused: the client refreshes, with no sign-in shown.
-      for _, token in ipairs(seen.issued) do seen.revoked[token] = true end
+      for _, token in ipairs(seen.issued) do
+        seen.revoked[token] = true
+      end
       local again = assert(session:call("read", {}))
       assert(assert(again.content[1]).text == "read for ada")
       assert(seen.refreshes == 1 and opened[1] == 2, tostring(seen.refreshes))
       -- Every token refused, and the one the refresh gives too: the client signs in after the refresh.
       seen.refuse_refreshed = true
-      for _, token in ipairs(seen.issued) do seen.revoked[token] = true end
+      for _, token in ipairs(seen.issued) do
+        seen.revoked[token] = true
+      end
       local signed = assert(session:call("read", {}))
       assert(assert(signed.content[1]).text == "read for ada")
       assert(seen.refreshes == 2 and opened[1] == 3, tostring(seen.refreshes) .. " " .. tostring(opened[1]))

@@ -79,7 +79,9 @@ local function write(version: string, times: {integer}, indices: {integer}, type
     end
     -- `draw` appends to `times` and `indices` together, and `count` is
     -- at most `#times`.
-    for i = 1, count do parts[#parts + 1] = string.char(Array.at(indices, i) - 1) end
+    for i = 1, count do
+      parts[#parts + 1] = string.char(Array.at(indices, i) - 1)
+    end
     for _, t in ipairs(types) do
       local start = assert(at[t.abbreviation], "the first loop gave every abbreviation a start")
       parts[#parts + 1] = string.pack(">i4BB", t.offset, if t.dst then 1 else 0 end, start)

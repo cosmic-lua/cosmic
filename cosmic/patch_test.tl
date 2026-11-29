@@ -185,7 +185,9 @@ local function test_random_trees_round_trip(tmp: string)
     for i = 1, draw(4) do
       local name = "d" .. tostring(draw(2)) .. "/f" .. tostring(i) .. ".txt"
       local lines: mut {string} = {}
-      for _ = 1, draw(30) do lines[#lines + 1] = "line " .. tostring(draw(8)) end
+      for _ = 1, draw(30) do
+        lines[#lines + 1] = "line " .. tostring(draw(8))
+      end
       local before = table.concat(lines, "\n") .. "\n"
       local after = before
       if draw(2) == 1 then
@@ -204,9 +206,13 @@ local function test_random_trees_round_trip(tmp: string)
     end
     local result = assert(Patch.apply(root, entries))
     assert(result.applied and result.written, tostring(round))
-    for name, text in pairs(new) do assert(read(root .. "/" .. name) == text, name) end
+    for name, text in pairs(new) do
+      assert(read(root .. "/" .. name) == text, name)
+    end
     assert(assert(Patch.apply(root, entries, { reverse = true })).applied)
-    for name, text in pairs(old) do assert(read(root .. "/" .. name) == text, name) end
+    for name, text in pairs(old) do
+      assert(read(root .. "/" .. name) == text, name)
+    end
   end
 end
 
@@ -223,7 +229,9 @@ local function test_hostile_names_never_reach_outside_the_root(tmp: string)
   local pieces = { "..", ".", "", "out", "rel", "sub", "secret", "f", "outside", "root", "x", "/", "\\", "~" }
   for _ = 1, 400 do
     local parts: mut {string} = {}
-    for _ = 1, draw(5) do parts[#parts + 1] = assert(pieces[draw(#pieces)]) end
+    for _ = 1, draw(5) do
+      parts[#parts + 1] = assert(pieces[draw(#pieces)])
+    end
     local name = table.concat(parts, "/")
     local kinds: {Diff.Kind} = { "modify", "create", "delete", "rename", "copy" }
     local kind = assert(kinds[draw(5)])

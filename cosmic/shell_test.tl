@@ -100,10 +100,14 @@ end
 -- whole.
 local function test_split_cuts_lines_of_every_length()
   local lines: mut {string} = {}
-  for n = 0, 140 do lines[#lines + 1] = string.rep("x", n) end
+  for n = 0, 140 do
+    lines[#lines + 1] = string.rep("x", n)
+  end
   local got = Shell.split(table.concat(lines, "\n"))
   assert(#got == #lines, #got)
-  for i, line in ipairs(lines) do assert(got[i] == line, i) end
+  for i, line in ipairs(lines) do
+    assert(got[i] == line, i)
+  end
 end
 
 -- A plain grep counts the newlines between its hits 64 and 32 bytes at
@@ -151,25 +155,33 @@ end
 local function wcing(b: Bench.B, big: boolean)
   local path = sample_file(b.dir, big)
   b.reset()
-  for _ = 1, b.n do assert(Shell.wc(path)) end
+  for _ = 1, b.n do
+    assert(Shell.wc(path))
+  end
 end
 
 local function grepping(b: Bench.B, big: boolean)
   local path = sample_file(b.dir, big)
   b.reset()
-  for _ = 1, b.n do assert(Shell.grep("TODO", { path }, true)) end
+  for _ = 1, b.n do
+    assert(Shell.grep("TODO", { path }, true))
+  end
 end
 
 local function sorting(b: Bench.B, big: boolean)
   local path = sample_file(b.dir, big)
   b.reset()
-  for _ = 1, b.n do local _ = Shell.sort(assert(Shell.lines(path))) end
+  for _ = 1, b.n do
+    local _ = Shell.sort(assert(Shell.lines(path)))
+  end
 end
 
 local function counting(b: Bench.B, big: boolean)
   local path = sample_file(b.dir, big)
   b.reset()
-  for _ = 1, b.n do local _ = Shell.top(Shell.uniq(assert(Shell.lines(path)))) end
+  for _ = 1, b.n do
+    local _ = Shell.top(Shell.uniq(assert(Shell.lines(path))))
+  end
 end
 
 local function bench_wc_small(b: Bench.B) wcing(b, false) end
@@ -188,5 +200,7 @@ local function bench_find_200_files(b: Bench.B)
     assert(Fs.write(sub .. "/f" .. tostring(i) .. ".tl", ""))
   end
   b.reset()
-  for _ = 1, b.n do assert(Shell.find(b.dir .. "/tree")) end
+  for _ = 1, b.n do
+    assert(Shell.find(b.dir .. "/tree"))
+  end
 end

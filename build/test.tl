@@ -292,7 +292,9 @@ function test.nearest(name: string, names: {string}): {string}
     return length
   end
   local ranked: mut {string} = {}
-  for i, other in ipairs(names) do ranked[i] = other end
+  for i, other in ipairs(names) do
+    ranked[i] = other
+  end
   table.sort(ranked, function(a: string, b: string): boolean
     local left, right = shared(a), shared(b)
     if left ~= right then return left > right end
@@ -386,7 +388,9 @@ function test.explained(lines: {string}, roots: {string:{integer}}, selectors: {
       end
     end
     if named[position] == true then
-      for _, root in ipairs(roots[file] or { position }) do held[root] = true end
+      for _, root in ipairs(roots[file] or { position }) do
+        held[root] = true
+      end
     end
   end
   local out: mut {string} = {}
@@ -421,7 +425,9 @@ end
 --- alike: so every share of one tree deals the same.
 function test.dealt(ids: {string}, shard: test.Shard): {string:boolean}
   local sorted: mut {string} = {}
-  for i, id in ipairs(ids) do sorted[i] = id end
+  for i, id in ipairs(ids) do
+    sorted[i] = id
+  end
   table.sort(sorted)
   local out: mut {string:boolean} = {}
   for k, id in ipairs(sorted) do
@@ -473,7 +479,9 @@ local function previous_runs(handle: Sqlite.Handle): {string:boolean}?, string
     return nil, tostring(trouble)
   end
   local out: mut {string:boolean} = {}
-  for _, row in ipairs(rows) do out[row:text(1) .. " " .. row:text(2)] = true end
+  for _, row in ipairs(rows) do
+    out[row:text(1) .. " " .. row:text(2)] = true
+  end
   return out, ""
 end
 
@@ -552,7 +560,9 @@ local identity_digits <const> = 16
 --- the runtime every key holds is.
 function test.identities(modules: {Module}): {string:string}
   local out: mut {string:string} = {}
-  for _, m in ipairs(modules) do out[m.path] = m.source_hash:sub(1, identity_digits) end
+  for _, m in ipairs(modules) do
+    out[m.path] = m.source_hash:sub(1, identity_digits)
+  end
   return out
 end
 
@@ -563,7 +573,9 @@ end
 --- drops it as such, rather than crediting an instruction's number as a line.
 local function code_identities(stripped: {string:string}): {string:string}
   local out: mut {string:string} = {}
-  for path, digest in pairs(stripped) do out[path] = digest:sub(1, identity_digits) end
+  for path, digest in pairs(stripped) do
+    out[path] = digest:sub(1, identity_digits)
+  end
   return out
 end
 
@@ -791,21 +803,29 @@ end
 --- (`identities`, `codes`) their lines are numbered against, which are all [`fold_credits`] reads besides the rows.
 local function credit_key(credited: test.Credited, identities: {string:string}, codes: {string:string}): string
   local runs: mut {integer} = {}
-  for run_at_ns in pairs(credited) do runs[#runs + 1] = run_at_ns end
+  for run_at_ns in pairs(credited) do
+    runs[#runs + 1] = run_at_ns
+  end
   table.sort(runs)
   local parts: mut {string} = { "credit-v1" }
   for _, run_at_ns in ipairs(runs) do
     local ids: mut {string} = {}
-    for index, id in ipairs(credited[run_at_ns] or {}) do ids[index] = id end
+    for index, id in ipairs(credited[run_at_ns] or {}) do
+      ids[index] = id
+    end
     table.sort(ids)
     parts[#parts + 1] = tostring(run_at_ns) .. "\t" .. table.concat(ids, "\0")
   end
   for _, map in ipairs({ identities, codes }) do
     local names: mut {string} = {}
-    for path in pairs(map) do names[#names + 1] = path end
+    for path in pairs(map) do
+      names[#names + 1] = path
+    end
     table.sort(names)
     local rows: mut {string} = {}
-    for index, path in ipairs(names) do rows[index] = path .. "\0" .. (map[path] or "") end
+    for index, path in ipairs(names) do
+      rows[index] = path .. "\0" .. (map[path] or "")
+    end
     parts[#parts + 1] = table.concat(rows, "\0")
   end
   return hex_sha256(table.concat(parts, "\n"))
@@ -875,7 +895,9 @@ local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
     local trouble = fold_credits(handle, credited, fresh, identities, left, lines_of, codes)
     if trouble ~= "" then return trouble end
     local paths: mut {string} = {}
-    for path in pairs(fresh) do paths[#paths + 1] = path end
+    for path in pairs(fresh) do
+      paths[#paths + 1] = path
+    end
     table.sort(paths)
     local notes: mut {string} = {}
     local lines: mut {string} = {}
@@ -1239,7 +1261,9 @@ local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- d
     local lines = ordered
     if lines == nil then
       local listed: mut {integer} = {}
-      for line in pairs(per_line) do listed[#listed + 1] = line end
+      for line in pairs(per_line) do
+        listed[#listed + 1] = line
+      end
       table.sort(listed)
       lines = listed
     end
@@ -1295,7 +1319,9 @@ function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
         folded[lines] = true
         local into = hits[path] or {}
         hits[path] = into -- checked: view_written
-        for line in pairs(lines) do into[line] = true end -- checked: view_written
+        for line in pairs(lines) do
+          into[line] = true -- checked: view_written
+        end
       end
       local code = if codes ~= nil then codes[path] else nil end
       -- The reported lines come in order from the report where it wrote them so; placed ones are sorted.
@@ -1345,7 +1371,9 @@ function test.place_hits(hits: Coverage.Hits, modules: {string:string}, lines_of
   if #numbered == 0 then return { hits = hits, whole = true } end
   local all_placed = true
   local out: mut {string:{integer:boolean}} = {}
-  for path, per_line in pairs(hits) do out[path] = per_line end
+  for path, per_line in pairs(hits) do
+    out[path] = per_line
+  end
   for _, path in ipairs(numbered) do
     local per_line = assert(hits[path], "a path listed from hits is in hits")
     local known = placed[path] or {}
@@ -1420,7 +1448,9 @@ end
 --- not place, each with why, by path.
 function test.unplaced_errors(unplaced: {string:string}): {string}
   local paths: mut {string} = {}
-  for path in pairs(unplaced) do paths[#paths + 1] = path end
+  for path in pairs(unplaced) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   local out: mut {string} = {}
   for _, path in ipairs(paths) do
@@ -1473,7 +1503,9 @@ function test.slowest(ran_ns: {string:integer}, count: integer): string
     ns: integer
   end
   local timed: mut {Timed} = {}
-  for id, ns in pairs(ran_ns) do timed[#timed + 1] = { id = id, ns = ns } end
+  for id, ns in pairs(ran_ns) do
+    timed[#timed + 1] = { id = id, ns = ns }
+  end
   table.sort(timed, function(a: Timed, b: Timed): boolean
     if a.ns ~= b.ns then return a.ns > b.ns end
     return a.id < b.id
@@ -1568,7 +1600,9 @@ function test.reached(reaches: {dispatch_sites.Reach}, load_hits: Coverage.Hits,
         if lines ~= nil then
           local into = ran[path] or {}
           ran[path] = into
-          for line in pairs(lines) do into[line] = true end
+          for line in pairs(lines) do
+            into[line] = true
+          end
         end
       end
     end
@@ -1937,7 +1971,9 @@ end
 --- The tests of `batch` that have no result yet.
 local function unfinished(batch: Batch): {Job}
   local left: mut {Job} = {}
-  for at = batch.settled + 1, #batch.jobs do left[#left + 1] = assert(batch.jobs[at]) end
+  for at = batch.settled + 1, #batch.jobs do
+    left[#left + 1] = assert(batch.jobs[at])
+  end
   return left
 end
 
@@ -1972,12 +2008,16 @@ local function start_unit(run: JobRun, unit: Unit)
     return
   end
   local names: mut {string} = {}
-  for _, job in ipairs(unit.jobs) do names[#names + 1] = job.name end
+  for _, job in ipairs(unit.jobs) do
+    names[#names + 1] = job.name
+  end
   lead.started_ns = Clock.monotonic_ns()
   local prepared = test_key.prepare(rec, lead, names)
   local command, relay = prepared.command, prepared.relay
   local others: mut {Job} = {}
-  for at = 2, #unit.jobs do others[#others + 1] = assert(unit.jobs[at]) end
+  for at = 2, #unit.jobs do
+    others[#others + 1] = assert(unit.jobs[at])
+  end
   if command == nil then
     local _ = finish(rec, lead, nil, prepared.trouble, prepared.refused, prepared.unavailable)
     requeue(run, others, false)
@@ -2257,7 +2297,9 @@ local function serve(run: JobRun)
     -- orphan would still escape.
     if not rec.sandbox then
       local groups: mut {integer} = {}
-      for _, job in ipairs(still) do groups[#groups + 1] = assert(job.handle).pid end
+      for _, job in ipairs(still) do
+        groups[#groups + 1] = assert(job.handle).pid
+      end
       Child.end_strays(groups)
     end
     sweep(rec, run.running)
@@ -2360,7 +2402,9 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     serve(run)
     phase.tick(rec.tally.ran - ran_before, #jobs, function(): string
       local busy: mut {Job} = {}
-      for _, job in ipairs(run.running) do busy[#busy + 1] = job end
+      for _, job in ipairs(run.running) do
+        busy[#busy + 1] = job
+      end
       for _, batch in ipairs(run.batches) do
         local flying = batch.flying
         if flying ~= nil then busy[#busy + 1] = flying end
@@ -2482,8 +2526,12 @@ local function sandbox_here(): test_sandbox_probe.Answer
     return { ok = false, why = "a directory to try it in: " .. trouble, broken = true }
   end
   local env: mut {string:string} = {}
-  for name, value in pairs(test_key.worker_view()) do env[name] = value end
-  for name, value in pairs(start.env) do env[name] = value end
+  for name, value in pairs(test_key.worker_view()) do
+    env[name] = value
+  end
+  for name, value in pairs(start.env) do
+    env[name] = value
+  end
   env.TMPDIR = test_sandbox.scratch -- checked: map_field
   local answer = test_sandbox_probe.available(start.argv, env, start.fds, directory)
   local _, _ = Fs.remove_tree(directory)
@@ -2493,20 +2541,40 @@ end
 --- Reporting receives copies, never the mutable state that judges a run.
 local function say_skips(rec: Recording)
   local skips: mut {string} = {}
-  for i, skip in ipairs(rec.skips) do skips[i] = skip end
-  for _, line in ipairs(test_report.skips(skips)) do log:say(line) end
+  for i, skip in ipairs(rec.skips) do
+    skips[i] = skip
+  end
+  for _, line in ipairs(test_report.skips(skips)) do
+    log:say(line)
+  end
   local unchecked: mut {string} = {}
-  for i, id in ipairs(rec.unchecked) do unchecked[i] = id end
-  for _, line in ipairs(test_report.unchecked(unchecked)) do log:say(line) end
+  for i, id in ipairs(rec.unchecked) do
+    unchecked[i] = id
+  end
+  for _, line in ipairs(test_report.unchecked(unchecked)) do
+    log:say(line)
+  end
   local deliberate: mut {string} = {}
-  for i, reason in ipairs(rec.deliberate) do deliberate[i] = reason end
-  for _, line in ipairs(test_report.deliberate(deliberate)) do log:say(line) end
+  for i, reason in ipairs(rec.deliberate) do
+    deliberate[i] = reason
+  end
+  for _, line in ipairs(test_report.deliberate(deliberate)) do
+    log:say(line)
+  end
   local stopped: mut {string} = {}
-  for i, entry in ipairs(rec.stopped) do stopped[i] = entry end
-  for _, line in ipairs(test_report.stopped(stopped)) do log:say(line) end
+  for i, entry in ipairs(rec.stopped) do
+    stopped[i] = entry
+  end
+  for _, line in ipairs(test_report.stopped(stopped)) do
+    log:say(line)
+  end
   local nas: mut {string} = {}
-  for i, na in ipairs(rec.nas) do nas[i] = na end
-  for _, line in ipairs(test_report.nas(nas)) do log:say(line) end
+  for i, na in ipairs(rec.nas) do
+    nas[i] = na
+  end
+  for _, line in ipairs(test_report.nas(nas)) do
+    log:say(line)
+  end
 end
 
 local function say_failures(rec: Recording, failures: {string})
@@ -2533,8 +2601,12 @@ local function say_shown(rec: Recording, tally: State.Tally)
     return
   end
   local shown: mut {test_report.Shown} = {}
-  for id, printed in pairs(rec.shown) do shown[#shown + 1] = { id = id, printed = printed } end
-  for _, line in ipairs(test_report.shown(shown)) do log:say(line) end
+  for id, printed in pairs(rec.shown) do
+    shown[#shown + 1] = { id = id, printed = printed }
+  end
+  for _, line in ipairs(test_report.shown(shown)) do
+    log:say(line)
+  end
   local note = test_report.shown_note(tally.cached)
   if note ~= nil then log:say(note) end
 end
@@ -3354,7 +3426,9 @@ local function make_recording(ctx: Run)
       sandbox_mode == "off" then (test_sandbox.switch .. "=0 ") else "" end),
   }
   ctx.rec = rec
-  for _, m in ipairs(assert(ctx.result).modules) do rec.files[m.path] = m.file end
+  for _, m in ipairs(assert(ctx.result).modules) do
+    rec.files[m.path] = m.file
+  end
   test_key.begin(rec, { runtime = assert(ctx.runtime), sandbox = ctx.sandboxed == true,
     epoch = assert(ctx.epoch), timeout_ns = limits.timeout_ns, harness = harness,
     own_tree = ctx.own_tree == true })
@@ -3419,9 +3493,13 @@ local function require_of_host(ctx: Run): integer?
     -- The probe below runs later, when `host` may have been assigned.
     local probed = host
     local needs: mut {string: boolean} = {}
-    for _, name in pairs(c_functions.prerequisites()) do needs[name] = true end
+    for _, name in pairs(c_functions.prerequisites()) do
+      needs[name] = true
+    end
     local names: mut {string} = {}
-    for name in pairs(needs) do names[#names + 1] = name end
+    for name in pairs(needs) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     local asked, trouble = pcall(function()
       local answers = host_requires.answer(probed, names)
@@ -3613,7 +3691,9 @@ local function look_up_verdicts(ctx: Run)
     plural.count(tests, "test"), test_key.digests_of(rec).spent_ns / 1e6,
     plural.count(test_key.digests_of(rec).read, "file")))
   local unkeyed: mut {Keyed<string>} = {}
-  for path, why in pairs(rec.unkeyed) do unkeyed[#unkeyed + 1] = { key = path, value = why } end
+  for path, why in pairs(rec.unkeyed) do
+    unkeyed[#unkeyed + 1] = { key = path, value = why }
+  end
   table.sort(unkeyed, by_key)
   for _, entry in ipairs(unkeyed) do
     log:say(keying .. entry.key .. " has no key, so its tests run every time: " ..
@@ -3689,7 +3769,9 @@ local function execute(ctx: Run): integer?
         -- named as a finished run's report names it: the failures on
         -- stdout, as there, and the errors and the cancellation on stderr.
         say_failures(rec, assert(ctx.failures))
-        for _, line in ipairs(assert(ctx.errors)) do log:complain("test: ERROR  " .. line) end
+        for _, line in ipairs(assert(ctx.errors)) do
+          log:complain("test: ERROR  " .. line)
+        end
         log:complain("test: cancelled; every running test was ended")
         return 130
       end
@@ -3789,7 +3871,9 @@ local function say_violations(rec: Recording)
         "cosmic sql --build 'SELECT * FROM type_violation_tests'", plural.count(tests, "test"), seconds / 1e9))
   end
   local order: mut {string} = {}
-  for i, key in ipairs(rec.violation_order) do order[i] = key end
+  for i, key in ipairs(rec.violation_order) do
+    order[i] = key
+  end
   table.sort(order, function(a: string, b: string): boolean
     local ca, cb = violation_of(rec, a).count, violation_of(rec, b).count
     if ca ~= cb then return ca > cb end
@@ -3847,7 +3931,9 @@ local function settle(ctx: Run)
     errors[#errors + 1] = "coverage credit: " .. credit_trouble
   end
   -- A row of a test that ran keeps none of the lines it could not place, so the run that ran it says so.
-  for _, said in ipairs(test.unplaced_errors(rec.unplaced)) do errors[#errors + 1] = said end
+  for _, said in ipairs(test.unplaced_errors(rec.unplaced)) do
+    errors[#errors + 1] = said
+  end
 
   -- Every C function must be one some test enters, in this run or in
   -- the run whose verdict stands for it: a standing verdict's hits are
@@ -4004,7 +4090,9 @@ end
 local function say_shortfall(ctx: Run)
   local shortfall = ctx.shortfall
   if shortfall == nil then return end
-  for _, line in ipairs(shortfall.lines) do log:say(line) end
+  for _, line in ipairs(shortfall.lines) do
+    log:say(line)
+  end
 end
 
 --- What the run's summary line adds for a floor not met, after a "; ", or "".
@@ -4033,7 +4121,9 @@ local function say_timings(ctx: Run): string
   for _, name in ipairs(names) do
     local timed = assert(timings[name])
     local samples: mut {number} = {}
-    for i, ns in ipairs(timed.batches) do samples[i] = ns / timed.n end
+    for i, ns in ipairs(timed.batches) do
+      samples[i] = ns / timed.n
+    end
     local timing = Bench.timing(name, timed.n, samples, timed.bytes)
     lines[#lines + 1] = if ask.json then Bench.record(timing) else Bench.line(timing, width) end
     for rep, ns in ipairs(samples) do
@@ -4078,7 +4168,9 @@ local function report(ctx: Run): integer
     say_shown(rec, tally)
     log:say(assert(ctx.cov_line))
     say_shortfall(ctx)
-    for _, function_line in ipairs(assert(ctx.function_lines)) do log:say(function_line) end
+    for _, function_line in ipairs(assert(ctx.function_lines)) do
+      log:say(function_line)
+    end
     log:say("test: " .. test_report.time(ctx.spent))
     local _, _ = log:say("test: " .. test_report.passed({ total = total,
       modules = #assert(ctx.selected_modules),
@@ -4106,7 +4198,9 @@ local function report(ctx: Run): integer
   if #errors == 0 then
     log:say(assert(ctx.cov_line))
     say_shortfall(ctx)
-    for _, function_line in ipairs(assert(ctx.function_lines)) do log:say(function_line) end
+    for _, function_line in ipairs(assert(ctx.function_lines)) do
+      log:say(function_line)
+    end
   end
   if counted ~= nil then log:say("test: " .. counted) end
   log:say("test: " .. test_report.time(ctx.spent))

@@ -97,7 +97,9 @@ local function columns(db: Sqlite.Handle, name: string): {string}?, string
   for _, row in ipairs(rows) do
     local cells: mut {string} = {}
     -- notnull, pk and hidden are integers; the shape compares them as text.
-    for i = 1, 6 do cells[i] = row:as_text(i) or "" end
+    for i = 1, 6 do
+      cells[i] = row:as_text(i) or ""
+    end
     shape[#shape + 1] = table.concat(cells, "\0")
   end
   return shape, ""
@@ -120,7 +122,9 @@ local function shapes(): {string:Shape}
   local memory = assert(Sqlite.memory())
   local _scratch <close> = owned(memory)
   for _, schema in ipairs({ formats.compiles, formats.bridge_statements, formats.verdicts }) do
-    for _, sql in ipairs(schema) do assert(memory:exec(sql)) end
+    for _, sql in ipairs(schema) do
+      assert(memory:exec(sql))
+    end
   end
   assert(memory:exec(formats.legacy_verdicts))
   local out: mut {string:Shape} = {}

@@ -82,7 +82,9 @@ function StackSample.descendants(listing: string, root: integer): {integer}
       seen[pid] = true
       out[#out + 1] = pid
       local under = children[pid] or {}
-      for k = #under, 1, -1 do stack[#stack + 1] = assert(under[k]) end
+      for k = #under, 1, -1 do
+        stack[#stack + 1] = assert(under[k])
+      end
     end
   end
   return out
@@ -112,7 +114,9 @@ local function written(path: string, label: string, pid: integer)
   local pids = StackSample.descendants(listing, pid)
   local parts: mut {string} = { label .. ": timed out; the processes under pid " .. tostring(pid) .. ":\n" }
   local mine: mut {integer: boolean} = {}
-  for _, one in ipairs(pids) do mine[one] = true end
+  for _, one in ipairs(pids) do
+    mine[one] = true
+  end
   for line in listing:gmatch("[^\n]+") do
     local found = math.tointeger(tonumber(line:match("^%s*(%d+)") or ""))
     if found ~= nil and mine[found] == true then parts[#parts + 1] = line .. "\n" end

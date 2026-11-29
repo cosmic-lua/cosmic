@@ -327,7 +327,9 @@ local function declare(needs: Test.Needs)
   end
   declared.called_at = caller()
   declared.parents = {}
-  for _, relative in ipairs(needs.parent or {}) do declared.parents[relative] = true end
+  for _, relative in ipairs(needs.parent or {}) do
+    declared.parents[relative] = true
+  end
   local handed = installed ~= nil and installed.handed or nil -- checked: map_field
   if handed is function(Test.Needs) then handed(needs) end -- untyped: call
 end
@@ -804,21 +806,31 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   end
   local argv: mut {string} = {}
   if relaunch ~= nil then
-    for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
+    for _, word in ipairs(relaunch.argv) do
+      argv[#argv + 1] = word
+    end
   else
     argv[1] = assert(Proc.executable())
   end
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local env: mut {string:string}?
   if not held then
     local fresh: mut {string:string} = {}
-    for name, value in pairs(given.env or Env.all()) do fresh[name] = value end
+    for name, value in pairs(given.env or Env.all()) do
+      fresh[name] = value
+    end
     env = fresh
   end
   local fds: mut {integer:integer | string} = {}
-  for number, fd in pairs(given.fds or {}) do fds[number] = fd end
+  for number, fd in pairs(given.fds or {}) do
+    fds[number] = fd
+  end
   if relaunch ~= nil and env ~= nil then
-    for name, value in pairs(relaunch.env) do env[name] = value end
+    for name, value in pairs(relaunch.env) do
+      env[name] = value
+    end
     for number, fd in pairs(relaunch.fds) do
       if fds[number] ~= nil then
         error("test: cosmic: descriptor " .. tostring(number) ..
@@ -828,7 +840,9 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     end
   end
   if env ~= nil then
-    for _, name in ipairs(handshake) do env[name] = nil end
+    for _, name in ipairs(handshake) do
+      env[name] = nil
+    end
   end
   -- Field by field: a record has no copy that keeps its type. A field
   -- [`Child.Options`] gains is copied here too.

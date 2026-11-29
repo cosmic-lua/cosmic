@@ -1024,7 +1024,9 @@ local function test_one_declaration_is_one_answer_and_two_spelled_alike_are_told
   }
   -- On disk too, so the spelling offered for the module, its file, is seen to resolve.
   assert(Fs.mkdirs(dir .. "/lib/rundb"))
-  for path, text in pairs(files) do assert(Fs.write(dir .. "/" .. path, text)) end
+  for path, text in pairs(files) do
+    assert(Fs.write(dir .. "/" .. path, text))
+  end
   local db = fixture.database(dir, files)
   local context = links.context(dir, function(): Doc.View?, string
     return docs.view({ db })

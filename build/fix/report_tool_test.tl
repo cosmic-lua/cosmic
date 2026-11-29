@@ -14,7 +14,9 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 local function fix(root: string, check: boolean, paths?: {string}): string
   local args: mut {string} = { "fix" }
   if check then args[#args + 1] = "--check" end
-  for _, path in ipairs(paths or {}) do args[#args + 1] = path end
+  for _, path in ipairs(paths or {}) do
+    args[#args + 1] = path
+  end
   local started = Test.cosmic(args, { cwd = root,
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
   return assert((assert(Child.run(started.argv, started.options))).stdout)
@@ -85,7 +87,9 @@ end
 --- `fix` with its verdict: the output and whether it exited 0.
 local function fix_status(root: string, paths: {string}): string, boolean
   local args: mut {string} = { "fix", "--check" }
-  for _, path in ipairs(paths) do args[#args + 1] = path end
+  for _, path in ipairs(paths) do
+    args[#args + 1] = path
+  end
   local started = Test.cosmic(args, { cwd = root,
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
   local ran = assert(Child.run(started.argv, started.options))

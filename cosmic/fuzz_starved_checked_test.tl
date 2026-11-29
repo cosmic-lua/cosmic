@@ -26,7 +26,9 @@ end
 --- Allocates once per byte of `input`, so a run of most inputs is refused.
 local function allocate(input: string): {string}
   local out: mut {string} = {}
-  for i = 1, #input do out[#out + 1] = input:sub(1, i) .. "!" end
+  for i = 1, #input do
+    out[#out + 1] = input:sub(1, i) .. "!"
+  end
   return out
 end
 

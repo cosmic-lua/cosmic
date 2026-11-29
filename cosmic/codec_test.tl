@@ -31,7 +31,9 @@ end
 
 local function test_hex_covers_every_byte()
   local all: mut {string} = {}
-  for b = 0, 255 do all[#all + 1] = string.char(b) end
+  for b = 0, 255 do
+    all[#all + 1] = string.char(b)
+  end
   local bytes = table.concat(all)
   local text = Codec.hex(bytes)
   assert(#text == 512)
@@ -117,7 +119,9 @@ local function test_unbase64_lines_skips_mime_line_breaks()
   local bytes = ("cosmic"):rep(40)
   local flat = Codec.base64(bytes)
   local lines: mut {string} = {}
-  for i = 1, #flat, 76 do lines[#lines + 1] = flat:sub(i, i + 75) end
+  for i = 1, #flat, 76 do
+    lines[#lines + 1] = flat:sub(i, i + 75)
+  end
   assert(assert(Codec.unbase64_lines(table.concat(lines, "\r\n") .. "\r\n")) == bytes)
   assert(assert(Codec.unbase64_lines(table.concat(lines, "\n"))) == bytes)
   assert(assert(Codec.unbase64_lines(flat)) == bytes)
@@ -177,7 +181,9 @@ local function test_a_megabyte_round_trips()
   local parts: mut {string} = {}
   for i = 1, 4096 do
     local row: mut {integer} = {}
-    for j = 1, 256 do row[j] = (i * 31 + j * 7) & 255 end
+    for j = 1, 256 do
+      row[j] = (i * 31 + j * 7) & 255
+    end
     parts[i] = string.char(table.unpack(row))
   end
   local big = table.concat(parts)
@@ -213,7 +219,9 @@ local function mime(): Mime
   local bytes = Rand.new(2026):bytes(1024 * 1024)
   local flat = Codec.base64(bytes)
   local lines: mut {string} = {}
-  for i = 1, #flat, 76 do lines[#lines + 1] = flat:sub(i, i + 75) end
+  for i = 1, #flat, 76 do
+    lines[#lines + 1] = flat:sub(i, i + 75)
+  end
   return { bytes = bytes, flat = flat, body = table.concat(lines, "\r\n") .. "\r\n" }
 end
 
@@ -222,7 +230,9 @@ local function decoding(b: Bench.B, input: string, expect: string, decode: funct
   assert(decode(input) == expect, "the wrong result")
   b.bytes = #input
   b.reset()
-  for _ = 1, b.n do decode(input) end
+  for _ = 1, b.n do
+    decode(input)
+  end
 end
 
 --- The decoder for text in lines: the core skips the line breaks itself.

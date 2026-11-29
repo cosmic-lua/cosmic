@@ -265,7 +265,9 @@ end
 --- carries.
 local function params_of(self: State, fields: {string: Json.Value}, token?: integer): {string: Json.Value}
   local out: mut {string: Json.Value} = {}
-  for k, v in pairs(fields) do out[k] = v end
+  for k, v in pairs(fields) do
+    out[k] = v
+  end
   local capabilities: mut {string: Json.Value} = {}
   if self.elicit ~= nil then
     local form: {string: Json.Value} = {}
@@ -330,7 +332,9 @@ local function ask(self: State, method: string, fields: {string: Json.Value}, op
     if given == nil then return nil, failed end
     -- The retry is the first request and the replies: the state exactly as sent, and none where none was.
     local again: mut {string: Json.Value} = {}
-    for k, v in pairs(fields) do again[k] = v end
+    for k, v in pairs(fields) do
+      again[k] = v
+    end
     if next(given) ~= nil then again["inputResponses"] = given end
     local state = needs.state
     if state ~= nil then again["requestState"] = state end
@@ -472,7 +476,9 @@ local function resources(self: State): ({Mcp.Resource}) | (nil, Failure)
   local ok, why = follow(self, "resources/list", function(result: any): Step
     local page, bad = wire.resources(result)
     if page == nil then return stopped(bad) end
-    for _, r in ipairs(page.resources) do out[#out + 1] = r end
+    for _, r in ipairs(page.resources) do
+      out[#out + 1] = r
+    end
     if #out > MAX_ITEMS then return stopped(too_many("resources/list")) end
     return next_of(page.nextCursor)
   end)
@@ -485,7 +491,9 @@ local function templates(self: State): ({Mcp.ResourceTemplate}) | (nil, Failure)
   local ok, why = follow(self, "resources/templates/list", function(result: any): Step
     local page, bad = wire.templates(result)
     if page == nil then return stopped(bad) end
-    for _, t in ipairs(page.resourceTemplates) do out[#out + 1] = t end
+    for _, t in ipairs(page.resourceTemplates) do
+      out[#out + 1] = t
+    end
     if #out > MAX_ITEMS then return stopped(too_many("resources/templates/list")) end
     return next_of(page.nextCursor)
   end)
@@ -498,7 +506,9 @@ local function prompts(self: State): ({Mcp.Prompt}) | (nil, Failure)
   local ok, why = follow(self, "prompts/list", function(result: any): Step
     local page, bad = wire.prompts(result)
     if page == nil then return stopped(bad) end
-    for _, p in ipairs(page.prompts) do out[#out + 1] = p end
+    for _, p in ipairs(page.prompts) do
+      out[#out + 1] = p
+    end
     if #out > MAX_ITEMS then return stopped(too_many("prompts/list")) end
     return next_of(page.nextCursor)
   end)
@@ -514,7 +524,9 @@ end
 
 local function prompt(self: State, name: string, arguments?: {string: string}): (Mcp.PromptResult) | (nil, Failure)
   local args: mut {string: Json.Value} = {}
-  for k, v in pairs(arguments or {}) do args[k] = v end
+  for k, v in pairs(arguments or {}) do
+    args[k] = v
+  end
   local response, why = ask(self, "prompts/get", { name = name, arguments = args }, { name = name, may_ask = true })
   if response == nil then return nil, why end
   return wire.prompt_result_of(response.result)
@@ -557,7 +569,9 @@ local function listen(self: State, wanted: McpClient.Subscription, on_notice: fu
   if wanted.resources == true then asked["resourcesListChanged"] = true end
   local named: mut {string: boolean} = {}
   local uris = wanted.uris or {}
-  for _, uri in ipairs(uris) do named[uri] = true end
+  for _, uri in ipairs(uris) do
+    named[uri] = true
+  end
   if #uris > 0 then asked["resourceSubscriptions"] = wire.strings(uris) end
   local acked = false
   local function heard_notice(message: wire.Message)
@@ -730,7 +744,9 @@ local function write_line(link: Link, text: string): (true) | (nil, Failure)
   end)
   link.writing = false
   -- Each waiting writer looks again, so the turn is never lost to one whose task was cancelled meanwhile.
-  for _, turn in ipairs(link.writers) do turn:notify_one() end
+  for _, turn in ipairs(link.writers) do
+    turn:notify_one()
+  end
   if trouble ~= nil then
     return nil, Failure.new("mcp: writing to the server: " .. tostring(trouble))
   end
@@ -1074,7 +1090,9 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
   -- one table for each request, so requests in flight at once do not take each other's.
   local once = function(req: Request, refusal: mut {integer: string}): (wire.Message) | (nil, Failure)
     local headers: mut {string: string} = {}
-    for k, v in pairs(opts.headers or {}) do headers[k] = v end
+    for k, v in pairs(opts.headers or {}) do
+      headers[k] = v
+    end
     if auth ~= nil then
       local authorization = auth.authorization()
       if authorization ~= nil then headers["Authorization"] = authorization end

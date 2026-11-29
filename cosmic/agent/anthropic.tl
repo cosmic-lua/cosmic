@@ -52,7 +52,9 @@ end
 
 local function headers(signed: {string: string}): {string: string}
   local h: mut {string: string} = { ["content-type"] = "application/json", ["anthropic-version"] = VERSION }
-  for k, v in pairs(signed) do h[k] = v end
+  for k, v in pairs(signed) do
+    h[k] = v
+  end
   local more = signed["anthropic-beta"]
   h["anthropic-beta"] = if more ~= nil then BETAS .. "," .. more else BETAS end
   return h

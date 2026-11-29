@@ -30,7 +30,9 @@ end
 
 local function count_of(text: string, what: string): integer
   local n = 0
-  for _ in text:gmatch(what) do n = n + 1 end
+  for _ in text:gmatch(what) do
+    n = n + 1
+  end
   return n
 end
 

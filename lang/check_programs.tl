@@ -400,7 +400,9 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
   names[#names + 1] = "t"
   local ran = lower(program, "t", source, "tl", globals, required)
   ran.turn = shared.turn
-  for _, other in pairs(required) do other.turn = shared.turn end
+  for _, other in pairs(required) do
+    other.turn = shared.turn
+  end
   return ran
 end
 

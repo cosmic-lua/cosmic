@@ -966,9 +966,13 @@ local BENCH_MODULUS <const> = "0x" .. "ff" .. string.rep("ab", 255) .. "f1"
 local BENCH_BASE <const> = "0x" .. string.rep("3c", 256)
 
 local function bench_powmod_2048_bit(timer: Bench.B)
-  for _ = 1, timer.n do local _ = Bigint.powmod(BENCH_BASE, "0x10001", BENCH_MODULUS) end
+  for _ = 1, timer.n do
+    local _ = Bigint.powmod(BENCH_BASE, "0x10001", BENCH_MODULUS)
+  end
 end
 
 local function bench_mul_2048_bit(timer: Bench.B)
-  for _ = 1, timer.n do local _ = Bigint.mul(BENCH_BASE, BENCH_MODULUS) end
+  for _ = 1, timer.n do
+    local _ = Bigint.mul(BENCH_BASE, BENCH_MODULUS)
+  end
 end

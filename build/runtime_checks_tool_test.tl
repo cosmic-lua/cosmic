@@ -88,7 +88,9 @@ local function invoke(root: string, tmp: string, words: {string}, extra?: {strin
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.TMPDIR = tmp -- checked: map_field
-  for name, value in pairs(extra or {}) do env[name] = value end
+  for name, value in pairs(extra or {}) do
+    env[name] = value
+  end
   local started = Test.cosmic(words, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(120),

@@ -931,7 +931,9 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
         joined[key] = held
         order[#order + 1] = held
       end
-      for i = 1, #grant.letters do held.letters[grant.letters:sub(i, i)] = true end
+      for i = 1, #grant.letters do
+        held.letters[grant.letters:sub(i, i)] = true
+      end
     end
     isolate = sorted_set(isolate, p.isolate or {})
     for name, value in pairs(setup.set_env or {}) do
@@ -970,7 +972,9 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
   local paths: mut {rules.Path} = {}
   for _, held in ipairs(order) do
     local letters: mut {string} = {}
-    for letter in pairs(held.letters) do letters[#letters + 1] = letter end
+    for letter in pairs(held.letters) do
+      letters[#letters + 1] = letter
+    end
     -- Each policy was checked above, so every grant holds a letter of LETTERS.
     local canonical = canonical_letters(table.concat(letters))
     if canonical == nil then
@@ -996,12 +1000,24 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
   end)
   -- The paths in order, then the calls, the hosts, the variables and the addresses in theirs.
   local grants: mut {rules.Grant} = {}
-  for _, grant in ipairs(paths) do grants[#grants + 1] = grant end
-  for _, promise in ipairs(promises) do grants[#grants + 1] = { calls = promise } end
-  for _, target in ipairs(connect) do grants[#grants + 1] = { connect = target } end
-  for _, name in ipairs(env) do grants[#grants + 1] = { env = name } end
-  for _, address in ipairs(loopback) do grants[#grants + 1] = { loopback = address } end
-  for _, cap in ipairs(caps) do grants[#grants + 1] = cap end
+  for _, grant in ipairs(paths) do
+    grants[#grants + 1] = grant
+  end
+  for _, promise in ipairs(promises) do
+    grants[#grants + 1] = { calls = promise }
+  end
+  for _, target in ipairs(connect) do
+    grants[#grants + 1] = { connect = target }
+  end
+  for _, name in ipairs(env) do
+    grants[#grants + 1] = { env = name }
+  end
+  for _, address in ipairs(loopback) do
+    grants[#grants + 1] = { loopback = address }
+  end
+  for _, cap in ipairs(caps) do
+    grants[#grants + 1] = cap
+  end
   -- `file` implies `proc`: written out, so the two spellings are one policy.
   local implied: rules.Isolate = "proc"
   local has_file, has_proc = false, false
@@ -1035,7 +1051,9 @@ local DEFAULT_OPEN_FILES <const> = 1024
 --- The members of `a` that `b` holds too, in `a`'s order.
 local function common<T is Key>(a: {T}, b: {T}): {T}
   local in_b: mut {T:boolean} = {}
-  for _, item in ipairs(b) do in_b[item] = true end
+  for _, item in ipairs(b) do
+    in_b[item] = true
+  end
   local out: mut {T} = {}
   for _, item in ipairs(a) do
     if in_b[item] == true then out[#out + 1] = item end
@@ -1155,8 +1173,12 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     grants[#grants + 1] = { loopback = address }
   end
   -- A cap of either layer holds the stack: what both allow is at most what each leaves.
-  for _, cap in ipairs(rules.caps(a)) do grants[#grants + 1] = cap end
-  for _, cap in ipairs(rules.caps(b)) do grants[#grants + 1] = cap end
+  for _, cap in ipairs(rules.caps(a)) do
+    grants[#grants + 1] = cap
+  end
+  for _, cap in ipairs(rules.caps(b)) do
+    grants[#grants + 1] = cap
+  end
   local function shown(value: integer?): string?
     if value == nil then return nil end
     return tostring(value)
@@ -1294,7 +1316,9 @@ function rules.with_connect(p: rules.Policy, connect: {string}): rules.Policy
   for _, grant in ipairs(p.grants or {}) do
     if not grant is rules.Connect then grants[#grants + 1] = grant end
   end
-  for _, target in ipairs(connect) do grants[#grants + 1] = { connect = target } end
+  for _, target in ipairs(connect) do
+    grants[#grants + 1] = { connect = target }
+  end
   local result: rules.Policy = {
     grants = grants, isolate = p.isolate,
     limits = p.limits, setup = p.setup,

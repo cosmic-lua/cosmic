@@ -446,7 +446,9 @@ local function handle(s: Session, message: protocol.Message): {string}
       end
     end
   elseif method == "textDocument/didSave" then
-    for _, publication in ipairs(publish.restaged(open_of(s))) do out[#out + 1] = publication end
+    for _, publication in ipairs(publish.restaged(open_of(s))) do
+      out[#out + 1] = publication
+    end
   elseif method == "textDocument/didClose" then
     local document = document_of(s, params)
     if document ~= nil then
@@ -505,7 +507,9 @@ end
 --- and the open documents, in the order of their URIs, and `input`, the messages not handled.
 local function handed_of(s: Session, input: string): handoff.Session
   local uris: mut {string} = {}
-  for uri in pairs(s.documents) do uris[#uris + 1] = uri end
+  for uri in pairs(s.documents) do
+    uris[#uris + 1] = uri
+  end
   table.sort(uris)
   local opened: mut {handoff.Document} = {}
   for _, uri in ipairs(uris) do
@@ -671,7 +675,9 @@ local function served(s: Session, frames: protocol.Frames,
     end)
     if told ~= nil then
       local noticed: mut {string} = { protocol.shown(2, told) }
-      for _, answer in ipairs(sending) do noticed[#noticed + 1] = answer end
+      for _, answer in ipairs(sending) do
+        noticed[#noticed + 1] = answer
+      end
       sending = noticed
     end
     local more = true

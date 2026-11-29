@@ -39,7 +39,9 @@ local function invoke_words(root: string, output: string, words: {string}): Chil
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["TMPDIR"] = Fs.dirname(output)
   local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local started = Test.cosmic(argv, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(30),

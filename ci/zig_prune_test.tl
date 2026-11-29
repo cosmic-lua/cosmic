@@ -151,8 +151,12 @@ local function test_a_core_change_prunes_the_old_core_alone(tmp: string)
     tostring(plan.manifests_seen) .. " " .. tostring(plan.outputs_seen))
 
   assert(ZigPrune.apply(plan))
-  for _, gone in ipairs(want_outputs) do assert(assert(Fs.status(gone)).exists ~= true, gone) end
-  for _, gone in ipairs(want_manifests) do assert(assert(Fs.status(gone)).exists ~= true, gone) end
+  for _, gone in ipairs(want_outputs) do
+    assert(assert(Fs.status(gone)).exists ~= true, gone)
+  end
+  for _, gone in ipairs(want_manifests) do
+    assert(assert(Fs.status(gone)).exists ~= true, gone)
+  end
   for _, kept in ipairs({ p .. "/o/" .. copies .. "/core/a.c", p .. "/o/" .. object .. "/a.o",
       p .. "/o/" .. core .. "/cosmic-core", p .. "/o/" .. dependencies .. "/dependencies.zig",
       p .. "/o/" .. runner .. "/build", g .. "/o/" .. libc .. "/libc.a", p .. "/h/timestamp" }) do

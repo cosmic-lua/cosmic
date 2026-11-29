@@ -21,7 +21,9 @@ local tick = 1767225600
 --- Runs git in `root`, as a commit `tick` seconds past the epoch, with no user or system config.
 local function git(args: {string})
   local argv: mut {string} = { program, "-C", root, "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false" }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local date = tostring(tick) .. " +0000"
   local result = assert(Child.run(argv, { stdout = "capture", stderr = "stdout",
     env = { PATH = Env.get("PATH") or "/usr/bin:/bin", HOME = work, GIT_CONFIG_NOSYSTEM = "1",

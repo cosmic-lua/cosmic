@@ -162,7 +162,9 @@ local prerequisites: {string: string} = {
 --- start, and the whole-tree check requires a CI leg to promise each.
 function c_functions.prerequisites(): mut {string: string}
   local out: mut {string: string} = {}
-  for key, name in pairs(prerequisites) do out[key] = name end
+  for key, name in pairs(prerequisites) do
+    out[key] = name
+  end
   return out
 end
 
@@ -236,7 +238,9 @@ function c_functions.sources(root: string, functions: {Coverage.Function}): {str
       local text, _ = Fs.read(root .. "/" .. fn.path)
       if text ~= nil then
         local lines: mut {string} = {}
-        for line in String.lines(text) do lines[#lines + 1] = line end
+        for line in String.lines(text) do
+          lines[#lines + 1] = line
+        end
         sources[fn.path] = lines
       end
     end
@@ -254,7 +258,9 @@ function c_functions.spans(functions: {Coverage.Function}, sources?: {string: {s
     starts[fn.path] = lines
     lines[#lines + 1] = fn.line
   end
-  for _, lines in pairs(starts) do table.sort(lines) end
+  for _, lines in pairs(starts) do
+    table.sort(lines)
+  end
   local out: mut {c_functions.Span} = {}
   for _, fn in ipairs(functions) do
     if fn.path:match("%.c$") ~= nil then
@@ -341,7 +347,9 @@ end
 --- whole suite entered, which the join of every share fails for.
 function c_functions.share_list(index: integer, count: integer, tally: c_functions.Tally): string
   local lines: mut {string} = { string.format("shard %d/%d", index, count) }
-  for _, key in ipairs(tally.unentered) do lines[#lines + 1] = key end
+  for _, key in ipairs(tally.unentered) do
+    lines[#lines + 1] = key
+  end
   return table.concat(lines, "\n") .. "\n"
 end
 

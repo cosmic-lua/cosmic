@@ -43,7 +43,9 @@ end
 --- `loopback`, as grants.
 local function curl_grants(target: string, loopback?: {string}): {Sandbox.Grant}
   local out: mut {Sandbox.Grant} = { { profile = "system" }, { connect = target } }
-  for _, address in ipairs(loopback or {}) do out[#out + 1] = { loopback = address } end
+  for _, address in ipairs(loopback or {}) do
+    out[#out + 1] = { loopback = address }
+  end
   return out
 end
 

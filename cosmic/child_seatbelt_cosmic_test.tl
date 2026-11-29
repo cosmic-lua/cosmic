@@ -27,7 +27,9 @@ Test.policy{
 --- its output captured.
 local function ran(chunk: string, policy: Sandbox.Policy, args?: {string}): Child.Result
   local argv: mut {string} = { (assert(Proc.executable())), "-e", chunk }
-  for _, word in ipairs(args or {}) do argv[#argv + 1] = word end
+  for _, word in ipairs(args or {}) do
+    argv[#argv + 1] = word
+  end
   local result, why = Child.run(argv, { policy = policy, stdout = "capture", stderr = "capture",
     stdin = "null", timeout_ns = Clock.seconds(60) })
   assert(result, why)

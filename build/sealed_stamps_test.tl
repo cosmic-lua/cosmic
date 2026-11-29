@@ -10,7 +10,9 @@ local test_key = require("build.test_key")
 --- requires, each with a source; `edit` runs on it before its stamps are bound, when given.
 local function database(edit?: string): Sqlite.Handle
   local db = assert(Sqlite.memory())
-  for _, statement in ipairs(schema.create("")) do assert(db:exec(statement)) end
+  for _, statement in ipairs(schema.create("")) do
+    assert(db:exec(statement))
+  end
   assert(db:exec("INSERT INTO modules (path, file, kind, source_hash, key, bytecode, tests, source) VALUES " ..
       "('build.pipeline', 'build/pipeline.tl', 'module', x'01', x'', x'', '', x'0a'), " ..
       "('build.reader', 'build/reader.tl', 'module', x'02', x'', x'', '', x'0b')"))

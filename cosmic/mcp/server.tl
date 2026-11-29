@@ -597,7 +597,9 @@ local function state_of(spec: McpServer.Spec): State
     by_prompt[p.prompt.name] = p
   end
   local offered: mut {string: boolean} = {}
-  for _, feature in ipairs(spec.offers or {}) do offered[feature] = true end
+  for _, feature in ipairs(spec.offers or {}) do
+    offered[feature] = true
+  end
   local page_size = spec.page_size or 100
   if page_size < 1 then refuse("page_size must be at least 1") end
   local ttl_ms = spec.ttl_ms or 0
@@ -728,7 +730,9 @@ end
 --- its `_meta`.
 local function result(self: State, fields: {string: Json.Value}): Json.Value
   local out: mut {string: Json.Value} = {}
-  for k, v in pairs(fields) do out[k] = v end
+  for k, v in pairs(fields) do
+    out[k] = v
+  end
   out["resultType"] = "complete"
   out["_meta"] = { [META_SERVER] = wire.implementation(self.spec.info) }
   return out
@@ -737,7 +741,9 @@ end
 --- `fields` made a result a client may keep, for `ttl_ms`.
 local function cacheable(self: State, fields: {string: Json.Value}, scope?: McpServer.CacheScope): Json.Value
   local out: mut {string: Json.Value} = {}
-  for k, v in pairs(fields) do out[k] = v end
+  for k, v in pairs(fields) do
+    out[k] = v
+  end
   out["ttlMs"] = self.ttl_ms
   out["cacheScope"] = scope or self.cache_scope
   return result(self, out)
@@ -963,7 +969,9 @@ local function list_tools(self: State, params: any): (Json.Value) | (nil, Refusa
   local w, wrong = window(self, params, #self.tools)
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
-  for i = w.first, w.last do out[#out + 1] = wire.tool(assert(self.tools[i]).tool) end
+  for i = w.first, w.last do
+    out[#out + 1] = wire.tool(assert(self.tools[i]).tool)
+  end
   local fields: mut {string: Json.Value} = { tools = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
   return cacheable(self, fields)
@@ -1025,7 +1033,9 @@ local function list_resources(self: State, params: any): (Json.Value) | (nil, Re
   local w, wrong = window(self, params, #self.resources)
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
-  for i = w.first, w.last do out[#out + 1] = wire.resource(assert(self.resources[i]).resource) end
+  for i = w.first, w.last do
+    out[#out + 1] = wire.resource(assert(self.resources[i]).resource)
+  end
   local fields: mut {string: Json.Value} = { resources = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
   return cacheable(self, fields)
@@ -1035,7 +1045,9 @@ local function list_templates(self: State, params: any): (Json.Value) | (nil, Re
   local w, wrong = window(self, params, #self.templates)
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
-  for i = w.first, w.last do out[#out + 1] = wire.template(assert(self.templates[i])) end
+  for i = w.first, w.last do
+    out[#out + 1] = wire.template(assert(self.templates[i]))
+  end
   local fields: mut {string: Json.Value} = { resourceTemplates = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
   return cacheable(self, fields)
@@ -1080,7 +1092,9 @@ local function list_prompts(self: State, params: any): (Json.Value) | (nil, Refu
   local w, wrong = window(self, params, #self.prompts)
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
-  for i = w.first, w.last do out[#out + 1] = wire.prompt(assert(self.prompts[i]).prompt) end
+  for i = w.first, w.last do
+    out[#out + 1] = wire.prompt(assert(self.prompts[i]).prompt)
+  end
   local fields: mut {string: Json.Value} = { prompts = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
   return cacheable(self, fields)
@@ -1270,7 +1284,9 @@ local LISTEN_PARAMS <const>: Shape.Typed<ListenParams> = Shape.record_of("Listen
 --- A notice of `method` with `params` for `listener`, its id in the `_meta`.
 local function notice(listener: Listener, method: string, params?: {string: Json.Value}): string
   local out: mut {string: Json.Value} = {}
-  for k, v in pairs(params or {}) do out[k] = v end
+  for k, v in pairs(params or {}) do
+    out[k] = v
+  end
   out["_meta"] = { [META_SUBSCRIPTION] = listener.id }
   return wire.notification(method, out)
 end
@@ -2407,7 +2423,9 @@ end
 function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
   local name = spec.tool.name
   local argv: mut {string} = {}
-  for _, word in ipairs(spec.argv) do argv[#argv + 1] = word end
+  for _, word in ipairs(spec.argv) do
+    argv[#argv + 1] = word
+  end
   if argv[1] == nil or argv[1] == "" then
     refuse("command: " .. name .. ": argv names no program")
   end
@@ -2486,7 +2504,9 @@ local function scopes_of(claims: {string: Json.Value}): {string}
   local out: mut {string} = {}
   local scope = claims["scope"]
   if scope is string then
-    for each in scope:gmatch("%S+") do out[#out + 1] = each end
+    for each in scope:gmatch("%S+") do
+      out[#out + 1] = each
+    end
     return out
   end
   for _, each in ipairs(Json.array_of(claims["scp"]) or {}) do

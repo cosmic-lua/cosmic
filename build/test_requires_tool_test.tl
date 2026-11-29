@@ -49,7 +49,9 @@ local function run(root: string, extra?: {string:string}): string, integer
   env["COSMIC_SANDBOX"] = nil
   env["COSMIC_CI_REQUIRE_SANDBOX"] = nil
   env["COSMIC_TEST_PROMISES"], env["COSMIC_TEST_LEG"] = nil, nil
-  for name, value in pairs(extra or {}) do env[name] = value end
+  for name, value in pairs(extra or {}) do
+    env[name] = value
+  end
   local started = Test.cosmic({ "test" }, {
     cwd = root, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(90),
   })
@@ -217,7 +219,9 @@ error("a module with an absent requirement must not load")
   for _, held in ipairs(modes) do
     local extra: mut {string:string} = { COSMIC_TEST_PLATFORM = "other", COSMIC_TEST_LEG = "linux-test",
       COSMIC_TEST_PROMISES = "sandbox,nest" }
-    for name, value in pairs(held) do extra[name] = value end
+    for name, value in pairs(held) do
+      extra[name] = value
+    end
     local out, code = run(root, extra)
     assert(code ~= 0, out)
     assert(out:find("FAIL  linux_test test_a: ", 1, true) and out:find("requires nest: nest: ", 1, true) and

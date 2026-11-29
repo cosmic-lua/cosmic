@@ -19,7 +19,9 @@ local function same_in_pieces(fresh: function(): function(string): string, input
   end
   local feed = fresh()
   local last = ""
-  for at = 1, #input do last = feed(input:sub(at, at)) end
+  for at = 1, #input do
+    last = feed(input:sub(at, at))
+  end
   assert(#input == 0 or last == whole, ("%q a byte at a time answers %s, whole %s"):format(input, last, whole))
   return whole
 end

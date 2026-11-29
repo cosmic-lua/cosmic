@@ -43,7 +43,9 @@ local class Fake is CeilingsBase.Source
     local files = self.files
     if files == nil then return nil end
     local out: mut {string: boolean} = {}
-    for path in pairs(files) do out[path] = true end
+    for path in pairs(files) do
+      out[path] = true
+    end
     return out
   end
   function blobs(self, _base: string, wanted: {string}): {string: string}?
@@ -51,7 +53,9 @@ local class Fake is CeilingsBase.Source
     local files = self.files
     if files == nil then return nil end
     local out: mut {string: string} = {}
-    for _, path in ipairs(wanted) do out[path] = files[path] or "" end
+    for _, path in ipairs(wanted) do
+      out[path] = files[path] or ""
+    end
     return out
   end
 end
@@ -77,7 +81,9 @@ end
 --- A branch push's environment in CI, with `extra` set.
 local function ci(extra: {string:string}): {string:string}
   local env: mut {string:string} = { GITHUB_ACTIONS = "true", COSMIC_CI_EVENT = "push", GITHUB_REF = "refs/heads/feature" }
-  for name, value in pairs(extra) do env[name] = value end
+  for name, value in pairs(extra) do
+    env[name] = value
+  end
   return env
 end
 

@@ -16,7 +16,9 @@ end
 --- Text of up to `most` lines drawn from `kinds` distinct lines, with no final newline in a quarter of them.
 local function text_of(draw: function(integer): integer, most: integer, kinds: integer): string
   local lines: mut {string} = {}
-  for _ = 1, draw(most + 1) - 1 do lines[#lines + 1] = "line " .. tostring(draw(kinds)) end
+  for _ = 1, draw(most + 1) - 1 do
+    lines[#lines + 1] = "line " .. tostring(draw(kinds))
+  end
   local body = table.concat(lines, "\n")
   if #lines > 0 and draw(4) > 1 then body = body .. "\n" end
   return body
@@ -64,7 +66,9 @@ local function shortest(old: string, new: string): integer
   end
   local a, b = split(old), split(new)
   local prev: mut {integer: integer} = {}
-  for j = 0, #b do prev[j + 1] = 0 end
+  for j = 0, #b do
+    prev[j + 1] = 0
+  end
   for i = 1, #a do
     local row: mut {integer: integer} = { [1] = 0 }
     for j = 1, #b do
@@ -272,7 +276,9 @@ end
 local function time_diff(b: Bench.B, old: string, new: string)
   b.bytes = #old + #new
   b.reset()
-  for _ = 1, b.n do local _ = Diff.unified(Diff.lines(old, new)) end
+  for _ = 1, b.n do
+    local _ = Diff.unified(Diff.lines(old, new))
+  end
 end
 
 --- `n` code-like lines, and the same with about `permille` in a thousand of them edited.
@@ -311,7 +317,9 @@ local function time_apply(b: Bench.B, old: string, new: string)
   local hunks = Diff.lines(old, new)
   b.bytes = #old
   b.reset()
-  for _ = 1, b.n do assert(Diff.apply(old, hunks).text ~= nil) end
+  for _ = 1, b.n do
+    assert(Diff.apply(old, hunks).text ~= nil)
+  end
 end
 
 --- Bench: apply the edits of 2000 lines, 2 percent of them edited.
@@ -411,7 +419,9 @@ local function test_apply_makes_the_new_text_and_reverse_makes_the_old()
     local hunks = Diff.lines(old, new, { context = draw(4) - 1 })
     local forward = Diff.apply(old, hunks)
     assert(forward.text == new and #forward.rejects == 0)
-    for _, p in ipairs(forward.placed) do assert(p.offset == 0 and p.fuzz == 0) end
+    for _, p in ipairs(forward.placed) do
+      assert(p.offset == 0 and p.fuzz == 0)
+    end
     assert(Diff.apply(new, hunks, { reverse = true }).text == old)
     assert(Diff.apply(new, Diff.reverse(hunks)).text == old)
   end

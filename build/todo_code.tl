@@ -130,7 +130,9 @@ end
 --- @param rows the TODOs
 function Code.oldest(rows: {Code.Row}): {Code.Row}
   local out: mut {Code.Row} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = row end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = row
+  end
   table.sort(out, function(a: Code.Row, b: Code.Row): boolean
     local da, db = (if a.date == "" then "9999" else a.date end), (if b.date == "" then "9999" else b.date end)
     if da ~= db then return da < db end

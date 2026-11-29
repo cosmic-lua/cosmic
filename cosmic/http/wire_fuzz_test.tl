@@ -211,7 +211,9 @@ local function transcript(data: string, sizes: {integer}): string
     Fuzz.label("head")
     if count == 2 then Fuzz.label("second pipelined request") end
     local names: mut {string} = {}
-    for name in pairs(head.headers) do names[#names + 1] = name end
+    for name in pairs(head.headers) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     local fields: mut {string} = { head.method, head.target, head.path, head.query, head.version,
       tostring(head.length), tostring(head.chunked), tostring(head.close), tostring(head.continue) }
@@ -243,7 +245,9 @@ local function gen_bytes(src: Fuzz.Source): string
     draw_request(src, fields)
   end
   local parts: mut {string} = {}
-  for _, r in ipairs(requests_of(fields)) do parts[#parts + 1] = written(r) end
+  for _, r in ipairs(requests_of(fields)) do
+    parts[#parts + 1] = written(r)
+  end
   local data = table.concat(parts)
   if src:int(0, 2) == 0 then data = Fuzz.mutate(src, data, 4) end
   local packed: mut {string} = { data }
@@ -287,7 +291,9 @@ local function fuzz_any_chunking_reads_the_same(): Fuzz.Target
       local cut = transcript(data, sizes)
       if whole ~= cut then return false, "whole:\n" .. whole .. "\ncut:\n" .. cut end
       local bytewise: mut {integer} = {}
-      for i = 1, #data do bytewise[i] = 1 end
+      for i = 1, #data do
+        bytewise[i] = 1
+      end
       local single = transcript(data, bytewise)
       if whole ~= single then
         return false, "whole:\n" .. whole .. "\na byte at a time:\n" .. single
@@ -420,7 +426,9 @@ local function fuzz_a_reply_is_framed_as_its_status_and_method_say(): Fuzz.Targe
       if kind == SHORT then reply.body, reply.length = Stream.from_string(text), #text + 3 end
       if cookies > 0 then
         local list: mut {string} = {}
-        for i = 1, cookies do list[i] = ("c%d=v; Expires=Wed, 21 Oct 2026"):format(i) end
+        for i = 1, cookies do
+          list[i] = ("c%d=v; Expires=Wed, 21 Oct 2026"):format(i)
+        end
         reply_headers["Set-Cookie"] = list
       end
       local declared: integer? = nil

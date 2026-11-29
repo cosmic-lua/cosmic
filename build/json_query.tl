@@ -252,7 +252,9 @@ end
 
 local function sorted_keys<T>(t: {string:T}): {string}
   local keys: mut {string} = {}
-  for key in pairs(t) do keys[#keys + 1] = key end
+  for key in pairs(t) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   return keys
 end

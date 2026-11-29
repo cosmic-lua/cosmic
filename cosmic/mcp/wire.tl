@@ -522,7 +522,9 @@ function wire.challenge(header: string): wire.Challenge?
   local said = params["scope"]
   if said ~= nil then
     local list: mut {string} = {}
-    for each in said:gmatch("%S+") do list[#list + 1] = each end
+    for each in said:gmatch("%S+") do
+      list[#list + 1] = each
+    end
     scope = list
   end
   return { resource_metadata = params["resource_metadata"], scope = scope, error = params["error"] }
@@ -605,7 +607,9 @@ end
 --- `list` as a JSON array of strings.
 function wire.strings(list: {string}): Json.Value
   local out: mut {Json.Value} = {}
-  for i, s in ipairs(list) do out[i] = s end
+  for i, s in ipairs(list) do
+    out[i] = s
+  end
   return Json.array(out)
 end
 
@@ -629,7 +633,9 @@ local function annotations(a?: Mcp.Annotations): Json.Value?
   local o: mut {string: Json.Value} = {}
   if a.audience ~= nil then
     local roles: mut {string} = {}
-    for i, role in ipairs(a.audience) do roles[i] = role end
+    for i, role in ipairs(a.audience) do
+      roles[i] = role
+    end
     put(o, "audience", strings(roles))
   end
   put(o, "priority", a.priority)
@@ -674,7 +680,9 @@ end
 
 local function content_list(list: {Mcp.Content}): Json.Value
   local out: mut {Json.Value} = {}
-  for i, c in ipairs(list) do out[i] = content(c) end
+  for i, c in ipairs(list) do
+    out[i] = content(c)
+  end
   return Json.array(out)
 end
 
@@ -764,7 +772,9 @@ end
 --- `values`, each made a value by `each`, as a JSON array.
 function wire.list<T>(values: {T}, each: function(T): Json.Value): Json.Value
   local out: mut {Json.Value} = {}
-  for i, v in ipairs(values) do out[i] = each(v) end
+  for i, v in ipairs(values) do
+    out[i] = each(v)
+  end
   return Json.array(out)
 end
 
@@ -1023,7 +1033,9 @@ function wire.completing(c: Mcp.Completing): ({string: Json.Value}) | (nil, Fail
   local context = c.context
   if context ~= nil then
     local arguments: mut {string: Json.Value} = {}
-    for k, v in pairs(context) do arguments[k] = v end
+    for k, v in pairs(context) do
+      arguments[k] = v
+    end
     params["context"] = { arguments = arguments }
   end
   return params
@@ -1053,7 +1065,9 @@ end
 --- [`Mcp.MAX_COMPLETIONS`] values, and `hasMore` where it held more.
 function wire.completion(c: Mcp.Completion): {string: Json.Value}
   local values: mut {string} = {}
-  for i = 1, math.min(#c.values, Mcp.MAX_COMPLETIONS) do values[i] = assert(c.values[i]) end
+  for i = 1, math.min(#c.values, Mcp.MAX_COMPLETIONS) do
+    values[i] = assert(c.values[i])
+  end
   local fields: mut {string: Json.Value} = { values = wire.strings(values) }
   -- A total is never below the values given, nor below 0; one left out is known where the values are cut.
   local total = c.total

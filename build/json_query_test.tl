@@ -64,7 +64,9 @@ end
 
 local function test_describe_a_long_array_is_one_merged_shape()
   local made: mut {Json.Value} = {}
-  for i = 1, 5000 do made[i] = { id = i, tag = "t" } end
+  for i = 1, 5000 do
+    made[i] = { id = i, tag = "t" }
+  end
   local items = Json.array(made)
   assert(json_query.describe(items) == "[5000 x {id: number, tag: string}]")
   local cycle: {any:any} = {} -- declared: key_type
@@ -146,7 +148,9 @@ local function test_flatten_stops_at_max_depth_naming_the_pointer()
   local _, empty_err = json_query.flatten(decoded('[[[]]]'), { max_depth = 2 })
   assert(empty_err:find('pointer "/0/0"', 1, true), empty_err)
   local deep: any = 1 -- checked: any_use
-  for _ = 1, 100 do deep = { deep } end -- checked: any_use
+  for _ = 1, 100 do
+    deep = { deep } -- checked: any_use
+  end
   local _, default_err = json_query.flatten(deep)
   assert(default_err:find("max_depth 64", 1, true), default_err)
   assert(json_query.flatten(deep, { max_depth = 200 }) ~= nil)
@@ -201,7 +205,9 @@ end
 local function counted(value: any, counter: Counter): any
   if not (value is {any:any}) then return value end -- declared: key_type
   local copy: mut {any:any} = {} -- declared: key_type
-  for key, member in pairs(value) do copy[key] = counted(member, counter) end -- checked: any_use
+  for key, member in pairs(value) do -- checked: any_use
+    copy[key] = counted(member, counter)
+  end
   local walk_copy = function(): function(): (any, any)
     counter.walked = counter.walked + 1
     local at = { value = nil as any } -- checked: cast_refused
@@ -216,7 +222,9 @@ end
 
 local function test_flatten_of_a_large_document_lays_out_each_container_once()
   local rows: mut {any} = {}
-  for i = 1, 25000 do rows[#rows + 1] = { id = i, tags = { "a", "b" }, ["in"] = { id = -i } } end -- checked: literal_shape
+  for i = 1, 25000 do
+    rows[#rows + 1] = { id = i, tags = { "a", "b" }, ["in"] = { id = -i } } -- checked: literal_shape
+  end
   local counter: Counter = { walked = 0 }
   local leaves = assert(json_query.flatten(counted({ rows = Json.array(rows) }, counter))) -- checked: not_assignable
   assert(#leaves == 100000, #leaves)

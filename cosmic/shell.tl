@@ -181,7 +181,9 @@ end
 --- How often each of `keys` is in it, as `sort | uniq -c` counts.
 function Shell.uniq(keys: {string}): {string: integer}
   local out: mut {string: integer} = {}
-  for _, key in ipairs(keys) do out[key] = (out[key] or 0) + 1 end
+  for _, key in ipairs(keys) do
+    out[key] = (out[key] or 0) + 1
+  end
   return out
 end
 
@@ -190,7 +192,9 @@ end
 --- where given.
 function Shell.top(counts: {string: integer}, most?: integer): mut {Shell.Count}
   local out: mut {Shell.Count} = {}
-  for key, count in pairs(counts) do out[#out + 1] = { key = key, count = count } end
+  for key, count in pairs(counts) do
+    out[#out + 1] = { key = key, count = count }
+  end
   table.sort(out, function(a: Shell.Count, b: Shell.Count): boolean
     if a.count ~= b.count then return a.count > b.count end
     return a.key < b.key
@@ -209,9 +213,13 @@ function Shell.sort(list: {string}, by?: function(string): string): mut {string}
   -- In C with no key: table.sort took 21 ms on 16k lines, sort(1) 7 ms with its start.
   if by == nil then return raw.sort(list) end
   local out: mut {string} = {}
-  for _, v in ipairs(list) do out[#out + 1] = v end
+  for _, v in ipairs(list) do
+    out[#out + 1] = v
+  end
   local keys: mut {string: string} = {}
-  for _, v in ipairs(out) do keys[v] = by(v) end
+  for _, v in ipairs(out) do
+    keys[v] = by(v)
+  end
   table.sort(out, function(a: string, b: string): boolean
     local ka, kb = keys[a] or a, keys[b] or b
     if ka ~= kb then return ka < kb end
@@ -251,10 +259,14 @@ end
 --- key `by` gives each item where given; ties by the whole item.
 function Shell.version_sort(list: {string}, by?: function(string): string): mut {string}
   local out: mut {string} = {}
-  for _, v in ipairs(list) do out[#out + 1] = v end
+  for _, v in ipairs(list) do
+    out[#out + 1] = v
+  end
   local keys: mut {string: string} = {}
   if by ~= nil then
-    for _, v in ipairs(out) do keys[v] = by(v) end
+    for _, v in ipairs(out) do
+      keys[v] = by(v)
+    end
   end
   table.sort(out, function(a: string, b: string): boolean
     local ka, kb = keys[a] or a, keys[b] or b

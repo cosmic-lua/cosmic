@@ -47,7 +47,9 @@ end
 local function test_a_worker_that_nests_confines_a_child_on_the_same_database()
   local relaunch = sealed_or_skip()
   local argv: mut {string} = {}
-  for i, word in ipairs(relaunch.argv) do argv[i] = word end
+  for i, word in ipairs(relaunch.argv) do
+    argv[i] = word
+  end
   argv[#argv + 1] = "-e"
   argv[#argv + 1] = [[
 local Store = require("cosmic.store")

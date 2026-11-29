@@ -258,7 +258,9 @@ end
 --- begins with the counts of the epochs that had no token.
 local function counted(n: integer): mut {string}
   local retired: mut {string} = {}
-  for i = 1, n do retired[i] = tostring(i) end
+  for i = 1, n do
+    retired[i] = tostring(i)
+  end
   return retired
 end
 
@@ -276,7 +278,9 @@ end
 --- `retired` as.
 local function applied(line: string, append: string?, retired: {string}): string, {string}
   local after: mut {string} = {}
-  for i, token in ipairs(retired) do after[i] = token end
+  for i, token in ipairs(retired) do
+    after[i] = token
+  end
   if append ~= nil then after[#after + 1] = assert(append:match('^  "(%x+)",$'), append) end
   return assert(line:match('^harness_epoch%.epoch = "(.*)"$'), line), after
 end
@@ -345,7 +349,9 @@ local function test_the_harness_holds_what_it_runs_requires()
   local found, trouble = test_key.harness(db)
   assert(found ~= nil, trouble)
   local named: mut {string:boolean} = {}
-  for _, name in ipairs(found.names) do named[name] = true end
+  for _, name in ipairs(found.names) do
+    named[name] = true
+  end
   named["build.harness_epoch"] = true
   local by_value = assert(test_key.value_imports(db))
   local tree: mut {string:boolean} = {}
@@ -392,7 +398,9 @@ local function test_what_is_split_off_a_module_of_the_harness_is_held()
   local by_value = assert(test_key.value_imports(db))
   local _, _ = db:close()
   local named: mut {string:boolean} = {}
-  for _, name in ipairs(found.names) do named[name] = true end
+  for _, name in ipairs(found.names) do
+    named[name] = true
+  end
   assert(named["cosmic.sandbox.policy"] == true, "cosmic.sandbox.policy is not held")
   local unheld: mut {string} = {}
   for _, name in ipairs(found.names) do
@@ -413,7 +421,9 @@ local function test_what_is_split_off_a_module_of_the_harness_is_held()
   -- that the harness now holds, is stale.
   local required: mut {string:boolean} = {}
   for _, name in ipairs(found.names) do
-    for _, wanted in ipairs(by_value[name] or {}) do required[wanted] = true end
+    for _, wanted in ipairs(by_value[name] or {}) do
+      required[wanted] = true
+    end
   end
   local stale: mut {string} = {}
   for wanted in pairs(unheld_split) do
@@ -483,7 +493,9 @@ local function test_value_imports_follows_every_spelling_of_a_require()
   local by_value = assert(test_key.value_imports(db))
   local _, _ = db:close()
   local kept: mut {string:boolean} = {}
-  for _, name in ipairs(by_value["build.x"] or {}) do kept[name] = true end
+  for _, name in ipairs(by_value["build.x"] or {}) do
+    kept[name] = true
+  end
   assert(kept["cosmic.fs"] == true and kept["cosmic.env"] == true, "a require's spelling dropped its edge")
   assert(kept["cosmic.child"] ~= true, "an edge the bytecode does not name was followed")
   assert((by_value["build.y"] or {})[1] == "cosmic.time")

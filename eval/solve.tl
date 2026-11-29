@@ -152,8 +152,12 @@ function Solve.environment(host: {string:string}, arena: string, extra: {string}
     if value ~= nil then env[name] = value end
   end
   local path = { arena .. "/bin" }
-  for _, dir in ipairs(extra) do path[#path + 1] = dir end
-  for _, dir in ipairs({ "/usr/local/bin", "/usr/bin", "/bin" }) do path[#path + 1] = dir end
+  for _, dir in ipairs(extra) do
+    path[#path + 1] = dir
+  end
+  for _, dir in ipairs({ "/usr/local/bin", "/usr/bin", "/bin" }) do
+    path[#path + 1] = dir
+  end
   env["PATH"] = table.concat(path, ":")
   env["HOME"] = arena .. "/home"
   env["CLAUDE_CONFIG_DIR"] = arena .. "/config"
@@ -183,7 +187,9 @@ function Solve.program(resolved: string, head: string,
   local line = head:match("^#!%s*([^\n]*)")
   if line == nil then return nil, resolved .. " is neither an executable nor a script" end
   local words: mut {string} = {}
-  for word in line:gmatch("%S+") do words[#words + 1] = word end
+  for word in line:gmatch("%S+") do
+    words[#words + 1] = word
+  end
   local name = words[1]
   if name ~= nil and name:match("/env$") ~= nil then name = words[2] end
   if name == nil then return nil, resolved .. ": no interpreter on its #! line" end
@@ -206,11 +212,17 @@ function Solve.unveil(arena: string, program: Solve.Program, host_reads: {string
     seen[path] = true
     reads[#reads + 1] = path
   end
-  for _, path in ipairs(host_reads) do add(path) end
-  for _, path in ipairs(program.reads) do add(path) end
+  for _, path in ipairs(host_reads) do
+    add(path)
+  end
+  for _, path in ipairs(program.reads) do
+    add(path)
+  end
   add(arena .. "/bin")
   local writes: mut {string} = {}
-  for _, sub in ipairs(writable) do writes[#writes + 1] = arena .. "/" .. sub end
+  for _, sub in ipairs(writable) do
+    writes[#writes + 1] = arena .. "/" .. sub
+  end
   return { reads = reads, writes = writes }
 end
 
@@ -219,12 +231,16 @@ end
 --- credential files.
 function Solve.host_reads(env: {string:string}): {string}
   local reads: mut {string} = {}
-  for _, path in ipairs(system) do reads[#reads + 1] = path end
+  for _, path in ipairs(system) do
+    reads[#reads + 1] = path
+  end
   for _, name in ipairs(files_named) do
     local path = env[name]
     if path ~= nil and path:sub(1, 1) == "/" then reads[#reads + 1] = path end
   end
-  for _, path in ipairs(credentials) do reads[#reads + 1] = path end
+  for _, path in ipairs(credentials) do
+    reads[#reads + 1] = path
+  end
   return reads
 end
 
@@ -373,7 +389,9 @@ function Solve.main(argv: {string}): integer
     outputs[#outputs + 1] = out
   end
   local command: mut {string} = { resolved }
-  for _, word in ipairs(Solve.arguments(prompt, options)) do command[#command + 1] = word end
+  for _, word in ipairs(Solve.arguments(prompt, options)) do
+    command[#command + 1] = word
+  end
   local wrote, wtrouble = Fs.write(arena .. "/started_at", now())
   if not wrote then
     complain(tostring(wtrouble))
@@ -392,7 +410,9 @@ function Solve.main(argv: {string}): integer
     timeout_ns = Clock.seconds(options.timeout),
     sandbox = { unveil = unveil },
   })
-  for _, out in ipairs(outputs) do local _, _ = Fs.close(out) end
+  for _, out in ipairs(outputs) do
+    local _, _ = Fs.close(out)
+  end
   local status: integer
   if result ~= nil then
     status = Solve.status(result)

@@ -98,7 +98,9 @@ local function test_the_hits_of_a_load_reported_again_are_one_table()
   assert(assert(other.load_hits["build.a"])[6] == true and assert(other.load_hits["build.a"])[5] == nil)
   assert(assert(first.load_hits["build.b"])[11] == true)
   -- More loads than are remembered: the first is forgotten, and read again into what it held.
-  for line = 100, 120 do assert(worker.decode(worker.encode(reported(line, 7)))) end
+  for line = 100, 120 do
+    assert(worker.decode(worker.encode(reported(line, 7))))
+  end
   local late = assert(worker.decode(worker.encode(reported(5, 7))))
   assert(late.load_hits ~= first.load_hits, "a load is remembered past the newest few")
   assert(assert(late.load_hits["build.a"])[5] == true and assert(late.load_hits["build.a"])[3] == true)
@@ -131,7 +133,9 @@ end
 local function test_hits_are_written_as_runs_of_lines_and_read_back_whole()
   local report = passing({})
   local dense: mut {integer:boolean} = {}
-  for line = 16777217, 16777300 do dense[line] = true end
+  for line = 16777217, 16777300 do
+    dense[line] = true
+  end
   dense[16777250] = nil
   local sparse: {integer:boolean} = { [1] = true, [2] = true, [900] = true, [40000] = true }
   report.load_hits = { ["build.a"] = dense, ["build.b"] = sparse }
@@ -319,7 +323,9 @@ end
 local function test_a_nesting_worker_is_handed_no_descriptor_of_the_program()
   local function started(promises: {Sandbox.Promise}): worker.Command
     local grants: mut {Sandbox.Grant} = {}
-    for _, call in ipairs(promises) do grants[#grants + 1] = { calls = call } end
+    for _, call in ipairs(promises) do
+      grants[#grants + 1] = { calls = call }
+    end
     return worker.invocation({
       start = { argv = { "/core", "--artifact", "/a" },
         env = { COSMIC_PORTABLE_ARTIFACT_FD = "254", COSMIC_PORTABLE_CORE_FD = "255",

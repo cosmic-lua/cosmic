@@ -348,7 +348,9 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
       return nil, tostring(rows_trouble)
     end
     local names: mut {string} = {}
-    for _, row in ipairs(rows) do names[#names + 1] = row:text(1) end
+    for _, row in ipairs(rows) do
+      names[#names + 1] = row:text(1)
+    end
     return names, ""
   end
   -- What [`Store.source`] returns: a declaration's source ahead of a
@@ -661,7 +663,9 @@ local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
   end
   local db = handle.db
   local roots: mut {string} = {}
-  for _, name in ipairs(analyzer_roots) do roots[#roots + 1] = name end
+  for _, name in ipairs(analyzer_roots) do
+    roots[#roots + 1] = name
+  end
   local found, trouble = db:rows(
     "SELECT DISTINCT source_hash FROM inputs WHERE " .. analysis_schema.not_declaration("kind") .. " " ..
       "AND path IN (SELECT value FROM json_each(?1)) ORDER BY source_hash",
@@ -669,7 +673,9 @@ local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
   if found == nil then return nil, tostring(trouble) end
   if #found == 0 then return "", "" end
   local root_hashes: mut {string} = {}
-  for _, row in ipairs(found) do root_hashes[#root_hashes + 1] = row:text(1) end
+  for _, row in ipairs(found) do
+    root_hashes[#root_hashes + 1] = row:text(1)
+  end
   local hashes: mut {string} = {}
   local fresh: mut {string:boolean} = {}
   for _, source in ipairs(sources) do
@@ -680,14 +686,18 @@ local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
     "SELECT path, source_hash FROM inputs WHERE " .. analysis_schema.not_declaration("kind"))
   if planned == nil then return nil, tostring(planned_trouble) end
   local hash_of: mut {string:string} = {}
-  for _, row in ipairs(planned) do hash_of[row:text(1)] = row:text(2) end
+  for _, row in ipairs(planned) do
+    hash_of[row:text(1)] = row:text(2)
+  end
   -- A module the roots reach through `guessed`, and through the rows
   -- the tables hold of what is parsed already, of which `guessed` has
   -- no parse: "" for none.
   local function unguessed(guessed: {string:{string}}): string?, string
     local reached: mut {string:boolean} = {}
     local stack: mut {string} = {}
-    for _, name in ipairs(roots) do stack[#stack + 1] = name end
+    for _, name in ipairs(roots) do
+      stack[#stack + 1] = name
+    end
     while #stack > 0 do
       local name = table.remove(stack)
       local hash = if name ~= nil then hash_of[name] else nil end
@@ -705,7 +715,9 @@ local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
             names[#names + 1] = first -- checked: view_written
           end
         end
-        for _, next_name in ipairs(names) do stack[#stack + 1] = next_name end
+        for _, next_name in ipairs(names) do
+          stack[#stack + 1] = next_name
+        end
       end
     end
     return "", ""
@@ -800,7 +812,9 @@ local function parse_at_once(handle: work.Handle, tally: importer.Parses, made: 
   if staged == nil then return end
   local fanned = fan_parses(#fresh, function(copy: integer, copies: integer): {importer.Shared.ParseMade}
     local own_db = assert(Sqlite.memory())
-    for _, statement in ipairs(analysis_schema.statements) do assert(own_db:exec(statement)) end
+    for _, statement in ipairs(analysis_schema.statements) do
+      assert(own_db:exec(statement))
+    end
     local mine: mut {derivation.Fresh} = {}
     for index = copy, #fresh, copies do
       mine[#mine + 1] = assert(fresh[index], "an index within the list is a source")
@@ -1327,7 +1341,9 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   c.held_out[path] = true
   c.failed[path] = true
   local resting: mut {integer} = {}
-  for _, position in ipairs(roots_of[path] or {}) do resting[#resting + 1] = position end
+  for _, position in ipairs(roots_of[path] or {}) do
+    resting[#resting + 1] = position
+  end
   resting[#resting + 1] = #refusals
   roots_of[path] = resting
   c.roots_by_file[file] = resting
@@ -1510,7 +1526,9 @@ local function fan_out(c: Compiling, cache: Cache, shared: importer.Shared)
       local stopped = false
       -- Where each module the copies are to compile comes among them.
       local place: mut {string:integer} = {}
-      for index, m in ipairs(due) do place[m.path] = index end
+      for index, m in ipairs(due) do
+        place[m.path] = index
+      end
       local leaning: mut {string:boolean} = {}
       --- Whether the module at `path` requires, directly or not, one that does not build.
       local function leans(path: string): boolean
@@ -1531,7 +1549,9 @@ local function fan_out(c: Compiling, cache: Cache, shared: importer.Shared)
       -- In this process: the modules the copies are to compile, those said to have compiled, and those said not to,
       -- in the order they were said, each with its file and why.
       local awaited: mut {string:boolean} = {}
-      for _, m in ipairs(due) do awaited[m.path] = true end
+      for _, m in ipairs(due) do
+        awaited[m.path] = true
+      end
       local compiled_now: mut {string:boolean} = {}
       -- Those a copy said it left uncompiled, since each requires one that did not compile.
       local left_now: mut {string:boolean} = {}
@@ -2012,7 +2032,9 @@ local function compile_derived(handle: work.Handle, tool: string,
     -- A `global` of a module is refused by the parser as that module's own (`global_in_program`), so one that reaches
     -- here is a declaration file's, which no one module owns: it stops the tree.
     local lines: mut {string} = {}
-    for _, one in ipairs(globals) do lines[#lines + 1] = one.message end
+    for _, one in ipairs(globals) do
+      lines[#lines + 1] = one.message
+    end
     if outcome ~= nil then outcome.refused = true end
     return nil, table.concat(lines, "\n")
   end

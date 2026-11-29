@@ -110,7 +110,9 @@ local function docker(env: {string:string}, words: {string},
   -- checkout's root it runs in.
   found = assert(Fs.absolute(found))
   local argv: mut {string} = { found }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local cwd = required(env, "GITHUB_WORKSPACE")
   local options: Child.Options
   if capture == true then

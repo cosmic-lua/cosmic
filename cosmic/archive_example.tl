@@ -43,7 +43,9 @@ function Example.create()
   assert(w:close())
 
   local entries = assert(Archive.list(path))
-  for _, entry in ipairs(entries) do print(entry.path, entry.kind, entry.size) end
+  for _, entry in ipairs(entries) do
+    print(entry.path, entry.kind, entry.size)
+  end
   local page = assert(entries[2])
   assert(#entries == 2 and page.path == "site/index.html" and page.size == 14)
   assert(Fs.remove_tree(dir))
@@ -60,7 +62,9 @@ function Example.list()
 
   local reader = assert(Archive.open(Stream.from_string(out:result())))
   local entries = assert(Archive.list(reader))
-  for _, entry in ipairs(entries) do print(entry.path, entry.kind, entry.size) end
+  for _, entry in ipairs(entries) do
+    print(entry.path, entry.kind, entry.size)
+  end
   local readme, docs = assert(entries[1]), assert(entries[2])
   assert(#entries == 2 and readme.path == "README" and docs.kind == "dir")
 end

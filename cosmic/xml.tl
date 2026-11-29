@@ -220,7 +220,9 @@ end
 --- `end` comes, and the ones inside it with it, never returned apart.
 function Xml.subtrees(path?: string): Xml.Subtrees
   local segments: mut {string} = {}
-  for segment in (path or ""):gmatch("[^/]+") do segments[#segments + 1] = segment end
+  for segment in (path or ""):gmatch("[^/]+") do
+    segments[#segments + 1] = segment
+  end
   if #segments == 0 then segments[1] = "*" end
   local made: PathSubtrees = { path = segments, names = {}, building = {} }
   return made
@@ -302,8 +304,12 @@ function Xml.events(text: string, opts?: Xml.Options): ({Xml.Event}) | (nil, Fai
   local last, finish_trouble = p:finish()
   if last == nil then return nil, placed(finish_trouble) end
   local all: mut {Xml.Event} = {}
-  for _, e in ipairs(events) do all[#all + 1] = e end
-  for _, e in ipairs(last) do all[#all + 1] = e end
+  for _, e in ipairs(events) do
+    all[#all + 1] = e
+  end
+  for _, e in ipairs(last) do
+    all[#all + 1] = e
+  end
   return all
 end
 
@@ -499,7 +505,9 @@ local class EventWriter is Xml.DocumentWriter
         if element == nil then return refuse(why) end
         local attributes = e.attributes or {}
         local names: mut {string} = {}
-        for attribute in pairs(attributes) do names[#names + 1] = attribute end
+        for attribute in pairs(attributes) do
+          names[#names + 1] = attribute
+        end
         table.sort(names)
         for _, attribute in ipairs(names) do
           local value = assert(attributes[attribute])
@@ -515,7 +523,9 @@ local class EventWriter is Xml.DocumentWriter
         end
         local piece: mut {string} = { "<", element }
         local order: mut {string} = {}
-        for attribute in pairs(values) do order[#order + 1] = attribute end
+        for attribute in pairs(values) do
+          order[#order + 1] = attribute
+        end
         table.sort(order)
         for _, attribute in ipairs(order) do
           piece[#piece + 1] = " " .. attribute .. '="' .. escape_attribute(assert(values[attribute])) .. '"'

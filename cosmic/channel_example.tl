@@ -17,7 +17,9 @@ function Example.new()
   Poll.run(function()
     local queue: Channel.Queue<string> = Channel.new({ capacity = 2 })
     Poll.spawn(function()
-      for i = 1, 5 do assert(queue:send(("job %d"):format(i))) end
+      for i = 1, 5 do
+        assert(queue:send(("job %d"):format(i)))
+      end
       queue:close()
     end)
     while true do
@@ -60,7 +62,9 @@ end
 function Example.dropped()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new({ capacity = 3, overflow = "drop_oldest" })
-    for i = 1, 10 do assert(queue:send(i)) end
+    for i = 1, 10 do
+      assert(queue:send(i))
+    end
     local oldest, _ = queue:receive()
     print(queue:len(), queue:dropped(), oldest)
     assert(queue:len() == 2 and queue:dropped() == 7 and oldest == 8)

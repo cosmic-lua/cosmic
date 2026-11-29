@@ -193,7 +193,9 @@ local function token(with: {string: Json.Value}, drop?: string): string
     exp = NOW + 300,
     iat = NOW,
   }
-  for name, value in pairs(with) do claims[name] = value end
+  for name, value in pairs(with) do
+    claims[name] = value
+  end
   if drop ~= nil then claims[drop] = nil end
   return Jose.sign(signer, claims, { kid = "k" })
 end
@@ -282,7 +284,9 @@ end
 local function signing(b: Bench.B, curve: Key.Alg)
   local key, claims = Key.generate(curve), sample_claims()
   b.reset()
-  for _ = 1, b.n do local _ = Jose.sign(key, claims) end
+  for _ = 1, b.n do
+    local _ = Jose.sign(key, claims)
+  end
 end
 
 local function verifying(b: Bench.B, curve: Key.Alg)
@@ -291,7 +295,9 @@ local function verifying(b: Bench.B, curve: Key.Alg)
   local keys = Jose.keys({ keys = Json.array({ Jose.jwk(key.public, "k") }) })!
   local jwt: Jose.JwtOptions = { issuer = "https://id.example.com", audience = "my-app" }
   b.reset()
-  for _ = 1, b.n do local _ = Jose.verify_jwt(signed, keys, jwt)! end
+  for _ = 1, b.n do
+    local _ = Jose.verify_jwt(signed, keys, jwt)!
+  end
 end
 
 local function bench_sign_p256(b: Bench.B) signing(b, "p256") end

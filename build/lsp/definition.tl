@@ -160,7 +160,9 @@ local function place_of(request: Request, module: string, symbol: string): Site?
     local number = math.tointeger(id) or 0
     if home ~= request.here.module then return elsewhere(request, home, number, symbol) end
     local nodes: mut {integer:{string:Places.Found}} = {}
-    for key, kept in pairs(request.nested or {}) do nodes[key] = kept end
+    for key, kept in pairs(request.nested or {}) do
+      nodes[key] = kept
+    end
     local table_of = nodes[number]
     if table_of == nil then
       local built: mut {string:Places.Found} = {}

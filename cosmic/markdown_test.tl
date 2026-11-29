@@ -124,7 +124,9 @@ local function test_deep_nesting_stays_text_and_does_not_overflow()
   assert(#html > 0)
   has(html, "x")
   local list = {}
-  for i = 1, 500 do list[#list + 1] = ("  "):rep(i) .. "- x" end
+  for i = 1, 500 do
+    list[#list + 1] = ("  "):rep(i) .. "- x"
+  end
   assert(#render(table.concat(list, "\n")) > 0)
 end
 

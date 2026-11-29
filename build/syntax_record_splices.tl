@@ -44,8 +44,12 @@ function RecordSplices.splices(build: Driver.Build, module: string, file: string
   end
   if #messages.splices == 0 then return shapes end
   local all: mut {RecordCalls.Splice} = {}
-  for _, splice in ipairs(shapes.splices) do all[#all + 1] = splice end
-  for _, splice in ipairs(messages.splices) do all[#all + 1] = splice end
+  for _, splice in ipairs(shapes.splices) do
+    all[#all + 1] = splice
+  end
+  for _, splice in ipairs(messages.splices) do
+    all[#all + 1] = splice
+  end
   table.sort(all, function(a: RecordCalls.Splice, b: RecordCalls.Splice): boolean
     return a.at > b.at
   end)

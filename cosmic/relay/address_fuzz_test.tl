@@ -94,7 +94,9 @@ local function gen_text(src: Fuzz.Source): string
     sample = dotted(four(src))
   else
     local g: mut {integer} = {}
-    for i = 1, 8 do g[i] = gen_group(src) end
+    for i = 1, 8 do
+      g[i] = gen_group(src)
+    end
     sample = render(g, src:int(1, 8), src:int(0, 8), src:int(0, 1) == 1, src:int(0, 1) == 1)
   end
   return Fuzz.mutate(src, sample, 3)
@@ -152,7 +154,9 @@ end
 
 local function groups_of(bytes: string): {integer}
   local g: mut {integer} = {}
-  for i = 1, 8 do g[i] = String.byte_at(bytes, 2 * i - 1) * 256 + String.byte_at(bytes, 2 * i) end
+  for i = 1, 8 do
+    g[i] = String.byte_at(bytes, 2 * i - 1) * 256 + String.byte_at(bytes, 2 * i)
+  end
   return g
 end
 
@@ -286,7 +290,9 @@ local function fuzz_a_grant_opens_its_address_and_selection_keeps_every_allowed_
       local list = Fuzz.unpack(input)
       local port = 8443
       local answers: mut {relay_address.Answer} = {}
-      for _, a in ipairs(list) do answers[#answers + 1] = { address = a, family = "" } end
+      for _, a in ipairs(list) do
+        answers[#answers + 1] = { address = a, family = "" }
+      end
       -- A grant of an address opens it on its port or any, and no other address.
       for i, a in ipairs(list) do
         for _, grant in ipairs({ target(a, port), (target(a, port):gsub(":%d+$", ":*")) }) do

@@ -24,7 +24,9 @@ local function positioned(files: {{string}}, own_tree: boolean,
   local modules: mut {positions.Module} = {}
   for _, row in ipairs(files) do
     local requires: mut {string} = {}
-    for i = 2, #row do requires[#requires + 1] = row[i] end
+    for i = 2, #row do
+      requires[#requires + 1] = row[i]
+    end
     local file = assert(row[1])
     local source = ""
     if sources ~= nil then source = sources[file] or "" end

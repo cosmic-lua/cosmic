@@ -30,7 +30,9 @@ local function text_of(draw: function(integer): integer): string
   local lines: mut {string} = {}
   for _ = 1, draw(12) - 1 do
     local parts: mut {string} = {}
-    for _ = 1, draw(3) do parts[#parts + 1] = assert(words[draw(#words)]) end
+    for _ = 1, draw(3) do
+      parts[#parts + 1] = assert(words[draw(#words)])
+    end
     lines[#lines + 1] = table.concat(parts, "")
   end
   local body = table.concat(lines, "\n")
@@ -43,7 +45,9 @@ local function ran(argv: {string}, input?: string): string
   local program, missing = Proc.find(argv[1] or "")
   if program == nil then error("no " .. tostring(argv[1]) .. ": " .. tostring(missing)) end
   local words: mut {string} = { program }
-  for i = 2, #argv do words[#words + 1] = argv[i] end
+  for i = 2, #argv do
+    words[#words + 1] = argv[i]
+  end
   local result, why = Child.run(words, { env = { LC_ALL = "C", PATH = "/usr/bin:/bin" }, input = input,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(20) })
   assert(result ~= nil, tostring(why))
@@ -86,7 +90,9 @@ for case = 1, 10 do
   local made: mut {string} = {}
   for _ = 1, draw(15) do
     local parts: mut {string} = {}
-    for _ = 1, draw(3) - 1 do parts[#parts + 1] = "d" .. tostring(draw(3)) end
+    for _ = 1, draw(3) - 1 do
+      parts[#parts + 1] = "d" .. tostring(draw(3))
+    end
     assert(Fs.mkdirs(table.concat({ root, table.unpack(parts) }, "/")))
     parts[#parts + 1] = "f" .. tostring(draw(5)) .. (if draw(2) == 1 then ".tl" else ".md" end)
     local name = table.concat(parts, "/")

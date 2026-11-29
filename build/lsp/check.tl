@@ -446,7 +446,9 @@ local function remember(checker: Checker, document: Document, sites: {plan.Site}
     names = rows
   else
     local read: mut {string} = {}
-    for _, site in ipairs(sites) do read[#read + 1] = site.name end
+    for _, site in ipairs(sites) do
+      read[#read + 1] = site.name
+    end
     names = read
   end
   local before: {string} = {}
@@ -540,7 +542,9 @@ local function checked_of(checker: Checker, document: Document): Checked
   local function with_banner(found: {plan.Refusal}): {plan.Refusal}
     if banner == nil or told ~= nil or TreeProgram.skipped(document.name) then return found end
     local out: mut {plan.Refusal} = { { line = 1, column = 1, message = banner } }
-    for _, each in ipairs(found) do out[#out + 1] = each end
+    for _, each in ipairs(found) do
+      out[#out + 1] = each
+    end
     return out
   end
   if generated then
@@ -602,7 +606,9 @@ local function checked_of(checker: Checker, document: Document): Checked
   local reading = held.built(program, document.name, spliced, path, kind == "test")
   local compiled = syntax_read.generated(assert(subject), reading, importer_hints(checker), planned.requires,
     function(name: string): boolean return checker.source.modules[name] ~= nil end)
-  for _, refusal in ipairs(compiled.refusals) do refusals[#refusals + 1] = refusal end -- checked: view_written
+  for _, refusal in ipairs(compiled.refusals) do
+    refusals[#refusals + 1] = refusal -- checked: view_written
+  end
   return checked(refusals, spliced, splices, program.build:result(path, true), program.build.program)
 end
 
@@ -642,7 +648,9 @@ local function requires_of_open(other: Document): {string}
   local names: mut {string} = {}
   local chunk, _ = Node.parse(text, other.name)
   if chunk ~= nil then
-    for _, site in ipairs(Node.require_sites(chunk)) do names[#names + 1] = site.name end
+    for _, site in ipairs(Node.require_sites(chunk)) do
+      names[#names + 1] = site.name
+    end
   end
   other.scanned, other.scanned_hash = names, hash
   return names
@@ -654,7 +662,9 @@ end
 local function reads_of(checker: Checker, direct: {string}): {string}
   local reads: mut {string:boolean} = {}
   local pending: mut {string} = {}
-  for _, name in ipairs(direct) do pending[#pending + 1] = name end
+  for _, name in ipairs(direct) do
+    pending[#pending + 1] = name
+  end
   while #pending > 0 do
     local name = assert(table.remove(pending))
     if reads[name] == nil then
@@ -671,7 +681,9 @@ local function reads_of(checker: Checker, direct: {string}): {string}
     end
   end
   local names: mut {string} = {}
-  for name in pairs(reads) do names[#names + 1] = name end
+  for name in pairs(reads) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return names
 end
@@ -680,7 +692,9 @@ end
 local function digest_of(checker: Checker, names: {string}): string
   local open = check.open_files(checker)
   local keys: mut {string} = {}
-  for _, name in ipairs(names) do keys[#keys + 1] = source.key(checker.source, name, open) end
+  for _, name in ipairs(names) do
+    keys[#keys + 1] = source.key(checker.source, name, open)
+  end
   return Hash.hex_sha256(table.concat(keys, "\1"))
 end
 

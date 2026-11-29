@@ -22,7 +22,9 @@ local function message(length: integer): string
   local pieces: mut {string} = {}
   for first = 0, length - 1, 4096 do
     local bytes: mut {integer} = {}
-    for i = first, math.min(first + 4095, length - 1) do bytes[#bytes + 1] = i % 251 end
+    for i = first, math.min(first + 4095, length - 1) do
+      bytes[#bytes + 1] = i % 251
+    end
     pieces[#pieces + 1] = string.char(table.unpack(bytes))
   end
   return table.concat(pieces)
@@ -242,8 +244,12 @@ local function test_sha256_agrees_with_the_reference_on_pseudo_random_data()
     return table.concat(bytes)
   end
   local lengths: mut {integer} = {}
-  for length = 0, 135 do lengths[#lengths + 1] = length end
-  for _, length in ipairs({ 191, 192, 193, 1024, 1025 }) do lengths[#lengths + 1] = length end
+  for length = 0, 135 do
+    lengths[#lengths + 1] = length
+  end
+  for _, length in ipairs({ 191, 192, 193, 1024, 1025 }) do
+    lengths[#lengths + 1] = length
+  end
   for _, length in ipairs(lengths) do
     local text = random_bytes(length)
     local want = reference_sha256(text)

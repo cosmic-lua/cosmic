@@ -44,7 +44,9 @@ local function test_a_worker_loads_what_worker_loads_names(tmp: string)
   assert(report ~= nil, tostring(result.stdout))
   assert(report.message == "build.key_parts has no test named test_none", report.message)
   local ran: mut {string:boolean} = {}
-  for _, name in ipairs(report.modules) do ran[name] = true end
+  for _, name in ipairs(report.modules) do
+    ran[name] = true
+  end
   local listed: mut {string:boolean} = {}
   for _, name in ipairs(worker.loads) do
     listed[name] = true

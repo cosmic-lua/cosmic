@@ -56,7 +56,9 @@ end
 --- phase stops moving. Empty when nothing runs.
 function progress.longest(running: {progress.Running}, now: integer, count: integer): string
   local oldest: mut {progress.Running} = {}
-  for _, work in ipairs(running) do oldest[#oldest + 1] = work end
+  for _, work in ipairs(running) do
+    oldest[#oldest + 1] = work
+  end
   table.sort(oldest, function(a: progress.Running, b: progress.Running): boolean
     return a.started_ns < b.started_ns
   end)

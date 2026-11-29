@@ -31,7 +31,9 @@ end
 local function run(words: {string}, files: {string: string}, dirs?: {string: {string}},
                    chunk?: function(name: string): string?): Ran
   local argv: mut {string} = { "profile" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = profile.run(argv, {
     out = function(text: string): boolean, string

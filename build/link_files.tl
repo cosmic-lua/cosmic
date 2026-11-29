@@ -55,7 +55,9 @@ function link_files.skipper(dir: string): function(string): boolean
   end
   return function(entry: string): boolean
     local parts: mut {string} = {}
-    for part in entry:gmatch("[^/]+") do parts[#parts + 1] = part end
+    for part in entry:gmatch("[^/]+") do
+      parts[#parts + 1] = part
+    end
     for index, part in ipairs(parts) do
       if never[part] == true or (index == 1 and (part == "bin" or part == "static")) or
           (index == 3 and parts[1] == "cmd" and part == "static") then
@@ -223,9 +225,15 @@ local function declared_c(source: string): link_text.Declared
     if fn_name ~= nil then out.names[fn_name] = true end
     local macro = line:match("^%s*#%s*define%s+([%a_][%w_]*)")
     if macro ~= nil then out.names[macro] = true end
-    for tag in line:gmatch("%f[%w_]struct%s+([%a_][%w_]*)") do out.names[tag] = true end
-    for tag in line:gmatch("%f[%w_]union%s+([%a_][%w_]*)") do out.names[tag] = true end
-    for tag in line:gmatch("%f[%w_]enum%s+([%a_][%w_]*)") do out.names[tag] = true end
+    for tag in line:gmatch("%f[%w_]struct%s+([%a_][%w_]*)") do
+      out.names[tag] = true
+    end
+    for tag in line:gmatch("%f[%w_]union%s+([%a_][%w_]*)") do
+      out.names[tag] = true
+    end
+    for tag in line:gmatch("%f[%w_]enum%s+([%a_][%w_]*)") do
+      out.names[tag] = true
+    end
     local typedef = line:match("^typedef%s.-([%a_][%w_]*)%s*;") or
       line:match("^}%s*([%a_][%w_]*)%s*;")
     if typedef ~= nil then out.names[typedef] = true end

@@ -206,7 +206,9 @@ local function command(root: string, zig: string, file: string, cwd: string, var
     for _, word in ipairs({ "-S", "--analyze", "-Xanalyzer", "-analyzer-werror", "-o", report or "/dev/null" }) do
       out[#out + 1] = word
     end
-    for _, word in ipairs(c.own_warnings) do out[#out + 1] = word end
+    for _, word in ipairs(c.own_warnings) do
+      out[#out + 1] = word
+    end
   else
     for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump" }) do
       out[#out + 1] = word
@@ -410,7 +412,9 @@ end
 --- of it; one the memo settles starts no launcher.
 function c.own_caches(env: {string:string}, deps: string): {string:string}
   local out: mut {string:string} = {}
-  for name, value in pairs(env) do out[name] = value end
+  for name, value in pairs(env) do
+    out[name] = value
+  end
   out["COSMIC_ZIG_CACHE"] = deps .. "/zig-project"
   out["COSMIC_ZIG_GLOBAL_CACHE"] = deps .. "/zig-global"
   -- What zig itself reads, as [`bin/zig`] names them to it
@@ -468,14 +472,18 @@ local function encoded(findings: {rules.Finding}, unit: rules.Unit): string
     rows[#rows + 1] = { "F", f.file, tostring(f.line), f.rule, f.within, f.message }
   end
   local names: mut {string} = {}
-  for name in pairs(unit.defines) do names[#names + 1] = name end
+  for name in pairs(unit.defines) do
+    names[#names + 1] = name
+  end
   table.sort(names, function(a: string, b: string): boolean return a < b end)
   for _, name in ipairs(names) do
     local place = unit.defines[name] or { file = "", line = 0 }
     rows[#rows + 1] = { "D", name, place.file, tostring(place.line) }
   end
   local referred: mut {string} = {}
-  for name in pairs(unit.refers) do referred[#referred + 1] = name end
+  for name in pairs(unit.refers) do
+    referred[#referred + 1] = name
+  end
   table.sort(referred, function(a: string, b: string): boolean return a < b end)
   for _, name in ipairs(referred) do
     rows[#rows + 1] = { "R", name }
@@ -511,13 +519,17 @@ end
 --- What `declared` says as text, in an order that does not change: a part of what a compile's outcome is made of.
 local function declared_text(declared: {string: rules.Declared}): string
   local names: mut {string} = {}
-  for name in pairs(declared) do names[#names + 1] = name end
+  for name in pairs(declared) do
+    names[#names + 1] = name
+  end
   table.sort(names, function(a: string, b: string): boolean return a < b end)
   local parts: mut {string} = {}
   for _, name in ipairs(names) do
     local d = declared[name] or { count = 0, fallible = false, effect = false, descriptors = {} }
     local at: mut {string} = {}
-    for _, position in ipairs(d.descriptors) do at[#at + 1] = tostring(position) end
+    for _, position in ipairs(d.descriptors) do
+      at[#at + 1] = tostring(position)
+    end
     parts[#parts + 1] = name .. " " .. tostring(d.count) .. " " .. tostring(d.fallible) .. " " .. tostring(d.effect) ..
       " " .. table.concat(at, ",")
   end
@@ -708,7 +720,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     return if path:sub(1, 1) == "/" then path else cwd .. "/" .. path end
   end
   local dirs: mut {string} = {}
-  for _, dir in ipairs(include_dirs(root, cwd)) do dirs[#dirs + 1] = absolute(dir) end
+  for _, dir in ipairs(include_dirs(root, cwd)) do
+    dirs[#dirs + 1] = absolute(dir)
+  end
   -- The key each compile's outcome is kept under, for those whose inputs can be known and that the memo lacks; those it
   -- holds are settled here.
   local keys: mut {integer: string} = {}
@@ -846,7 +860,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     if #unanswered == 0 then return "" end
     if bootstrap_digest ~= nil and not direct then
       local variables: mut {string:string} = {}
-      for name, value in pairs(env) do variables[name] = value end
+      for name, value in pairs(env) do
+        variables[name] = value
+      end
       -- One try: where a fetch fails here, a person runs bin/cosmic, which tries again.
       if variables["COSMIC_BOOTSTRAP_ATTEMPTS"] == nil then
         variables["COSMIC_BOOTSTRAP_ATTEMPTS"] = "1"
@@ -878,9 +894,15 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         give(root .. "/" .. path)
       end
     end
-    for _, path in ipairs(runs_from) do give(path) end
-    for _, dir in ipairs(include_dirs(root, cwd)) do give(absolute(dir)) end
-    for _, file in ipairs(files) do give(Fs.dirname(absolute(file))) end
+    for _, path in ipairs(runs_from) do
+      give(path)
+    end
+    for _, dir in ipairs(include_dirs(root, cwd)) do
+      give(absolute(dir))
+    end
+    for _, file in ipairs(files) do
+      give(Fs.dirname(absolute(file)))
+    end
     local writes: mut {string} = { deps }
     local kept = if direct then nil else standalone_compiles(env) end
     if kept ~= nil then writes[#writes + 1] = kept end
@@ -964,7 +986,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         out.findings = nil
         out.trouble = out.trouble or ("the analyzer: " .. assert(result.trouble))
       elseif out_findings ~= nil then
-        for _, f in ipairs(reported) do out_findings[#out_findings + 1] = f end
+        for _, f in ipairs(reported) do
+          out_findings[#out_findings + 1] = f
+        end
       end
     end
   end

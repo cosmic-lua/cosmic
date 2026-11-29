@@ -169,7 +169,9 @@ function relay.resolved_upstream(up: Config.Upstream, servers?: string): {string
     return nil, "https_proxy's host " .. up.host .. " does not resolve: " .. trouble
   end
   local addresses: mut {string} = {}
-  for i, answer in ipairs(found) do addresses[i] = answer.address end
+  for i, answer in ipairs(found) do
+    addresses[i] = answer.address
+  end
   return addresses, ""
 end
 
@@ -216,12 +218,16 @@ function relay.hold_loopback(handover: Config.Handover): integer?, string
   if loopback == nil then return nil, trouble end
   local sockets, port = loopback.sockets, loopback.port
   handover.config.listeners = #sockets
-  for i, socket in ipairs(sockets) do handover.fds[2 + i] = socket:fd() end
+  for i, socket in ipairs(sockets) do
+    handover.fds[2 + i] = socket:fd()
+  end
   local closing_closed: boolean = false
   handover.close = function()
     if closing_closed == true then return end
     closing_closed = true
-    for _, socket in ipairs(sockets) do local _, _ = socket:close() end
+    for _, socket in ipairs(sockets) do
+      local _, _ = socket:close()
+    end
   end
   return port, ""
 end
