@@ -2123,12 +2123,13 @@ local stores_per_copy <const> = 8
 --- keying itself. Nothing is written for a store the run has a digest for already, or whose digest the shared
 --- verdicts keep ([`address_digest`]). `modules` are those whose tests are looked up.
 function test_key.write_stores(rec: Recording, modules: {Module})
+  local stores = rec.stores
   local directory = stores_directory(rec.root)
   local due: mut {string} = {}
   local seen: mut {string:boolean} = {}
   local names_of: mut {string:{string}} = {}
   for _, m in ipairs(modules) do
-    local address = if rec.stores ~= nil then rec.stores[m.path] else nil end -- checked: compare_disjoint
+    local address = stores[m.path]
     if address ~= nil and seen[address] == nil then
       seen[address] = true
       names_of[address] = rec.closures[m.path] or {}
