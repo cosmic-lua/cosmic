@@ -354,7 +354,9 @@ end
 function Orchestration.with_share(words: {string}, share?: string): {string}
   if share == nil or share == "" then return words end
   local out: mut {string} = {}
-  for _, word in ipairs(words) do out[#out + 1] = word end
+  for _, word in ipairs(words) do
+    out[#out + 1] = word
+  end
   out[#out + 1] = "--shard"
   out[#out + 1] = share
   return out
@@ -385,7 +387,9 @@ local function request_for(c: Context, command: {string}, timeout: integer,
   local runner: Runner.Context = { database = c.db, worker = c.worker,
     run = c.run, attempt = c.attempt, candidate = c.root }
   local child_environment: mut {string:string} = {}
-  for name, value in pairs(env or environment()) do child_environment[name] = value end
+  for name, value in pairs(env or environment()) do
+    child_environment[name] = value
+  end
   -- bin/zig shares one project cache among checkouts unless told otherwise
   -- (build/zig.tl). A candidate uses the zig-cache under
   -- COSMIC_ZIG_CACHE_SEED where CI restored it, else keeps its own in
@@ -927,7 +931,9 @@ function Orchestration.fixture(env: {string:string}, tmpdir: string,
     table.sort(names)
     local list: mut {string} = {}
     if promised ~= "" then list[1] = promised end
-    for _, name in ipairs(names) do list[#list + 1] = name end
+    for _, name in ipairs(names) do
+      list[#list + 1] = name
+    end
     made = Maps.with(made, { COSMIC_TEST_PROMISES = table.concat(list, ",") })
   end
   if verdicts ~= nil then
@@ -1431,7 +1437,9 @@ local function suite(c: Context, name: string, executable: string,
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local began = Clock.monotonic_ns()
   local status = logged(c, name .. " suite", argv, out, err,
     suite_timeout_ns, c.root, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
@@ -1567,7 +1575,9 @@ function Orchestration.darwin_words(words: {string}, modules: {string}): {string
   for _, word in ipairs(words) do
     if word == "--bail" then out[#out + 1] = word end
   end
-  for _, module in ipairs(modules) do out[#out + 1] = module end
+  for _, module in ipairs(modules) do
+    out[#out + 1] = module
+  end
   return out
 end
 
@@ -1616,7 +1626,9 @@ local function phase_darwin_suite(p: PlatformContext): integer
   end
   local values = Maps.with(darwin_run.env, { COSMIC_TEST_TIMEOUT = suite_test_timeout_s })
   local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   mkdir(p.local_diagnostics)
   local out = p.local_diagnostics .. "/darwin-test.out"
   local began = Clock.monotonic_ns()

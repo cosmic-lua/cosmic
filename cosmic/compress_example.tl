@@ -33,7 +33,9 @@ end
 function Example.zstd_encoder()
   local enc = assert(Compress.encoder("zstd", { level = 9 }))
   local parts: mut {string} = {}
-  for _ = 1, 100 do parts[#parts + 1] = assert(enc:update("cosmic zstd ")) end
+  for _ = 1, 100 do
+    parts[#parts + 1] = assert(enc:update("cosmic zstd "))
+  end
   parts[#parts + 1] = assert(enc:finish())
   local packed = table.concat(parts)
   local dec = assert(Compress.decoder("zstd"))

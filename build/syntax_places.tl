@@ -141,7 +141,9 @@ function Places.found(chunk: Ast.Chunk, text?: string): {Places.Found}
     for _, stat in ipairs(stats) do
       if stat.kind == "Function" and #stat.path >= 2 then
         local names: mut {string} = {}
-        for _, part in ipairs(stat.path) do names[#names + 1] = part.text end
+        for _, part in ipairs(stat.path) do
+          names[#names + 1] = part.text
+        end
         local last = stat.path[#stat.path]
         if last ~= nil then add(table.concat(names, "."), "function", last.first) end
       elseif stat.kind == "Do" then
@@ -169,7 +171,9 @@ function Places.within(chunk: Ast.Chunk, id: integer): {Places.Found}
           for _, other in ipairs(node.stats) do
             if other.kind == "Function" and #other.path >= 2 then
               local names: mut {string} = {}
-              for _, part in ipairs(other.path) do names[#names + 1] = part.text end
+              for _, part in ipairs(other.path) do
+                names[#names + 1] = part.text
+              end
               local last = other.path[#other.path]
               if names[1] == held.name.name and last ~= nil then
                 add(table.concat(names, "."), "function", last.first)

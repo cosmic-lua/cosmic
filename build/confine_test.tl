@@ -83,7 +83,9 @@ local function sandboxed_worker(tmp: string): {string}
   end
   local probe = probe_in(tmp)
   local given, hidden = tmp .. "/given", tmp .. "/hidden"
-  for _, dir in ipairs({ given, hidden }) do assert(Fs.mkdirs(dir)) end
+  for _, dir in ipairs({ given, hidden }) do
+    assert(Fs.mkdirs(dir))
+  end
   assert(Fs.write(given .. "/f", "in"))
   assert(Fs.write(hidden .. "/f", "secret"))
   local tree = assert(sys.getcwd())
@@ -117,7 +119,9 @@ local function sandboxed_worker(tmp: string): {string}
   sys.close(output)
   assert(status.code == 0, said)
   local lines: mut {string} = {}
-  for line in said:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in said:gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   return lines
 end
 
@@ -180,7 +184,9 @@ local function resolved_by_names(path: string): string
       local resolved: string = real
       -- `missing` runs from the last name to the first.
       local suffix = ""
-      for _, missing_name in ipairs(missing) do suffix = "/" .. missing_name .. suffix end
+      for _, missing_name in ipairs(missing) do
+        suffix = "/" .. missing_name .. suffix
+      end
       if #missing > 0 then resolved = (if resolved == "/" then "" else resolved end) .. suffix end
       return resolved
     end
@@ -204,7 +210,9 @@ local function test_a_resolution_is_the_one_its_names_tell(tmp: string)
   assert(Fs.symlink(real .. "/loop-b", real .. "/loop-a"))
   assert(Fs.symlink(real .. "/loop-a", real .. "/loop-b"))
   local long = real .. "/" .. string.rep("n", 200)
-  for _ = 1, 25 do long = long .. "/" .. string.rep("n", 200) end
+  for _ = 1, 25 do
+    long = long .. "/" .. string.rep("n", 200)
+  end
   local paths: {string} = { "/", "//", "", "relative/path", "/nowhere/at/all", "/nowhere/..",
     tmp, tmp .. "/", tmp .. "//d///f", real .. "/link", real .. "/link/", real .. "/link/.",
     real .. "/link/..", real .. "/link/e/../f", real .. "/missing/../d/f", real .. "/d/f/",

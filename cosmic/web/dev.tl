@@ -444,9 +444,13 @@ local function injected(res: Types.Response, nonce: string?): Types.Response
   if at == nil then return res end
   local page = body:sub(1, at - 1) .. tag(nonce) .. body:sub(at)
   local headers: mut {string: string | {string}} = {}
-  for name, value in pairs(res.headers or {}) do headers[name] = value end
+  for name, value in pairs(res.headers or {}) do
+    headers[name] = value
+  end
   local copy: Types.Response = { status = res.status }
-  for key, value in pairs(res as {any:any}) do (copy as {any:any})[key] = value end -- declared: key_type*2 -- checked: cast_refused*2
+  for key, value in pairs(res as {any:any}) do -- declared: key_type -- checked: cast_refused
+    (copy as {any:any})[key] = value -- declared: key_type -- checked: cast_refused
+  end
   copy.headers = headers
   copy.body = page
   if res.length ~= nil then copy.length = #page end
@@ -526,7 +530,9 @@ function Dev.app(spec: Types.AppSpec, opts?: Dev.Options): Types.App
   local stack: mut {Types.Middleware} = {
     reload(boot_of(opts), followed, given.interval_ns or DEFAULT_INTERVAL_NS),
   }
-  for _, layer in ipairs(spec.middleware or {}) do stack[#stack + 1] = layer end
+  for _, layer in ipairs(spec.middleware or {}) do
+    stack[#stack + 1] = layer
+  end
   return App.new({
     routes = spec.routes, middleware = stack, lifespan = spec.lifespan, debug = true,
     trailing_slash = spec.trailing_slash, trusted_hosts = hosts,
@@ -598,7 +604,9 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
     ignore = given_ignore
   else
     local built: mut {string} = {}
-    for _, glob in ipairs(DEFAULT_IGNORE) do built[#built + 1] = glob end
+    for _, glob in ipairs(DEFAULT_IGNORE) do
+      built[#built + 1] = glob
+    end
     built[#built + 1] = "/" .. (given.static or "static")
     if given.static == nil then built[#built + 1] = "/cmd/*/static" end
     ignore = built

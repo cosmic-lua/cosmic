@@ -93,7 +93,9 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
   ["a record"] = function(n: integer): string
     local fields: mut {string} = {}
-    for i = 1, n * 25 do fields[#fields + 1] = "f" .. tostring(i) .. ": integer\n" end
+    for i = 1, n * 25 do
+      fields[#fields + 1] = "f" .. tostring(i) .. ": integer\n"
+    end
     return "local record R\n" .. table.concat(fields) .. "end\n"
   end,
   ["a match"] = function(n: integer): string

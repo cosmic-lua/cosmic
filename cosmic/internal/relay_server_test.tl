@@ -1756,7 +1756,9 @@ local function test_connections_not_yet_authenticated_do_not_spend_the_cap(tmp: 
     local stats = rig.server:stats()
     assert(stats.accepted == 2, ("accepted %d"):format(stats.accepted))
     local _, _ = first:close()
-    for _, conn in ipairs(idle) do local _, _ = conn:close() end
+    for _, conn in ipairs(idle) do
+      local _, _ = conn:close()
+    end
     until_it(function(): boolean return rig.server:stats().open == 0 end)
     finish(rig, server)
   end)

@@ -30,7 +30,9 @@ function seatbelt_fixture.denials(window?: string): string
     { stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(4) })
   if result == nil or result.timed_out then return "\nlog: unread (`log show` took over 4 s)" end
   local lines: mut {string} = {}
-  for line in (result.stdout or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in (result.stdout or ""):gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   return "\nlog: " .. table.concat(lines, "\n", math.max(1, #lines - 60), #lines)
 end
 

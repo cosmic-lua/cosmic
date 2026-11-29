@@ -144,7 +144,9 @@ local function chat_messages(input: Provider.Input): {Json.Value}
         if #words > 0 then
           parts[#parts + 1] = { type = "text", text = table.concat(words, "\n") }
         end
-        for _, extra in ipairs(extras) do parts[#parts + 1] = extra end
+        for _, extra in ipairs(extras) do
+          parts[#parts + 1] = extra
+        end
         out[#out + 1] = { role = "user", content = Json.array(parts) }
       elseif #words > 0 then
         out[#out + 1] = { role = "user", content = table.concat(words, "\n") }
@@ -212,7 +214,9 @@ end
 
 local function headers(signed: {string: string}): {string: string}
   local h: mut {string: string} = { ["content-type"] = "application/json" }
-  for k, v in pairs(signed) do h[k] = v end
+  for k, v in pairs(signed) do
+    h[k] = v
+  end
   return h
 end
 

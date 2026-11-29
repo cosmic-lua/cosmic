@@ -75,7 +75,9 @@ local function test_a_cache_with_a_table_of_no_known_shape_is_as_declared(tmp: s
   local path = tmp .. "/cache.db"
   honest("build.cache_maintenance", function()
     local db = assert(Sqlite.open(path, { writable = true }))
-    for _, sql in ipairs(formats.compiles) do assert(db:exec(sql)) end
+    for _, sql in ipairs(formats.compiles) do
+      assert(db:exec(sql))
+    end
     assert(db:exec("CREATE TABLE compiled_v99 (key TEXT PRIMARY KEY, lua BLOB)"))
     assert(db:close())
     local result = maintenance.run({ family = "compiles", paths = { path }, since_ns = Clock.seconds(1), whole = false })
@@ -105,7 +107,9 @@ local function test_a_fetch_checksum_fragment_is_as_declared()
     local hex = string.rep("0", 64)
     local function run(words: {string}, script: {string}): integer
       local argv: mut {string} = { "fetch" }
-      for _, word in ipairs(words) do argv[#argv + 1] = word end
+      for _, word in ipairs(words) do
+        argv[#argv + 1] = word
+      end
       return fetch.run(argv, {
         script = script,
         out = function(_text: string): boolean, string return true, "" end,

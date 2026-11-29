@@ -148,7 +148,9 @@ local function listed(text: string): {string}
   local found: mut {string} = {}
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     local flags = line:match("^flags%s*:%s*(.*)$") or line:match("^Features%s*:%s*(.*)$")
-    for flag in (flags or ""):gmatch("[^ \t]+") do found[#found + 1] = flag end
+    for flag in (flags or ""):gmatch("[^ \t]+") do
+      found[#found + 1] = flag
+    end
   end
   return found
 end
@@ -160,14 +162,18 @@ function HostId.cpu_flags(facts: HostId.Facts): {string}
       if chomp(facts.sysctl(feature.sysctl) or "") == "1" then found[#found + 1] = feature.name end
     end
   else
-    for _, flag in ipairs(listed(facts.read("/proc/cpuinfo") or "")) do found[#found + 1] = flag end
+    for _, flag in ipairs(listed(facts.read("/proc/cpuinfo") or "")) do
+      found[#found + 1] = flag
+    end
   end
   table.sort(found)
   local wanted: {string:boolean}?
   local kept = keep[facts.machine]
   if kept ~= nil then
     local set: mut {string:boolean} = {}
-    for _, flag in ipairs(kept) do set[flag] = true end
+    for _, flag in ipairs(kept) do
+      set[flag] = true
+    end
     wanted = set
   end
   local out: mut {string} = {}
@@ -214,7 +220,9 @@ function HostId.describe(facts: HostId.Facts): string
   local flags = HostId.cpu_flags(facts)
   lines[#lines + 1] = "  keyed features " .. table.concat(flags, " ")
   local have: mut {string:boolean} = {}
-  for _, flag in ipairs(flags) do have[flag] = true end
+  for _, flag in ipairs(flags) do
+    have[flag] = true
+  end
   local lacking: mut {string} = {}
   for _, flag in ipairs(keep[facts.machine] or {}) do
     if have[flag] ~= true then lacking[#lacking + 1] = flag end
@@ -309,7 +317,9 @@ end
 
 function HostId.command(argv: {string}): integer
   local words: mut {string} = {}
-  for _, word in ipairs(argv) do words[#words + 1] = word end
+  for _, word in ipairs(argv) do
+    words[#words + 1] = word
+  end
   local env = Env.all()
   return HostId.leg_host_id(words, env, HostId.live(env), function(text: string)
     local _, _ = Fs.put(Fs.stdout, text)

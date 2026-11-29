@@ -123,8 +123,8 @@ local function test_function_signatures()
 end
 
 local function test_loops_and_blocks_on_a_line()
-  lays("for   i=1,10 ,2 do print(i) end\n", "for i = 1, 10, 2 do print(i) end\n")
-  lays("for k,v in pairs( t ) do print(k) end\n", "for k, v in pairs(t) do print(k) end\n")
+  lays("for   i=1,10 ,2 do print(i) end\n", "for i = 1, 10, 2 do\n  print(i)\nend\n")
+  lays("for k,v in pairs( t ) do print(k) end\n", "for k, v in pairs(t) do\n  print(k)\nend\n")
   lays("while a>0 do a = a-1 end\n", "while a > 0 do a = a - 1 end\n")
   lays("repeat a = 1 until a>0\n", "repeat a = 1 until a > 0\n")
   lays("do local q = 1 end\n", "do local q = 1 end\n")

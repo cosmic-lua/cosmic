@@ -265,7 +265,9 @@ local function test_a_where_on_the_block_table_filters()
     local none = packed_hits(db, query, 10, "l2", "WHERE blocks.lo > 100000")
     assert(#none == 0)
     local some = packed_hits(db, query, 100, "l2", "WHERE blocks.hi < 40")
-    for _, hit in ipairs(some) do assert(hit.id < 40) end
+    for _, hit in ipairs(some) do
+      assert(hit.id < 40)
+    end
     assert(#some > 0 and #some < 100)
     local _, _ = db:close()
   end
@@ -500,7 +502,9 @@ local function test_load_blocks_makes_the_corpus_load_makes()
         local want = assert(from_rows:search(query, 12, { metric = metric }))
         local got = assert(from_blocks:search(query, 12, { metric = metric }))
         assert(table.concat(got.ids, ",") == table.concat(want.ids, ","), storage .. " " .. metric)
-        for i, score in ipairs(got.scores) do assert(score == want.scores[i]) end
+        for i, score in ipairs(got.scores) do
+          assert(score == want.scores[i])
+        end
         local fast = assert(from_blocks:search(query, 12, { metric = metric, candidates = 30 }))
         assert(#fast.ids == 12)
       end
@@ -531,12 +535,16 @@ local function test_load_blocks_converts_between_storages()
     -- f32 blocks hold the numbers `add` was given: the same corpus.
     local direct = Vector.corpus(dims, { storage = into })
     local order = assert(db:rows("SELECT id, embedding FROM chunks ORDER BY tenant, seq"))
-    for _, row in ipairs(order) do direct:add(row:integer(1), row:blob(2)) end
+    for _, row in ipairs(order) do
+      direct:add(row:integer(1), row:blob(2))
+    end
     for _, metric in ipairs(metrics) do
       local want = assert(direct:search(query, 15, { metric = metric }))
       local got = assert(through:search(query, 15, { metric = metric }))
       assert(table.concat(got.ids, ",") == table.concat(want.ids, ","), into .. " " .. metric)
-      for i, score in ipairs(got.scores) do assert(score == want.scores[i]) end
+      for i, score in ipairs(got.scores) do
+        assert(score == want.scores[i])
+      end
     end
     local fast = assert(through:search(query, 5, { candidates = 20 }))
     assert(#fast.ids == 5)
@@ -557,7 +565,9 @@ local function test_load_blocks_converts_between_storages()
         local got = assert(converted:search(query, 8, { metric = metric }))
         if into == held.storage then
           assert(table.concat(got.ids, ",") == table.concat(want.ids, ","))
-          for i, score in ipairs(got.scores) do assert(score == want.scores[i]) end
+          for i, score in ipairs(got.scores) do
+            assert(score == want.scores[i])
+          end
         else
           -- Another rounding of the same numbers: the nearest rows agree.
           assert(got.ids[1] == want.ids[1] or got.ids[2] == want.ids[1], from .. " into " .. into .. " " .. metric)
@@ -753,7 +763,9 @@ local function test_a_corpus_from_blocks_takes_a_first_pass()
     assert(db:exec(("CREATE TABLE blocks AS SELECT (seq - 1) / 16 AS n, vector_block(id, embedding, '%s') AS vectors FROM chunks GROUP BY n"):format(from)))
     for _, into in ipairs(storages) do
       local direct = Vector.corpus(dims, { storage = into })
-      for i, v in ipairs(vectors) do direct:add(1000 + i, v) end
+      for i, v in ipairs(vectors) do
+        direct:add(1000 + i, v)
+      end
       local through = assert(Vector.load_blocks(db, "SELECT vectors FROM blocks ORDER BY n", nil, { storage = into }))
       for _, query in ipairs(queries) do
         for _, candidates in ipairs({ 10, 40 }) do
@@ -922,7 +934,9 @@ local function test_load_blocks_computes_the_lengths_itself()
       local want = assert(honest:search(query, 3, { metric = metric }))
       local got = assert(lied:search(query, 3, { metric = metric }))
       assert(table.concat(got.ids, ",") == table.concat(want.ids, ","), storage .. " " .. metric)
-      for i, score in ipairs(got.scores) do assert(score == want.scores[i]) end
+      for i, score in ipairs(got.scores) do
+        assert(score == want.scores[i])
+      end
     end
   end
   local _, _ = db:close()

@@ -468,7 +468,9 @@ local function test_merge_writes_a_path_once_and_joins_its_spellings()
     { path = "//", letters = "r" },
   } })
   local seen: mut {string:string} = {}
-  for _, grant in ipairs(Sandbox.paths(out)) do seen[grant.path] = grant.letters end
+  for _, grant in ipairs(Sandbox.paths(out)) do
+    seen[grant.path] = grant.letters
+  end
   assert(seen["/a/b"] == "rx" and seen["rel/x"] == "r" and seen["."] == "w", "paths")
   assert(seen["/"] == "rx" and #assert(out.grants) == 4)
 end

@@ -12,10 +12,14 @@ local support = require("build.test_support_fixture")
 --- of bytes, hex-encode as [`Codec.hex`] does and decode back.
 local function test_hex_is_codec_hex_and_unhex_inverts_it()
   local samples: mut {string} = { "" }
-  for byte = 0, 255 do samples[#samples + 1] = string.char(byte) end
+  for byte = 0, 255 do
+    samples[#samples + 1] = string.char(byte)
+  end
   for length = 1, 64 do
     local bytes: mut {string} = {}
-    for i = 1, length do bytes[i] = string.char((i * 37 + length * 11) % 256) end
+    for i = 1, length do
+      bytes[i] = string.char((i * 37 + length * 11) % 256)
+    end
     samples[#samples + 1] = table.concat(bytes)
   end
   for _, sample in ipairs(samples) do
@@ -74,8 +78,12 @@ local function test_the_meta_readers_map_answers_each_group_alone()
     assert(not key_parts.reads_meta({ name }, "image_hash"), name .. " is a carrier, not a reader")
   end
   local readers: mut {string:boolean} = {}
-  for _, name in ipairs(group("image_hash").readers) do readers[name] = true end
-  for _, name in ipairs(carriers) do assert(readers[name] ~= true, name .. " is both") end
+  for _, name in ipairs(group("image_hash").readers) do
+    readers[name] = true
+  end
+  for _, name in ipairs(carriers) do
+    assert(readers[name] ~= true, name .. " is both")
+  end
   local asked, _ = pcall(key_parts.reads_meta, { "build.a" }, "no_such_group")
   assert(not asked, "a group the map lacks was answered")
 end

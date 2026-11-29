@@ -192,7 +192,9 @@ local function shapes_of(db: Database): {string: string}?
   local rows, _ = db:rows("SELECT DISTINCT source_hash, kind, file FROM inputs WHERE kind <> 'vendor'")
   if kept == nil or rows == nil then return nil end
   local out: mut {string: string} = {}
-  for _, row in ipairs(kept) do out[row:text(1)] = row:text(2) end
+  for _, row in ipairs(kept) do
+    out[row:text(1)] = row:text(2)
+  end
   local missing: mut {{string}} = {}
   for _, row in ipairs(rows) do
     local hash = row:text(1)
@@ -400,7 +402,9 @@ end
 --- `list` sorted by bytes, as a list of its own.
 local function sorted(list: {string}): {string}
   local out: mut {string} = {}
-  for _, one in ipairs(list) do out[#out + 1] = one end
+  for _, one in ipairs(list) do
+    out[#out + 1] = one
+  end
   table.sort(out, by_bytes)
   return out
 end
@@ -468,7 +472,9 @@ local function kept_graph(db: Database, tool: string): {string:KeptKeys}?, {stri
     keys[row:text(1)] = { file = row:text(2), key = row:text(3), graph = row:text(4) }
   end
   local digests: mut {string:string} = {}
-  for _, row in ipairs(slots) do digests[row:text(1)] = row:text(2) end
+  for _, row in ipairs(slots) do
+    digests[row:text(1)] = row:text(2)
+  end
   return keys, digests
 end
 
@@ -524,7 +530,9 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
   local fragment_of = fragments_in(graph)
   local made: mut {string:Fragment} = {}
   local pending: mut {string} = {}
-  for _, m in ipairs(modules) do pending[#pending + 1] = "\0" .. m.path end
+  for _, m in ipairs(modules) do
+    pending[#pending + 1] = "\0" .. m.path
+  end
   local head = 1
   while head <= #pending do
     local slot = pending[head]

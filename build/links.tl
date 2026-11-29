@@ -154,16 +154,22 @@ local type Rewritten = links.Rewritten
 --- The path from the directory `from` to `to`, both from the root.
 local function relative_path(from: string, to: string): string
   local from_parts: mut {string} = {}
-  for part in from:gmatch("[^/]+") do from_parts[#from_parts + 1] = part end
+  for part in from:gmatch("[^/]+") do
+    from_parts[#from_parts + 1] = part
+  end
   local to_parts: mut {string} = {}
-  for part in to:gmatch("[^/]+") do to_parts[#to_parts + 1] = part end
+  for part in to:gmatch("[^/]+") do
+    to_parts[#to_parts + 1] = part
+  end
   local common = 0
   while common < #from_parts and common < #to_parts - 1 and
       from_parts[common + 1] == to_parts[common + 1] do
     common = common + 1
   end
   local out: mut {string} = {}
-  for _ = common + 1, #from_parts do out[#out + 1] = ".." end
+  for _ = common + 1, #from_parts do
+    out[#out + 1] = ".."
+  end
   for index, part in ipairs(to_parts) do
     if index > common then out[#out + 1] = part end
   end
@@ -280,7 +286,9 @@ end
 --- lines and all; the block is "" when there is none.
 local function split_definitions(text: string): string, string
   local lines: mut {string} = {}
-  for line in String.lines(text) do lines[#lines + 1] = line end
+  for line in String.lines(text) do
+    lines[#lines + 1] = line
+  end
   if lines[#lines] == "" then lines[#lines] = nil end
   local last = #lines
   while last > 0 and line_at(lines, last):match("^%s*$") ~= nil do last = last - 1 end
@@ -356,7 +364,9 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
     local spans = link_text.plain_spans(block.text)
     local block_lines: mut {string} = {}
     if kind == "c" and #spans > 0 then
-      for line in String.lines(block.text) do block_lines[#block_lines + 1] = line end
+      for line in String.lines(block.text) do
+        block_lines[#block_lines + 1] = line
+      end
     end
     for _, span in ipairs(spans) do
       local key = link_text.label_key(span.written)
@@ -419,7 +429,9 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
     out.linked = kept
   end
   local positions: mut {integer} = {}
-  for at in pairs(inserts) do positions[#positions + 1] = at end
+  for at in pairs(inserts) do
+    positions[#positions + 1] = at
+  end
   table.sort(positions)
   local pieces: mut {string} = {}
   local from = 1
@@ -472,7 +484,9 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
     end
   end
   local keys: mut {string} = {}
-  for key in pairs(wanted) do keys[#keys + 1] = key end
+  for key in pairs(wanted) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   local lines: mut {string} = {}
   for _, key in ipairs(keys) do
@@ -497,7 +511,9 @@ end
 --- that owns its module, held in memory.
 local function index_of(view: Doc.View): symbol_index.Index?, string
   local out = symbol_index.new()
-  for module in pairs(view.owners) do symbol_index.module(out, module) end
+  for module in pairs(view.owners) do
+    symbol_index.module(out, module)
+  end
   for index, db in ipairs(view.databases) do
     local tables, tables_trouble = db:rows(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'")

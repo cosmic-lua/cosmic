@@ -399,7 +399,9 @@ function S.compile(build: Build, value: Json.Value, at: string, depth: integer):
   if members == nil then return nil, fail(at, "a schema must be an object, true or false") end
   local node: Node = { has_const = false, unique_items = false }
   local keys: mut {string} = {}
-  for k in pairs(members) do keys[#keys + 1] = k end
+  for k in pairs(members) do
+    keys[#keys + 1] = k
+  end
   table.sort(keys)
   for _, k in ipairs(keys) do
     local member = members[k]
@@ -589,7 +591,9 @@ end
 
 function S.object(build: Build, node: Node, v: {string: Json.Value}, path: string, depth: integer): Failure?
   local names: mut {string} = {}
-  for k in pairs(v) do names[#names + 1] = k end
+  for k in pairs(v) do
+    names[#names + 1] = k
+  end
   table.sort(names)
   local least_props, most_props = node.min_properties, node.max_properties
   if least_props ~= nil and #names < least_props then
@@ -720,7 +724,9 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
         if named == nil then
           return nil, fail("/" .. key, key .. " must be an object of schemas")
         end
-        for name, each in pairs(named) do defs["/" .. key .. "/" .. token(name)] = each end
+        for name, each in pairs(named) do
+          defs["/" .. key .. "/" .. token(name)] = each
+        end
       end
     end
   end
@@ -729,7 +735,9 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
   if root == nil then return nil, why end
   build.root = root
   local pointers: mut {string} = {}
-  for pointer in pairs(defs) do pointers[#pointers + 1] = pointer end
+  for pointer in pairs(defs) do
+    pointers[#pointers + 1] = pointer
+  end
   table.sort(pointers)
   for _, pointer in ipairs(pointers) do
     local def = defs[pointer]

@@ -651,10 +651,14 @@ end
 --- Benches. A query encoded, and its wire form decoded.
 local function bench_encode_query(b: Bench.B)
   local query = Dns.query("example.com", 1, 7)
-  for _ = 1, b.n do local _ = Dns.encode(query)! end
+  for _ = 1, b.n do
+    local _ = Dns.encode(query)!
+  end
 end
 
 local function bench_decode_reply(b: Bench.B)
   local wire = Dns.encode(Dns.query("example.com", 1, 7))!
-  for _ = 1, b.n do local _ = Dns.decode(wire)! end
+  for _ = 1, b.n do
+    local _ = Dns.decode(wire)!
+  end
 end

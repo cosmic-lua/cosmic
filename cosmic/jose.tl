@@ -469,7 +469,9 @@ end
 ---     local set = { keys = Json.array({ Jose.jwk(key.public, "2026-11") }) }
 function Jose.jwk(key: Key.Public, kid?: string): {string: Json.Value}
   local jwk: mut {string: Json.Value} = {}
-  for name, value in pairs(key:jwk()) do jwk[name] = value end
+  for name, value in pairs(key:jwk()) do
+    jwk[name] = value
+  end
   jwk["alg"] = jose_alg(key.alg)
   jwk["use"] = "sig"
   if kid ~= nil then jwk["kid"] = kid end
@@ -485,7 +487,9 @@ end
 ---     local token = Jose.sign(key, { iss = "https://example.com", sub = "ada" }, { kid = "2026-11" })
 function Jose.sign(key: Key.Secret, payload: {string: Json.Value}, header?: {string: Json.Value}): string
   local head: mut {string: Json.Value} = {}
-  for name, value in pairs(header or {}) do head[name] = value end
+  for name, value in pairs(header or {}) do
+    head[name] = value
+  end
   head["alg"] = jose_alg(key.alg)
   local input = Codec.base64url((assert(Json.encode(head)))) .. "." .. Codec.base64url((assert(Json.encode(payload))))
   return input .. "." .. Codec.base64url(key:sign(input))

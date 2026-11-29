@@ -59,7 +59,9 @@ local function test_cosmic_starts_the_relaunch_or_else_the_executable()
   local argv = Test.cosmic({ "x" }).argv
   local lead = if relaunch ~= nil then relaunch.argv else { assert(Proc.executable()) } end
   assert(#argv == #lead + 1 and argv[#argv] == "x", table.concat(argv, " "))
-  for i, word in ipairs(lead) do assert(argv[i] == word, table.concat(argv, " ")) end
+  for i, word in ipairs(lead) do
+    assert(argv[i] == word, table.concat(argv, " "))
+  end
 end
 
 --- `cosmic` adds the relaunch's variables to the environment the
@@ -114,7 +116,9 @@ local function test_cosmic_adds_the_relaunch_to_a_copy_of_the_options()
         assert(assert(whole.env)[name] == value, name)
       end
     end
-    for name, value in pairs(relaunch.env) do assert(assert(whole.env)[name] == value, name) end
+    for name, value in pairs(relaunch.env) do
+      assert(assert(whole.env)[name] == value, name)
+    end
     assert(assert(whole.env)["COSMIC_PORTABLE_STARTUP_TEST_READY"] == nil and
         assert(whole.env)["COSMIC_PORTABLE_STARTUP_TEST_GO"] == nil)
     assert(assert(whole.fds)[254] == 7 and assert(whole.fds)[255] == 8)
@@ -189,8 +193,12 @@ local function test_environment_names_the_test_s_own_directory(tmp: string)
   local env = Test.environment()
   assert(env["TMPDIR"] == tmp, tostring(env["TMPDIR"]) .. " is not " .. tmp)
   local kept: mut {string:boolean} = {}
-  for _, name in ipairs(Test.runtime_environment) do kept[name] = true end
-  for name, _ in pairs(env) do assert(kept[name] == true, name .. " is no runtime variable") end
+  for _, name in ipairs(Test.runtime_environment) do
+    kept[name] = true
+  end
+  for name, _ in pairs(env) do
+    assert(kept[name] == true, name .. " is no runtime variable")
+  end
   -- A fresh table each call, which the caller may change.
   env["TMPDIR"] = "/elsewhere"
   assert(Test.environment()["TMPDIR"] == tmp)

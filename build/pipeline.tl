@@ -950,7 +950,9 @@ function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
       if segment.stage == "checked" then
         local codes = held[mark.line] or {}
         held[mark.line] = codes
-        for _, code in ipairs(segment.codes) do codes[code] = true end
+        for _, code in ipairs(segment.codes) do
+          codes[code] = true
+        end
       end
     end
   end
@@ -1006,7 +1008,9 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
   local y = if lead == "" then 1 else 2 end
   local head = "^" .. file:gsub("%p", "%%%0") .. ":" .. tostring(y) .. ":(%d+):"
   local names: mut {{string}} = {}
-  for _, pair in ipairs(implicit) do names[#names + 1] = pair end
+  for _, pair in ipairs(implicit) do
+    names[#names + 1] = pair
+  end
   local second = made
   local prefix = ""
   -- A name whose module is none (its require is refused within what was added) is left out, and the rest tried again.
@@ -1175,7 +1179,9 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
   end
   if #entries == 0 then
     local all: mut {Pipeline.Alone} = {}
-    for i = 1, #items do all[#all + 1] = assert(apart[i]) end
+    for i = 1, #items do
+      all[#all + 1] = assert(apart[i])
+    end
     return all
   end
   local built = Pipeline.over(entries, kinds, options)

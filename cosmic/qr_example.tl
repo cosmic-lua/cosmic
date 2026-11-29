@@ -26,7 +26,9 @@ function Example.dark()
   local lines: mut {string} = {}
   for y = -1, code.size do
     local line: mut {string} = {}
-    for x = -1, code.size do line[#line + 1] = if Qr.dark(code, x, y) then "##" else "  " end end
+    for x = -1, code.size do
+      line[#line + 1] = if Qr.dark(code, x, y) then "##" else "  " end
+    end
     lines[#lines + 1] = table.concat(line)
   end
   print(table.concat(lines, "\n"))

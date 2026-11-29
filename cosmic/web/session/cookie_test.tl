@@ -135,7 +135,9 @@ local function test_a_weak_or_missing_key_is_refused_when_the_store_is_made()
   ok, why = pcall(SessionCookie.store, { keys = {} })
   assert(not ok and tostring(why):find("one to five keys", 1, true) ~= nil)
   local six: mut {string} = {}
-  for i = 1, 6 do six[i] = Secret.generate() end
+  for i = 1, 6 do
+    six[i] = Secret.generate()
+  end
   ok = pcall(SessionCookie.store, { keys = six }) -- checked: alternatives_as_value
   assert(not ok)
 end
@@ -149,7 +151,9 @@ end
 
 local function nest(levels: integer): Json.Value
   local value: Json.Value = 1
-  for _ = 1, levels do value = { value } end
+  for _ = 1, levels do
+    value = { value }
+  end
   return value
 end
 

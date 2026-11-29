@@ -28,7 +28,9 @@ function Example.limiter()
     end) },
   }
   local client = Web.test_client(app)
-  for _ = 1, 3 do assert(client:post("/login", { body = "guess" }).status == 401) end
+  for _ = 1, 3 do
+    assert(client:post("/login", { body = "guess" }).status == 401)
+  end
   local refused = client:post("/login", { body = "correct horse" })
   print(refused.status, refused.headers["retry-after"])
   assert(refused.status == 429 and refused.headers["retry-after"] == "60")

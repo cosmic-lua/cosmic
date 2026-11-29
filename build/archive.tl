@@ -323,7 +323,9 @@ end
 
 local function print_written(written: {string}, to: verb.Io): Outcome
   local lines: mut {string} = {}
-  for _, name in ipairs(written) do lines[#lines + 1] = escaped(name) end
+  for _, name in ipairs(written) do
+    lines[#lines + 1] = escaped(name)
+  end
   local text = if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end
   local ok, out_why = to.out(text)
   if not ok then return fail(bare.refused, bare.lost(out_why)) end
@@ -353,7 +355,9 @@ local function names_in(path: string): {string}?, string
   local entries, why = sys.readdir(path)
   if entries == nil then return nil, path .. ": " .. why end
   local names: mut {string} = {}
-  for name in pairs(entries) do names[#names + 1] = name end
+  for name in pairs(entries) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return names, ""
 end
@@ -506,7 +510,9 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local parent = if dest_exists then dest else Fs.dirname(dest) end
   if not dest_exists then made = missing_above(parent) end
   local function undo_made()
-    for _, dir in ipairs(made) do local _, _ = sys.rmdir(dir) end
+    for _, dir in ipairs(made) do
+      local _, _ = sys.rmdir(dir)
+    end
   end
   local parents_made, parents_why = Fs.mkdirs(parent)
   if not parents_made then
@@ -794,7 +800,9 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
     end
   end
   local names: mut {string} = {}
-  for name in pairs(by_name) do names[#names + 1] = name end
+  for name in pairs(by_name) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local own_output = left_out[1]
   if #names == 0 and own_output ~= nil then
@@ -870,7 +878,9 @@ local function create(out: string, paths: {string}, reproducible: boolean, to: v
   local closed, close_why = writer:close()
   if not closed then return fail(bare.refused, out .. ": " .. tostring(close_why)) end
   local lines: mut {string} = {}
-  for _, item in ipairs(packed) do lines[#lines + 1] = escaped(item.name) end
+  for _, item in ipairs(packed) do
+    lines[#lines + 1] = escaped(item.name)
+  end
   local ok, out_why = to.out(if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end)
   if not ok then return fail(bare.refused, bare.lost(out_why)) end
   return fail(bare.ok, "")

@@ -150,7 +150,9 @@ function Process.supervised(action: function(Process.Fleet))
     action(active)
     return true
   end)
-  for _, running in ipairs(active.children) do cleanup(running) end
+  for _, running in ipairs(active.children) do
+    cleanup(running)
+  end
   if not called then error(failure) end
 end
 

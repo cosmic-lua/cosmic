@@ -202,7 +202,9 @@ local function texted(root: string, out: string, edits: Edits)
         "end",
         "return " .. name,
         "",
-    }) do lines[#lines + 1] = line end
+    }) do
+      lines[#lines + 1] = line
+    end
     local text = table.concat(lines, "\n")
     assert(Fs.write(root .. "/" .. file, text))
     local parsed = Parser.parse(Lexer.lex(text, file), file, "tl")

@@ -26,7 +26,9 @@ end
 
 local function test_there_are_hidden_tests_to_hold()
   local count = 0
-  for _ in pairs(sources()) do count = count + 1 end
+  for _ in pairs(sources()) do
+    count = count + 1
+  end
   assert(count >= 6, "found " .. tostring(count))
 end
 

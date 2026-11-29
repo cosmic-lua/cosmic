@@ -197,7 +197,9 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
       end
     end
     local headers: mut {string:string} = {}
-    for name, value in pairs(request.headers) do headers[name] = value end
+    for name, value in pairs(request.headers) do
+      headers[name] = value
+    end
     headers["Authorization"] = "Bearer " .. token
     headers["Accept"] = headers["Accept"] or "application/vnd.github+json"
     headers["X-GitHub-Api-Version"] = api_version

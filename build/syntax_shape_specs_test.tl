@@ -244,11 +244,15 @@ end
 -- The function that checks a record names two locals for each field, and Lua allows 200 in one function.
 local function test_a_record_with_too_many_fields_is_refused_naming_the_limit()
   local lines: mut {string} = { "local record R" }
-  for i = 1, 91 do lines[#lines + 1] = ("  f%d: string"):format(i) end
+  for i = 1, 91 do
+    lines[#lines + 1] = ("  f%d: string"):format(i)
+  end
   lines[#lines + 1] = "end"
   refused(table.concat(lines, "\n"), "R", "more fields than the 90 allowed")
   local fits: mut {string} = { "local record R" }
-  for i = 1, 90 do fits[#fits + 1] = ("  f%d: string"):format(i) end
+  for i = 1, 90 do
+    fits[#fits + 1] = ("  f%d: string"):format(i)
+  end
   fits[#fits + 1] = "end"
   assert(of_record(table.concat(fits, "\n")) ~= nil)
 end

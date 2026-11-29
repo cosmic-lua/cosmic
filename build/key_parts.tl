@@ -197,7 +197,9 @@ function key_parts.reads_meta(closure: {string}, group: string): boolean
     error("key_parts: reads_meta: no group " .. group .. " among the meta readers", 2)
   end
   local readers: mut {string:boolean} = {}
-  for _, name in ipairs(entry.readers) do readers[name] = true end
+  for _, name in ipairs(entry.readers) do
+    readers[name] = true
+  end
   for _, name in ipairs(closure) do
     if readers[name] == true then return true end
   end

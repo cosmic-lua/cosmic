@@ -39,7 +39,9 @@ end
 --- lets it query and reach the MCP servers.
 function Check.only(names: {string}): Agent.Before
   local named: mut {string: boolean} = {}
-  for _, n in ipairs(names) do named[n] = true end
+  for _, n in ipairs(names) do
+    named[n] = true
+  end
   return function(call: Agent.Call): string?
     if named[call.name] == true then return nil end
     return "the agent may not call " .. call.name

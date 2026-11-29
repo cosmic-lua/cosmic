@@ -227,7 +227,9 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   -- declare, its own loopback carries.
   for _, hosts in ipairs({ "", "127.0.0.1 127.0.0.2" }) do
     local network: mut {string:boolean} = {}
-    for name in hosts:gmatch("%S+") do network[name] = true end
+    for name in hosts:gmatch("%S+") do
+      network[name] = true
+    end
     local planned = test_sandbox.plan(root, scratch, { ...inputs, network = network }, {})
     assert(planned.sandbox.offline == true, hosts)
   end
@@ -296,7 +298,9 @@ local function test_an_unsandboxed_run_reads_the_tree_and_a_platform_with_no_san
   local seen = text:match("seen|([^\n]*)|end")
   assert(seen ~= nil, text)
   local fields: mut {string} = {}
-  for field in (seen .. "|"):gmatch("([^|]*)|") do fields[#fields + 1] = field end
+  for field in (seen .. "|"):gmatch("([^|]*)|") do
+    fields[#fields + 1] = field
+  end
   assert(fields[1] == real_root and fields[3] == "declared" and fields[4] == "undeclared" and
       fields[5] == "true" and fields[6] == "d" and fields[7] == "nil" and
       fields[8] == "declaredundeclared/d/", seen)

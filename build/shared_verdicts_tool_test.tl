@@ -36,7 +36,9 @@ local function run(root: string, output: string, env: {string:string},
                    words?: {string}, fails?: boolean): string
   local fd = assert(Fs.open_write(output))
   local args: mut {string} = { "test" }
-  for _, word in ipairs(words or {}) do args[#args + 1] = word end
+  for _, word in ipairs(words or {}) do
+    args[#args + 1] = word
+  end
   local started = Test.cosmic(args, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(60),
@@ -793,9 +795,15 @@ end
 --- `base`'s variables but for `dropped`, with `added` set.
 local function varied(base: {string:string}, dropped: {string}, added: {string:string}): {string:string}
   local out: mut {string:string} = {}
-  for name, value in pairs(base) do out[name] = value end
-  for _, name in ipairs(dropped) do out[name] = nil end
-  for name, value in pairs(added) do out[name] = value end
+  for name, value in pairs(base) do
+    out[name] = value
+  end
+  for _, name in ipairs(dropped) do
+    out[name] = nil
+  end
+  for name, value in pairs(added) do
+    out[name] = value
+  end
   return out
 end
 

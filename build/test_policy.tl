@@ -82,7 +82,9 @@ end
 --- declares `nests`, whose tests build roots of their own.
 local function worker_promises(nests?: boolean): {Sandbox.Promise}
   local out: mut {Sandbox.Promise} = {}
-  for _, promise in ipairs(base_promises) do out[#out + 1] = promise end
+  for _, promise in ipairs(base_promises) do
+    out[#out + 1] = promise
+  end
   if nests == true then out[#out + 1] = "nest" end
   return out
 end
@@ -90,7 +92,9 @@ end
 --- `promises` as the grants that give them.
 local function calls_of(promises: {Sandbox.Promise}): {Sandbox.Grant}
   local out: mut {Sandbox.Grant} = {}
-  for _, promise in ipairs(promises) do out[#out + 1] = { calls = promise } end
+  for _, promise in ipairs(promises) do
+    out[#out + 1] = { calls = promise }
+  end
   return out
 end
 
@@ -103,7 +107,9 @@ local MOST_OPEN_FILES <const> = 1048576
 --- ([`test_policy.worker`] adds the paths).
 local function shape(effective: test_inputs.Effective): Sandbox.Policy
   local loopback: mut {string} = {}
-  for address in pairs(effective.network) do loopback[#loopback + 1] = address end
+  for address in pairs(effective.network) do
+    loopback[#loopback + 1] = address
+  end
   table.sort(loopback)
   -- A policy's descriptors default to 1024, soft and hard, where a default
   -- sandbox's worker has the runner's limits: a test that holds more open
@@ -122,7 +128,9 @@ local function shape(effective: test_inputs.Effective): Sandbox.Policy
   for _, grant in ipairs(calls_of(worker_promises(effective.nests))) do
     grants[#grants + 1] = grant
   end
-  for _, address in ipairs(loopback) do grants[#grants + 1] = { loopback = address } end
+  for _, address in ipairs(loopback) do
+    grants[#grants + 1] = { loopback = address }
+  end
   return { isolate = { "file" }, grants = grants, limits = limits }
 end
 
@@ -158,7 +166,9 @@ function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effe
   local at = unveil.at or {}
   local grants: mut {Sandbox.Grant} = {}
   -- The calls `shape` gives, then the paths.
-  for _, grant in ipairs(policy.grants or {}) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(policy.grants or {}) do
+    grants[#grants + 1] = grant
+  end
   for _, path in ipairs(unveil.reads) do
     local inside = at[path] or path
     grants[#grants + 1] = { path = inside, from = if at[path] ~= nil then path else nil end,

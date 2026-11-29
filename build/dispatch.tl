@@ -69,7 +69,9 @@ local function verb_help(verbs: {string}, binary_only?: boolean): {string: strin
   if binary_only == true then
     local handles = require("cosmic.store").databases()
     local public: mut {boolean} = {}
-    for i = 1, #handles do public[i] = true end
+    for i = 1, #handles do
+      public[i] = true
+    end
     sources = { handles = handles, public = public, opened = {} }
   else
     sources = docs.databases()
@@ -300,7 +302,9 @@ local function index_help(): string
     end
   end
   local typed: mut {string: string} = { run = "" }
-  for spelled, name in pairs(as_option) do typed[name] = spelled end
+  for spelled, name in pairs(as_option) do
+    typed[name] = spelled
+  end
   local commands: mut {string: Flags.Command} = {}
   for _, verb in ipairs(order) do
     local command = assert(Cli.verbs[verb], "a grouped verb is one of Cli.verbs")
@@ -343,7 +347,9 @@ local function described_only(command: flags.Command): flags.Command
   local given = command.subcommands
   local subcommands: mut {string:flags.Command} = {}
   if given ~= nil then
-    for word, sub in pairs(given) do subcommands[word] = described_only(sub) end
+    for word, sub in pairs(given) do
+      subcommands[word] = described_only(sub)
+    end
   end
   -- `typed` stays: a subcommand typed by no word (`fetch`'s `get`) is what a line naming none runs.
   return { spec = command.spec, usage = command.usage, typed = command.typed,
@@ -940,7 +946,9 @@ local function help(argv: {string}, asked: string?, asked_subs?: {string}): inte
   local words: mut {string} = {}
   if asked ~= nil then words[#words + 1] = asked end
   if asked ~= nil then
-    for _, word in ipairs(asked_subs or {}) do words[#words + 1] = word end
+    for _, word in ipairs(asked_subs or {}) do
+      words[#words + 1] = word
+    end
   end
   if asked == nil then
     local line = argv
@@ -976,7 +984,9 @@ local function help(argv: {string}, asked: string?, asked_subs?: {string}): inte
       local found = level[word]
       if found == nil then
         local names: mut {string} = {}
-        for name in pairs(level) do names[#names + 1] = name end
+        for name in pairs(level) do
+          names[#names + 1] = name
+        end
         log:complain("help: " .. named .. " has no command " .. word .. meant(word, names) .. help_usage)
         return 2
       end
@@ -1006,7 +1016,9 @@ local function help(argv: {string}, asked: string?, asked_subs?: {string}): inte
     end
     if not known then
       local topics: mut {string} = { "exit" }
-      for _, verb in ipairs(Cli.order) do topics[#topics + 1] = verb end
+      for _, verb in ipairs(Cli.order) do
+        topics[#topics + 1] = verb
+      end
       log:complain("help: no such verb: " .. requested .. meant(requested, topics) .. help_usage)
       return 2
     end
@@ -1132,7 +1144,9 @@ local function profiled(argv: {string}, main: function({string}): integer): inte
     return 2
   end
   local rest: mut {string} = {}
-  for slot = 3, #argv do rest[#rest + 1] = argv[slot] end
+  for slot = 3, #argv do
+    rest[#rest + 1] = argv[slot]
+  end
   local Env = require("cosmic.env")
   if Env.get("COSMIC_PROFILE") == dir then
     return main(rest)
@@ -1150,11 +1164,17 @@ local function profiled(argv: {string}, main: function({string}): integer): inte
     return 1
   end
   local environment = Env.all()
-  for name, value in pairs(relaunch.env) do environment[name] = value end
+  for name, value in pairs(relaunch.env) do
+    environment[name] = value
+  end
   environment["COSMIC_PROFILE"] = dir
   local again: mut {string} = {}
-  for _, given in ipairs(relaunch.argv) do again[#again + 1] = given end
-  for _, given in ipairs(rest) do again[#again + 1] = given end
+  for _, given in ipairs(relaunch.argv) do
+    again[#again + 1] = given
+  end
+  for _, given in ipairs(rest) do
+    again[#again + 1] = given
+  end
   -- A child, not an exec: the tool's descriptors (its artifact's) are closed across an exec.
   local Child = require("cosmic.child")
   local result, run_trouble = Child.run(again, { env = environment, fds = relaunch.fds, cwd = relaunch.cwd,
@@ -1183,7 +1203,9 @@ function Dispatch.main(argv: {string}): integer
   end
   if word == "eval" or word == "version" then
     local spelled: mut {string} = { if word == "eval" then "-e" else "--version" end }
-    for slot = 2, #argv do spelled[#spelled + 1] = argv[slot] end
+    for slot = 2, #argv do
+      spelled[#spelled + 1] = argv[slot]
+    end
     argv, word = spelled, spelled[1]
   elseif word == "run" then
     -- Any other word goes on as a file run, whose own messages name a missing file, a Lua file or a directory.
@@ -1195,7 +1217,9 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
     local shifted: mut {string} = {}
-    for slot = 2, #argv do shifted[#shifted + 1] = argv[slot] end
+    for slot = 2, #argv do
+      shifted[#shifted + 1] = argv[slot]
+    end
     argv, word = shifted, file
   end
   if word == "-e" then
@@ -1218,7 +1242,9 @@ function Dispatch.main(argv: {string}): integer
       return 5
     end
     local spelled: mut {string} = { "-e", chunk }
-    for slot = 2, #argv do spelled[#spelled + 1] = argv[slot] end
+    for slot = 2, #argv do
+      spelled[#spelled + 1] = argv[slot]
+    end
     return evaluate(spelled, "stdin")
   end
   if word == "--version" then
@@ -1411,7 +1437,9 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
     local spelled: mut {string} = { "--help" }
-    for option in pairs(as_option) do spelled[#spelled + 1] = option end
+    for option in pairs(as_option) do
+      spelled[#spelled + 1] = option
+    end
     log:complain("no such option: " .. verb .. meant(verb, spelled))
     log:complain("`cosmic help` is the whole discovery surface")
     return 2

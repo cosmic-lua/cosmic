@@ -44,7 +44,9 @@ end
 --- `opts` naming a host the development app trusts, as a browser's would.
 local function local_opts(opts?: Web.TestOptions, host?: string): Web.TestOptions
   local headers: mut {string:string} = { host = host or "localhost:8080" }
-  for name, value in pairs((opts and opts.headers) or {}) do headers[name:lower()] = value end
+  for name, value in pairs((opts and opts.headers) or {}) do
+    headers[name:lower()] = value
+  end
   return { ...(opts or {}), headers = headers }
 end
 
@@ -234,7 +236,9 @@ local function test_a_stream_ends_when_the_app_stops(tmp: string)
     read_until(res, "event: boot")
     assert(app.stream_count == 1)
     app.stopped = true
-    for _, close in pairs(app.streams) do close() end
+    for _, close in pairs(app.streams) do
+      close()
+    end
     local piece, _ = assert(res.stream):read()
     assert(piece == false, "the stream ended")
     assert(app.stream_count == 0)

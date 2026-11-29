@@ -210,7 +210,9 @@ end
 local function test_the_thumbprint_is_the_digest_of_the_canonical_jwk()
   local key = Key.generate("p256")
   local jwk: mut {string: Json.Value} = {}
-  for k, v in pairs(key.public:jwk()) do jwk[k] = v end
+  for k, v in pairs(key.public:jwk()) do
+    jwk[k] = v
+  end
   local encoded = assert(Json.encode(jwk))
   local canonical = assert(Json.canonical(encoded))
   assert(canonical:sub(1, 22) == '{"crv":"P-256","kty":"', canonical)
@@ -220,7 +222,9 @@ end
 local function test_a_csr_with_many_names_takes_long_lengths()
   local key = Key.generate("p256")
   local names: mut {string} = {}
-  for i = 1, 40 do names[i] = "host-" .. tostring(i) .. ".example.com" end
+  for i = 1, 40 do
+    names[i] = "host-" .. tostring(i) .. ".example.com"
+  end
   names[1] = string.rep("a", 63) .. ".example.com"
   local csr = read_csr((assert(Acme.csr(key, names))))
   assert(csr.verified and #csr.names == 40)
@@ -539,7 +543,9 @@ local function test_every_url_is_https_and_no_redirect_is_followed()
           return (text:gsub(plain:gsub("%p", "%%%0"), (plain:gsub("^https", "http"))))
         end
         local headers: mut {string: string} = {}
-        for k, v in pairs(body.headers) do headers[k] = down(v) end
+        for k, v in pairs(body.headers) do
+          headers[k] = down(v)
+        end
         return { status = body.status, headers = headers, body = down(body.body) }, ""
       end,
     })

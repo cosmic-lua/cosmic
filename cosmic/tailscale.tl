@@ -588,13 +588,17 @@ end
 
 local function status_of(wire: WireStatus): Status
   local peers: mut {Peer} = {}
-  for _, peer in pairs(wire.Peer or {}) do peers[#peers + 1] = peer_of(peer) end
+  for _, peer in pairs(wire.Peer or {}) do
+    peers[#peers + 1] = peer_of(peer)
+  end
   table.sort(peers, function(a: Peer, b: Peer): boolean
     if a.dns_name ~= b.dns_name then return a.dns_name < b.dns_name end
     return a.id < b.id
   end)
   local users: mut {integer: User} = {}
-  for _, user in pairs(wire.User or {}) do users[user.ID] = user_of(user) end
+  for _, user in pairs(wire.User or {}) do
+    users[user.ID] = user_of(user)
+  end
   local tailnet = wire.CurrentTailnet
   local self_wire = wire.Self
   local self_peer = if self_wire ~= nil then peer_of(self_wire) else nil end
@@ -731,7 +735,9 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
   local token = endpoint.token
   if token ~= nil then headers["Authorization"] = "Basic " .. Codec.base64(":" .. token) end
   if body ~= nil then headers["Content-Type"] = "application/json" end
-  for name, value in pairs(extra or {}) do headers[name] = value end
+  for name, value in pairs(extra or {}) do
+    headers[name] = value
+  end
   -- A POST with no body says so, as the daemon's own client does.
   local sending = body or (if method == "GET" then nil else "" end)
   local request, bad = Message.format_request({ method = method, target = path, headers = headers, body = sending })
@@ -826,7 +832,9 @@ local function handler_of(handler: ServeHandler, mount: string, where: string): 
       error("tailscale: " .. where .. "[" .. mount .. "].accept_caps needs a proxy", 4)
     end
     local names: mut {Json.Value} = {}
-    for _, name in ipairs(caps) do names[#names + 1] = name end
+    for _, name in ipairs(caps) do
+      names[#names + 1] = name
+    end
     out["AcceptAppCaps"] = names
   end
   return out
@@ -1551,7 +1559,9 @@ local class Client is Types.Source
       if text ~= "null" and text ~= "" then
         local decoded, wrong = Json.decode_object(text)
         if decoded == nil then return failed("tailscale: serve-config: " .. tostring(wrong)) end
-        for name, value in pairs(decoded) do whole[name] = value end
+        for name, value in pairs(decoded) do
+          whole[name] = value
+        end
       end
       local foreground: mut {string: Json.Value} = {}
       local others, _ = Json.to_object(whole["Foreground"])
@@ -1704,7 +1714,9 @@ local function app_store_proof(): Endpoint?
   local names, _ = Fs.list(containers)
   if names == nil then return nil end
   local sorted: mut {string} = {}
-  for _, name in ipairs(names) do sorted[#sorted + 1] = name end
+  for _, name in ipairs(names) do
+    sorted[#sorted + 1] = name
+  end
   table.sort(sorted)
   for _, name in ipairs(sorted) do
     if name:sub(-#"io.tailscale.ipn.macos") == "io.tailscale.ipn.macos" then

@@ -123,7 +123,9 @@ local function test_changed_bytes_with_preserved_mtime_are_left(tmp: string)
   pieces[#pieces + 1] = record(unchanged, 4, "unchanged.c")
   local text = table.concat(pieces) .. "\0"
   assert(Fs.write(project .. "/h/" .. name, text))
-  for _, file in ipairs(files) do restored(file, "int b;") end
+  for _, file in ipairs(files) do
+    restored(file, "int b;")
+  end
   restored(unchanged)
   local result = assert(ZigRestat.restat({ { path = project, prefix = 2 } }, roots))
   assert(result.records == 7 and result.adopted == 1 and result.rehashed == 0 and

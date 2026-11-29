@@ -52,7 +52,9 @@ end
 local function test_items_leave_in_the_order_they_came()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new({ capacity = 4 })
-    for i = 1, 4 do assert(queue:send(i)) end
+    for i = 1, 4 do
+      assert(queue:send(i))
+    end
     assert(queue:len() == 4)
     for i = 1, 4 do
       local item, why = queue:receive()
@@ -71,7 +73,9 @@ local function test_options_are_checked_and_default_to_a_large_blocking_queue()
   Poll.run(function()
     Test.raises(function() Channel.new({ capacity = 0 }) end, "capacity") -- checked: cannot_infer
     local queue: Channel.Queue<integer> = Channel.new()
-    for i = 1, 256 do assert(queue:try_send(i)) end
+    for i = 1, 256 do
+      assert(queue:try_send(i))
+    end
     assert(tried(queue, 257) == Channel.FULL)
     Test.raises(function() local _, _ = queue:send(nil as integer) end, "nil") -- checked: cast_refused
     Test.raises(function() local _, _ = queue:receive(-1) end, "timeout_ns")
@@ -101,7 +105,9 @@ end
 local function test_drop_oldest_keeps_the_newest_and_counts_the_drops()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new({ capacity = 3, overflow = "drop_oldest" })
-    for i = 1, 7 do assert(queue:send(i)) end
+    for i = 1, 7 do
+      assert(queue:send(i))
+    end
     assert(queue:dropped() == 4 and queue:len() == 3)
     local got: mut {string} = {}
     for _ = 1, 3 do
@@ -117,7 +123,9 @@ end
 local function test_drop_newest_keeps_the_oldest_and_counts_the_drops()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new({ capacity = 3, overflow = "drop_newest" })
-    for i = 1, 7 do assert(queue:send(i)) end
+    for i = 1, 7 do
+      assert(queue:send(i))
+    end
     assert(queue:dropped() == 4 and queue:len() == 3)
     local got: mut {string} = {}
     for _ = 1, 3 do
@@ -336,10 +344,16 @@ local function test_close_wakes_receivers_and_senders_and_drains_first()
     idle:close()
     full:close()
     idle:close()
-    for _, task in ipairs(receivers) do assert(task:join()) end
-    for _, task in ipairs(senders) do assert(task:join()) end
+    for _, task in ipairs(receivers) do
+      assert(task:join())
+    end
+    for _, task in ipairs(senders) do
+      assert(task:join())
+    end
     assert(#reasons == 6)
-    for _, ended in ipairs(reasons) do assert(ended == "closed") end
+    for _, ended in ipairs(reasons) do
+      assert(ended == "closed")
+    end
     -- The queued item survives the close; then the queue is done.
     assert(full:closed() and full:len() == 1)
     assert(took(full) == "1")
@@ -394,12 +408,18 @@ local function test_many_producers_and_consumers_lose_and_repeat_nothing()
         end
       end)
     end
-    for _, task in ipairs(makers) do assert(task:join()) end
+    for _, task in ipairs(makers) do
+      assert(task:join())
+    end
     queue:close()
-    for _, task in ipairs(takers) do assert(task:join()) end
+    for _, task in ipairs(takers) do
+      assert(task:join())
+    end
   end)
   for p = 1, producers do
-    for n = 1, per do assert(seen[p * 1000 + n] == 1, "item " .. tostring(p * 1000 + n)) end
+    for n = 1, per do
+      assert(seen[p * 1000 + n] == 1, "item " .. tostring(p * 1000 + n))
+    end
   end
 end
 
@@ -412,10 +432,14 @@ local function test_one_consumer_sees_each_producers_items_in_order()
     local makers: mut {Poll.Task} = {}
     for p = 1, 3 do
       makers[#makers + 1] = Poll.spawn(function()
-        for n = 1, 20 do assert(queue:send(p * 100 + n)) end
+        for n = 1, 20 do
+          assert(queue:send(p * 100 + n))
+        end
       end)
     end
-    for _, maker in ipairs(makers) do assert(maker:join()) end
+    for _, maker in ipairs(makers) do
+      assert(maker:join())
+    end
     queue:close()
     assert(task:join())
   end)

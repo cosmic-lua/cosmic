@@ -503,7 +503,9 @@ local function parse_container(r: Reader): flow.Node -- checked: not_assigned
       if comment == nil and #rest == 0 then
         comment, rest = on_comma, beyond
       else
-        for _, entry in ipairs(more.entries) do rest[#rest + 1] = entry end -- checked: view_written
+        for _, entry in ipairs(more.entries) do
+          rest[#rest + 1] = entry -- checked: view_written
+        end
       end
     elseif r.text:sub(r.at, r.at) ~= close then
       fail(r.line, "a member with no , after it")
@@ -707,7 +709,9 @@ local function is_array(value: any): boolean
   if not value is {any: any} then return false end -- declared: key_type
   if Json.is_array(value) then return true end
   local count = 0
-  for _ in pairs(value) do count = count + 1 end -- checked: any_use
+  for _ in pairs(value) do -- checked: any_use
+    count = count + 1
+  end
   if value is {any} then return count > 0 and count == #value end -- checked: is_on_record
   return false
 end
@@ -715,7 +719,9 @@ end
 --- An object's keys in the order `opts` writes them.
 local function ordered(value: {string: any}, opts: flow.Options): {string}
   local rank: mut {string: integer} = {}
-  for i, key in ipairs(opts.order or WORKFLOW_ORDER) do rank[key] = i end
+  for i, key in ipairs(opts.order or WORKFLOW_ORDER) do
+    rank[key] = i
+  end
   local keys: mut {string} = {}
   for key in pairs(value) do
     if not key is string then
@@ -880,7 +886,9 @@ local function paired(old: {flow.Item}, new: {any}): {integer: flow.Item}
     if value ~= nil then old_values[i] = value end
     a[i] = encoded(value, trouble, i)
   end
-  for j, value in ipairs(new) do b[j] = encoded(value, "", j) end
+  for j, value in ipairs(new) do
+    b[j] = encoded(value, "", j)
+  end
   local out: mut {integer: flow.Item} = {}
   -- The common start and end, which most changes leave most of.
   local lo = 1
@@ -895,7 +903,9 @@ local function paired(old: {flow.Item}, new: {any}): {integer: flow.Item}
   end
   local function between(i1: integer, i2: integer, j1: integer, j2: integer)
     if i2 - i1 == j2 - j1 then
-      for k = 0, i2 - i1 - 1 do out[j1 + k] = item_at(old, i1 + k) end
+      for k = 0, i2 - i1 - 1 do
+        out[j1 + k] = item_at(old, i1 + k)
+      end
       return
     end
     local next_old = i1
@@ -919,7 +929,9 @@ local function paired(old: {flow.Item}, new: {any}): {integer: flow.Item}
   local function anchor(count: integer)
     if count <= 0 then return end
     between(gi, i, gj, j)
-    for k = 0, count - 1 do out[j + k] = item_at(old, i + k) end
+    for k = 0, count - 1 do
+      out[j + k] = item_at(old, i + k)
+    end
     i, j = i + count, j + count
     gi, gj = i, j
   end

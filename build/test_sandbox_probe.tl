@@ -115,7 +115,9 @@ end
 local function ran_under(argv: {string}, fds: {integer:integer | string},
                          policy: Sandbox.Policy): test_sandbox_probe.Answer
   local given: mut {integer:integer | string} = {}
-  for number, fd in pairs(fds) do given[number] = fd end
+  for number, fd in pairs(fds) do
+    given[number] = fd
+  end
   -- Started and waited for, not [`Child.run`], which would take the one
   -- signal guard a caller running tests in-process may hold.
   -- No group of its own to end, nor strays to adopt: its sandbox gives
@@ -165,13 +167,17 @@ function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds:
   local program = Array.at(argv, 1)
   local policy = least_policy(program, scratch, env)
   local command: mut {string} = {}
-  for i, word in ipairs(argv) do command[i] = word end
+  for i, word in ipairs(argv) do
+    command[i] = word
+  end
   -- As a worker whose test does not declare `tool` holds itself
   -- ([`confine.forbid_running`]): where it cannot, no worker is
   -- sandboxed, since what such a test would run no key holds. The
   -- program's own entry does it (cmd/cosmic/main.tl), not a chunk given
   -- `-e`, which a first run would wait to have checked.
-  for _, word in ipairs({ "test", "--sandbox-probe", program }) do command[#command + 1] = word end
+  for _, word in ipairs({ "test", "--sandbox-probe", program }) do
+    command[#command + 1] = word
+  end
   return ran_under(command, fds, policy)
 end
 
@@ -208,7 +214,9 @@ local function noexec_works(): boolean, string
   grants[#grants + 1] = { path = noexec_place, from = directory .. "/noexec", letters = "rwc" } -- checked: view_written
   policy.grants = grants -- checked: field_fixed
   local command: mut {string} = {}
-  for i, word in ipairs(start.argv) do command[i] = word end
+  for i, word in ipairs(start.argv) do
+    command[i] = word
+  end
   command[#command + 1] = "-e"
   command[#command + 1] = [[
 local Fs = require("cosmic.fs")

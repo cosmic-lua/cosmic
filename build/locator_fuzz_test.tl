@@ -39,7 +39,9 @@ end
 --- bytes past the end of `s`, which an earlier edit may have cut, are 0.
 local function field(s: string, at: integer, width: integer): integer
   local v = 0
-  for i = at, at + width - 1 do v = (v << 8) | (s:byte(i) or 0) end
+  for i = at, at + width - 1 do
+    v = (v << 8) | (s:byte(i) or 0)
+  end
   return v
 end
 

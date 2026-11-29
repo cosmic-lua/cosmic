@@ -116,7 +116,9 @@ function State.open(path: string): Sqlite.Handle
   -- A table written before a key part or `held` was gains its column.
   local present = suite_columns_of(db)
   local wanted: mut {string} = { "held" }
-  for _, part in ipairs(KEY_PARTS) do wanted[#wanted + 1] = part.column end
+  for _, part in ipairs(KEY_PARTS) do
+    wanted[#wanted + 1] = part.column
+  end
   for _, name in ipairs(wanted) do
     if present[name] ~= true then
       assert(db:exec("ALTER TABLE suite_runs ADD COLUMN " .. name .. " TEXT"))
@@ -166,9 +168,13 @@ function State.suite_rows(db: Sqlite.Handle): {State.SuiteRun}
   -- An operations database written before a column was lacks it: that column reads as NULL.
   local columns = suite_columns_of(db)
   local selected: mut {string} = {}
-  for _, name in ipairs(SUITE_COLUMNS) do selected[#selected + 1] = name end
+  for _, name in ipairs(SUITE_COLUMNS) do
+    selected[#selected + 1] = name
+  end
   local extra: mut {string} = { "held" }
-  for _, part in ipairs(KEY_PARTS) do extra[#extra + 1] = part.column end
+  for _, part in ipairs(KEY_PARTS) do
+    extra[#extra + 1] = part.column
+  end
   for _, name in ipairs(extra) do
     local read = "NULL"
     if columns[name] == true then read = name end
@@ -218,7 +224,9 @@ function State.suite(path: string, row: State.SuiteRun)
     return v and text(v) or null()
   end
   local columns: mut {string} = {}
-  for _, name in ipairs(SUITE_COLUMNS) do columns[#columns + 1] = name end
+  for _, name in ipairs(SUITE_COLUMNS) do
+    columns[#columns + 1] = name
+  end
   local values: mut {Sqlite.Value} = { text(row.worker), text(row.run),
     text(row.attempt), text(row.phase), text(row.suite), text(row.status),
     maybe_integer(row.exit_code), maybe_integer(row.tests),
@@ -234,7 +242,9 @@ function State.suite(path: string, row: State.SuiteRun)
   columns[#columns + 1] = "held"
   values[#values + 1] = maybe_text(row.held)
   local marks: mut {string} = {}
-  for i = 1, #columns do marks[#marks + 1] = "?" .. tostring(i) end
+  for i = 1, #columns do
+    marks[#marks + 1] = "?" .. tostring(i)
+  end
   local db = State.open(path)
   assert(db:run("INSERT INTO suite_runs (" .. table.concat(columns, ",") ..
       ") VALUES (" .. table.concat(marks, ",") .. ")", values))

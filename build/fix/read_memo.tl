@@ -51,16 +51,24 @@ function ReadMemo.encode(read: ReadMemo.Read): string
   local settled = read.settled
   for _, block in ipairs(settled.blocks) do
     local starts: mut {string} = {}
-    for _, start in ipairs(block.starts or {}) do starts[#starts + 1] = tostring(start) end
+    for _, start in ipairs(block.starts or {}) do
+      starts[#starts + 1] = tostring(start)
+    end
     rows[#rows + 1] = { "block", tostring(block.line), block.text, bit(block.starts ~= nil), table.concat(starts, ",") }
   end
-  for name in pairs(settled.module_level) do rows[#rows + 1] = { "top", name } end
-  for name in pairs(settled.everywhere) do rows[#rows + 1] = { "every", name } end
+  for name in pairs(settled.module_level) do
+    rows[#rows + 1] = { "top", name }
+  end
+  for name in pairs(settled.everywhere) do
+    rows[#rows + 1] = { "every", name }
+  end
   -- Each distinct set once, by the order it is first met on the lines in order.
   local ids: mut {LinkText.Declared: integer} = {}
   local made = 0
   local lines: mut {integer} = {}
-  for line in pairs(settled.lines) do lines[#lines + 1] = line end
+  for line in pairs(settled.lines) do
+    lines[#lines + 1] = line
+  end
   table.sort(lines)
   for _, line in ipairs(lines) do
     local declared = assert(settled.lines[line])
@@ -70,10 +78,14 @@ function ReadMemo.encode(read: ReadMemo.Read): string
       id = made
       ids[declared] = id
       local own: mut {string} = {}
-      for name in pairs(declared.names) do own[#own + 1] = name end
+      for name in pairs(declared.names) do
+        own[#own + 1] = name
+      end
       table.sort(own)
       local row: mut {string} = { "set", tostring(id) }
-      for _, name in ipairs(own) do row[#row + 1] = name end
+      for _, name in ipairs(own) do
+        row[#row + 1] = name
+      end
       rows[#rows + 1] = row
       for name, module in pairs(declared.aliases) do
         rows[#rows + 1] = { "alias", tostring(id), name, module }
@@ -93,14 +105,18 @@ function ReadMemo.encode(read: ReadMemo.Read): string
     rows[#rows + 1] = { "plurals" }
     for _, site in ipairs(plurals.sites) do
       local row: mut {string} = { "site" }
-      for _, part in ipairs(site) do row[#row + 1] = part end
+      for _, part in ipairs(site) do
+        row[#row + 1] = part
+      end
       rows[#rows + 1] = row
     end
   end
   local requires = read.requires
   if requires ~= nil then
     local row: mut {string} = { "requires" }
-    for _, name in ipairs(requires) do row[#row + 1] = name end
+    for _, name in ipairs(requires) do
+      row[#row + 1] = name
+    end
     rows[#rows + 1] = row
   end
   local returns = read.returns
@@ -108,7 +124,9 @@ function ReadMemo.encode(read: ReadMemo.Read): string
     rows[#rows + 1] = { "returns" }
     for _, one in ipairs(returns) do
       local row: mut {string} = { "return" }
-      for _, part in ipairs(one) do row[#row + 1] = part end
+      for _, part in ipairs(one) do
+        row[#row + 1] = part
+      end
       rows[#rows + 1] = row
     end
   end
@@ -153,7 +171,9 @@ function ReadMemo.decode(text: string, source: string): ReadMemo.Read?
       local id = math.tointeger(tonumber(row[2] or ""))
       if id == nil then return nil end
       local names = SyntaxLinkText.seeing(everywhere)
-      for j = 3, #row do names[row[j]] = true end
+      for j = 3, #row do
+        names[row[j]] = true
+      end
       sets[id] = { names = names, aliases = {} }
     elseif kind == "alias" then
       local set = sets[math.tointeger(tonumber(row[2] or "")) or 0]
@@ -176,18 +196,24 @@ function ReadMemo.decode(text: string, source: string): ReadMemo.Read?
     elseif kind == "site" then
       if sites == nil then return nil end
       local site: mut {string} = {}
-      for j = 2, #row do site[#site + 1] = row[j] end
+      for j = 2, #row do
+        site[#site + 1] = row[j]
+      end
       sites[#sites + 1] = site
     elseif kind == "requires" then
       local names: mut {string} = {}
-      for j = 2, #row do names[#names + 1] = row[j] end
+      for j = 2, #row do
+        names[#names + 1] = row[j]
+      end
       requires = names
     elseif kind == "returns" then
       returns = {}
     elseif kind == "return" then
       if returns == nil then return nil end
       local one: mut {string} = {}
-      for j = 2, #row do one[#one + 1] = row[j] end
+      for j = 2, #row do
+        one[#one + 1] = row[j]
+      end
       returns[#returns + 1] = one
     else
       return nil

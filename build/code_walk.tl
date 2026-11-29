@@ -92,7 +92,9 @@ end
 local function reach(which: string, requires: function(string): {string}?, string): {string}?, string
   local reached: mut {string:boolean} = {}
   local stack: mut {string} = {}
-  for _, name in ipairs(roots_of(which)) do stack[#stack + 1] = name end
+  for _, name in ipairs(roots_of(which)) do
+    stack[#stack + 1] = name
+  end
   if which == receivers then
     table.sort(stack)
     return stack, ""

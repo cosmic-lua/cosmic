@@ -28,7 +28,9 @@ end
 local function copy(v?: Json.Value): mut {string: Json.Value}
   local out: mut {string: Json.Value} = {}
   local from, _ = Json.to_object(v)
-  for k, x in pairs(from or {}) do out[k] = x end
+  for k, x in pairs(from or {}) do
+    out[k] = x
+  end
   return out
 end
 
@@ -78,7 +80,9 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
         elseif k == "citation" then
           local list, _ = Json.to_array(block["citations"])
           local more: mut {Json.Value} = {}
-          for _, c in ipairs(list or {}) do more[#more + 1] = c end
+          for _, c in ipairs(list or {}) do
+            more[#more + 1] = c
+          end
           more[#more + 1] = v
           block["citations"] = Json.array(more)
         end
@@ -96,7 +100,9 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
         partial[index] = nil
       end
     elseif kind == "message_delta" then
-      for k, v in pairs(copy(event["delta"])) do message[k] = v end
+      for k, v in pairs(copy(event["delta"])) do
+        message[k] = v
+      end
       -- Its counts are the whole so far; a null leaves the start's.
       for k, v in pairs(copy(event["usage"])) do
         if v ~= Json.null then usage[k] = v end

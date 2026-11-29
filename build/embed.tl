@@ -271,7 +271,9 @@ local function pages_named(source: string, file: string): {string}, {PagesField}
     if value.kind == "String" then
       out[#out + 1] = value.value
     elseif value.kind == "Name" then
-      for _, held in ipairs(bound[value.text] or {}) do out[#out + 1] = held end
+      for _, held in ipairs(bound[value.text] or {}) do
+        out[#out + 1] = held
+      end
     elseif value.kind == "Field" and value.object.kind == "Name" then
       for _, module in ipairs(required[value.object.text] or {}) do
         fields[#fields + 1] = { module = module, field = value.name }
@@ -312,7 +314,9 @@ local function strings_of_field(source: string, file: string, field: string): {s
     if value.kind == "String" then
       out[#out + 1] = value.value
     elseif value.kind == "Name" then
-      for _, held in ipairs(bound[value.text] or {}) do out[#out + 1] = held end
+      for _, held in ipairs(bound[value.text] or {}) do
+        out[#out + 1] = held
+      end
     end
   end
   SyntaxNode.walk(chunk, function(node: Ast.Node)
@@ -673,7 +677,9 @@ function embed.database(project: string, main: string, roots?: string): string?,
         local source = row:text(3)
         if source:find("pages", 1, true) ~= nil then
           local names, fields = pages_named(source, row:text(2))
-          for _, name in ipairs(names) do named[name] = true end
+          for _, name in ipairs(names) do
+            named[name] = true
+          end
           -- A field of another module of the project's: what that module binds it to.
           for _, field in ipairs(fields) do
             local held, held_trouble = out:rows(
@@ -754,7 +760,9 @@ function embed.database(project: string, main: string, roots?: string): string?,
       "SELECT '', path, data, sha256, type, gzip, zstd FROM project.payload p WHERE p.program = " .. program ..
       " OR (p.program = '' AND NOT EXISTS (SELECT 1 FROM project.payload o WHERE o.program = " .. program ..
       " AND o.path = p.path)) ORDER BY path"
-    for _, rebuild in ipairs(schema.rebuild("")) do project_rows[#project_rows + 1] = rebuild end
+    for _, rebuild in ipairs(schema.rebuild("")) do
+      project_rows[#project_rows + 1] = rebuild
+    end
     for _, statement in ipairs(project_rows) do
       local ok, failure = out:exec(statement)
       if not ok then
@@ -844,14 +852,18 @@ end
 --- Writes `held` as the manifest, none at all where it is empty.
 local function manifest_write(root: string, held: {string:string})
   local keys: mut {string} = {}
-  for key, _ in pairs(held) do keys[#keys + 1] = key end
+  for key, _ in pairs(held) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   if #keys == 0 then
     local _, _ = Fs.remove(manifest_path(root))
     return
   end
   local lines: mut {string} = {}
-  for _, key in ipairs(keys) do lines[#lines + 1] = key .. "\t" .. (held[key] or "") .. "\n" end
+  for _, key in ipairs(keys) do
+    lines[#lines + 1] = key .. "\t" .. (held[key] or "") .. "\n"
+  end
   local _, _ = Fs.write(manifest_path(root), table.concat(lines))
 end
 
@@ -927,7 +939,9 @@ local function build_tree(root: string, host?: boolean, under?: {string},
       if there ~= nil and not there.exists then gone[#gone + 1] = key end
     end
   end
-  for _, key in ipairs(gone) do held[key] = nil end
+  for _, key in ipairs(gone) do
+    held[key] = nil
+  end
   if #gone > 0 then manifest_write(root, held) end
   --- Withdraws the executable of each program in `scope` but those `except` names.
   local function withdraw_all(why: string, except?: {string:boolean})
@@ -1054,7 +1068,9 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   --- Gives up on the program `name` and those after it, whose builds failed, and returns `trouble`.
   local function failed(name: string, trouble: string): {string}?, string
     local kept: mut {string:boolean} = {}
-    for _, built in ipairs(names) do kept[built] = true end
+    for _, built in ipairs(names) do
+      kept[built] = true
+    end
     tidy()
     withdraw_all("the build of " .. name .. " failed", kept)
     return nil, answer(trouble)
@@ -1368,13 +1384,21 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   if names == nil then
     log:complain("build: " .. trouble)
     if refused then log:complain(report.refusal) end
-    for _, line in ipairs(report.unbuilt) do log:complain(line) end
-    for _, line in ipairs(report.removed) do log:complain(line) end
+    for _, line in ipairs(report.unbuilt) do
+      log:complain(line)
+    end
+    for _, line in ipairs(report.removed) do
+      log:complain(line)
+    end
     return if outcome.refused and not refused then exit_status.uncompiled else 1 end
   end
   if refused then log:complain(report.refusal) end
-  for _, line in ipairs(report.unbuilt) do log:complain(line) end
-  for _, line in ipairs(report.removed) do log:complain(line) end
+  for _, line in ipairs(report.unbuilt) do
+    log:complain(line)
+  end
+  for _, line in ipairs(report.removed) do
+    log:complain(line)
+  end
   local outputs: mut {string} = {}
   local bin = build_paths.resolve(root).bin
   for _, name in ipairs(names) do

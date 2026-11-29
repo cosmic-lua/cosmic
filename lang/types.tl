@@ -2031,7 +2031,9 @@ end
 local function params_text(params?: {string}): string
   if params == nil then return "" end
   local quoted_names: mut {string} = {}
-  for _, name in ipairs(params) do quoted_names[#quoted_names + 1] = quote(name) end
+  for _, name in ipairs(params) do
+    quoted_names[#quoted_names + 1] = quote(name)
+  end
   return " (params " .. table.concat(quoted_names, " ") .. ")"
 end
 

@@ -2,7 +2,9 @@ local Ranges = require("test.plant.ranges")
 
 local function show(list: {Ranges.Range}): string
   local parts: mut {string} = {}
-  for _, r in ipairs(list) do parts[#parts + 1] = tostring(r.first) .. "-" .. tostring(r.last) end
+  for _, r in ipairs(list) do
+    parts[#parts + 1] = tostring(r.first) .. "-" .. tostring(r.last)
+  end
   return table.concat(parts, ",")
 end
 

@@ -25,7 +25,9 @@ local where: mut {string} = {}
 --- One run of `cosmic compile` with `words`.
 local function run(words: {string}): Ran
   local argv: mut {string} = { "compile", "--root", where[1] or "" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = compile.run(argv, {
     out = function(text: string): boolean, string
@@ -74,7 +76,9 @@ local function test_a_type_error_is_reported_and_the_lua_is_written_line_for_lin
   assert(ran.err:find("typed.tl:3:", 1, true) and ran.err:find("(not_assignable)", 1, true), ran.err)
   assert(ran.err:find("1 type error", 1, true) and ran.err:find("written anyway", 1, true), ran.err)
   local lines: mut {string} = {}
-  for line in (ran.out .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+  for line in (ran.out .. "\n"):gmatch("(.-)\n") do
+    lines[#lines + 1] = line
+  end
   assert(lines[1] == "local count = 1" and lines[3] == "local s = count" and lines[4] == "return s", ran.out)
   assert(value_of(ran.out) == 1)
 end
@@ -197,7 +201,9 @@ local function test_a_require_of_a_given_file_is_typed_from_it_in_any_order(tmp:
     "local Box = require(\"pkg.lib\")\nlocal b: Box = { n = \"text\" }\nreturn b\n")
   for _, order in ipairs({ { lib, main }, { main, lib } }) do
     local words: mut {string} = { "--errors", "-o", tmp .. "/out" }
-    for _, path in ipairs(order) do words[#words + 1] = path end
+    for _, path in ipairs(order) do
+      words[#words + 1] = path
+    end
     local ran = run(words)
     assert(ran.code == 0, ran.err)
     assert(ran.err:find("main.tl:2:", 1, true) ~= nil and not ran.err:find("require_unknown", 1, true), ran.err)

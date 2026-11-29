@@ -39,7 +39,9 @@ local function frame_header(frame: string): FrameHeader
   local content_size: integer? = nil
   if width ~= 0 then
     local value = 0
-    for i = width, 1, -1 do value = (value << 8) | byte_at(frame, at + i - 1) end
+    for i = width, 1, -1 do
+      value = (value << 8) | byte_at(frame, at + i - 1)
+    end
     content_size = if flag == 1 then value + 256 else value end
   end
   if single then window = assert(content_size) end

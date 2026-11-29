@@ -59,7 +59,9 @@ local function module_requiring(uses: {string}): string
   end
   lines[#lines + 1] = "local record M\n  uses: {any}\nend"
   local names: mut {string} = {}
-  for index = 1, #uses do names[#names + 1] = "m" .. tostring(index) end
+  for index = 1, #uses do
+    names[#names + 1] = "m" .. tostring(index)
+  end
   lines[#lines + 1] = "M.uses = { " .. table.concat(names, ", ") .. " }"
   lines[#lines + 1] = "return M"
   return table.concat(lines, "\n") .. "\n"
@@ -200,7 +202,9 @@ local function traced_cache(): importer.Shared, SharedTrace
     finish = function()
       active()
       trace.finished = trace.finished + 1
-      for _, path in ipairs(trace.kept) do trace.flushed[#trace.flushed + 1] = path end
+      for _, path in ipairs(trace.kept) do
+        trace.flushed[#trace.flushed + 1] = path
+      end
     end,
   }
   return shared, trace
@@ -665,7 +669,9 @@ local function asked_of(root: string, sql: string): {{string}}
   local rows = assert(handle.db:rows(sql))
   work.close(handle)
   local out: mut {{string}} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = row:as_texts() end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = row:as_texts()
+  end
   return out
 end
 
@@ -1545,7 +1551,9 @@ local function test_places_follow_the_source_they_were_read_from()
         "WHERE source_hash IN (SELECT source_hash FROM inputs WHERE path = 'cosmic.thing') ORDER BY ordinal"))
     local every = assert(handle.db:rows("SELECT count(*) FROM places"))
     local out: mut {string} = {}
-    for _, row in ipairs(rows) do out[#out + 1] = row:text(1) end
+    for _, row in ipairs(rows) do
+      out[#out + 1] = row:text(1)
+    end
     work.close(handle)
     return table.concat(out, ";") .. "|" .. tostring(support.nth(every, 1):integer(1))
   end
@@ -2014,7 +2022,9 @@ end
 local function test_the_compiler_modules_are_closed_under_require()
   local modules = assert(identity.compiler_modules(store_lookups.requires))
   local covered: mut {string:boolean} = {}
-  for _, name in ipairs(modules) do covered[name] = true end
+  for _, name in ipairs(modules) do
+    covered[name] = true
+  end
   -- The parse's own modules ([`build.parse_derive`] and what it reaches) are the checker's readers' too, which every
   -- compile's key holds ([`code_identity.coded`]).
   local readers: mut {string:boolean} = {}
@@ -2066,7 +2076,9 @@ local function test_the_compiler_modules_are_closed_under_require()
   local used: mut {string:boolean} = {}
   local missing: mut {string} = {}
   local checked: mut {string} = { "build.importer" }
-  for _, name in ipairs(modules) do checked[#checked + 1] = name end
+  for _, name in ipairs(modules) do
+    checked[#checked + 1] = name
+  end
   for _, name in ipairs(checked) do
     local file = tree_file_of(name)
     assert(file ~= nil, name .. " is in the compiler's identity but is no module of the tree's")
@@ -2110,7 +2122,9 @@ end
 local function test_the_writer_modules_are_closed_under_require()
   local modules = assert(identity.writer_modules(store_lookups.requires))
   local covered: mut {string:boolean} = {}
-  for _, name in ipairs(modules) do covered[name] = true end
+  for _, name in ipairs(modules) do
+    covered[name] = true
+  end
   for _, name in ipairs({ "build.writer", "build.identity", "build.schema", "build.bom",
       "build.roots", "build.tree", "build.bind", "cosmic.internal.symbols",
       "cosmic.sqlite", "cosmic.codec", "cosmic.store" }) do
@@ -2119,7 +2133,9 @@ local function test_the_writer_modules_are_closed_under_require()
   end
   local roots_require: mut {string:boolean} = {}
   for _, root in ipairs({ "build.writer", "build.identity" }) do
-    for _, name in ipairs((assert(Store.requires(root)))) do roots_require[name] = true end
+    for _, name in ipairs((assert(Store.requires(root)))) do
+      roots_require[name] = true
+    end
   end
   for name, why in pairs(identity.writer_left_out()) do
     assert(why ~= "", name .. " is left out of the writer's identity with no reason")
@@ -2224,7 +2240,9 @@ end
 local function test_the_analyzer_modules_are_closed_under_require()
   local modules = assert(importer.analyzer_modules())
   local listed: mut {string:boolean} = {}
-  for _, name in ipairs(modules) do listed[name] = true end
+  for _, name in ipairs(modules) do
+    listed[name] = true
+  end
   assert(listed["build.derivation"] == true and listed["cosmic.string"] == true, table.concat(modules, ", "))
   assert(listed["build.importer"] ~= true and listed["build.test"] ~= true and listed["build.syntax_receivers"] ~= true,
     table.concat(modules, ", "))
@@ -2635,7 +2653,9 @@ local function test_modules_compiled_in_copies_are_those_one_process_compiles()
   -- The fourth module with an error in a function's body: its declarations stand, so a module that requires it
   -- compiles wherever it is compiled, and only a copy that knows the fourth was refused leaves it.
   local broken: mut {string:string} = {}
-  for name, text in pairs(files) do broken[name] = text end
+  for name, text in pairs(files) do
+    broken[name] = text
+  end
   broken["m4.tl"] = assert(files["m4.tl"]):gsub("return m\n", 'local function four(): integer\n  return "four"\nend\nm.count = four()\nreturn m\n')
   local least = fanout.least
   fanout.least = 1
@@ -2657,7 +2677,9 @@ local function test_modules_compiled_in_copies_are_those_one_process_compiles()
   local _, made_count = made:gsub("\n", "")
   assert(made_count == 24, "the copies made " .. tostring(made_count) .. " of the 24 compiles")
   local lua_of: mut {string:string} = {}
-  for _, m in ipairs(alone.modules) do lua_of[m.path] = assert(m.lua) end
+  for _, m in ipairs(alone.modules) do
+    lua_of[m.path] = assert(m.lua)
+  end
   for _, m in ipairs(at_once.modules) do
     assert(m.lua == lua_of[m.path], m.path .. " differs where a copy compiled it")
   end

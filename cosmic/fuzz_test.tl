@@ -95,7 +95,9 @@ local function test_a_check_that_never_ends_spends_its_budget()
   })
   assert(err:find("spent its budget of 100000 VM instructions", 1, true), err)
   local total = 0
-  for i = 1, 300000 do total = total + i end
+  for i = 1, 300000 do
+    total = total + i
+  end
   assert(total > 0)
 end
 
@@ -111,7 +113,9 @@ local function test_a_checked_run_allows_the_checks_their_instructions()
       gen = any_bytes,
       check = function(_input: string): boolean, string
         local total = 0
-        for i = 1, 60000 do total = total + i end
+        for i = 1, 60000 do
+          total = total + i
+        end
         return total > 0, ""
       end,
     }
@@ -189,7 +193,9 @@ local function test_shrink_cuts_and_lowers_draws()
     return failed, used
   end
   local draws: mut {shrink.Draw} = {}
-  for i, v in ipairs({ 3, 90, 2, 55, 1 }) do draws[i] = { min = 0, max = 100, value = v } end
+  for i, v in ipairs({ 3, 90, 2, 55, 1 }) do
+    draws[i] = { min = 0, max = 100, value = v }
+  end
   local shrunk = shrink.shrink(draws, fails, 1000)
   local best, tries = shrunk.draws, shrunk.tries
   assert(#best == 1, ("%d draws"):format(#best))
@@ -314,7 +320,9 @@ local function test_inputs_are_the_corpus_then_what_a_run_draws(tmp: string)
   assert(Fuzz.run(p) == 5)
   local inputs = Fuzz.inputs(Fuzz.target(p), 5)
   assert(#inputs == 7 and inputs[1] == "first" and inputs[2] == "second", ("%d inputs"):format(#inputs))
-  for i, input in ipairs(checked) do assert(inputs[i] == input, ("input %d differs"):format(i)) end
+  for i, input in ipairs(checked) do
+    assert(inputs[i] == input, ("input %d differs"):format(i))
+  end
   local other = Fuzz.inputs(Fuzz.target(p), 5, 99)
   assert(#other == 7 and other[3] ~= inputs[3], "another seed draws other inputs")
   local none = Fuzz.inputs(Fuzz.target({ name = "no corpus", corpus = tmp .. "/absent", gen = any_bytes,

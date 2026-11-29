@@ -116,12 +116,16 @@ local function test_value_binds_a_column_back_as_it_was_read()
   assert(db:exec("CREATE TABLE copy (a, b, c, d, e)"))
   local row = typed()
   local bound: mut {Sqlite.Value} = {}
-  for index = 1, row:count() do bound[index] = row:value(index) end
+  for index = 1, row:count() do
+    bound[index] = row:value(index)
+  end
   assert(bound_at(bound, 1).integer == 7 and bound_at(bound, 2).number == 1.5 and bound_at(bound, 3).text == "seven")
   assert(bound_at(bound, 4).blob == "a\0\255" and bound_at(bound, 5).integer == nil and bound_at(bound, 5).text == nil and bound_at(bound, 5).blob == nil)
   assert(db:run("INSERT INTO copy VALUES (?1, ?2, ?3, ?4, ?5)", bound))
   local back = first_row((assert(db:rows("SELECT * FROM copy"))))
-  for index = 1, 5 do assert(back:kind(index) == row:kind(index)) end
+  for index = 1, 5 do
+    assert(back:kind(index) == row:kind(index))
+  end
   assert(back:blob(4) == "a\0\255" and back:text(3) == "seven")
   assert(db:close())
 end

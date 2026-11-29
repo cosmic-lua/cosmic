@@ -139,7 +139,9 @@ local function cycle(src: source.View, subject: Module, requires: {Require},
   for _, at in ipairs(requires) do
     if back[at.name] == true then
       local names: mut {string} = {}
-      for name in pairs(edges) do names[#names + 1] = name end
+      for name in pairs(edges) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       local members: mut {Module} = {}
       for _, name in ipairs(names) do
@@ -199,7 +201,9 @@ function graph.meant(src: source.View, file: string, name: string): {string}
   end
   table.sort(found, function(a: Module, b: Module): boolean return a.path < b.path end)
   local out: mut {string} = {}
-  for _, m in ipairs(found) do out[#out + 1] = "`" .. m.path .. "` (" .. m.file .. ")" end
+  for _, m in ipairs(found) do
+    out[#out + 1] = "`" .. m.path .. "` (" .. m.file .. ")"
+  end
   return out
 end
 
@@ -212,7 +216,9 @@ function graph.refusals(src: source.View, file: string, path: string, kind: stri
   local out: mut {Refusal} = {}
   local others = listed(src)
   local names: mut {string} = {}
-  for _, at in ipairs(requires) do names[#names + 1] = at.name end
+  for _, at in ipairs(requires) do
+    names[#names + 1] = at.name
+  end
   local subject = module_of(path, file, kind, names)
   local modules: mut {Module} = {}
   for _, m in ipairs(others) do
@@ -226,7 +232,9 @@ function graph.refusals(src: source.View, file: string, path: string, kind: stri
   -- require is written: where it refuses any, each is asked alone, to
   -- place its message at that require.
   local all: mut {string} = {}
-  for _, at in ipairs(requires) do all[#all + 1] = at.name end
+  for _, at in ipairs(requires) do
+    all[#all + 1] = at.name
+  end
   checked.requires = all
   local fine, _ = positions.check(modules, standing, carried, library)
   if not fine then

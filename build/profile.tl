@@ -151,7 +151,9 @@ function verb.read(text: string, name: string): verb.Process?, string
       local frames: mut {string} = {}
       -- A sample with no frame at all writes `-` in their place.
       if stack ~= "-" then
-        for frame in stack:gmatch("[^;]+") do frames[#frames + 1] = frame end
+        for frame in stack:gmatch("[^;]+") do
+          frames[#frames + 1] = frame
+        end
       end
       samples[#samples + 1] = { frames = frames, line = at, us = whole(us) or 0 }
     end
@@ -239,7 +241,9 @@ end
 --- its share of `total` microseconds.
 local function ranked(weights: {string: integer}, label: string, total: integer, top: integer): {string}
   local names: mut {string} = {}
-  for name in pairs(weights) do names[#names + 1] = name end
+  for name in pairs(weights) do
+    names[#names + 1] = name
+  end
   table.sort(names, function(a: string, b: string): boolean
     local x, y = weights[a] or 0, weights[b] or 0
     if x ~= y then return x > y end
@@ -352,7 +356,9 @@ local function tree_order(order: {string}): {string}
     keys[path] = k
   end
   local sorted: mut {string} = {}
-  for _, path in ipairs(order) do sorted[#sorted + 1] = path end
+  for _, path in ipairs(order) do
+    sorted[#sorted + 1] = path
+  end
   table.sort(sorted, function(a: string, b: string): boolean
     local x, y = keys[a] or {}, keys[b] or {}
     for n = 1, math.max(#x, #y) do
@@ -396,7 +402,9 @@ local function span_lines(processes: {verb.Process}, requires: boolean, per_proc
                           against?: {verb.Process}): {string}
   local listed, totals = span_totals(processes, requires)
   local order: mut {string} = {}
-  for _, path in ipairs(listed) do order[#order + 1] = path end
+  for _, path in ipairs(listed) do
+    order[#order + 1] = path
+  end
   local old_totals: {string: verb.Span} = {}
   if against ~= nil then
     local old_order: {string}
@@ -440,7 +448,9 @@ local function span_lines(processes: {verb.Process}, requires: boolean, per_proc
         end
       end
       table.sort(rows, function(a: Row, b: Row): boolean return a.cpu_ns > b.cpu_ns end)
-      for _, row in ipairs(rows) do out[#out + 1] = row.text end
+      for _, row in ipairs(rows) do
+        out[#out + 1] = row.text
+      end
     end
   end
   return out
@@ -449,7 +459,9 @@ end
 --- The lines of the processes list: each process, by most CPU time first.
 local function process_lines(processes: {verb.Process}, top: integer): {string}
   local sorted: mut {verb.Process} = {}
-  for _, p in ipairs(processes) do sorted[#sorted + 1] = p end
+  for _, p in ipairs(processes) do
+    sorted[#sorted + 1] = p
+  end
   table.sort(sorted, function(a: verb.Process, b: verb.Process): boolean
     if a.cpu_ns ~= b.cpu_ns then return a.cpu_ns > b.cpu_ns end
     return a.pid < b.pid
@@ -465,7 +477,9 @@ end
 
 --- The report of `processes` that `options` asks for, as text; `empty` is how many files were empty.
 function verb.report(processes: {verb.Process}, options: verb.Options, empty?: integer): string
-  for _, p in ipairs(processes) do place(p.samples, options.chunk) end
+  for _, p in ipairs(processes) do
+    place(p.samples, options.chunk)
+  end
   local own: mut {string: integer} = {}
   local within: mut {string: integer} = {}
   local lines: mut {string: integer} = {}
@@ -530,7 +544,9 @@ function verb.report(processes: {verb.Process}, options: verb.Options, empty?: i
       clocks[p.clock] = true
     end
     local names: mut {string} = {}
-    for clock in pairs(clocks) do names[#names + 1] = clock end
+    for clock in pairs(clocks) do
+      names[#names + 1] = clock
+    end
     table.sort(names)
     local head = ("%d %s, %s cpu, %s sampled on the %s clock, the longest %s wall"):format(#processes,
       if #processes == 1 then "process" else "processes" end, ms_of_ns(cpu), ms_of_us(sampled),
@@ -547,7 +563,9 @@ function verb.report(processes: {verb.Process}, options: verb.Options, empty?: i
     parts[#parts + 1] = ranked(within, "in the stack", total, top)
   end
   local out: mut {string} = {}
-  for _, part in ipairs(parts) do out[#out + 1] = table.concat(part, "\n") end
+  for _, part in ipairs(parts) do
+    out[#out + 1] = table.concat(part, "\n")
+  end
   return table.concat(out, "\n\n") .. "\n"
 end
 

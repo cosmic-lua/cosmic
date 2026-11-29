@@ -102,8 +102,12 @@ function PolicyJson.encode(p: Sandbox.Policy): string
   local merged: Sandbox.Policy = made
   local setup = merged.setup or {}
   local digests: mut {string:string} = {}
-  for name, digest in pairs(setup.set_env_digests or {}) do digests[name] = digest end
-  for name, value in pairs(setup.set_env or {}) do digests[name] = Hash.hex_sha256(value) end
+  for name, digest in pairs(setup.set_env_digests or {}) do
+    digests[name] = digest
+  end
+  for name, value in pairs(setup.set_env or {}) do
+    digests[name] = Hash.hex_sha256(value)
+  end
   local fields: mut {string: Json.Value} = {}
   local function put(name: string, list: {string})
     if #list > 0 then fields[name] = Json.array(list) end

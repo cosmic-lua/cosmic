@@ -35,6 +35,9 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
   env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  -- Each test runs `cosmic test` once to several times, each run bounded at 60 s: on a loaded runner the
+  -- default 10 s ended a test that was still working.
+  timeout = 120,
 }
 
 -- What these tests start is this very program.
@@ -116,7 +119,9 @@ local function run(root: string, output: string, env: {string:string}, words?: {
                    unchecked?: boolean): string
   local fd = assert(Fs.open_write(output))
   local args: mut {string} = { "test" }
-  for _, word in ipairs(words or {}) do args[#args + 1] = word end
+  for _, word in ipairs(words or {}) do
+    args[#args + 1] = word
+  end
   local started = Test.cosmic(args, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
   })
@@ -462,7 +467,9 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
                         then_do: function(string)): string, boolean
   local fd = assert(Fs.open_write(out))
   local args: mut {string} = { "test" }
-  for _, word in ipairs(words) do args[#args + 1] = word end
+  for _, word in ipairs(words) do
+    args[#args + 1] = word
+  end
   local started = Test.cosmic(args, { timeout_ns = Child.FOREVER,
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
   })
@@ -797,7 +804,9 @@ end
   skip_if_unsandboxed(first)
   assert(first:find("2 ran, 0 stood", 1, true), first)
   local other: mut {string:string} = {}
-  for name, value in pairs(env) do other[name] = value end
+  for name, value in pairs(env) do
+    other[name] = value
+  end
   other["COSMIC_TEST_CPU_SALT"] = "another processor"
   local elsewhere = run(root, tmp .. "/elsewhere.out", other)
   assert(elsewhere:find("1 ran, 1 stood", 1, true), "the processor moved the wrong keys: " .. elsewhere)
@@ -824,9 +833,13 @@ local function run_held_to_the_processor_check(tmp: string, modules: {string:str
   assert(Fs.mkdirs(root .. "/core"))
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/core/vector.c", (assert(Fs.read("core/vector.c")))))
-  for path, source in pairs(modules) do assert(Fs.write(root .. "/suite/" .. path, source)) end
+  for path, source in pairs(modules) do
+    assert(Fs.write(root .. "/suite/" .. path, source))
+  end
   local env: mut {string:string} = {}
-  for name, value in pairs(environment(tmp .. "/cache/verdicts.db")) do env[name] = value end
+  for name, value in pairs(environment(tmp .. "/cache/verdicts.db")) do
+    env[name] = value
+  end
   env["COSMIC_TEST_DISPATCH_CHECK"] = "1"
   local text = run(root, tmp .. "/held.out", env, nil, true)
   skip_if_unsandboxed(text)
@@ -959,7 +972,9 @@ end
   local plain = run(root, tmp .. "/plain.out", env)
   assert(plain:find("1 ran, 0 stood", 1, true), plain)
   local edited: mut {string:string} = {}
-  for name, value in pairs(env) do edited[name] = value end
+  for name, value in pairs(env) do
+    edited[name] = value
+  end
   edited["COSMIC_TEST_HOOKS_SALT"] = "an edit to build/test_worker.tl"
   local checked = run(root, tmp .. "/checked.out", edited, { "--check-types" })
   assert(checked:find("1 ran, 0 stood", 1, true), "an edit to the hooks left a checked verdict standing: " .. checked)
@@ -1172,7 +1187,9 @@ local function test_a_pure_store_run_credits_an_imports_lines_where_a_comment_mo
         "AND ran_at_ns = (SELECT max(ran_at_ns) FROM coverage)"))
     assert(db:close())
     local out: mut {string} = {}
-    for _, row in ipairs(rows) do out[#out + 1] = (row:as_text(1) or "") end
+    for _, row in ipairs(rows) do
+      out[#out + 1] = (row:as_text(1) or "")
+    end
     assert(#out > 0 and #out == support.nth(all, 1):integer(1),
       "the import's lines the test ran are not all credited: " .. table.concat(out, ",") .. " of " ..
         tostring(support.nth(all, 1):integer(1)))

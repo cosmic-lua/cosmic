@@ -25,7 +25,9 @@ end
 --- standard input.
 local function run(words: {string}, stdin?: string): Ran
   local argv: mut {string} = { "codec" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = codec.run(argv, {
     out = function(text: string): boolean, string
@@ -175,7 +177,9 @@ local function test_a_failed_write_exits_5_and_says_so()
   for _, words in ipairs({ { "hex" }, { "base64", "-d" } } as {{string}}) do -- checked: cast_refused
     local complaints = ""
     local argv: mut {string} = { "codec" }
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     local code = codec.run(argv, {
       out = function(_: string): boolean, string return false, "No space left on device" end,
       err = function(line: string) complaints = complaints .. line .. "\n" end,
@@ -215,7 +219,9 @@ local function stream(words: {string}, chunk: string, rounds: integer, expect: s
   local same = true
   local repeated = expect:rep(2)
   local argv: mut {string} = { "codec" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local code = codec.run(argv, {
     input = function(): Stream.Reader?, string return input, "" end,
     out = function(text: string): boolean, string
@@ -295,7 +301,9 @@ end
 
 local function run_trickled(words: {string}, text: string): Ran
   local argv: mut {string} = { "codec" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = codec.run(argv, {
     input = function(): Stream.Reader?, string return trickle(text), "" end,
@@ -390,7 +398,9 @@ end
 --- `s` cut into pieces of `size` bytes, the last one shorter.
 local function pieces_of(s: string, size: integer): {string}
   local pieces: mut {string} = {}
-  for first = 1, #s, size do pieces[#pieces + 1] = s:sub(first, first + size - 1) end
+  for first = 1, #s, size do
+    pieces[#pieces + 1] = s:sub(first, first + size - 1)
+  end
   return pieces
 end
 
@@ -398,8 +408,12 @@ end
 --- pieces of each size up to three, as lists of pieces.
 local function cuts(s: string): {{string}}
   local all: mut {{string}} = {}
-  for at = 0, #s do all[#all + 1] = { s:sub(1, at), s:sub(at + 1) } end
-  for size = 1, 3 do all[#all + 1] = pieces_of(s, size) end
+  for at = 0, #s do
+    all[#all + 1] = { s:sub(1, at), s:sub(at + 1) }
+  end
+  for size = 1, 3 do
+    all[#all + 1] = pieces_of(s, size)
+  end
   return all
 end
 
@@ -496,7 +510,9 @@ end
 
 local function test_a_long_stream_takes_bounded_memory()
   local block = {} as {integer} -- checked: cast_refused, literal_needs_type
-  for i = 1, 65536 do block[i] = (i * 131 + (i >> 8)) & 255 end
+  for i = 1, 65536 do
+    block[i] = (i * 131 + (i >> 8)) & 255
+  end
   local pieces: mut {string} = {}
   for first = 1, #block, 4096 do
     pieces[#pieces + 1] = string.char(table.unpack(block, first, first + 4095))

@@ -176,7 +176,9 @@ local function split(text: string, cuts: {integer}): {string}?
     if chunk:sub(-1) == "\r" and at + size <= #text then Fuzz.label("CR ends a chunk") end
     local got = splitter.feed(chunk)
     if got == nil then return nil end
-    for _, each in ipairs(got) do out[#out + 1] = each end
+    for _, each in ipairs(got) do
+      out[#out + 1] = each
+    end
     at = at + size
     i = i + 1
     -- Only empty chunks: give the rest in one piece.
@@ -184,7 +186,9 @@ local function split(text: string, cuts: {integer}): {string}?
   end
   local last = splitter.finish()
   if #last > 0 then Fuzz.label("the end completes an event") end
-  for _, each in ipairs(last) do out[#out + 1] = each end
+  for _, each in ipairs(last) do
+    out[#out + 1] = each
+  end
   return out
 end
 
@@ -240,7 +244,9 @@ local function test_the_splitter_holds_no_more_than_a_message()
   local whole = "data: " .. string.rep("a", MAX - 7) .. "\n"
   assert(#whole == MAX)
   local splitter = wire.splitter()
-  for at = 1, #whole, 65536 do assert(splitter.feed(whole:sub(at, at + 65535))) end
+  for at = 1, #whole, 65536 do
+    assert(splitter.feed(whole:sub(at, at + 65535)))
+  end
   local got = assert(splitter.feed("\n"))
   assert(#got == 1 and #assert(got[1]) == MAX - 7)
   local over = wire.splitter()
@@ -387,7 +393,9 @@ local function test_a_challenge_is_read_and_reading_is_total(tmp: string)
         local want: string? = if field:sub(1, 1) == "1" then field:sub(2) else nil end
         if key == "scope" then
           local words: mut {string} = {}
-          for each in (want or ""):gmatch("%S+") do words[#words + 1] = each end
+          for each in (want or ""):gmatch("%S+") do
+            words[#words + 1] = each
+          end
           local listed = got.scope
           if (want == nil) ~= (listed == nil) then
             return false, "scope read where none was given, or not read"

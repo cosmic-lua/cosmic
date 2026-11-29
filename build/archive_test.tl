@@ -48,7 +48,9 @@ end
 --- whole), and `out_ok` false for a standard output that fails.
 local function run(words: {string}, stdin?: string | Stream.Reader, out_ok?: boolean): Ran
   local argv: mut {string} = { "archive" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = archive.run(argv, {
     out = function(text: string): boolean, string
@@ -144,7 +146,9 @@ local function test_list_prints_path_size_mode_and_type_for_each_format(tmp: str
     local rows: mut {{string}} = {}
     for line in ran.out:gmatch("[^\n]+") do
       local cells: mut {string} = {}
-      for cell in (line .. "\t"):gmatch("([^\t]*)\t") do cells[#cells + 1] = cell end
+      for cell in (line .. "\t"):gmatch("([^\t]*)\t") do
+        cells[#cells + 1] = cell
+      end
       assert(#cells == 4, format .. ": " .. line)
       rows[#rows + 1] = cells
     end
@@ -505,7 +509,9 @@ local function test_create_streams_a_large_file_into_a_zip_in_bounded_memory(tmp
   local chunk = string.rep(line, 65536 // #line + 1)
   local rounds = 320 -- about 20 MiB
   local sink = assert(Stream.create(src .. "/big.txt"))
-  for _ = 1, rounds do assert(sink:write(chunk)) end
+  for _ = 1, rounds do
+    assert(sink:write(chunk))
+  end
   assert(sink:close())
   local total = #chunk * rounds
   collectgarbage()
@@ -940,7 +946,9 @@ local function both_ways(tmp: string, name: string, bytes: string, words: {strin
     assert(Fs.mkdirs(tmp .. "/" .. from))
     prepare(dest)
     local argv: mut {string} = { "extract", if from == "file" then (tmp .. "/" .. name) else "-" end, "-C", dest }
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     results[slot] = run(argv, if from == "stdin" then bytes else nil end)
     trees[slot] = tree_of(tmp .. "/" .. from)
   end

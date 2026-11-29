@@ -344,7 +344,9 @@ local function blame_all(root: string, lines: {string:{integer}}, order: {string
     -- git as `git` finds it, found once for every call.
     local program, _ = Proc.find("git")
     if program == nil then
-      for _, file in ipairs(order) do out[file] = {} end
+      for _, file in ipairs(order) do
+        out[file] = {}
+      end
       return out
     end
     blamer = spawning(program, root)
@@ -951,11 +953,15 @@ local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
     local text, _ = Fs.read(root .. "/" .. file)
     if text ~= nil then
       local lines: mut {string} = {}
-      for line in (text .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+      for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        lines[#lines + 1] = line
+      end
       local inside: mut {integer: boolean} = {}
       for _, each in ipairs(all) do
         if each.file == file then
-          for at = each.line, each.last do inside[at] = true end
+          for at = each.line, each.last do
+            inside[at] = true
+          end
         end
       end
       for _, each in ipairs(those) do
@@ -1042,7 +1048,9 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
       given[#given + 1] = "--overlay"
       given[#given + 1] = overlay
     end
-    for index = 3, #rest do given[#given + 1] = rest[index] end
+    for index = 3, #rest do
+      given[#given + 1] = rest[index]
+    end
     return Items(given, function(): ({Code.Row}) | (nil, string)
       local indexed, exit = todos.index(root, "", seen)
       if indexed == nil then
@@ -1061,7 +1069,9 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     return code
   end
   local listing: mut {string} = { rest[1] or "todos" }
-  for index = 3, #rest do listing[#listing + 1] = rest[index] end
+  for index = 3, #rest do
+    listing[#listing + 1] = rest[index]
+  end
   local list_spec: {string: boolean | Flags.Option} = { ["--oldest"] = { about = "list the oldest first, even when searching" } }
   local parsed, parse_trouble = Flags.parse(listing, 2, list_spec)
   if parsed == nil then
@@ -1098,7 +1108,9 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   -- What the listing may lack: a comment spelled so it is not indexed, and a word read as a path that holds none.
   local notes: mut {string} = {}
-  for _, said in ipairs(misses_said(misses, paths)) do notes[#notes + 1] = said end
+  for _, said in ipairs(misses_said(misses, paths)) do
+    notes[#notes + 1] = said
+  end
   if #listed == 0 then
     for _, word in ipairs(arguments.named) do
       if word:match("^[%w_]+$") ~= nil then
@@ -1108,7 +1120,9 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     end
   end
   local noted = ""
-  for _, note in ipairs(notes) do noted = noted .. "; " .. note end
+  for _, note in ipairs(notes) do
+    noted = noted .. "; " .. note
+  end
   local undated = 0
   for _, todo in ipairs(listed) do
     if todo.boundary then undated = undated + 1 end
@@ -1154,7 +1168,9 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     local shown: mut {string} = (if #words > 0 then { "search", "--no-code" } else { "items" } end)
     shown[#shown + 1] = "--overlay"
     shown[#shown + 1] = overlay
-    for _, word in ipairs(words) do shown[#shown + 1] = word end
+    for _, word in ipairs(words) do
+      shown[#shown + 1] = word
+    end
     return Items(shown)
   end
   return 0
