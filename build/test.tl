@@ -3488,6 +3488,14 @@ local function look_up_verdicts(ctx: Run)
   -- where none was, `unmatched` says why.
   local looked: mut {string:boolean} = {}
   local keyed_count, looked_count, found_count, ran_here = 0, 0, 0, 0
+  -- The closure stores keying will write, written in copies of this process first, one on each processor.
+  local keyable: mut {Module} = {}
+  for _, m in ipairs(selected_modules) do
+    if rec.unmet[m.path] == nil and #chosen_tests(selected_tests, m) > 0 then
+      keyable[#keyable + 1] = m
+    end
+  end
+  test_key.write_stores(rec, keyable)
   for _, m in ipairs(selected_modules) do
     local unmet = rec.unmet[m.path]
     for _, name in ipairs(chosen_tests(selected_tests, m)) do

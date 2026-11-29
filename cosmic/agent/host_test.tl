@@ -61,7 +61,7 @@ local function test_check_reads_a_data_file_by_its_type(tmp: string)
   -- A type with no check is refused by name before any read; a dotted directory gives its file no type.
   Test.raises(function() Host.check(tmp .. "/notes.txt") end, "notes.txt: no check for this type; it checks .tl, .json")
   Test.raises(function() Host.check(tmp .. "/a.json/Makefile") end, "Makefile: no check for this type")
-  Test.raises(function() Host.check(tmp .. "/none.json") end, "host: read: ")
+  Test.raises(function() Host.check(tmp .. "/none.json") end, "host: check: ")
 end
 
 --- The helpers a snippet composes, named for the commands they do as: find, read, edit, grep, sed, wc, sort, uniq; each

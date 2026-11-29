@@ -10,9 +10,12 @@ local Test = require("cosmic.test")
 local Vendor = require("build.vendor")
 local refresh = require("build.refresh")
 
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- The vendored bundle, and the tzdata PIN whose rules a refresh keeps.
 Test.policy{
   grants = {
+    { path = "build", letters = "r" },
     { path = "vendor/cacert/", letters = "r" },
     { path = "vendor/tzdata/PIN", letters = "r" },
   },

@@ -696,12 +696,14 @@ function todos.date(seconds: integer): string
 end
 
 --- One TODO as `todos` lists it: where, when, which commit, and what,
---- a link shown as its code span ([`link_text.unlinked`]).
+--- a link shown as its code span ([`link_text.unlinked`]). A line blamed on
+--- the edge of a shallow history (`^`) is older than the date says, so its
+--- date is `unknown`.
 function todos.render(todo: todos.Todo): string
   local when = "----------"
   local commit = "-------"
   if todo.commit ~= "" then
-    when = todos.date(todo.author_time)
+    when = if todo.boundary then "unknown   " else todos.date(todo.author_time) end
     commit = (if todo.boundary then "^" else "" end) .. todo.commit:sub(1, 7)
   end
   return todo.file .. ":" .. tostring(todo.line) .. ": " .. when .. " " .. commit ..
@@ -769,6 +771,15 @@ function todos.arguments(root: string, argv: {string}): todos.Arguments
     end
   end
   return { paths = narrow.paths(root, named), named = written, words = words }
+end
+
+--- Where the tree keeps the git output its tests replay: recordings that
+--- hold `TODO:` lines of their own, which are not the tree's.
+local FIXTURES <const> = "testdata/todos_git/"
+
+--- Whether `file` is one of the recorded git outputs ([`FIXTURES`]).
+local function fixture(file: string): boolean
+  return file:sub(1, #FIXTURES) == FIXTURES
 end
 
 --- The index `cosmic todos` reads: stages the tree as a build does (or
@@ -890,7 +901,11 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
   if listing == nil then
     return nil, failed(list_trouble)
   end
-  local all, blamed = listing.todos, listing.blamed
+  local blamed = listing.blamed
+  local all: mut {todos.Todo} = {}
+  for _, each in ipairs(listing.todos) do
+    if not fixture(each.file) then all[#all + 1] = each end
+  end
   local misses, misses_trouble = misses_of(db)
   if misses == nil then
     return nil, failed(misses_trouble)
@@ -913,6 +928,57 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     local _, _ = db:close()
   end
   return { all = all, blamed = blamed, misses = misses, ranks = ranks }
+end
+
+--- The TODOs of `all` as sources for [`Code.rows`]. Where several in a file
+--- read alike, each is given the line after it, which tells them apart: the file is
+--- read under `root` for that.
+local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
+  local total: mut {string: integer} = {}
+  for _, each in ipairs(all) do
+    local key = Code.key(each.file, each.text)
+    total[key] = (total[key] or 0) + 1
+  end
+  local spans: mut {string: mut {todos.Todo}} = {}
+  for _, each in ipairs(all) do
+    if (total[Code.key(each.file, each.text)] or 1) > 1 then
+      if spans[each.file] == nil then spans[each.file] = {} end
+      table.insert(assert(spans[each.file], "just made"), each)
+    end
+  end
+  local after_of: mut {string: string} = {}
+  for file, those in pairs(spans) do
+    local text, _ = Fs.read(root .. "/" .. file)
+    if text ~= nil then
+      local lines: mut {string} = {}
+      for line in (text .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+      local inside: mut {integer: boolean} = {}
+      for _, each in ipairs(all) do
+        if each.file == file then
+          for at = each.line, each.last do inside[at] = true end
+        end
+      end
+      for _, each in ipairs(those) do
+        local at = each.last + 1
+        while at <= #lines and (inside[at] == true or assert(lines[at]):match("^%s*$") ~= nil) do
+          at = at + 1
+        end
+        after_of[each.file .. ":" .. tostring(each.line)] = lines[at] or ""
+      end
+    end
+  end
+  local found: mut {Code.Source} = {}
+  for _, each in ipairs(all) do
+    local date, commit = "", ""
+    if each.commit ~= "" then
+      -- A line blamed on a shallow history's edge has no date known.
+      if not each.boundary then date = todos.date(each.author_time) end
+      commit = (if each.boundary then "^" else "" end) .. each.commit:sub(1, 8)
+    end
+    found[#found + 1] = { path = each.file, line = each.line, text = each.text, date = date, commit = commit,
+      after = after_of[each.file .. ":" .. tostring(each.line)] }
+  end
+  return found
 end
 
 --- The overlay folder `argv` names (`--overlay DIR` or `--overlay=DIR`, anywhere), or else `$TODO_DIR`,
@@ -972,7 +1038,7 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   if verb ~= "list" then
     local given: mut {string} = { verb }
-    if overlay ~= nil and verb ~= "areas" then -- "" turns the overlay off, even against $TODO_DIR
+    if overlay ~= nil and verb ~= "areas" and verb ~= "help" and verb ~= "docs" then -- "" turns the overlay off, even against $TODO_DIR
       given[#given + 1] = "--overlay"
       given[#given + 1] = overlay
     end
@@ -982,16 +1048,7 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
       if indexed == nil then
         return nil, "reading the tree's TODOs failed (exit " .. tostring(exit) .. ")"
       end
-      local found: mut {Code.Source} = {}
-      for _, each in ipairs(indexed.all) do
-        local date, commit = "", ""
-        if each.commit ~= "" then
-          date = todos.date(each.author_time)
-          commit = (if each.boundary then "^" else "" end) .. each.commit:sub(1, 8)
-        end
-        found[#found + 1] = { path = each.file, line = each.line, text = each.text, date = date, commit = commit }
-      end
-      return Code.rows(found)
+      return Code.rows(sources_of(root, indexed.all))
     end)
   end
   -- TODO: list TODOs when only the core is stale, since nothing here
@@ -1052,6 +1109,14 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local noted = ""
   for _, note in ipairs(notes) do noted = noted .. "; " .. note end
+  local undated = 0
+  for _, todo in ipairs(listed) do
+    if todo.boundary then undated = undated + 1 end
+  end
+  if undated > 0 then
+    noted = noted .. "; " .. plural.count(undated, "TODO") .. " blamed on a shallow clone's edge (^) have no known date: " ..
+      "`git fetch --unshallow` dates them"
+  end
   if ranks ~= nil and #listed == 0 and not (overlay ~= nil and overlay ~= "" and #paths == 0) then
     local _, _ = logger.summary("todos", "no TODO matches '" .. query .. "', " ..
         clock.took(started) .. noted)
@@ -1060,7 +1125,7 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   if oldest then
     -- Unblamed rows last: a TODO not committed yet is the newest there is.
     table.sort(listed, function(a: todos.Todo, b: todos.Todo): boolean
-      local a_known, b_known = a.commit ~= "", b.commit ~= ""
+      local a_known, b_known = a.commit ~= "" and not a.boundary, b.commit ~= "" and not b.boundary
       if a_known ~= b_known then
         return a_known
       end
@@ -1095,6 +1160,27 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   return 0
 end
 
+--- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
+--- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
+--- [`build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which the verb's help
+--- describes, and for a line that names no command.
+--- @param argv the command line, the verb first
+local function command_slot(argv: {string}): integer?
+  local slot = 2
+  while argv[slot] ~= nil do
+    local word = argv[slot]
+    if word == "--overlay" then
+      slot = slot + 2
+    elseif word:sub(1, 10) == "--overlay=" then
+      slot = slot + 1
+    else
+      if word == "list" or word:sub(1, 1) == "-" then return nil end
+      return slot
+    end
+  end
+  return nil
+end
+
 --- The `todos` verb as [`build/verb_list.tl`] lists it.
 todos.spec = {
   name = "todos",
@@ -1102,6 +1188,7 @@ todos.spec = {
   guide = "none: lists the tree's TODO comments for its maintainers, described by `cosmic help todos`",
   tests = { "build.todos_test", "build.todos_git_test" },
   run = function(argv: {string}): integer return todos.run(argv) end,
+  program_slot = command_slot,
   bare = false,
   reads = true,
   recheck_on_refusal = false,
