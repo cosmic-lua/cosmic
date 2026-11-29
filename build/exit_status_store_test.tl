@@ -11,11 +11,13 @@ local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local support = require("build.test_support_fixture")
 
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- The program itself, whose core the programs it builds run on.
 --- `store`: [`embed.tree`] joins every `cosmic.*` module's rows.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" } },
+  grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" } },
 }
 
 local function run_program(path: string, expression: string): Child.Result

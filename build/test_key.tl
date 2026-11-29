@@ -38,6 +38,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local testing = require("cosmic.internal.testing")
 local Fs = require("cosmic.fs")
+local fanout = require("build.compile_fanout")
 local build_paths = require("build.paths")
 local Proc = require("cosmic.proc")
 local type Sandbox = require("cosmic.sandbox")
@@ -2106,6 +2107,66 @@ store_digest = function(rec: Recording, m: Module): string?, string
   local address = if rec.stores ~= nil then rec.stores[m.path] else nil end -- checked: compare_disjoint
   if address == nil then return nil, "" end
   return address_digest(rec, address, rec.closures[m.path], false, rec.store_owns[address]) -- checked: index_may_be_nil
+end
+
+--- What a copy of the process that writes closure stores holds beyond what it shares with the process, with room to
+--- spare ([`fanout.copies`]): a store's rows are copied and indexed in the page cache of its own connection.
+local store_copy_bytes <const> = 256 * 1024 * 1024
+
+--- The fewest stores a copy is forked for ([`fanout.copies`]): a store costs about 50 ms to write.
+local stores_per_copy <const> = 8
+
+--- Writes, in copies of this process ([`build.compile_fanout`]), the stores that keying `modules` would write one
+--- after another, so that a cold run does not key on one core of several. A store is a function of its address alone
+--- ([`address_digest`]), and a copy writes it aside and moves it into place as [`store_at`] does, so the keying that
+--- follows finds each there and digests it; a store a copy could not write is written, and its trouble said, by that
+--- keying itself. Nothing is written for a store the run has a digest for already, or whose digest the shared
+--- verdicts keep ([`address_digest`]). `modules` are those whose tests are looked up.
+function test_key.write_stores(rec: Recording, modules: {Module})
+  local stores = rec.stores
+  local directory = stores_directory(rec.root)
+  local due: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  local names_of: mut {string:{string}} = {}
+  for _, m in ipairs(modules) do
+    local address = stores[m.path]
+    if address ~= nil and seen[address] == nil then
+      seen[address] = true
+      names_of[address] = rec.closures[m.path] or {}
+      local there, _ = sys.stat(directory .. "/" .. address .. ".db")
+      if there == nil and rec.built[address] == nil and rec.store_digests[address] == nil and
+          not (rec.consult_shared and shared_digest(rec, address) ~= nil) then
+        due[#due + 1] = address
+      end
+    end
+  end
+  local copies = fanout.copies(#due, Proc.cpu_count(), store_copy_bytes, nil, stores_per_copy)
+  if copies == 0 then return end
+  local made, _ = Fs.mkdirs(directory)
+  if not made then return end
+  local extraction, _ = extraction_for(rec)
+  if extraction == nil then return end
+  local started = Clock.monotonic_ns()
+  local projection, basis = projection_of(rec), assert(rec.basis)
+  local _ = fanout.run(copies, function(copy: integer)
+    for index = copy, #due, copies do
+      local address = assert(due[index], "an index within the list is a store")
+      local written, trouble = closure_store.write(projection, directory .. "/" .. address .. ".db",
+        assert(names_of[address]), basis, extraction, rec.store_owns[address])
+      if not written then
+        error("closure store " .. address .. ": " .. trouble)
+      end
+    end
+  end)
+  for _, address in ipairs(due) do
+    local wrote, _ = sys.stat(directory .. "/" .. address .. ".db")
+    if wrote ~= nil then
+      rec.written = rec.written + 1
+      rec.written_bytes = rec.written_bytes + wrote.size
+    end
+  end
+  rec.writing_ns = rec.writing_ns + (Clock.monotonic_ns() - started)
+  charge_keying(rec, started)
 end
 
 --- The digest of the bytes of the store of no module (`base_store`),

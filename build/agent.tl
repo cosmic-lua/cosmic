@@ -1498,6 +1498,34 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   return code
 end
 
+--- `serve`: the page of one rpc session ([`build.agent_serve`]). The session is
+--- the `rpc` of this command line without `--port`, run as a child, so it is held
+--- to the sandbox the line names, as any rpc is.
+local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
+  if #got.words > 0 then
+    r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
+    return bare.refused
+  end
+  local port = got.integers["--port"] or 8765
+  local program, missing = Proc.executable()
+  if program == nil then
+    r.complain("serve: this program: " .. tostring(missing))
+    return bare.refused
+  end
+  local command: mut {string} = { program, "agent", "rpc" }
+  local i = 3
+  while i <= #argv do
+    local word = argv[i] or ""
+    i = i + 1
+    if word == "--port" then
+      i = i + 1
+    elseif word:sub(1, 7) ~= "--port=" then
+      command[#command + 1] = word
+    end
+  end
+  return require("build.agent_serve").main(command, port, r.complain)
+end
+
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
@@ -1514,7 +1542,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, chat, resume, rpc, sessions, show, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return bare.refused
   end
@@ -1530,6 +1558,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     if value ~= nil then environment[name] = value end
   end
   local r: Run = { io = to, complain = complain, environment = environment }
+  if sub == "serve" then return serve(r, parsed, argv) end
   if SESSIONS[sub] == true and io == nil then
     local code = held(r, parsed, argv)
     if code ~= nil then return code end
@@ -1542,10 +1571,10 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "build.agent_test", "build.agent_held_test" },
+  tests = { "build.agent_test", "build.agent_held_test", "build.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
-  takes = "ask, chat, resume, rpc, sessions, show, prompt, policy or worker, and its options",
+  takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (build/agent_test.tl)",
 }
