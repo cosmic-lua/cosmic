@@ -43,7 +43,7 @@ local record Audio
   block: function(clip: Audio.Clip): Json.Value
   --- Whether any of the conversation's `messages` (the Messages API's form) holds an `input_audio` block.
   held: function(messages: {Json.Value}): boolean
-  --- Whether `clips` may go with one prompt: true, or false and why.
+  --- Whether a prompt may carry `clips`: true, or false and why (too many, too long in bytes, or not WAV or MP3).
   check: function(clips: {Audio.Clip}): boolean, string
 end
 
@@ -107,7 +107,7 @@ function Audio.held(messages: {Json.Value}): boolean
   return false
 end
 
---- Whether `clips` may go with one prompt: true, or false and why.
+--- Whether a prompt may carry `clips`: true, or false and why (too many, too long in bytes, or not WAV or MP3).
 function Audio.check(clips: {Audio.Clip}): boolean, string
   if #clips > Audio.MAX_COUNT then
     return false, "a prompt takes at most " .. String.counted(Audio.MAX_COUNT, "clip") .. ", not " .. tostring(#clips)
