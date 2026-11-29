@@ -103,9 +103,11 @@ function Proc.user(name: string): (Proc.User) | (nil, Failure)
   return nil, Failure.system(errno, name)
 end
 
---- How many processors are online, at least one: what `getconf
---- _NPROCESSORS_ONLN` prints, which is `nproc` less any CPU affinity. The
---- natural bound on how many children to run at once for CPU-bound work.
+--- How many processors this process may run on, at least one: on Linux
+--- the processors of its CPU affinity (what `nproc` prints, so a run under
+--- `taskset -c 0,1` or in a container's cpuset counts two), elsewhere those
+--- online. The natural bound on how many children to run at once for
+--- CPU-bound work.
 function Proc.cpu_count(): integer
   return sys.cpu_count()
 end
