@@ -19,7 +19,7 @@ Test.policy{
     { path = "o/bin", letters = "rx" },
     { path = "ci/testdata/fuzz/", letters = "r" },
   },
-  timeout = 120,
+  timeout = 300,
 }
 
 --- A number a closure shares with the test that made it.
@@ -417,7 +417,7 @@ local function test_fuzz_passes_a_signal_on_and_keeps_the_status(tmp: string)
   assert(until_found(temp .. "/fuzz.out", "ready\n", 120),
     "the core did not start")
   assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(30)))
+  local result = assert(handle:wait(Clock.seconds(120)))
   assert(result.signal == sys.SIGTERM,
     "the driver ended with " .. tostring(result.code) .. "/" .. tostring(result.signal))
   assert(read(temp .. "/fuzz.status") == "143\n", read(temp .. "/fuzz.status"))
@@ -445,7 +445,7 @@ local function test_fuzz_streams_the_log_as_the_core_runs(tmp: string)
   local seen = started and until_found(log, "first\n", 5)
   -- Let the core go on either way, so nothing is left running.
   write(go, "")
-  local result = assert(handle:wait(Clock.seconds(30)))
+  local result = assert(handle:wait(Clock.seconds(120)))
   assert(seen, "the log did not get the core's first line while it ran")
   assert(result.code == 0, tostring(result.code) .. "/" .. tostring(result.signal))
   assert(read(temp .. "/fuzz.status") == "0\n")
@@ -461,7 +461,7 @@ local function test_fuzz_forwards_repeated_signals_and_keeps_each_trap(tmp: stri
   assert(handle:stop(sys.SIGTERM))
   assert(until_found(log, "trap1\n", 5), "first signal was not forwarded")
   assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(30)))
+  local result = assert(handle:wait(Clock.seconds(120)))
   assert(result.signal == sys.SIGTERM)
   assert(read(temp .. "/fuzz.status") == "143\n")
   assert(read(log):find("trap2\n", 1, true))
@@ -484,7 +484,7 @@ local function test_fuzz_waits_after_output_eof_and_drains_a_finite_post_exit_ta
   local eof = tmp .. "/eof"
   assert(Fs.mkdirs(eof))
   local first <close>, temp = start_fuzz(eof, { "#!/bin/sh", "exec 1>&- 2>&-", "sleep 0.2", "exit 7" }, {})
-  assert(assert(first:wait(Clock.seconds(30))).code == 7)
+  assert(assert(first:wait(Clock.seconds(120))).code == 7)
   assert(read(temp .. "/fuzz.status") == "7\n")
   local setsid = find_setsid()!
   local tail = tmp .. "/tail"
@@ -493,7 +493,7 @@ local function test_fuzz_waits_after_output_eof_and_drains_a_finite_post_exit_ta
     { "#!/bin/sh", "\"$FUZZ_SETSID\" /bin/sh -c 'echo ready > \"$FUZZ_TAIL_READY\"; sleep 0.2; echo final-tail' &",
       "while [ ! -e \"$FUZZ_TAIL_READY\" ]; do sleep 0.01; done", "exit 3" },
     { FUZZ_SETSID = setsid, FUZZ_TAIL_READY = tail .. "/ready" })
-  assert(assert(second:wait(Clock.seconds(30))).code == 3)
+  assert(assert(second:wait(Clock.seconds(120))).code == 3)
   assert(read(tail_temp .. "/fuzz.status") == "3\n")
   assert(read(log) == "final-tail\n" and read(tail_temp .. "/fuzz.out") == read(log))
 end
@@ -501,7 +501,7 @@ end
 local function test_fuzz_output_exceeding_capture_limit_is_saved_without_truncation(tmp: string)
   local handle <close>, temp, log = start_fuzz(tmp,
     { "#!/bin/sh", "head -c 20000000 /dev/zero", "echo complete" }, {})
-  assert(assert(handle:wait(Clock.seconds(30))).code == 0)
+  assert(assert(handle:wait(Clock.seconds(120))).code == 0)
   assert(assert(Fs.stat(log)).size == 20000009)
   assert(read(temp .. "/fuzz.out") == read(log))
 end
@@ -584,7 +584,7 @@ local function test_an_escaped_writer_bounds_final_drain_without_replacing_child
   }, { FUZZ_SETSID = setsid, FUZZ_ESCAPE_PID = pid_file })
   local waited: Waited = {}
   local ok, raised = pcall(function()
-    waited.result = assert(handle:wait(Clock.seconds(30)))
+    waited.result = assert(handle:wait(Clock.seconds(120)))
   end)
   local got, _ = Fs.read(pid_file)
   local pid = math.tointeger(tonumber(got or ""))

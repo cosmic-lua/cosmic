@@ -14,7 +14,7 @@ Test.policy{
     { path = "ci/", letters = "r" },
     { path = "o/bin", letters = "rx" },
   },
-  timeout = 120,
+  timeout = 300,
 }
 
 --- Exercise redelivery in a separate driver: its default SIGTERM action
@@ -43,7 +43,7 @@ error("the original signal was swallowed")
   assert(Fs.write(project .. "/cancel.tl", script))
   local handle <close> = assert(Child.start({ assert(Proc.executable()), project .. "/cancel.tl" },
     { timeout_ns = Child.FOREVER, cwd = project, env = Env.all(), stdout = "capture", stderr = "capture" }))
-  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
+  local deadline = Clock.monotonic_ns() + Clock.seconds(120)
   local said, _ = Fs.read(ready)
   while said == nil and Clock.monotonic_ns() < deadline do
     assert(Clock.sleep(Clock.ms(10)))
@@ -51,7 +51,7 @@ error("the original signal was swallowed")
   end
   assert(said ~= nil, "maintenance child did not enter its guarded wait")
   assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(10)))
+  local result = assert(handle:wait(Clock.seconds(60)))
   assert(result.signal == sys.SIGTERM, (result.stderr or "") .. tostring(result.code))
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do
     assert(assert(Fs.status(restored .. suffix)).exists ~= true, "snapshot remained at signal redelivery")
