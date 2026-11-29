@@ -22,6 +22,9 @@
 ---   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 3.75 MiB)
 ---   with it; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
+---   `--audio path` sends a sound (WAV or MP3, up to 10 MiB) the same way,
+---   to a model that hears it, with `--provider openrouter`: the Claude
+---   API takes no audio.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. A failed turn does not end the chat.
@@ -214,6 +217,8 @@ end
 local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 3.75 MiB) with the prompt; " ..
     "may be repeated, up to 20" }
+ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV or MP3, up to 10 MiB) with the prompt, to a model that hears; " ..
+    "needs --provider openrouter; may be repeated, up to 5" }
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
 local command: Flags.Command = {
