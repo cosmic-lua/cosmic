@@ -759,8 +759,11 @@ static int go_offline (int unmap_root, const char *uid_map, const char *gid_map,
  * catches is set back to its default, so none can run a handler of the
  * parent's -- in the parent's memory -- before exec. One ignored stays
  * ignored across exec, as it would through fork, but SIGPIPE when cosmic
- * itself ignored it. A signal the kernel will not change (SIGKILL,
- * SIGSTOP) or a libc keeps for itself is refused and left alone. */
+ * itself ignored it, and SIGINT and SIGTERM, which the parent holds in a
+ * guard and passes on: a parent a shell started in the background has
+ * SIGINT ignored, which its child must not inherit. A signal the kernel
+ * will not change (SIGKILL, SIGSTOP) or a libc keeps for itself is
+ * refused and left alone. */
 static void default_signals (void) {
   struct sigaction initial;
   memset(&initial, 0, sizeof initial);
@@ -771,6 +774,7 @@ static void default_signals (void) {
     if (sigaction(number, NULL, &current) != 0) continue;
     int reset = current.sa_handler != SIG_DFL && current.sa_handler != SIG_IGN;
     if (number == SIGPIPE && sigpipe_ignored_here) reset = 1;
+    if (number == SIGINT || number == SIGTERM) reset = current.sa_handler != SIG_DFL;
     if (reset) sigaction(number, &initial, NULL);
   }
 }
