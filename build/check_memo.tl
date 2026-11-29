@@ -364,6 +364,15 @@ function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
   return value
 end
 
+--- The row of `kind` at `key`, read only: unlike [`check_memo.get`], it does not mark the row used and does not ask the
+--- shared file, so it is for a second look at a row this run has already got or put.
+function check_memo.peek(db: Sqlite.Handle, kind: string, key: string): string?
+  local rows, _ = db:rows("SELECT value FROM check_memo WHERE kind = ?1 AND key = ?2",
+    { { text = kind }, { text = key } })
+  local row = if rows ~= nil then rows[1] else nil end
+  return if row ~= nil then row:text(1) else nil end
+end
+
 function check_memo.put(db: Sqlite.Handle, kind: string, key: string, value: string)
   local _, _ = db:run("INSERT OR REPLACE INTO check_memo (kind, key, value, used) VALUES (?1, ?2, ?3, ?4)",
     { { text = kind }, { text = key }, { text = value }, { integer = run_of[kind] or 1 } })
