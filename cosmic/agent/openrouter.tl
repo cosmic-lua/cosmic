@@ -1,0 +1,403 @@
+--- @public
+--- OpenRouter as a [`cosmic.agent.provider`]: many vendors' models behind
+--- one key, through OpenAI's chat completions API with tool calls. Use
+--- it with `cosmic agent --provider openrouter --model anthropic/claude-haiku-4.5`, or
+--- another model of the form `maker/model` (the models are listed at
+--- https://openrouter.ai/models; a model must support tools).
+---
+--- It signs with OPENROUTER_API_KEY, sent as a bearer token and never
+--- kept or shown. OPENROUTER_BASE_URL, where set, replaces
+--- https://openrouter.ai/api/v1.
+---
+--- The conversation stays in the Messages API's form. A request shows
+--- it as chat messages: the system prompt first, a tool's result as a
+--- message of role tool, a thinking block left out. A reply's chunks are
+--- put back together as one message: its text, then each tool call with
+--- its input decoded. The usage is OpenRouter's own: its `cost` (USD) is
+--- the request's cost, so any model has one. --effort goes as the
+--- request's reasoning effort (xhigh and max as high). There is no
+--- server-side compaction, so a conversation that outgrows the model's
+--- context fails with the provider's own words, and there is no cache
+--- warming: the provider's cache is its own.
+
+local Auth = require("cosmic.agent.auth")
+local Json = require("cosmic.json")
+local Provider = require("cosmic.agent.provider")
+local Stream = require("cosmic.agent.stream")
+
+local record OpenRouter
+  --- OpenRouter's chat completions API.
+  provider: Provider
+  --- The API's root, from OPENROUTER_BASE_URL in the environment `env` reads, else the default.
+  base_url: function(env: function(string): string?): string
+  --- What signs requests, from the environment `env` reads: nil and why where it has no key.
+  sign: function(env: function(string): string?): Auth.Sign?, string
+end
+
+local ROOT <const> = "https://openrouter.ai/api/v1"
+local NO_INPUT <const>: {string: Json.Value} = {}
+
+--- The API's root, from OPENROUTER_BASE_URL in the environment `env` reads, else the default.
+function OpenRouter.base_url(env: function(string): string?): string
+  local set = env("OPENROUTER_BASE_URL")
+  if set ~= nil and set ~= "" then return (set:gsub("/+$", "")) end
+  return ROOT
+end
+
+--- What signs every request with `headers`.
+local function fixed(headers?: {string: string}): Auth.Sign
+  return function(): {string: string}?, string
+    if headers == nil then return nil, "no credential" end
+    return headers, ""
+  end
+end
+
+--- What signs requests, from the environment `env` reads: nil and why where it has no key.
+function OpenRouter.sign(env: function(string): string?): Auth.Sign?, string
+  local key = env("OPENROUTER_API_KEY")
+  if key == nil or key == "" then
+    return nil, "no credential: set OPENROUTER_API_KEY (cosmic docs cosmic.agent.openrouter)"
+  end
+  return fixed({ authorization = "Bearer " .. key }), ""
+end
+
+--- The text of a message's content, which is a string or blocks.
+local function blocks_of(content?: Json.Value): {Json.Value}
+  if content is string then return { { type = "text", text = content } } end
+  local list, _ = Json.to_array(content)
+  return list or {}
+end
+
+--- The text a tool result holds: a string, or the text of its blocks.
+local function result_text(content?: Json.Value): string
+  if content is string then return content end
+  local parts: mut {string} = {}
+  for _, item in ipairs(blocks_of(content)) do
+    local block, _ = Json.to_object(item)
+    local text = block and block["text"]
+    if text is string then parts[#parts + 1] = text end
+  end
+  return table.concat(parts, "\n")
+end
+
+--- The conversation as chat messages.
+local function chat_messages(input: Provider.Input): {Json.Value}
+  local out: mut {Json.Value} = {}
+  if input.system ~= "" or input.where ~= "" then
+    if input.model:sub(1, 10) == "anthropic/" then
+      -- Anthropic's models cache what is marked, through OpenRouter too.
+      local blocks: mut {Json.Value} = {}
+      if input.system ~= "" then
+        blocks[#blocks + 1] = { type = "text", text = input.system, cache_control = { type = "ephemeral" } }
+      end
+      if input.where ~= "" then blocks[#blocks + 1] = { type = "text", text = input.where } end
+      out[#out + 1] = { role = "system", content = Json.array(blocks) }
+    else
+      local both = if input.system ~= "" and input.where ~= "" then input.system .. "\n\n" .. input.where
+        else input.system .. input.where end
+      out[#out + 1] = { role = "system", content = both }
+    end
+  end
+  for _, item in ipairs(input.messages) do
+    local message, _ = Json.to_object(item)
+    local role = message and message["role"]
+    if message ~= nil and role == "user" then
+      local words: mut {string} = {}
+      for _, b in ipairs(blocks_of(message["content"])) do
+        local block, _ = Json.to_object(b)
+        local kind = block and block["type"]
+        if block ~= nil and kind == "tool_result" then
+          local text = result_text(block["content"])
+          if block["is_error"] == true then text = "Error: " .. text end
+          local used = block["tool_use_id"]
+          out[#out + 1] = { role = "tool", tool_call_id = if used is string then used else "" end, content = text }
+        elseif block ~= nil and kind == "text" then
+          local said = block["text"]
+          if said is string then words[#words + 1] = said end
+        end
+      end
+      if #words > 0 then out[#out + 1] = { role = "user", content = table.concat(words, "\n") } end
+    elseif message ~= nil and role == "assistant" then
+      local words: mut {string} = {}
+      local calls: mut {Json.Value} = {}
+      for _, b in ipairs(blocks_of(message["content"])) do
+        local block, _ = Json.to_object(b)
+        local kind = block and block["type"]
+        if block ~= nil and kind == "text" then
+          local said = block["text"]
+          if said is string then words[#words + 1] = said end
+        elseif block ~= nil and kind == "tool_use" then
+          local given = block["input"]
+          local args, _ = Json.encode(if given == nil then NO_INPUT else given end)
+          local used, name = block["id"], block["name"]
+          calls[#calls + 1] = { id = if used is string then used else "" end, type = "function",
+            ["function"] = { name = if name is string then name else "" end, arguments = args or "{}" } }
+        end
+        -- Thinking and compaction blocks are the Messages API's own: left out.
+      end
+      if #words > 0 or #calls > 0 then
+        local said: Json.Value = if #words > 0 then table.concat(words, "\n") else Json.null end
+        local sent: mut {string: Json.Value} = { role = "assistant", content = said }
+        if #calls > 0 then sent["tool_calls"] = Json.array(calls) end
+        out[#out + 1] = sent
+      end
+    end
+  end
+  return out
+end
+
+--- The tools as chat completions' functions.
+local function functions(tools: Json.Value): {Json.Value}
+  local out: mut {Json.Value} = {}
+  for _, item in ipairs(Json.to_array(tools) or {}) do
+    local tool, _ = Json.to_object(item)
+    if tool ~= nil then
+      local name, about, schema = tool["name"], tool["description"], tool["input_schema"]
+      out[#out + 1] = { type = "function", ["function"] = { name = if name is string then name else "" end,
+        description = if about is string then about else "" end,
+        parameters = if schema == nil then NO_INPUT else schema end } }
+    end
+  end
+  return out
+end
+
+local function body(input: Provider.Input): {string: Json.Value}
+  local out: mut {string: Json.Value} = {
+    model = input.model,
+    messages = Json.array(chat_messages(input)),
+    max_tokens = input.max_tokens,
+    stream = input.stream,
+    -- A model with no reasoning ignores it.
+    reasoning = { effort = if input.effort == "xhigh" or input.effort == "max" then "high" else input.effort end },
+    -- The cost of each request is in its usage.
+    usage = { include = true },
+  }
+  if input.stream then out["stream_options"] = { include_usage = true } end
+  local fns = functions(input.tools)
+  if #fns > 0 then out["tools"] = Json.array(fns) end
+  return out
+end
+
+local function headers(signed: {string: string}): {string: string}
+  local h: mut {string: string} = { ["content-type"] = "application/json" }
+  for k, v in pairs(signed) do h[k] = v end
+  return h
+end
+
+--- A tool call as it streams in.
+local record Call
+  mut id: string
+  mut name: string
+  args: mut {string}
+end
+
+--- The stop reasons of chat completions, as the Messages API says them.
+local STOPS <const>: {string: string} = { stop = "end_turn", tool_calls = "tool_use", length = "max_tokens",
+  content_filter = "refusal", function_call = "tool_use" }
+
+local function count(v?: Json.Value): integer
+  if v is integer then return v end
+  if v is number then return math.tointeger(v) or 0 end
+  return 0
+end
+
+--- What an error object says, as the provider wrote it.
+local function said(e?: Json.Value): string
+  local err, _ = Json.to_object(e)
+  if err == nil then return "an error" end
+  local message, code = err["message"], err["code"]
+  local text = if message is string then message else "an error" end
+  if code is string or code is number then text = tostring(code) .. ": " .. text end
+  return text
+end
+
+local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
+  local id, model: string?, string? = nil, nil
+  local words: mut {string} = {}
+  local calls: mut {integer: Call} = {}
+  local order: mut {integer} = {}
+  local finish: string? = nil
+  local usage: mut {string: Json.Value} = {}
+  local started, done = false, false
+  local pending = ""
+
+  --- The block index of the call at `at`: the text is block 0.
+  local function block_of(at: integer): integer
+    for i, k in ipairs(order) do
+      if k == at then return i end
+    end
+    return 0
+  end
+
+  local function act(data: string): boolean, string
+    if data:match("^%s*%[DONE%]%s*$") then
+      done = true
+      return true, ""
+    end
+    local chunk, bad = Json.decode_object(data, { null_value = Json.null })
+    if chunk == nil then return false, "a streamed chunk is not JSON: " .. tostring(bad) end
+    started = true
+    if chunk["error"] ~= nil then return false, "the stream failed: " .. said(chunk["error"]) end
+    local got_id, got_model = chunk["id"], chunk["model"]
+    if got_id is string then id = got_id end
+    if got_model is string then model = got_model end
+    local choices, _ = Json.to_array(chunk["choices"])
+    local choice, _ = Json.to_object(choices and choices[1])
+    if choice ~= nil then
+      local piece, _ = Json.to_object(choice["delta"])
+      local text = piece and piece["content"]
+      if text is string and text ~= "" then
+        words[#words + 1] = text
+        if delta ~= nil then delta({ index = 0, kind = "text_delta", text = text }) end
+      end
+      local list, _ = Json.to_array(piece and piece["tool_calls"])
+      for n, item in ipairs(list or {}) do
+        local tc, _ = Json.to_object(item)
+        if tc ~= nil then
+          local given = tc["index"]
+          local at = if given is integer then given elseif given is number then math.tointeger(given) or n - 1 else n - 1 end
+          local call = calls[at]
+          local c_id = tc["id"]
+          -- Some providers send each parallel call whole, all at one index: a new id is a new call.
+          if call ~= nil and c_id is string and c_id ~= "" and call.id ~= "" and c_id ~= call.id then
+            call = nil
+            for k, other in pairs(calls) do
+              if other.id == c_id then at, call = k, other end
+            end
+            if call == nil then at = 1000000 + #order end
+          end
+          if call == nil then
+            call = { id = "", name = "", args = {} }
+            calls[at] = call
+            order[#order + 1] = at
+          end
+          if c_id is string and c_id ~= "" and call.id == "" then call.id = c_id end
+          local fn, _ = Json.to_object(tc["function"])
+          local name, args = fn and fn["name"], fn and fn["arguments"]
+          -- Some providers repeat the name in each chunk: the first is the name.
+          if name is string and call.name == "" then call.name = name end
+          if args is string then call.args[#call.args + 1] = args end
+          if delta ~= nil then delta({ index = block_of(at), kind = "input_json_delta" }) end
+        end
+      end
+      local why = choice["finish_reason"]
+      if why is string then finish = why end
+    end
+    local u, _ = Json.to_object(chunk["usage"])
+    if u ~= nil then
+      local details, _ = Json.to_object(u["prompt_tokens_details"])
+      local cached = count(details and details["cached_tokens"])
+      local written = count(details and details["cache_write_tokens"])
+      usage["input_tokens"] = math.max(count(u["prompt_tokens"]) - cached - written, 0)
+      usage["output_tokens"] = count(u["completion_tokens"])
+      usage["cache_read_input_tokens"] = cached
+      usage["cache_creation_input_tokens"] = written
+      local cost = u["cost"]
+      if cost is number then usage["cost"] = cost end
+    end
+    return true, ""
+  end
+
+  local function events(): boolean, string
+    while true do
+      local cut, after = pending:find("\n\n", 1, true)
+      if cut == nil then return true, "" end
+      local block = pending:sub(1, cut - 1)
+      pending = pending:sub(assert(after) + 1)
+      local data: mut {string} = {}
+      -- A line that starts with a colon is a comment, such as OpenRouter's keep-alive.
+      for line in (block .. "\n"):gmatch("([^\n]*)\n") do
+        local value = line:match("^data: ?(.*)$")
+        if value ~= nil then data[#data + 1] = value end
+      end
+      if #data > 0 then
+        local ok, why = act(table.concat(data, "\n"))
+        if not ok then return false, why end
+      end
+    end
+  end
+
+  while not done do
+    local chunk, why = read()
+    if chunk == nil then
+      if why ~= "" then return nil, why end
+      break
+    end
+    pending = pending .. chunk
+    local held = pending:sub(-1) == "\r"
+    if held then pending = pending:sub(1, -2) end
+    pending = pending:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if held then pending = pending .. "\r" end
+    local ok, events_why = events()
+    if not ok then return nil, events_why end
+  end
+  if not done and pending:match("^%s*$") == nil then
+    pending = pending:gsub("\r$", "") .. "\n\n"
+    local _, _ = events()
+  end
+  if not started then return nil, "the stream ended before its message began" end
+  if not done and finish == nil then return nil, "the stream ended before its message did" end
+  local content: mut {Json.Value} = {}
+  local text = table.concat(words)
+  if text ~= "" then content[#content + 1] = { type = "text", text = text } end
+  for _, at in ipairs(order) do
+    local call = assert(calls[at])
+    local raw = table.concat(call.args)
+    local input: Json.Value = NO_INPUT
+    if not raw:match("^%s*$") then
+      local decoded, input_bad = Json.decode_object(raw, { null_value = Json.null })
+      if decoded == nil then
+        return nil, "the call of " .. call.name .. " has arguments that are not a JSON object (" ..
+          tostring(input_bad) .. "): " .. raw:sub(1, 200)
+      end
+      input = decoded
+    end
+    if call.name == "" then return nil, "a tool call came with no name" end
+    content[#content + 1] = { type = "tool_use", id = (if call.id ~= "" then call.id else "call_" .. tostring(at) end),
+      name = call.name, input = input }
+  end
+  if finish == "error" then return nil, "the stream failed: the model stopped with an error" end
+  local reason: string? = nil
+  local ended = finish
+  if ended is string then reason = STOPS[ended] end
+  local stop = if #order > 0 and (reason == nil or reason == "end_turn") then "tool_use" else (reason or "end_turn") end
+  local out: mut {string: Json.Value} = { type = "message", role = "assistant", content = Json.array(content),
+    stop_reason = stop, usage = usage }
+  local made, used = id, model
+  if made is string then out["id"] = made end
+  if used is string then out["model"] = used end
+  return out, ""
+end
+
+local function explain(status: integer, text: string): string
+  local decoded, _ = Json.decode_object(text)
+  local told = said(decoded and decoded["error"])
+  if decoded == nil or decoded["error"] == nil then told = text end
+  local at = "HTTP " .. tostring(status)
+  if status == 401 or status == 403 then
+    return "OpenRouter refused the credential (" .. at .. "): check OPENROUTER_API_KEY. " .. told
+  elseif status == 402 then
+    return "OpenRouter has no credit for this request (" .. at .. "): add credit at https://openrouter.ai/credits " ..
+      "or pick a cheaper --model. " .. told
+  elseif status == 404 then
+    return "OpenRouter has no such model, or none that takes tools (" .. at .. "): check --model, as maker/model, " ..
+      "against https://openrouter.ai/models. " .. told
+  end
+  return at .. ": " .. told
+end
+
+OpenRouter.provider = {
+  name = "openrouter",
+  base_url = ROOT,
+  path = "/chat/completions",
+  betas = "",
+  warms = false,
+  diagnoses = false,
+  reports_cost = true,
+  headers = headers,
+  body = body,
+  message = message,
+  explain = explain,
+}
+
+return OpenRouter
