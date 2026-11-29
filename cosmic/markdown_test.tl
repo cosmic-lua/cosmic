@@ -131,6 +131,7 @@ end
 local SMALL, LARGE, RUNS, ATTEMPTS = 8000, 128000, 2, 3
 local LIMIT = 64
 local FLOOR_NS = 100000
+local GIVE_UP_NS = 1000000000
 
 --- Nanoseconds of CPU time to render `text` repeated up to `size` bytes; the fastest of `RUNS`. CPU time, not elapsed
 --- time, so a loaded runner does not count the stretches in which it ran something else.
@@ -149,7 +150,8 @@ end
 --- log scale, so a quarter of the work turning quadratic, or four times the cost of the linear work, fails. One slow
 --- run (a pause in the collector) can still skew a measurement, so a piece passes on the first of `ATTEMPTS`
 --- measurements under the limit; real superlinear work fails every one of them. `FLOOR_NS` keeps a piece that renders
---- in microseconds from dividing by noise.
+--- in microseconds from dividing by noise. A large run past `GIVE_UP_NS` (linear work takes a tenth of that) ends the
+--- attempts, so quadratic work fails with its ratios instead of running into the test's timeout.
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
       "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* " }) do
@@ -163,6 +165,7 @@ local function test_pathological_input_is_linear()
         ok = true
         break
       end
+      if large > GIVE_UP_NS then break end
     end
     assert(ok, ("%q: %dx the text took %s as long"):format(piece, LARGE // SMALL, table.concat(seen, ", ")))
   end
