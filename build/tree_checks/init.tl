@@ -511,10 +511,9 @@ function tree_checks.named_plurals(prefix: string, named: {string: string}): {st
 end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
---- `named` (each to its path under `root`): the plurals, public docs and rendered docs of those files, the names the
---- docs and help refer to, and the scopes, declarations, checker and untyped calls of those files and of the files that
---- reach one. The rest wait for a run of the whole tree. Each line is the whole tree's check's, so a line may
---- name a file that was not named: a new module's name can break a reference in another.
+--- `named` (each to its path under `root`): the plurals, public docs, rendered docs and doc references of those files,
+--- and their scopes, declarations, checker and untyped calls, judged against the modules they require and nothing else.
+--- A file outside them, the help, and what only every file can tell wait for a run of the whole tree.
 function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string}): {string}
   local findings: mut {string} = {}
   for _, line in ipairs(tree_checks.named_plurals("", named)) do findings[#findings + 1] = line end
@@ -531,13 +530,12 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   local built = build_paths.resolve(root)
   -- A scratch name of its own: a whole run in the same checkout keeps `docs_check` open for its copies.
   local carried, carried_trouble = docs_checks.carried(built.projection, built.docs_check .. ".named")
-  local help, help_trouble = help_source.texts()
   if carried == nil then
     findings[#findings + 1] = "tree checks: " .. carried_trouble
-  elseif help == nil then
-    findings[#findings + 1] = "tree checks: " .. help_trouble
   else
-    for _, line in ipairs(docs_checks.references(carried, help)) do
+    -- The references the files' own docs make; the help's, and a name another file's docs make, wait for the run of
+    -- the whole tree.
+    for _, line in ipairs(docs_checks.references(carried, nil, nil, nil, paths)) do
       findings[#findings + 1] = "doc references: " .. line
     end
     for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
@@ -548,7 +546,7 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     local _, _ = carried:close()
   end
   local _, _ = db:close()
-  -- The checks of the files themselves, and of the files that reach one, from the memo the whole tree's run keeps
+  -- The checks of the files themselves, from the memo the whole tree's run keeps
   -- ([`build.check_memo`]): what a run of the whole tree would find in them, minutes before it. The pipeline's
   -- comparison of the build's own compile waits for that run.
   local memo, _ = Sqlite.open(built.translate_check, { writable = true })

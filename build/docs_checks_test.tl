@@ -370,6 +370,22 @@ local function test_a_help_text_is_held_to_the_same_references()
     table.concat(found, "\n"))
 end
 
+--- Narrowed to some files, the references read are those files' docs alone: another module's page and the help texts
+--- wait for the run of every file, as does an allowed dangling reference that now resolves.
+local function test_references_narrowed_to_files_read_their_docs_alone()
+  local db = projection({
+    row("cosmic.thing", "", "module", "", "A thing. See `cosmic docs Thing.missing`."),
+    row("cosmic.other", "", "module", "", "Another. See `cosmic docs Other.gone`."),
+  })
+  local help = { test = "Then `cosmic help nothing`." }
+  local allowed = { ["cosmic docs cosmic.thing"] = "a reason" }
+  local found = docs_checks.references(db, help, { "test" }, allowed, { ["cosmic/thing.tl"] = true })
+  assert(#found == 1 and #mentioning(found, "cosmic/thing.tl:1: cosmic.thing: `cosmic docs Thing.missing` finds nothing") == 1,
+    table.concat(found, "\n"))
+  local every = docs_checks.references(db, help, { "test" }, allowed)
+  assert(#every == 4, table.concat(every, "\n"))
+end
+
 --- A type standing for another module's lists that type's members, and
 --- each resolves as `Type.member`.
 local function test_a_type_standing_for_another_lists_members_that_resolve(dir: string)
