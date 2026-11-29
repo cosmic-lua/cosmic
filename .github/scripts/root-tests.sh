@@ -18,7 +18,8 @@ export COSMIC_TEST_SANDBOX=0
 export COSMIC_VERDICT_CACHE=0
 status=0
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
-  cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl || status=$?
+  cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
+  cosmic/child_policy_grants_test.tl || status=$?
 if [ "$status" -ne 0 ]; then
   echo "root-tests.sh: the root caller's tests failed as root (status $status; 124 is the 15 minute limit):" >&2
   echo "reproduce with: COSMIC_TEST_SANDBOX=0 bin/cosmic test cosmic/child_policy_*_test.tl, as root" >&2

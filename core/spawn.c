@@ -1089,6 +1089,48 @@ struct spawn_root {
   char cwd_abs[PATH_MAX];
 };
 
+static int compare_names (const void *a, const void *b) {
+  return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Drops each given name that a placed path holds: the path itself, or
+ * a directory above it (`/` holds every name), which shows the name
+ * already and so needs no link to it (core/sandbox_root.c's
+ * `build_root`). The placed paths are sorted once, and each ancestor of
+ * a name is looked up in them, so a start with thousands of grants does
+ * not compare every name with every path. Returns 0 or ENOMEM. */
+static int drop_held_names (const struct spawn_options *o, struct spawn_root *r) {
+  int named = 0;
+  for (int i = 0; i < o->unveil_count; i++) named = named || r->given_names[i] != NULL;
+  if (!named) return 0;
+  const char **placed = malloc((size_t)o->unveil_count * sizeof *placed);
+  if (placed == NULL) return ENOMEM;
+  int root = 0;
+  for (int i = 0; i < o->unveil_count; i++) {
+    placed[i] = o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i];
+    root = root || strcmp(placed[i], "/") == 0;
+  }
+  qsort(placed, (size_t)o->unveil_count, sizeof *placed, compare_names);
+  char prefix[PATH_MAX];
+  for (int i = 0; i < o->unveil_count; i++) {
+    const char *name = r->given_names[i];
+    if (name == NULL) continue;
+    int held = root;
+    size_t length = strlen(name);
+    memcpy(prefix, name, length + 1);
+    for (size_t n = 1; !held && n <= length; n++) {
+      if (name[n] != '/' && name[n] != '\0') continue;
+      prefix[n] = '\0';
+      const char *key = prefix;
+      held = bsearch(&key, placed, (size_t)o->unveil_count, sizeof *placed, compare_names) != NULL;
+      prefix[n] = name[n];
+    }
+    if (held) r->given_names[i] = NULL;
+  }
+  free(placed);
+  return 0;
+}
+
 /* What an unveiled child resolves in a root of its own is resolved here
  * first, while this process's filesystem is still the one its names
  * mean: each unveiled path with no link or `..` left in it, a shorter
@@ -1186,6 +1228,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
       }
     }
   }
+  if (!prepare_error && o->unveil_count > 0) prepare_error = drop_held_names(o, r);
   if (!prepare_error && o->unveiling && !o->proc_only) {
     const char *base = getenv("TMPDIR");
     if (base == NULL || base[0] != '/') base = "/tmp";

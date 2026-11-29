@@ -518,7 +518,11 @@ static const void *running_c (lua_State *L) {
   if (func < L->stack.p || func >= L->stack_last.p) return NULL;
   const TValue *o = s2v(func);
   if (ttislcf(o)) return (const void *)fvalue(o);
-  if (ttisCclosure(o)) return (const void *)clCvalue(o);
+  /* The object's address alone, not clCvalue: a tick can land after
+   * prepCallInfo moves L->ci and before it writes the frame's func, so
+   * the slot may still name a closure the collector has freed, and
+   * clCvalue reads that object's header to check its type. */
+  if (ttisCclosure(o)) return (const void *)val_(o).gc;
   return NULL;
 }
 
