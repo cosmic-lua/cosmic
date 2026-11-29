@@ -200,14 +200,17 @@ end
 --- How long the process waits between two looks at its copies.
 local look_ns <const> = 20 * 1000000
 
---- Runs `work` in `copies` copies of this process, each given its number
---- from 1, and waits for them all. A copy ends well where `work` returns; one
+--- Runs `work` in `copies` copies of this process, forked after a full
+--- collect, each given its number from 1, and waits for them all. A copy ends well where `work` returns; one
 --- that raises, that could not be forked, or that was ended did not.
 --- `watch`, when given, is called while the copies run, some fifty times
 --- a second, and once more when they have all ended: what a copy leaves
 --- for the process to read as it goes is read there.
 function fanout.run(copies: integer, work: function(copy: integer), watch?: function()): fanout.Ran
   local pids: mut {integer:integer} = {}
+  -- Garbage the process holds when it forks is held in each copy too: collected first, the process and its copies
+  -- each start that much smaller.
+  if copies > 0 then collectgarbage("collect") end
   for copy = 1, copies do
     local pid, _ = process.fork(false)
     if pid == nil then break end
