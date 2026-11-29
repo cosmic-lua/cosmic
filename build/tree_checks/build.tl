@@ -14,6 +14,7 @@ local refusals = require("build.refusals")
 local shared_compiles = require("build.shared_compiles")
 local work = require("build.work")
 local writer = require("build.writer")
+local run_stamp = require("build.run_stamp")
 local String = require("cosmic.string")
 local _ = require("build.reads.all")
 local tree_common = require("build.tree_checks.common")
@@ -264,8 +265,19 @@ function tree_build.projection(root: string, standing: tree_standing.Standing): 
     local _, _ = work.close(handle)
     return nil, stage_trouble
   end
-  local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool(Store.meta("compiler") or ""), false, shared_compiles.for_build())
+  local tool = GrammarMode.tool(Store.meta("compiler") or "")
+  local path = build_paths.resolve(root).projection
+  -- Nothing a build reads has moved since the last build that refused nothing: its projection is the one a build would
+  -- write again ([`build.run_stamp`]).
+  local stamp_key = run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole)
+  if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, path) then
+    local closed, close_trouble = work.close(handle)
+    if not closed then return nil, close_trouble end
+    local answered, answer_why = Sqlite.open(path, { schema = build_schema.Build })
+    if not answered then return nil, tostring(answer_why) end
+    return answered, ""
+  end
+  local result, compile_trouble = importer.compile(handle, tool, false, shared_compiles.for_build())
   if result == nil then
     local _, _ = work.close(handle)
     return nil, compile_trouble
@@ -275,9 +287,14 @@ function tree_build.projection(root: string, standing: tree_standing.Standing): 
     local _, _ = work.close(handle)
     return nil, "the tree does not build:\n" .. refusals.text(refused, result.refusal_roots or {})
   end
-  local path = build_paths.resolve(root).projection
   local written, write_trouble = writer.write_result(handle, path, result)
+  local signed = writer.signed()
+  local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 then
+    run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole, signed.links) else nil end
   local closed, close_trouble = work.close(handle)
+  if made_key ~= nil then
+    run_stamp.mark(handle.dir, made_key, run_stamp.whole, signed.signature)
+  end
   if not written then
     return nil, write_trouble
   end

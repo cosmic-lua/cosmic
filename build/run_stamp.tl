@@ -47,6 +47,8 @@ local record run_stamp
   --- Keeps `key` as the last good run of `target` in `dir`, beside `signature`, that of the projection its build
   --- wrote ([`writer.signed`]). A failure to keep it costs the next run its shortcut only, so it returns nothing.
   mark: function(dir: string, key: string, target: string, signature: string)
+  --- The target a build of the whole project keeps its last good run under: no module's name.
+  whole: string
 end
 
 --- What the working database holds that a build reads and that the stage, a boot or a refresh wrote, by path or
@@ -76,6 +78,8 @@ local function signature_of(path: string): string?
   return row:as_text(1)
 end
 
+run_stamp.whole = ""
+
 function run_stamp.own_tool(): string
   return GrammarMode.tool(Store.meta("compiler") or "")
 end
@@ -89,9 +93,11 @@ function run_stamp.key(db: Database, root: string, own: boolean, tool: string, t
   if digest == nil then
     local link_index = require("build.link_index")
     local library: link_index.Library? = if own then nil else link_index.running() end
-    local pending, _ = link_index.pending(db, root, library)
-    if pending == nil then return nil end
-    digest = pending.digest
+    -- The digest the last write kept, under the writer that wrote it: a writer of other code is other staged files in
+    -- cosmic's own tree, and another binary (its `boot_hash`, the tool) beside a project's.
+    local found, _ = link_index.digest(db, root, library)
+    if found == nil then return nil end
+    digest = found
   end
   local parts: mut {string} = { require("build.code_identity").coded(tool), target, row:text(1), digest }
   parts[#parts + 1] = Store.meta("boot_hash") or ""

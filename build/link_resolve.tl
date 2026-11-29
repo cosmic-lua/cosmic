@@ -63,6 +63,9 @@ local record link_resolve
     --- a path that names no file may have meant. Nil where the context
     --- cannot list them.
     mut named_files?: function(basename: string): {string}
+    --- A digest of what `symbols` and `member` read, so that each answers a query as it did while the digest is the
+    --- same; nil where the context cannot say, and asked of it again for each query.
+    mut symbols_said?: function(): string?
   end
 
   --- Resolves links, remembering what it looked up.

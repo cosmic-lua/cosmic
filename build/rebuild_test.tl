@@ -122,3 +122,28 @@ local function test_a_stage_reads_the_sources_with_the_new_checker(tmp: string)
   end
   assert(symbols == ",Box,width,label", symbols)
 end
+
+--- A build of a project in which nothing a build reads has moved since the last one leaves the projection that build
+--- wrote, building nothing ([`build.run_stamp`]); an edit builds again.
+local function test_a_build_nothing_moved_for_builds_nothing(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/a.tl", "--- A.\nlocal record A\nend\n\nreturn A\n"))
+  local path = build_paths.required(root) .. "/build.db"
+  local function builds(): integer
+    local db = assert(Sqlite.open(path))
+    local row = assert(db:one("SELECT count(*) FROM builds"))
+    assert(db:close())
+    return row:integer(1)
+  end
+  assert(rebuild.here("fix", true, root))
+  local first = builds()
+  assert(first >= 1, "the first build was not recorded")
+  assert(rebuild.here("fix", true, root))
+  assert(builds() == first, "a build nothing moved for built again")
+  assert(Fs.write(root .. "/a.tl", "--- A, edited.\nlocal record A\nend\n\nreturn A\n"))
+  assert(rebuild.here("fix", true, root))
+  assert(builds() == first + 1, "an edit did not build again")
+  assert(rebuild.here("fix", true, root))
+  assert(builds() == first + 1, "a build after the edit's built again")
+end

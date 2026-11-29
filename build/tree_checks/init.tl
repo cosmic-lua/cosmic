@@ -510,6 +510,50 @@ function tree_checks.named_plurals(prefix: string, named: {string: string}): {st
   return out
 end
 
+--- The database a release binary carries of the projection `db` at `projection` ([`docs_checks.carried`]), for a run
+--- of some paths: kept beside `docs_check` under a name of the projection's signature (its `projected`), so a run of
+--- the same projection opens the one an earlier run made rather than carrying it again. A scratch name of its own: a
+--- whole run in the same checkout keeps `docs_check` open for its copies. Each is made under a name of this process
+--- and renamed into place, so a run beside it never opens one half made, and the one it replaces is removed.
+function tree_checks.carried_named(db: Build, projection: string, docs_check: string): Build?, string
+  local row, _ = db:one("SELECT value FROM meta WHERE key = 'projected'")
+  local signature = if row ~= nil then row:as_text(1) or "" else "" end
+  if signature == "" then
+    return docs_checks.carried(projection, docs_check .. ".named")
+  end
+  local prefix = Fs.basename(docs_check) .. ".named-"
+  local name = docs_check .. ".named-" .. Hash.hex_sha256(signature):sub(1, 16)
+  local status, _ = Fs.status(name)
+  if status ~= nil and status.exists then
+    local kept, _ = Sqlite.open(name, { schema = build_schema.Build })
+    if kept ~= nil then return kept, "" end
+  end
+  local scratch = name .. ".part." .. tostring(Proc.pid())
+  local made, trouble = docs_checks.carried(projection, scratch, true)
+  if made == nil then return nil, trouble end
+  -- A run that wrote the projection after `db` was opened carried what it wrote: kept under this name, a later run of
+  -- this signature would open it, so it is used for this run alone.
+  local now, _ = Sqlite.open(projection)
+  local now_row = if now ~= nil then now:one("SELECT value FROM meta WHERE key = 'projected'") else nil end
+  if now ~= nil then local _, _ = now:close() end
+  if now_row == nil or now_row:as_text(1) ~= signature then
+    local _, _ = Fs.remove(scratch)
+    return made, ""
+  end
+  local moved, _ = Fs.rename(scratch, name)
+  if not moved then
+    local _, _ = Fs.remove(scratch)
+    return made, ""
+  end
+  local listed, _ = Fs.list(Fs.dirname(docs_check))
+  for _, entry in ipairs(listed or {}) do
+    if entry:sub(1, #prefix) == prefix and entry ~= Fs.basename(name) and not entry:find(".part.", 1, true) then
+      local _, _ = Fs.remove(Fs.dirname(docs_check) .. "/" .. entry)
+    end
+  end
+  return made, ""
+end
+
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the plurals, public docs, rendered docs and doc references of those files,
 --- and their scopes, declarations, checker and untyped calls, judged against the modules they require and nothing else.
@@ -528,8 +572,7 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     findings[#findings + 1] = "public docs: " .. line
   end
   local built = build_paths.resolve(root)
-  -- A scratch name of its own: a whole run in the same checkout keeps `docs_check` open for its copies.
-  local carried, carried_trouble = docs_checks.carried(built.projection, built.docs_check .. ".named")
+  local carried, carried_trouble = tree_checks.carried_named(db, built.projection, built.docs_check)
   if carried == nil then
     findings[#findings + 1] = "tree checks: " .. carried_trouble
   else

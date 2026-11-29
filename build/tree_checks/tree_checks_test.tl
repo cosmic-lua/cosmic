@@ -1754,3 +1754,41 @@ local function test_the_projection_of_the_tree_checks_is_written_by_the_code_tha
   assert(own == nil and trouble == "", tostring(own) .. trouble)
   assert(db:close())
 end
+
+--- A run of some paths keeps the carried database of a projection under a name of its signature: a second run of the
+--- same projection opens the one the first made, and a run of a new signature makes its own and removes the old one.
+local function test_the_carried_database_of_a_projection_is_kept_for_its_signature(dir: string)
+  assert(fixture.database(dir, { ["cosmic/thing.tl"] = source("--- A thing.", "local thing = {}", "", "return thing") }):close())
+  local projection = ""
+  for _, entry in ipairs(assert(Fs.list(dir))) do
+    if entry:match("^cosmic%-%d+%.db$") then projection = dir .. "/" .. entry end
+  end
+  assert(projection ~= "", "a projection")
+  local db = assert(Sqlite.open(projection, { schema = build_schema.Build, writable = true }))
+  local docs_check = dir .. "/docs-check.db"
+  local function names(): {string}
+    local out: mut {string} = {}
+    for _, entry in ipairs(assert(Fs.list(dir))) do
+      if entry:find("docs-check.db.named", 1, true) then out[#out + 1] = entry end
+    end
+    table.sort(out)
+    return out
+  end
+  assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('projected', 'one')"))
+  local first = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(first:close())
+  local made = names()
+  assert(#made == 1 and made[1]:find("^docs%-check%.db%.named%-%x+$") ~= nil, table.concat(made, " "))
+  local before = assert(assert(Fs.status(dir .. "/" .. made[1])).stat)
+  local again = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(again:close())
+  local kept = names()
+  assert(#kept == 1 and kept[1] == made[1], table.concat(kept, " "))
+  assert(assert(assert(Fs.status(dir .. "/" .. kept[1])).stat).ino == before.ino, "the same file is opened again")
+  assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('projected', 'two')"))
+  local other = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(other:close())
+  local now = names()
+  assert(#now == 1 and now[1] ~= made[1], table.concat(now, " "))
+  assert(db:close())
+end
