@@ -11,16 +11,11 @@ local Fake = require("cosmic.fake")
 local _fake = require("build.syscalls_session_fake")
 local test_child = require("build.test_child")
 
--- TODO: start the session with cosmic once cosmic.sys carries setsid,
--- rather than the host's setsid program, and fold this module back into
--- core/syscalls_test.tl, which then grants no host program.
---- What the session is tested on: /proc, the program itself, which it
---- starts again, and the host's setsid program, wherever of three
---- places the host has it.
+--- What the session is tested on: /proc and the program itself, which it
+--- starts again.
 Test.policy{
   profiles = { "cosmic", "proc" },
-  grants = { { path = "o/bin", letters = "rx" }, { path = "/usr/bin/setsid", letters = "r" },
-    { path = "/bin/setsid", letters = "r" }, { path = "/usr/sbin/setsid", letters = "r" } },
+  grants = { { path = "o/bin", letters = "rx" } },
 }
 
 local type raw_process = require("cosmic.internal.process")
@@ -32,26 +27,14 @@ local function create(path: string): integer
   return fd
 end
 
---- The setsid program where this host has one, or nil.
-local function setsid_program(): string?
-  for _, path in ipairs({ "/usr/bin/setsid", "/bin/setsid", "/usr/sbin/setsid" }) do
-    if sys.stat(path) ~= nil then return path end
-  end
-  return nil
-end
-
---- Runs the child `name` of this module, with `args` after it, in this program, in a session of
---- its own (`setsid`), in `tmp`: what it printed, or nil where the host
---- has no setsid program.
-local function in_own_session(tmp: string, name: string, args: {string}): string?
-  local setsid = setsid_program()
-  if setsid == nil then return nil end
+--- Runs the child `name` of this module, with `args` after it, in this program, in `tmp`: what it
+--- printed. The child starts a session of its own ([`sys.setsid`]) first, so a failure changes
+--- nothing of the runner's.
+local function in_own_session(tmp: string, name: string, args: {string}): string
   local report = create(tmp .. "/session")
   local started = Test.cosmic(test_child.words(tmp, "core.syscalls_session_test", name, args))
-  local argv: mut {string} = { setsid }
-  for _, word in ipairs(started.argv) do argv[#argv + 1] = word end
-  local pid = assert(process.spawn(setsid, argv, started.options.env, tmp, nil, report, report,
-    false, TestSandboxFixture.spawn_fds(started)))
+  local pid = assert(process.spawn(assert(started.argv[1]), started.argv, started.options.env, tmp, nil, report,
+    report, false, TestSandboxFixture.spawn_fds(started)))
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(report, 65536, 0))
   sys.close(report)
@@ -71,6 +54,7 @@ end
 --- The child that starts a confined child with the paths it reads, its one word, colon-joined,
 --- the program first: the child's autogroup is its own session's, not its parent's.
 test_child.register("autogroup", function(args: {string}): integer
+  assert(sys.setsid())
   local reads: mut {string} = {}
   for path in (args[1] or ""):gmatch("[^:]+") do reads[#reads + 1] = path end
   local program = assert(reads[1])
@@ -99,20 +83,17 @@ end)
 --- nor ci/run-local's, as nobody. Run in a session of this test's own,
 --- so a failure changes nothing of the runner's. The child is a
 --- fake program built from build/syscalls_session_fake.tl, given only itself, /proc and
---- /dev/null. Where the kernel has no autogroup, or the host no setsid
---- program, there is nothing to check.
+--- /dev/null. Where the kernel has no autogroup there is nothing to check.
 local function test_a_confined_child_s_autogroup_is_not_its_parent_s(tmp: string)
   if sys.stat("/proc/self/autogroup") == nil then Test.skip("this kernel has no autogroup") end
-  if setsid_program() == nil then Test.skip("this host has no setsid program") end
   local probe = assert(Fake.build(tmp .. "/fake", "build.syscalls_session_fake"))
   local reads: mut {string} = { probe }
   for _, path in ipairs({ "/proc", "/dev/null" }) do
     if sys.stat(path) ~= nil then reads[#reads + 1] = path end
   end
   local said = in_own_session(tmp, "autogroup", { table.concat(reads, ":") })
-  if said == nil then Test.skip("this host has no setsid program") end
-  if assert(said):find("^refused ") ~= nil then
-    Test.skip("the child could not start: " .. assert(said))
+  if said:find("^refused ") ~= nil then
+    Test.skip("the child could not start: " .. said)
   end
   -- It set its own, where its /proc is its own and so writable, and, as
   -- root, its init's.

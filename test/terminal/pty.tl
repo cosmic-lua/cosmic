@@ -185,6 +185,17 @@ else
     assert(done.code == 0 and done.stderr == "err", tostring(done.stderr))
     assert(sys.close(mixed.slave))
     assert(sys.close(mixed.master))
+
+    -- A verb that reads standard input refuses a terminal rather than wait
+    -- for an end that never comes (`cosmic hash` with no file, on a pty).
+    local verb = assert(Child.start_on_pty({ assert(Proc.executable()), "hash" },
+      { timeout_ns = Clock.seconds(30), stdout = "capture", stderr = "capture" }, { streams = { 0 } }))
+    local refused = assert(verb.child:wait(Clock.seconds(30)))
+    assert(sys.close(verb.master))
+    assert(refused.code == 5, tostring(refused.code) .. " " .. tostring(refused.stderr))
+    assert(refused.stderr ~= nil and refused.stderr:find("standard input is a terminal", 1, true) ~= nil,
+      tostring(refused.stderr))
+    assert(refused.stdout == "", tostring(refused.stdout))
   end
 end
 print("pty: PASS")

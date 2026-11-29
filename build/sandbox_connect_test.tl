@@ -12,6 +12,8 @@ local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local RelayWire = require("cosmic.internal.relay_wire")
 local connect = require("build.sandbox_connect")
+local sys = require("cosmic.sys")
+local process = require("cosmic.internal.process")
 local support = require("build.test_support_fixture")
 
 Test.policy{
@@ -475,4 +477,27 @@ local function test_a_userinfo_that_cannot_be_used_is_refused_and_never_echoed()
   -- A '%' that escapes no byte.
   refused("socks5h://u:" .. secret .. "%4@127.0.0.1:1080", "the token of ALL_PROXY: url: '%' at byte")
   refused("socks5h://u%g1:" .. secret .. "@127.0.0.1:1080", "the user of ALL_PROXY: url: '%' at byte")
+end
+
+--- The standard output is made non-blocking for the run, so that a full
+--- socket does not hold it for one write, and its mode is put back as found
+--- where the run ends; a descriptor found non-blocking is left so.
+local function test_standard_output_is_non_blocking_for_the_run_and_restored()
+  local ends = assert(process.pipe())
+  local function nonblocking(fd: integer): boolean
+    return assert(sys.fd_status(fd)) & sys.O_NONBLOCK ~= 0
+  end
+  assert(not nonblocking(ends.writer))
+  local io = connect.standard_io(ends.reader, ends.writer)
+  assert(nonblocking(ends.writer))
+  assert(io.restore)()
+  assert(not nonblocking(ends.writer))
+  assert(io.restore)()
+  assert(not nonblocking(ends.writer))
+  -- Found non-blocking, it stays so.
+  assert(sys.set_nonblocking(ends.writer, true))
+  local again = connect.standard_io(ends.reader, ends.writer)
+  assert(again.restore)()
+  assert(nonblocking(ends.writer))
+  assert(sys.close(ends.reader) and sys.close(ends.writer))
 end

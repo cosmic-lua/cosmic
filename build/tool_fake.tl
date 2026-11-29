@@ -10,9 +10,10 @@
 --- - `trap`: holds SIGINT and SIGTERM, and ends with that status once
 ---   one arrives (checked while it waits or sleeps);
 --- - `wait_for`: waits until that file exists;
---- - `signal` (INT, TERM or KILL): sends it to `pid`, or to the pid the
----   file `pid_file` holds (negated for a process group), or else to
----   itself, and then waits, two seconds at most, for it to end it (past
+--- - `signal` (INT, TERM or KILL): sends it to `pid`, or to its parent
+---   (`to` is "parent") or to its own process group (`to` is "group"), as
+---   a shell's `kill $PPID` and `kill -- -$$` would, or else to itself,
+---   and then waits, two seconds at most, for it to end it (past
 ---   which it says so and ends with status 4);
 --- - `sleep_ms`: sleeps that long.
 ---
@@ -25,7 +26,6 @@ local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
 local Signal = require("cosmic.signal")
-local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 --- What a placed copy is given.
@@ -38,7 +38,7 @@ local record Given
   wait_for?: string
   signal?: string
   pid?: integer
-  pid_file?: string
+  to?: string
   sleep_ms?: integer
   code?: integer
 end
@@ -92,9 +92,14 @@ local function main(argv: {string}): integer
     local signal = signals[given.signal]
     if signal == nil then return fail("no signal " .. given.signal) end
     local pid = given.pid
-    if pid == nil and given.pid_file ~= nil then
-      pid = math.tointeger(tonumber(String.trim(assert(Fs.read(given.pid_file)))))
-      if pid == nil then return fail("no pid in " .. given.pid_file) end
+    if pid == nil and given.to == "parent" then
+      pid = sys.getppid()
+    elseif pid == nil and given.to == "group" then
+      local group, group_why = sys.getpgid(0)
+      if group == nil then return fail(tostring(group_why)) end
+      pid = -group
+    elseif pid == nil and given.to ~= nil then
+      return fail("no target " .. given.to)
     end
     local to_self = pid == nil
     pid = pid or sys.getpid()

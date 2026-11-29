@@ -236,6 +236,28 @@ COSMIC_SYSCALL(getuid, 0) {
   return 1;
 }
 
+COSMIC_SYSCALL(geteuid, 0) {
+  lua_pushinteger(L, (lua_Integer)geteuid());
+  return 1;
+}
+
+COSMIC_SYSCALL(getegid, 0) {
+  lua_pushinteger(L, (lua_Integer)getegid());
+  return 1;
+}
+
+COSMIC_SYSCALL(getppid, 0) {
+  lua_pushinteger(L, (lua_Integer)getppid());
+  return 1;
+}
+
+COSMIC_SYSCALL(setsid, 0) {
+  pid_t session = setsid();
+  if (session < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, (lua_Integer)session);
+  return 1;
+}
+
 COSMIC_SYSCALL(getgid, 0) {
   lua_pushinteger(L, (lua_Integer)getgid());
   return 1;
