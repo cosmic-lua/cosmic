@@ -1,0 +1,13 @@
+version 3.6.1
+url https://github.com/microsoft/mimalloc/archive/refs/tags/v3.6.1.tar.gz
+sha256 d0ae452351e9a7576b7e980f09eaad643302fcb6fc44d524d5e907326a6ec059
+strip mimalloc-3.6.1/
+keep LICENSE
+keep include/**.h
+keep src/**.c
+keep src/**.h
+drop src/prim/windows/**
+drop src/prim/wasi/**
+drop src/prim/emscripten/**
+license MIT
+notice LICENSE
