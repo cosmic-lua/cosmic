@@ -88,6 +88,18 @@ On OpenRouter the model must take images; where it does not, the error
 says so. A program passes `images` to `agent:prompt` (see
 `cosmic docs cosmic.agent.image`).
 
+To let the model hear a sound, pass `--audio` (WAV or MP3, up to 10 MiB;
+repeat it for up to 5) with a model that
+takes audio:
+
+```sh
+cosmic agent ask --model google/gemini-2.5-flash --audio memo.wav 'what is said?'
+```
+
+The Claude API takes no audio, so on it the command refuses before it
+sends anything. A program passes `audio` to `agent:prompt` (see
+`cosmic docs cosmic.agent.audio`).
+
 ## a first question
 
 Go to the directory to work in, and ask:
