@@ -11,7 +11,7 @@ local sys = require("cosmic.sys")
 local type _proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 
--- The worker starts with every module of the tree it loads, one grant each, and a start takes 512 at most. The
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
 -- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 Test.policy{ grants = { { path = "build", letters = "r" } } }
 

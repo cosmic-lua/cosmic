@@ -31,7 +31,7 @@ local verbs_fixture = require("build.verbs_fixture")
 --- The programs these tests run are built `--host`, so no launcher --
 --- and no `sh` -- runs them.
 --- `store`: [`embed.database`] reads every `cosmic.*` module's rows.
---- The worker starts with every module of the tree it loads, one grant
+--- The worker starts with every module it loads, one grant
 --- each, and a start takes 512 at most: the directory of build/ stands
 --- for its files, which keeps the count under that as the tree grows.
 Test.policy{
