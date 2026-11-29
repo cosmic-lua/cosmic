@@ -61,6 +61,12 @@ Test.policy{
     "env:COSMIC_FIXTURE_ROOT",
     "env:COSMIC_FIXTURE_TARGET",
   },
+  -- Two cold `zig build`s, each bounded below at `native_build_timeout_ns`,
+  -- run inside this one test: about 35 s on the aarch64 runner when the
+  -- zig cache missed, 8 s when it hit. The limit is both bounds, so a
+  -- step's own bound ends a slow build, not the clock. The 30 s default
+  -- has no basis here.
+  timeout = 240,
 }
 
 local native_build_timeout_ns <const> = Clock.seconds(120)

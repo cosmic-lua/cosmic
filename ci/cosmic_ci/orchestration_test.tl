@@ -803,6 +803,37 @@ local function declared_reads(source: string): {string:boolean}
   return out
 end
 
+--- A fixture module whose steps are bounded above the 30 s default test
+--- limit must give its test a limit that covers at least the longest bound, or a
+--- cold run (a cache miss on a slow runner) fails the test on the clock
+--- while its own steps are still inside their bounds. The module declares
+--- it as `timeout` in its [`Test.policy`]; these four instead have the driver
+--- give them COSMIC_TEST_TIMEOUT (see the `*_per_test_timeout_s` constants
+--- in cosmic_ci/orchestration.tl).
+local function test_a_fixture_limit_covers_its_longest_step_bound(tmp: string)
+  local _ = tmp
+  local driven: {string:boolean} = {
+    fixed_point = true, performance = true, self_driven = true, self_rebuild = true,
+  }
+  for _, entry in ipairs((assert(Fs.list("fixtures")))) do
+    local name = entry:match("^(.*)_test%.tl$")
+    if name ~= nil and driven[name] == nil then
+      local code = code_of(name)
+      local longest = 0
+      for seconds in code:gmatch("Clock%.seconds%((%d+)%)") do
+        longest = math.max(longest, math.tointeger(tonumber(seconds)) or 0)
+      end
+      if longest > 30 then
+        local policy = assert(code:match("\nTest%.policy%s*%(?%s*(%b{})"), name .. ": no Test.policy")
+        local declared = tonumber(policy:match("timeout%s*=%s*(%d+)") or "")
+        assert(declared ~= nil and declared >= longest,
+          name .. ": a step is bounded at " .. tostring(longest) .. " s but the test's limit is " ..
+            tostring(declared or 30) .. " s; declare `timeout` in its Test.policy")
+      end
+    end
+  end
+end
+
 --- A sandboxed fixture's verdict is shared across runs and commits, so
 --- its key must hold the parts of the product it exercises: each
 --- normally declares the product's `prefix` -- its launcher, manifest and cores --
