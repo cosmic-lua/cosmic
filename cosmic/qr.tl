@@ -211,6 +211,37 @@ local function multiply(x: integer, y: integer): integer
   return z
 end
 
+--- GF(2^8)'s powers of 2 from 0 to 509, so a sum of two logarithms
+--- indexes it without a modulo, and the logarithms of 1 to 255.
+local record Field
+  exp: {integer: integer}
+  log: {integer: integer}
+end
+
+local function field(): Field
+  local exp: mut {integer: integer} = {}
+  local log: mut {integer: integer} = {}
+  local x = 1
+  for i = 0, 254 do
+    exp[i] = x
+    log[x] = i
+    x = multiply(x, 2)
+  end
+  for i = 255, 509 do exp[i] = exp[i - 255] or 0 end
+  return { exp = exp, log = log }
+end
+
+local GF <const> = field()
+
+local function gexp(i: integer): integer return GF.exp[i] or 0 end
+local function glog(x: integer): integer return GF.log[x] or 0 end
+
+--- The product of `x` and `y` in GF(2^8) by the tables: what the codec calls per codeword, where [`multiply`] takes eight steps.
+local function times(x: integer, y: integer): integer
+  if x == 0 or y == 0 then return 0 end
+  return GF.exp[(GF.log[x] or 0) + (GF.log[y] or 0)] or 0
+end
+
 --- The Reed-Solomon generator of `degree`, without its leading 1: the
 --- product of (x - 2^i) for i from 0 to `degree` less 1.
 local function divisor(degree: integer): Bytes
@@ -219,10 +250,10 @@ local function divisor(degree: integer): Bytes
   local root = 1
   for _ = 1, degree do
     for j = 1, degree do
-      result.at[j] = multiply(byte_at(result, j), root)
+      result.at[j] = times(byte_at(result, j), root)
       if j < degree then result.at[j] = byte_at(result, j) ~ byte_at(result, j + 1) end
     end
-    root = multiply(root, 0x02)
+    root = times(root, 0x02)
   end
   return result
 end
@@ -234,7 +265,7 @@ local function remainder(data: Bytes, div: Bytes): Bytes
     local factor = byte_at(data, k) ~ byte_at(result, 1)
     for i = 1, div.n - 1 do result.at[i] = byte_at(result, i + 1) end
     result.at[div.n] = 0
-    for i = 1, div.n do result.at[i] = byte_at(result, i) ~ multiply(byte_at(div, i), factor) end
+    for i = 1, div.n do result.at[i] = byte_at(result, i) ~ times(byte_at(div, i), factor) end
   end
   return result
 end
@@ -695,31 +726,6 @@ function Qr.svg(code: Qr.Code, options?: Qr.SvgOptions): string
 end
 
 -- Reading a code: error correction, then the codewords, then the segments.
-
---- GF(2^8)'s powers of 2 from 0 to 509, so a sum of two logarithms
---- indexes it without a modulo, and the logarithms of 1 to 255.
-local record Field
-  exp: {integer: integer}
-  log: {integer: integer}
-end
-
-local function field(): Field
-  local exp: mut {integer: integer} = {}
-  local log: mut {integer: integer} = {}
-  local x = 1
-  for i = 0, 254 do
-    exp[i] = x
-    log[x] = i
-    x = multiply(x, 2)
-  end
-  for i = 255, 509 do exp[i] = exp[i - 255] or 0 end
-  return { exp = exp, log = log }
-end
-
-local GF <const> = field()
-
-local function gexp(i: integer): integer return GF.exp[i] or 0 end
-local function glog(x: integer): integer return GF.log[x] or 0 end
 
 local function gmul(a: integer, b: integer): integer
   if a == 0 or b == 0 then return 0 end
