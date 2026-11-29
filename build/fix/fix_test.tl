@@ -6,6 +6,8 @@ local fix = require("build.fix")
 local check_memo = require("build.check_memo")
 local tree = require("build.tree")
 local link_resolve = require("build.link_resolve")
+local type links = require("build.links")
+local type link_text = require("cosmic.internal.link_text")
 local type docs = require("build.docs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -597,6 +599,40 @@ local function test_an_unbuilt_project_still_checks_a_known_modules_members(tmp:
   assert(#found.broken == 1 and found.broken[1]:find("Fs.nosuch does not resolve (cosmic.fs has no nosuch)",
     1, true) ~= nil, table.concat(found.broken, "\n"))
   assert(#found.notes == 0, table.concat(found.notes, "\n"))
+end
+
+--- A Teal file whose read is not in `facts` is read as `recall` gives it, for its text as it stands, and parsed again
+--- only where `recall` gives nothing.
+local function test_links_read_a_file_as_recalled(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  local text = 'local Fs = require("cosmic.fs")\n\n--- See [`Fs.nosuch`].\n' ..
+    'local function f(): string return (Fs.read("x")) end\n\nreturn f\n'
+  assert(Fs.write(root .. "/a.tl", text))
+  local context = link_resolve.on_disk(root,
+    function(query: string): {link_resolve.Symbol}?, string
+      if query == "cosmic.fs" then return { { module = "cosmic.fs", symbol = "" } }, "" end
+      return {}, ""
+    end,
+    function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+    function(): string? return "not built" end)
+  local asked: mut {string} = {}
+  local found = fix.links(context, { root .. "/a.tl" }, nil, nil, nil,
+    function(file: string, source: string): links.Facts?
+      asked[#asked + 1] = file
+      assert(source == text, source)
+      return nil
+    end)
+  assert(#asked == 1 and asked[1] == root .. "/a.tl", table.concat(asked, "\n"))
+  assert(#found.broken == 1, table.concat(found.broken, "\n"))
+  -- A read with no doc comments has no link to check.
+  local none = fix.links(context, { root .. "/a.tl" }, nil, nil, nil,
+    function(_: string, source: string): links.Facts?
+      return { source = source, blocks = {}, known = { at = function(_: integer): link_text.Declared
+        return { names = {}, aliases = {} }
+      end,
+        module_level = {}, parsed = true } }
+    end)
+  assert(#none.broken == 0, table.concat(none.broken, "\n"))
 end
 
 --- A Markdown or Zig file is never among what fix renders or lays out,
