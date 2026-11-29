@@ -1,6 +1,6 @@
---- The subcommands of test/portable/tool.tl that the fixtures run from an unpacked tree (`Fixture.tool_tree` in
---- ci/cosmic_ci/fixture.tl), under a runtime they start: those that read an artifact, a database or the environment, and
---- write no artifact. The tree holds this file's closure (ci/cosmic_ci/runtime_setup.tl), with ci/testdata/portable/artifact_row.tl
+--- The subcommands of test/portable/tool.tl that the fixtures run from an unpacked tree ([`Fixture.tool_tree`] in
+--- ci/fixture.tl), under a runtime they start: those that read an artifact, a database or the environment, and
+--- write no artifact. The tree holds this file's closure (ci/runtime_setup.tl), with ci/testdata/portable/artifact_row.tl
 --- as its row of [`build.artifact`]: the runtime carries [`build.artifact`] itself, a project's row of it is compiled whole under
 --- the checker's every rule though the runtime's module is the one that loads, and the checkout's holds a hand-off
 --- of the raw store that no rule admits. tool.tl runs these too, as subcommands of its own. Run as:

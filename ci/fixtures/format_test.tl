@@ -1,18 +1,18 @@
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Hash = require("cosmic.hash")
-local Fixture = require("cosmic_ci.fixture")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
---- Run unsandboxed and sharing nothing (cosmic_ci/orchestration.tl's
+--- Run unsandboxed and sharing nothing (ci/orchestration.tl's
 --- `fixture`), its worker is given the variables it names: what the
 --- driver says where the candidate and its products are
 --- (COSMIC_FIXTURE_*) and what the children it starts read
 --- ([`Fixture.inherited`], which each of them hands on and no more, and
---- which cosmic_ci/orchestration_test.tl holds this list to).
+--- which ci/orchestration_test.tl holds this list to).
 Test.policy{
   env = {
     "COSMIC_FIXTURE_BUILD",
@@ -61,6 +61,12 @@ Test.policy{
     "env:COSMIC_FIXTURE_ROOT",
     "env:COSMIC_FIXTURE_TARGET",
   },
+  -- Two cold `zig build`s, each bounded below at `native_build_timeout_ns`,
+  -- run inside this one test: about 35 s on the aarch64 runner when the
+  -- zig cache missed, 8 s when it hit. The limit is both bounds, so a
+  -- step's own bound ends a slow build, not the clock. The 30 s default
+  -- has no basis here.
+  timeout = 240,
 }
 
 local native_build_timeout_ns <const> = Clock.seconds(120)

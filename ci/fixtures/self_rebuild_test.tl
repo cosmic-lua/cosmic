@@ -1,19 +1,19 @@
-local BuildPaths = require("cosmic_ci.build_paths")
+local BuildPaths = require("ci.build_paths")
 local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local Fixture = require("cosmic_ci.fixture")
-local Process = require("cosmic_ci.process")
+local Fixture = require("ci.fixture")
+local Process = require("ci.process")
 
 local Test = require("cosmic.test")
 
---- Run unsandboxed and sharing nothing (cosmic_ci/orchestration.tl's
+--- Run unsandboxed and sharing nothing (ci/orchestration.tl's
 --- `fixture`), its worker is given the variables it names: what the
 --- driver says where the candidate and its products are
 --- (COSMIC_FIXTURE_*) and what the children it starts read
 --- ([`Fixture.inherited`], which each of them hands on and no more, and
---- which cosmic_ci/orchestration_test.tl holds this list to). It
+--- which ci/orchestration_test.tl holds this list to). It
 --- declares `tool`, as [`BuildPaths.directory`] starts the running
 --- program on the candidate's build/paths.tl, whose modules a worker run
 --- on its closure alone would lack.

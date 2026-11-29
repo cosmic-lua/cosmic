@@ -175,6 +175,34 @@ local function test_a_module_without_a_call_to_resolve_is_left_as_it_is_and_one_
   assert(build:parsed("a") ~= nil and not assert(build:parsed("a")).broken)
 end
 
+local function test_a_splice_keeps_of_what_it_lowered_in_passing_only_the_modules_still_to_come_with_calls_of_their_own()
+  local index = TreeProgram.index({
+    { "cosmic/shape.tl", "return {}\n" },
+    { "main.tl", "-- record_of\nlocal Shape = require(\"cosmic.shape\")\nlocal a = require(\"lib.a\")\n" ..
+        "local b = require(\"lib.b\")\nlocal c = require(\"lib.c\")\nreturn { Shape, a, b, c }\n" },
+    { "lib/a.tl", "return 1\n" },
+    { "lib/b.tl", "-- record_of\nreturn 2\n" },
+    { "lib/c.tl", "-- record_of\nlocal a = require(\"lib.a\")\nreturn a\n" },
+  }, {})
+  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  build:provide(Driver.files(index))
+  local done, why = TreeProgram.splice(build, "main", "main.tl", function(name: string): boolean
+    return name == "lib.b"
+  end)
+  assert(done == true, why)
+  local scratch = build:scratch()
+  -- lib.b is still to come and has calls of its own, so it is held; lib.c's turn is in another copy, so it is not
+  assert(not scratch:retired("lib.b"))
+  for _, gone in ipairs({ "main", "lib.a", "lib.c" }) do
+    assert(scratch:retired(gone), gone)
+  end
+  -- a module that names record_of and requires no resolver's module has nothing to splice, and lowers nothing
+  local other = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  other:provide(Driver.files(index))
+  assert(TreeProgram.splice(other, "lib.c", "lib/c.tl") == true)
+  assert(not other:scratch():retired("lib.a"))
+end
+
 local function test_modules_are_streamed_after_the_modules_among_them_that_they_require_and_each_is_retired_after_its_turn()
   local index = TreeProgram.index({
     { "top.tl", "local a = require(\"lib.a\")\nlocal b = require('lib.b')\nreturn a\n" },

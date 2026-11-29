@@ -11,8 +11,12 @@
 # checks a restored cache against the pin first. The driver is put
 # on the job's PATH as cosmic-driver, through a two-line wrapper that runs the
 # entry point bin/cosmic-bootstrap prints: it holds a `--standalone` run to
-# ci/bootstrap-files.txt. `zig-cache` also points the job's later steps at the
-# caches the platform job restores.
+# ci/bootstrap-files.txt. ci/ is a part of the checkout's tree, whose modules
+# are ci.*, so the pin runs the CI driver from a copy of it,
+# $RUNNER_TEMP/ci-stage/ci, made again each time: `cosmic-ci <command>` runs
+# ci/driver.tl there (build/fix/pinned_ci.tl checks the same copy locally).
+# `zig-cache` also points the job's later steps at the caches the platform
+# job restores.
 set -eu
 
 case "${1-}" in
@@ -23,17 +27,34 @@ esac
 driver=$(COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" \
   sh ../bin/cosmic-bootstrap)
 mkdir -p "$RUNNER_TEMP/bin"
-if [ -e "$RUNNER_TEMP/bin/cosmic-driver" ] || [ -L "$RUNNER_TEMP/bin/cosmic-driver" ]; then
-  echo "$RUNNER_TEMP/bin/cosmic-driver already exists" >&2; exit 1
-fi
-# A wrapper, not a link, so the path of the entry point is one a shell reads
+for wrapper in cosmic-driver cosmic-ci; do
+  if [ -e "$RUNNER_TEMP/bin/$wrapper" ] || [ -L "$RUNNER_TEMP/bin/$wrapper" ]; then
+    echo "$RUNNER_TEMP/bin/$wrapper already exists" >&2; exit 1
+  fi
+done
+# The pin's project is the directory it runs in, with the links in its path
+# resolved, and a project that holds cosmic/ is refused: so a real copy, not a
+# link, of ci/ alone (without its build products, o/), at a path that does not
+# change, since the pin keys its build directory by it.
+stage="$RUNNER_TEMP/ci-stage"
+rm -rf "$stage"
+mkdir -p "$stage/ci"
+for entry in ./* ./.[!.]*; do
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  [ "$entry" = ./o ] && continue
+  cp -R "$entry" "$stage/ci/"
+done
+# Wrappers, not links, so the path of the entry point is one a shell reads
 # once, quoted.
-# The path is written single-quoted, with each ' in it closed, escaped and
+# Each path is written single-quoted, with each ' in it closed, escaped and
 # reopened, so no character of it (a ", $, backtick or newline) is read as
 # shell.
 quoted=$(printf '%s' "$driver" | sed "s/'/'\\\\''/g")
+quoted_stage=$(printf '%s' "$stage" | sed "s/'/'\\\\''/g")
 printf '#!/bin/sh\nexec '"'%s'"' "$@"\n' "$quoted" > "$RUNNER_TEMP/bin/cosmic-driver"
-chmod 755 "$RUNNER_TEMP/bin/cosmic-driver"
+printf '#!/bin/sh\ncd '"'%s'"' && exec '"'%s'"' ci/driver.tl "$@"\n' "$quoted_stage" "$quoted" \
+  > "$RUNNER_TEMP/bin/cosmic-ci"
+chmod 755 "$RUNNER_TEMP/bin/cosmic-driver" "$RUNNER_TEMP/bin/cosmic-ci"
 echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
 if [ "${1-}" = zig-cache ]; then
@@ -52,8 +73,8 @@ if [ "${1-}" = zig-cache ]; then
   # keyed by what each test declares (build/declared_key.tl), kept in a
   # cache of their own that ci.yml restores before the leg's suites and
   # saves after them, each leg its own, trimmed to what the run reached
-  # where it passed (cosmic_ci/verdicts.tl). Whether a suite stands on
-  # them is cosmic_ci/orchestration.tl's (`stands`): every leg does, in
+  # where it passed (ci/verdicts.tl). Whether a suite stands on
+  # them is ci/orchestration.tl's (`stands`): every leg does, in
   # a push's run and the merge queue's -- the Linux legs sandboxed, the
   # macOS leg keyed by declared inputs unenforced, as the tree's tool
   # and pinned driver key every unsandboxed run -- and none in a manual or
@@ -64,7 +85,7 @@ if [ "${1-}" = zig-cache ]; then
   # (build/shared_compiles.tl), in a cache of their own that ci.yml
   # restores before the leg's builds and saves after them, trimmed to
   # what the run used; the fixtures, which check what a fresh tree
-  # compiles, share none (cosmic_ci/orchestration.tl's `fixture`),
+  # compiles, share none (ci/orchestration.tl's `fixture`),
   # but for the self-rebuild cases that take back a copy of it
   # (`seed_compiles`).
   echo "COSMIC_BUILD_CACHE=$RUNNER_TEMP/build-cache/cache.db" >> "$GITHUB_ENV"

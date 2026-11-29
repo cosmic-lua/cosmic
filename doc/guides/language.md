@@ -478,6 +478,28 @@ false	array: at(4) is outside the array of 3 (1 to 3)
 `assert(xs[i])` reads it too, and says less when it fails (of a `{boolean}`, write `assert(xs[i] ~= nil)`). Do not write `xs[i] or <default>`: it turns an out-of-range read
 into a wrong value.
 
+## looping over a list
+
+`for x in list do` gives `x` each value of a list, in order. `list` is an array `{T}`, and `x` is a `T`, never nil. It
+is the loop `for _, x in ipairs(list) do`, written short: the loop reads the array part only, from index 1, and stops at
+the first nil. A list with a hole is cut at the hole, as `ipairs` cuts it. The loop takes one name. For the index,
+write `for i, x in ipairs(list) do`; for a map, `for k, v in pairs(m) do`. A second name over a list is refused
+(`iterator_variables`), and so is a map, a record or an optional list (`not_callable`): a map has no order to loop in,
+and an optional list may be nil.
+
+```teal
+local names: {string} = { "ada", "grace", "edsger" }
+for name in names do
+  print(name:upper())
+end
+```
+
+```output
+ADA
+GRACE
+EDSGER
+```
+
 ## integers and floats
 
 `local t = 0` is an `integer`. A later `t = t + 1.5` is `number`, which is not an `integer`, so the checker refuses it
@@ -503,6 +525,13 @@ print(math.floor(total))
 A result that may be a failure (`nil, why` or `false, why`) must be handled. Where the failure cannot matter, write
 `local _, _ = call()`, one `_` for each value the call returns. `cosmic docs project` has the case and an example, in the
 section "discarding a failure on purpose".
+
+## the last expression is the value
+
+An expression that is the last statement of a file's main chunk is its value, as if `return` stood before it: `p.items`
+or `x + 1` on the last line returns what `return p.items` or `return x + 1` would. It is the same in a file, in
+`cosmic -e` and in an agent's snippet. An expression anywhere else is not a statement and the compiler refuses it
+(`not_a_statement`): only a call or an assignment may stand there. A call on the last line is a call as before.
 
 ## optionals are written T?
 

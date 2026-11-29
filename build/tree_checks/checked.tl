@@ -260,7 +260,7 @@ end
 local record Tree
   --- The files the checks judge: every file of the tree, or those a narrowed run names.
   mut rows: {DeclareFile}
-  --- Each file by its module, the name of its whole path ([`Driver.index`]): `ci/`, a project of its own, is no part of the tree.
+  --- Each file by its module, the name of its whole path ([`Driver.index`]): `eval/`, a project of its own, is no part of the tree.
   by_module: {string: DeclareFile}
   --- The same files as the sources a build is given ([`build.driver`]).
   index: Driver.Index
@@ -707,7 +707,7 @@ function tree_checked.declared(root: string, memo?: Sqlite.Handle, marking?: Cei
   if written == nil then
     return { "reading the derived sources: " .. written_why }
   end
-  local tree = tree_of(files, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo), only)
+  local tree = tree_of(files, salt, tree_common.bindings_of(root), written, shaping_of(root, memo), only)
   if memo ~= nil then
     local _, _ = check_memo.prepare(memo, "declared")
   end
@@ -756,7 +756,7 @@ function tree_checked.checked(root: string, memo?: Sqlite.Handle, phases?: {stri
   if written == nil then
     return { "reading the derived sources: " .. written_why }
   end
-  local tree = tree_of(files, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo), only)
+  local tree = tree_of(files, salt, tree_common.bindings_of(root), written, shaping_of(root, memo), only)
   if memo ~= nil then
     local _, _ = check_memo.prepare(memo, "checked")
   end
@@ -803,7 +803,7 @@ function tree_checked.lowered(root: string, files: {string}, version: string, me
     return nil, "reading the derived sources: " .. written_why
   end
   local salt = check_memo.salt(root, files, version)
-  local tree = tree_of(sources, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo))
+  local tree = tree_of(sources, salt, tree_common.bindings_of(root), written, shaping_of(root, memo))
   local out: mut {tree_checked.Lowered} = {}
   for _, row in ipairs(tree.rows) do
     out[#out + 1] = { file = row.file, module = row.module, dialect = row.dialect, key = row.key }
@@ -861,7 +861,7 @@ function tree_checked.untyped(root: string, memo?: Sqlite.Handle, marking?: Ceil
     "build/check_memo.tl", "build/driver.tl", "build/syntax_node.tl", "build/syntax_report.tl",
     "build/syntax_receivers.tl", "build/syntax_contracts.tl", "build/contract_rules.tl", "build/tree_checks/checked.tl", "build/tree_checks/common.tl",
     "build/tree_program.tl", "build/gen_syscalls.tl", "core/syscalls.h", "core/process.h", "core/socket.h" }, "untyped 3")
-  local tree = tree_of(files, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo), only)
+  local tree = tree_of(files, salt, tree_common.bindings_of(root), written, shaping_of(root, memo), only)
   if memo ~= nil then
     local _, _ = check_memo.prepare(memo, "untyped")
   end

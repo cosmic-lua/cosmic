@@ -1,7 +1,7 @@
 --- `cosmic release`: finds cosmic's own releases, picks one, and
 --- downloads and verifies it. A release is the `YYYYMMDD-<commit>`
 --- prerelease (the UTC day of the commit, then the commit) that
---- ci/cosmic_ci/prerelease.tl publishes for a commit on main; the
+--- ci/prerelease.tl publishes for a commit on main; the
 --- earlier ones are tagged `next-<commit>`, and both are found,
 --- the tag of each kept as it is,
 --- holding three assets: `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`) and
@@ -15,7 +15,7 @@
 --- every tag in one request (all of them, a few hundred bytes each,
 --- those of neither form passed over); main's commits are read newest first, a page of 100 at a time;
 --- and each commit that has a tag is asked for its release by the tag,
---- until enough are found. ci/cosmic_ci/prerelease.tl makes the tag
+--- until enough are found. ci/prerelease.tl makes the tag
 --- before the draft, so a tag may have only a draft, or nothing, behind
 --- it: the API responds 404 for either, and the commit is passed over. So
 --- the newest release is that of the latest commit on main that has one,
@@ -243,7 +243,7 @@ function verb.pin_text(tag: string, commit: string, digest: string): string
 end
 
 --- The release `r` names, or nil when it is not a published prerelease
---- holding the three assets and no others, as ci/cosmic_ci/prerelease.tl
+--- holding the three assets and no others, as ci/prerelease.tl
 --- publishes one.
 local function usable(r: ApiRelease): verb.Release?
   local published = r.published_at

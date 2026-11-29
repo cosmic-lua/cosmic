@@ -953,6 +953,8 @@ end
 
 local function text_of(self: Handle, stream: Pipe): string
   local whole = table.concat(stream.chunks)
+  -- The Result holds the text now; the chunks would keep a second copy alive as long as the handle.
+  stream.chunks = {}
   if #whole > self._limit then
     stream.truncated = true
     return whole:sub(-self._limit)

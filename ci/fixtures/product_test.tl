@@ -1,13 +1,13 @@
 local Compress = require("cosmic.compress")
 local Hash = require("cosmic.hash")
-local Fixture = require("cosmic_ci.fixture")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
 -- The product (o/fixtures/product), each file of it the test reads,
 -- so every byte it checks is in the verdict's key and no verdict stands
--- for a product it was not reached on (cosmic_ci/orchestration.tl's
+-- for a product it was not reached on (ci/orchestration.tl's
 -- `sandboxed_fixtures`); and the target's format decoder
 -- (o/fixtures/format). A file of another target's is not there, and
 -- is keyed as missing. `system`: the applications launch through /bin/sh,

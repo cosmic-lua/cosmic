@@ -27,7 +27,7 @@
 --- `<out>`, with the pin that names them under `<url base>` as
 --- `<out>/vendor-libs.pin`, and prints that pin. The base defaults to the
 --- release a full CI run publishes them as, `vendor-libs-<key>`
---- (ci/cosmic_ci/prerelease.tl): a release of its own, which the
+--- (ci/prerelease.tl): a release of its own, which the
 --- prereleases' readers ([`build/release.tl`]) pass over, made once for
 --- each key.
 ---

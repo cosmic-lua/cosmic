@@ -6,6 +6,7 @@
 --- whether a stamp means anything for a macOS core: the module requires
 --- Linux, a guard that came with no reason.
 
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -23,6 +24,47 @@ local core_digest = database_start_fixture.core_digest
 local core_or_skip = database_start_fixture.core_or_skip
 local run = database_start_fixture.run
 local info_database = database_start_fixture.info_database
+
+--- Which programs run `path`, by the pids /proc lists whose exe is the same
+--- file (same device and inode). What a busy open reports, so a failure
+--- says who held the file, or says how much of /proc it could not read.
+local function holders_of(path: string): string
+  local target = sys.lstat(path)
+  local names, _ = Fs.list("/proc")
+  if target == nil or names == nil then return "/proc or the file could not be read" end
+  local found: mut {string} = {}
+  local unreadable = 0
+  for _, name in ipairs(names) do
+    if name:match("^%d+$") ~= nil then
+      local exe = sys.stat("/proc/" .. name .. "/exe")
+      if exe == nil then
+        unreadable = unreadable + 1
+      elseif exe.dev == target.dev and exe.ino == target.ino then
+        found[#found + 1] = name
+      end
+    end
+  end
+  local seen = if #found == 0 then "no readable process runs it" else "pids " .. table.concat(found, ", ") end
+  return seen .. " (" .. tostring(unreadable) .. " pids unreadable)"
+end
+
+--- Opens the entry for writing. Writing a file that is still a running
+--- program is refused (ETXTBSY). The entry's runs were all reaped, yet this
+--- open was refused on CI runners and not in about 3,300 local runs, so
+--- something held the program a moment past the reap: the cause is not
+--- known. This is a mitigation, not a fix: a busy open is tried again for a
+--- bounded time, and a file still busy after it is reported with who holds it.
+local function open_for_write(path: string): integer
+  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+  while true do
+    local fd, why, number = sys.open(path, sys.O_RDWR)
+    if fd ~= nil then return fd end
+    if sys.errno_name(number) ~= "ETXTBSY" or Clock.monotonic_ns() >= deadline then
+      error("open " .. path .. ": " .. tostring(why) .. ": " .. holders_of(path))
+    end
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+end
 
 --- A core run from a cache entry -- a name that holds its target, its
 --- configuration, its length and its digest -- is hashed once: the stamp
@@ -58,7 +100,7 @@ local function test_a_core_a_stamp_vouches_for_is_not_hashed_again_until_it_is_w
   -- Written in place: the same inode and size, other times (a modification
   -- time a minute on stands for a write long after the stamp). The last byte
   -- is no part of what the core runs.
-  local fd = assert(sys.open(copy, sys.O_RDWR))
+  local fd = open_for_write(copy)
   local last = assert(sys.lseek(fd, -1, sys.SEEK_END))
   local old = assert(sys.read(fd, 1))
   assert(sys.lseek(fd, last, sys.SEEK_SET))

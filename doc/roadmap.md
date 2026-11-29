@@ -181,14 +181,14 @@ promises lean on come first:
 - convert the sites that still read a decoded JSON value without a
   [`cosmic.shape`] check. None casts it in a function that
   build/contracts.tl's `casts` names; what is left:
-  - [`ci/cosmic_ci/prerelease.tl`] narrows the GitHub API's JSON
+  - [`ci/prerelease.tl`] narrows the GitHub API's JSON
     responses with `is` and an `assert` per field (`draft_ids`, `target`,
     `workflows_moved`, `asset_names`, `flag`). `prerelease_test.tl` pins
     `draft_ids`' messages, and it asks for an `id` only of the drafts that
     carry the tag, which a record would ask of every release.
   - the workflow files, read as JSON5 and cast to maps in
     [`build/workflows_test.tl`] and
-    `ci/cosmic_ci/orchestration_test.tl`: a record per job, step and matrix
+    `ci/orchestration_test.tl`: a record per job, step and matrix
     entry would restate GitHub's schema for the few keys a test reads.
   - readers that are lenient on purpose ([`eval/summarize.tl`] reads a
     transcript as Python's `json` does) or hold no record ([`build/json.tl`],
@@ -545,7 +545,7 @@ four-producer provenance join.
 [`check.read`]: ../build/lsp/check.tl
 [`Child.end_strays`]: ../cosmic/child/init.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/cosmic_ci/prerelease.tl`]: ../ci/cosmic_ci/prerelease.tl
+[`ci/prerelease.tl`]: ../ci/prerelease.tl
 [`core/coverage.c`]: ../core/coverage.c
 [`core/json.c`]: ../core/json.c
 [`cosmic.cipher`]: ../cosmic/cipher.tl

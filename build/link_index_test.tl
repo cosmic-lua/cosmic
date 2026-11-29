@@ -532,6 +532,30 @@ local function test_a_digest_is_the_kept_one_while_the_disk_says_the_same(tmp: s
   assert(work.close(handle))
 end
 
+--- A digest asked without code is served from what was kept only for the root and the rows it was kept for: once a row of
+--- the links or the kept root differs, it is worked out again. (The kept digest is poisoned to tell a served one from a
+--- resolution.)
+local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  assert(importer.compile(handle, "link-index-test"))
+  local function poison()
+    assert(handle.db:exec("DELETE FROM link_answers"))
+    assert(link_index.pending(handle.db, root, link_index.none, "one"))
+    assert(handle.db:exec("UPDATE link_answers SET value = 'poisoned' WHERE kind = 'digest'"))
+    assert(link_index.digest(handle.db, root, link_index.none) == "poisoned", "the kept digest was not served")
+  end
+  poison()
+  assert(handle.db:exec("UPDATE link_answers SET value = '/elsewhere' WHERE kind = 'root'"))
+  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for another root was served")
+  poison()
+  assert(handle.db:exec("UPDATE links SET text = text || ' moved'"))
+  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for other rows was served")
+  assert(work.close(handle))
+end
+
 --- The rows a projection's links resolved to are kept, and copied by a
 --- projection whose links, code, disk results and symbols are the same: an
 --- edit to a body writes the rows it wrote. An edit that renames a symbol,
@@ -671,19 +695,19 @@ local function test_a_nested_tree_is_not_indexed(tmp: string)
 end
 
 --- In cosmic's own tree C is indexed too, at the column of its file a
---- link is at, and a tree of its own inside it (ci/) is not: its links
+--- link is at, and a tree of its own inside it (eval/) is not: its links
 --- are that tree's.
-local function test_a_c_comments_links_are_rows_but_not_ci(tmp: string)
+local function test_a_c_comments_links_are_rows_but_not_eval(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/tree"
   write_project(root, "greet.hello", "bye")
   assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.mkdirs(root .. "/ci"))
+  assert(Fs.mkdirs(root .. "/eval"))
   assert(Fs.write(root .. "/core/greet.c", source(
     "/* Greets as [`greet.hello`] does. */",
     "int greet (void);",
     "",
     "  // Then [`greet.bye`].")))
-  assert(Fs.write(root .. "/ci/README.md", source("CI's own [`greet.hello`].")))
+  assert(Fs.write(root .. "/eval/README.md", source("The evals' own [`greet.hello`].")))
   -- What a tree of cosmic's own is compiled against.
   assert(Fs.mkdirs(root .. "/lang"))
   assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))

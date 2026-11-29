@@ -759,7 +759,7 @@ Agent.tasks = {
   {
     name = "json-legs",
     held = true,
-    prompt = "ci/cosmic_ci/capabilities.json has a `legs` object of arrays of strings. For each leg, count its " ..
+    prompt = "ci/capabilities.json has a `legs` object of arrays of strings. For each leg, count its " ..
       "strings that start `program:`. Write to answer.txt one `count leg` per line, such as `7 linux-x`, most first, ties by name.",
     truth = "\"$tool\" - json-legs < \"$shared/truth.tl\"",
     check = "cat answer.txt",

@@ -467,7 +467,7 @@ divide the runtime contract into observable boundaries:
 - `identity_test.tl` moves one working database through release and
   checked contexts and proves which verdicts run or stand.
 - the pinned CI driver's own snapshot and boundary checks
-  ([`ci/cosmic_ci/orchestration.tl`]) snapshot the raw working database
+  ([`ci/orchestration.tl`]) snapshot the raw working database
   immediately and across a workflow boundary. Integrity checks use
   disposable copies, so inspection cannot recover or alter captured bytes.
 
@@ -575,7 +575,7 @@ manifest: names the running core
 [`artifact.program`]: ../../../build/artifact.tl
 [`build.artifact.trusted_prefix`]: ../../../build/artifact.tl
 [`Child.start`]: ../../../cosmic/child/init.tl
-[`ci/cosmic_ci/orchestration.tl`]: ../../../ci/cosmic_ci/orchestration.tl
+[`ci/orchestration.tl`]: ../../../ci/orchestration.tl
 [`Compress.encode`]: ../../../cosmic/compress.tl
 [`core/bridge.lua`]: ../../../core/bridge.lua
 [`core/check.h`]: ../../../core/check.h

@@ -431,10 +431,14 @@ function generator.read(header: string): Declarations?, string
   local calls: mut {Call} = {}
   local classes: mut {Class} = {}
   local aliases: mut {Alias} = {}
-  -- The header line `position` is on.
+  -- The header line `position` is on. The positions asked only grow, so the newlines are counted on from the last
+  -- one asked, once across the header, not again from its start each time.
+  local counted_to, counted = 1, 0
   local function line_of(position: integer): integer
-    local _, newlines = header:sub(1, position - 1):gsub("\n", "")
-    return newlines + 1
+    if position < counted_to then counted_to, counted = 1, 0 end
+    local _, newlines = header:sub(counted_to, position - 1):gsub("\n", "")
+    counted_to, counted = position, counted + newlines
+    return counted + 1
   end
   local at = 1
   while true do

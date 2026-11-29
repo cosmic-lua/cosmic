@@ -75,7 +75,7 @@
 ---
 --- A held run (`COSMIC_TEST_SANDBOX=1`, `COSMIC_SANDBOX=must`,
 --- `COSMIC_CI_REQUIRE_SANDBOX=1`) fails a module for an absence only of a
---- requirement its leg promises (COSMIC_TEST_PROMISES, which ci/cosmic_ci/capabilities.tl
+--- requirement its leg promises (COSMIC_TEST_PROMISES, which ci/capabilities.tl
 --- lists per leg and [`build.host_names`]'s `promised` reads): a test that
 --- finds `jq` missing returned without a skip before, so failing each
 --- `program:` or `path:` absence would fail hosts that never promised the

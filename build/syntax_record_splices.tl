@@ -15,12 +15,24 @@ local record RecordSplices
   --- first. Where a call cannot be resolved, none, and the first refusal and its line.
   splices: function(build: Driver.Build, module: string, file: string, source: string): ShapeSpecs.Found
 
+  --- Whether [`RecordSplices.splices`] lowers `read`, a module parsed: one that requires cosmic.shape or the
+  --- protobuf schema module at its top level, or that did not parse. A module that only names the calls has nothing to
+  --- splice, and the resolvers return before lowering it and all it requires. A caller that lowers what it requires
+  --- first reads this, so a module with nothing to splice costs no lowering.
+  lowers: function(read: Driver.Outcome): boolean
+
   --- `source` with every call resolved, or nil and the refusal, as the compiler words one.
   resolve: function(build: Driver.Build, module: string, file: string, source: string): string?, string
 end
 
 function RecordSplices.mentions(source: string): boolean
   return source:find("record_of", 1, true) ~= nil or ProtobufSpecs.mentions(source)
+end
+
+function RecordSplices.lowers(read: Driver.Outcome): boolean
+  if read.broken then return true end
+  local required = RecordCalls.required(read.chunk)
+  return required["cosmic.shape"] ~= nil or required["cosmic.protobuf.schema"] ~= nil
 end
 
 function RecordSplices.splices(build: Driver.Build, module: string, file: string, source: string): ShapeSpecs.Found

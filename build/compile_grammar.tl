@@ -241,7 +241,7 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     end
   end
   local generated = Codegen.generate(result.chunk, result.scoped, result.never_false, classes, Check.enums(lowered), wraps, kinds,
-    served == true, boundary_checks, checked.spreads, checked.tags)
+    served == true, boundary_checks, checked.spreads, checked.tags, checked.lists)
   local lines: mut {string} = {}
   for _, e in ipairs(generated.errors) do
     lines[#lines + 1] = tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. "): " .. e.fix

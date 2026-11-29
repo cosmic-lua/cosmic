@@ -590,6 +590,16 @@ local CASES <const>: {Case} = {
     msg = "`c` is variable 3 of a `for`", fix = "name no more variables than the iterator answers",
   },
   {
+    code = "iterator_variables", at = { line = 2, column = 8 },
+    source = "local xs: {string} = {}\nfor i, s in xs do\n  print(i, s)\nend\n",
+    msg = "`s` is variable 2 of a `for` over a list", fix = "write `for s in list do`, or `for i, s in ipairs(list) do`",
+  },
+  {
+    code = "not_callable", at = { line = 2, column = 10 },
+    source = "local m: {string: integer} = {}\nfor k in m do\n  print(k)\nend\n",
+    msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `for x in list do`",
+  },
+  {
     code = "pattern_malformed", at = { line = 1, column = 24 }, source = "local x = (\"abc\"):find(\"a)\")\nprint(x)\n",
     msg = "the pattern of `find` is malformed: `)` closes no capture (at character 2), and Lua raises \"invalid pattern capture\"",
     fix = "escape it as `%)` to match the character, or open the capture with `(` before it",

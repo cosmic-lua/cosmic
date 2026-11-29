@@ -31,7 +31,7 @@ local support = require("build.test_support_fixture")
 --- turn asks for the harness's digests once per module, which digests each
 --- module again: 4 s in all on an idle host's release core. The limit is
 --- for CI's native suites, which give a test 10 s
---- (ci/cosmic_ci/orchestration.tl) on a runner loaded with the whole suite.
+--- (ci/orchestration.tl) on a runner loaded with the whole suite.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } }, timeout = 60 }
 
 local projection = build_paths.resolve(".").projection
@@ -83,7 +83,7 @@ end
 --- both sides retired, passes, and the merged tree stands on the
 --- verdicts that side earned without the other's change. Enforcing it
 --- needs what a tree alone does not say -- the tokens other branches
---- hold: have CI's merge queue (ci/cosmic_ci/orchestration.tl) refuse a change whose `epoch` token its base
+--- hold: have CI's merge queue (ci/orchestration.tl) refuse a change whose `epoch` token its base
 --- did not hold but another open pull request's head does, once the
 --- queue's driver reads open pull requests.
 local function epoch_trouble(epoch: string, retired: {string}): string?

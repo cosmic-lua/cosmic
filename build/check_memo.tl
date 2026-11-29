@@ -41,7 +41,7 @@
 --- past `kept_bytes` the least lately used go first. The place
 --- ([`check_memo.shared_path`]) is the cache directory's whether or not
 --- `COSMIC_BUILD_CACHE` moves the compiles, so CI, which moves them, keeps
---- these apart (ci/cosmic_ci/checks_seal.tl); with it `0`, a run shares no
+--- these apart (ci/checks_seal.tl); with it `0`, a run shares no
 --- rows, as a test's worker does not.
 local artifact = require("build.artifact")
 local Clock = require("cosmic.clock")
@@ -315,6 +315,12 @@ function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): 
       "used INTEGER NOT NULL, PRIMARY KEY (kind, key)) WITHOUT ROWID")
   if not made then
     return false, tostring(made_trouble)
+  end
+  -- The last run's number is read off an index: without it, the read walks every row of the kind, the texts inside
+  -- them, which in a tree of a thousand files is a fifth of a second.
+  local indexed, index_trouble = db:run("CREATE INDEX IF NOT EXISTS check_memo_used ON check_memo (kind, used)")
+  if not indexed then
+    return false, tostring(index_trouble)
   end
   -- `used` is the number of the last run that used a row; rows of a tool before runs were numbered hold 0 or 1.
   local last, last_trouble = db:rows("SELECT coalesce(max(used), 0) FROM check_memo WHERE kind = ?1",

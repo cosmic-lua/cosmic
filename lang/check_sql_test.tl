@@ -296,6 +296,8 @@ local function test_a_read_of_the_wrong_type_is_refused()
     "column 2 is docs.body, declared TEXT in a STRICT table, so `integer` raises")
   says(ROWS .. 'local rows = db:rows("SELECT w FROM docs")\nfor _, row in ipairs(rows) do print(row:integer(1)) end\n',
     "sql_column", "declared REAL")
+  says(ROWS .. 'local rows = db:rows("SELECT w FROM docs")\nfor row in rows do print(row:integer(1)) end\n',
+    "sql_column", "declared REAL")
   says(ROWS .. 'local row = db:one("SELECT id FROM docs")\nprint(row:integer(2))\n', "sql_column",
     "the SQL gives 1 column, so this row has no column 2")
 end

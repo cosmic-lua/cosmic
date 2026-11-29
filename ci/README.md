@@ -1,15 +1,22 @@
 # CI driver
 
-`ci/` is a project of its own inside the checkout, distinct from cosmic's
-own tree: the outer build excludes its modules and tests, but walks its
-files for TODOs ([input policy](https://github.com/cosmic-lua/cosmic/blob/main/build/identity.tl)). The
-pinned host never tries to rebuild itself from the candidate. It is run in
-place by the pinned, digest-verified host, with cwd `ci/`, so the host's project root is `ci/`
-itself. `cosmic_ci/` is its Teal namespace; `testdata/` holds fixture input
-and is excluded from module and test discovery. Its working database lands
-in `ci/`'s build directory, outside the checkout, where
+`ci/` is a part of cosmic's own tree: its modules are `ci.*`, the root's
+`bin/cosmic test` runs its tests and `bin/cosmic fix --check .` checks it. The
+tool does not carry it ([build/identity.tl](https://github.com/cosmic-lua/cosmic/blob/main/build/identity.tl)'s
+`not_carried`), so an edit of ci/ alone changes no boot. `testdata/` holds
+fixture input and is excluded from module and test discovery; `fixtures/` holds
+the tests the driver places in a fixture project of its own
+([`Orchestration.fixture_project`]), which the root's `test` skips but checks.
+A module of ci/ requires only `ci.*` and `cosmic.*`, so the pinned release can
+run the driver from a copy of ci/ alone.
+
+The pinned host never tries to rebuild itself from the candidate. It runs the
+driver from a staged copy, `$RUNNER_TEMP/ci-stage/ci`, with cwd at the stage,
+so the host's project is the stage (a real copy, not a link: the pin resolves
+links, and refuses a project that holds `cosmic/`). Its working database lands
+in the stage's build directory, outside the checkout, where
 [build/paths.tl](https://github.com/cosmic-lua/cosmic/blob/main/build/paths.tl)
-names it.
+names it. The driver finds the checkout through `GITHUB_WORKSPACE`.
 
 `bin/cosmic-bootstrap` downloads and verifies the pinned host, caching it by
 digest under `$XDG_CACHE_HOME/cosmic/bootstrap`, and tries a failed download
@@ -21,8 +28,8 @@ links the result to a runner path
 (`$RUNNER_TEMP/bin/cosmic-driver`, which CI then puts on `PATH` via
 `GITHUB_PATH`). Each job does so through one step, the local
 `.github/actions/cosmic-driver` action, which restores that cache and
-runs `.github/scripts/cosmic-driver.sh`. CI then runs the driver in
-place, with cwd `ci`: `cosmic-driver cosmic_ci/driver.tl ...`.
+runs `.github/scripts/cosmic-driver.sh`, which stages ci/ and writes a second
+wrapper, `cosmic-ci`, that runs [`ci/driver.tl`] there: CI runs `cosmic-ci ...`.
 `COSMIC_BOOTSTRAP` names another host in place of the pin's, as it does for
 bin/zig; it is refused alongside `COSMIC_BOOTSTRAP_VERIFY`, which asks for the
 pin's own.
@@ -33,14 +40,15 @@ point (below), so the release reads `ci/`, the scripts `bin/cosmic-bootstrap` ru
 ones `build/zig.tl` runs on that release's binary (`build/patch.tl`,
 `build/zig_fetch.tl`, `build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
-lists as Teal. CI's `check-islands` command (`cosmic-driver
-cosmic_ci/driver.tl check-islands`) checks each of those scripts with
+lists as Teal. The `check-islands` command (`cosmic-ci
+check-islands ROOT`, which `bin/cosmic fix --check .` runs on a staged copy,
+build/fix/pinned_ci.tl) checks each of those scripts with
 `--standalone --check` on the running driver (it type-checks the file without
-running it), and fails on a syntax error or any finding. The driver's own
-tests compile only the modules they require, so `check-islands`
-also runs the release's `fix --check` over all of `ci/`.
+running it), and fails on a syntax error or any finding. It also runs the
+release's `fix --check` over the staged copy of `ci/`, since the driver runs
+on the release.
 
-Which files run standalone on the pinned release is `ci/bootstrap-files.txt`,
+Which files run standalone on the pinned release is [`ci/bootstrap-files.txt`],
 and it is enforced where the run happens, not found by reading the tree. What
 holds, and what does not:
 
@@ -53,14 +61,12 @@ holds, and what does not:
   no file, and a checkout with no list are refused. A file outside the
   checkout is not held. The `sandbox` verb, which runs any program, is refused.
   A first word `<file>.tl` alone builds the tree around the file, which is how
-  CI runs `cosmic-driver cosmic_ci/driver.tl` from `ci/`: allowed for a file
-  under `ci/` and outside the checkout, refused for any other file of the
-  checkout. (Under `ci/`, a file in a hidden directory or `testdata/` is
-  allowed too, though no run reaches it as a project file.) The other verbs
-  that take files or a project (`test`, `fix`, `build`, `db`, `lsp`, `compile`,
-  `-e`) type-check what they read themselves or act on the project at the
-  caller's working directory, which CI sets to `ci/`; nothing enforces the
-  directory.
+  `eval/agent` runs its evals and CI runs [`ci/driver.tl`] from its staged copy:
+  allowed for a file under `eval/` and outside the checkout, refused for any
+  other file of the checkout, ci/ among them. The other verbs that take files
+  or a project (`test`, `fix`, `build`, `db`, `lsp`, `compile`, `-e`)
+  type-check what they read themselves or act on the project at the caller's
+  working directory; nothing enforces the directory.
 - With no argument it prints an entry point, not the release: a small script,
   one for each checkout path and release, at
   `$XDG_CACHE_HOME/cosmic/bootstrap/entry-<sha256>`, that makes the same check
@@ -72,7 +78,7 @@ holds, and what does not:
   held. **The guard holds every caller that takes the documented paths.** It is
   convention, not enforcement, for anything else: `bin/cosmic-bootstrap
   --raw-path` prints the release's own path (its only caller is
-  `ci/cosmic_ci/bootstrap_test.tl`, which reads and copies the binary), and the
+  [`ci/bootstrap_test.tl`], which reads and copies the binary), and the
   release's binary is reachable in the cache and to any process running on it.
   Deliberate use of the raw binary is a review matter.
 - `check-islands` type-checks each listed file on the release (`--standalone
@@ -82,7 +88,7 @@ holds, and what does not:
   on a list without `build/paths.tl`. It also runs the release's `fix --check`
   over all of `ci/`, which the driver's tests, compiling only what they
   require, do not. `build/ci_tree_test.tl` holds the list to
-  `ci/strict-files.txt`.
+  [`ci/strict-files.txt`].
 - The list is read one way in shell, in [`Islands.paths`] and in
   `build/ci_tree_test.tl` (which cannot require `ci/`): one path a line, what a
   `#` starts dropped, white space trimmed from both ends.
@@ -106,12 +112,12 @@ residual below:
   SHA256SUMS vouches for it; it is hashed again each time it is taken from
   the cache, against a stale or poisoned cache, not a racing writer.
 - `check-islands` ([`Islands.complaint`]), which checks the listed files.
-- [`BuildPaths.directory`] in [`cosmic_ci/build_paths.tl`], which runs
+- [`BuildPaths.directory`] in [`ci/build_paths.tl`], which runs
   `build/paths.tl` that way as the build directory's resolver (checked to be
   listed). [`BuildPaths.driver`] refuses a `--standalone` of its own.
-- `ci/run_local.tl`, which starts only `build/paths.tl` that way and cannot use
+- [`ci/run_local.tl`], which starts only `build/paths.tl` that way and cannot use
   ci/'s modules: it runs standalone, which finds none.
-- `ci/run_local_proof.tl` (`Proc.relaunch()`), which reads and hashes the cached
+- [`ci/run_local_proof.tl`] (`Proc.relaunch()`), which reads and hashes the cached
   binary; it runs the proof's runner through the entry point it is given, so
   that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
@@ -120,9 +126,9 @@ residual below:
 - `cosmic release get --cache` (`cosmic/cli/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
 - Relaunches that run no file standalone (a project, a verb):
-  [`cosmic_ci/orchestration.tl`] runs `cosmic test`, `cosmic_ci/cache_trim.tl`
+  [`ci/orchestration.tl`] runs `cosmic test`, [`ci/cache_trim.tl`]
   runs `cosmic cache trim`, and [`Islands.project`] runs `fix --check`. The
-  `*_test.tl` files of `cosmic_ci` start the driver on fixtures they write
+  `*_test.tl` files of `ci` start the driver on fixtures they write
   themselves, in directories of their own, outside every checkout.
 
 A new site in `ci/` that relaunches the driver on a file is the residual:
@@ -133,7 +139,7 @@ point, or through code review.
 
 ## running the platform job locally
 
-`ci/run-local` runs the platform job's phases (`build` through `portable-boundary`) on
+[`ci/run-local`] runs the platform job's phases (`build` through `portable-boundary`) on
 this machine, for its own target, with this checkout's own tool (the one
 `bin/cosmic` runs) as the driver instead of the pinned release. It
 snapshots the working tree, tracked and untracked files alike, into a
@@ -179,7 +185,7 @@ unprivileged user namespace (Ubuntu 24.04's
 `kernel.apparmor_restrict_unprivileged_userns=1`, most containers), so the
 phases after it still run there. Set it to hold a local run to the same.
 
-Each leg also promises the host requirements cosmic_ci/capabilities.json
+Each leg also promises the host requirements ci/capabilities.json
 lists for it (a `requires` name of a test module's policy): the driver
 gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and a held run
@@ -215,7 +221,7 @@ the same uid as the host runner, so it owns what the actions wrote with no
 hand-over. See `.github/workflows/ci.yml` for the exact step order, and
 "the workflow", below, for the container's options and why each is needed.
 
-Orchestration copies `cosmic_ci/` once per fixture into a separate, external
+Orchestration copies `ci/` once per fixture into a separate, external
 fixture project, since each fixture needs a fresh working database; each runs
 on the pinned host `Proc.executable()` returns. Runner operation state is kept
 in a separately checked external database. The checked-in pin
@@ -248,7 +254,7 @@ diagnostic. An exception records exit code 1 and its full text, also written
 to stderr. The operations database stays outside the candidate checkout.
 
 A command that fails says why again where a reader finds it
-([`cosmic_ci/failures.tl`]): the lines of its output that say what failed
+([`ci/failures.tl`]): the lines of its output that say what failed
 (a test's or the tree check's `FAIL`, a checker's, C compiler's, linker's
 or git's error, an uncovered C function, a timeout) become `::error::`
 annotations and a block of the job's summary page, and are kept in
@@ -264,7 +270,7 @@ print the end of what that command said.
 Each suite a platform phase runs -- the native (`local`) suite, the
 checked and portable suites, and each fixture's `cosmic test` -- writes
 one row to the operations database's `suite_runs` table once it ends
-([`cosmic_ci/suite_output.tl`] reads it from the suite's stdout): how it
+([`ci/suite_output.tl`] reads it from the suite's stdout): how it
 ended (`timeout` where the driver ended it, which keeps only the key
 parts; `fail` for any other nonzero exit, a passing summary notwithstanding;
 else `pass`, or `unreported` where it printed no summary), its exit
@@ -280,8 +286,7 @@ fixture that builds a checkout does not share its verdicts. Product,
 runtime, launcher and identity fixtures declare the artifacts they read;
 their keys follow those contents. The noexec fixture does too on Linux;
 its unsupported operation is omitted on macOS, where ordinary launcher
-coverage remains. `summarize` appends these rows as a second table. The driver's self-check (`cosmic-driver
-test --check-types cosmic_ci`) is a step of its own and writes none.
+coverage remains. `summarize` appends these rows as a second table.
 
 A fixture can leave figures with [`Fixture.figure`]. The job log shows them,
 each prefixed with the fixture's name, after the fixture runs. They appear
@@ -292,7 +297,7 @@ on every leg before its caches are saved. CI selects the cache
 `COSMIC_BUILD_CACHE` names, or every `.db` beside the file
 `COSMIC_VERDICT_CACHE` names, and the cutoff SINCE in Unix seconds.
 The running driver's build-free `cache trim` owns the formats, deletion,
-and digest/fresh calculation ([`cosmic_ci/cache_trim.tl`]). It cuts supported
+and digest/fresh calculation ([`ci/cache_trim.tl`]). It cuts supported
 tables to rows used since the cutoff; `whole` and verdict caches this run
 never reached are retained whole. Unknown tables and unreadable caches are
 retained and reported. CI publishes save outputs only from a complete,
@@ -317,7 +322,7 @@ cannot be established safely.
 `merge_group`; a `push`'s default to branch `main`; a branch may hold
 `/`) of the repository
 (`$GITHUB_REPOSITORY`, else cosmic-lua/cosmic) through GitHub's REST API
-([`cosmic_ci/github_api.tl`], at `$GITHUB_API_URL`, api.github.com by
+([`ci/github_api.tl`], at `$GITHUB_API_URL`, api.github.com by
 default), authenticated by `$GH_TOKEN`, else `$GITHUB_TOKEN` (with gh,
 `export GH_TOKEN=$(gh auth token)`): each run's
 jobs and step times (`.../runs/<id>/jobs`) and the `suite_runs` rows of its
@@ -339,8 +344,8 @@ cache. Up to ten runs older than the N shown are listed for that, and
 fetched only until one has rows, so each of the N can qualify. Then the medians over the qualifying
 runs that succeeded. A run from before `suite_runs`, or whose artifacts
 have expired, is reported from its step times alone and qualifies for
-nothing. [`cosmic_ci/report_test.tl`] drives it against a fake
-transport, and [`cosmic_ci/github_api_test.tl`] drives the client over
+nothing. [`ci/report_test.tl`] drives it against a fake
+transport, and [`ci/github_api_test.tl`] drives the client over
 `cosmic.http`'s scripted replies; neither reaches the network.
 
 `prerelease-stage` and `prerelease-publish` are prerelease.yml's publish
@@ -349,7 +354,7 @@ job, which runs after each green ci run on main, checks out only `ci/`,
 `.github/actions/cosmic-driver` action that runs it, and holds a
 `contents: write` token.
 The token reaches only the driver's `prerelease-publish` step, whose client
-([`cosmic_ci/github_api.tl`]) sends it to the API and to the one origin that
+([`ci/github_api.tl`]) sends it to the API and to the one origin that
 takes release uploads (uploads.github.com, derived from `GITHUB_API_URL`),
 and to no other host; beyond the actions, the job otherwise runs only the
 scripts that fetch the pinned driver and verify it against the pin. The
@@ -377,8 +382,8 @@ promotes one by hand. Releases tagged `next-<commit>`, which every one
 before this naming is, stay as they are: `bin/cosmic-bootstrap` takes a
 pin naming either form, and `cosmic release` finds both. Nothing prunes
 old prereleases.
-[`cosmic_ci/prerelease_test.tl`] drives it against a fake transport, and
-[`cosmic_ci/github_api_test.tl`] drives the client's uploads and asset
+[`ci/prerelease_test.tl`] drives it against a fake transport, and
+[`ci/github_api_test.tl`] drives the client's uploads and asset
 downloads over `cosmic.http`'s scripted replies; neither reaches the
 network.
 
@@ -397,7 +402,7 @@ issue "main is red", naming the run and its commit, where the bot has none
 open, so a break on main is seen within minutes; the next green push run
 comments which run passed and closes it. It reads the triggering run's
 `EVENT`, `CONCLUSION`, `ATTEMPT`, `RUN_ID`, `BRANCH` and `HEAD_SHA`, with `REPOSITORY` and
-`GH_TOKEN`; [`cosmic_ci/prerelease_follow_test.tl`] drives it against a
+`GH_TOKEN`; [`ci/prerelease_follow_test.tl`] drives it against a
 fake client.
 
 `prerelease-sweep` is prerelease.yml's `sweep` job, which runs after each
@@ -411,21 +416,21 @@ main that token last started, within the last day: where it passed and no
 release's tag ends in its commit, it writes `run_id` and `head_sha` to
 `$GITHUB_OUTPUT`, and `publish` publishes that run; where its first
 attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
-`GITHUB_OUTPUT` and `GH_TOKEN`; [`cosmic_ci/prerelease_sweep_test.tl`]
+`GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
 drives it against a fake client.
 
 `requeue` is requeue.yml's, which runs after each merge queue run of ci
 that passed and acts as the whilpbot App (a token of the workflow's own
 would start no queue run), for a run's first attempt only. The queue
 sometimes drops an entry just as that entry's own run passes, and does not put it back; the entry's
-auto-merge goes with it. [`cosmic_ci/requeue.tl`] reads the pull request
+auto-merge goes with it. [`ci/requeue.tl`] reads the pull request
 the run tested, its timeline and the runs of ci, and puts it back in the
 queue where it is open, not a draft and not in conflict, the queue itself
 took it out after that run began and began no later run of it, its head
 is a branch of this repository that a pull request run of it tested
 before it was last added, and this job
 put it back fewer than twice; a pull request still in the queue is read
-again a few times first. [`cosmic_ci/requeue_test.tl`] drives it against a fake
+again a few times first. [`ci/requeue_test.tl`] drives it against a fake
 client.
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
@@ -472,8 +477,8 @@ GitHub OIDC token every 4 minutes, for the agent to trade for a Claude
 token. It ends the agent at 130 minutes or on a signal. The job's log
 gets the agent's reply and its `cosmic:` complaints, not the agent's
 tool calls. The header of review.yml says when it runs and what the
-agent may do; [`cosmic_ci/review.tl`] says why the token is refreshed
-and the tool calls are kept out of the log. [`cosmic_ci/review_test.tl`]
+agent may do; [`ci/review.tl`] says why the token is refreshed
+and the tool calls are kept out of the log. [`ci/review_test.tl`]
 drives it against a fake host.
 
 ## the workflow
@@ -491,7 +496,7 @@ branch's push runs nothing.
 
 - **a push to a branch** runs no CI. The merge queue tests every change
   before it lands, and the author's local checks (`bin/cosmic fix`,
-  `bin/cosmic test`, `ci/run-local`) are the branch's (the tree's
+  `bin/cosmic test`, [`ci/run-local`]) are the branch's (the tree's
   `doc/contributing.md`). A **manual run** (`workflow_dispatch`) of a
   branch runs what main's daily run does but macOS, unless it asks for
   it (`-f macos=true`), and runs the checked and narrowing suites in the
@@ -504,26 +509,23 @@ branch's push runs nothing.
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree). Where a path it changed
   reaches the launcher and startup fixtures (the list in
-  `cosmic_ci/changed_paths.tl`: `build/launcher.tl`, `core/startup.c`,
+  `ci/changed_paths.tl`: `build/launcher.tl`, `core/startup.c`,
   `ci/fixtures/` and the like), or the paths changed are not known, it
   also builds the artifacts and runs those fixtures, which nothing else
-  before main's push runs. Beside it, `linux-x86_64-driver` (the
-  `driver` job) boots nothing and checks the pinned CI driver where those
-  paths reach what its tests read (`ci/`, `.github/`), as the queue's
-  does, so a ci/ change that breaks `cosmic_ci`'s own tests fails here
-  and not in a queue entry. Once the pull request is not a
+  before main's push runs. ci/'s tests are the tree's, so its native
+  suite runs them too. Once the pull request is not a
   draft, `macos-aarch64` (part `suite`) runs macOS's native suite and
   darwin suite, as the queue's does; marking it ready runs the check
   again. GitHub gives no job a priority, so a draft's pushes leave the
   few macOS runners to the queue. Both native
-  suites stand on main's verdicts ([`cosmic_ci/orchestration.tl`]'s
+  suites stand on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so they run only the tests the change reaches. A
   failure the queue would meet on those legs shows on the pull request
   first, before the change takes a queue slot: a macOS-only test, for one,
   or a test of the built binary's verbs. It saves nothing.
   A batch's pull request (a branch of this repository named
   `claude/batch-*`, stacked by `build/batch.tl` from members whose newest
-  `ci` jobs passed, macOS's suite among them) runs no leg and no driver check, and its gate passes: the
+  `ci` jobs passed, macOS's suite among them) runs no leg, and its gate passes: the
   merge queue tests the batch on every leg. The skip goes by the
   branch's name alone. The run it skips takes 22 min (p50) of each
   batch's way to main.
@@ -541,17 +543,12 @@ branch's push runs nothing.
   up the prerelease. Beside
   them `linux-x86_64-format` (part `format`) checks the bootstrap's
   scripts and the tree's format over the paths the commit changed since
-  main, as a pull request does, and `linux-x86_64-driver` (the `driver`
-  job) boots nothing and checks the pinned CI driver where those paths
-  reach what its tests read (`ci/`, `.github/`). `macos-aarch64` checks
-  it there too, before its suites: its tests start the host's programs,
-  which macOS keeps elsewhere (`/sbin/sha256sum`), and a break only
-  macOS meets showed before only in the next daily or manual run. The checked suite runs
+  main, as a pull request does. The checked suite runs
   in three shares at once (`linux-x86_64-checked-1` to `-3`,
   `cosmic test --shard`), so it is not the entry's longest job. A share
   cannot check the C functions alone: it writes the ones its tests did
   not enter (`COSMIC_TEST_UNENTERED`), and the `ci` gate fails for one
-  no share entered ([`cosmic_ci/unentered.tl`], `unentered-join`), as
+  no share entered ([`ci/unentered.tl`], `unentered-join`), as
   main's push, which runs the suite whole, does. The checked
   narrowing suite runs in three shares too
   (`linux-x86_64-checked-narrowing-1` to `-3`): whole, standing on no
@@ -569,10 +566,9 @@ branch's push runs nothing.
   native suite. Its macOS job stands on the queue's macOS verdicts and
   saves macOS's caches (zig, its build outputs, compiles, verdicts) for
   the queue's next runs: only the daily run saved them before, and the
-  queue's macOS job booted cold. It publishes nothing yet. It repeats neither
-  the format check nor the pinned driver's, which the queue made of the
-  very commit; the daily run checks the driver on every leg, and the
-  weekly and a manual run check the whole tree's format too. Each leg
+  queue's macOS job booted cold. It publishes nothing yet. It does not repeat
+  the format check, which the queue made of the very commit; the weekly
+  and a manual run check the whole tree's format. Each leg
   stands on the verdicts its queue job reached for the commit.
 - **the daily scheduled run** and **a manual run** of main (or one with
   `macos`) run all that and the macOS leg, and the gate compares the four products, which
@@ -599,7 +595,7 @@ cache its host keeps them in (`queue-verdicts-<leg>`, kept a day;
 `driver.tl verdicts-name`). The relay finds that run (`driver.tl
 queue-run`, the job's `actions: read`), restores main's newest verdicts of
 that cache (`driver.tl verdicts-key`), merges the queue's into them
-(`driver.tl verdicts-merge`, [`cosmic_ci/queue_verdicts.tl`]) and saves
+(`driver.tl verdicts-merge`, [`ci/queue_verdicts.tl`]) and saves
 them; main's push of the commit takes them in too, before its suites. The
 queue's run saves no cache, its caches scoped to its ref, so without the
 relay the next queue entry stood on main's last save, a commit or more
@@ -644,7 +640,7 @@ tree checks (the shared rows of `build/check_memo.tl`, in the cache
 directory: `driver.tl checks-seal` keeps the rows the run used, in one
 file with no write-ahead log) and uploads it (`queue-checks-linux-x86_64`);
 the relay downloads it, holds it to a memo with rows, and saves it
-(`checks-linux-x86_64-<sha>`, [`cosmic_ci/checks_seal.tl`]). The format
+(`checks-linux-x86_64-<sha>`, [`ci/checks_seal.tl`]). The format
 check of a pull request or a queue entry restores the newest, so the tree
 checks check again only the files its rows do not cover: from cold they
 take some 3.5 minutes. Each queue leg also uploads the compiles and
@@ -734,7 +730,7 @@ a Linux leg its image and how it is started (all of it
 `leg-container.sh`'s and `seccomp-profile.sh`'s, which are hashed), and
 the engine's version; on macOS the runner's image label. Not ci.yml,
 whose every edit would move it. The verdict cache is also named by the
-series of the kernel's release ([`cosmic_ci/host_id.tl`]), as every key
+series of the kernel's release ([`ci/host_id.tl`]), as every key
 holds it: `7.0` of both `7.0.0-1014-aws` and `7.0.0-1017-azure`, the
 builds ubuntu-24.04 runners land on, so those runners share one cache
 and their verdicts. A build or version string of one series is in
@@ -753,10 +749,10 @@ An entry is keyed by its content, saved by main's runs (`COSMIC_CI_SAVES`)
 and restored by every run, the newest by prefix: a leg's verdicts (named
 by its host, below) and its compiles and parses, each trimmed to the rows
 the run used since its start and named by their digest
-([`cosmic_ci/cache_trim.tl`]), so a run that reached only what it restored
+([`ci/cache_trim.tl`]), so a run that reached only what it restored
 saves nothing new; the zig build outputs, once per vendor and core part
 and leg, pruned to what a current build reads first
-([`cosmic_ci/zig_prune.tl`]); and the pinned zig and the driver's
+([`ci/zig_prune.tl`]); and the pinned zig and the driver's
 bootstrap, by their pins. A restore decides only how many tests stand,
 never whether a verdict or a compile is right: every row is keyed by its
 own inputs.
@@ -799,33 +795,40 @@ as it is.
 fails its job is the second try of an earlier one with the same inputs,
 the first tried once, with the clearing and sleeping step between them.
 
-[`cosmic_ci/cache_trim.tl`]: cosmic_ci/cache_trim.tl
-[`cosmic_ci/prerelease_test.tl`]: cosmic_ci/prerelease_test.tl
-[`cosmic_ci/prerelease_follow_test.tl`]: cosmic_ci/prerelease_follow_test.tl
-[`cosmic_ci/prerelease_sweep_test.tl`]: cosmic_ci/prerelease_sweep_test.tl
 [`agents/weekly-review.md`]: agents/weekly-review.md
-[`cosmic_ci/review.tl`]: cosmic_ci/review.tl
-[`cosmic_ci/review_test.tl`]: cosmic_ci/review_test.tl
-[`cosmic_ci/github_api.tl`]: cosmic_ci/github_api.tl
-[`cosmic_ci/github_api_test.tl`]: cosmic_ci/github_api_test.tl
-[`cosmic_ci/report_test.tl`]: cosmic_ci/report_test.tl
-[`cosmic_ci/failures.tl`]: cosmic_ci/failures.tl
-[`cosmic_ci/suite_output.tl`]: cosmic_ci/suite_output.tl
-[`cosmic_ci/zig_prune.tl`]: cosmic_ci/zig_prune.tl
-
-[`BuildPaths.directory`]: cosmic_ci/build_paths.tl
-[`BuildPaths.driver`]: cosmic_ci/build_paths.tl
-[`cosmic_ci/build_paths.tl`]: cosmic_ci/build_paths.tl
-[`cosmic_ci/checks_seal.tl`]: cosmic_ci/checks_seal.tl
-[`cosmic_ci/host_id.tl`]: cosmic_ci/host_id.tl
-[`cosmic_ci/orchestration.tl`]: cosmic_ci/orchestration.tl
-[`cosmic_ci/queue_verdicts.tl`]: cosmic_ci/queue_verdicts.tl
-[`cosmic_ci/requeue.tl`]: cosmic_ci/requeue.tl
-[`cosmic_ci/requeue_test.tl`]: cosmic_ci/requeue_test.tl
-[`cosmic_ci/unentered.tl`]: cosmic_ci/unentered.tl
-[`Fixture.figure`]: cosmic_ci/fixture.tl
+[`BuildPaths.directory`]: build_paths.tl
+[`BuildPaths.driver`]: build_paths.tl
+[`ci/bootstrap-files.txt`]: bootstrap-files.txt
+[`ci/bootstrap_test.tl`]: bootstrap_test.tl
+[`ci/build_paths.tl`]: build_paths.tl
+[`ci/cache_trim.tl`]: cache_trim.tl
+[`ci/checks_seal.tl`]: checks_seal.tl
+[`ci/driver.tl`]: driver.tl
+[`ci/failures.tl`]: failures.tl
+[`ci/github_api.tl`]: github_api.tl
+[`ci/github_api_test.tl`]: github_api_test.tl
+[`ci/host_id.tl`]: host_id.tl
+[`ci/orchestration.tl`]: orchestration.tl
+[`ci/prerelease_follow_test.tl`]: prerelease_follow_test.tl
+[`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
+[`ci/prerelease_test.tl`]: prerelease_test.tl
+[`ci/queue_verdicts.tl`]: queue_verdicts.tl
+[`ci/report_test.tl`]: report_test.tl
+[`ci/requeue.tl`]: requeue.tl
+[`ci/requeue_test.tl`]: requeue_test.tl
+[`ci/review.tl`]: review.tl
+[`ci/review_test.tl`]: review_test.tl
+[`ci/run-local`]: run-local
+[`ci/run_local.tl`]: run_local.tl
+[`ci/run_local_proof.tl`]: run_local_proof.tl
+[`ci/strict-files.txt`]: strict-files.txt
+[`ci/suite_output.tl`]: suite_output.tl
+[`ci/unentered.tl`]: unentered.tl
+[`ci/zig_prune.tl`]: zig_prune.tl
+[`Fixture.figure`]: fixture.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl
-[`Islands.complaint`]: cosmic_ci/islands.tl
-[`Islands.paths`]: cosmic_ci/islands.tl
-[`Islands.project`]: cosmic_ci/islands.tl
-[`Runner.phase`]: cosmic_ci/runner.tl
+[`Islands.complaint`]: islands.tl
+[`Islands.paths`]: islands.tl
+[`Islands.project`]: islands.tl
+[`Orchestration.fixture_project`]: orchestration.tl
+[`Runner.phase`]: runner.tl
