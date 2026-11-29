@@ -223,6 +223,41 @@ local function test_the_agents_own_program_is_read_and_run()
   assert(not allows(outside, beside .. "/other", "r"))
 end
 
+--- In a checkout, the launcher is read and run too: bin, and build/paths.tl that names what to run. Elsewhere
+--- nothing of the sort is capped.
+local function test_a_checkouts_launcher_is_held()
+  local dir, plain = scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/bin"))
+  assert(Fs.mkdirs(dir .. "/build"))
+  assert(Fs.write(dir .. "/bin/cosmic", "x"))
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  assert(Fs.write(dir .. "/build/paths.tl", "x"))
+  assert(Fs.write(dir .. "/build/other.tl", "x"))
+  -- Under an executable beside it, as a checkout run by a release's binary is.
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, executable = plain .. "/cosmic" }))
+  for _, name in ipairs({ "bin/cosmic", "bin/cosmic-bootstrap", "build/paths.tl" }) do
+    assert(allows(p, dir .. "/" .. name, "r") and not allows(p, dir .. "/" .. name, "w"), name)
+  end
+  assert(not allows(p, dir .. "/bin/new", "c"), "nothing new in bin")
+  assert(allows(p, dir .. "/build/other.tl", "rw") and allows(p, dir .. "/build/new.tl", "c"))
+  assert(Fs.mkdirs(plain .. "/bin"))
+  assert(Fs.write(plain .. "/bin/cosmic", "x"))
+  local q = assert(Policy.of(plain, { mode = "write", network = false, grants = {} }))
+  assert(allows(q, plain .. "/bin/cosmic", "w"), "no bootstrap, no checkout")
+end
+
+--- Where there is no .git, the policy holds an empty one read alone.
+local function test_an_absent_dot_git_is_held_empty()
+  local dir = scratch()
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  assert(Fs.status(dir .. "/.git")!.is_dir)
+  assert(allows(p, dir .. "/.git", "r") and not allows(p, dir .. "/.git/config", "c"))
+  assert(allows(p, dir .. "/a.txt", "rwc"))
+  local read = scratch()
+  assert(Policy.of(read, { mode = "read", network = false, grants = {} }))
+  assert(not Fs.status(read .. "/.git")!.exists, "a read session makes nothing")
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()
