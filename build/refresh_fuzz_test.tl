@@ -14,8 +14,10 @@ local Test = require("cosmic.test")
 local refresh = require("build.refresh")
 local roots = require("build.roots")
 
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- The tree's CA bundle, which the parser is fuzzed from.
-Test.policy{ grants = { { path = "vendor/cacert/certdata.txt", letters = "r" } } }
+Test.policy{ grants = { { path = "build", letters = "r" }, { path = "vendor/cacert/certdata.txt", letters = "r" } } }
 
 --- A DER sequence around `body`, its length in the short or long form.
 local function sequence(body: string): string
