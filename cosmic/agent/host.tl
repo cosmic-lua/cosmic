@@ -72,11 +72,10 @@
 ---
 --- Outside a worker no agent replies, and each call raises so.
 
+local Check = require("cosmic.check")
 local Edit = require("cosmic.edit")
-local AgentFetch = require("cosmic.agent.fetch")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Csv = require("cosmic.csv")
 local Failure = require("cosmic.failure")
 local type Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
@@ -129,32 +128,6 @@ local record Host
   record BashOptions
     --- The most seconds it may run, 1 to 24 days; nil for no limit but the snippet's own.
     timeout?: integer
-  end
-
-  --- How [`Host.fetch`] makes a request.
-  record FetchOptions
-    --- The method: GET by default, POST where there is a body.
-    method?: string
-    --- Request headers, name to value.
-    headers?: {string: string}
-    --- The request body.
-    body?: string
-    --- The most seconds it may take: 30 by default, at most 120.
-    timeout?: integer
-    --- Whether a status of 400 or more is returned as a value, in place of raising.
-    any_status?: boolean
-  end
-
-  --- What [`Host.fetch`] got back.
-  record Fetched
-    --- The HTTP status: a redirect's too, which is not followed.
-    status: integer
-    --- The headers, keyed by lower-case name (`location` for a redirect).
-    headers: {string: string}
-    --- The body, its bytes as sent.
-    body: string
-    --- Whether the body was longer than 384KB, and cut there.
-    cut: boolean
   end
 
   --- What a command of [`Host.bash`] did.
@@ -642,30 +615,6 @@ function Host.edit(path: string, edits: {Host.Replacement}): integer
   return made
 end
 
---- true where `text` is JSON values a line each, as [`Json.decode_lines`] reads them; else nil and why.
-local function json_lines(text: string): (true) | (nil, Failure)
-  local _, why = Json.decode_lines(text)
-  if why ~= nil then return nil, why end
-  return true
-end
-
---- What reads a data file's text, by its type in lower case: true, or nil and why, as its module reads it.
-local data_checks: {string: function(text: string): (true) | (nil, Failure)} = {
-  json = function(text: string): (true) | (nil, Failure) return Json.check(text) end,
-  jsonl = json_lines,
-  ndjson = json_lines,
-  csv = function(text: string): (true) | (nil, Failure)
-    local _, why = Csv.table(text)
-    if why ~= nil then return nil, why end
-    return true
-  end,
-  tsv = function(text: string): (true) | (nil, Failure)
-    local _, why = Csv.table(text, { delimiter = "\t" })
-    if why ~= nil then return nil, why end
-    return true
-  end,
-}
-
 --- Checks the file `path` you wrote by its type, its extension in any case, and raises with what is wrong where it
 --- does not pass, so that what follows in the snippet runs only for a file that passes; it runs no code. A `.tl` file
 --- is checked as `cosmic fix` checks a file of its tree: it reads the modules a snippet may require, and tells the
@@ -673,28 +622,10 @@ local data_checks: {string: function(text: string): (true) | (nil, Failure)} = {
 --- `.ndjson` a value a line ([`Json.decode_lines`]); `.csv` and `.tsv` records each as wide as the header
 --- ([`Csv.table`]), where a header alone or no text passes. Each of those raises with the one reason its module gives.
 --- Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no
---- checker is here (outside cosmic agent's worker).
+--- checker is here (outside cosmic agent's worker). It is [`Check.file`], with the checker of the snippet's trees.
 function Host.check(path: string)
-  local kind = (path:match("%.([%w]+)$") or ""):lower()
-  if kind ~= "tl" then
-    local read = data_checks[kind]
-    if read == nil then
-      error("host: check: " .. path .. ": no check for this type; it checks .tl, .json, .jsonl, .ndjson, .csv " ..
-          "and .tsv files", 2)
-    end
-    local _, why = read(Host.read(path))
-    if why ~= nil then error("host: check: " .. path .. " does not pass: " .. tostring(why), 2) end
-    return
-  end
-  local text = Host.read(path)
-  local check = checks
-  if check == nil then
-    error("host: check: no checker answers here: a snippet of cosmic agent's run tool reaches one", 2)
-  end
-  local lines = check(path, text)
-  if #lines > 0 then
-    error("host: check: " .. path .. " does not pass:\n" .. table.concat(lines, "\n"), 2)
-  end
+  local _, why = Check.file(path, { teal = checks })
+  if why ~= nil then error("host: " .. tostring(why), 2) end
 end
 
 --- What the agent's call `cosmic` ran (`cosmic <verb> <args>`), as [`Host.Ran`]; raises where it could not run.
@@ -1013,19 +944,6 @@ function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local value, why = bash_of(command, options)
   if value == nil then error(tostring(why), 2) end
   return value
-end
-
---- The response to a request of `url`, which follows no redirect
---- ([`cosmic.agent.fetch`]): made from the snippet's sandbox, which reaches no network in a session started without
---- --network or --connect, and no loopback, private, link-local or host's own address but those --connect names. A
---- status under 400 is returned; one of 400 or more raises, as `curl -f` fails, with the status and the start of the
---- body in the message, unless `any_status` is given; a request that gets no response raises.
-function Host.fetch(url: string, options?: Host.FetchOptions): Host.Fetched
-  local o: Host.FetchOptions = options or {}
-  local got, why = AgentFetch.fetch({ url = url, method = o.method, headers = o.headers, body = o.body,
-    timeout = o.timeout, any_status = o.any_status })
-  if got == nil then error(tostring(why), 2) end
-  return { status = got.status, headers = got.headers, body = got.body, cut = got.cut }
 end
 
 --- Keeps `value` under `key` for a later snippet of this session, in place of what was kept there; no value,
