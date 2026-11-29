@@ -41,7 +41,6 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
-local sys = require("cosmic.sys")
 -- Required, not only named, so the reply fake's main ([`Fake.reply`])
 -- and what it requires are of the import closure of every module that
 -- requires this one, whose store then holds the rows `build` seals.
@@ -125,25 +124,20 @@ function Fake.build(dir: string, main: string): (string) | (nil, Failure)
 end
 
 --- Copies the fake `program` ([`Fake.build`]'s path) to `path`,
---- executable -- a hard link or a copy, not a symbolic link, since it finds what it was
+--- executable -- a copy, not a symbolic link, since it finds what it was
 --- given beside the path it resolves itself to -- and writes `text`, when
 --- one is given, to `path .. ".do"`, for its main to read by
 --- [`Fake.given`]. With no `text` it removes a `.do` an earlier place
 --- left there. False and a
 --- Failure where either cannot be read or written.
+-- TODO: make a hard link to `program` where one can be made (the same
+-- file system), falling back to this copy, once cosmic.sys carries
+-- link: a checked core's program is 39.5 MB, about 0.2 s a copy.
 function Fake.place(program: string, path: string, text?: string): (true) | (nil, Failure)
-  -- A hard link where one can be made (the same file system), so a checked
-  -- core's 39.5 MB is not copied each time; the copy otherwise. The path is
-  -- taken away first: a file there that an earlier place linked shares its
-  -- bytes with `program`, which a write through it would change.
-  local _, _ = Fs.remove(path)
-  local linked, _, _ = sys.link(program, path)
-  if not linked then
-    local bytes, trouble = Fs.read(program)
-    if bytes == nil then return nil, trouble end
-    local written, write_trouble = Fs.write(path, bytes, 0x1ed)
-    if not written then return nil, write_trouble end
-  end
+  local bytes, trouble = Fs.read(program)
+  if bytes == nil then return nil, trouble end
+  local written, write_trouble = Fs.write(path, bytes, 0x1ed)
+  if not written then return nil, write_trouble end
   if text ~= nil then
     local wrote, written_why = Fs.write(path .. ".do", text)
     if not wrote then return nil, written_why end

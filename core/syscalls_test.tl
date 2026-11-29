@@ -357,6 +357,15 @@ local function test_lchown_changes_the_link_not_its_target(tmp: string)
   assert(after.uid == own.uid and after.gid == own.gid)
   failed_with(sys.ENOENT, sys.lchown(tmp .. "/missing", own.uid, own.gid))
   raises(sys.lchown, tmp .. "/ln", -2, own.gid)
+  -- As root the link takes another owner while its target keeps its own: a
+  -- call that followed the link would change the target instead.
+  if sys.getuid() == 0 then
+    assert(sys.lchown(tmp .. "/ln", 12345, 12345))
+    local link = assert(sys.lstat(tmp .. "/ln"))
+    local target = assert(sys.stat(tmp .. "/a"))
+    assert(link.uid == 12345 and link.gid == 12345)
+    assert(target.uid == own.uid and target.gid == own.gid)
+  end
 end
 
 --- dumpable returns whether this process may be dumped, 0, 1 or 2,

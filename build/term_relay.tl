@@ -228,7 +228,9 @@ local class Restoring
     local _, _ = sys.close(self.master)
     -- The caller's typed-ahead input is discarded, not its output queue,
     -- which can still hold the program's last bytes on a slow terminal.
-    local _, _ = sys.tcflush(self.input, "input")
+    if saved ~= nil then
+      local _, _ = sys.tcflush(self.input, "input")
+    end
   end
 end
 
