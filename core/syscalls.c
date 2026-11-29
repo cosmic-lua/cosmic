@@ -907,8 +907,23 @@ COSMIC_SYSCALL(unix_socket, 0) {
   return 1;
 }
 
+/* The processors this process may run on: on Linux those of its
+ * affinity mask (what taskset and a container's cpuset leave it), which
+ * the online count does not see; elsewhere, or where the mask cannot be
+ * read, the online count. At least one. */
 COSMIC_SYSCALL(cpu_count, 0) {
   long count = sysconf(_SC_NPROCESSORS_ONLN);
+#if defined(__linux__)
+  /* 1024 processors: glibc's cpu_set_t; the kernel refuses a mask
+   * smaller than its own, and the online count is kept then. */
+  unsigned long mask[1024 / (8 * sizeof(unsigned long))] = {0};
+  long bytes = syscall(SYS_sched_getaffinity, 0, sizeof mask, mask);
+  if (bytes > 0) {
+    long set = 0;
+    for (size_t word = 0; word < (size_t)bytes / sizeof mask[0]; word++) set += __builtin_popcountl(mask[word]);
+    if (set > 0) count = set;
+  }
+#endif
   lua_pushinteger(L, count < 1 ? 1 : (lua_Integer)count);
   return 1;
 }
