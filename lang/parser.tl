@@ -2842,6 +2842,14 @@ local function parse_expression_statement(): Ast.Stat
     local values = parse_explist()
     return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = targets, values = values }
   end
+  if (e.kind == "Call" or e.kind == "MethodCall") and S.depth == 1 and not S.decl and
+      (BINARY[S.text] ~= nil or S.text == "is" or S.text == "as") then
+    -- A call that an operator goes on from is an expression, so it may be the chunk's last.
+    local final = final_value(first, e)
+    if final ~= nil then
+      return final
+    end
+  end
   if (e.kind == "Call") then
     return { kind = "CallStat", id = 0, first = first, last = S.pos - 1, call = e }
   elseif (e.kind == "MethodCall") then
