@@ -315,6 +315,13 @@ function Match.compile(source: string): Match.Pattern?, string
       if (first.kind == "CallStat") then
         return { root = first.call, predicates = predicates }, ""
       end
+      -- A final expression parses as a `return` of it; a pattern that does not begin with `return` means the expression.
+      if first.kind == "Return" and not desugared:match("^%s*return%f[^%w_]") then
+        local value = first.values[1]
+        if value ~= nil then
+          return { root = value, predicates = predicates }, ""
+        end
+      end
       return { root = first, predicates = predicates }, ""
     end
     return nil, "<pattern>: the pattern is empty"

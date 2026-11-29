@@ -196,6 +196,17 @@ local function test_e_prints_a_returned_table_as_json(tmp: string)
   assert(no_json.code == 2 and no_json.stdout == "" and says(no_json, "not JSON"), tostring(no_json.stderr))
 end
 
+--- The last expression of a chunk is its value, as if it were written after `return`; a statement before it, or one
+--- inside a block or function, is no value.
+local function test_e_takes_the_last_expression_as_its_value(tmp: string)
+  local sum = evaluate(tmp, "local x = 2\nx + 1")
+  assert(sum.code == 3, tostring(sum.code) .. tostring(sum.stderr))
+  local list = evaluate(tmp, 'local p = { items = { "a", "b" } }\np.items')
+  assert(list.code == 0 and list.stdout == '["a","b"]\n', tostring(list.stdout) .. tostring(list.stderr))
+  local early = evaluate(tmp, "local x = 2\nx + 1\nprint(x)")
+  assert(early.code == 4 and says(early, "not a statement"), tostring(early.stderr))
+end
+
 --- A `load` with no mode is text alone in a project, by the core and not by this check alone (core/surface.c's `load_with`
 --- forces the mode "t" and a chunk's own environment where none is passed): the bytecode of a function does not load.
 local function test_e_load_with_no_mode_does_not_load_bytecode(tmp: string)

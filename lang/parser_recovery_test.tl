@@ -409,10 +409,28 @@ local function test_a_missing_end_is_blamed_on_the_function_that_the_next_one_sh
 end
 
 local function test_a_long_expression_is_quoted_cut_in_a_message()
-  local bad = parse("(" .. ("abcdefghij + "):rep(12) .. "k) == 1")
+  local bad = parse("(" .. ("abcdefghij + "):rep(12) .. "k) == 1\nz = 1")
   assert(error_at(bad, 1).code == "not_a_statement")
   has(error_at(bad, 1).msg, "\226\128\166", "ends in an ellipsis")
   assert(#error_at(bad, 1).msg < 150, "short")
+end
+
+local function test_the_last_expression_of_the_chunk_is_its_value()
+  assert(tree(parse("local p = {}\np.items")) == '(Local "local" [(Binding "p")] _ [(Table)]) (Return [(Field (Name "p") "items")])')
+  assert(tree(parse("x + 1;")) == '(Return [(Binary "+" (Name "x") (Integer 1))])')
+  assert(tree(parse("(a or b) == 1")) == '(Return [(Binary "==" (Paren (Binary "or" (Name "a") (Name "b"))) (Integer 1))])')
+end
+
+local function test_a_call_that_an_operator_goes_on_from_may_be_the_last_expression()
+  assert(tree(parse("f(x) == 1")) == '(Return [(Binary "==" (Call (Name "f") [(Name "x")]) (Integer 1))])')
+  assert(tree(parse("o:m() .. \"s\"")):find("^%(Return %[%(Binary", 1) ~= nil)
+  assert(tree(parse("f(x)")) == '(CallStat (Call (Name "f") [(Name "x")]))')
+end
+
+local function test_an_expression_that_is_not_last_or_not_in_the_chunk_is_no_statement()
+  assert(codes(parse("x.y\nz = 1")) == "not_a_statement")
+  assert(codes(parse("do\n  x.y\nend")) == "not_a_statement")
+  assert(codes(parse("local function f()\n  x.y\nend")) == "not_a_statement")
 end
 
 local function test_what_follows_a_construct_that_was_too_deep_is_reported_again()

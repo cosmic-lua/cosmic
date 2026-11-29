@@ -1675,18 +1675,25 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
   return e
 end
 
-local function subexpression(limit: integer): Ast.Exp
-  local first = S.pos
+--- The expression at the token, with operators of priority above `limit`. `seed` is a prefix expression already
+--- read from the token `first`, which the expression goes on from.
+local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
+  local first = if seed ~= nil then seed.first else S.pos end
   local depth = S.nesting
   if depth >= MAX_NESTING then
     return too_deep(first)
   end
   S.nesting = depth + 1
   local left: Ast.Exp
-  local unary = UNARY[S.text]
-  if unary ~= nil then
+  local unary = if seed ~= nil then nil else UNARY[S.text] end
+  if seed ~= nil then
+    left = seed
+    if S.text == "is" or S.text == "as" then
+      left = finish_postfix(first, left)
+    end
+  elseif unary ~= nil then
     advance()
-    local operand = subexpression(UNARY_PRIORITY)
+    local operand = subexpression(UNARY_PRIORITY, nil)
     left = { kind = "Unary", id = 0, first = first, last = S.pos - 1, op = unary, operand = operand }
   else
     left = parse_prefix()
@@ -1706,13 +1713,13 @@ local function subexpression(limit: integer): Ast.Exp
         "call it with its arguments alone: they and the type the result is given say the type (`local v: T = f(x)`)")
     end
     advance()
-    local right = subexpression(entry.right)
+    local right = subexpression(entry.right, nil)
     left = { kind = "Binary", id = 0, first = first, last = S.pos - 1, op = entry.op, left = left, right = right }
   end
 end
 
 parse_expression = function(): Ast.Exp
-  return subexpression(0)
+  return subexpression(0, nil)
 end
 
 -- functions
@@ -2797,6 +2804,23 @@ local function parse_goto(): Ast.Stat
   return skip_junk(first, false)
 end
 
+--- The `return` that the last expression of the chunk is, if `e`, read from the token `first`, goes on to the end of
+--- the chunk: its value is the chunk's, as `return e` would give. Only the main chunk's last statement is one;
+--- `nil` for any other expression, which is no statement.
+local function final_value(first: integer, e: Ast.Exp): Ast.Stat?
+  if S.depth ~= 1 or S.decl then
+    return nil
+  end
+  local whole = if BINARY[S.text] ~= nil or S.text == "is" or S.text == "as" then subexpression(0, e) else e end
+  while S.kind == ";" do
+    advance()
+  end
+  if S.kind ~= "$EOF$" then
+    return nil
+  end
+  return { kind = "Return", id = 0, first = first, last = S.pos - 1, values = { whole } }
+end
+
 --- A call, or an assignment, which begins with a name or a parenthesis.
 local function parse_expression_statement(): Ast.Stat
   local first = S.pos
@@ -2818,12 +2842,28 @@ local function parse_expression_statement(): Ast.Stat
     local values = parse_explist()
     return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = targets, values = values }
   end
+  if (e.kind == "Call" or e.kind == "MethodCall") and S.depth == 1 and not S.decl and
+      (BINARY[S.text] ~= nil or S.text == "is" or S.text == "as") then
+    -- A call that an operator goes on from is an expression, so it may be the chunk's last.
+    local final = final_value(first, e)
+    if final ~= nil then
+      return final
+    end
+    -- Not the last: the operator and its right side are read, so the whole is an expression that is no statement.
+    report("not_a_statement", first, "`" .. quoted_text(first, S.pos - 1) .. "` is not a statement: a statement is a call or an assignment",
+      "call it, assign it (`local x = ...`), or delete it; a comparison alone does nothing")
+    return skip_junk(first, false)
+  end
   if (e.kind == "Call") then
     return { kind = "CallStat", id = 0, first = first, last = S.pos - 1, call = e }
   elseif (e.kind == "MethodCall") then
     return { kind = "CallStat", id = 0, first = first, last = S.pos - 1, call = e }
   elseif (e.kind == "Error") then
     return e
+  end
+  local final = final_value(first, e)
+  if final ~= nil then
+    return final
   end
   local b = base_of(e)
   report("not_a_statement", first, "`" .. quoted_text(b.first, b.last) .. "` is not a statement: a statement is a call or an assignment",
