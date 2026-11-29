@@ -13,11 +13,11 @@ spends money and minutes on a model, and reaches the network to do so.
 eval/ is a project of its own, as ci/ is: cosmic's own build leaves it
 out, and the release ci/cosmic-driver.pin names builds and tests it, in
 place, so its code uses the standard library alone. CI runs its tests
-and its format check on that release. To run them here:
+(checked: `--check-types`) and its format check on that release. To run them here:
 
 ```sh
 cd eval
-../bin/cosmic-bootstrap test
+../bin/cosmic-bootstrap test --check-types
 ../bin/cosmic-bootstrap fix --check .
 ```
 
