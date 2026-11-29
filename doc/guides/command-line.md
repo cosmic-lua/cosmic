@@ -20,6 +20,9 @@ that tree does: `require("util")` reads `util.tl` (or `util/init.tl`),
 which is checked with the chunk. Nothing is bound for it. The words after
 the chunk are its `...`, each a `string?`, and an integer it returns is
 the exit code. A table it returns is printed as JSON, and it exits 0.
+The last expression of the chunk is what it returns, as if `return` stood
+before it: `cosmic -e 'local x = 2 ; x + 1'` exits 3. A file does the same
+(the language guide says where an expression may stand as a statement).
 A name the chunk never uses is let pass: a run is not a review, and
 `cosmic fix` still refuses it in a file.
 
