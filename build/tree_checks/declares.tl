@@ -66,7 +66,9 @@ local restricted: {string: Restriction} = {
 function tree_declares.restricted(db: Build, rules?: {string: Restriction}): {string}
   local out: mut {string} = {}
   local names: mut {string} = {}
-  for name in pairs(rules or restricted) do names[#names + 1] = name end
+  for name in pairs(rules or restricted) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     local rule = assert((rules or restricted)[name], "a name listed is one of the rules")
@@ -79,7 +81,9 @@ function tree_declares.restricted(db: Build, rules?: {string: Restriction}): {st
       return { "reading the uses: " .. tostring(trouble) }
     end
     local allowed_here: mut {string: boolean} = {}
-    for _, file in ipairs(rule.files) do allowed_here[file] = true end
+    for _, file in ipairs(rule.files) do
+      allowed_here[file] = true
+    end
     for _, row in ipairs(rows) do
       if allowed_here[row:text(1)] ~= true then
         out[#out + 1] = row:text(1) .. ":" .. tostring(row:integer(2)) .. ": " .. name .. " is used outside " ..
@@ -88,7 +92,9 @@ function tree_declares.restricted(db: Build, rules?: {string: Restriction}): {st
     end
   end
   if rules == nil then
-    for _, line in ipairs(tree_declares.requirers(db)) do out[#out + 1] = line end
+    for _, line in ipairs(tree_declares.requirers(db)) do
+      out[#out + 1] = line
+    end
   end
   return out
 end
@@ -131,7 +137,9 @@ function tree_declares.requirers(db: Build, rules?: {string: Restriction}): {str
       return { "reading the imports: " .. tostring(trouble) }
     end
     local allowed_here: mut {string: boolean} = {}
-    for _, module in ipairs(rule.files) do allowed_here[module] = true end
+    for _, module in ipairs(rule.files) do
+      allowed_here[module] = true
+    end
     for _, row in ipairs(rows) do
       if allowed_here[row:text(1)] ~= true then
         out[#out + 1] = row:text(1) .. ": requires " .. name .. ", which only " .. table.concat(rule.files, ", ") ..
@@ -155,7 +163,9 @@ function tree_declares.declarations(db: Build): {string}
     return { "reading the declarations: " .. tostring(trouble) }
   end
   local declared: mut {string:boolean} = {}
-  for _, row in ipairs(rows) do declared[row:text(1)] = true end
+  for _, row in ipairs(rows) do
+    declared[row:text(1)] = true
+  end
   local out: mut {string} = {}
   for _, row in ipairs(rows) do
     for _, name in ipairs(closure_store.required_by(row:text(2))) do

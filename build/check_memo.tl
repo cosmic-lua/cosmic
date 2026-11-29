@@ -181,7 +181,9 @@ local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}
   local seen: mut {string: boolean} = {}
   local names: mut {string} = {}
   local stack: mut {string} = {}
-  for _, root in ipairs(roots) do stack[#stack + 1] = root end
+  for _, root in ipairs(roots) do
+    stack[#stack + 1] = root
+  end
   while #stack > 0 do
     local name = assert(table.remove(stack))
     if seen[name] ~= true then
@@ -189,7 +191,9 @@ local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}
       names[#names + 1] = name
       local needs, trouble = reads.requires(name)
       if needs == nil then return nil, name .. ": " .. trouble end
-      for _, need in ipairs(needs) do stack[#stack + 1] = need end
+      for _, need in ipairs(needs) do
+        stack[#stack + 1] = need
+      end
     end
   end
   table.sort(names)
@@ -220,7 +224,9 @@ function check_memo.code_of(reads: check_memo.Reads): string?, string
   local parts, trouble = closure_parts(reads, { "build.fix" })
   if parts == nil then return nil, trouble end
   local all: mut {string} = {}
-  for _, part in ipairs(parts) do all[#all + 1] = part end
+  for _, part in ipairs(parts) do
+    all[#all + 1] = part
+  end
   all[#all + 1] = "core " .. reads.core
   return Hash.hex_sha256(table.concat(all, "\n")), ""
 end
@@ -281,7 +287,9 @@ local function settle(open: Shared, kind: string, now_ns: integer): boolean
   local db = open.db
   local keys: mut {string} = {}
   local rows = open.owed[kind] or {}
-  for key in pairs(rows) do keys[#keys + 1] = key end
+  for key in pairs(rows) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   for _, key in ipairs(keys) do
     local ok, _ = db:run("INSERT OR REPLACE INTO " .. shared_table .. " (code, kind, key, value, used_ns) " ..
@@ -497,23 +505,33 @@ function check_memo.closure_salt(db: Sqlite.Handle, modules: {string}, version: 
     requires[row:text(1)] = list
   end
   local hash_of: mut {string: string} = {}
-  for _, row in ipairs(hashes) do hash_of[row:text(1)] = row:text(2) end
+  for _, row in ipairs(hashes) do
+    hash_of[row:text(1)] = row:text(2)
+  end
   local reached: mut {string: boolean} = {}
   local stack: mut {string} = {}
-  for _, name in ipairs(modules) do stack[#stack + 1] = name end
+  for _, name in ipairs(modules) do
+    stack[#stack + 1] = name
+  end
   while #stack > 0 do
     local name = assert(stack[#stack])
     stack[#stack] = nil
     if reached[name] == nil then
       reached[name] = true
-      for _, required in ipairs(requires[name] or {}) do stack[#stack + 1] = required end
+      for _, required in ipairs(requires[name] or {}) do
+        stack[#stack + 1] = required
+      end
     end
   end
   local names: mut {string} = {}
-  for name in pairs(reached) do names[#names + 1] = name end
+  for name in pairs(reached) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local parts: mut {string} = {}
-  for _, name in ipairs(names) do parts[#parts + 1] = name .. "=" .. (hash_of[name] or "") end
+  for _, name in ipairs(names) do
+    parts[#parts + 1] = name .. "=" .. (hash_of[name] or "")
+  end
   parts[#parts + 1] = version
   return Hash.hex_sha256(table.concat(parts, "\0")), ""
 end

@@ -325,7 +325,9 @@ local ESCAPES <const>: {string:string} = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"
   ["\t"] = "\\t" }
 
 local HEX <const>: mut {string:string} = {}
-for byte = 0, 255 do HEX[string.char(byte)] = ("%02x"):format(byte) end
+for byte = 0, 255 do
+  HEX[string.char(byte)] = ("%02x"):format(byte)
+end
 
 --- A float or double in the fewest digits that read back as `bits`, where it is 0 or of a magnitude from 1e-6 to
 --- 1e15; else the bits in hexadecimal, as an integer kept in a fixed field almost always falls outside that.

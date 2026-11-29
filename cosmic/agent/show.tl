@@ -65,7 +65,9 @@ local MOST_LINES <const> = 12
 local function lines_of(text: string): {string}
   local out: mut {string} = {}
   if text == "" then return out end
-  for line in (text .. "\n"):gmatch("(.-)\n") do out[#out + 1] = line end
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    out[#out + 1] = line
+  end
   if #out > 1 and out[#out] == "" then out[#out] = nil end
   return out
 end
@@ -108,7 +110,9 @@ local function fenced(err: function(line: string), info: string, lines: {string}
   end
   local fence = string.rep("`", ticks)
   err(fence .. info)
-  for _, line in ipairs(shown) do err(line) end
+  for _, line in ipairs(shown) do
+    err(line)
+  end
   if #lines > most then err("... " .. String.counted(#lines - most, "more line")) end
   err(fence)
 end
@@ -167,7 +171,9 @@ local function edited(put: function(line: string), path: string, made: {AgentEdi
   local diff: mut {string} = {}
   for _, r in ipairs(made) do
     diff[#diff + 1] = "@@"
-    for _, line in ipairs(Show.diff(r.old, r.new)) do diff[#diff + 1] = line end
+    for _, line in ipairs(Show.diff(r.old, r.new)) do
+      diff[#diff + 1] = line
+    end
   end
   fenced(put, "diff", diff, "", MOST_LINES)
 end
@@ -232,7 +238,9 @@ function Show.text(out: function(line: string), err: function(line: string), lay
     if e.kind == "text" then
       if e.calls == true then err(e.text) else out(e.text) end
     elseif e.kind == "tool" then
-      for _, line in ipairs(Show.call(e.name, e.input, layout)) do err(line) end
+      for _, line in ipairs(Show.call(e.name, e.input, layout)) do
+        err(line)
+      end
     elseif e.kind == "result" then
       if e.result.is_error then
         fenced(err, "error", lines_of(e.result.text), "", MOST_LINES)
@@ -353,7 +361,9 @@ function Show.session(history: Sessions.History, options?: Show.SessionOptions):
         table.insert(out, safe(p.text))
       elseif p.kind == "thinking" then
         local quoted: mut {string} = {}
-        for _, line in ipairs(lines_of(safe(p.text))) do table.insert(quoted, "> " .. line) end
+        for _, line in ipairs(lines_of(safe(p.text))) do
+          table.insert(quoted, "> " .. line)
+        end
         table.insert(out, table.concat(quoted, "\n"))
       elseif p.kind == "tool_use" then
         table.insert(out, "Call `" .. safe(p.name or "?"):gsub("[`\n]", " ") .. "`:")

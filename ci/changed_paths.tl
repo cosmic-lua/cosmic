@@ -100,7 +100,9 @@ function ChangedPaths.live_git(env: {string:string}): ChangedPaths.Git
   return function(argv: {string}, seconds: integer): ChangedPaths.Ran
     if git == nil then return { ok = false, output = "" } end
     local words: mut {string} = { git }
-    for _, word in ipairs(argv) do words[#words + 1] = word end
+    for _, word in ipairs(argv) do
+      words[#words + 1] = word
+    end
     local timeout_ns: integer? = nil
     if seconds > 0 then timeout_ns = Clock.seconds(seconds) end
     -- The driver runs from a staged copy of ci/, which is no repository: git runs in the checkout.

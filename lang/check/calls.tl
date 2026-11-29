@@ -1268,7 +1268,9 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
           for _, u in ipairs(waived) do
             said[#said + 1] = u.message
             fixes[#fixes + 1] = u.fix
-            for _, t in ipairs(u.shown) do shown[#shown + 1] = t end
+            for _, t in ipairs(u.shown) do
+              shown[#shown + 1] = t
+            end
           end
           local message = table.concat(said, "; ")
           if unmet == nil then

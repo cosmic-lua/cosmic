@@ -59,7 +59,9 @@ function Members.in_full(view: View, query: string): {Entry}?, string
       if members == nil then
         return nil, trouble
       end
-      for _, entry in ipairs(members) do out[#out + 1] = entry end
+      for _, entry in ipairs(members) do
+        out[#out + 1] = entry
+      end
     end
     at = dot + 1
   end
@@ -90,7 +92,9 @@ function Members.by_last_name(view: View, query: string): {Entry}?, string
     if members == nil then
       return nil, trouble
     end
-    for _, entry in ipairs(members) do out[#out + 1] = entry end
+    for _, entry in ipairs(members) do
+      out[#out + 1] = entry
+    end
   end
   return out, ""
 end
@@ -164,7 +168,9 @@ function Members.uses_text(view: View, query: string): {Use}?, string
     if answered == nil then
       return nil, answered_trouble
     end
-    for _, entry in ipairs(answered) do members[#members + 1] = entry end
+    for _, entry in ipairs(answered) do
+      members[#members + 1] = entry
+    end
   end
   for _, entry in ipairs(members) do
     local used, used_trouble = used_as(view, entry)
@@ -178,7 +184,9 @@ function Members.uses_text(view: View, query: string): {Use}?, string
     if more == nil then
       return nil, more_trouble
     end
-    for _, use in ipairs(more) do found[#found + 1] = use end
+    for _, use in ipairs(more) do
+      found[#found + 1] = use
+    end
   end
   local out: mut {Use} = {}
   local seen: mut {string: boolean} = {}

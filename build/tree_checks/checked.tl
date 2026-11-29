@@ -569,7 +569,9 @@ local function fanned(build: Driver.Build, tree: Tree, rows: {DeclareFile}, bodi
       if text ~= nil then out[#out + 1] = { "A", row.file, text } end
     end)
     for module, list in pairs(of_module) do
-      for _, text in ipairs(list) do out[#out + 1] = { "P", module, text } end
+      for _, text in ipairs(list) do
+        out[#out + 1] = { "P", module, text }
+      end
     end
     local t = build.timing
     local times = { "T", tostring(t.prepare), tostring(t.lower), tostring(t.check) }
@@ -616,7 +618,9 @@ local function fanned(build: Driver.Build, tree: Tree, rows: {DeclareFile}, bodi
     problems[#problems + 1] = assert(build.problems[at], "an index within the list is a problem")
   end
   for _, module in ipairs(TreeProgram.ordered(tree.index, modules)) do
-    for _, text in ipairs(of_module[module] or {}) do problems[#problems + 1] = text end
+    for _, text in ipairs(of_module[module] or {}) do
+      problems[#problems + 1] = text
+    end
   end
   return { texts = texts, problems = problems }
 end
@@ -901,7 +905,9 @@ function tree_checked.untyped(root: string, memo?: Sqlite.Handle, marking?: Ceil
       end
       local read = SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(tree.index))
       local kept: mut {string} = { tostring(read.untyped) }
-      for _, line in ipairs(read.untyped_lines) do kept[#kept + 1] = tostring(line) end
+      for _, line in ipairs(read.untyped_lines) do
+        kept[#kept + 1] = tostring(line)
+      end
       return check_memo.encode({ kept })
     end)
     for _, row in ipairs(missed) do

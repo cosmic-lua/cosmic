@@ -194,7 +194,9 @@ function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string): st
     end
   end
   pick(close)
-  for _, n in ipairs(NearNames.related(name, names)) do pick(n) end
+  for _, n in ipairs(NearNames.related(name, names)) do
+    pick(n)
+  end
   local typed: mut {string} = {}
   for _, n in ipairs(picked) do
     local list = index.by_name[n]

@@ -264,7 +264,9 @@ end
 
 function Stored.as_texts(self: Stored): {string}
   local out: mut {string} = {}
-  for index = 1, #self // 2 do out[index] = self:as_text(index) or "" end
+  for index = 1, #self // 2 do
+    out[index] = self:as_text(index) or ""
+  end
   return out
 end
 
@@ -761,7 +763,9 @@ local class Statement
   function names(self): {string}
     local statement = self.statement
     local out: mut {string} = {}
-    for index = 0, statement:columns() - 1 do out[#out + 1] = statement:name(index) end
+    for index = 0, statement:columns() - 1 do
+      out[#out + 1] = statement:name(index)
+    end
     return out
   end
 

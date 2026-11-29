@@ -224,12 +224,16 @@ local function bench_encode_1000_rows(b: Bench.B)
   local item = sample_rows()
   b.bytes = #Cbor.encode(item)
   b.reset()
-  for _ = 1, b.n do local _ = Cbor.encode(item) end
+  for _ = 1, b.n do
+    local _ = Cbor.encode(item)
+  end
 end
 
 local function bench_decode_1000_rows(b: Bench.B)
   local text = Cbor.encode(sample_rows())
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Cbor.decode(text)! end
+  for _ = 1, b.n do
+    local _ = Cbor.decode(text)!
+  end
 end

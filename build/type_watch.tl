@@ -50,7 +50,9 @@ function TypeWatch.during(fn: function(), under?: string): {string}
   local function key(each: worker.Violation): string
     return each.kind .. "\0" .. each.at .. "\0" .. each.target .. "\0" .. each.actual
   end
-  for _, each in ipairs(worker.violations()) do before[key(each)] = each.count end
+  for _, each in ipairs(worker.violations()) do
+    before[key(each)] = each.count
+  end
   fn()
   local found: mut {string} = {}
   for _, each in ipairs(worker.violations()) do

@@ -116,9 +116,13 @@ local function run(p: Project, cwd: string, args: {string}, extra?: {string:stri
     CALLS = p.calls, DOWNLOAD_SOURCE = p.release, OTHER_SOURCE = p.tmp .. "/other",
     RAN_OTHER = p.tmp .. "/ran other",
   }
-  for name, value in pairs(extra or {}) do env[name] = value end
+  for name, value in pairs(extra or {}) do
+    env[name] = value
+  end
   local argv = { p.launcher }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local result, trouble = Child.run(argv, { cwd = cwd, env = env, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(20) })
   return (assert(result, trouble))

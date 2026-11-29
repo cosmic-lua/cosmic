@@ -170,7 +170,9 @@ function relay_config.proxy_env(loopback: {string}, port?: integer, token?: stri
   if relay_config.naming(targets, "127.0.0.1") == "" then keep("localhost") end
   keep("127.0.0.1")
   keep("::1")
-  for _, address in ipairs(loopback) do keep(address) end
+  for _, address in ipairs(loopback) do
+    keep(address)
+  end
   local skipped = table.concat(direct, ",")
   return {
     HTTPS_PROXY = http, https_proxy = http, HTTP_PROXY = http, http_proxy = http,
@@ -195,7 +197,9 @@ end
 --- A 32-digit hex address of /proc/self/net/if_inet6 as colon-separated groups.
 local function grouped(hex: string): string
   local groups: mut {string} = {}
-  for i = 1, 32, 4 do groups[#groups + 1] = hex:sub(i, i + 3) end
+  for i = 1, 32, 4 do
+    groups[#groups + 1] = hex:sub(i, i + 3)
+  end
   return table.concat(groups, ":")
 end
 

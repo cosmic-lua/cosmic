@@ -385,7 +385,9 @@ end
 
 local function area_names(): string
   local names: mut {string} = {}
-  for _, area in ipairs(Todos.AREAS) do names[#names + 1] = area.name end
+  for _, area in ipairs(Todos.AREAS) do
+    names[#names + 1] = area.name
+  end
   return table.concat(names, ", ")
 end
 
@@ -517,7 +519,9 @@ function Todos.similar(db: Sqlite.Handle, todo: Todos.Todo, least: number, limit
     ({Todos.Todo}) | (nil, Failure)
   local mine = words(gist(todo))
   local terms: mut {string} = {}
-  for word in pairs(mine) do terms[#terms + 1] = '"' .. word .. '"' end
+  for word in pairs(mine) do
+    terms[#terms + 1] = '"' .. word .. '"'
+  end
   table.sort(terms, function(a: string, b: string): boolean return a < b end)
   local out: mut {Todos.Todo} = {}
   if #terms == 0 then return out end
@@ -559,8 +563,12 @@ function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct:
     part_of = "", blocked_by = "", code_ref = draft.code_ref,
   }
   local problems: mut {string} = {}
-  for _, line in ipairs(Todos.problems(todo)) do problems[#problems + 1] = line end
-  for _, line in ipairs(Todos.new_problems(todo)) do problems[#problems + 1] = line end
+  for _, line in ipairs(Todos.problems(todo)) do
+    problems[#problems + 1] = line
+  end
+  for _, line in ipairs(Todos.new_problems(todo)) do
+    problems[#problems + 1] = line
+  end
   if #problems > 0 then return { similar = {}, problems = problems } end
   local result: Todos.Added = { similar = {}, problems = {} }
   local ok, why = db:transact(function(): (true) | (nil, Failure)
@@ -595,7 +603,9 @@ function Todos.find(db: Sqlite.Handle, title: string): ({Todos.Todo}) | (nil, Fa
   local rows, why = db:rows(SELECT .. " WHERE title = ?1", { title })
   if rows == nil then return nil, why end
   local out: mut {Todos.Todo} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = todo_of(row) end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = todo_of(row)
+  end
   return out
 end
 
@@ -612,7 +622,9 @@ function Todos.list(db: Sqlite.Handle, kind: string, state: string, area: string
     { kind, state, nullable(area) })
   if rows == nil then return nil, why end
   local out: mut {Todos.Todo} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = todo_of(row) end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = todo_of(row)
+  end
   return out
 end
 
@@ -621,13 +633,17 @@ end
 --- @param query words to search for
 function Todos.search(db: Sqlite.Handle, query: string): ({Todos.Todo}) | (nil, Failure)
   local terms: mut {string} = {}
-  for word in query:lower():gmatch("[%a%d]+") do terms[#terms + 1] = '"' .. word .. '"' end
+  for word in query:lower():gmatch("[%a%d]+") do
+    terms[#terms + 1] = '"' .. word .. '"'
+  end
   if #terms == 0 then return {} end
   local rows, why = db:rows(SELECT .. " WHERE id IN (SELECT rowid FROM todo_fts WHERE todo_fts MATCH ?1 " ..
       "ORDER BY bm25(todo_fts) LIMIT 50)", { table.concat(terms, " ") })
   if rows == nil then return nil, why end
   local out: mut {Todos.Todo} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = todo_of(row) end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = todo_of(row)
+  end
   return out
 end
 
@@ -793,12 +809,16 @@ function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.
       "AND impact > 0 AND (?1 IS NULL OR group_name = ?1) ORDER BY created_at, id", { nullable(group) })
   if rows == nil then return nil, why end
   local found: mut {Todos.Todo} = {}
-  for _, row in ipairs(rows) do found[#found + 1] = todo_of(row) end
+  for _, row in ipairs(rows) do
+    found[#found + 1] = todo_of(row)
+  end
   table.sort(found, function(a: Todos.Todo, b: Todos.Todo): boolean
     return Todos.score(a) > Todos.score(b)
   end)
   local out: mut {Todos.Todo} = {}
-  for at = 1, math.min(limit, #found) do out[#out + 1] = found[at] end
+  for at = 1, math.min(limit, #found) do
+    out[#out + 1] = found[at]
+  end
   return out
 end
 
@@ -861,7 +881,9 @@ function Todos.members(db: Sqlite.Handle, by: string, name: string): ({Todos.Tod
       "ORDER BY created_at, id", { name })
   if rows == nil then return nil, why end
   local found: mut {Todos.Todo} = {}
-  for _, row in ipairs(rows) do found[#found + 1] = todo_of(row) end
+  for _, row in ipairs(rows) do
+    found[#found + 1] = todo_of(row)
+  end
   table.sort(found, function(a: Todos.Todo, b: Todos.Todo): boolean
     return Todos.score(a) > Todos.score(b)
   end)
@@ -880,7 +902,9 @@ end
 --- @param items the items, best first
 function Todos.brief(name: string, items: {Todos.Todo}): string
   local total = 0.0
-  for _, item in ipairs(items) do total = total + Todos.score(item) end
+  for _, item in ipairs(items) do
+    total = total + Todos.score(item)
+  end
   local title = name:gsub("%-", " ")
   local lines: mut {string} = {
     "# Brief: " .. title,

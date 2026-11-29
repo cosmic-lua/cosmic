@@ -45,7 +45,9 @@ local function invoke(program: string, root: string, tmp: string, words: {string
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["TMPDIR"] = tmp
   local argv: mut {string} = { program }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local result = assert(Child.run(argv, { cwd = root, env = env, stdout = "capture", stderr = "capture",
     process_group = true, timeout_ns = Clock.seconds(120) }))
   return result.code or -1, result.stdout or "", result.stderr or ""

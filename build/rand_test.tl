@@ -27,7 +27,9 @@ end
 
 local function run(words: {string}, stand?: Stand): Ran
   local argv: mut {string} = { "rand" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local given: Stand = stand or {}
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = rand.run(argv, {
@@ -49,7 +51,9 @@ end
 
 local function lines(text: string): {string}
   local out: mut {string} = {}
-  for line in text:gmatch("[^\n]+") do out[#out + 1] = line end
+  for line in text:gmatch("[^\n]+") do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -82,7 +86,9 @@ local function test_uuid_v4_layout_and_bits()
   end
   assert(#lines(ran.out) == 50)
   local distinct = 0
-  for _ in pairs(seen) do distinct = distinct + 1 end
+  for _ in pairs(seen) do
+    distinct = distinct + 1
+  end
   assert(distinct == 50, "entropy repeated")
   local explicit = run({ "uuid", "--v4" })
   assert(explicit.code == 0 and #lines(explicit.out) == 1)
@@ -295,7 +301,9 @@ local function test_shuffle_keeps_every_line_and_visits_every_order()
     orders[ran.out] = true
   end
   local count = 0
-  for _ in pairs(orders) do count = count + 1 end
+  for _ in pairs(orders) do
+    count = count + 1
+  end
   assert(count == 6, "saw " .. tostring(count) .. " of the 6 orders")
   local entropic = run({ "shuffle" }, { stdin = "1\n2\n3\n4\n5\n6\n7\n8\n" })
   local got = lines(entropic.out)
@@ -308,7 +316,9 @@ local function test_pick_from_entropy_gives_distinct_lines_of_the_input()
   assert(ran.code == 0, ran.err)
   local got = lines(ran.out)
   assert(#got == 3 and got[1] ~= got[2] and got[2] ~= got[3] and got[1] ~= got[3], ran.out)
-  for _, line in ipairs(got) do assert(line:match("^[a-e]$"), line) end
+  for _, line in ipairs(got) do
+    assert(line:match("^[a-e]$"), line)
+  end
 end
 
 local function test_pick_asking_for_more_lines_than_there_are_is_refused()
@@ -594,7 +604,9 @@ local function test_normal_and_gamma_count_is_bounded_like_int()
     local base: {string} = if command == "gamma" then { "gamma", "--shape", "2" } else { "normal" } end
     local function with(count: string): {string}
       local words: mut {string} = {}
-      for _, word in ipairs(base) do words[#words + 1] = word end
+      for _, word in ipairs(base) do
+        words[#words + 1] = word
+      end
       words[#words + 1] = "-n"
       words[#words + 1] = count
       return words

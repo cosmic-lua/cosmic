@@ -185,7 +185,9 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string})
     local items = item.items or {}
     local piece = head(4, #items)
     out[#out + 1] = piece
-    for _, each in ipairs(items) do write(each, sort, out) end
+    for _, each in ipairs(items) do
+      write(each, sort, out)
+    end
   elseif kind == "map" then
     local entries = item.entries or {}
     local piece = head(5, #entries)
@@ -390,7 +392,9 @@ local function read(r: Reader, depth: integer): Item
       while not at_break(r) do entry() end
     else
       if n > (#r.text - r.at + 1) // 2 then stop("a length runs past the end of the bytes") end
-      for _ = 1, n do entry() end
+      for _ = 1, n do
+        entry()
+      end
     end
     return { kind = "map", entries = entries }
   elseif major == 6 then

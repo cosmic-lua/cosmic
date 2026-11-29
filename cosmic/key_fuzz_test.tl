@@ -59,7 +59,9 @@ local function fuzz_what_a_seed_signs_verifies(): Fuzz.Target
     name = "sign then verify",
     gen = function(src: Fuzz.Source): string
       local drawn: mut {string} = {}
-      for i = 1, 32 do drawn[i] = string.char(src:int(0, 255)) end
+      for i = 1, 32 do
+        drawn[i] = string.char(src:int(0, 255))
+      end
       return table.concat(drawn) .. Fuzz.bytes(src, 300)
     end,
     check = function(input: string): boolean, string

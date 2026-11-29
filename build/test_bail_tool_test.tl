@@ -50,7 +50,9 @@ local function invoke(root: string, output: string, words: {string},
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.TMPDIR = Fs.dirname(output) -- checked: map_field
   local argv: mut {string} = { "test", "--jobs", jobs or "1" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local started = Test.cosmic(argv, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(60),

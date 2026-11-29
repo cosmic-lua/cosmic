@@ -160,7 +160,9 @@ local function test_part_headers_that_could_smuggle_are_refused()
   assert(refused(with(cd .. "\r\nContent-Transfer-Encoding: quoted-printable")):find("retired"))
   assert(parse(with(cd .. "\r\nContent-Transfer-Encoding: 8BIT")))
   local many = cd
-  for i = 1, 15 do many = many .. ("\r\nX-%d: b"):format(i) end
+  for i = 1, 15 do
+    many = many .. ("\r\nX-%d: b"):format(i)
+  end
   assert(parse(with(many)))
   assert(refused(with(many .. "\r\nX-B: c")):find("too many header lines"))
   assert(refused(with(cd .. "\r\nX-A: " .. string.rep("z", 9000))):find("longer than max_header_bytes"))
@@ -244,7 +246,9 @@ end
 
 local function test_the_part_count_is_capped()
   local text = ""
-  for i = 1, 5 do text = text .. part(('form-data; name="f%d"'):format(i), "v") end
+  for i = 1, 5 do
+    text = text .. part(('form-data; name="f%d"'):format(i), "v")
+  end
   text = text .. close_it()
   assert(#assert(parse(text, 9, { max_parts = 5 })) == 5)
   assert(refused(text, { max_parts = 4 }):find("max_parts"))

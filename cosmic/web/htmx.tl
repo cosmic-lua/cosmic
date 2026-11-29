@@ -414,7 +414,9 @@ function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | 
     events_field("trigger_after_swap", "HX-Trigger-After-Swap", reply.trigger_after_swap) or
     events_field("trigger_after_settle", "HX-Trigger-After-Settle", reply.trigger_after_settle)
   if trouble ~= nil then return nil, trouble end
-  for _, line in ipairs(lines) do Response.set_header(res, line.name, line.value) end
+  for _, line in ipairs(lines) do
+    Response.set_header(res, line.name, line.value)
+  end
   return res
 end
 
@@ -453,7 +455,9 @@ local VARY <const>: {string} = { "HX-Request", "HX-History-Restore-Request", "HX
 function Htmx.page(req: Types.Request, content: Html.SafeHtml,
                    wrap: function(Html.SafeHtml): Html.SafeHtml): Types.Response
   local res = Response.html(if Htmx.partial(req) then content else wrap(content) end)
-  for _, token in ipairs(VARY) do Response.add_header(res, "Vary", token) end
+  for _, token in ipairs(VARY) do
+    Response.add_header(res, "Vary", token)
+  end
   if Response.header(res, "Cache-Control") == nil then
     Response.set_header(res, "Cache-Control", "no-cache")
   end

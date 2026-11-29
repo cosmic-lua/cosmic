@@ -38,7 +38,9 @@ local function touches(actions: {string}): function(input: Tools.Object, cwd: st
     if not path is string then return {} end
     local full = if path:sub(1, 1) == "/" then path else cwd .. "/" .. path end
     local out: mut {Tools.Touch} = {}
-    for _, action in ipairs(actions) do out[#out + 1] = { path = full, action = action } end
+    for _, action in ipairs(actions) do
+      out[#out + 1] = { path = full, action = action }
+    end
     return out
   end
 end

@@ -32,7 +32,9 @@ function seatbelt_fixture.denials(window?: string): string
     { stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(60) })
   if result == nil then return "" end
   local lines: mut {string} = {}
-  for line in (result.stdout or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in (result.stdout or ""):gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   return "\nlog: " .. table.concat(lines, "\n", math.max(1, #lines - 60), #lines)
 end
 

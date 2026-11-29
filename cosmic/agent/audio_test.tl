@@ -52,7 +52,9 @@ end
 local function test_a_prompt_takes_at_most_five_clips_and_twenty_mib()
   local clip = assert(Audio.new(WAV))
   local many: mut {Audio.Clip} = {}
-  for i = 1, Audio.MAX_COUNT do many[i] = clip end
+  for i = 1, Audio.MAX_COUNT do
+    many[i] = clip
+  end
   assert(Audio.check(many))
   many[#many + 1] = clip
   local fits, why = Audio.check(many)

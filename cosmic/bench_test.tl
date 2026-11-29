@@ -4,7 +4,9 @@ local Json = require("cosmic.json")
 --- `n` samples: `value` each, the odd ones scaled by `spread`.
 local function samples(n: integer, value: number, spread: number): {number}
   local out: mut {number} = {}
-  for i = 1, n do out[i] = if i % 2 == 1 then value * spread else value end end
+  for i = 1, n do
+    out[i] = if i % 2 == 1 then value * spread else value end
+  end
   return out
 end
 
@@ -58,7 +60,9 @@ end
 local function bench_timing_of_twenty_samples(b: Bench.B)
   local twenty = samples(20, 100, 1.1)
   b.reset()
-  for _ = 1, b.n do Bench.timing("x", 1, twenty) end
+  for _ = 1, b.n do
+    Bench.timing("x", 1, twenty)
+  end
 end
 
 local function test_a_bench_is_handed_one_operation_and_a_directory_in_a_plain_run()

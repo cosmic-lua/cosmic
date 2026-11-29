@@ -25,7 +25,9 @@ function Distance.between(a: string, b: string, reach: integer): integer
   end
   local before: {integer} = {}
   local row: mut {integer} = {}
-  for j = 0, #b do row[#row + 1] = j end
+  for j = 0, #b do
+    row[#row + 1] = j
+  end
   for i = 1, #a do
     local next_row: mut {integer} = { i }
     local least = i

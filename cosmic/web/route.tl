@@ -16,7 +16,9 @@ local function made(level: integer, methods: string | {string}, pattern: string,
   if methods is string then
     list[1] = methods
   else
-    for i, method in ipairs(methods) do list[i] = method end
+    for i, method in ipairs(methods) do
+      list[i] = method
+    end
   end
   local plain: Types.Handler
   local input: Types.RouteInput? = nil

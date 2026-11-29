@@ -78,7 +78,9 @@ local function streamed(reply: string): function(): string?, string
   local events: mut {Json.Value} = {}
   local usage: mut {string: Json.Value} = {}
   local given, _ = Json.to_object(m["usage"])
-  for k, v in pairs(given or {}) do usage[k] = v end
+  for k, v in pairs(given or {}) do
+    usage[k] = v
+  end
   local out = usage["output_tokens"]
   usage["output_tokens"] = nil
   local start: mut {string: Json.Value} = { type = "message", role = "assistant", content = Json.array({}),
@@ -93,7 +95,9 @@ local function streamed(reply: string): function(): string?, string
     local block = assert(Json.to_object(item))
     local index = i - 1
     local first: mut {string: Json.Value} = {}
-    for k, v in pairs(block) do first[k] = v end
+    for k, v in pairs(block) do
+      first[k] = v
+    end
     local deltas: mut {Json.Value} = {}
     local kind = block["type"]
     if kind == "text" then
@@ -271,7 +275,9 @@ function agent_fixture.kept(replies: {Json.Value}, messages?: {Json.Value}, mode
     base_url = "https://api.test", system = "", cwd = "/", send = a.send, messages = messages,
     tools = { Tools.find(Tools.all(), "run")!, agent_fixture.SAY },
     db = db, id = assert(Sessions.start(db, "/", "m", 0)) })
-  for _, m in ipairs(messages or {}) do assert(Sessions.add(db, assert(s.id), m, "m")) end
+  for _, m in ipairs(messages or {}) do
+    assert(Sessions.add(db, assert(s.id), m, "m"))
+  end
   return { session = s, api = a, db = db }
 end
 

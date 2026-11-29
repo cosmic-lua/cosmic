@@ -303,7 +303,9 @@ local function fuzz_a_one_column_file_reads_back_its_rows(): Fuzz.Target
     check = function(input: string): boolean, string
       local values = Fuzz.unpack(input)
       local records: mut {{string}} = { { "h" } }
-      for _, value in ipairs(values) do records[#records + 1] = { value } end
+      for _, value in ipairs(values) do
+        records[#records + 1] = { value }
+      end
       local text = encode(records, ",")
       local rows, why = rows_of(text)
       if rows == nil then return false, "rows refused its own text: " .. why end
@@ -355,7 +357,9 @@ local function fuzz_blank_lines_count_by_the_headers_width(): Fuzz.Target
       if last > 0 and blanks - (#lines - last) > 0 then Fuzz.label("interior") end
       if #lines > last then Fuzz.label("trailing") end
       local wide: mut {string} = {}
-      for index, line in ipairs(lines) do wide[index] = if line == "" then "" else "x,y" end end
+      for index, line in ipairs(lines) do
+        wide[index] = if line == "" then "" else "x,y" end
+      end
       local two = rows_of("h,g\n" .. table.concat(wide, "\n") .. (if #lines > 0 then "\n" else "" end))
       if two == nil or #two ~= #lines - blanks then
         return false, "two columns did not skip the blanks"
@@ -415,7 +419,9 @@ local function fuzz_each_row_is_at_the_line_its_record_was_written_on(): Fuzz.Ta
           if width == 0 then width = #fields end
           local texts: mut {string} = {}
           local options: Csv.FieldOptions = { delimiter = delimiter, quote_empty = width == 1 }
-          for at = 1, width do texts[at] = Csv.encode_field(fields[at] or "", options) end
+          for at = 1, width do
+            texts[at] = Csv.encode_field(fields[at] or "", options)
+          end
           local record = table.concat(texts, delimiter)
           if #out > 1 then
             expected[#expected + 1] = line
@@ -438,7 +444,9 @@ local function fuzz_each_row_is_at_the_line_its_record_was_written_on(): Fuzz.Ta
         return false, tostring(#made.lines) .. " lines, " .. tostring(#made.rows) .. " rows, " .. tostring(#expected) .. " written"
       end
       local starts: mut {integer} = { #Array.at(out, 1) + 1 }
-      for at in text:gmatch("\n()") do starts[#starts + 1] = at end
+      for at in text:gmatch("\n()") do
+        starts[#starts + 1] = at
+      end
       local previous: integer? = nil
       for number, began in ipairs(made.lines) do
         if began ~= expected[number] then

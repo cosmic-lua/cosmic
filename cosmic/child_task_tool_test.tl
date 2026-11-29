@@ -35,7 +35,9 @@ end
 local function reloaded(alter: function({string: any})): Entry
   local real = require("cosmic.internal.process") as mut {string: any} -- cast: to replace members by name -- checked: cast_refused
   local copy: mut {string: any} = {}
-  for name, value in pairs(real) do copy[name] = value end
+  for name, value in pairs(real) do
+    copy[name] = value
+  end
   alter(copy)
   local changed: mut {string: any} = {}
   for name, value in pairs(copy) do
@@ -49,7 +51,9 @@ local function reloaded(alter: function({string: any})): Entry
       real[name] = value
     end
     local ok, err = pcall(call)
-    for name, value in pairs(before) do real[name] = value end
+    for name, value in pairs(before) do
+      real[name] = value
+    end
     if not ok then error(err, 0) end
   end
   return {
@@ -686,7 +690,9 @@ local function test_two_tasks_settle_one_child_once()
         answers[i] = result
       end)
     end
-    for _, task in ipairs(tasks) do assert(task:join()) end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
     local third <close> = assert(Child.start(lua(sleep(100))))
     local waiter = Poll.spawn(function() answers[3] = assert(third:wait()) end)
     local closer = Poll.spawn(function()

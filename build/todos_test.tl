@@ -133,7 +133,9 @@ local function test_a_near_miss_of_the_spelling_is_found_apart()
   })
   local found = todo_scan.misses(source)
   local said: mut {string} = {}
-  for _, miss in ipairs(found) do said[#said + 1] = tostring(miss.line) .. " " .. miss.spelling end
+  for _, miss in ipairs(found) do
+    said[#said + 1] = tostring(miss.line) .. " " .. miss.spelling
+  end
   assert(table.concat(said, "|") == "1 TODO(perf):|2 FIXME:|3 TODO|9 TODO()|13 TODO", table.concat(said, "|"))
   assert(#todo_scan.scan(source) == 1)
 end
@@ -253,7 +255,9 @@ local function test_a_tree_in_no_repository_starts_no_git(tmp: string)
     end
   end
   local ok, listing = pcall(todos.list, handle.db, root)
-  for name, was in pairs(stood) do calls[name] = was end
+  for name, was in pairs(stood) do
+    calls[name] = was
+  end
   assert(ok, tostring(listing))
   assert(work.close(handle))
   local listed = listing as todos.Listing -- checked: cast_refused
@@ -514,12 +518,16 @@ local function test_search_takes_fts5_syntax_and_falls_back_to_words()
     local ranks = assert(todos.search(handle.db, query))
     -- The ranks run 1 to the count, so the lines come in rank order.
     local ids: mut {integer} = {}
-    for id in pairs(ranks) do ids[#ids + 1] = id end
+    for id in pairs(ranks) do
+      ids[#ids + 1] = id
+    end
     table.sort(ids, function(a: integer, b: integer): boolean
       return assert(ranks[a]) < assert(ranks[b])
     end)
     local out: mut {string} = {}
-    for _, id in ipairs(ids) do out[#out + 1] = assert(line_of[id]) end
+    for _, id in ipairs(ids) do
+      out[#out + 1] = assert(line_of[id])
+    end
     return out
   end
   local hits = found("ftruncate")

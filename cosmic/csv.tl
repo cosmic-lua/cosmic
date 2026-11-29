@@ -619,7 +619,9 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     return undone("the CSV holds no header")
   end
   local header: mut {string} = {}
-  for index = 2, head:count() do header[#header + 1] = head:as_text(index) or "" end
+  for index = 2, head:count() do
+    header[#header + 1] = head:as_text(index) or ""
+  end
   local keys = Csv.column_names(header)
   local reserved = { "rowid", "oid", "_rowid_" }
   for _, each in ipairs(source.reserved or {}) do

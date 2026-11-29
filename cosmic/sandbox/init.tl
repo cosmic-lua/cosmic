@@ -597,7 +597,9 @@ local function record_held(merged: Sandbox.Policy, extra: {Sandbox.Path})
       grants[#grants + 1] = { path = path, letters = grant.letters, from = grant.from }
     end
   end
-  for _, promise in ipairs(rules.calls(merged)) do grants[#grants + 1] = { calls = promise } end
+  for _, promise in ipairs(rules.calls(merged)) do
+    grants[#grants + 1] = { calls = promise }
+  end
   local held, _ = rules.merge({ grants = grants, limits = merged.limits })
   if held ~= nil then restricted[#restricted + 1] = held end
 end
@@ -913,8 +915,12 @@ end
 local function held_by_seatbelt(policy: Sandbox.Policy, kept: {integer}): (true) | (nil, Failure)
   local setup = policy.setup or {}
   local grants: mut {Sandbox.Grant} = {}
-  for _, grant in ipairs(policy.grants or {}) do grants[#grants + 1] = grant end
-  for _, grant in ipairs(runtime_grants()) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(policy.grants or {}) do
+    grants[#grants + 1] = grant
+  end
+  for _, grant in ipairs(runtime_grants()) do
+    grants[#grants + 1] = grant
+  end
   local held: Sandbox.Policy = { grants = grants,
     limits = policy.limits, setup = { user = setup.user, group = setup.group } }
   local options, resolve_trouble = seatbelt_resolve(held)
@@ -1066,7 +1072,9 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
     grants[#grants + 1] = { path = grant.path, access = grant.letters }
   end
   local promises: mut {string} = {}
-  for _, promise in ipairs(layers.calls) do promises[#promises + 1] = promise end
+  for _, promise in ipairs(layers.calls) do
+    promises[#promises + 1] = promise
+  end
   local done, held, failure = raw.restrict_self({ grants = grants, promises = promises,
     rlimits = layers.rlimits }, kept)
   if not done then

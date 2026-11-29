@@ -641,7 +641,9 @@ local function fuzz_extraction_stays_under_its_byte_limits(tmp: string): Fuzz.Ta
         local names = listed(dest)
         table.sort(names) -- checked: overload_none
         local want: mut {string} = {}
-        for i = 1, kept do want[i] = "f" .. tostring(i) end
+        for i = 1, kept do
+          want[i] = "f" .. tostring(i)
+        end
         table.sort(want)
         if table.concat(names, ",") ~= table.concat(want, ",") then
           return false, "left " .. table.concat(names, ",") .. ", not " .. table.concat(want, ",")

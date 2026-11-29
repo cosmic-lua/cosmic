@@ -455,7 +455,9 @@ local function make_handle(st: State): Session.Handle
         error("session: cannot flash that: " .. tostring(why), 0)
       end
       local list: mut {{string: Json.Value}} = {}
-      for _, each in ipairs(flashes_of(st)) do list[#list + 1] = each end
+      for _, each in ipairs(flashes_of(st)) do
+        list[#list + 1] = each
+      end
       list[#list + 1] = { kind = kind, text = cut(text, MAX_FLASH_BYTES) }
       while #list > MAX_FLASHES do table.remove(list, 1) end
       st.data.values[FLASH] = list

@@ -504,7 +504,9 @@ end
 
 local function copy(state: State): State
   local held: mut {string: Held} = {}
-  for id, h in pairs(state.held) do held[id] = h end
+  for id, h in pairs(state.held) do
+    held[id] = h
+  end
   local strings: mut {string: Pointer} = {}
   for id, s in pairs(state.strings) do
     strings[id] = { name = s.name, line = s.line, above = s.above, gone = s.gone }
@@ -830,7 +832,9 @@ local function merge(into: State, from: {State})
   local held: mut {string: Held} = {}
   local strings: mut {string: Pointer} = {}
   for _, s in ipairs(from) do
-    for id, h in pairs(s.held) do held[id] = h end
+    for id, h in pairs(s.held) do
+      held[id] = h
+    end
     for id, p in pairs(s.strings) do
       local seen = strings[id]
       if seen == nil then
@@ -1424,11 +1428,15 @@ function rules.unit(decls: {Node}, file: string,
     end
   end
   local function refer(n: Node)
-    for _, child in ipairs(n.children) do refer(child) end
+    for _, child in ipairs(n.children) do
+      refer(child)
+    end
     local r = tree.referent(n)
     if r ~= nil and r.kind == "Function" then u.refers[r.name] = true end
   end
-  for _, decl in ipairs(decls) do refer(decl) end
+  for _, decl in ipairs(decls) do
+    refer(decl)
+  end
   return u
 end
 
@@ -1501,7 +1509,9 @@ function rules.check(decls: {Node}, file: string,
     releasing = releasing(fns), truthful = truthful(fns),
     shapes = failure_shapes(fns) }
   local byname: mut {string: Function} = {}
-  for _, fn in ipairs(fns) do byname[fn.name] = fn end
+  for _, fn in ipairs(fns) do
+    byname[fn.name] = fn
+  end
   for _, fn in ipairs(fns) do
     ctx.within = fn.name
     narrowed(ctx, fn)

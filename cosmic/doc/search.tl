@@ -63,7 +63,9 @@ function Search.ranked_examples(found: {Example}, symbol: string): {Example}
     keys[ex] = { named = if ex.name == last then 0 else 1 end, calls = -calls, first = first, size = #body }
   end
   local out: mut {Example} = {}
-  for _, ex in ipairs(found) do out[#out + 1] = ex end
+  for _, ex in ipairs(found) do
+    out[#out + 1] = ex
+  end
   table.sort(out, function(a: Example, b: Example): boolean
     local ka = assert(keys[a], "every example sorted was ranked")
     local kb = assert(keys[b], "every example sorted was ranked")
@@ -494,7 +496,9 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
   local phrase = ""
   if #words > 1 then
     local typed: mut {string} = {}
-    for word in query:gmatch("[%w_]+") do typed[#typed + 1] = word:lower() end
+    for word in query:gmatch("[%w_]+") do
+      typed[#typed + 1] = word:lower()
+    end
     binds[#binds + 1] = text(table.concat(typed, " "))
     phrase = "instr(replace(lower(d.text), char(10), ' '), ?" .. tostring(#binds) .. ") > 0 DESC, "
   end
@@ -743,7 +747,9 @@ function Search.searched(db: Sqlite.Handle, public: boolean, query: string): {En
   local function offer_sections()
     if not offered and (kept == AHEAD or kept == #from_docs) then
       offered = true
-      for _, entry in ipairs(from_guides) do out[#out + 1] = entry end
+      for _, entry in ipairs(from_guides) do
+        out[#out + 1] = entry
+      end
     end
   end
   offer_sections()
@@ -754,7 +760,9 @@ function Search.searched(db: Sqlite.Handle, public: boolean, query: string): {En
     kept = kept + 1
     offer_sections()
   end
-  for _, entry in ipairs(from_examples) do out[#out + 1] = entry end
+  for _, entry in ipairs(from_examples) do
+    out[#out + 1] = entry
+  end
   return out, ""
 end
 

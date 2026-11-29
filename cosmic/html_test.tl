@@ -106,7 +106,9 @@ local function test_concat_joins_in_order()
   assert(Html.raw(Html.concat(parts)) == "<p>a &lt; b</p>")
   assert(Html.raw(Html.concat({})) == "")
   local many: mut {Html.SafeHtml} = {}
-  for i = 1, 500 do many[i] = Html.trust(tostring(i) .. ",") end
+  for i = 1, 500 do
+    many[i] = Html.trust(tostring(i) .. ",")
+  end
   assert(Html.raw(Html.concat(many)):sub(1, 8) == "1,2,3,4,")
   assert(#Html.raw(Html.concat(many)) == 1892)
 end
@@ -115,7 +117,9 @@ end
 --- A table of the values given, as a sequence, with its type forgotten.
 local function table_of(...: any): {any: any} -- declared: key_type
   local out: mut {any: any} = {} -- declared: key_type
-  for index, value in ipairs({ ... }) do out[index] = value end
+  for index, value in ipairs({ ... }) do
+    out[index] = value
+  end
   return out
 end
 
@@ -847,15 +851,21 @@ local BENCH_TAGGED <const> = string.rep("<a href=\"x?a=1&b=2\">Tom & 'Jerry'</a>
 
 local function bench_escape_plain_45_kb(b: Bench.B)
   b.bytes = #BENCH_PLAIN
-  for _ = 1, b.n do local _ = Html.escape(BENCH_PLAIN) end
+  for _ = 1, b.n do
+    local _ = Html.escape(BENCH_PLAIN)
+  end
 end
 
 local function bench_escape_markup_40_kb(b: Bench.B)
   b.bytes = #BENCH_TAGGED
-  for _ = 1, b.n do local _ = Html.escape(BENCH_TAGGED) end
+  for _ = 1, b.n do
+    local _ = Html.escape(BENCH_TAGGED)
+  end
 end
 
 local function bench_escape_attr_markup_40_kb(b: Bench.B)
   b.bytes = #BENCH_TAGGED
-  for _ = 1, b.n do local _ = Html.escape_attr(BENCH_TAGGED) end
+  for _ = 1, b.n do
+    local _ = Html.escape_attr(BENCH_TAGGED)
+  end
 end

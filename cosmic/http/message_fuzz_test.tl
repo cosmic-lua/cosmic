@@ -74,7 +74,9 @@ end
 --- A header map as text, names in order.
 local function listed(headers: {string:string}, values: {string:{string}}): string
   local names: mut {string} = {}
-  for name in pairs(headers) do names[#names + 1] = name end
+  for name in pairs(headers) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local out: mut {string} = {}
   for _, name in ipairs(names) do
@@ -353,7 +355,9 @@ local function fuzz_any_split_reads_the_same(): Fuzz.Target
       local cut = transcript(data, sizes, kind, protocol)
       if whole ~= cut then return false, "whole:\n" .. whole .. "\ncut:\n" .. cut end
       local bytewise: mut {integer} = {}
-      for i = 1, #data do bytewise[i] = 1 end
+      for i = 1, #data do
+        bytewise[i] = 1
+      end
       local single = transcript(data, bytewise, kind, protocol)
       if whole ~= single then
         return false, "whole:\n" .. whole .. "\na byte at a time:\n" .. single
@@ -481,7 +485,9 @@ local function fuzz_a_written_message_reads_back(): Fuzz.Target
       end
       if ordered then
         local lines: mut {string} = {}
-        for _, field in ipairs(fields) do lines[#lines + 1] = field.name .. ": " .. field.value end
+        for _, field in ipairs(fields) do
+          lines[#lines + 1] = field.name .. ": " .. field.value
+        end
         if body ~= nil and not bodiless then
           lines[#lines + 1] = "Content-Length: " .. tostring(#body)
         end

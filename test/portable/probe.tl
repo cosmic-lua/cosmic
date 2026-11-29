@@ -115,7 +115,9 @@ local function verify_verdicts(argv: {string}): integer
     distinct[line] = true
   end
   local distinct_count = 0
-  for _ in pairs(distinct) do distinct_count = distinct_count + 1 end
+  for _ in pairs(distinct) do
+    distinct_count = distinct_count + 1
+  end
   assert(#keys == 4 and #lines == 4 and distinct_count == 3 and lines[2] == lines[1],
     "identity fixture: expected four verdicts of three distinct runtimes, the second the " ..
       "first's")
@@ -187,7 +189,9 @@ function probe.main(argv: {string}): integer
   local handler = if command ~= nil then probe.commands[command] else nil end
   if handler == nil then
     local names: mut {string} = {}
-    for name in pairs(probe.commands) do names[#names + 1] = name end
+    for name in pairs(probe.commands) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     local _, _ = Fs.put(Fs.stderr, "usage: probe.tl SUBCOMMAND ARGS...\nsubcommands: " .. table.concat(names, ", ") .. "\n")
     return 2

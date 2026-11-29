@@ -32,7 +32,9 @@ end
 --- The whole name of the instance `instance` of `service`.
 local function fullname(instance: string, service: string): string
   local labels: mut {string} = { instance }
-  for _, label in ipairs((assert(Dns.labels(service)))) do labels[#labels + 1] = label end
+  for _, label in ipairs((assert(Dns.labels(service)))) do
+    labels[#labels + 1] = label
+  end
   return (assert(Dns.name(labels)))
 end
 
@@ -570,9 +572,13 @@ local function test_a_txt_record_of_odd_strings_is_kept_as_it_came()
     local found = assert(Mdns.browse(HTTP, { ...opts, limit = 2 }))
     local odd, plain = assert(found[1]), assert(found[2])
     assert(#odd.txt == #strings)
-    for i, text in ipairs(strings) do assert(odd.txt[i] == text, tostring(i)) end
+    for i, text in ipairs(strings) do
+      assert(odd.txt[i] == text, tostring(i))
+    end
     local keys = 0
-    for _ in pairs(odd.attributes) do keys = keys + 1 end
+    for _ in pairs(odd.attributes) do
+      keys = keys + 1
+    end
     assert(keys == 4, tostring(keys))
     assert(odd.attributes["flag"] == "" and odd.attributes["k"] == "v=w" and odd.attributes["bin"] == "\0\xff=")
     assert(odd.attributes["long"] == ("x"):rep(250))
@@ -682,7 +688,9 @@ local function serving_group(group: string, reply: Reply, body: function(opts: M
         local query, _ = Dns.decode(packet.data)
         -- The group carries the responder's own responses back to it.
         if query ~= nil and not query.response then
-          for _, bytes in ipairs(reply(query)) do assert(out:send(bytes, Net.udp(group, port))) end
+          for _, bytes in ipairs(reply(query)) do
+            assert(out:send(bytes, Net.udp(group, port)))
+          end
         end
       end
     end)
@@ -1001,7 +1009,9 @@ local function test_what_a_search_keeps_for_an_instance_is_within_the_bound_it_s
       local instance = ("%02d"):format(n) .. ("i"):rep(61)
       local host = ("%02d"):format(n) .. ("h"):rep(58) .. "." .. ("h"):rep(60) .. ".local"
       local strings: mut {string} = {}
-      for i = 1, 128 do strings[i] = ("k%03d=xxxx"):format(i) end
+      for i = 1, 128 do
+        strings[i] = ("k%03d=xxxx"):format(i)
+      end
       local records: mut {Dns.Record} = { pointer(HTTP, instance), srv(fullname(instance, HTTP), host, n),
         txt(fullname(instance, HTTP), strings) }
       for i = 1, 16 do
@@ -1130,7 +1140,9 @@ local function test_another_task_has_its_turns_while_a_search_reads_a_flood()
   local function reply(query: Dns.Message): {string}
     if not asks(query, HTTP, Dns.PTR) or ticks_when_sent >= 0 then return {} end
     local out: mut {string} = {}
-    for i = 1, 120 do out[i] = "x" end
+    for i = 1, 120 do
+      out[i] = "x"
+    end
     local real = response(query, described(HTTP, "Real", "real.local", 80, "192.0.2.1"))
     out[#out + 1] = real
     ticks_when_sent = ticks
@@ -1165,7 +1177,9 @@ local function test_a_flood_that_never_stops_does_not_outlast_the_time_limit()
     local flooder = Poll.spawn(function()
       local packet = assert(device:receive())
       while flooding do
-        for _ = 1, 50 do assert(device:send("x", packet.address)) end
+        for _ = 1, 50 do
+          assert(device:send("x", packet.address))
+        end
         sent = sent + 50
         assert(Clock.sleep(0))
       end
@@ -1195,7 +1209,9 @@ local function test_names_that_wait_in_vain_are_forgotten_and_make_room()
       local records: {Dns.Record} = { named }
       if pointers == 1 then
         local flood: mut {Dns.Record} = {}
-        for _, record in ipairs(pointers_to_nothing(0, 64)) do flood[#flood + 1] = record end
+        for _, record in ipairs(pointers_to_nothing(0, 64)) do
+          flood[#flood + 1] = record
+        end
         flood[#flood + 1] = named
         records = flood
       end
@@ -1302,7 +1318,9 @@ local function test_several_service_types_are_asked_in_one_message_from_one_sock
   local query = assert(questions[1])
   assert(#query.questions == 2 and asks(query, HTTP, Dns.PTR) and asks(query, IPP, Dns.PTR))
   local asked_from = 0
-  for _ in pairs(ports) do asked_from = asked_from + 1 end
+  for _ in pairs(ports) do
+    asked_from = asked_from + 1
+  end
   assert(asked_from == 1, tostring(asked_from))
 end
 
@@ -1340,14 +1358,18 @@ local function test_the_most_service_types_are_asked_in_messages_of_a_frames_siz
     local instance = assert(found[1])
     assert(#found == 1 and instance.service == last and instance.fullname == name, instance.service)
   end)
-  for _, one in ipairs(types) do assert(asked[one] == true, one) end
+  for _, one in ipairs(types) do
+    assert(asked[one] == true, one)
+  end
   assert(most > 1 and longest > 0 and longest <= 1500, ("%d questions, %d bytes"):format(most, longest))
 end
 
 local function test_a_list_that_is_no_list_of_service_types_is_refused_with_the_reason()
   local none: {string} = {}
   local many: mut {string} = {}
-  for n = 1, 33 do many[n] = ("_t%d._tcp"):format(n) end
+  for n = 1, 33 do
+    many[n] = ("_t%d._tcp"):format(n)
+  end
   for at_case, list in ipairs({ none, many, { "_http._tcp", "http" } }) do
     local found, why = Mdns.browse(list, { timeout_ns = 0 })
     assert(found == nil and why.message:find("mdns: ", 1, true) == 1, tostring(at_case) .. ": " .. tostring(why))
@@ -1896,7 +1918,9 @@ local function test_what_a_responder_cannot_publish_is_refused_with_the_reason()
   local good: Mdns.Published = { service = "_http._tcp", name = "Web", host = "web.local", port = 80,
     ipv4 = { "192.0.2.1" } }
   local addresses: mut {string} = {}
-  for n = 1, 17 do addresses[#addresses + 1] = "192.0.2." .. tostring(n) end
+  for n = 1, 17 do
+    addresses[#addresses + 1] = "192.0.2." .. tostring(n)
+  end
   local sixteen: mut {string} = {}
   local more: mut {string} = {}
   local sixteen_v6: mut {string} = {}
@@ -2003,7 +2027,9 @@ local function test_a_responder_answers_for_every_address_of_a_host_two_instance
     send_query(asker, Net.udp(LOOPBACK, port), 1, { asking("One._http._tcp.local", Dns.SRV) })
     local reply = next_response(asker)
     local seen: mut {string} = {}
-    for _, record in ipairs(reply.additionals) do seen[#seen + 1] = record.address or "" end
+    for _, record in ipairs(reply.additionals) do
+      seen[#seen + 1] = record.address or ""
+    end
     assert(table.concat(seen, " ") == "192.0.2.1 192.0.2.2 2001:db8::2", table.concat(seen, " "))
     local found = assert(Mdns.browse("_http._tcp", { ...unicast, limit = 2 }))
     assert(#found == 2 and #assert(found[1]).ipv4 == 2 and #assert(found[2]).ipv6 == 1, tostring(#found))
@@ -2071,7 +2097,9 @@ local function test_another_task_has_its_turns_while_a_responder_reads_a_flood()
         assert(Clock.sleep(0))
       end
     end)
-    for _ = 1, 120 do assert(asker:send("x", to)) end
+    for _ = 1, 120 do
+      assert(asker:send("x", to))
+    end
     send_query(asker, to, 3, { asking("second.local", Dns.A) })
     local ticks_when_sent = ticks
     local reply = next_response(asker)

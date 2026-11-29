@@ -60,8 +60,12 @@ end
 --- A grant of each of `profiles`, then `grants`.
 local function with_profiles(profiles: {string}, grants: {Sandbox.Grant}): {Sandbox.Grant}
   local out: mut {Sandbox.Grant} = {}
-  for _, profile in ipairs(profiles) do out[#out + 1] = { profile = profile } end
-  for _, grant in ipairs(grants) do out[#out + 1] = grant end
+  for _, profile in ipairs(profiles) do
+    out[#out + 1] = { profile = profile }
+  end
+  for _, grant in ipairs(grants) do
+    out[#out + 1] = grant
+  end
   return out
 end
 

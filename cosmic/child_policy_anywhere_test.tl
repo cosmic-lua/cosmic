@@ -34,7 +34,9 @@ end
 --- A grant of the program itself, which a child needs to run at all.
 local function itself(program: string, more?: {Sandbox.Grant}): mut {Sandbox.Grant}
   local grants: mut {Sandbox.Grant} = { { path = program, letters = "rx" } }
-  for _, grant in ipairs(more or {}) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(more or {}) do
+    grants[#grants + 1] = grant
+  end
   return grants
 end
 
@@ -130,7 +132,9 @@ local function test_a_policy_that_is_not_met_fails_naming_the_field(tmp: string)
   local base = itself(probe)
   local function grants(): mut {Sandbox.Grant}
     local copy: mut {Sandbox.Grant} = {}
-    for i, grant in ipairs(base) do copy[i] = grant end
+    for i, grant in ipairs(base) do
+      copy[i] = grant
+    end
     return copy
   end
   local record Unmet

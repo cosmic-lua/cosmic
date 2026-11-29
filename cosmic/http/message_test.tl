@@ -23,10 +23,14 @@ end
 --- A header map as text, names in order.
 local function listed(headers: {string:string}): string
   local names: mut {string} = {}
-  for name in pairs(headers) do names[#names + 1] = name end
+  for name in pairs(headers) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local out: mut {string} = {}
-  for _, name in ipairs(names) do out[#out + 1] = name .. "=" .. (headers[name] or "") end
+  for _, name in ipairs(names) do
+    out[#out + 1] = name .. "=" .. (headers[name] or "")
+  end
   return table.concat(out, "|")
 end
 
@@ -488,7 +492,9 @@ end
 --- within a test's time.
 local function test_a_feed_of_many_lines_is_read_in_time_linear_in_it()
   local chunks: mut {string} = { "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" }
-  for _ = 1, 200000 do chunks[#chunks + 1] = "1\r\na\r\n" end
+  for _ = 1, 200000 do
+    chunks[#chunks + 1] = "1\r\na\r\n"
+  end
   chunks[#chunks + 1] = "0\r\n\r\n"
   local read = request(table.concat(chunks))
   assert(#assert(read.request, read.reason).body == 200000)

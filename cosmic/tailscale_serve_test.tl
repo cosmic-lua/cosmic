@@ -150,7 +150,9 @@ local function answer(d: Daemon, req: Server.Request): Server.Reply
     end
     local config = assert(Json.decode_object(text))
     local stored: mut {string: Json.Value} = {}
-    for name, value in pairs(config) do stored[name] = value end
+    for name, value in pairs(config) do
+      stored[name] = value
+    end
     d.config = stored
     d.etag = d.etag + 1
     return { status = 200 }
@@ -239,7 +241,9 @@ local function test_a_serve_is_filed_under_its_stream_and_dropped_with_it(tmp: s
   end
 ]])
   local lines: mut {string} = {}
-  for line in said:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in said:gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   assert(lines[1] == "s1 box.tail1234.ts.net https://box.tail1234.ts.net/ http://box.tail1234.ts.net:8080/", lines[1])
   local mine = text_of({
     TCP = { ["443"] = { HTTPS = true }, ["8080"] = { HTTP = true },
@@ -252,7 +256,9 @@ local function test_a_serve_is_filed_under_its_stream_and_dropped_with_it(tmp: s
   })
   local whole = assert(Json.decode_object(BACKGROUND))
   local with: mut {string: Json.Value} = {}
-  for name, value in pairs(whole) do with[name] = value end
+  for name, value in pairs(whole) do
+    with[name] = value
+  end
   with["Foreground"] = { s1 = assert(Json.decode_object(mine)) }
   assert(lines[2] == text_of(with), lines[2])
   assert(lines[3] == text_of(whole), tostring(lines[3]))

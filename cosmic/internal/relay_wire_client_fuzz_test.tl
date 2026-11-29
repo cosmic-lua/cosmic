@@ -185,10 +185,14 @@ local function fuzz_a_request_the_client_writes_is_read_back_by_the_relay(): Fuz
       local host: mut {string} = {}
       local kind = src:int(0, 3)
       if kind == 0 then
-        for i = 1, 4 do host[i] = tostring(src:int(0, 255)) end
+        for i = 1, 4 do
+          host[i] = tostring(src:int(0, 255))
+        end
         return Fuzz.pack({ table.concat(host, "."), tostring(src:int(0, 65536)) })
       elseif kind == 1 then
-        for i = 1, 8 do host[i] = ("%x"):format(src:int(0, 3) == 0 and src:int(0, 65535) or 0) end -- checked: and_ternary
+        for i = 1, 8 do
+          host[i] = ("%x"):format(src:int(0, 3) == 0 and src:int(0, 65535) or 0) -- checked: and_ternary
+        end
         return Fuzz.pack({ table.concat(host, ":"), tostring(src:int(0, 65536)) })
       end
       if kind == 2 then
@@ -282,7 +286,9 @@ local function fuzz_a_username_and_password_the_client_writes_are_read_back_by_t
       end
       local reader = Wire.socks_auth_reader()
       local last: Wire.SocksAuth?
-      for at = 1, #message do last = reader:feed(message:sub(at, at)) end
+      for at = 1, #message do
+        last = reader:feed(message:sub(at, at))
+      end
       local final = assert(last, "the message has a byte")
       if final.status ~= "done" or final.password ~= password then
         return false, "a byte at a time it reads another"

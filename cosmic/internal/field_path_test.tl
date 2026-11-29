@@ -18,7 +18,9 @@ end
 
 local function test_quote_writes_what_json_quote_writes()
   local bytes: mut {string} = { "", "plain", 'a"b', "a\\b", "a\nb\0c", "\u{e9}" }
-  for byte = 0, 255 do bytes[#bytes + 1] = "x" .. string.char(byte) .. "y" end
+  for byte = 0, 255 do
+    bytes[#bytes + 1] = "x" .. string.char(byte) .. "y"
+  end
   for _, text in ipairs(bytes) do
     assert(FieldPath.quote(text) == Json.quote(text), text)
   end

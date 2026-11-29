@@ -36,7 +36,9 @@ local function check(name: string, input: string, passed: string, answered?: str
       name .. ": cut at " .. tostring(cut) .. " passed " .. string.format("%q", split_out))
   end
   local every: mut {integer} = {}
-  for cut = 1, #input do every[cut] = cut end
+  for cut = 1, #input do
+    every[cut] = cut
+  end
   local byte_out, byte_replies = pieces(input, every)
   assert(byte_out == passed and byte_replies == answered, name .. ": a byte at a time")
 end
@@ -68,7 +70,9 @@ local function test_what_passes()
     modes = "\27[?25l\27[?25h\27[?1049h\27[?1049l\27[?47h\27[?1047l\27[?2004h\27[?1h\27[?7l" ..
       "\27[?25;7h",
   }
-  for name, text in pairs(same) do check(name, text, text) end
+  for name, text in pairs(same) do
+    check(name, text, text)
+  end
   check("mixed", "a\27[1mb\27[0m\nc", "a\27[1mb\27[0m\nc")
 end
 
@@ -228,6 +232,8 @@ local function test_long_streams_are_linear()
   -- A megabyte fed a byte at a time costs a call each.
   local slow = TermFilter.new()
   local passed = 0
-  for at = 1, 100000 do passed = passed + #slow:feed(megabyte:sub(at, at)) end
+  for at = 1, 100000 do
+    passed = passed + #slow:feed(megabyte:sub(at, at))
+  end
   assert(passed == 100000)
 end

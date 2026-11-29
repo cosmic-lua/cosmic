@@ -93,7 +93,9 @@ local function requires_of(db: Sqlite.Handle, name: string): {string}
   local rows, _ = db:rows("SELECT requires FROM imports WHERE path = ?1 ORDER BY requires",
     { { text = name } })
   local names: mut {string} = {}
-  for _, row in ipairs(rows or {}) do names[#names + 1] = row:text(1) end
+  for _, row in ipairs(rows or {}) do
+    names[#names + 1] = row:text(1)
+  end
   return names
 end
 
@@ -133,7 +135,9 @@ local function worked(db: Sqlite.Handle): mut {string:string}
   local extras, _ = test_key.extras_rows(db)
   if extras ~= nil then
     local lines: mut {string} = {}
-    for i, row in ipairs(extras) do lines[i] = table.concat(row, "\t") end
+    for i, row in ipairs(extras) do
+      lines[i] = table.concat(row, "\t")
+    end
     out["stamp_extras"] = table.concat(lines, "\n")
   end
   return out
@@ -154,7 +158,9 @@ function stamps.fill(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, strin
   local rows = worked(db)
   rows[Stamp.of] = content
   local keys: mut {string} = {}
-  for key in pairs(rows) do keys[#keys + 1] = key end
+  for key in pairs(rows) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   for _, key in ipairs(keys) do
     local written, trouble = db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)",

@@ -14,7 +14,9 @@ local shared: Web.Response = { status = 200, headers = { ["Content-Type"] = "tex
 
 local function make_app(opts: Cors.Options, more?: {Web.Middleware}): Web.App
   local stack: mut {Web.Middleware} = { Cors.middleware(opts) }
-  for _, each in ipairs(more or {}) do stack[#stack + 1] = each end
+  for _, each in ipairs(more or {}) do
+    stack[#stack + 1] = each
+  end
   return Web.app{
     sink = { line = function(_self: Web.Sink, _text: string) end },
     middleware = stack,

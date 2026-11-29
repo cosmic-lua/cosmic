@@ -129,7 +129,9 @@ local function holder(steps: Json.Steps, builds: {string}, i: integer): any
   local list: mut {any: any} = if builds[i] == "h" then {} else Json.array() as {any: any} end -- declared: key_type*2 -- checked: cast_refused
   if step < 0 then
     list[1] = holder(steps, builds, i + 1)
-    for k = 2, -step do list[k] = k end
+    for k = 2, -step do
+      list[k] = k
+    end
     return list
   end
   for k = 1, step - 1 do
@@ -304,9 +306,13 @@ local function reference_children(node: Json.Match): {Json.Match}
     end
   elseif layout == "object" then
     local names: mut {string} = {}
-    for k in pairs(t) do names[#names + 1] = k as string end -- checked: cast_refused
+    for k in pairs(t) do
+      names[#names + 1] = k as string -- checked: cast_refused
+    end
     table.sort(names)
-    for _, k in ipairs(names) do child(k, t[k]) end
+    for _, k in ipairs(names) do
+      child(k, t[k])
+    end
   end
   return out
 end
@@ -331,7 +337,9 @@ local function reference_select(seg: Json.Segment, node: Json.Match, out: mut {J
     if hit then out[#out + 1] = kid end
   end
   if seg.descendant then
-    for _, kid in ipairs(kids) do reference_select(seg, kid, out) end
+    for _, kid in ipairs(kids) do
+      reference_select(seg, kid, out)
+    end
   end
 end
 
@@ -358,7 +366,9 @@ local function selection_holds(input: string): boolean, string
         -- and at every value beneath it.
         local function visit(n: Json.Match)
           reference_select({ descendant = false, kind = seg.kind, name = seg.name, index = seg.index }, n, out)
-          for _, kid in ipairs(reference_children(n)) do visit(kid) end
+          for _, kid in ipairs(reference_children(n)) do
+            visit(kid)
+          end
         end
         visit(node)
       else
@@ -370,8 +380,12 @@ local function selection_holds(input: string): boolean, string
   local found, err = Json.select(doc, q)
   if found == nil then return false, "select refused: " .. tostring(err) end
   local want, got: mut {string}, mut {string} = {}, {}
-  for i, n in ipairs(nodes) do want[i] = assert(Json.path(n.steps)) end
-  for i, m in ipairs(found) do got[i] = assert(Json.path(m.steps)) end
+  for i, n in ipairs(nodes) do
+    want[i] = assert(Json.path(n.steps))
+  end
+  for i, m in ipairs(found) do
+    got[i] = assert(Json.path(m.steps))
+  end
   local a, b = table.concat(got, " "), table.concat(want, " ")
   if a ~= b then return false, query .. " on " .. text .. ":\n got  " .. a .. "\n want " .. b end
   Fuzz.label(if #found > 0 then "selected" else "selected nothing" end)

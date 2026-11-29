@@ -42,7 +42,9 @@ test_child.register("shadowing", function(argv: {string}): integer
   -- An impostor returns its first argument, which the real loader never does.
   local impostor = string.dump(function(...: any): any return ... end)
   local names: mut {string} = { ordinary }
-  for _, name in ipairs(wrappers) do table.insert(names, name) end
+  for _, name in ipairs(wrappers) do
+    table.insert(names, name)
+  end
   for _, name in ipairs(names) do
     assert(db:run("INSERT INTO modules (path, bytecode, kind) VALUES (?1, deflate(?2), 'module')",
       { { text = name }, { blob = impostor } }))

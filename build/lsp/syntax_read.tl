@@ -150,7 +150,9 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
   if kind == "test" then
     tests = analysis.tests -- checked: view_as_mut
   elseif kind == "example" then
-    for _, example in ipairs(analysis.examples) do tests[#tests + 1] = example.name end
+    for _, example in ipairs(analysis.examples) do
+      tests[#tests + 1] = example.name
+    end
   end
   local made: SyntaxStub.Made? = nil
   if own_tree and kind == "module" and path:sub(1, 7) == "cosmic." and analysis.has_top_level_return then

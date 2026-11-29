@@ -38,7 +38,9 @@ local function test_a_sandboxed_and_an_unenforced_verdict_stand_apart(tmp: strin
   local function environments(cache: string): {string:string}, {string:string}
     local unenforced = environment(cache)
     local sandboxed: mut {string:string} = {}
-    for name, value in pairs(unenforced) do sandboxed[name] = value end
+    for name, value in pairs(unenforced) do
+      sandboxed[name] = value
+    end
     sandboxed["COSMIC_TEST_SANDBOX"] = nil
     sandboxed["UNDECLARED"] = nil
     sandboxed["OUTER_TMPDIR"] = nil

@@ -99,7 +99,9 @@ local function prepare(request: Runner.Request): Child.Options, {integer}
   local request_fds = request.fds
   if request_fds then
     local copy: mut {integer:integer | string} = {}
-    for number, fd in pairs(request_fds) do copy[number] = fd end
+    for number, fd in pairs(request_fds) do
+      copy[number] = fd
+    end
     fds = copy
   end
   local options: Child.Options = { cwd = request.cwd, process_group = true, env = request.env,

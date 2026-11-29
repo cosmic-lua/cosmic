@@ -56,7 +56,9 @@ end
 local function test_a_prompt_takes_at_most_twenty_images()
   local image = assert(Image.new(PNG))
   local many: mut {Image.Picture} = {}
-  for i = 1, Image.MAX_COUNT do many[i] = image end
+  for i = 1, Image.MAX_COUNT do
+    many[i] = image
+  end
   assert(Image.check(many))
   many[#many + 1] = image
   local fits, why = Image.check(many)
@@ -84,7 +86,9 @@ local function test_too_many_images_end_the_prompt_before_anything_is_kept()
   local k = agent_fixture.kept({ agent_fixture.text_reply("never") })
   local image = assert(Image.new(PNG))
   local many: mut {Image.Picture} = {}
-  for i = 1, Image.MAX_COUNT + 1 do many[i] = image end
+  for i = 1, Image.MAX_COUNT + 1 do
+    many[i] = image
+  end
   local ok, why = k.session:prompt("look", many)
   assert(not ok and has(why, "at most 20"), why)
   assert(#k.session.messages == 0 and #k.api.sent == 0)

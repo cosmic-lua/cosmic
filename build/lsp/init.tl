@@ -202,7 +202,9 @@ local function listen(root: string, listeners: {Net.Address}): integer
     on_stop = function(_server: Net.Server)
       open.stopping = true
       local conns: mut {Net.Conn} = {}
-      for conn in pairs(open.conns) do conns[#conns + 1] = conn end
+      for conn in pairs(open.conns) do
+        conns[#conns + 1] = conn
+      end
       for _, conn in ipairs(conns) do
         local _, _ = conn:close()
       end

@@ -101,7 +101,9 @@ local function bootstrap(tmp: string, root: string, output: string,
                          extra?: {string:string}): Child.Result
   local env: mut {string:string} = { XDG_CACHE_HOME = tmp .. "/xdg", COSMIC_BOOTSTRAP_VERIFY = "1" }
   if extra then
-    for name, value in pairs(extra) do env[name] = value end
+    for name, value in pairs(extra) do
+      env[name] = value
+    end
   end
   return call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "--raw-path" }, tmp, output, env)
 end
@@ -166,7 +168,9 @@ local function driver_context(candidate: string, runner_temp: string,
     COSMIC_WORKER = "worker",
   }
   if extra then
-    for name, value in pairs(extra) do env[name] = value end
+    for name, value in pairs(extra) do
+      env[name] = value
+    end
   end
   return env
 end
@@ -509,10 +513,16 @@ local function ran(tmp: string, program: {string}, stand_in_path: string?, argv:
   local env: mut {string:string} = { PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/missing", CALLS = tmp .. "/calls",
     XDG_CACHE_HOME = tmp .. "/xdg" }
   if stand_in_path ~= nil then env["COSMIC_BOOTSTRAP"] = stand_in_path end
-  for name, value in pairs(extra or {}) do env[name] = value end
+  for name, value in pairs(extra or {}) do
+    env[name] = value
+  end
   local words: mut {string} = {}
-  for _, word in ipairs(program) do words[#words + 1] = word end
-  for _, word in ipairs(argv) do words[#words + 1] = word end
+  for _, word in ipairs(program) do
+    words[#words + 1] = word
+  end
+  for _, word in ipairs(argv) do
+    words[#words + 1] = word
+  end
   local result = call(words, tmp, tmp .. "/s.out", env)
   return assert(Fs.read(tmp .. "/s.out")), result.ok
 end
@@ -658,7 +668,9 @@ local function test_driver_records_success_failures_timeout_and_interruption(tmp
   local ctx_env = driver_context(candidate, runner_temp)
   local function run(phase: string, timeout: string, argv: {string}): Child.Result
     local command = { runner, driver, "run", phase, timeout, "--" }
-    for _, value in ipairs(argv) do command[#command + 1] = value end
+    for _, value in ipairs(argv) do
+      command[#command + 1] = value
+    end
     return call(command, project, tmp .. "/" .. phase .. ".out", ctx_env,
       driver_timeout)
   end

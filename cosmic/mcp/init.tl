@@ -509,7 +509,9 @@ function Mcp.object_schema(properties: {string: Json.Value}, required?: {string}
   }
   if required ~= nil and #required > 0 then
     local names: mut {Json.Value} = {}
-    for _, name in ipairs(required) do names[#names + 1] = name end
+    for _, name in ipairs(required) do
+      names[#names + 1] = name
+    end
     schema["required"] = Json.array(names)
   end
   return schema
@@ -585,7 +587,9 @@ end
 --- `path` with `step` after it, a copy.
 local function extended(path: {string}, step: string): {string}
   local below: mut {string} = {}
-  for i, s in ipairs(path) do below[i] = s end
+  for i, s in ipairs(path) do
+    below[i] = s
+  end
   below[#below + 1] = step
   return below
 end
@@ -603,7 +607,9 @@ end
 function Schema.properties(props: {string: Json.Value}, reachable: boolean, path: {string}, depth: integer,
                            w: Walk): Failure?
   local names: mut {string} = {}
-  for name in pairs(props) do names[#names + 1] = name end
+  for name in pairs(props) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     local schema = props[name]
@@ -653,7 +659,9 @@ function Schema.walk(node: Json.Value, reachable: boolean, path: {string}, depth
     w.mirrors[#w.mirrors + 1] = mirror
   end
   local keys: mut {string} = {}
-  for key in pairs(object) do keys[#keys + 1] = key end
+  for key in pairs(object) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   for _, key in ipairs(keys) do
     local value = object[key]

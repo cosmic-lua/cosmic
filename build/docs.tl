@@ -194,7 +194,9 @@ local function closed_in(db: Sqlite.Handle): {string: string}
     return out
   end
   local files: mut {string} = {}
-  for _, row in ipairs(rows) do files[#files + 1] = row:text(2) end
+  for _, row in ipairs(rows) do
+    files[#files + 1] = row:text(2)
+  end
   local entries = positions.entries(files)
   local read, _ = symbols.public_modules(db)
   local recorded = read or {}
@@ -223,7 +225,9 @@ end
 --- and its options are data (a `spec` of [`Cli.verbs`]), shown and searched as the binary doing the lookup has them.
 local function verbs(): {Doc.Command}
   local names: mut {string} = {}
-  for verb in pairs(Cli.verbs) do names[#names + 1] = verb end
+  for verb in pairs(Cli.verbs) do
+    names[#names + 1] = verb
+  end
   table.sort(names)
   local out: mut {Doc.Command} = {}
   for _, verb in ipairs(names) do

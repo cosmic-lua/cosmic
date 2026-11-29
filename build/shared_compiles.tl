@@ -222,7 +222,9 @@ end
 --- The names a parse requires, a line each.
 local function packed_requires(names: {string}): string
   local out: mut {string} = {}
-  for _, name in ipairs(names) do out[#out + 1] = name .. "\n" end
+  for _, name in ipairs(names) do
+    out[#out + 1] = name .. "\n"
+  end
   return table.concat(out)
 end
 
@@ -287,8 +289,12 @@ local function prepare(db: Sqlite.Handle): boolean, string
   local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
   if not begun then return false, tostring(begin_trouble) end
   local statements: mut {string} = {}
-  for _, name in ipairs(stale) do statements[#statements + 1] = "DROP TABLE IF EXISTS " .. name end
-  for _, statement in ipairs(schema) do statements[#statements + 1] = statement end
+  for _, name in ipairs(stale) do
+    statements[#statements + 1] = "DROP TABLE IF EXISTS " .. name
+  end
+  for _, statement in ipairs(schema) do
+    statements[#statements + 1] = statement
+  end
   for _, statement in ipairs(statements) do
     local ok, statement_trouble = db:exec(statement)
     if not ok then
@@ -414,7 +420,9 @@ function shared_compiles.analyzers(cache: shared_compiles.Cache,
     { text(json_list(hashes)), { integer = #hashes } })
   if rows == nil then return nil, tostring(trouble) end
   local out: mut {string} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = row:text(1) end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = row:text(1)
+  end
   return out, ""
 end
 
@@ -659,7 +667,9 @@ local function fan(due: {importer.Module}, own_tree: boolean,
     end
   end
   local copy_of: mut {string:integer} = {}
-  for index, m in ipairs(due) do copy_of[m.path] = (index - 1) % copies + 1 end
+  for index, m in ipairs(due) do
+    copy_of[m.path] = (index - 1) % copies + 1
+  end
   return {
     look = function(m: importer.Module): importer.Shared.Compile?
       local copy = copy_of[m.path]
@@ -669,7 +679,9 @@ local function fan(due: {importer.Module}, own_tree: boolean,
       return found
     end,
     close = function()
-      for _, cache in pairs(opened) do shared_compiles.close(cache) end
+      for _, cache in pairs(opened) do
+        shared_compiles.close(cache)
+      end
       local _, _ = Fs.remove_tree(dir)
     end,
   }
@@ -722,7 +734,9 @@ local function fan_parses(count: integer,
       return nil
     end,
     close = function()
-      for _, cache in ipairs(opened) do shared_compiles.close(cache) end
+      for _, cache in ipairs(opened) do
+        shared_compiles.close(cache)
+      end
       local _, _ = Fs.remove_tree(dir)
     end,
   }

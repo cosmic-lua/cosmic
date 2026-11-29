@@ -187,7 +187,9 @@ local function test_destroy_subject_signs_a_user_out_everywhere()
     { set = {}, removed = {}, subject = "grace" }, 500, "session"))
   local anonymous = create(store, { n = 0 })
   assert(assert(SessionSqlite.destroy_subject(store, "ada")) == 3)
-  for _, id in ipairs(mine) do assert(loaded(store, id, 501, "session") == nil) end
+  for _, id in ipairs(mine) do
+    assert(loaded(store, id, 501, "session") == nil)
+  end
   assert(loaded(store, bound, 501, "session") ~= nil and loaded(store, anonymous, 501, "session") ~= nil)
   assert(assert(SessionSqlite.destroy_subject(store, "ada")) == 0)
   assert(count(db) == 2)
@@ -206,7 +208,9 @@ end
 
 local function test_sweep_deletes_expired_rows_in_bounded_batches()
   local store, db = open({ sweep_interval = 1000000 })
-  for _ = 1, 5 do create(store, { a = 1 }, 200) end
+  for _ = 1, 5 do
+    create(store, { a = 1 }, 200)
+  end
   local live = create(store, { a = 1 }, 5000)
   assert(count(db) == 6)
   assert(assert(SessionSqlite.sweep(store, 100, 2)) == 0, "nothing has expired yet")
@@ -218,7 +222,9 @@ end
 
 local function test_a_save_sweeps_expired_rows_at_most_once_per_interval()
   local store, db = open({ sweep_interval = 600, sweep_limit = 10 })
-  for _ = 1, 3 do create(store, { a = 1 }, 150) end
+  for _ = 1, 3 do
+    create(store, { a = 1 }, 150)
+  end
   assert(count(db) == 3, "saves at time 100 found nothing expired")
   assert(store:save("", fresh({}, 9000), changed({}), 1200, "session"))
   assert(count(db) == 1, "the first save past expiry swept the three")
@@ -250,7 +256,9 @@ end
 
 local function nest(levels: integer): Json.Value
   local value: Json.Value = 1
-  for _ = 1, levels do value = { value } end
+  for _ = 1, levels do
+    value = { value }
+  end
   return value
 end
 

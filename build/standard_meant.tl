@@ -69,12 +69,16 @@ local function binary_docs(): StandardMeant.Docs?
     return { index = index, exact = function(w: string): {{string}}
       local found, _ = Docs.exact(view, w)
       local rows: mut {{string}} = {}
-      for _, e in ipairs(found or {}) do rows[#rows + 1] = { e.module, e.symbol, e.kind } end
+      for _, e in ipairs(found or {}) do
+        rows[#rows + 1] = { e.module, e.symbol, e.kind }
+      end
       return rows
     end, takes = function(w: string): {{string}}
       local found, _ = Docs.taking(view, w)
       local rows: mut {{string}} = {}
-      for _, t in ipairs(found or {}) do rows[#rows + 1] = { t.module, t.symbol } end
+      for _, t in ipairs(found or {}) do
+        rows[#rows + 1] = { t.module, t.symbol }
+      end
       return rows
     end }
   end)
@@ -148,7 +152,9 @@ function StandardMeant.of(name: string, docs?: StandardMeant.Docs): {string}
       local list = taking[module] or {}
       table.sort(list)
       local shown: mut {string} = {}
-      for j = 1, math.min(#list, SHOWN) do shown[#shown + 1] = list[j] end
+      for j = 1, math.min(#list, SHOWN) do
+        shown[#shown + 1] = list[j]
+      end
       put(module, plural.count(#list, "function") .. " take a `" .. last .. "`: " .. table.concat(shown, ", ") ..
           (if #list > SHOWN then ", ..." else "" end))
     end

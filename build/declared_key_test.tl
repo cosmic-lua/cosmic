@@ -890,7 +890,9 @@ local function test_a_macos_host_is_keyed_by_its_system_version(tmp: string)
   assert(declared_key.system_sources("Linux")[2] == "/proc/sys/kernel/osrelease")
   local fake = tmp .. "/SystemVersion.plist"
   local system: mut {string} = {}
-  for _, path in ipairs(darwin) do system[#system + 1] = path == plist and fake or path end -- checked: and_ternary
+  for _, path in ipairs(darwin) do
+    system[#system + 1] = path == plist and fake or path -- checked: and_ternary
+  end
   local sources: declared_key.HostSources = {
     packages = { tmp .. "/no-packages" }, system = system, status = tmp .. "/no-status",
     cpu_features = {}, machine = "arm64", own_proc = false,
@@ -987,7 +989,9 @@ local function program_at(path: string, core: string, meta: {string:string}, byt
   assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); " ..
       "CREATE TABLE modules (path TEXT PRIMARY KEY, bytecode BLOB NOT NULL)"))
   local keys: mut {string} = {}
-  for key in pairs(meta) do keys[#keys + 1] = key end
+  for key in pairs(meta) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   for _, key in ipairs(keys) do
     assert(db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)",
@@ -1224,7 +1228,9 @@ local function projection_at(path: string, meta: {string:string}, source: string
   assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); " ..
       "CREATE TABLE modules (path TEXT PRIMARY KEY, source BLOB NOT NULL)"))
   local keys: mut {string} = {}
-  for key in pairs(meta) do keys[#keys + 1] = key end
+  for key in pairs(meta) do
+    keys[#keys + 1] = key
+  end
   table.sort(keys)
   for _, key in ipairs(keys) do
     assert(db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)", { { text = key }, { text = meta[key] } }))

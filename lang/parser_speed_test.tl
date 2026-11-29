@@ -85,7 +85,9 @@ end
 local function test_four_times_a_record_costs_about_four_times_the_time()
   four_times("a record", function(n: integer): string
     local fields: mut {string} = {}
-    for i = 1, n * 25 do fields[i] = "f" .. tostring(i) .. ": integer\n" end
+    for i = 1, n * 25 do
+      fields[i] = "f" .. tostring(i) .. ": integer\n"
+    end
     return "local record R\n" .. table.concat(fields) .. "end"
   end)
 end

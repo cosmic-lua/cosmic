@@ -1501,7 +1501,9 @@ local function dumped(file: string, kind: string, text: string, shared: boolean)
     local rows = assert(db:rows("SELECT * FROM " .. name))
     for _, row in ipairs(rows) do
       local cells: mut {string} = {}
-      for n = 1, count do cells[n] = row:as_text(n) or "" end
+      for n = 1, count do
+        cells[n] = row:as_text(n) or ""
+      end
       out[#out + 1] = name .. "|" .. table.concat(cells, "|")
     end
   end
@@ -1630,7 +1632,9 @@ local function test_the_requires_rows_of_a_text_are_the_names_the_check_reads_of
   }, "\n")
   local planned = syntax_read.plan_of("lib/shapes.tl", text, "lib.shapes", "module", false, false)
   local read: mut {string} = {}
-  for _, site in ipairs(planned.requires) do read[#read + 1] = site.name end
+  for _, site in ipairs(planned.requires) do
+    read[#read + 1] = site.name
+  end
   local rows = assert(source.requires_of(src, found, text, Hash.hex_sha256(text)))
   assert(#read == 4 and table.concat(rows, ",") == table.concat(read, ","), table.concat(rows, ",") .. " / " .. table.concat(read, ","))
   source.close(src)

@@ -176,9 +176,15 @@ local function session_of(to: verb.Io, request: Request): (McpClient.Session) | 
   if first:match("%.tl$") then
     local relaunch, _ = Proc.relaunch()
     if relaunch ~= nil then
-      for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-      for k, v in pairs(relaunch.env) do env[k] = v end
-      for number, fd in pairs(relaunch.fds) do fds[number] = fd end
+      for _, word in ipairs(relaunch.argv) do
+        argv[#argv + 1] = word
+      end
+      for k, v in pairs(relaunch.env) do
+        env[k] = v
+      end
+      for number, fd in pairs(relaunch.fds) do
+        fds[number] = fd
+      end
     else
       local exe, why = Proc.executable()
       if exe == nil then
@@ -187,7 +193,9 @@ local function session_of(to: verb.Io, request: Request): (McpClient.Session) | 
       argv[1] = exe
     end
   end
-  for _, word in ipairs(program) do argv[#argv + 1] = word end
+  for _, word in ipairs(program) do
+    argv[#argv + 1] = word
+  end
   return McpClient.spawn(argv, { env = env, fds = fds, stderr = "inherit", process_group = true,
     timeout_ns = request.timeout_ns })
 end

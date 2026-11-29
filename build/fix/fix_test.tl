@@ -136,7 +136,9 @@ local function test_a_file_outside_the_own_tree_is_checked_alone(tmp: string)
   assert(#alone == 1 and alone[1] == tmp .. "/try.tl", table.concat(alone, ", "))
   -- A file of another checkout of cosmic is laid out only: alone, it could not see its own modules.
   local other = tmp .. "/other"
-  for _, dir in ipairs({ "/core", "/build" }) do assert(Fs.mkdirs(other .. dir)) end
+  for _, dir in ipairs({ "/core", "/build" }) do
+    assert(Fs.mkdirs(other .. dir))
+  end
   assert(Fs.write(other .. "/build/importer.tl", "return {}\n"))
   local theirs = assert(chosen(own, { other .. "/build/importer.tl" }, true))
   assert(theirs.alone == nil or #theirs.alone == 0, table.concat(theirs.alone or {}, ", "))
@@ -190,7 +192,9 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
   local db = program_modules()
   local function names(files: {string}): string
     local sorted: mut {string} = {}
-    for _, file in ipairs(files) do sorted[#sorted + 1] = file end
+    for _, file in ipairs(files) do
+      sorted[#sorted + 1] = file
+    end
     table.sort(sorted)
     return table.concat(sorted, " ")
   end
@@ -538,7 +542,9 @@ end
 --- too), and none where two are; never one the tree ignores (`node_modules/`, where no git can say).
 local function test_a_path_to_no_file_is_offered_the_one_file_of_its_name(tmp: string)
   local root = assert(Fs.absolute(tmp))
-  for _, dir in ipairs({ "/bin", "/lib", "/node_modules/x" }) do assert(Fs.mkdirs(root .. dir)) end
+  for _, dir in ipairs({ "/bin", "/lib", "/node_modules/x" }) do
+    assert(Fs.mkdirs(root .. dir))
+  end
   for _, file in ipairs({ "/bin/zig.sh", "/bin/two.sh", "/lib/two.sh", "/node_modules/x/gen.txt" }) do
     assert(Fs.write(root .. file, ""))
   end
@@ -838,7 +844,9 @@ local function test_a_long_layout_diff_is_cut()
   assert(diff:find("--- a.tl\n+++ a.tl\n@@", 1, true) == 1, diff)
   assert(diff:find("\n... %d+ more lines$") ~= nil, diff)
   local count = 0
-  for _ in diff:gmatch("\n") do count = count + 1 end
+  for _ in diff:gmatch("\n") do
+    count = count + 1
+  end
   assert(count == 40, tostring(count))
 end
 

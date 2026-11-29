@@ -54,7 +54,9 @@ local function test_the_program_runs_under_the_policy_of_the_tools_and_only_itse
   -- A link in the tree that writes is the program it names, which lies outside it.
   assert(Fs.symlink(program, dir .. "/cosmic"))
   local argv: mut {string} = {}
-  for _, word in ipairs(w.argv) do argv[#argv + 1] = word end
+  for _, word in ipairs(w.argv) do
+    argv[#argv + 1] = word
+  end
   argv[1] = dir .. "/cosmic"
   local linked = Worker.new(argv)
   local through = assert(Worker.program(linked, { "--version" }, dir, p, 60 * 1000000000))

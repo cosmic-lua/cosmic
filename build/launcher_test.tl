@@ -123,7 +123,9 @@ local function test_bash_names_a_mac_with_no_uname(tmp: string)
       COSMIC_PORTABLE_CACHE = tmp .. "/cache",
       COSMIC_PORTABLE_TEST_KERNEL = tmp .. "/no-kernel",
     }
-    for name, value in pairs(env) do given[name] = value end
+    for name, value in pairs(env) do
+      given[name] = value
+    end
     return (assert(Child.run({ "/bin/sh", script }, { env = given, cwd = tmp,
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
   end

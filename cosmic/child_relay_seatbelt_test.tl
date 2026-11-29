@@ -278,7 +278,9 @@ local function flows(tmp: string): Flows
       { policy = { setup = { database = { path = database } },
         grants = { { profile = "system" }, { connect = "127.0.0.1:" .. tostring(granted) }, { connect = "localhost:" .. tostring(granted) } } },
         stdout = "capture", stderr = "capture", relay_log = log, timeout_ns = Clock.seconds(90) })
-    for _, task in ipairs(tasks) do task:cancel() end
+    for _, task in ipairs(tasks) do
+      task:cancel()
+    end
     assert(first:close())
     assert(second:close())
     local got, _ = Fs.read(log_path)

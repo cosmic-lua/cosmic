@@ -58,7 +58,9 @@ end
 
 local function test_a_module_outside_the_closure_is_not_in_the_program()
   skip_unless_sealed()
-  for _, name in ipairs(outside) do absent(name) end
+  for _, name in ipairs(outside) do
+    absent(name)
+  end
   local inside, _ = Store.bytecode("cosmic.store")
   assert(inside ~= nil, "a module of the closure is not")
   -- A `require` of a name made at run time, from a chunk of Lua: the parser refuses it in a typed file.
@@ -80,7 +82,9 @@ local class Seeker
   failure: Outcome
   function __gc(self)
     local ok, why = pcall(function()
-      for _, name in ipairs(outside) do absent(name) end
+      for _, name in ipairs(outside) do
+        absent(name)
+      end
     end)
     self.failure.value = if ok then "" else tostring(why) end
   end

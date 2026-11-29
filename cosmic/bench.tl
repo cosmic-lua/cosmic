@@ -78,7 +78,9 @@ end
 function Bench.timing(name: string, n: integer, samples: {number}, bytes?: integer): Bench.Timing
   assert(#samples > 0, "a timing needs a sample")
   local sorted: mut {number} = {}
-  for i, v in ipairs(samples) do sorted[i] = v end
+  for i, v in ipairs(samples) do
+    sorted[i] = v
+  end
   table.sort(sorted)
   local middle = (#sorted + 1) // 2
   local median = assert(sorted[middle])
@@ -106,12 +108,16 @@ end
 function Bench.compare(old: Bench.Timing, new: Bench.Timing): Bench.Comparison
   assert(#old.samples == #new.samples, "the two sides took different numbers of rounds")
   local ratios: mut {number} = {}
-  for i, o in ipairs(old.samples) do ratios[i] = assert(new.samples[i]) / o end
+  for i, o in ipairs(old.samples) do
+    ratios[i] = assert(new.samples[i]) / o
+  end
   local paired = Bench.timing(new.name, new.n, ratios)
   local low_rank, high_rank = sign_ranks(#ratios)
   assert(low_rank ~= nil and high_rank ~= nil, "a band needs at least six rounds")
   local sorted: mut {number} = {}
-  for i, r in ipairs(ratios) do sorted[i] = r end
+  for i, r in ipairs(ratios) do
+    sorted[i] = r
+  end
   table.sort(sorted)
   local low, high = assert(sorted[low_rank]), assert(sorted[high_rank])
   local verdict = if high < 1 then "faster" elseif low > 1 then "slower" else "same" end
@@ -139,7 +145,9 @@ end
 --- `samples`, with `bytes` and `gb_per_s` where it reads bytes.
 function Bench.record(t: Bench.Timing): string
   local samples: mut {Json.Value} = {}
-  for i, v in ipairs(t.samples) do samples[i] = v end
+  for i, v in ipairs(t.samples) do
+    samples[i] = v
+  end
   local out: mut {string: Json.Value} = { name = t.name, unit = "ns/op", best = t.best, median = t.median,
     n = t.n, rounds = #t.samples, samples = Json.array(samples) }
   if t.bytes > 0 then
@@ -168,7 +176,9 @@ end
 function Bench.compared_record(c: Bench.Comparison, old_binary: string, new_binary: string): string
   local function side(t: Bench.Timing, binary: string): Json.Value
     local samples: mut {Json.Value} = {}
-    for i, v in ipairs(t.samples) do samples[i] = v end
+    for i, v in ipairs(t.samples) do
+      samples[i] = v
+    end
     return { binary = binary, best = t.best, median = t.median, n = t.n, samples = Json.array(samples) }
   end
   return assert(Json.encode({ name = c.name, unit = "ns/op", rounds = #c.new.samples,

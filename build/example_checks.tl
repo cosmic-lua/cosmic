@@ -65,7 +65,9 @@ function example_checks.salt(db: Build, work: Sqlite.Handle): string?, string
       "WHERE i.file GLOB 'cosmic/*' OR i.file GLOB 'lang/*.d.tl' OR i.file GLOB 'core/*.h' ORDER BY 1, 2")
   if rows == nil then return nil, "reading the inputs: " .. tostring(trouble) end
   local parts: mut {string} = { code }
-  for _, row in ipairs(rows) do parts[#parts + 1] = row:text(1) .. "=" .. row:text(2) end
+  for _, row in ipairs(rows) do
+    parts[#parts + 1] = row:text(1) .. "=" .. row:text(2)
+  end
   return Hash.hex_sha256(table.concat(parts, "\0")), ""
 end
 
@@ -85,7 +87,9 @@ end
 local function keep(kept: example_checks.Kept?, key: string, lines: {string})
   if kept == nil then return end
   local rows: mut {{string}} = { { "E" } }
-  for _, line in ipairs(lines) do rows[#rows + 1] = { "L", line } end
+  for _, line in ipairs(lines) do
+    rows[#rows + 1] = { "L", line }
+  end
   check_memo.put(kept.memo, KIND, key, check_memo.encode(rows))
 end
 
@@ -376,7 +380,9 @@ local function examples(db: Build, options: function(): Pipeline.Options?, strin
   end
   local out: mut {string} = {}
   for i = 1, #rows do
-    for _, line in ipairs(assert(found[i])) do out[#out + 1] = line end
+    for _, line in ipairs(assert(found[i])) do
+      out[#out + 1] = line
+    end
   end
   return out
 end

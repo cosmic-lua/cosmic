@@ -42,8 +42,12 @@ local function database(rows: {{string}}, uses: {{string}},
       members[module] = true
     end
   else
-    for _, row in ipairs(rows) do members[support.nth(row, 1)] = true end
-    for _, row in ipairs(uses) do members[support.nth(row, 3)] = true end
+    for _, row in ipairs(rows) do
+      members[support.nth(row, 1)] = true
+    end
+    for _, row in ipairs(uses) do
+      members[support.nth(row, 3)] = true
+    end
   end
   for module in pairs(members) do
     assert(db:run(
@@ -198,7 +202,9 @@ local function test_the_functions_that_take_a_parameter_of_a_name_are_found()
   }, {})
   local found = assert(Doc.taking(view({ db }), "path"))
   local symbols_found: mut {string} = {}
-  for _, t in ipairs(found) do symbols_found[#symbols_found + 1] = t.module .. " " .. t.symbol end
+  for _, t in ipairs(found) do
+    symbols_found[#symbols_found + 1] = t.module .. " " .. t.symbol
+  end
   local listed = table.concat(symbols_found, ", ")
   assert(listed == "cosmic.fs Fs.basename, cosmic.fs Fs.chmod, cosmic.fs Fs.write", listed)
 end
@@ -2624,7 +2630,9 @@ local function test_a_public_source_answers_for_what_its_database_records(_: str
   }, {}, nil, { "cosmic.fs", "greet" })
   local public = assert(docs.view({ db }, { true }))
   local listed: mut {string} = {}
-  for _, summary in ipairs((assert(Doc.index(public)))) do listed[#listed + 1] = summary.module end
+  for _, summary in ipairs((assert(Doc.index(public)))) do
+    listed[#listed + 1] = summary.module
+  end
   assert(table.concat(listed, " ") == "cosmic.fs greet", table.concat(listed, " "))
   assert(#assert(Doc.lookup(public, "veil")) == 0, "a module the database does not record answers")
   assert(#assert(Doc.lookup(public, "cosmic.hidden")) == 0, "a module the database does not record is found by name")
@@ -2809,7 +2817,9 @@ local function test_a_lookup_answers_alike_with_the_indexes_or_without(dir: stri
   local plan = assert(db:rows("EXPLAIN QUERY PLAN SELECT d.symbol FROM docs d WHERE " ..
       symbols.named_where("d"), { { text = "grow" } }))
   local steps: mut {string} = {}
-  for _, row in ipairs(plan) do steps[#steps + 1] = row:text(row:count()) end
+  for _, row in ipairs(plan) do
+    steps[#steps + 1] = row:text(row:count())
+  end
   assert(table.concat(steps, "\n"):find("docs_by_last_name", 1, true) ~= nil,
     table.concat(steps, "\n"))
   local queries = { "read", "Fs.read", "grow", "Box.grow", "Box:grow", "cosmic.fs", "fs", "box",
@@ -2832,11 +2842,15 @@ local function test_a_lookup_answers_alike_with_the_indexes_or_without(dir: stri
   local names = assert(db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'docs' AND sql IS NOT NULL"))
   local present: mut {string: boolean} = {}
-  for _, row in ipairs(names) do present[row:text(1)] = true end
+  for _, row in ipairs(names) do
+    present[row:text(1)] = true
+  end
   assert(present["docs_by_last_name"] == true and present[symbols.local_index] == true, table.concat(
     (function(): {string}
       local all: mut {string} = {}
-      for name in pairs(present) do all[#all + 1] = name end
+      for name in pairs(present) do
+        all[#all + 1] = name
+      end
       return all
     end)(), " "))
   -- The fixture's handle is read-only; a writable one on its file drops
@@ -2847,7 +2861,9 @@ local function test_a_lookup_answers_alike_with_the_indexes_or_without(dir: stri
     if name:match("^cosmic%-%d+%.db$") then path = dir .. "/" .. name end
   end
   local writable = assert(Sqlite.open(assert(path), { writable = true }))
-  for _, row in ipairs(names) do assert(writable:exec("DROP INDEX " .. row:text(1))) end
+  for _, row in ipairs(names) do
+    assert(writable:exec("DROP INDEX " .. row:text(1)))
+  end
   assert(writable:close())
   local plain_public, plain_private = every(true), every(false)
   for index, line in ipairs(indexed_public) do
@@ -2876,7 +2892,9 @@ local function test_a_projection_other_code_wrote_is_left_out(dir: string)
   local known: docs.Known = { directory = directory, own_tree = false }
   local function read(): integer
     local sources = docs.databases({ store }, dir, known)
-    for _, opened in ipairs(sources.opened) do assert(opened:close()) end
+    for _, opened in ipairs(sources.opened) do
+      assert(opened:close())
+    end
     return #sources.handles
   end
   assert(read() == 2, "a projection this tool's code wrote is left out")

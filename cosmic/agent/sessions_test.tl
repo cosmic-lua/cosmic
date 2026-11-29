@@ -85,7 +85,9 @@ local function test_a_session_keeps_values_by_key_within_its_limits()
   local big, big_why = Sessions.keep(db, a, "big", string.rep("x", 256 * 1024 + 1))
   assert(not big and big_why:find("more than the 256KB a key holds", 1, true) ~= nil, big_why)
   local chunk = string.rep("y", 200 * 1024)
-  for i = 1, 5 do assert(Sessions.keep(db, a, "part" .. tostring(i), chunk)) end
+  for i = 1, 5 do
+    assert(Sessions.keep(db, a, "part" .. tostring(i), chunk))
+  end
   local over, over_why = Sessions.keep(db, a, "part6", chunk)
   assert(not over and over_why:find("past the 1MB it may keep", 1, true) ~= nil, over_why)
   assert(Sessions.kept(db, a, "part6") == nil)
@@ -141,7 +143,9 @@ local function test_a_session_reads_as_typed_messages()
   assert(first.role == "user" and #first.parts == 1 and assert(first.parts[1]).text == "hi" and first.usage == nil)
   local second = assert(h.messages[2])
   local kinds: mut {string} = {}
-  for _, p in ipairs(second.parts) do table.insert(kinds, p.kind) end
+  for _, p in ipairs(second.parts) do
+    table.insert(kinds, p.kind)
+  end
   assert(table.concat(kinds, ",") == "thinking,text,tool_use")
   local call = assert(second.parts[3])
   assert(call.name == "run" and call.call == "c1" and call.input == '{"code":"1"}')

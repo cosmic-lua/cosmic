@@ -65,7 +65,9 @@ local function row(code: Qr.Code, y: integer): string
   local digits: mut {string} = {}
   for x = 0, code.size - 1, 4 do
     local digit = 0
-    for i = 0, 3 do digit = (digit << 1) | (if Qr.dark(code, x + i, y) then 1 else 0 end) end
+    for i = 0, 3 do
+      digit = (digit << 1) | (if Qr.dark(code, x + i, y) then 1 else 0 end)
+    end
     digits[#digits + 1] = ("%x"):format(digit)
   end
   return table.concat(digits)
@@ -249,7 +251,9 @@ local function reads_back(code: Qr.Code, text: string, quiet: integer, invert: b
     end
   end
   -- A last row alone has nothing below it.
-  for x = 0, side - 1 do assert(ink[side * side + x] ~= true, name) end
+  for x = 0, side - 1 do
+    assert(ink[side * side + x] ~= true, name)
+  end
 end
 
 local function test_text_reads_back_as_the_modules_with_the_quiet_zone()
@@ -361,7 +365,9 @@ end
 local function vector_rows(v: Vector): {{boolean}}
   local rows: mut {{boolean}} = {}
   local blank: mut {boolean} = {}
-  for _ = 1, #v.rows + 4 do blank[#blank + 1] = false end
+  for _ = 1, #v.rows + 4 do
+    blank[#blank + 1] = false
+  end
   rows[#rows + 1] = blank
   rows[#rows + 1] = blank
   for _, hex in ipairs(v.rows) do
@@ -396,7 +402,9 @@ end
 local function test_decode_reads_numeric_alphanumeric_mixed_and_eci_segments()
   local cases = vectors("testdata/qr/segments.txt")
   assert(#cases == 13, #cases)
-  for _, v in ipairs(cases) do reads_as(v, v.text:sub(1, 30)) end
+  for _, v in ipairs(cases) do
+    reads_as(v, v.text:sub(1, 30))
+  end
 end
 
 --- A copy of `rows` with the modules `flip` names (`x, y` from 1) flipped.
@@ -404,7 +412,9 @@ local function damaged(rows: {{boolean}}, flip: function(x: integer, y: integer)
   local copy: mut {{boolean}} = {}
   for y, cells in ipairs(rows) do
     local r: mut {boolean} = {}
-    for x, v in ipairs(cells) do r[#r + 1] = v ~= flip(x, y) end
+    for x, v in ipairs(cells) do
+      r[#r + 1] = v ~= flip(x, y)
+    end
     copy[#copy + 1] = r
   end
   return copy
@@ -599,17 +609,23 @@ end
 local BENCH_URL <const> = "https://example.com/a/path?with=a&query=string&and=more-than-a-few-characters"
 
 local function bench_encode_url(b: Bench.B)
-  for _ = 1, b.n do local _ = Qr.encode(BENCH_URL)! end
+  for _ = 1, b.n do
+    local _ = Qr.encode(BENCH_URL)!
+  end
 end
 
 local function bench_svg_url(b: Bench.B)
   local code = Qr.encode(BENCH_URL)!
   b.reset()
-  for _ = 1, b.n do local _ = Qr.svg(code) end
+  for _ = 1, b.n do
+    local _ = Qr.svg(code)
+  end
 end
 
 local function bench_text_url(b: Bench.B)
   local code = Qr.encode(BENCH_URL)!
   b.reset()
-  for _ = 1, b.n do local _ = Qr.text(code) end
+  for _ = 1, b.n do
+    local _ = Qr.text(code)
+  end
 end

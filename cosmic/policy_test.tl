@@ -93,7 +93,9 @@ local function test_decode_refusals_name_the_field()
     { text = '[]', path = "want record" },
     { text = 'not json', path = "json" },
   }
-  for _, case in ipairs(cases) do refused(case.text, case.path) end
+  for _, case in ipairs(cases) do
+    refused(case.text, case.path)
+  end
 end
 
 local function test_a_letters_refusal_names_the_canonical_order()
@@ -243,7 +245,9 @@ local function test_a_checked_database_keeps_its_digest_through_copies_and_merge
   local checked = assert(PolicyJson.decode(PolicyJson.encode(PolicyMerge.merged({ setup = { database = assert(Sandbox.database(path)) } }))))
   assert(assert(assert(checked.setup).database).sha256 == digest)
   local copy: Sandbox.Policy = {}
-  for key, value in pairs(checked as {string:any}) do (copy as {string:any})[key] = value end -- checked: cast_refused*2
+  for key, value in pairs(checked as {string:any}) do -- checked: cast_refused
+    (copy as {string:any})[key] = value -- checked: cast_refused
+  end
   local again = PolicyMerge.merged(copy, { setup = { tmp = true } })
   assert(assert(assert(again.setup).database).path == path and assert(assert(again.setup).database).sha256 == digest)
   database_of(tmp, "two")

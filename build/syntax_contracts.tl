@@ -137,7 +137,9 @@ function SyntaxContracts.is_private(index: Driver.Index, file: string): boolean
   local kept = entries_of[index]
   if kept == nil or kept.count ~= #index.sources then
     local files: mut {string} = {}
-    for _, source in ipairs(index.sources) do files[#files + 1] = source.filename end
+    for _, source in ipairs(index.sources) do
+      files[#files + 1] = source.filename
+    end
     kept = { count = #index.sources, entries = Positions.entries(files) }
     entries_of[index] = kept
   end
@@ -773,8 +775,12 @@ end
 local function binding_tables(run: Run): {Types.Decl: string}
   local out: mut {Types.Decl: string} = {}
   local names: mut {string} = {}
-  for _, target in ipairs(GenSyscalls.targets) do names[#names + 1] = target.path end
-  for _, name in ipairs(run.declared) do names[#names + 1] = name end
+  for _, target in ipairs(GenSyscalls.targets) do
+    names[#names + 1] = target.path
+  end
+  for _, name in ipairs(run.declared) do
+    names[#names + 1] = name
+  end
   for _, name in ipairs(names) do
     local root = Report.root_of(run.subject.program, name)
     if root ~= nil then

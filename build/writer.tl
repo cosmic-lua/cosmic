@@ -808,7 +808,9 @@ local function fill_public(db: Sqlite.Handle, own: boolean): boolean, string
     return false, tostring(trouble)
   end
   local files: mut {string} = {}
-  for _, row in ipairs(rows) do files[#files + 1] = row:text(2) end
+  for _, row in ipairs(rows) do
+    files[#files + 1] = row:text(2)
+  end
   local entries = positions.entries(files)
   local public: mut {string} = {}
   local closed: mut {string} = {}

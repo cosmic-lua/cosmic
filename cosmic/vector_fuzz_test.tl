@@ -313,7 +313,9 @@ end
 local function gen_chunks(src: Fuzz.Source, extreme: boolean, finite_only: boolean, want: integer?): string
   local out: mut {string} = {}
   if want ~= nil then
-    for _ = 1, want do out[#out + 1] = gen_chunk(src, extreme, finite_only) end
+    for _ = 1, want do
+      out[#out + 1] = gen_chunk(src, extreme, finite_only)
+    end
   else
     while Fuzz.more(src, #out, 12) do out[#out + 1] = gen_chunk(src, extreme, finite_only) end
   end
@@ -577,7 +579,9 @@ local function check_normalize(a: Arg): boolean, string
   if #ans.bytes ~= 4 * #floats then return false, "l2_normalize changed the length" end
   if not all_finite(floats) then return true, "" end
   local squares = 0.0
-  for _, x in ipairs(floats) do squares = squares + x * x end
+  for _, x in ipairs(floats) do
+    squares = squares + x * x
+  end
   local norm = math.sqrt(squares)
   local want: mut {number} = {}
   for _, x in ipairs(floats) do
@@ -589,7 +593,9 @@ local function check_normalize(a: Arg): boolean, string
   end
   if norm ~= 0 then
     local length = 0.0
-    for _, x in ipairs(floats_of(ans.bytes)) do length = length + x * x end
+    for _, x in ipairs(floats_of(ans.bytes)) do
+      length = length + x * x
+    end
     if math.abs(length - 1) > 1e-4 then
       return false, "l2_normalize answered a vector of length^2 " .. tostring(length)
     end
@@ -791,7 +797,9 @@ end
 local function normalize_reference(blob: string): string
   local floats = floats_of(blob)
   local squares = 0.0
-  for _, x in ipairs(floats) do squares = squares + x * x end
+  for _, x in ipairs(floats) do
+    squares = squares + x * x
+  end
   local norm = math.sqrt(squares)
   local out: mut {number} = {}
   for _, x in ipairs(floats) do
@@ -923,7 +931,9 @@ local function check_pack(input: string): boolean, string
     return false, "Vector.unpack did not take back what pack made"
   end
   local spelled: mut {string} = {}
-  for _, x in ipairs(want) do spelled[#spelled + 1] = string.format("%.17g", x) end
+  for _, x in ipairs(want) do
+    spelled[#spelled + 1] = string.format("%.17g", x)
+  end
   local text: Sqlite.Value = { text = "[" .. table.concat(spelled, ",") .. "]" }
   local sql = ask("SELECT vector(?1)", { text })
   if sql.kind ~= "blob" or sql.bytes ~= packed then
@@ -1029,19 +1039,25 @@ end
 
 local function csv(numbers: {number}): string
   local parts: mut {string} = {}
-  for _, x in ipairs(numbers) do parts[#parts + 1] = string.format("%.17g", x) end
+  for _, x in ipairs(numbers) do
+    parts[#parts + 1] = string.format("%.17g", x)
+  end
   return table.concat(parts, ",")
 end
 
 local function numbers_of(text: string): {number}
   local out: mut {number} = {}
-  for token in text:gmatch("[^,]+") do out[#out + 1] = assert(tonumber(token)) end
+  for token in text:gmatch("[^,]+") do
+    out[#out + 1] = assert(tonumber(token))
+  end
   return out
 end
 
 local function gen_numbers(src: Fuzz.Source, letters: {number}, dims: integer): {number}
   local out: mut {number} = {}
-  for _ = 1, dims do out[#out + 1] = Fuzz.pick(src, letters) end
+  for _ = 1, dims do
+    out[#out + 1] = Fuzz.pick(src, letters)
+  end
   return out
 end
 
@@ -1080,7 +1096,9 @@ end
 --- holds all zeros.
 local function int8_of(numbers: {number}): {number}
   local largest = 0.0
-  for _, x in ipairs(numbers) do largest = math.max(largest, math.abs(x)) end
+  for _, x in ipairs(numbers) do
+    largest = math.max(largest, math.abs(x))
+  end
   local scale = f32(largest / 127)
   local out: mut {number} = {}
   for _, x in ipairs(numbers) do
@@ -1176,7 +1194,9 @@ end
 
 local function dot_of(a: {number}, b: {number}): number
   local total = 0.0
-  for i, x in ipairs(a) do total = total + x * assert(b[i]) end
+  for i, x in ipairs(a) do
+    total = total + x * assert(b[i])
+  end
   return total
 end
 
@@ -1198,7 +1218,9 @@ end
 
 local function ranked(pool: {Scored}): {Scored}
   local copy: mut {Scored} = {}
-  for _, s in ipairs(pool) do copy[#copy + 1] = s end
+  for _, s in ipairs(pool) do
+    copy[#copy + 1] = s
+  end
   table.sort(copy, function(a: Scored, b: Scored): boolean
     if a.key ~= b.key then return a.key > b.key end
     return a.id < b.id
@@ -1274,7 +1296,9 @@ local function check_search(input: string): boolean, string
     -- reference too; until then only the structure is checked.
     Fuzz.label("overflowing")
     local seen: mut {integer: boolean} = {}
-    for _, id in ipairs(hits.ids) do seen[id] = true end
+    for _, id in ipairs(hits.ids) do
+      seen[id] = true
+    end
     for i, score in ipairs(hits.scores) do
       if score ~= score then return false, who .. ": a score is not a number" end
       local before = hits.scores[i - 1]
@@ -1305,7 +1329,9 @@ local function check_search(input: string): boolean, string
       return a.row < b.row
     end)
     local kept: mut {Scored} = {}
-    for i = 1, candidates do kept[#kept + 1] = assert(near[i]) end
+    for i = 1, candidates do
+      kept[#kept + 1] = assert(near[i])
+    end
     pool = kept
     Fuzz.label("candidates")
   end
@@ -1764,7 +1790,9 @@ local function check_refusals(input: string): boolean, string
   local dims = to_int(assert(fields[1]))
   local storage = assert(fields[2])
   local ops: mut {string} = {}
-  for at = 3, #fields do ops[#ops + 1] = assert(fields[at]) end
+  for at = 3, #fields do
+    ops[#ops + 1] = assert(fields[at])
+  end
   local answer = run_refusals(Vector, dims, ops, storage)
   if not (answer is string) then return false, "the chunk answered oddly" end
   if answer ~= "ok" then
@@ -1880,7 +1908,9 @@ local function check_nearest(input: string): boolean, string
   end
   local order = ranked(pool)
   local want: mut {string} = {}
-  for i = 1, math.min(n, #order) do want[#want + 1] = tostring(assert(order[i]).id) end
+  for i = 1, math.min(n, #order) do
+    want[#want + 1] = tostring(assert(order[i]).id)
+  end
   if overflow then
     -- Scores that overflow in float have no reference here: the result must
     -- still be distinct indexes of centroids. They await the TODO at the

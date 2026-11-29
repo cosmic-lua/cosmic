@@ -28,7 +28,9 @@ local function test_a_dir_acts_on_the_names_in_it(tmp: string)
   assert(assert(Fs.read(root .. "/inner/a")) == "alpha")
   -- No temporary file is left beside what was written.
   local names = assert(Fs.list(root))
-  for _, name in ipairs(names) do assert(not name:find(".writing.", 1, true), name) end
+  for _, name in ipairs(names) do
+    assert(not name:find(".writing.", 1, true), name)
+  end
 end
 
 --- A link on the path, its last part included, or at a name is met, never followed.

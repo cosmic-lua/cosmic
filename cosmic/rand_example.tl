@@ -75,12 +75,16 @@ function Example.normal()
     assert(replay:normal(20, 0.5) == reading, "the same seed drew another value")
   end
   local sum: number = 0
-  for _, reading in ipairs(readings) do sum = sum + reading end
+  for _, reading in ipairs(readings) do
+    sum = sum + reading
+  end
   local mean = sum / #readings
   print(("%.1f"):format(mean))
   assert(mean > 19 and mean < 21)
   local standard = 0.0
-  for _ = 1, 400 do standard = standard + rng:normal() end
+  for _ = 1, 400 do
+    standard = standard + rng:normal()
+  end
   assert(math.abs(standard / 400) < 0.5, "normal() should draw around 0")
 end
 

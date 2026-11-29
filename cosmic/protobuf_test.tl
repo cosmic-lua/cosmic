@@ -845,8 +845,12 @@ end
 
 local function test_messages_open_inside_one_another()
   local writer = Protobuf.writer()
-  for depth = 1, 200 do writer:open(depth):int(1, depth) end
-  for _ = 1, 200 do writer:close() end
+  for depth = 1, 200 do
+    writer:open(depth):int(1, depth)
+  end
+  for _ = 1, 200 do
+    writer:close()
+  end
   local message = assert(Protobuf.decode(assert(writer:encode()), { max_depth = 300 }))
   for depth = 1, 200 do
     message = assert(message:message(depth))
@@ -1141,7 +1145,9 @@ local function test_chosen_field_numbers_decode_about_as_fast_as_any()
   local multiplier = 2654435761
   -- The multiplier's inverse mod 2^32, by Newton's iteration.
   local inverse = multiplier
-  for _ = 1, 5 do inverse = (inverse * (2 - multiplier * inverse)) & 0xffffffff end
+  for _ = 1, 5 do
+    inverse = (inverse * (2 - multiplier * inverse)) & 0xffffffff
+  end
   -- A table of 65536 slots or more for 32768 fields: shift 16. Each hash
   -- below 2^20 lands in the first 16 slots; its number is hash * inverse.
   local crowded: mut {integer} = {}
@@ -1153,7 +1159,9 @@ local function test_chosen_field_numbers_decode_about_as_fast_as_any()
     hash = hash + 1
   end
   assert(((assert(crowded[count]) * multiplier) & 0xffffffff) >> 16 < 16)
-  for number = 1, count do plain[number] = number end
+  for number = 1, count do
+    plain[number] = number
+  end
   local crowded_data, plain_data = fields_of(crowded), fields_of(plain)
   local ordinary, chosen = math.maxinteger, math.maxinteger
   for _ = 1, 3 do

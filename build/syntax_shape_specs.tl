@@ -146,7 +146,9 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
   end
   g.holding[decl] = true
   local fields: mut {Types.Field} = {}
-  for _, field in ipairs(body.fields) do fields[#fields + 1] = field end
+  for _, field in ipairs(body.fields) do
+    fields[#fields + 1] = field
+  end
   table.sort(fields, function(x: Types.Field, y: Types.Field): boolean return x.name < y.name end)
   local S = g.shape
   local own = "sh_s" .. tostring(fresh(g))
@@ -390,7 +392,9 @@ local function stray_use(chunk: Ast.Chunk, file: string, source: string, shape: 
     end
   end)
   local lines: mut {string} = {}
-  for text in (source .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = text end
+  for text in (source .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = text
+  end
   local refusal, line = "", 0
   Node.walk(chunk, function(node: Ast.Node)
     if refusal ~= "" then return end

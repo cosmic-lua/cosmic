@@ -310,7 +310,9 @@ local function digest_of(root: string, memo: link_index.Memo, rows: {link_index.
     local said = "-"
     if read ~= nil then
       local anchors: mut {string} = {}
-      for anchor in pairs(link_resolve.anchors(read)) do anchors[#anchors + 1] = anchor end
+      for anchor in pairs(link_resolve.anchors(read)) do
+        anchors[#anchors + 1] = anchor
+      end
       table.sort(anchors)
       said = Hash.hex_sha256(table.concat(anchors, "\n"))
     end
@@ -416,9 +418,15 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
     add("code", "", code)
     add("root", "", root)
     add("rows", "", rows_digest(db))
-    for path, kind in pairs(memo.kinds) do add("kind", path, kind) end
-    for path, answer in pairs(memo.reals) do add("real", path, answer[1]) end
-    for path, answer in pairs(memo.reads) do add("read", path, answer[1]) end
+    for path, kind in pairs(memo.kinds) do
+      add("kind", path, kind)
+    end
+    for path, answer in pairs(memo.reals) do
+      add("real", path, answer[1])
+    end
+    for path, answer in pairs(memo.reads) do
+      add("read", path, answer[1])
+    end
   end
   put:close()
 end
@@ -517,7 +525,9 @@ local function recorded_digest(db: Database, root: string, library: link_index.L
   local kept_rows, _ = db:rows("SELECT kind, value FROM link_answers WHERE kind IN ('fingerprint', 'root', 'rows')")
   if kept_rows == nil then return nil end
   local kept: mut {string: string} = {}
-  for _, row in ipairs(kept_rows) do kept[row:text(1)] = row:text(2) end
+  for _, row in ipairs(kept_rows) do
+    kept[row:text(1)] = row:text(2)
+  end
   -- The rows and the root the fingerprint was made of, the same now: the fingerprint is what it would be.
   local fingerprint = kept["fingerprint"]
   if fingerprint == nil or kept["root"] ~= root or kept["rows"] == nil or kept["rows"] ~= rows_digest(db) then
@@ -797,9 +807,15 @@ end
 --- How many results `memo` holds, which only grows.
 local function answers(memo: link_index.Memo): integer
   local n = 0
-  for _ in pairs(memo.kinds) do n = n + 1 end
-  for _ in pairs(memo.reads) do n = n + 1 end
-  for _ in pairs(memo.reals) do n = n + 1 end
+  for _ in pairs(memo.kinds) do
+    n = n + 1
+  end
+  for _ in pairs(memo.reads) do
+    n = n + 1
+  end
+  for _ in pairs(memo.reals) do
+    n = n + 1
+  end
   return n
 end
 

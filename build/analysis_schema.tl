@@ -324,7 +324,9 @@ end
 --- The lines that name a kind of declaration, which are for the build and which the docs leave out.
 function analysis_schema.kind_tags(): {string}
   local out: mut {string} = {}
-  for _, kind in ipairs(named_kinds) do out[#out + 1] = tag_of(kind) end
+  for _, kind in ipairs(named_kinds) do
+    out[#out + 1] = tag_of(kind)
+  end
   return out
 end
 

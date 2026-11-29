@@ -9,7 +9,9 @@ local function listed(root: string): string
   local read, trouble = tree_common.sources_of(root)
   assert(read ~= nil, trouble)
   local names: mut {string} = {}
-  for _, pair in ipairs(read) do table.insert(names, assert(pair[1])) end
+  for _, pair in ipairs(read) do
+    table.insert(names, assert(pair[1]))
+  end
   table.sort(names)
   return table.concat(names, " ")
 end

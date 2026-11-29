@@ -144,9 +144,13 @@ local function git(directory: string, words: {string}): Child.Result?
   local program, _ = Proc.find("git")
   if program == nil then return nil end
   local argv: mut {string} = { program, "-C", directory }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local env: mut {string:string} = {}
-  for name, value in pairs(Env.all()) do env[name] = value end
+  for name, value in pairs(Env.all()) do
+    env[name] = value
+  end
   env["GIT_TERMINAL_PROMPT"] = "0"
   local result, _ = Child.run(argv, { env = env, stdout = "capture", stderr = "capture",
     timeout_ns = 60 * 1000000000 })
@@ -175,9 +179,13 @@ end
 --- `words` with each of `c_inputs` after them.
 local function over_c(words: {string}): {string}
   local out: mut {string} = {}
-  for _, word in ipairs(words) do out[#out + 1] = word end
+  for _, word in ipairs(words) do
+    out[#out + 1] = word
+  end
   out[#out + 1] = "--"
-  for _, path in ipairs(c_inputs) do out[#out + 1] = path end
+  for _, path in ipairs(c_inputs) do
+    out[#out + 1] = path
+  end
   return out
 end
 
@@ -369,7 +377,9 @@ local function install_vendor(manifest: string, output: string): boolean, string
   local text, trouble = Fs.read(manifest)
   if text == nil then return false, tostring(trouble) end
   local places: mut {string:string} = {}
-  for name, directory in text:gmatch("([^\t\n]+)\t([^\n]+)\n") do places[name] = directory end
+  for name, directory in text:gmatch("([^\t\n]+)\t([^\n]+)\n") do
+    places[name] = directory
+  end
   for _, name in ipairs(SeededBoot.vendored) do
     local from = places[name]
     if from == nil then return false, "the patched trees' manifest names no " .. name end
@@ -391,14 +401,22 @@ local function compile_seed(root: string, into: string): boolean, string
   local relaunch, _ = Proc.relaunch()
   if relaunch == nil then return false, "this cosmic has no artifact to start again" end
   local argv: mut {string} = {}
-  for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
+  for _, word in ipairs(relaunch.argv) do
+    argv[#argv + 1] = word
+  end
   argv[#argv + 1] = "compile"
   argv[#argv + 1] = "-o"
   argv[#argv + 1] = into
-  for name in listing:gmatch("[^\n]+") do argv[#argv + 1] = name end
+  for name in listing:gmatch("[^\n]+") do
+    argv[#argv + 1] = name
+  end
   local env: mut {string:string} = {}
-  for name, value in pairs(Env.all()) do env[name] = value end
-  for name, value in pairs(relaunch.env) do env[name] = value end
+  for name, value in pairs(Env.all()) do
+    env[name] = value
+  end
+  for name, value in pairs(relaunch.env) do
+    env[name] = value
+  end
   local result, run_trouble = Child.run(argv, { cwd = root, env = env, fds = relaunch.fds,
     stdout = "capture", stderr = "capture", timeout_ns = Child.FOREVER })
   if result == nil then return false, tostring(run_trouble) end
