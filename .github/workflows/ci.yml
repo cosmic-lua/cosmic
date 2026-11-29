@@ -128,8 +128,8 @@
     # macOS's native suite (part `suite`, no product): macOS failures
     # blocked prereleases, and the daily run was the first to meet them. A pull request runs
     # a light gate: linux-x86_64's boot, native suite and format check of
-    # what it changed (and the launcher fixtures, where it reaches them), the
-    # `driver` job, and, once it is not a draft, macOS's suite, each suite
+    # what it changed (and the launcher fixtures, where it reaches them),
+    # and, once it is not a draft, macOS's suite, each suite
     # on main's verdicts.
     # A draft leaves the few macOS runners to the queue (ci/README.md says
     # why). A push to main runs

@@ -13,8 +13,8 @@
 # reads by default. `--standalone` on a file of this
 # checkout is refused unless ci/bootstrap-files.txt lists it (below);
 # `bin/cosmic fix --check` type-checks the listed files on the pinned
-# release (`check-islands`, build/fix/pinned_ci.tl), and CI's
-# `cosmic-driver test ci`, in the staged copy of ci/, compiles ci/ there.
+# release (`check-islands`, build/fix/pinned_ci.tl), which checks a
+# staged copy of ci/ there too, as CI's `cosmic-ci` runs it.
 #
 # COSMIC_BOOTSTRAP, when set, names another cosmic to stand in for the
 # pin's -- the tree's own tool, say -- for every one of them, and

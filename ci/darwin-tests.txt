@@ -79,3 +79,8 @@ core/launcher_cache_test.tl
 # The processor's features through sysctlbyname (core/syscalls.c's
 # `cpu_features`).
 core/cpu_features_test.tl
+# ci/'s macOS branches: the launcher's programs under /sbin, where macOS
+# keeps sha256sum (ci/prerelease.tl), and the host's name by sysctl
+# (ci/host_id.tl).
+ci/prerelease_test.tl
+ci/host_id_test.tl

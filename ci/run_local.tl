@@ -453,8 +453,9 @@ local function execute(argv: {string}, program: string): integer
     if assert(Fs.stat(zig_global)).uid ~= credentials.user then reown(zig_global, true) end
   end
 
-  -- The phase project belongs to the driver, which runs on the pinned
-  -- release from a copy of ci/ at the project's ci/ (as CI stages it,
+  -- The phase project belongs to the driver, which runs on the
+  -- checkout's own tool from a copy of ci/ at the project's ci/ (laid
+  -- out as CI stages it for the pinned release,
   -- .github/scripts/cosmic-driver.sh) and builds it in a build directory
   -- under the phases' XDG_CACHE_HOME, kept from run to run. Refresh every
   -- entry of the project, even on named-phase reruns; an o/ in ci/, where
