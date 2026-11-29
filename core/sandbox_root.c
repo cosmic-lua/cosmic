@@ -672,15 +672,8 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     }
   }
   for (int i = 0; i < count; i++) {
+    /* A name a placed path holds is not here: `spawn` dropped it. */
     if (names[i] == NULL) continue;
-    int held = 0;
-    for (int j = 0; j < count && !held; j++) {
-      const char *placed = at[j] != NULL ? at[j] : paths[j];
-      size_t n = strlen(placed);
-      held = strncmp(names[i], placed, n) == 0 &&
-             (names[i][n] == '/' || names[i][n] == '\0' || n == 1);
-    }
-    if (held) continue;
     int length = snprintf(target, sizeof target, "%s%s", root, names[i]);
     if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
     if ((number = make_link(target, strlen(root), paths[i])) != 0) return number;
