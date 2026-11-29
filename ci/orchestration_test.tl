@@ -2307,8 +2307,7 @@ end
 
 --- COSMIC_CI_FORMAT_CHANGED names a file of the paths a pull request
 --- changed, one a line: the check lays out only those (`--changed`,
---- after a `--`, so a path is never an option, and none of `eval/`, a project of its own that a step of ci.yml checks),
---- none where
+--- after a `--`, so a path is never an option), none where
 --- none changed; a file that cannot be read checks the whole tree.
 local function test_the_format_check_lays_out_only_the_paths_changed(tmp: string)
   local base, project = command(tmp)
@@ -2317,7 +2316,7 @@ local function test_the_format_check_lays_out_only_the_paths_changed(tmp: string
   local empty = tmp .. "/changed-none"
   assert(Fs.write(empty, ""))
   for _, case in ipairs({
-      { name = "listed", changed = listed, ran = "fix --check --changed -- cosmic/fs.tl ci/driver.tl doc/a b.md" },
+      { name = "listed", changed = listed, ran = "fix --check --changed -- cosmic/fs.tl ci/driver.tl eval/report.tmpl eval/agent doc/a b.md" },
       { name = "none", changed = empty, ran = "fix --check --changed --" },
       { name = "unread", changed = tmp .. "/no-such-list", ran = "fix --check ." },
       { name = "unset", changed = "", ran = "fix --check ." },

@@ -10,15 +10,16 @@ trusting the agent's word.
 Nothing here is part of the build, and CI never runs an eval: an eval
 spends money and minutes on a model, and reaches the network to do so.
 
-eval/ is a project of its own, as ci/ is: cosmic's own build leaves it
-out, and the release ci/cosmic-driver.pin names builds and tests it, in
-place, so its code uses the standard library alone. CI runs its tests
-(checked: `--check-types`) and its format check on that release. To run them here:
+eval/ is part of cosmic's own tree: its modules are `eval.*`, and the
+root's checks, tests and checked run (`--check-types`) cover it. The six
+scripts of ci/bootstrap-files.txt that live here (`arena`, `check/grade`,
+`result`, `round`, `solve`, `summarize`) also run standalone on the pinned
+release, so they require the standard library alone. To run the tests and
+the checks:
 
 ```sh
-cd eval
-../bin/cosmic-bootstrap test --check-types
-../bin/cosmic-bootstrap fix --check .
+bin/cosmic test eval
+bin/cosmic fix --check .
 ```
 
 ## what an eval is
@@ -523,6 +524,6 @@ this repository, where the agent's way of working shows in what it spends.
 
 [`Agent.tasks`]: agent.tl
 [`causes.tl`]: causes.tl
-[`cosmic.agent.host`]: https://github.com/cosmic-lua/cosmic/blob/main/cosmic/agent/host.tl
+[`cosmic.agent.host`]: ../cosmic/agent/host.tl
 [`eval/agent.tl`]: agent.tl
 [`eval/agent`]: agent

@@ -401,7 +401,7 @@ function TreeProgram.derived_of(root: string): {{string}}?, string
       end
     end
   end
-  -- The tree checks run on cosmic's own tree, whose tree of its own (`eval/`) checks their templates themselves.
+  -- The tree checks run on cosmic's own tree, whose trees of their own (`foreign_trees`) check their templates themselves.
   local listed, walk_trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
     return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o" or
       identity.is_foreign_tree(relative))

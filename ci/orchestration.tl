@@ -1813,9 +1813,7 @@ local function format_command(root: string): {string}
   command[#command + 1] = "--changed"
   command[#command + 1] = "--"
   for line in text:gmatch("[^\n]+") do
-    -- The tree's run refuses a path of `eval/`, a project of its own, which ci.yml's step of its own checks.
-    local own = line == "eval" or String.starts_with(line, "eval/")
-    if not own then command[#command + 1] = line end
+    command[#command + 1] = line
   end
   return command
 end

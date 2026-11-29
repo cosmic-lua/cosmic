@@ -152,6 +152,8 @@ local spelled: {string: string} = {
   ["build/identity.tl"] = "skips a checkout-local o/ from the input walk (a stale ci/o, " ..
     "from when ci/ was a tree of its own), by its name in the tree, which a stale one " ..
     "keeps wherever the build directory goes",
+  ["eval/check/grade.tl"] = "names the o/ of an arena whose cosmic is from before build.paths and " ..
+    "cannot say where its build directory is",
 }
 
 --- Whether `line`, code rather than a comment, joins a path to `/o`: a

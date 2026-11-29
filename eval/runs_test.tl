@@ -1,6 +1,6 @@
 --- [`runs.tl`]: the database of rounds, in memory: a round and its arms, a run put and found again, a round that
 --- goes on, an arm whose binary changed, and what an earlier round says.
-local Runs = require("runs")
+local Runs = require("eval.runs")
 local Test = require("cosmic.test")
 
 Test.policy{}

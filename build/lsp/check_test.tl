@@ -653,20 +653,6 @@ local function test_a_dependent_reached_through_another_module_is_checked_again(
       (told["fresh.tl"] or "not published"))
 end
 
---- In cosmic's own tree, a document of a tree of its own inside it
---- (`ci/`), which a build of it never reads, publishes nothing.
-local function test_a_tree_of_its_own_inside_cosmics_publishes_nothing()
-  local root = assert(Fs.mkdtemp("cosmic-lsp-"))
-  -- What tells cosmic's own tree ([`build.tree`]).
-  assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.mkdirs(root .. "/build"))
-  assert(Fs.write(root .. "/build/importer.tl", EMPTY))
-  local bad = 'local n: integer = "no"\nreturn n\n'
-  local ran = served(root, { initialize(root), open(root, "eval/thing.tl", bad), open(root, "evals/thing.tl", bad) }, nil,
-    (assert(tree.built_from(root))))
-  assert(counts(ran) == "0,1", counts(ran) .. "\n" .. messages_of(nth(ran, 2)))
-end
-
 --- A document that is no file below the root publishes nothing, which
 --- no build there reads: one of another directory, an `untitled:` one,
 --- and one whose path leaves the root by `..`. One below the root that
