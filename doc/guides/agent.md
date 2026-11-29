@@ -267,7 +267,7 @@ and raise where they fail:
 - [`Host.read`], [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once), [`Host.lines`], [`Host.write`].
 - `Host.grep(pattern, paths, plain?)`: the lines that hold a pattern,
   each as `{path, line, text}`.
-- `Host.fetch(url, options?)`: an HTTP request to a public address
+- [`Fetch.request`] (`url, options?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
   redirect.
 - `Host.output(id)` and `Host.history(query)`: what the sessions
@@ -420,7 +420,7 @@ cosmic agent ask --new 'do the external (http) links in the docs still work?'
 
 > ...
 > ```teal
-> local r = Host.fetch("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })
+> local r = Fetch.request("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })!
 > print(tostring(r.status))
 > for k, v in pairs(r.headers) do
 >   if k:lower() == "location" then print("location: " .. tostring(v)) end
@@ -428,7 +428,7 @@ cosmic agent ask --new 'do the external (http) links in the docs still work?'
 > ```
 > ```error
 > (no output)
-> Error: run.tl:1: host: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: Could not resolve host:...
+> Error: run.tl:1: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: Could not resolve host:...
 > ```
 > I couldn't check the links: there's no network access here, so the one external link I found could not be fetched.
 >
@@ -442,7 +442,7 @@ cosmic agent ask --network 'ok, try again'
 
 > cosmic: agent: going on with session 4 (8 messages, claude-haiku-5-5); --new starts a fresh one
 > ```teal
-> local r = Host.fetch("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })
+> local r = Fetch.request("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })!
 > print(tostring(r.status))
 > for k, v in pairs(r.headers) do
 >   if k:lower() == "location" then print("location: " .. tostring(v)) end
@@ -453,7 +453,7 @@ cosmic agent ask --network 'ok, try again'
 > location: /assignments/media-types
 > ```
 > ```teal
-> local r = Host.fetch("https://www.iana.org/assignments/media-types", { any_status = true })
+> local r = Fetch.request("https://www.iana.org/assignments/media-types", { any_status = true })!
 > print(tostring(r.status))
 > ```
 > ```output
@@ -593,6 +593,7 @@ written before it is shown.
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
+[`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl
 [`Host.lines`]: ../../cosmic/agent/host.tl
