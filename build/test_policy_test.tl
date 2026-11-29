@@ -144,3 +144,25 @@ local function test_a_workers_policy_has_the_runners_descriptor_limit()
   local held = sys.getrlimit(sys.RLIMIT_NOFILE)
   assert(shaped ~= nil and held ~= nil and assert(shaped.limits).open_files == math.min(held.hard, 1048576)) -- checked: compare_disjoint
 end
+
+--- A worker is refused for the paths its start would hold, counted as the
+--- start counts them: /proc under `isolate` "file", tmp's directory, and
+--- the core and database of a sealed start.
+local function test_held_paths_are_counted_as_the_start_counts_them()
+  local function many(count: integer): {Sandbox.Grant}
+    local grants: mut {Sandbox.Grant} = {}
+    for i = 1, count do grants[i] = { path = "/tree/f" .. tostring(i), letters = "r" } end
+    return grants
+  end
+  local most = confine.unveil_max
+  assert(test_policy.held({ grants = many(most) }) == "")
+  assert(test_policy.held({ grants = many(most + 1) }):find("past the most", 1, true) ~= nil)
+  -- /proc takes one under `isolate` "file".
+  assert(test_policy.held({ isolate = { "file" }, grants = many(most - 1) }) == "")
+  assert(test_policy.held({ isolate = { "file" }, grants = many(most) }):find("/proc", 1, true) ~= nil)
+  -- A sealed start adds two.
+  local sealed: Sandbox.Policy = { grants = many(most - 2), setup = { database = { path = "/proc/self/exe" } } }
+  assert(test_policy.held(sealed) == "")
+  local over: Sandbox.Policy = { grants = many(most - 1), setup = { database = { path = "/proc/self/exe" } } }
+  assert(test_policy.held(over):find("past the most", 1, true) ~= nil)
+end
