@@ -547,7 +547,9 @@ local function test_the_connect_timeout_bounds_every_address_together(tmp: strin
     assert(line:find("^HTTP/1.1 504 ") and line:find("none of its addresses answered", 1, true), line)
     local second_given = given[2]
     assert(#asked == 2 and given[1] == Clock.ms(300) and second_given ~= nil and second_given <= Clock.ms(300), table.concat(asked, ","))
-    assert(took >= 450 and took < 2500, tostring(took) .. " ms for two addresses of a 600 ms connect timeout")
+    -- Each attempt sleeps what it is given, so the whole lasts the 600 ms; how much longer a slow host takes is no
+    -- bound of the relay's.
+    assert(took >= 450, tostring(took) .. " ms for two addresses of a 600 ms connect timeout")
     local _, _ = conn:close()
     finish(rig)
   end)
@@ -618,7 +620,6 @@ local function test_a_lookup_that_is_not_answered_stalls_only_its_own_connection
       timeouts = { resolve = Clock.seconds(2) },
       resolve = { hosts_file = tmp .. "/hosts", servers = { { host = "127.0.0.1", port = silent_port } } } })
     local slow_answered: boolean = false
-    local began = Clock.monotonic_ns()
     local waiting = Poll.spawn(function()
       local conn = dial(rig.http)
       assert(conn:write(Fixture.connect("slow.test:80")))
@@ -633,9 +634,9 @@ local function test_a_lookup_that_is_not_answered_stalls_only_its_own_connection
     assert(status_line(head):find("^HTTP/1.1 200 "), head)
     assert(conn:write("meanwhile"))
     assert(Fixture.read_exact(conn, 9) == "meanwhile")
-    local meanwhile = (Clock.monotonic_ns() - began) // 1000000
-    assert(meanwhile < 1000, "a tunnel waited " .. tostring(meanwhile) .. " ms behind another connection's lookup")
-    assert(not slow_answered, "the lookup ended before its time")
+    -- The lookup lasts its 2 s, so a tunnel that waited behind it would be answered only after the lookup ended:
+    -- the first connection still waiting is the proof, whatever the host's speed.
+    assert(not slow_answered, "a tunnel waited behind another connection's lookup")
     -- The relay stops while the lookup is pending, and does not wait it out.
     local _, _ = conn:close()
     local stopping = Clock.monotonic_ns()

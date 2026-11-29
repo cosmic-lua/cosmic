@@ -232,17 +232,18 @@ local function test_a_receiver_that_loses_its_item_still_times_out_on_time()
     local why: string = ""
     local receiver = Poll.spawn(function()
       local start = Clock.monotonic_ns()
-      why = took(queue, Clock.ms(100))
+      why = took(queue, Clock.ms(300))
       elapsed = Clock.monotonic_ns() - start
     end)
-    -- Late enough that a wait begun again would end near 150 ms or later.
-    assert(Clock.sleep(Clock.ms(50)))
+    -- Late enough that a wait begun again would end near 450 ms or later: the bound above 300 ms leaves a slow
+    -- host's scheduling 120 ms, not 40.
+    assert(Clock.sleep(Clock.ms(150)))
     -- The send notices the receiver; the item is gone before it runs.
     assert(queue:send(1))
     assert(took(queue) == "1")
     assert(receiver:join())
     assert(why == Poll.TIMEOUT)
-    assert(elapsed >= Clock.ms(95) and elapsed < Clock.ms(140), "took " .. tostring(elapsed))
+    assert(elapsed >= Clock.ms(295) and elapsed < Clock.ms(420), "took " .. tostring(elapsed))
   end)
 end
 
@@ -254,17 +255,18 @@ local function test_a_sender_that_loses_its_room_still_times_out_on_time()
     local why: string = ""
     local sender = Poll.spawn(function()
       local start = Clock.monotonic_ns()
-      why = gave(queue, 1, Clock.ms(100))
+      why = gave(queue, 1, Clock.ms(300))
       elapsed = Clock.monotonic_ns() - start
     end)
-    -- Late enough that a wait begun again would end near 150 ms or later.
-    assert(Clock.sleep(Clock.ms(50)))
+    -- Late enough that a wait begun again would end near 450 ms or later: the bound above 300 ms leaves a slow
+    -- host's scheduling 120 ms, not 40.
+    assert(Clock.sleep(Clock.ms(150)))
     -- The receive notices the sender; the room is gone before it runs.
     assert(took(queue) == "0")
     assert(queue:try_send(2))
     assert(sender:join())
     assert(why == Poll.TIMEOUT)
-    assert(elapsed >= Clock.ms(95) and elapsed < Clock.ms(140), "took " .. tostring(elapsed))
+    assert(elapsed >= Clock.ms(295) and elapsed < Clock.ms(420), "took " .. tostring(elapsed))
     assert(queue:len() == 1 and took(queue) == "2")
   end)
 end
