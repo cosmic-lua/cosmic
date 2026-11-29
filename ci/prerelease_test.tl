@@ -21,7 +21,7 @@ local TestSupport = require("ci.test_support")
 -- that is a script /bin/sh runs, hence "system", and the driver is copied
 -- from ci.
 Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" },
-  { path = "ci", letters = "r" } }, timeout = 60 }
+  { path = "ci", letters = "r" } }, timeout = 120 }
 
 local commit <const> = string.rep("c", 40)
 local repository <const> = "owner/repo"

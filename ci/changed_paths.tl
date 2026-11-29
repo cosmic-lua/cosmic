@@ -103,7 +103,10 @@ function ChangedPaths.live_git(env: {string:string}): ChangedPaths.Git
     for _, word in ipairs(argv) do words[#words + 1] = word end
     local timeout_ns: integer? = nil
     if seconds > 0 then timeout_ns = Clock.seconds(seconds) end
+    -- The driver runs from a staged copy of ci/, which is no repository: git runs in the checkout.
+    local workspace = env["GITHUB_WORKSPACE"]
     local result, _ = Child.run(words, { env = env, stdin = "null", stdout = "capture",
+      cwd = if workspace ~= nil and workspace ~= "" then workspace else nil end,
       timeout_ns = timeout_ns or Child.FOREVER })
     if result == nil or not result.ok then return { ok = false, output = "" } end
     return { ok = true, output = result.stdout or "" }

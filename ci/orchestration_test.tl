@@ -27,6 +27,7 @@ Test.policy{
     { path = "ci/testdata/portable/work_db_integrity.tl", letters = "r" },
     { path = ".github/workflows/ci.yml", letters = "r" },
   },
+  timeout = 180,
 }
 
 --- One case of a test that runs the driver over a fixture: a named

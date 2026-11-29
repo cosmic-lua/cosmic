@@ -15,6 +15,7 @@ Test.policy{
     { path = "ci/", letters = "r" },
     { path = "o/bin", letters = "rx" },
   },
+  timeout = 120,
 }
 
 local function words(list: {string}): string

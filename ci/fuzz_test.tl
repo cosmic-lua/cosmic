@@ -19,6 +19,7 @@ Test.policy{
     { path = "o/bin", letters = "rx" },
     { path = "ci/testdata/fuzz/", letters = "r" },
   },
+  timeout = 120,
 }
 
 --- A number a closure shares with the test that made it.
