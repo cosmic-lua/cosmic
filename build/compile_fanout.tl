@@ -31,6 +31,13 @@ local record fanout
   --- memory it has, for a test: what a host has free is not a test's to
   --- depend on.
   mut meminfo: string?
+  --- Text taken for /proc/self/cgroup's, for a test, in place of the
+  --- process's own: the control groups whose memory limits bound it.
+  --- Where only [`fanout.meminfo`] is given, no control group is read.
+  mut cgroup: string?
+  --- Where the control group file systems are mounted: /sys/fs/cgroup,
+  --- or a test's own tree of them.
+  mut cgroup_root: string
   --- How long the copies of one [`fanout.run`] are waited for. The
   --- 1200 compiles of cosmic's own tree take one process under a minute
   --- on a four-core host ([`build.shared_compiles`]'s `fan`), so a copy
@@ -53,6 +60,7 @@ fanout.least = 48
 fanout.most = 8
 fanout.patience_ns = 15 * 60 * 1000000000
 fanout.ended_well = 0
+fanout.cgroup_root = "/sys/fs/cgroup"
 
 --- The most copies COSMIC_COMPILE_COPIES asks for: a count, `0` or `1`
 --- for none, so a build compiles in the one process as it did; `most`
@@ -71,7 +79,7 @@ local unmeasured <const> = 4
 --- The memory the host says is available, in bytes, nil where it does not
 --- say: /proc/meminfo's MemAvailable on Linux, what [`sys.memory_available`]
 --- returns on macOS, and what [`fanout.meminfo`] says in place of either.
-local function available(): integer?
+local function host_available(): integer?
   local text = fanout.meminfo
   if text == nil then
     local bytes, _ = sys.memory_available()
@@ -82,6 +90,92 @@ local function available(): integer?
   local kilobytes = math.tointeger(tonumber(("\n" .. (text or "")):match("\nMemAvailable:%s*(%d+) kB")))
   if kilobytes == nil then return nil end
   return kilobytes * 1024
+end
+
+--- The integer a control group file holds, nil where there is no such
+--- file or it holds none ("max", which is no limit).
+local function cgroup_integer(path: string): integer?
+  local text, _ = Fs.read(path)
+  return math.tointeger(tonumber((text or ""):match("^%s*(%d+)")))
+end
+
+--- The bytes of `key` in a control group's memory.stat, 0 where it does
+--- not say.
+local function cgroup_stat(dir: string, key: string): integer
+  local text, _ = Fs.read(dir .. "/memory.stat")
+  return math.tointeger(tonumber(("\n" .. (text or "")):match("\n" .. key .. " (%d+)"))) or 0
+end
+
+--- A v1 limit at or past this is no limit: the kernel's "unlimited" is
+--- the largest page-aligned 64-bit count.
+local unlimited <const> = 1 << 60
+
+--- What one control group directory has room for under its memory
+--- limit, nil where it sets none: the limit less what its processes use,
+--- where page cache they could give back (inactive files) is not counted
+--- as used. A v2 group says it in memory.max, memory.current and
+--- inactive_file; a v1 group in memory.limit_in_bytes,
+--- memory.usage_in_bytes and total_inactive_file.
+local function cgroup_room(dir: string, v2: boolean): integer?
+  local limit = cgroup_integer(dir .. (if v2 then "/memory.max" else "/memory.limit_in_bytes" end))
+  if limit == nil or limit >= unlimited then return nil end
+  local used = cgroup_integer(dir .. (if v2 then "/memory.current" else "/memory.usage_in_bytes" end))
+  local cache = cgroup_stat(dir, if v2 then "inactive_file" else "total_inactive_file" end)
+  local live = math.max(0, (used or 0) - cache)
+  return math.max(0, limit - live)
+end
+
+--- The least room any control group of this process has, from its own
+--- group up to the root of each hierarchy, nil where none limits its
+--- memory: a container's limit is one a host's MemAvailable does not
+--- see, and a build that forks past it is killed or freezes the
+--- container. /proc/self/cgroup names the groups: "0::/path" in v2,
+--- "N:memory:/path" in v1, under [`fanout.cgroup_root`]. A group whose
+--- directory is not there (one outside a container's view) is passed by.
+local function cgroup_available(): integer?
+  local text = fanout.cgroup
+  if text == nil then
+    -- A test that says what meminfo has says all the memory there is.
+    if fanout.meminfo ~= nil then return nil end
+    local read, _ = Fs.read("/proc/self/cgroup")
+    text = read
+  end
+  local least: integer? = nil
+  for line in (text or ""):gmatch("[^\n]+") do
+    local controllers, path = line:match("^%d+:([^:]*):(/.*)$")
+    local dir: string? = nil
+    if controllers == "" then
+      -- v2 is mounted at the root only where the root says its controllers: a hybrid host mounts it elsewhere,
+      -- with no memory controller, and its v1 line says the limit.
+      local unified, _ = Fs.status(fanout.cgroup_root .. "/cgroup.controllers")
+      if unified ~= nil and unified.exists then dir = fanout.cgroup_root end
+    elseif controllers ~= nil then
+      if ("," .. controllers .. ","):find(",memory,", 1, true) ~= nil then
+        dir = fanout.cgroup_root .. "/" .. controllers
+      end
+    end
+    if dir ~= nil and path ~= nil then
+      local at = path:gsub("/+$", "")
+      while true do
+        local here = cgroup_room(dir .. at, controllers == "")
+        if here ~= nil and (least == nil or here < least) then least = here end
+        if at == "" then break end
+        at = at:match("^(.*)/[^/]*$") or ""
+      end
+    end
+  end
+  return least
+end
+
+--- The memory available to this process, in bytes, nil where nothing
+--- says: the least of what the host has available and what its control
+--- groups have room for.
+local function available(): integer?
+  local host = host_available()
+  local group = cgroup_available()
+  if host == nil then return group end
+  if group == nil then return host end
+  return math.min(host, group)
 end
 
 --- How many copies of `each` bytes the host has room for: `unmeasured`
