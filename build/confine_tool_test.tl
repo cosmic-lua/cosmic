@@ -75,7 +75,9 @@ end
 local function test_a_confined_process_has_what_it_was_given(tmp: string)
   local probe = probe_in(tmp)
   local given, own, hidden = tmp .. "/given", tmp .. "/own", tmp .. "/hidden"
-  for _, dir in ipairs({ given, own, hidden }) do assert(Fs.mkdirs(dir)) end
+  for _, dir in ipairs({ given, own, hidden }) do
+    assert(Fs.mkdirs(dir))
+  end
   assert(Fs.write(given .. "/f", "in"))
   assert(Fs.write(hidden .. "/f", "secret"))
   local code: support.Cell<integer> = {}
@@ -102,7 +104,9 @@ end
 local function test_a_process_a_library_declares_in_a_sandbox_is_held_by_it(tmp: string)
   local probe = probe_in(tmp)
   local own, hidden = tmp .. "/own", tmp .. "/hidden"
-  for _, dir in ipairs({ own, hidden }) do assert(Fs.mkdirs(dir)) end
+  for _, dir in ipairs({ own, hidden }) do
+    assert(Fs.mkdirs(dir))
+  end
   local code: support.Cell<integer> = {}
   local ran = confine.call(function() -- checked: not_assignable
     local inner = confine.call(function() -- checked: not_assignable

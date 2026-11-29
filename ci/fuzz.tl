@@ -383,7 +383,9 @@ function Fuzz.execute(r: Fuzz.Run): integer
   local scratch = r.temp .. "/fuzz"
   assert(Fs.mkdirs(scratch))
   local env: mut {string:string} = {}
-  for name, value in pairs(r.env) do env[name] = value end
+  for name, value in pairs(r.env) do
+    env[name] = value
+  end
   env["TMPDIR"] = scratch
   env["COSMIC_AUTO_BOOT"] = "0"
   env["COSMIC_TEST_TIMEOUT"] = "1200"

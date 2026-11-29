@@ -182,7 +182,9 @@ local function side(label: string, binary: string, argv: {string}, env: {string:
     end
   end
   local whole: mut {string: string} = Env.all()
-  for name, value in pairs(env) do whole[name] = value end
+  for name, value in pairs(env) do
+    whole[name] = value
+  end
   -- Each side builds its copy into a directory of its own under `tmp`, so removing `tmp` removes the builds.
   whole["COSMIC_BUILD_HOME"] = tmp .. "/" .. label .. "-build"
   return { label = label, binary = binary, argv = argv, env = whole, fds = fds, root = into, samples = {},
@@ -192,9 +194,15 @@ end
 --- Runs `s`'s `cosmic test --bench --json` with `words` after it, and returns its stdout, or raises with what it said.
 local function child(s: Side, words: {string}): string
   local argv: mut {string} = {}
-  for _, word in ipairs(s.argv) do argv[#argv + 1] = word end
-  for _, word in ipairs({ "test", "--bench", "--json" }) do argv[#argv + 1] = word end
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(s.argv) do
+    argv[#argv + 1] = word
+  end
+  for _, word in ipairs({ "test", "--bench", "--json" }) do
+    argv[#argv + 1] = word
+  end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local result, why = Child.run(argv, { cwd = s.root, env = s.env, fds = s.fds, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(600) })
   if result == nil then
@@ -238,7 +246,9 @@ end
 
 local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side)
   local words: mut {string} = { "--rounds", tostring(CHILD_BATCHES), "--target-ms", tostring(ask.target_ms) }
-  for _, selector in ipairs(copy.selectors) do words[#words + 1] = selector end
+  for _, selector in ipairs(copy.selectors) do
+    words[#words + 1] = selector
+  end
   -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first.
   child(new, words)
   child(old, words)
@@ -248,14 +258,20 @@ local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side)
       local _, _ = Fs.put(Fs.stderr, string.format("\rtest: --against: round %d/%d", round, ask.rounds))
     end
     local order = if round % 2 == 1 then { new, old } else { old, new } end
-    for _, s in ipairs(order) do take(s, child(s, words)) end
+    for _, s in ipairs(order) do
+      take(s, child(s, words))
+    end
   end
   if tty then local _, _ = Fs.put(Fs.stderr, "\r\27[K") end
   local names: mut {string} = {}
-  for name in pairs(new.samples) do names[#names + 1] = name end
+  for name in pairs(new.samples) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local width = 32
-  for _, name in ipairs(names) do width = math.max(width, #shown(copy, name)) end
+  for _, name in ipairs(names) do
+    width = math.max(width, #shown(copy, name))
+  end
   if not ask.json then print(Bench.compared_header(ask.rounds, width)) end
   for _, name in ipairs(names) do
     local old_samples, new_samples = old.samples[name], new.samples[name]
@@ -275,7 +291,9 @@ end
 --- The samples of side `s`, a row for each round of each bench, named as the checkout names it.
 local function samples_of(copy: Copy, s: Side): {results.Sample}
   local names: mut {string} = {}
-  for name in pairs(s.samples) do names[#names + 1] = name end
+  for name in pairs(s.samples) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local out: mut {results.Sample} = {}
   for _, name in ipairs(names) do

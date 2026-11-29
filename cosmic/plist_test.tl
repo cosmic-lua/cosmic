@@ -1442,7 +1442,9 @@ local function test_nesting_is_held_to_max_depth()
   refused(xml(("<dict><key>CF$UID</key>"):rep(200000) .. "<integer>1</integer>" .. ("</dict>"):rep(200000)),
     "nested deeper than 64")
   local chain: mut {string} = {}
-  for i = 1, 400000 do chain[i] = "\xA1" .. string.pack(">I4", i) end
+  for i = 1, 400000 do
+    chain[i] = "\xA1" .. string.pack(">I4", i)
+  end
   chain[#chain + 1] = "\xA0"
   refused(bplist(chain, { ref_size = 4, offset_size = 4 }), "object 64 is nested deeper than 64")
   -- A table written first where it is not too deep is too deep where it is held again, in both forms:
@@ -1600,7 +1602,9 @@ local function test_binary_strings_and_data_hold_no_more_bytes_than_the_input_ha
   refused(bplist(objects, { offsets = offsets, count = 41 }), "strings and data hold more bytes than the input has")
   -- Strings that overlap: each begins a byte into the one before.
   local overlapping: mut {integer} = { 8 }
-  for i = 1, 40 do overlapping[#overlapping + 1] = 50 + i end
+  for i = 1, 40 do
+    overlapping[#overlapping + 1] = 50 + i
+  end
   local run = "\xAF\x10\x28" .. table.concat(refs) .. ("\x5F\x10\x50"):rep(14) .. ("s"):rep(100)
   refused(bplist({ run }, { offsets = overlapping, count = 41 }), "strings and data hold more bytes than the input has")
   -- One object referred to from every place, and an input that is nearly all one string, are read.
@@ -1747,7 +1751,9 @@ local function test_max_bytes_bounds_what_is_written()
   -- A string of 20000 bytes at 2000 places: one object in the binary form, and 40 MB of XML.
   local text = Plist.string(("s"):rep(20000))
   local items: mut {Plist.Value} = {}
-  for i = 1, 2000 do items[i] = text end
+  for i = 1, 2000 do
+    items[i] = text
+  end
   local value = Plist.array(items)
   local binary = written(value)
   assert(#binary < 30000 and #assert(read(binary).items) == 2000)
@@ -1792,14 +1798,18 @@ local function encoding(b: Bench.B, form: Plist.Form)
   local value = sample_dicts()
   b.bytes = #Plist.encode(value, { form = form })!
   b.reset()
-  for _ = 1, b.n do local _ = Plist.encode(value, { form = form })! end
+  for _ = 1, b.n do
+    local _ = Plist.encode(value, { form = form })!
+  end
 end
 
 local function decoding(b: Bench.B, form: Plist.Form)
   local text = Plist.encode(sample_dicts(), { form = form })!
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do local _ = Plist.decode(text)! end
+  for _ = 1, b.n do
+    local _ = Plist.decode(text)!
+  end
 end
 
 local function bench_encode_binary_1000_dicts(b: Bench.B) encoding(b, "binary") end

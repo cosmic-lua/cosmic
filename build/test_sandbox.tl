@@ -588,16 +588,22 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     end
   end
   local files: mut {string} = {}
-  for file in pairs(effective.files) do files[#files + 1] = file end
+  for file in pairs(effective.files) do
+    files[#files + 1] = file
+  end
   table.sort(files)
   -- The closure's files, which the module's key holds already.
-  for _, file in ipairs(files) do of_tree(file) end
+  for _, file in ipairs(files) do
+    of_tree(file)
+  end
   -- What a module declares it reads of the tree it may run too, as it may
   -- unsandboxed, whose files are all runnable.
   -- TODO: run only the paths a test declares it runs, once [`Test.policy`]
   -- takes a grant of `x` on a path of the tree: today such a grant takes
   -- only "r", and a path a test starts must be run.
-  for _, relative in ipairs(effective.reads) do of_tree(relative, true) end
+  for _, relative in ipairs(effective.reads) do
+    of_tree(relative, true)
+  end
   -- The tool is in the build directory's bin, `o/bin` as a module
   -- declares it, given as the directory it is in: where
   -- it is the program, the worker has it there alone ([`program_name`]),
@@ -675,7 +681,9 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- program as they are then, and where the program is beneath /tmp's
   -- name on the host, a directory made there after would run nothing.
   if made then made, trouble = make_own_cores(effective, scratch) end
-  for _, path in ipairs(cache_writes) do writes[#writes + 1] = path end
+  for _, path in ipairs(cache_writes) do
+    writes[#writes + 1] = path
+  end
   -- A path given to read at its own name that a cache given to write
   -- holds already is not given again on top of it. Bound there, its
   -- mount point would be the host's own file, seen through the cache's
@@ -772,17 +780,25 @@ function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: str
                              effective: test_inputs.Effective): test_sandbox.Plan
   local unveil = assert(plan.sandbox.unveil)
   local reads: mut {string} = {}
-  for _, path in ipairs(unveil.reads) do reads[#reads + 1] = path end
+  for _, path in ipairs(unveil.reads) do
+    reads[#reads + 1] = path
+  end
   local writes: mut {string} = {}
   for _, path in ipairs(unveil.writes or {}) do
     writes[#writes + 1] = if path == from then scratch else path end
   end
   local at: mut {string:string} = {}
-  for path, inside in pairs(unveil.at or {}) do at[path == from and scratch or path] = inside end -- checked: and_ternary
+  for path, inside in pairs(unveil.at or {}) do
+    at[path == from and scratch or path] = inside -- checked: and_ternary
+  end
   local env: mut {string:string} = {}
-  for name, value in pairs(plan.env) do env[name] = value end
+  for name, value in pairs(plan.env) do
+    env[name] = value
+  end
   local runs: mut {string:boolean} = {}
-  for path in pairs(plan.runs) do runs[path] = true end
+  for path in pairs(plan.runs) do
+    runs[path] = true
+  end
   local made, trouble = make_own_cores(effective, scratch)
   return {
     sandbox = { unveil = { reads = reads, writes = writes, at = at }, offline = plan.sandbox.offline },

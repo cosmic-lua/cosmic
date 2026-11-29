@@ -45,7 +45,9 @@ function Example.flash()
       end),
       Web.get("/", function(req: Web.Request): Web.Response
         local out: mut {string} = {}
-        for _, each in ipairs(Session.of(req):take_flashes()) do out[#out + 1] = each.text end
+        for _, each in ipairs(Session.of(req):take_flashes()) do
+          out[#out + 1] = each.text
+        end
         return Web.text(table.concat(out, ","))
       end),
     },

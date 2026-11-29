@@ -51,7 +51,9 @@ end
 --- The OBJECT IDENTIFIER of the dotted `oid`, such as "1.2.840.10045.2.1".
 function Der.oid(dotted: string): string
   local arcs: mut {integer} = {}
-  for arc in dotted:gmatch("%d+") do arcs[#arcs + 1] = math.tointeger(tonumber(arc)) or 0 end
+  for arc in dotted:gmatch("%d+") do
+    arcs[#arcs + 1] = math.tointeger(tonumber(arc)) or 0
+  end
   local out: mut {string} = { string.char(40 * (arcs[1] or 0) + (arcs[2] or 0)) }
   for i = 3, #arcs do
     local arc = arcs[i] or 0
@@ -80,7 +82,9 @@ function Der.read(bytes: string, at: integer): Der.Element?
   local size, start = first, at + 2
   if first > 0x80 then
     size = 0
-    for i = 1, first & 0x7f do size = (size << 8) | (bytes:byte(at + 1 + i) or 0) end
+    for i = 1, first & 0x7f do
+      size = (size << 8) | (bytes:byte(at + 1 + i) or 0)
+    end
     start = at + 2 + (first & 0x7f)
   end
   if start + size - 1 > #bytes then return nil end
@@ -113,7 +117,9 @@ end
 function Der.pem(label: string, bytes: string): string
   local text = Codec.base64(bytes)
   local lines: mut {string} = { "-----BEGIN " .. label .. "-----" }
-  for i = 1, #text, 64 do lines[#lines + 1] = text:sub(i, i + 63) end
+  for i = 1, #text, 64 do
+    lines[#lines + 1] = text:sub(i, i + 63)
+  end
   lines[#lines + 1] = "-----END " .. label .. "-----"
   return table.concat(lines, "\n") .. "\n"
 end

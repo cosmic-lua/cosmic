@@ -19,7 +19,9 @@ end
 
 local function argv_of(words: {string}): {string}
   local argv: mut {string} = { "json" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   return argv
 end
 
@@ -525,7 +527,9 @@ local function test_every_path_flat_prints_reads_back_to_its_leaf(tmp: string)
   local flat = run({ "--flat", doc })
   assert(flat.code == 0, flat.err)
   local lines: mut {string} = {}
-  for line in flat.out:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in flat.out:gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   -- The 18 leaves of the document, none twice.
   assert(#lines == 18, tostring(#lines) .. "\n" .. flat.out)
   local seen: mut {string:boolean} = {}
@@ -592,10 +596,14 @@ end
 
 local function test_flat_of_many_nested_matches_prints_only_the_distinct_leaves(tmp: string)
   local parts: mut {string} = {}
-  for i = 1, 200 do parts[i] = '{"a": {"a": {"a": ' .. tostring(i) .. '}}}' end
+  for i = 1, 200 do
+    parts[i] = '{"a": {"a": {"a": ' .. tostring(i) .. '}}}'
+  end
   local ran = run({ "--flat", "$..a", file(tmp, "[" .. table.concat(parts, ",") .. "]") })
   local lines = 0
-  for _ in ran.out:gmatch("\n") do lines = lines + 1 end
+  for _ in ran.out:gmatch("\n") do
+    lines = lines + 1
+  end
   assert(ran.code == 0 and lines == 200, lines)
 end
 
@@ -648,12 +656,16 @@ local function test_lines_exits_by_what_the_lines_hold(tmp: string)
   assert(keys.code == 2 and keys.err:find("--lines", 1, true) ~= nil, keys.err)
   -- Many lines go out in more than one write, in order.
   local parts: mut {string} = {}
-  for i = 1, 20000 do parts[i] = '{"n": ' .. tostring(i) .. '}' end
+  for i = 1, 20000 do
+    parts[i] = '{"n": ' .. tostring(i) .. '}'
+  end
   local many = run({ "--lines", "$.n", file(tmp, table.concat(parts, "\n")) })
   assert(many.code == 0 and select(2, many.out:gsub("\n", "")) == 20000, many.err)
   assert(many.out:sub(-7) == "\n20000\n", many.out:sub(-7))
   local counted: mut {string} = {}
-  for i = 1, 20000 do counted[i] = tostring(i) end
+  for i = 1, 20000 do
+    counted[i] = tostring(i)
+  end
   assert(many.out == table.concat(counted, "\n") .. "\n", "every write in order")
 end
 
@@ -673,7 +685,9 @@ end
 --- A write that fails ends the run with 5, in the middle or at the end.
 local function test_lines_reports_a_failed_write(tmp: string)
   local parts: mut {string} = {}
-  for i = 1, 9000 do parts[i] = '{"n": ' .. tostring(i) .. '}' end
+  for i = 1, 9000 do
+    parts[i] = '{"n": ' .. tostring(i) .. '}'
+  end
   local path = file(tmp, table.concat(parts, "\n"))
   for _, fail_at in ipairs({ 1, 3 }) do
     local writes = 0

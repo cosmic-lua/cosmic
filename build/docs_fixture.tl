@@ -40,7 +40,9 @@ local written: integer = 0
 function docs_fixture.database(dir: string, files: {string: string}): build_schema.Build
   local db = assert(Sqlite.memory({ schema = work_schema.Database }))
   local paths: mut {string} = {}
-  for path in pairs(files) do paths[#paths + 1] = path end
+  for path in pairs(files) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   for _, path in ipairs(paths) do
     -- A file's bytes are a blob, as the stager writes them ([`build.work`]).

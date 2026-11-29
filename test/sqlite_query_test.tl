@@ -32,7 +32,9 @@ local function test_each_reads_every_row()
   local db = numbers(100)
   local q = assert(db:query("SELECT n FROM t ORDER BY n"))
   local total = 0
-  for row in q:each() do total = total + row:integer(1) end
+  for row in q:each() do
+    total = total + row:integer(1)
+  end
   assert(total == 5050 and q:failure() == nil)
   assert(db:close())
 end
@@ -43,7 +45,9 @@ local function test_a_close_variable_finalizes_a_query_left_early()
   local db = numbers(10)
   do
     local q <close> = assert(db:query("SELECT n FROM t"))
-    for _ in q:each() do break end
+    for _ in q:each() do
+      break
+    end
     local busy, _ = db:close()
     assert(not busy, "the open statement holds the handle")
   end
@@ -103,7 +107,9 @@ local function test_a_failed_step_ends_the_rows_with_why()
     "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3) " ..
       "SELECT CASE WHEN n < 3 THEN n ELSE json('not json') END FROM c"))
   local seen = 0
-  for _ in q:each() do seen = seen + 1 end
+  for _ in q:each() do
+    seen = seen + 1
+  end
   assert(seen == 2, tostring(seen))
   local failure = q:failure()
   assert(failure ~= nil, "the failed step was not reported")
@@ -156,7 +162,8 @@ local function test_a_write_closed_early_answers_its_commit_failure()
   -- One read to its end commits at its last step, and closes clean.
   assert(db:run("INSERT INTO parent VALUES (1)"))
   local whole = assert(db:query("INSERT INTO child VALUES (1) RETURNING parent_id"))
-  for _ in whole:each() do end
+  for _ in whole:each() do
+  end
   assert(whole:close())
   assert(db:close())
 end

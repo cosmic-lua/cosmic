@@ -344,7 +344,9 @@ end
 --- `text` as lines.
 local function lines_of(text: string): {string}
   local out: mut {string} = {}
-  for line in (text .. "\n"):gmatch("(.-)\n") do out[#out + 1] = line end
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -596,7 +598,9 @@ end
 local function label_counts(counts: {string: integer}, required: {string},
                             iters: integer): string?
   local names: mut {string} = {}
-  for name in pairs(counts) do names[#names + 1] = name end
+  for name in pairs(counts) do
+    names[#names + 1] = name
+  end
   for _, name in ipairs(required) do
     if counts[name] == nil then names[#names + 1] = name end
   end
@@ -739,7 +743,9 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
     local verdict = attempt_all(p, input, budget, starve)
     local held, why, by_starving = verdict.held, verdict.why, verdict.by_starving
     counting.reached = nil
-    for name in pairs(mine) do counts[name] = (counts[name] or 0) + 1 end
+    for name in pairs(mine) do
+      counts[name] = (counts[name] or 0) + 1
+    end
     -- Raises the report of an input that failed, after shrinking it; the
     -- check of the input hands it to `assert` below, so an input that held
     -- is a call to `assert` made, and a failure is the report raised.
@@ -807,10 +813,14 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   end
   local named: mut {string} = {}
   local is_named: mut {string: boolean} = {}
-  for _, name in ipairs(p.requires or {}) do named[#named + 1], is_named[name] = name, true end
+  for _, name in ipairs(p.requires or {}) do
+    named[#named + 1], is_named[name] = name, true
+  end
   local shares = p.shares or {}
   local shared: mut {SharedLabel} = {}
-  for name, share in pairs(shares) do shared[#shared + 1] = { name = name, share = share } end
+  for name, share in pairs(shares) do
+    shared[#shared + 1] = { name = name, share = share }
+  end
   table.sort(shared, function(x, y): boolean return x.name < y.name end)
   for _, label in ipairs(shared) do
     if is_named[label.name] ~= true then named[#named + 1] = label.name end
@@ -902,7 +912,9 @@ end
 function Fuzz.inputs(target: Fuzz.Target, n: integer, seed?: integer): {string}
   local p = target.property
   local inputs: mut {string} = {}
-  for _, path in ipairs(corpus_paths(p)) do inputs[#inputs + 1] = corpus_input(p, path) end
+  for _, path in ipairs(corpus_paths(p)) do
+    inputs[#inputs + 1] = corpus_input(p, path)
+  end
   local seeds = Rand.new(seed or nonnegative_env("FUZZ_SEED", DEFAULT_SEED))
   for _ = 1, n do
     local case = seeds:int(math.mininteger, math.maxinteger)
@@ -998,7 +1010,9 @@ end
 --- then works on the structure's draws, not on bytes a writer made.
 function Fuzz.pack(fields: {string}): string
   local parts: mut {string} = {}
-  for i, f in ipairs(fields) do parts[i] = string.pack("<s4", f) end
+  for i, f in ipairs(fields) do
+    parts[i] = string.pack("<s4", f)
+  end
   return table.concat(parts)
 end
 

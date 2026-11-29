@@ -128,7 +128,9 @@ local function test_uses_lists_a_projects_links_to_the_standard_library(tmp: str
   assert(listed == "README.md:3: link cosmic.fs read\ngreet.tl:3: link cosmic.fs read\n" ..
       "greet.tl:9: cosmic.fs read", result.stdout)
   local linked = 0
-  for _ in result.stdout:gmatch(": link cosmic%.fs read\n") do linked = linked + 1 end
+  for _ in result.stdout:gmatch(": link cosmic%.fs read\n") do
+    linked = linked + 1
+  end
   local page = docs_in(project, "cosmic.fs.read")
   assert(page:find("linked from " .. tostring(linked) .. ";", 1, true), tostring(linked) .. " links listed:\n" .. page)
 end

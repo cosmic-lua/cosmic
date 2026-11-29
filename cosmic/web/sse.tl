@@ -208,7 +208,9 @@ local function lines_of(text: string): {string}
   local unified = text:gsub("\r\n", "\n")
   unified = unified:gsub("\r", "\n")
   local lines: mut {string} = {}
-  for line in (unified .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  for line in (unified .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
   return lines
 end
 
@@ -234,7 +236,9 @@ local function format_event(ev: Sse.Event): string
   local comment = ev.comment
   if comment ~= nil then
     if type(comment) ~= "string" then error("sse: comment must be a string", 2) end
-    for _, line in ipairs(lines_of(comment)) do out[#out + 1] = ": " .. line .. "\n" end
+    for _, line in ipairs(lines_of(comment)) do
+      out[#out + 1] = ": " .. line .. "\n"
+    end
   end
   local event = ev.event
   if event ~= nil and event ~= "" then
@@ -254,7 +258,9 @@ local function format_event(ev: Sse.Event): string
   local data = ev.data
   if data ~= nil then
     if type(data) ~= "string" then error("sse: data must be a string", 2) end
-    for _, line in ipairs(lines_of(data)) do out[#out + 1] = "data: " .. line .. "\n" end
+    for _, line in ipairs(lines_of(data)) do
+      out[#out + 1] = "data: " .. line .. "\n"
+    end
   end
   if #out == 0 then return "" end
   out[#out + 1] = "\n"
@@ -519,7 +525,9 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   local headers: mut {string: string | {string}} = {
     ["Cache-Control"] = "no-cache, no-transform", ["X-Accel-Buffering"] = "no",
   }
-  for name, value in pairs(given.headers or {}) do headers[name] = value end
+  for name, value in pairs(given.headers or {}) do
+    headers[name] = value
+  end
   local res = Response.stream(body, "text/event-stream", { headers = headers })
   -- The server closes the stream as soon as its client goes.
   res.until_gone = true
@@ -648,7 +656,9 @@ function State.publish(self: State, name: string, ev: Sse.Event): integer
       cut[#cut + 1] = sub
     end
   end
-  for _, sub in ipairs(cut) do sub.detach() end
+  for _, sub in ipairs(cut) do
+    sub.detach()
+  end
   release(self, name)
   return reached
 end
@@ -688,7 +698,9 @@ local function replayed(self: State, names: {string}, after: string): mut {Sse.E
   end
   table.sort(later, function(a: Entry, b: Entry): boolean return a.seq < b.seq end)
   local events: mut {Sse.Event} = {}
-  for i, entry in ipairs(later) do events[i] = entry.event end
+  for i, entry in ipairs(later) do
+    events[i] = entry.event
+  end
   return events
 end
 
@@ -743,7 +755,9 @@ function State.subscribe(self: State, topics: {string}, opts?: Sse.SubscribeOpti
   end
   local queue: Channel.Queue<Sse.Event> = Channel.new({
     capacity = self.queue_size + #replay, overflow = self.overflow })
-  for _, ev in ipairs(replay) do assert(queue:try_send(ev)) end
+  for _, ev in ipairs(replay) do
+    assert(queue:try_send(ev))
+  end
   -- `detach` closes over `sub`, which does not exist until its literal is built: the no-op is
   -- replaced before `sub` is handed out.
   local sub: Sub = { queue = queue, gap = gap, next = Sub.next, close = Sub.close,
@@ -761,7 +775,9 @@ function State.subscribe(self: State, topics: {string}, opts?: Sse.SubscribeOpti
     end
   end
   self.total = self.total + 1
-  for _, name in ipairs(names) do topic_of(self, name).subs[sub] = true end
+  for _, name in ipairs(names) do
+    topic_of(self, name).subs[sub] = true
+  end
   return sub
 end
 
@@ -770,7 +786,9 @@ function State.subscribers(self: State, topic?: string): integer
   local found = self.topics[topic]
   if found == nil then return 0 end
   local n = 0
-  for _ in pairs(found.subs) do n = n + 1 end
+  for _ in pairs(found.subs) do
+    n = n + 1
+  end
   return n
 end
 
@@ -786,7 +804,9 @@ function State.close(self: State)
       end
     end
   end
-  for _, sub in ipairs(all) do sub:close() end
+  for _, sub in ipairs(all) do
+    sub:close()
+  end
 end
 
 function State.attach(self: State, app: Types.App)

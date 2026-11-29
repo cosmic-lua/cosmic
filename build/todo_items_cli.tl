@@ -36,7 +36,9 @@ local function logged_by_key(db: Sqlite.Handle): ({string: string}) | (nil, Fail
   local rows, why = db:rows("SELECT code_ref, title FROM todo_state WHERE code_ref IS NOT NULL AND code_ref != '' " ..
       "AND state IN ('open', 'picked')", {})
   if rows == nil then return nil, why end
-  for _, row in ipairs(rows) do out[row:text(1)] = row:text(2) end
+  for _, row in ipairs(rows) do
+    out[row:text(1)] = row:text(2)
+  end
   return out
 end
 
@@ -63,7 +65,9 @@ local function open(got: Flags.Parsed): Sqlite.Handle?
 end
 
 local function show_all(found: {Todos.Todo})
-  for _, todo in ipairs(found) do print(Todos.format(todo)) end
+  for _, todo in ipairs(found) do
+    print(Todos.format(todo))
+  end
 end
 
 local function print_line(todo: Todos.Todo)
@@ -325,7 +329,9 @@ local commands: {string:Flags.Command} = {
         return Flags.FAILED
       end
       if #added.problems > 0 then
-        for _, line in ipairs(added.problems) do log:complain(line) end
+        for _, line in ipairs(added.problems) do
+          log:complain(line)
+        end
         return Flags.REFUSED
       end
       if added.id == nil then
@@ -423,7 +429,9 @@ local commands: {string:Flags.Command} = {
         log:complain(tostring(why))
         return Flags.FAILED
       end
-      for _, todo in ipairs(found) do print_line(todo) end
+      for _, todo in ipairs(found) do
+        print_line(todo)
+      end
       local rows = (if got.set["--no-code"] ~= true and held["read"] ~= nil then code_rows() else nil end)
       if rows ~= nil then
         local matched = Code.match(rows, got.words, nil)
@@ -516,7 +524,9 @@ local commands: {string:Flags.Command} = {
         return Flags.FAILED
       end
       if #edited.problems > 0 then
-        for _, line in ipairs(edited.problems) do log:complain(line) end
+        for _, line in ipairs(edited.problems) do
+          log:complain(line)
+        end
         return Flags.REFUSED
       end
       if edited.changed == 0 then
@@ -770,7 +780,9 @@ local commands: {string:Flags.Command} = {
     usage = "",
     spec = {},
     run = function(_: Flags.Parsed): integer
-      for _, area in ipairs(Todos.AREAS) do print(area.name .. "  " .. area.about) end
+      for _, area in ipairs(Todos.AREAS) do
+        print(area.name .. "  " .. area.about)
+      end
       return 0
     end,
   },
@@ -901,7 +913,9 @@ local commands: {string:Flags.Command} = {
         return Flags.FAILED
       end
       if #added.problems > 0 then
-        for _, line in ipairs(added.problems) do log:complain(line) end
+        for _, line in ipairs(added.problems) do
+          log:complain(line)
+        end
         return Flags.REFUSED
       end
       if added.id == nil then

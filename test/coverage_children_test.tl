@@ -112,7 +112,9 @@ local function test_processes_confined_apart_report_apart(tmp: string)
   -- start -- itself alone, every Linux core being static
   -- (core/linkage_test.tl) -- and the directory it reports to.
   local reads: mut {string} = {}
-  for _, path in ipairs(confine.itself()) do reads[#reads + 1] = path end
+  for _, path in ipairs(confine.itself()) do
+    reads[#reads + 1] = path
+  end
   for _, path in ipairs({ "/proc", "/dev/null" }) do
     if assert(Fs.status(path)).exists then reads[#reads + 1] = path end
   end

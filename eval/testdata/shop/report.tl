@@ -21,13 +21,17 @@ end
 function Report.format(invoices: {Invoice}): string
   local spent = Report.by_customer(invoices)
   local names: mut {string} = {}
-  for name in pairs(spent) do names[#names + 1] = name end
+  for name in pairs(spent) do
+    names[#names + 1] = name
+  end
   table.sort(names, function(a: string, b: string): boolean
     if spent[a]!.cents ~= spent[b]!.cents then return spent[a]!.cents > spent[b]!.cents end
     return a < b
   end)
   local lines: mut {string} = {}
-  for _, name in ipairs(names) do lines[#lines + 1] = name .. " " .. M.format(spent[name]!) end
+  for _, name in ipairs(names) do
+    lines[#lines + 1] = name .. " " .. M.format(spent[name]!)
+  end
   return table.concat(lines, "\n")
 end
 

@@ -19,7 +19,9 @@ end
 --- The rows of a side-by-side comparison: lines that are the same, replaced, removed or added.
 function Example.rows()
   local rows = Merge.rows("a\nb\n", "a\nB\nc\n")
-  for _, row in ipairs(rows) do print(row.kind, row.old, row.new) end
+  for _, row in ipairs(rows) do
+    print(row.kind, row.old, row.new)
+  end
   assert(#rows == 3 and assert(rows[2]).kind == "change" and assert(rows[3]).kind == "add")
 end
 
@@ -41,7 +43,9 @@ end
 --- Two sorted lists split into the lines only in the first, only in the second and in both, as `comm` does.
 function Example.comm()
   local rows = Merge.comm({ "a", "b", "d" }, { "b", "c", "d" })
-  for _, row in ipairs(rows) do print(row.column, row.text) end
+  for _, row in ipairs(rows) do
+    print(row.column, row.text)
+  end
   assert(#rows == 4 and assert(rows[1]).column == 1 and assert(rows[2]).column == 3)
 end
 

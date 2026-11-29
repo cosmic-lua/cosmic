@@ -1,21 +1,11 @@
-local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Images = require("ci.images")
 local Maps = require("ci.maps")
-local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
 local Test = require("cosmic.test")
 
--- These tests start this program (the pinned driver's own cosmic, or a copy of it
--- as the bootstrap), which a worker on a sealed database does not have whole.
 Test.policy{
-  profiles = { "cosmic", "system" },
-  grants = {
-    { path = "ci/", letters = "r" },
-    { path = "o/bin", letters = "rx" },
-  },
-  timeout = 120,
+  profiles = { "system" },
 }
 
 local function words(list: {string}): string
@@ -227,38 +217,53 @@ local function test_missing_docker_fails(tmp: string)
   assert(code == 127 and trouble:find("^docker: ") ~= nil, trouble)
 end
 
---- driver.tl as a workflow step runs it, from a copy of this project:
---- the self-check holds `ci/`'s `build.db` while tests run (see
---- orchestration_test.tl), so the driver never runs with `ci/` as root.
-local function driver(tmp: string, command: string,
-                      env: {string:string}): Child.Result
-  local project = tmp .. "/driver-project"
-  assert(Fs.mkdirs(project))
-  assert(assert(Child.run({ "/bin/cp", "-R", assert(Fs.absolute("ci")),
-    project }, { timeout_ns = Child.FOREVER })).ok)
-  return (assert(Child.run({ assert(Proc.executable()),
-    project .. "/ci/driver.tl", command }, { cwd = project, env = env,
-      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })))
+--- What driver.tl's `image-build` and `image-publish` see and say, run in
+--- this process: the environment and the two output streams are seams.
+local record Ran
+  code: integer
+  stdout: string
+  stderr: string
 end
 
-local function test_driver_runs_both_commands(tmp: string)
+local function ran(command: function({string}): integer, env: {string:string},
+                   argv?: {string}): Ran
+  local seams = Seams.calls()
+  local all, put = seams.env_all, seams.fs_put
+  local streams: mut {integer:string} = { [Fs.stdout] = "", [Fs.stderr] = "" }
+  seams.env_all = function(): {string:string} return env end
+  seams.fs_put = function(fd: integer, text: string): boolean, string
+    streams[fd] = (streams[fd] or "") .. text
+    return true, ""
+  end
+  local ok, code = pcall(command, argv or {})
+  seams.env_all, seams.fs_put = all, put
+  assert(ok and math.type(code) == "integer", code)
+  return { code = code, stdout = streams[Fs.stdout] or "",
+    stderr = streams[Fs.stderr] or "" }
+end
+
+local function test_commands_run_from_the_environment(tmp: string)
   local build = Maps.without(build_env("false"), { "IMAGE" })
-  local env = Maps.with(Maps.with(publish_env(tmp), build), { HOME = tmp })
-  local built = driver(tmp .. "/build", "image-build", env)
-  assert(built.ok, built.stderr)
-  local published = driver(tmp .. "/publish", "image-publish", env)
-  assert(published.ok, published.stderr)
+  local env = Maps.with(publish_env(tmp), build)
+  local built = ran(Images.build_command, env)
+  assert(built.code == 0, built.stderr)
+  local published = ran(Images.publish_command, env)
+  assert(published.code == 0, published.stderr)
   assert(published.stdout == "ghcr.io/owner/repo-ci-ubuntu@sha256:0123abcd\n",
     published.stdout)
   local _, calls = read(assert(env["FAKE_LOG"])):gsub("argv ", "")
   assert(calls == 4)
-  local refused = driver(tmp .. "/refused", "image-publish",
+  local refused = ran(Images.publish_command,
     Maps.with(env, { FAKE_FAIL = "login", FAKE_STATUS = "4" }))
-  local stderr = refused.stderr
-  -- Before the test of the whole text, which narrows `stderr` to that one string.
-  assert(not ((refused.stdout or "") .. (stderr or "")):find("s3cret", 1, true))
-  assert(refused.code == 4 and stderr ==
-      "image-publish: docker login ghcr.io: exit 4\n", stderr)
+  assert(not (refused.stdout .. refused.stderr):find("s3cret", 1, true))
+  assert(refused.code == 4 and refused.stderr ==
+      "image-publish: docker login ghcr.io: exit 4\n", refused.stderr)
+  local _, before = read(assert(env["FAKE_LOG"])):gsub("argv ", "")
+  local extra = ran(Images.build_command, env, { "extra" })
+  assert(extra.code == 2 and extra.stderr ==
+      "driver.tl image-build: takes no arguments\n", extra.stderr)
+  local _, after = read(assert(env["FAKE_LOG"])):gsub("argv ", "")
+  assert(after == before, "docker ran for a refused command")
 end
 
 local function test_publish_appends_to_the_summary_link_in_place(tmp: string)

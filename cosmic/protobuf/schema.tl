@@ -366,10 +366,14 @@ local NONE <const>: mut {Protobuf.Field} = {}
 
 local function plan(wires: {integer: integer}, names: {integer: string}): Schema.Plan
   local numbers: mut {integer} = {}
-  for number in pairs(wires) do numbers[#numbers + 1] = number end
+  for number in pairs(wires) do
+    numbers[#numbers + 1] = number
+  end
   table.sort(numbers)
   local fits: mut {integer: integer} = {}
-  for number, wire in pairs(wires) do fits[number] = fitting(wire) end
+  for number, wire in pairs(wires) do
+    fits[number] = fitting(wire)
+  end
   return { wires = wires, names = names, numbers = numbers, fits = fits }
 end
 
@@ -718,17 +722,23 @@ local function put_bools(w: Schema.Writing, number: integer, values: {boolean}?,
     w.writer:packed(number, "int", bits)
     return
   end
-  for _, value in ipairs(values) do w.writer:bool(number, value) end
+  for _, value in ipairs(values) do
+    w.writer:bool(number, value)
+  end
 end
 
 local function put_all_bytes(w: Schema.Writing, number: integer, values: {string}?)
   if values == nil then return end
-  for _, value in ipairs(values) do w.writer:bytes(number, value) end
+  for _, value in ipairs(values) do
+    w.writer:bytes(number, value)
+  end
 end
 
 local function put_all_strings(w: Schema.Writing, number: integer, values: {string}?)
   if values == nil then return end
-  for _, value in ipairs(values) do w.writer:string(number, value) end
+  for _, value in ipairs(values) do
+    w.writer:string(number, value)
+  end
 end
 
 local function put_enums<E>(w: Schema.Writing, number: integer, values: {E}?, number_of: function(E): integer,
@@ -743,7 +753,9 @@ local function put_enums<E>(w: Schema.Writing, number: integer, values: {E}?, nu
     w.writer:packed(number, "int", each)
     return
   end
-  for _, value in ipairs(values) do w.writer:int(number, number_of(value)) end
+  for _, value in ipairs(values) do
+    w.writer:int(number, number_of(value))
+  end
 end
 
 local function put_messages<T>(w: Schema.Writing, number: integer, field: string, values: {T}?,

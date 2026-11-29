@@ -99,7 +99,9 @@ local function test_a_sandboxed_run_holds_each_worker_to_its_inputs(tmp: string)
   local seen = text:match("seen|([^\n]*)|end")
   assert(seen ~= nil, text)
   local fields: mut {string} = {}
-  for field in (seen .. "|"):gmatch("([^|]*)|") do fields[#fields + 1] = field end
+  for field in (seen .. "|"):gmatch("([^|]*)|") do
+    fields[#fields + 1] = field
+  end
   assert(fields[1] == "/tree" and fields[2] == test_sandbox.scratch .. "/tmp" and fields[3] == "declared" and
       fields[4] == "nil" and fields[5] == "false" and fields[6] == "d" and fields[7] == "nil" and
       fields[8] == "declared/d/", seen)

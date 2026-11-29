@@ -156,7 +156,9 @@ local function test_symbol_schema_upgrade_discards_old_analysis(tmp: string)
   assert(count(upgraded.db, "refs") == 0)
   local columns = assert(upgraded.db:rows("PRAGMA table_info(docs)"))
   local names: mut {string: boolean} = {}
-  for _, row in ipairs(columns) do names[row:text(2)] = true end
+  for _, row in ipairs(columns) do
+    names[row:text(2)] = true
+  end
   assert(names["source_symbol"] == true and names["exported"] == true)
   assert(work.close(upgraded))
 end
@@ -413,7 +415,9 @@ end
 --- Give the tested paths distinct change-time ticks even on a coarse filesystem.
 local function with_change_time(paths: {string}, check: function(function()))
   local tracked: mut {string:boolean} = {}
-  for _, path in ipairs(paths) do tracked[path] = true end
+  for _, path in ipairs(paths) do
+    tracked[path] = true
+  end
   local stat = Fs.stat
   local tick = { value = 1 }
   Fs.stat = function(path: string): (sys.Stat) | (nil, Failure) -- checked: field_fixed
@@ -732,7 +736,9 @@ local function test_settled_rewrites_with_preserved_mtime_are_read(tmp: string)
     assert(Fs.set_mtime(tmp .. "/" .. path, 0, 0))
   end
   local tracked: mut {string} = {}
-  for _, path in ipairs(paths) do tracked[#tracked + 1] = tmp .. "/" .. path end
+  for _, path in ipairs(paths) do
+    tracked[#tracked + 1] = tmp .. "/" .. path
+  end
   with_change_time(tracked, function(changed: function())
     local handle = assert(work.open(tmp))
     assert(stage_settled(handle, true).read == #paths)
@@ -754,7 +760,9 @@ local function test_settled_rewrites_with_preserved_mtime_are_read(tmp: string)
     for _, table_name in ipairs({ "files", "tool", "scanned", "linked" }) do
       local rows = assert(handle.db:rows("SELECT DISTINCT sha256 FROM " .. table_name))
       assert(#rows > 0, table_name .. " must be exercised")
-      for _, row in ipairs(rows) do assert(row:text(1) == Hash.hex_sha256("new text\n")) end
+      for _, row in ipairs(rows) do
+        assert(row:text(1) == Hash.hex_sha256("new text\n"))
+      end
     end
     assert(stage_settled(handle, true).read == 0)
     assert(work.close(handle))
@@ -1004,7 +1012,9 @@ local function test_stage_takes_every_file_under_static(tmp: string)
   local rows = assert(db:rows(
     "SELECT path FROM files WHERE path GLOB 'static/*' ORDER BY path"))
   local paths: mut {string} = {}
-  for i, row in ipairs(rows) do paths[i] = row:text(1) end
+  for i, row in ipairs(rows) do
+    paths[i] = row:text(1)
+  end
   assert(table.concat(paths, " ") == "static/bin.dat static/css/app.css static/notes.tl static/p.tmpl",
     table.concat(paths, " "))
   assert(count(db, "todos") == 0, "a TODO inside an asset is no TODO of the project's")
@@ -1079,7 +1089,9 @@ local function test_stage_takes_a_programs_own_static_files(tmp: string)
   local db = assert(Sqlite.open(support.build_dir(tmp) .. "/build.db"))
   local rows = assert(db:rows("SELECT file FROM inputs WHERE file GLOB 'cmd/*' ORDER BY file"))
   local files: mut {string} = {}
-  for i, row in ipairs(rows) do files[i] = row:text(1) end
+  for i, row in ipairs(rows) do
+    files[i] = row:text(1)
+  end
   assert(table.concat(files, " ") == "cmd/spam/main.tl cmd/spam/sub/static/deep.tl", table.concat(files, " "))
   assert(db:close())
 end

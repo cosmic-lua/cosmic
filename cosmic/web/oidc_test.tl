@@ -112,7 +112,9 @@ local function fetch_of(p: Provider): Web.OidcFetch
     if url == ISSUER .. "/jwks" then
       if p.keys_down then return nil, "timed out" end
       local jwks: mut {Json.Value} = {}
-      for i, s in ipairs(p.published) do jwks[i] = Jose.jwk(s.key.public, s.kid) end
+      for i, s in ipairs(p.published) do
+        jwks[i] = Jose.jwk(s.key.public, s.kid)
+      end
       return json_body({ keys = Json.array(jwks) }), ""
     end
     if url == ISSUER .. "/token" and method == "POST" then
@@ -120,7 +122,9 @@ local function fetch_of(p: Provider): Web.OidcFetch
       if hold ~= nil then local _, _ = hold:wait() end
       local form = assert(Url.decode_query(opts.body or ""))
       local seen: mut {string: string} = {}
-      for _, pair in ipairs(form.pairs) do seen[pair.name] = pair.value end
+      for _, pair in ipairs(form.pairs) do
+        seen[pair.name] = pair.value
+      end
       p.form = seen
       p.authorization = (opts.headers or {})["Authorization"]
       if p.token_status ~= 200 then
@@ -130,7 +134,9 @@ local function fetch_of(p: Provider): Web.OidcFetch
         iss = ISSUER, sub = "user-1", aud = CLIENT, exp = p.now + 300, iat = p.now, nonce = p.nonce,
         email = "ada@example.com", email_verified = true, name = "Ada", groups = Json.array({ "admins" }),
       }
-      for name, value in pairs(p.claims) do claims[name] = value end
+      for name, value in pairs(p.claims) do
+        claims[name] = value
+      end
       return json_body({ id_token = Jose.sign(p.signer.key, claims, { kid = p.signer.kid }), token_type = "Bearer", access_token = "a" }), ""
     end
     return nil, "no such URL: " .. url
@@ -340,7 +346,9 @@ local function test_unknown_keys_fetch_at_most_once_a_minute()
   local client = browser(app_of(p))
   callback(client, start(client, p))
   p.signer = signer_of("nobody's")
-  for _ = 1, 3 do assert(callback(client, start(client, p)).status == 401) end
+  for _ = 1, 3 do
+    assert(callback(client, start(client, p)).status == 401)
+  end
   assert(p.fetched[ISSUER .. "/jwks"] == 1)
 end
 
@@ -566,7 +574,9 @@ local function test_trades_of_a_code_are_limited()
   local client = browser(app)
   assert(callback(client, "forged").status == 400)
   assert(p.fetched[TOKEN] == nil)
-  for _ = 1, 10 do assert(callback(client, start(client, p), "x").status == 401) end
+  for _ = 1, 10 do
+    assert(callback(client, start(client, p), "x").status == 401)
+  end
   local res = callback(client, start(client, p), "x")
   assert(res.status == 429 and res.headers["retry-after"] ~= nil, res.status)
   assert(p.fetched[TOKEN] == 10, p.fetched[TOKEN])
@@ -584,7 +594,9 @@ end
 local function test_logins_from_one_address_are_not_limited()
   local p = provider_new()
   local client = browser(app_of(p))
-  for _ = 1, 15 do assert(callback(client, start(client, p)).status == 303) end
+  for _ = 1, 15 do
+    assert(callback(client, start(client, p)).status == 303)
+  end
 end
 
 --- A refused trade leaves the login under way, to come back to.
@@ -592,7 +604,9 @@ local function test_a_limited_trade_keeps_its_state()
   local p = provider_new()
   p.token_status = 400
   local client = browser(app_of(p))
-  for _ = 1, 10 do assert(callback(client, start(client, p), "x").status == 401) end
+  for _ = 1, 10 do
+    assert(callback(client, start(client, p), "x").status == 401)
+  end
   local state = start(client, p)
   assert(callback(client, state).status == 429)
   p.token_status = 200
@@ -605,7 +619,9 @@ end
 local function test_trades_from_one_address_are_limited()
   local p = provider_new()
   local client = browser(app_of(p))
-  for _ = 1, 30 do assert(callback(client, start(client, p)).status == 303) end
+  for _ = 1, 30 do
+    assert(callback(client, start(client, p)).status == 303)
+  end
   local state = start(client, p)
   assert(callback(client, state).status == 429)
   p.now = p.now + 60
@@ -659,9 +675,13 @@ local function test_trades_under_way_from_one_address_are_limited()
     statuses[11] = callback(assert(browsers[11]), assert(states[11])).status
     p.hold = nil
     hold:notify_all()
-    for _, task in ipairs(tasks) do assert(task:join()) end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
   end)
-  for i = 1, 10 do assert(statuses[i] == 401, statuses[i]) end
+  for i = 1, 10 do
+    assert(statuses[i] == 401, statuses[i])
+  end
   assert(statuses[11] == 429, statuses[11])
   assert(p.fetched[TOKEN] == 10, p.fetched[TOKEN])
   -- Once the ten failures age out, the refused login goes on: none is
@@ -702,7 +722,9 @@ local function test_a_login_is_not_started_by_another_site_s_subresource()
       ["Sec-Fetch-Site"] = site, ["Sec-Fetch-Mode"] = mode, ["Sec-Fetch-Dest"] = dest,
     } }).status
   end
-  for _ = 1, 4 do assert(from("cross-site", "no-cors", "image") == 403) end
+  for _ = 1, 4 do
+    assert(from("cross-site", "no-cors", "image") == 403)
+  end
   assert(from("cross-site", "navigate", "iframe") == 403)
   assert(from("same-site", "cors", "empty") == 403)
   assert(from("same-origin", "cors", "empty") == 302)

@@ -32,11 +32,15 @@ function qr_fixture.format(code: Qr.Code): integer
   local function take(x: integer, y: integer)
     bits = (bits << 1) | (if Qr.dark(code, x, y) then 1 else 0 end)
   end
-  for x = 0, 5 do take(x, 8) end
+  for x = 0, 5 do
+    take(x, 8)
+  end
   take(7, 8)
   take(8, 8)
   take(8, 7)
-  for y = 5, 0, -1 do take(8, y) end
+  for y = 5, 0, -1 do
+    take(8, y)
+  end
   return (bits ~ 0x5412) >> 10
 end
 

@@ -84,7 +84,9 @@ end
 --- ended.
 local function on_pty(binary: string, streams: {integer}, policy?: Sandbox.Policy): string, Child.Result
   local on: mut {integer:boolean} = {}
-  for _, number in ipairs(streams) do on[number] = true end
+  for _, number in ipairs(streams) do
+    on[number] = true
+  end
   local opts: Child.Options = { policy = policy, timeout_ns = Clock.seconds(5),
     stdin = if on[0] ~= true then "null" else nil end, stderr = if on[2] ~= true then "null" else nil end }
   local started = assert(Child.start_on_pty({ binary }, opts, { streams = streams, keep_slave = true }))

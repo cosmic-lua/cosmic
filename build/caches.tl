@@ -50,7 +50,9 @@ local function paths(name: string, root: string, environment: {string:string}): 
   if name == "zig" then
     local installs, _ = Fs.cache_dir("zig", { environment = environment, make = false })
     add(installs)
-    for _, path in ipairs(zig_caches.paths(root, environment)) do add(path) end
+    for _, path in ipairs(zig_caches.paths(root, environment)) do
+      add(path)
+    end
     -- Where a zig command other than `build` keeps them, when the
     -- caller names its own ([`Zig.passthrough_environment`]).
     add(environment["ZIG_GLOBAL_CACHE_DIR"])
@@ -82,7 +84,9 @@ end
 function caches.all(names: {string}, root: string, environment: {string:string}): {string}
   local out: mut {string} = {}
   for _, name in ipairs(names) do
-    for _, path in ipairs(paths(name, root, environment)) do out[#out + 1] = path end
+    for _, path in ipairs(paths(name, root, environment)) do
+      out[#out + 1] = path
+    end
   end
   return out
 end

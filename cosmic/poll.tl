@@ -299,10 +299,14 @@ local function compact_timers()
       heap[kept] = w
     end
   end
-  for i = size, kept + 1, -1 do heap[i] = nil end
+  for i = size, kept + 1, -1 do
+    heap[i] = nil
+  end
   running().timer_count = kept
   running().stale = 0
-  for i = kept // 2, 1, -1 do sift_down(heap, kept, i) end
+  for i = kept // 2, 1, -1 do
+    sift_down(heap, kept, i)
+  end
 end
 
 --- Enters `w`'s wait on `fd` for `mask` among the waits on `fd`, whose
@@ -358,7 +362,9 @@ local function leave(watch: Watch)
   end
   entry.masks[watch.mask] = nil
   local events = 0
-  for mask in pairs(entry.masks) do events = events | mask end
+  for mask in pairs(entry.masks) do
+    events = events | mask
+  end
   loop.events[entry.slot] = events
 end
 
@@ -400,7 +406,9 @@ local function finish(w: Wait)
   if w.gate ~= nil then ungate(w) end
   local watches = w.watches
   if watches ~= nil then
-    for _, watch in ipairs(watches) do leave(watch) end
+    for _, watch in ipairs(watches) do
+      leave(watch)
+    end
     w.watches = nil
   end
   if w.in_heap == true then
@@ -456,7 +464,9 @@ local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
     elseif w_fds ~= nil then
       w.watches = {}
       local masks = assert(w.masks)
-      for place, fd in ipairs(w_fds) do enter(w, fd, Array.at(masks, place), place) end
+      for place, fd in ipairs(w_fds) do
+        enter(w, fd, Array.at(masks, place), place)
+      end
     end
     if timeout_ns ~= nil then
       w.at, w.in_heap = Clock.monotonic_ns() + timeout_ns, true
@@ -495,12 +505,16 @@ local function close_task(task: State)
     end
   end
   running().ready = ready
-  for _, notifier in ipairs(lost) do notifier:notify_one() end
+  for _, notifier in ipairs(lost) do
+    notifier:notify_one()
+  end
   local closed, err: boolean, any = coroutine.close(task.co)
   task.ended = true
   running().tasks[task.co] = nil
   running().live = running().live - 1
-  for _, w in ipairs(task.joiners) do wake(w, false, Poll.CANCELLED) end
+  for _, w in ipairs(task.joiners) do
+    wake(w, false, Poll.CANCELLED)
+  end
   if not closed then error(err, 0) end
 end
 
@@ -584,7 +598,9 @@ local class NotifierState is Poll.Notifier
     if self.loop ~= ongoing.loop or running().closing == true then return end
     local woken = self.waiters
     self.waiters = {}
-    for _, w in ipairs(woken) do notice(w) end
+    for _, w in ipairs(woken) do
+      notice(w)
+    end
   end
 
   function waiting(self): integer
@@ -644,7 +660,9 @@ end
 --- Wakes each of `hits` as ready, in the order they began.
 local function wake_hits(hits: mut {Wait})
   table.sort(hits, began_first)
-  for _, w in ipairs(hits) do wake(w, true, "") end
+  for _, w in ipairs(hits) do
+    wake(w, true, "")
+  end
 end
 
 --- Raises "`module`: `name` must be ...", `name` the argument or field
@@ -871,7 +889,9 @@ end
 local function close_all()
   running().closing = true
   local cos: mut {thread} = {} -- declared: thread_type
-  for co in pairs(running().tasks) do cos[#cos + 1] = co end
+  for co in pairs(running().tasks) do
+    cos[#cos + 1] = co
+  end
   for _, co in ipairs(cos) do
     local task = assert(running().tasks[co], "poll: a task stays in tasks until it ends")
     task.ended, task.killed, task.parked = true, true, nil
@@ -912,7 +932,9 @@ local function step(task: State, ok: boolean, why: string)
     task.ended = true
     running().tasks[task.co] = nil
     running().live = running().live - 1
-    for _, w in ipairs(task.joiners) do wake(w, true, "") end
+    for _, w in ipairs(task.joiners) do
+      wake(w, true, "")
+    end
   elseif not task.waiting then
     error("poll: a task yielded other than through cosmic.poll", 0)
   end

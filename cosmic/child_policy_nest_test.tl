@@ -35,7 +35,9 @@ local function options_at(text: string, point: string): string?
     local left = line:match("^(.-) %- ")
     if left ~= nil then
       local fields: mut {string} = {}
-      for word in left:gmatch("%S+") do fields[#fields + 1] = word end
+      for word in left:gmatch("%S+") do
+        fields[#fields + 1] = word
+      end
       if fields[5] == point then return fields[6] end
     end
   end

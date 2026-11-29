@@ -70,10 +70,14 @@ local function test_a_row_outlives_eight_runs_that_do_not_use_it()
   assert(check_memo.get(db, "k", "one") == "1" and check_memo.get(db, "k", "none") == nil)
   check_memo.finish(db, "k")
   -- Seven runs that use only `one`: `two` is still there for a revert to find.
-  for _ = 1, 7 do run_using(db, "k", { "one" }) end
+  for _ = 1, 7 do
+    run_using(db, "k", { "one" })
+  end
   run_using(db, "k", { "one", "two" })
   -- Eight more without it: it goes, and the row of another kind stays.
-  for _ = 1, 8 do run_using(db, "k", { "one" }) end
+  for _ = 1, 8 do
+    run_using(db, "k", { "one" })
+  end
   assert(check_memo.get(db, "k", "two") == nil and check_memo.get(db, "k", "one") == "1")
   assert(check_memo.get(db, "other", "one") == "x")
   assert(db:close())
@@ -87,7 +91,9 @@ local function test_a_used_key_of_any_bytes_is_kept()
   check_memo.put(db, "k", odd, "1")
   check_memo.put(db, "k", "plain", "2")
   check_memo.finish(db, "k")
-  for _ = 1, 8 do run_using(db, "k", { odd }) end
+  for _ = 1, 8 do
+    run_using(db, "k", { odd })
+  end
   assert(check_memo.get(db, "k", odd) == "1", "a used key with odd bytes was dropped")
   assert(check_memo.get(db, "k", "plain") == nil, "an unused key was kept")
   assert(db:close())
@@ -158,7 +164,9 @@ local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(
   assert(check_memo.get(back, "k", "one") == "1", "another code's write replaced the row")
   check_memo.finish(back, "k")
   assert(not check_memo.share(nil))
-  for _, db in ipairs({ first, second, third, other, back }) do assert(db:close()) end
+  for _, db in ipairs({ first, second, third, other, back }) do
+    assert(db:close())
+  end
 end
 
 --- A row a checkout takes from its own memo is not written to the shared file: the tool that made it may have been
@@ -192,8 +200,12 @@ local function shared_run(path: string, now: integer, wrote: {string}, took: {st
   local db = assert(Sqlite.memory())
   assert(check_memo.prepare(db, "k"))
   local found: mut {string:boolean} = {}
-  for _, key in ipairs(took) do found[key] = check_memo.get(db, "k", key) ~= nil end
-  for _, key in ipairs(wrote) do check_memo.put(db, "k", key, string.rep("v", size or 1)) end
+  for _, key in ipairs(took) do
+    found[key] = check_memo.get(db, "k", key) ~= nil
+  end
+  for _, key in ipairs(wrote) do
+    check_memo.put(db, "k", key, string.rep("v", size or 1))
+  end
   check_memo.finish(db, "k", now)
   assert(db:close())
   return found

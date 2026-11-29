@@ -34,7 +34,9 @@ Test.policy{
 --- and how it ended; skips the test where the host gives no sandbox.
 local function ran(args: {string}, policy: Sandbox.Policy, cwd: string): Child.Result
   local argv: mut {string} = { (assert(Proc.executable())) }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local result, why = Child.run(argv, { timeout_ns = Child.FOREVER, policy = policy, cwd = cwd, stdout = "capture",
     stderr = "capture" })
   if result == nil then
@@ -78,7 +80,9 @@ local function test_a_descriptor_the_relaunch_hands_on_is_refused(tmp: string)
   local work = scripted(tmp, 'print("ran")\n')
   local relaunch = assert(Proc.relaunch())
   local taken: integer?
-  for number in pairs(relaunch.fds) do taken = number end
+  for number in pairs(relaunch.fds) do
+    taken = number
+  end
   if taken == nil then
     Test.skip("this relaunch hands on no descriptor")
     return

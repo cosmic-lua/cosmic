@@ -61,7 +61,9 @@ local function rsa_parts(der: string): string, string
     if len >= 0x80 then
       local count = len & 0x7f
       len = 0
-      for i = 1, count do len = (len << 8) | (der:byte(at + 1 + i) or 0) end
+      for i = 1, count do
+        len = (len << 8) | (der:byte(at + 1 + i) or 0)
+      end
       start = at + 2 + count
     end
     local v = der:sub(start, start + len - 1):gsub("^\0", "")
@@ -254,7 +256,9 @@ local function test_registrations_that_are_refused()
   refused({ fmt = "tpm" }, "not taken")
   refused({ statement = Cbor.map({ { Cbor.text("x"), Cbor.integer(1) } }) }, "has a statement")
   local mismatched: mut {string: Json.Value} = {}
-  for k, v in pairs(registration(key, challenge)) do mismatched[k] = v end
+  for k, v in pairs(registration(key, challenge)) do
+    mismatched[k] = v
+  end
   mismatched["id"] = "AAAA"
   local credential, why = Webauthn.verify_registration(mismatched, HANDLE, expected(challenge))
   assert(credential == nil and why:find("rawId", 1, true) ~= nil, why)

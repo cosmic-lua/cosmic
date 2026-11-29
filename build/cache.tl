@@ -59,7 +59,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   for _, file in ipairs(report.files) do
     if file.state == "failed" then complain(file.path .. ": " .. file.reason) end
   end
-  for _, warning in ipairs(report.warnings) do complain(warning) end
+  for _, warning in ipairs(report.warnings) do
+    complain(warning)
+  end
   local output: string
   if parsed.set["--json"] == true then
     Json.array(report.files) -- checked: not_assignable

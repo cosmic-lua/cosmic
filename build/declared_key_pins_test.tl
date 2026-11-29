@@ -33,13 +33,17 @@ local function test_the_graph_key_is_pinned(tmp: string)
     ["greet_test.tl"] = 'local greet = require("greet")\nlocal function test_hello()\n' ..
       '  assert(greet.hello() ~= "")\nend\n',
   }
-  for name, text in pairs(files) do assert(Fs.write(root .. "/" .. name, text)) end
+  for name, text in pairs(files) do
+    assert(Fs.write(root .. "/" .. name, text))
+  end
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
   local result = assert(importer.compile(handle, "declared-key-pins-test"))
   assert(work.close(handle))
   local keys: mut {string:string} = {}
-  for _, m in ipairs(result.modules) do keys[m.path] = assert(m.graph_key) end
+  for _, m in ipairs(result.modules) do
+    keys[m.path] = assert(m.graph_key)
+  end
   local pinned: {string:string} = {
     greet = "07e6235d49ab95351828b93955d97da256b61f9c1880c34f99fa2cd8a6bd3280",
     greet_test = "096d191c13354deebadb0b68a6c4e888ef9bbbe1fd47651d3a439827db7726e9",

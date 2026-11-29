@@ -82,7 +82,9 @@ end
 function publish.with(o: Open, document: check.Document): {string}
   local out: mut {string} = { one(o, document) }
   if not check.moved(o.checker) then return out end
-  for _, publication in ipairs(changed(o, others(o, document))) do out[#out + 1] = publication end
+  for _, publication in ipairs(changed(o, others(o, document))) do
+    out[#out + 1] = publication
+  end
   check.moved(o.checker)
   return out
 end
@@ -97,7 +99,9 @@ function publish.closed(o: Open, document: check.Document): {string}
   local cleared: {string} = {}
   local out: mut {string} = { protocol.publication(document.uri, cleared) }
   if not check.moved(o.checker) then return out end
-  for _, publication in ipairs(changed(o, others(o, nil))) do out[#out + 1] = publication end
+  for _, publication in ipairs(changed(o, others(o, nil))) do
+    out[#out + 1] = publication
+  end
   check.moved(o.checker)
   return out
 end

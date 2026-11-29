@@ -247,7 +247,9 @@ local function test_an_answer_holds_any_bytes_and_a_large_value_and_the_snippet_
   local big = run(w, "return string.rep(\"x\", 200000)\n")
   assert(big["ok"] == true and tostring(big["value"]):find("more than an answer holds", 1, true) ~= nil, shown(big))
   local written = 0
-  for i = 1, 20000 do written = written + #("line " .. tostring(i)) + 1 end
+  for i = 1, 20000 do
+    written = written + #("line " .. tostring(i)) + 1
+  end
   local much = run(w, "for i = 1, 20000 do print(\"line \" .. tostring(i)) end\n")
   local output = tostring(much["output"])
   assert(much["cut"] == true and #output <= 64 * 1024 + 64 and output:find("line 20000\n", 1, true) ~= nil and
@@ -1045,7 +1047,9 @@ local function test_a_refusal_says_the_snippet_reads_the_binarys_copy_of_an_edit
   local refused = run(w, "local C = require(\"cosmic.clock\")\nreturn { n = C.mine() }\n", nil, dir)
   local lines = Json.to_array(refused["refused"])!
   local told: mut {string} = {}
-  for i, line in ipairs(lines) do told[i] = tostring(line) end
+  for i, line in ipairs(lines) do
+    told[i] = tostring(line)
+  end
   local said = table.concat(told, "\n")
   assert(said:find("this binary's copy of cosmic.clock, not cosmic/clock.tl", 1, true) ~= nil, shown(refused))
   assert(said:find("Host.check", 1, true) ~= nil, shown(refused))

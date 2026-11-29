@@ -39,7 +39,9 @@ end
 --- Runs `argv` with the private contract `relaunch` hands a child.
 function startup_fixture.run_relaunched(relaunch: Proc.Relaunch, argv: {string}): Child.Result
   local env = startup_fixture.environment()
-  for name, value in pairs(relaunch.env) do env[name] = value end
+  for name, value in pairs(relaunch.env) do
+    env[name] = value
+  end
   return (assert(Child.run(argv, { env = env, fds = relaunch.fds,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
 end

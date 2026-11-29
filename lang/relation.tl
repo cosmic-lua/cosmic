@@ -1536,13 +1536,17 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
   local answered: mut {integer: boolean} = {}
   for _, alt in ipairs(a.rets) do
     local parts: mut {Type} = {}
-    for _, item in ipairs(alt.items) do parts[#parts + 1] = item end
+    for _, item in ipairs(alt.items) do
+      parts[#parts + 1] = item
+    end
     local tail = alt.tail
     if tail ~= nil then parts[#parts + 1] = tail end
     local narrows = alt.narrows
     if narrows ~= nil then parts[#parts + 1] = narrows.to end
     for _, part in ipairs(parts) do
-      for index in pairs(Generics.names(part)) do answered[index] = true end
+      for index in pairs(Generics.names(part)) do
+        answered[index] = true
+      end
     end
   end
   local args: mut {Type} = {}

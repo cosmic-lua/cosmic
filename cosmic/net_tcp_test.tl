@@ -138,7 +138,9 @@ local function unanswered_or_skip(held: mut {function()}): Net.Address
   local conn, trouble = Net.connect(absent, { timeout_ns = Clock.ms(50) })
   if tostring(trouble) == at(absent, Poll.TIMEOUT) then return absent end
   if conn ~= nil then assert(conn:close()) end
-  for _, close in ipairs(held) do close() end
+  for _, close in ipairs(held) do
+    close()
+  end
   Test.skip("no connection is left waiting here: a full backlog resets one, and 127.0.0.2 answers " ..
       (if conn ~= nil then "by taking it" else tostring(trouble) end))
   return absent
@@ -163,7 +165,9 @@ local function test_a_connection_to_a_full_backlog_waits_or_is_reset()
       end
     end
   end
-  for _, close in ipairs(held) do close() end
+  for _, close in ipairs(held) do
+    close()
+  end
 end
 
 --- A connection nothing replies to waits as long as its timeout, or
@@ -180,7 +184,9 @@ local function test_an_unanswered_connection_times_out_or_is_interrupted()
   local conn, interrupted = Net.connect(silent)
   assert(assert(guard:release()) == sys.SIGINT)
   assert(conn == nil and tostring(interrupted) == at(silent, "interrupted"), interrupted)
-  for _, close in ipairs(held) do close() end
+  for _, close in ipairs(held) do
+    close()
+  end
 end
 
 --- In a task, a TCP connection waits to be made through the run: the
@@ -210,7 +216,9 @@ local function test_in_a_run_a_tcp_connect_waits_through_the_run()
     end
     assert(waiting:join())
   end)
-  for _, close in ipairs(held) do close() end
+  for _, close in ipairs(held) do
+    close()
+  end
   assert(why == at(silent, Poll.TIMEOUT), why)
   assert(ticks_at_end > 0, "no other task ran while a connection waited")
   local port = assert(server.address.port)

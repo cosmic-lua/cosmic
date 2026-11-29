@@ -32,7 +32,9 @@ Test.policy{
 local function ran_sealed(path: string, extra?: {string}): Child.Result
   local executable = assert(Proc.executable())
   local argv: mut {string} = { executable, executable }
-  for _, word in ipairs(extra or {}) do argv[#argv + 1] = word end
+  for _, word in ipairs(extra or {}) do
+    argv[#argv + 1] = word
+  end
   local result, why = Child.run(argv, { policy = { grants = { { profile = "system" } }, setup = { database = { path = path } } },
     stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(60) })
   assert(result, why)

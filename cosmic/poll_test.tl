@@ -238,7 +238,9 @@ local function test_many_tasks_wait_on_descriptors_at_once(tmp: string)
       end)
     end
     assert(Clock.sleep(0))
-    for i = count, 1, -1 do assert(assert(sys.write(Array.at(writers, i), tostring(i))) > 0) end
+    for i = count, 1, -1 do
+      assert(assert(sys.write(Array.at(writers, i), tostring(i))) > 0)
+    end
   end)
   for i = 1, count do
     assert(got[i] == tostring(i), "task " .. tostring(i) .. " read " .. tostring(got[i]))
@@ -638,7 +640,9 @@ local function test_a_ready_wait_answers_each_descriptor_s_events(tmp: string)
   local ready = assert(answers, "the wait answered")
   assert(ready[1] == 0 and assert(ready[2]) & sys.POLLIN ~= 0,
     tostring(ready[1]) .. " " .. tostring(ready[2]))
-  for _, fd in ipairs({ quiet, quiet_writer, reader, writer }) do sys.close(fd) end
+  for _, fd in ipairs({ quiet, quiet_writer, reader, writer }) do
+    sys.close(fd)
+  end
 end
 
 --- Past its timeout a ready wait returns nil and TIMEOUT, as a readable
@@ -717,8 +721,12 @@ local function test_time_waits_answered_early_are_not_kept()
         end)
       end
       assert(Clock.sleep(0))
-      for _, task in ipairs(tasks) do task:cancel() end
-      for _, task in ipairs(tasks) do assert(task:join()) end
+      for _, task in ipairs(tasks) do
+        task:cancel()
+      end
+      for _, task in ipairs(tasks) do
+        assert(task:join())
+      end
       local grown = grown_since(base)
       if round <= 2 then
         early = math.max(early, grown)
@@ -885,7 +893,9 @@ local function test_waits_sharing_descriptors_come_and_go(tmp: string)
       assert(Clock.sleep(0))
       assert(Clock.sleep(0))
       local expected: mut {string} = {}
-      for i = 1, count do table.insert(expected, tostring(i) .. "w") end
+      for i = 1, count do
+        table.insert(expected, tostring(i) .. "w")
+      end
       assert(table.concat(seen, ",") == table.concat(expected, ","), table.concat(seen, ","))
       seen, expected = {}, {}
       -- A cancel or a closing wakes its waits at once, a write at the
@@ -898,17 +908,23 @@ local function test_waits_sharing_descriptors_come_and_go(tmp: string)
           at_once[#at_once + 1] = tostring(i) .. "r2 " .. Poll.CANCELLED
         elseif how == 1 then
           Poll.closing(Array.at(readers, i))
-          for r = 1, 3 do at_once[#at_once + 1] = tostring(i) .. "r" .. tostring(r) end
+          for r = 1, 3 do
+            at_once[#at_once + 1] = tostring(i) .. "r" .. tostring(r)
+          end
           at_once[#at_once + 1] = tostring(i) .. "q"
         else
           assert(sys.write(Array.at(writers, i), "x") == 1)
-          for r = 1, 3 do written[#written + 1] = tostring(i) .. "r" .. tostring(r) end
+          for r = 1, 3 do
+            written[#written + 1] = tostring(i) .. "r" .. tostring(r)
+          end
           written[#written + 1] = tostring(i) .. "q"
         end
       end
       assert(Clock.sleep(0))
       for _, list in ipairs({ at_once, written }) do
-        for _, each in ipairs(list) do expected[#expected + 1] = each end
+        for _, each in ipairs(list) do
+          expected[#expected + 1] = each
+        end
       end
       assert(table.concat(seen, ",") == table.concat(expected, ","), table.concat(seen, ","))
       seen, expected = {}, {}
@@ -1118,7 +1134,9 @@ local function test_one_wait_answers_alike_in_a_task_and_out_of_one(tmp: string)
   end
   answers()
   Poll.run(answers)
-  for _, fd in ipairs({ quiet, quiet_writer, ready, ready_writer }) do sys.close(fd) end
+  for _, fd in ipairs({ quiet, quiet_writer, ready, ready_writer }) do
+    sys.close(fd)
+  end
 end
 
 --- A wait is cancelled in a task, as every wait is, and refuses what is
@@ -1232,7 +1250,9 @@ local function test_notify_one_wakes_the_longest_waiter_only()
     assert(Clock.sleep(0))
     assert(#order == 2 and order[2] == 2)
     notifier:notify_all()
-    for _, task in ipairs(tasks) do assert(task:join()) end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
     assert(table.concat(order as {string}, ",") == "1,2,3") -- checked: cast_refused
   end)
 end
@@ -1248,10 +1268,14 @@ local function test_notify_all_wakes_every_waiter_in_order_and_not_later_ones()
       local woke, _ = notifier:wait(Clock.ms(5))
       assert(woke == nil)
     end)
-    for _, task in ipairs(tasks) do assert(task:join()) end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
     assert(late:join())
     assert(#order == 50)
-    for i = 1, 50 do assert(order[i] == i, "woken out of order at " .. tostring(i)) end
+    for i = 1, 50 do
+      assert(order[i] == i, "woken out of order at " .. tostring(i))
+    end
   end)
 end
 

@@ -149,15 +149,21 @@ local function context(candidate: string, runner_temp: string,
     COSMIC_ZIG_CACHE_FROM = "",
   }
   if extra then
-    for name, value in pairs(extra) do env[name] = value end
+    for name, value in pairs(extra) do
+      env[name] = value
+    end
   end
   return env
 end
 
 local function append(base: {string}, values: {string}): {string}
   local out: mut {string} = {}
-  for _, value in ipairs(base) do out[#out + 1] = value end
-  for _, value in ipairs(values) do out[#out + 1] = value end
+  for _, value in ipairs(base) do
+    out[#out + 1] = value
+  end
+  for _, value in ipairs(values) do
+    out[#out + 1] = value
+  end
   return out
 end
 
@@ -597,7 +603,9 @@ local function test_the_native_and_portable_suites_give_their_workers_one_enviro
   local env = { COSMIC_VERDICT_CACHE = "/runner/_temp/verdicts/verdicts.db" }
   local function merged(name: string): {string:string}
     local out: mut {string:string} = {}
-    for key, value in pairs(env) do out[key] = value end
+    for key, value in pairs(env) do
+      out[key] = value
+    end
     for key, value in pairs(Orchestration.suite_env(name, "/runner/_temp/cosmic-ci/platform", env)) do
       out[key] = value
     end
@@ -767,7 +775,9 @@ local function test_fixture_run_shares_only_a_sandboxed_fixtures_verdicts(tmp: s
     local function env(): {string:string}
       local out: mut {string:string} = { COSMIC_CI_EVENT = "push",
         COSMIC_VERDICT_CACHE = tmp .. "/v/verdicts.db" }
-      for name, value in pairs(values) do out[name] = value end
+      for name, value in pairs(values) do
+        out[name] = value
+      end
       return out
     end
     local sandboxed = Orchestration.fixture_run("runtime", env(), tmp .. "/tmp", tmp .. "/c.db")
@@ -797,7 +807,9 @@ local function declared_reads(source: string): {string:boolean}
   local out: mut {string:boolean} = {}
   local policy = assert(code:match("\nTest%.policy%s*%(?%s*(%b{})"), source .. ": no Test.policy")
   local grants = assert(policy:match("grants%s*=%s*(%b{})"), source .. ": no grants")
-  for path in grants:gmatch('path%s*=%s*"([^"]*)"') do out[path] = true end
+  for path in grants:gmatch('path%s*=%s*"([^"]*)"') do
+    out[path] = true
+  end
   return out
 end
 
@@ -902,8 +914,12 @@ local function test_every_sandboxed_fixture_is_keyed_by_the_product(tmp: string)
         declared[variable] = true
       end
       local wanted: mut {string:boolean} = {}
-      for _, variable in ipairs(Fixture.inherited()) do wanted[variable] = true end
-      for variable in code:gmatch('Fixture%.required%("([A-Z_]+)"%)') do wanted[variable] = true end
+      for _, variable in ipairs(Fixture.inherited()) do
+        wanted[variable] = true
+      end
+      for variable in code:gmatch('Fixture%.required%("([A-Z_]+)"%)') do
+        wanted[variable] = true
+      end
       if code:find("Fixture.source_tree(", 1, true) then wanted["COSMIC_FIXTURE_SOURCE"] = true end
       for variable in pairs(wanted) do
         assert(declared[variable] == true, name .. ": an unsandboxed fixture does not declare " ..
@@ -922,7 +938,9 @@ local function test_every_sandboxed_fixture_is_keyed_by_the_product(tmp: string)
       "product: the fixture that checks the whole product does not declare " .. part)
   end
   local listed = 0
-  for _ in pairs(Orchestration.sandboxed_fixtures()) do listed = listed + 1 end
+  for _ in pairs(Orchestration.sandboxed_fixtures()) do
+    listed = listed + 1
+  end
   assert(sandboxed == listed and listed > 0, "a sandboxed fixture has no module")
 end
 
@@ -1273,7 +1291,9 @@ local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string
   local entries, why: {{string: string}}?, string = Shape.decode_into(full, Shape.list(Shape.map(Shape.string)))
   assert(entries ~= nil, why)
   local legs: mut {string: {string: string}} = {}
-  for _, entry in ipairs(entries) do legs[assert(entry["name"])] = entry end
+  for _, entry in ipairs(entries) do
+    legs[assert(entry["name"])] = entry
+  end
   return legs
 end
 
@@ -1364,7 +1384,9 @@ local function test_every_leg_runs_the_portable_suite_and_the_self_rebuild_fixtu
       "(matrix.part == 'product' || matrix.part == 'regressions') && 'skip' || 'run' }}",
     "a leg skips the self-rebuild fixture: " .. tostring(env["COSMIC_CI_SELF_REBUILD"]))
   local names: mut {string} = {}
-  for name in pairs(legs) do names[#names + 1] = name end
+  for name in pairs(legs) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   assert(table.concat(names, " ") == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64", table.concat(names, " "))
   assert(assert(assert(legs["alpine-x86_64"])["image"]):find("alpine", 1, true) ~= nil and
@@ -1803,7 +1825,9 @@ local function run_narrowing_cases(tmp: string, cases: {ChecksCase})
     local given: mut {string:string} = { TARGET = case.target, TMPDIR = tmp,
       COSMIC_WORKER = "linux-x86_64-checked",
       COSMIC_CI_EVENT = "push" }
-    for name, value in pairs(case.env or {}) do given[name] = (value:gsub("@", tmp)) end
+    for name, value in pairs(case.env or {}) do
+      given[name] = (value:gsub("@", tmp))
+    end
     local env = context(fake, runner_temp, given)
     for _, phase in ipairs({ "boot", "checked-narrowing" }) do
       local outcome = Fixture.call("checked-narrowing-" .. case.name .. "-" .. phase,

@@ -395,7 +395,9 @@ end
 --- Ninety-six bytes, each any, which a program is read from.
 local function draw_bytes(src: Fuzz.Source): string
   local chars: mut {string} = {}
-  for i = 1, 96 do chars[i] = string.char(src:int(0, 255)) end
+  for i = 1, 96 do
+    chars[i] = string.char(src:int(0, 255))
+  end
   return table.concat(chars)
 end
 

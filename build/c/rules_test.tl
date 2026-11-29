@@ -57,7 +57,9 @@ end
 --- Asserts `found` is exactly one finding of `rule`, on `line`.
 local function one(found: {rules.Finding}, rule: string, line: integer)
   local said: mut {string} = {}
-  for _, f in ipairs(found) do said[#said + 1] = tostring(f.line) .. " " .. f.rule end
+  for _, f in ipairs(found) do
+    said[#said + 1] = tostring(f.line) .. " " .. f.rule
+  end
   assert(#found == 1 and found[1].rule == rule and found[1].line == line,
     "expected " .. tostring(line) .. " " .. rule .. ", found: " .. table.concat(said, ", "))
 end
@@ -148,14 +150,18 @@ int f$(lua_State *L) {
 }
 ]])
   one(held, "held-across-raise", 8)
-  for _, f in ipairs(held) do assert(f.within == "f$", f.within) end
+  for _, f in ipairs(held) do
+    assert(f.within == "f$", f.within)
+  end
   local narrowed = findings(tmp, header .. [[
 int $g(lua_State *L) {
   return (int)luaL_checkinteger(L, 1);
 }
 ]])
   one(narrowed, "narrowed-integer", 7)
-  for _, f in ipairs(narrowed) do assert(f.within == "$g", f.within) end
+  for _, f in ipairs(narrowed) do
+    assert(f.within == "$g", f.within)
+  end
 end
 
 --- A defined function whose name is not read is trouble naming its place,
@@ -375,7 +381,9 @@ COSMIC_SYSCALL(entropy, 1) {
 }
 ]])
   local said: mut {string} = {}
-  for _, f in ipairs(found) do said[#said + 1] = tostring(f.line) .. " " .. f.rule end
+  for _, f in ipairs(found) do
+    said[#said + 1] = tostring(f.line) .. " " .. f.rule
+  end
   assert(#found == 3 and found[1].rule == "failure-shape" and found[1].line == 9 and
       found[2].line == 13 and found[3].line == 14,
     "expected three failure-shape findings, found: " .. table.concat(said, ", "))
@@ -408,7 +416,9 @@ COSMIC_SYSCALL(execve, 3) {
 }
 ]])
   local said: mut {string} = {}
-  for _, f in ipairs(found) do said[#said + 1] = tostring(f.line) .. " " .. f.rule end
+  for _, f in ipairs(found) do
+    said[#said + 1] = tostring(f.line) .. " " .. f.rule
+  end
   assert(#found == 2 and found[1].rule == "failure-shape" and found[1].line == 12 and
       found[2].line == 13, "found: " .. table.concat(said, ", "))
 end
@@ -462,7 +472,9 @@ static int helper (lua_State *L) {
 }
 ]]), "descriptor-argument")
   local said: mut {string} = {}
-  for _, f in ipairs(found) do said[#said + 1] = tostring(f.line) .. " " .. f.within end
+  for _, f in ipairs(found) do
+    said[#said + 1] = tostring(f.line) .. " " .. f.within
+  end
   assert(#found == 5 and found[1].line == 9 and found[1].within == "cosmic_sys_read" and
       found[2].line == 10 and found[3].line == 15 and found[3].within == "cosmic_sys_dup2" and
       found[4].line == 22 and found[4].within == "helper" and
@@ -528,7 +540,9 @@ int held (int x) {
 }
 ]]), "pass-fail-int")
   local said: mut {string} = {}
-  for _, f in ipairs(found) do said[#said + 1] = tostring(f.line) .. " " .. f.within end
+  for _, f in ipairs(found) do
+    said[#said + 1] = tostring(f.line) .. " " .. f.within
+  end
   assert(#found == 3 and found[1].line == 7 and found[2].line == 14 and
       found[3].line == 19, "found: " .. table.concat(said, ", "))
 end
@@ -643,7 +657,9 @@ local function checked(tmp: string, sources: {string: string}, files: {string}):
   for _, outcome in ipairs(c.check(root, files, tmp)) do
     local outcome_findings = outcome.findings
     assert(outcome_findings ~= nil, outcome.trouble)
-    for _, f in ipairs(outcome_findings) do out[#out + 1] = f end
+    for _, f in ipairs(outcome_findings) do
+      out[#out + 1] = f
+    end
   end
   return out
 end
@@ -693,7 +709,9 @@ end
 --- nothing is said of sharing.
 local function test_an_unreadable_file_says_nothing_of_sharing(tmp: string)
   local sources: mut {string: string} = {}
-  for name, source in pairs(two_files) do sources[name] = source end
+  for name, source in pairs(two_files) do
+    sources[name] = source
+  end
   sources["b.c"] = "int total (void) { return undeclared; }\n"
   for name, source in pairs(sources) do
     assert(Fs.write(tmp .. "/" .. name, source))

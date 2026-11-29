@@ -110,7 +110,9 @@ local function test_a_nested_program_cannot_widen_what_it_was_given(tmp: string)
   local said = result.stdout or ""
   assert(result.code == 0, tostring(result.code) .. ": " .. said)
   local got: mut {string:string} = {}
-  for name, outcome in said:gmatch("([%w_]+)=(%w+)") do got[name] = outcome end
+  for name, outcome in said:gmatch("([%w_]+)=(%w+)") do
+    got[name] = outcome
+  end
   -- The kernel and the filter refuse before a namespace of its own.
   assert(got.mount_before == "EPERM" and got.unshare_mount_before == "EPERM", said) -- checked: map_field*2
   -- setns, chroot and the namespaces it never makes, whatever it promised.

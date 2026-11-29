@@ -296,7 +296,9 @@ local function test_lone_files_checked_in_one_build_are_each_answered_as_alone()
   -- The stages by place, in one line.
   local function staged(made: Pipeline.Alone): string
     local keys: mut {string} = {}
-    for key, stage in pairs(made.stages) do keys[#keys + 1] = key .. "=" .. stage end
+    for key, stage in pairs(made.stages) do
+      keys[#keys + 1] = key .. "=" .. stage
+    end
     table.sort(keys)
     return table.concat(keys, " ")
   end
@@ -926,7 +928,9 @@ end
 --- The options of [`options`] with one more module of the library, `cosmic.box`, for a kept checker to lower once.
 local function boxed(): Pipeline.Options
   local texts: mut {string: string} = {}
-  for name, text in pairs(STANDARD) do texts[name] = text end
+  for name, text in pairs(STANDARD) do
+    texts[name] = text
+  end
   texts["cosmic.box"] = "local record Box\n  n: integer\n  make: function(n: integer): Box\nend\n" ..
     "Box.make = function(n: integer): Box\n  return { n = n, make = Box.make }\nend\nreturn Box\n"
   local made = options()

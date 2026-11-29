@@ -67,8 +67,12 @@ end
 
 local function test_the_list_holds_the_grouped_verbs_that_are_not_code_or_help()
   local own: mut {string:boolean} = {}
-  for _, name in ipairs(before) do own[name] = true end
-  for _, name in ipairs(after) do own[name] = true end
+  for _, name in ipairs(before) do
+    own[name] = true
+  end
+  for _, name in ipairs(after) do
+    own[name] = true
+  end
   local listed = 0
   for _, name in ipairs(Cli.order) do
     if own[name] ~= true then
@@ -87,7 +91,9 @@ local function test_the_list_holds_the_grouped_verbs_that_are_not_code_or_help()
     if own[name] ~= true then want[#want + 1] = name end
   end
   local got: mut {string} = {}
-  for _, spec in ipairs(verb_list.specs()) do got[#got + 1] = spec.name end
+  for _, spec in ipairs(verb_list.specs()) do
+    got[#got + 1] = spec.name
+  end
   assert(table.concat(got, " ") == table.concat(want, " "),
     "specs answers the listed verbs in Cli.order's order:\n  " .. table.concat(got, " ") .. "\n  " ..
       table.concat(want, " "))

@@ -198,7 +198,9 @@ local function descriptors(list: {Webauthn.Credential}): {Json.Value}
     local d: mut {string: Json.Value} = { type = "public-key", id = Codec.base64url(c.id) }
     if #c.transports > 0 then
       local t: mut {Json.Value} = {}
-      for i, name in ipairs(c.transports) do t[i] = name end
+      for i, name in ipairs(c.transports) do
+        t[i] = name
+      end
       d["transports"] = Json.array(t)
     end
     out[#out + 1] = d
@@ -221,7 +223,9 @@ function Webauthn.creation_options(opts: Webauthn.CreationOptions, challenge: st
   end
   local resident = opts.resident_key or "required"
   local params: mut {Json.Value} = {}
-  for _, alg in ipairs(ALG_ORDER) do params[#params + 1] = { type = "public-key", alg = alg } end
+  for _, alg in ipairs(ALG_ORDER) do
+    params[#params + 1] = { type = "public-key", alg = alg }
+  end
   return {
     rp = { id = opts.rp_id, name = opts.rp_name },
     user = {

@@ -82,7 +82,9 @@ end
 --- root, which is "". Nil for a file with no such component.
 local function internal_scope(file: string): Scope?
   local parts: mut {string} = {}
-  for part in dirname(file):gmatch("[^/]+") do parts[#parts + 1] = part end
+  for part in dirname(file):gmatch("[^/]+") do
+    parts[#parts + 1] = part
+  end
   for at = #parts, 1, -1 do
     if parts[at] == "internal" then
       return { parent = table.concat(parts, "/", 1, at - 1), through = table.concat(parts, "/", 1, at) }

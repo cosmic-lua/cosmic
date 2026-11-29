@@ -62,7 +62,9 @@ local function ranks(n: integer, numerator: integer, denominator: integer,
     below[#below + 1] = weight
   end
   local weights: mut {number} = {}
-  for at = #below, 1, -1 do weights[#weights + 1] = assert(below[at]) end
+  for at = #below, 1, -1 do
+    weights[#weights + 1] = assert(below[at])
+  end
   weights[#weights + 1] = 1
   weight = 1.0
   for k = mode, n - 1 do
@@ -70,7 +72,9 @@ local function ranks(n: integer, numerator: integer, denominator: integer,
     weights[#weights + 1] = weight
   end
   local total = 0.0
-  for _, each in ipairs(weights) do total = total + each end
+  for _, each in ipairs(weights) do
+    total = total + each
+  end
   local limit = total / tail_denominator
   local cumulative, lower, upper = 0.0, 0, n + 1
   for at, each in ipairs(weights) do
@@ -144,7 +148,9 @@ end
 
 local function deviations(values: {number}, median: number): Perf.Distribution
   local out: mut {number} = {}
-  for _, value in ipairs(values) do out[#out + 1] = math.abs(value - median) end
+  for _, value in ipairs(values) do
+    out[#out + 1] = math.abs(value - median)
+  end
   return Perf.distribution(out)
 end
 
@@ -246,7 +252,9 @@ function Perf.check_transition(before: {string}, after: {string}, builds?: boole
       assert(after[1] == "0" and after[2] == "6" and after[3] == "0", "no-op read/compiled modules")
     end
   else
-    for i = 1, 6 do assert(before[i] == after[i], "non-building command changed build counters") end
+    for i = 1, 6 do
+      assert(before[i] == after[i], "non-building command changed build counters")
+    end
   end
 end
 
@@ -407,14 +415,18 @@ local function latest_build(fixture: Fixture): {string}
   assert(#rows == 1 and row ~= nil and row:text(4) == "PASS", "missing successful build counters")
   -- The counters are integers and the verdict text, each said as text here.
   local cells: mut {string} = {}
-  for i = 1, row:count() do cells[i] = row:as_text(i) or "" end
+  for i = 1, row:count() do
+    cells[i] = row:as_text(i) or ""
+  end
   return cells
 end
 
 local function fixture(binary: string, root: string): Fixture
   assert(Fs.mkdirs(root .. "/cmd/noop"))
   local env: mut {string: string} = {}
-  for name, value in pairs(Env.all()) do env[name] = value end
+  for name, value in pairs(Env.all()) do
+    env[name] = value
+  end
   for name in pairs(env) do
     if name:sub(1, 7) == "COSMIC_" then env[name] = nil end
   end
@@ -565,7 +577,9 @@ local function measure(f: Fixture, w: Workload, phase: string, pair: integer,
     executable = f.host_tool
   end
   local argv = { executable }
-  for _, word in ipairs(w.args) do argv[#argv + 1] = word end
+  for _, word in ipairs(w.args) do
+    argv[#argv + 1] = word
+  end
   if w.change == true then
     -- Both phases see the same new content, never an earlier verdict.
     leaf(f, leaf_value)
@@ -578,7 +592,9 @@ local function measure(f: Fixture, w: Workload, phase: string, pair: integer,
   local before = latest_build(f)
   local result: Child.Result?
   local start = Clock.monotonic_ns()
-  for _ = 1, w.batch do result = command(argv, f) end
+  for _ = 1, w.batch do
+    result = command(argv, f)
+  end
   local elapsed = Clock.monotonic_ns() - start
   local last = assert(result, "a workload runs its command at least once")
   local stdout, stderr = last.stdout or "", last.stderr or ""
@@ -779,12 +795,16 @@ local function experiment(argv: {string}, count: integer, probes: integer, progr
     -- All four histories match only at workload boundaries, not between
     -- phases. Independent pairs advance once each through the same inputs.
     local before = latest_build(a)
-    for _, f in ipairs(fixtures) do Perf.check_history(before, latest_build(f)) end
+    for _, f in ipairs(fixtures) do
+      Perf.check_history(before, latest_build(f))
+    end
     local mutation_offset = 1000 + index * stride
     local calibration = run_pairs(a, aa, w, "aa", count, raw, index * stride * 2, mutation_offset)
     local samples = run_pairs(parent, b, w, "ab", count, raw, index * stride * 2 + stride, mutation_offset)
     local after = latest_build(a)
-    for _, f in ipairs(fixtures) do Perf.check_history(after, latest_build(f)) end
+    for _, f in ipairs(fixtures) do
+      Perf.check_history(after, latest_build(f))
+    end
     local compared = Perf.compare(calibration, samples)
     summaries[w.name] = reading_json(compared)
     failed = failed or compared.status ~= "pass"

@@ -62,12 +62,16 @@ local function prepare_databases(argv: {string}): integer
     assert(db:close())
   end
   local markers = { "old", "new", "basis", "missing" }
-  for index, marker in ipairs(markers) do update(assert(argv[index]), marker) end
+  for index, marker in ipairs(markers) do
+    update(assert(argv[index]), marker)
+  end
 
   local db = assert(Sqlite.open(assert(argv[1])))
   local rows = assert(db:rows("SELECT key FROM meta"))
   local keys: mut {string:boolean} = {}
-  for _, row in ipairs(rows) do keys[row:text(1)] = true end
+  for _, row in ipairs(rows) do
+    keys[row:text(1)] = true
+  end
   local images = assert(db:rows(
     "SELECT count(*) FROM sqlite_schema WHERE name = 'images'"))
   assert(db:close())
@@ -336,7 +340,9 @@ local function write_launcher_fixture(argv: {string}): integer
   }
   for name, body in pairs(scripts) do
     local stubs: mut {string:string} = {}
-    for target in pairs(payloads) do stubs[target] = body end
+    for target in pairs(payloads) do
+      stubs[target] = body
+    end
     write(name, (assert(artifact.test_prefix(records, payloads, packing(stubs)))))
   end
   return 0
@@ -399,7 +405,9 @@ return function(argv: {string}): integer
   if handler == nil then
     local _, _ = Fs.put(Fs.stderr, "usage: tool.tl SUBCOMMAND ARGS...\n")
     local names: mut {string} = {}
-    for name in pairs(subcommands) do names[#names + 1] = name end
+    for name in pairs(subcommands) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     local _, _ = Fs.put(Fs.stderr, "subcommands: " .. table.concat(names, ", ") .. "\n")
     return 2

@@ -255,8 +255,12 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
       end
     end
     local tested = 0
-    for _ in joined:gmatch("defined%s*%(?%s*__has_include%s*%)?") do tested = tested + 1 end
-    for _ in joined:gmatch("#%s*ifn?def%s+__has_include") do tested = tested + 1 end
+    for _ in joined:gmatch("defined%s*%(?%s*__has_include%s*%)?") do
+      tested = tested + 1
+    end
+    for _ in joined:gmatch("#%s*ifn?def%s+__has_include") do
+      tested = tested + 1
+    end
     if count_of(joined, "__has_include") ~= asked + wrapper_defines + tested then
       return unreadable_header()
     end

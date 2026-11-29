@@ -288,7 +288,9 @@ end
 --- line gives code 2, as the driver's dispatch exits 2.
 local function report(f: Fake, args: {string}): Answer, string
   local argv: mut {string} = {}
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local got, why = Flags.parse(argv, 1, Report.spec())
   if got == nil then return { code = 2, ok = false, stdout = "" }, why end
   local answered = Report.answer(got, f.env, f.client)

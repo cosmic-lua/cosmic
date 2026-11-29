@@ -66,7 +66,9 @@ local function held_open(path: string, statements: {string},
                          wait_ns: integer): integer, string
   local holder = assert(Sqlite.open(path, { writable = true }))
   assert(holder:exec("CREATE TABLE held (x)"))
-  for _, statement in ipairs(statements) do assert(holder:exec(statement)) end
+  for _, statement in ipairs(statements) do
+    assert(holder:exec(statement))
+  end
   local started = Clock.monotonic_ns()
   local db, trouble = shared_sqlite.open(path, prepare, wait_ns)
   local waited = Clock.monotonic_ns() - started

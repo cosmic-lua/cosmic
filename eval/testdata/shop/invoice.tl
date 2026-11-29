@@ -43,7 +43,9 @@ end
 --- What all of `inv` comes to.
 function Invoice.total(inv: Invoice): Cash.Amount
   local sum = Cash.of(0)
-  for _, line in ipairs(inv.lines) do sum = Cash.add(sum, Invoice.line_total(line)) end
+  for _, line in ipairs(inv.lines) do
+    sum = Cash.add(sum, Invoice.line_total(line))
+  end
   return sum
 end
 

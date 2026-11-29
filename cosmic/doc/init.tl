@@ -314,7 +314,9 @@ local function program_text(databases: {Sqlite.Handle}, program: string, command
         return nil, tostring(rows_trouble)
       end
       local held: mut {string: boolean} = {}
-      for _, row in ipairs(rows) do held[row:text(1)] = true end
+      for _, row in ipairs(rows) do
+        held[row:text(1)] = true
+      end
       own_guides[index] = held
     end
   end
@@ -623,7 +625,9 @@ local function page(view: View, found: Lookup,
     if rendered == nil then
       return nil, trouble
     end
-    for _, line in ipairs(rendered) do lines[#lines + 1] = line end
+    for _, line in ipairs(rendered) do
+      lines[#lines + 1] = line
+    end
     local verb = found.verb
     if verb ~= nil and index == found.modules then
       lines[#lines + 1] = ""
@@ -788,7 +792,9 @@ local function answer_text(view: View, words: {string}): Answer?, string
       if shown == nil then
         return nil, page_trouble
       end
-      for _, line in ipairs(shown) do lines[#lines + 1] = line end
+      for _, line in ipairs(shown) do
+        lines[#lines + 1] = line
+      end
       if found.exact then
         naming = naming + found.named
         standing = standing + #found - found.named
@@ -845,7 +851,9 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   end
   local queries: mut {string} = {}
   if by_name then
-    for _, word in ipairs(words) do queries[#queries + 1] = word end
+    for _, word in ipairs(words) do
+      queries[#queries + 1] = word
+    end
   else
     queries[1] = table.concat(words, " ")
   end
@@ -853,7 +861,9 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   for _, query in ipairs(queries) do
     local part, why = lookup_text(view, query)
     if part == nil then return nil, Failure.new(why) end
-    for _, entry in ipairs(part) do found[#found + 1] = entry end
+    for _, entry in ipairs(part) do
+      found[#found + 1] = entry
+    end
   end
   local lines: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -876,7 +886,9 @@ end
 --- says what to do where `query` holds no word, nothing is found, or a database cannot be read.
 function Doc.text(view: Doc.View, query: string): (string) | (nil, Failure)
   local words: mut {string} = {}
-  for word in query:gmatch("%S+") do words[#words + 1] = word end
+  for word in query:gmatch("%S+") do
+    words[#words + 1] = word
+  end
   if #words == 0 then
     return nil, Failure.new("name a module, a function or words to search for")
   end

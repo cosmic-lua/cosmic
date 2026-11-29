@@ -187,7 +187,9 @@ local class Full
   held: {Net.Conn}
 
   function __close(self)
-    for _, conn in ipairs(self.held) do local _, _ = conn:close() end
+    for _, conn in ipairs(self.held) do
+      local _, _ = conn:close()
+    end
     local _, _ = self.server:close()
   end
 end

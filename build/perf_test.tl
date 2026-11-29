@@ -38,7 +38,9 @@ end
 
 local function test_positive_interval_inside_noise_is_not_a_pass()
   local shifted: mut {Perf.Pair} = {}
-  for i = 1, 200 do shifted[i] = { a = 100, b = 100.5 } end
+  for i = 1, 200 do
+    shifted[i] = { a = 100, b = 100.5 }
+  end
   local measured = Perf.compare(population(0), shifted)
   assert(measured.delta.low > 0 and measured.delta.low < measured.noise)
   assert(measured.status ~= "pass" and has_reason(measured.reasons, "positive_median_interval"))
@@ -46,7 +48,9 @@ end
 
 local function test_slow_tail_cannot_hide_behind_fast_median()
   local candidate = population(-5)
-  for i = 171, 200 do support.nth(candidate, i).b = 150 + i end
+  for i = 171, 200 do
+    support.nth(candidate, i).b = 150 + i
+  end
   local measured = Perf.compare(population(0), candidate)
   assert(measured.delta.median < 0 and measured.tail_delta > 0)
   assert(measured.status ~= "pass" and has_reason(measured.reasons, "positive_tail_interval"))
@@ -79,7 +83,9 @@ local function test_distribution_has_independently_computed_binomial_ranks()
   for _, case in ipairs(cases) do
     local n = case.n
     local values: mut {number} = {}
-    for i = 1, n do values[i] = n + 1 - i end
+    for i = 1, n do
+      values[i] = n + 1 - i
+    end
     local distribution = Perf.distribution(values)
     assert(values[1] == n and distribution.median == (n + 1) / 2)
     assert(distribution.low == case.low and distribution.high == case.high, "median ranks: " .. tostring(n))
@@ -95,7 +101,9 @@ end
 
 local function test_noisier_candidate_needs_review_even_if_faster()
   local candidate: mut {Perf.Pair} = {}
-  for i = 1, 200 do candidate[i] = { a = 100, b = if i % 2 == 0 then 40 else 60 end } end
+  for i = 1, 200 do
+    candidate[i] = { a = 100, b = if i % 2 == 0 then 40 else 60 end }
+  end
   local measured = Perf.compare(population(0), candidate)
   assert(measured.delta.high < 0 and measured.tail_delta < 0)
   assert(measured.status == "inconclusive" and has_reason(measured.reasons, "increased_dispersion"))
@@ -104,13 +112,17 @@ end
 local function test_small_samples_are_exploratory_and_ties_are_valid()
   for _, n in ipairs({ 30, 100, 199 }) do
     local samples: mut {Perf.Pair} = {}
-    for i = 1, n do samples[i] = { a = 100, b = 100 } end
+    for i = 1, n do
+      samples[i] = { a = 100, b = 100 }
+    end
     local measured = Perf.compare(samples, samples)
     assert(measured.status == "inconclusive" and has_reason(measured.reasons, "exploratory_sample_count"))
     if n == 30 then assert(has_reason(measured.reasons, "unbounded_tail_interval")) end
   end
   local equal: mut {number} = {}
-  for i = 1, 2000 do equal[i] = 7 end
+  for i = 1, 2000 do
+    equal[i] = 7
+  end
   local measured = Perf.distribution(equal)
   assert(measured.low == 7 and measured.high == 7 and measured.p95_interval.high == 7)
 end
@@ -173,7 +185,9 @@ local function test_build_history_transitions_cover_queries_docs_and_leaf_edits(
       { "0", "6", "1", "PASS", "5", "5" },
       { "1", "5", "0", "PASS", "5", "5" },
       { "0", "5", "0", "PASS", "5", "5" },
-  }) do assert(not pcall(Perf.check_transition, before, invalid, true, false)) end -- checked: alternatives_as_value
+  }) do
+    assert(not pcall(Perf.check_transition, before, invalid, true, false)) -- checked: alternatives_as_value
+  end
   Test.raises(function() Perf.check_transition(before, next_run, true, true) end)
 end
 

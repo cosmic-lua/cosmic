@@ -140,7 +140,9 @@ end
 
 --- Adds the entries of `from` to `into`.
 local function fill(into: mut {string:string}, from: {string:string})
-  for name, value in pairs(from) do into[name] = value end
+  for name, value in pairs(from) do
+    into[name] = value
+  end
 end
 
 local function say(text: string)
@@ -242,9 +244,15 @@ local function execute(argv: {string}, program: string): integer
   local resolver_env: mut {string:string} = {}
   fill(resolver_env, caller_env)
   local resolver_fds: mut {integer:integer | string} = {}
-  for _, word in ipairs(relaunch.argv) do resolver_argv[#resolver_argv + 1] = word end
-  for name, value in pairs(relaunch.env) do resolver_env[name] = value end
-  for number, fd in pairs(relaunch.fds) do resolver_fds[number] = fd end
+  for _, word in ipairs(relaunch.argv) do
+    resolver_argv[#resolver_argv + 1] = word
+  end
+  for name, value in pairs(relaunch.env) do
+    resolver_env[name] = value
+  end
+  for number, fd in pairs(relaunch.fds) do
+    resolver_fds[number] = fd
+  end
   resolver_argv[#resolver_argv + 1] = "--standalone"
   resolver_argv[#resolver_argv + 1] = root .. "/build/paths.tl"
   resolver_argv[#resolver_argv + 1] = root
@@ -363,10 +371,14 @@ local function execute(argv: {string}, program: string): integer
         words[#words + 1] = word
       end
     end
-    for _, word in ipairs(tail) do words[#words + 1] = word end
+    for _, word in ipairs(tail) do
+      words[#words + 1] = word
+    end
     local child_env: mut {string:string} = {}
     fill(child_env, values or env)
-    for name, value in pairs(relaunch.env) do child_env[name] = value end
+    for name, value in pairs(relaunch.env) do
+      child_env[name] = value
+    end
     local fds: mut {integer:integer} = {}
     for destination, given in pairs(relaunch.fds) do
       if destination == core_slot then
@@ -500,7 +512,9 @@ local function execute(argv: {string}, program: string): integer
   end
   local function git_run(words: {string}, values?: {string:string}, input?: string): string
     local args = { git, "-C", root }
-    for _, word in ipairs(words) do args[#args + 1] = word end
+    for _, word in ipairs(words) do
+      args[#args + 1] = word
+    end
     local environment = values or caller_env
     local result = privileged(args, { timeout_ns = Child.FOREVER, env = environment, input = input, stdout = "capture", stderr = "capture" })
     successful(result, "git")

@@ -157,7 +157,9 @@ end
 
 local function get_with(client: Web.TestClient, accept: string?, extra?: {string:string}): Web.TestResponse
   local headers: mut {string:string} = {}
-  for name, value in pairs(extra or {}) do headers[name] = value end
+  for name, value in pairs(extra or {}) do
+    headers[name] = value
+  end
   if accept ~= nil then headers["Accept-Encoding"] = accept end
   return client:get("/static/css/app.css", { headers = headers })
 end

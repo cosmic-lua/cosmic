@@ -5,7 +5,6 @@
 -- Each reads its context from the environment the job sets, and runs
 -- `docker`, found on PATH, from the checkout's root (GITHUB_WORKSPACE).
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
@@ -111,7 +110,9 @@ local function docker(env: {string:string}, words: {string},
   -- checkout's root it runs in.
   found = assert(Fs.absolute(found))
   local argv: mut {string} = { found }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local cwd = required(env, "GITHUB_WORKSPACE")
   local options: Child.Options
   if capture == true then
@@ -177,13 +178,14 @@ end
 
 local function command(name: string, argv: {string},
                        run: function({string:string}): Images.Outcome): integer
+  local seams = Seams.calls()
   if #argv > 0 then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl " .. name .. ": takes no arguments\n")
+    local _, _ = seams.fs_put(Fs.stderr, "driver.tl " .. name .. ": takes no arguments\n")
     return 2
   end
-  local outcome = run(Env.all())
+  local outcome = run(seams.env_all())
   if outcome.code ~= 0 then
-    local _, _ = Fs.put(Fs.stderr, name .. ": " .. outcome.trouble .. "\n")
+    local _, _ = seams.fs_put(Fs.stderr, name .. ": " .. outcome.trouble .. "\n")
   end
   return outcome.code
 end

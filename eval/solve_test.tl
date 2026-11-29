@@ -46,7 +46,9 @@ local function test_the_environment_keeps_only_what_the_cli_needs()
   }
   local env = Solve.environment(host, "/r", { "/opt/node/bin" })
   local names: mut {string} = {}
-  for name in pairs(env) do names[#names + 1] = name end
+  for name in pairs(env) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   assert(table.concat(names, " ") == "CLAUDE_CONFIG_DIR COSMIC_TEST_SANDBOX HOME HTTPS_PROXY PATH SSL_CERT_FILE TMPDIR",
     table.concat(names, " "))
@@ -78,7 +80,9 @@ local function test_the_sandbox_unveils_the_arena_and_the_hosts_runtime_alone()
     return missing[path] ~= true
   end)
   local given: mut {string:boolean} = {}
-  for _, path in ipairs(unveil.reads) do given[path] = true end
+  for _, path in ipairs(unveil.reads) do
+    given[path] = true
+  end
   for _, path in ipairs({ "/usr", "/etc", "/proc", "/dev/null", "/ca/bundle.crt",
       "/home/claude/.claude/remote/.oauth_token", "/opt/c/bin/claude", "/r/bin" }) do
     assert(given[path] == true, path)

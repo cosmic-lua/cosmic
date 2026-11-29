@@ -20,7 +20,9 @@ end
 --- More paths than a sandbox unveils, which `must_confine` refuses to start a process with, whatever the kernel allows.
 local function too_many(tmp: string): mut {string}
   local many: mut {string} = {}
-  for i = 1, confine.unveil_max + 1 do many[#many + 1] = tmp .. "/many" .. tostring(i) end
+  for i = 1, confine.unveil_max + 1 do
+    many[#many + 1] = tmp .. "/many" .. tostring(i)
+  end
   return many
 end
 

@@ -245,7 +245,9 @@ local function test_one_of_compares_text_or_the_listed_kind()
   r = Input.bind_strings(decoded("c=blue&n=3&t=no"), spec)
   local invalid = r.invalid
   assert(invalid ~= nil and #invalid.errors == 3)
-  for _, e in ipairs(invalid.errors) do assert(e.code == "one_of", e.field) end
+  for _, e in ipairs(invalid.errors) do
+    assert(e.code == "one_of", e.field)
+  end
   assert(first_error(invalid).message == "must be one of red, green")
   local p: Types.Parsed<Pick> = Input.bind_strings(decoded("color=red"), PICK.spec)
   assert(p.invalid == nil and assert(p.value).color == "red")

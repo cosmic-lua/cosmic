@@ -181,7 +181,9 @@ function standalone.loaded_with<M>(file: string, code: string, modules: {string:
                                    allowed?: function(name: string): boolean): standalone.Main?, string
   local globals = Globals.table()
   local own: mut {string: any} = {}
-  for k, v in pairs(globals) do own[k] = v end
+  for k, v in pairs(globals) do
+    own[k] = v
+  end
 
   local loaders: mut {string: standalone.Main} = {}
   for name, near in pairs(nearby or {}) do
@@ -408,7 +410,9 @@ end
 function standalone.set_arg(argv: {string}, file: string): {integer: string}
   -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
   local arguments: mut {integer: string} = {}
-  for slot = 3, #argv do arguments[slot - 2] = assert(argv[slot]) end
+  for slot = 3, #argv do
+    arguments[slot - 2] = assert(argv[slot])
+  end
   arguments[0] = file
   -- Its top level finds them in `arg`, as `lua file a b` gives them.
   rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding

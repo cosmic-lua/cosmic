@@ -233,7 +233,9 @@ function McpModule.made(server: string, tools: {{string: Json.Value}}): McpModul
       local typed = Walk.type_of(records, input, stem .. "Input", 1)
       local input_type = if typed == "Json.Value" then "{string: Json.Value}" else typed end
       local optional = true
-      for _, _ in ipairs(Json.array_of(input["required"]) or {}) do optional = false end
+      for _, _ in ipairs(Json.array_of(input["required"]) or {}) do
+        optional = false
+      end
       local output_schema = Json.object_of(tool["outputSchema"])
       records.output = true
       local output_type = if output_schema ~= nil then Walk.type_of(records, output_schema, stem .. "Output", 1) else nil end
@@ -271,7 +273,9 @@ function McpModule.shaped(schema: Json.Value?, value: Json.Value, depth?: intege
       return value
     end
     local out: mut {Json.Value} = {}
-    for i, item in ipairs(list) do out[i] = McpModule.shaped(given["items"], item, at + 1) end
+    for i, item in ipairs(list) do
+      out[i] = McpModule.shaped(given["items"], item, at + 1)
+    end
     return Json.array(out)
   end
   local object = Json.object_of(value)

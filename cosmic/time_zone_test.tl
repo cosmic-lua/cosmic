@@ -314,7 +314,9 @@ local function tzif(version: string, times: {integer}, indices: {integer}, types
     for _, t in ipairs(times) do
       parts[#parts + 1] = string.pack(if wide then ">i8" else ">i4" end, t)
     end
-    for _, i in ipairs(indices) do parts[#parts + 1] = string.char(i) end
+    for _, i in ipairs(indices) do
+      parts[#parts + 1] = string.char(i)
+    end
     for _, t in ipairs(types) do
       parts[#parts + 1] = string.pack(">i4BB", t.offset, t.dst, t.abbreviation)
     end

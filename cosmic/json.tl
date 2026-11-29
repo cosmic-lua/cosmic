@@ -1079,7 +1079,9 @@ end
 local function at_pointer(pointer: string): string
   if #pointer < 200 then return "pointer " .. Json.quote(pointer) end
   local segments: mut {string} = {}
-  for segment in pointer:gmatch("/[^/]*") do segments[#segments + 1] = segment end
+  for segment in pointer:gmatch("/[^/]*") do
+    segments[#segments + 1] = segment
+  end
   -- A text with no `/` has no segment: the whole of it is the innermost.
   if #segments == 0 then segments[1] = pointer end
   local kept = Array.at(segments, #segments)
@@ -2197,14 +2199,18 @@ local function children(t: {any: any}): {Json.Match}?, string -- declared: key_t
   local out: mut {Json.Match} = {}
   if m.layout == "array" or m.layout == "hole" then
     if #m.keys > 0 then
-      for _, k in ipairs(m.keys) do out[#out + 1] = { steps = { k }, value = t[k] } end
+      for _, k in ipairs(m.keys) do
+        out[#out + 1] = { steps = { k }, value = t[k] }
+      end
     else
       for i = 1, m.extent do
         if t[i] ~= nil then out[#out + 1] = { steps = { i }, value = t[i] } end
       end
     end
   elseif m.layout == "object" then
-    for _, k in ipairs(m.keys) do out[#out + 1] = { steps = { k }, value = t[k] } end
+    for _, k in ipairs(m.keys) do
+      out[#out + 1] = { steps = { k }, value = t[k] }
+    end
   else
     return nil, "a table with mixed keys"
   end
@@ -2804,7 +2810,9 @@ local function key_value(self: TokenReader, text: string, column: integer): Json
     return stop(self, "json: " .. back)
   end
   if value is {string: integer} then -- checked: is_on_record
-    for key in pairs(value) do return key, "" end
+    for key in pairs(value) do
+      return key, ""
+    end
   end
   return stop(self, "json: an object with no key")
 end

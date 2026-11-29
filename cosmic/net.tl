@@ -786,7 +786,9 @@ local function nameservers_text(): {Net.Endpoint}?, string
   local listed, why = Resolv.nameservers()
   if listed == nil then return nil, why end
   local out: mut {Net.Endpoint} = {}
-  for i, server in ipairs(listed) do out[i] = { host = server.host, port = server.port } end
+  for i, server in ipairs(listed) do
+    out[i] = { host = server.host, port = server.port }
+  end
   return out, ""
 end
 
@@ -1026,7 +1028,9 @@ local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions
     local _, _ = owned:close()
   end
   if failure ~= "" then
-    for _, listener in ipairs(listeners) do local _, _ = listener:close() end
+    for _, listener in ipairs(listeners) do
+      local _, _ = listener:close()
+    end
     return nil, failure
   end
   return listeners, ""
@@ -1179,8 +1183,12 @@ local class Serving
   mut signalled: boolean
 
   function __close(self)
-    for _, accepting in ipairs(self.accepts) do local _, _ = accepting.listener:close() end
-    for _, conn in pairs(self.conns) do local _, _ = conn:close() end
+    for _, accepting in ipairs(self.accepts) do
+      local _, _ = accepting.listener:close()
+    end
+    for _, conn in pairs(self.conns) do
+      local _, _ = conn:close()
+    end
     local guard = self.guard
     -- Closed, so a signal caught is delivered as it would be without
     -- the server's guard: this runs as the run raises, or after
@@ -1346,7 +1354,9 @@ local function drain(s: Serving)
     local _, _ = grace_task:join()
   end
   local left: mut {Poll.Task} = {}
-  for task in pairs(s.conns) do left[#left + 1] = task end
+  for task in pairs(s.conns) do
+    left[#left + 1] = task
+  end
   for _, task in ipairs(left) do
     -- Closed before the kill, so a `<close>` handler that reads or
     -- writes it fails at once rather than wait; and done here, as a

@@ -18,7 +18,9 @@ return function(argv: {string}): integer
     -- must find the logical executable again after the exec.
     local environment: mut {string:string} = {}
     for _, source in ipairs({ Env.all(), { [reentered] = "1" } }) do
-      for name, value in pairs(source) do environment[name] = value end
+      for name, value in pairs(source) do
+        environment[name] = value
+      end
     end
     error(tostring(Proc.exec({ artifact, script, first, second, "reenter" }, { env = environment })))
   end

@@ -206,7 +206,9 @@ end
 --- step's `if`, which is one whole without them.
 local function expressions(text: string, action: Action): {string}
   local out: mut {string} = {}
-  for expression in text:gmatch("%${{(.-)}}") do out[#out + 1] = expression end
+  for expression in text:gmatch("%${{(.-)}}") do
+    out[#out + 1] = expression
+  end
   for _, step in ipairs(action.runs.steps) do
     local condition = step["if"]
     if condition ~= nil and not condition:find("${{", 1, true) then
@@ -220,8 +222,12 @@ end
 --- `inputs['<name>']`.
 local function inputs_read(expression: string): {string}
   local out: mut {string} = {}
-  for name in expression:gmatch("inputs%.([%w_%-]+)") do out[#out + 1] = name end
-  for name in expression:gmatch("inputs%[%s*['\"]([^'\"]+)['\"]%s*%]") do out[#out + 1] = name end
+  for name in expression:gmatch("inputs%.([%w_%-]+)") do
+    out[#out + 1] = name
+  end
+  for name in expression:gmatch("inputs%[%s*['\"]([^'\"]+)['\"]%s*%]") do
+    out[#out + 1] = name
+  end
   return out
 end
 
@@ -271,7 +277,9 @@ local function test_no_job_env_reads_the_runner_context()
       end
     end
     held(workflow.env, path)
-    for job_name, job in pairs(workflow.jobs) do held(job.env, path .. " job " .. job_name) end
+    for job_name, job in pairs(workflow.jobs) do
+      held(job.env, path .. " job " .. job_name)
+    end
   end
   assert(count > 0, "no workflow or job has an env")
 end
@@ -441,7 +449,9 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
     for _, combo in ipairs(combos) do
       for _, v in ipairs(strings_of(value, "matrix " .. dim)) do
         local c: mut {string: string} = {}
-        for k, x in pairs(combo) do c[k] = x end
+        for k, x in pairs(combo) do
+          c[k] = x
+        end
         c[dim] = v
         next_combos[#next_combos + 1] = c
       end
@@ -495,16 +505,22 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
       end
       if fits then
         added = true
-        for k, v in pairs(entry) do combo[k] = v end -- checked: view_written
+        for k, v in pairs(entry) do
+          combo[k] = v -- checked: view_written
+        end
       end
     end
     if not added then
       local c: mut {string: string} = {}
-      for k, v in pairs(entry) do c[k] = v end
+      for k, v in pairs(entry) do
+        c[k] = v
+      end
       created[#created + 1] = c
     end
   end
-  for _, c in ipairs(created) do combos[#combos + 1] = c end
+  for _, c in ipairs(created) do
+    combos[#combos + 1] = c
+  end
   return combos
 end
 
@@ -535,7 +551,9 @@ local function test_a_matrix_expands_as_githubs_docs_say()
   local lines: mut {string} = {}
   for _, combo in ipairs(got) do
     local parts: mut {string} = {}
-    for k, v in pairs(combo) do parts[#parts + 1] = k .. "=" .. v end
+    for k, v in pairs(combo) do
+      parts[#parts + 1] = k .. "=" .. v
+    end
     table.sort(parts)
     lines[#lines + 1] = table.concat(parts, ",")
   end
@@ -565,7 +583,9 @@ end
 --- The names of `legs`, sorted, as one line.
 local function names_of(legs: {string: {string: string}}): string
   local out: mut {string} = {}
-  for name in pairs(legs) do out[#out + 1] = name end
+  for name in pairs(legs) do
+    out[#out + 1] = name
+  end
   table.sort(out)
   return table.concat(out, " ")
 end
@@ -742,7 +762,9 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
     end
     local texts: mut {string} = {}
     if run is string then texts[#texts + 1] = run end
-    for _, value in pairs(map_of(step.env)) do texts[#texts + 1] = value end
+    for _, value in pairs(map_of(step.env)) do
+      texts[#texts + 1] = value
+    end
     for _, text in ipairs(texts) do
       local hashed: mut {string} = {}
       local rest = text:gsub("hashFiles%b()", function(call: string): string
@@ -751,7 +773,9 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
       end)
       -- Only a `run` runs what it names; an `env` value names what it hashes.
       if text == run then scripts_in(rest, directory(step, holders)) end
-      for _, call in ipairs(hashed) do scripts_in(call, ".") end
+      for _, call in ipairs(hashed) do
+        scripts_in(call, ".")
+      end
     end
   end
 end
@@ -790,13 +814,17 @@ local function test_the_workflows_run_the_scripts_there_are()
       local st, _ = Fs.stat(script)
       assert(st ~= nil and st.kind == "file", path .. " runs " .. script .. ", which is no file")
     end
-    for dir in pairs(actions) do used[dir] = true end
+    for dir in pairs(actions) do
+      used[dir] = true
+    end
   end
   -- A wrapper may compile or run another file here. Follow its literal
   -- checkout-root names as dependencies, including files that no step
   -- names directly; dynamic script dependencies still need a declaration.
   local pending: mut {string} = {}
-  for script in pairs(named) do pending[#pending + 1] = script end
+  for script in pairs(named) do
+    pending[#pending + 1] = script
+  end
   local at = 1
   while at <= #pending do
     local script = pending[at]
@@ -1465,10 +1493,14 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   local loaded, why = CAPABILITIES:decode_into(text)
   assert(loaded ~= nil, why)
   local promised: mut {string: boolean} = {}
-  for name in pairs(loaded.legs) do promised[name] = true end
+  for name in pairs(loaded.legs) do
+    promised[name] = true
+  end
   local ran: mut {string: boolean} = {}
   for _, kind in ipairs({ "draft", "pr", "queue", "push", "full", "dispatch" }) do
-    for _, leg in pairs(platform_legs(kind)) do ran[assert(leg["leg"])] = true end
+    for _, leg in pairs(platform_legs(kind)) do
+      ran[assert(leg["leg"])] = true
+    end
   end
   ran[assert(map_of(assert(ci_workflow().jobs["narrowing"]).env)["COSMIC_WORKER"])] = true
   local ci = ci_workflow()
@@ -1635,7 +1667,9 @@ local function test_each_kind_of_run_has_its_legs()
   local keys <const>: {string} = { "name", "leg", "part", "runner", "target", "image" }
   for name, leg in pairs(full) do
     local count = 0
-    for _ in pairs(leg) do count = count + 1 end
+    for _ in pairs(leg) do
+      count = count + 1
+    end
     assert(count == #keys, name .. " sets other values than " .. table.concat(keys, ", "))
     for _, key in ipairs(keys) do
       assert(leg[key] ~= nil, name .. " has no " .. key)
@@ -1830,7 +1864,9 @@ local function test_only_main_saves_and_only_the_queue_relays_to_main()
       local condition = step["if"] or ""
       if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
         local held = false
-        for _, term in ipairs(conjuncts(condition)) do held = held or term == SAVES end
+        for _, term in ipairs(conjuncts(condition)) do
+          held = held or term == SAVES
+        end
         assert(held, name .. "'s " .. tostring(step.name) .. " saves off main: " .. condition)
       end
       assert(with_of(step)["run-id"] == nil or step.id == "queue-download" or step.id == "tried-download" or step.id == "queue-checks" or
@@ -1941,7 +1977,9 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
     if restores and name ~= "ci" then
       local needs = needs_of(job)
       local waits = false
-      for _, each in ipairs(needs) do waits = waits or each == "queue-ref" end
+      for _, each in ipairs(needs) do
+        waits = waits or each == "queue-ref"
+      end
       local condition = job["if"] or ""
       local rest = condition:sub(#QUEUE_REF + 1)
       assert(waits and condition:sub(1, #QUEUE_REF) == QUEUE_REF and (rest == "" or rest:sub(1, 4) == " && ") and
@@ -2105,7 +2143,9 @@ end
 local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
   local relay = relay_workflow()
   local triggers: mut {string} = {}
-  for trigger in pairs(relay["on"]) do triggers[#triggers + 1] = trigger end
+  for trigger in pairs(relay["on"]) do
+    triggers[#triggers + 1] = trigger
+  end
   local push = filters_of(relay["on"])["push"]
   local branches = push and push.branches
   assert(#triggers == 1 and branches ~= nil and #branches == 1 and branches[1] == "main",
@@ -2314,7 +2354,9 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     "the join compares other than main's products: " .. tostring(map_of(compare.env)["COSMIC_CI_PRODUCTS"]))
   local function count(legs: {string: {string: string}}): integer
     local n = 0
-    for _ in pairs(legs) do n = n + 1 end
+    for _ in pairs(legs) do
+      n = n + 1
+    end
     return n
   end
   assert(count(platform_legs("push")) == 4 and count(platform_legs("full")) == 4, "the runs' legs")
@@ -2395,7 +2437,9 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     "prerelease.yml's follow job does not run after a green and a red push run: " .. follows)
   local follow_env: mut {string: string} = {}
   for _, step in ipairs(follow.steps) do
-    for name, value in pairs(map_of(step.env)) do follow_env[name] = value end
+    for name, value in pairs(map_of(step.env)) do
+      follow_env[name] = value
+    end
   end
   for _, name in ipairs({ "EVENT", "CONCLUSION", "ATTEMPT", "RUN_ID", "BRANCH", "HEAD_SHA", "REPOSITORY", "GH_TOKEN" }) do
     assert(follow_env[name] ~= nil, "prerelease.yml's follow job does not set " .. name .. ", which prerelease-follow needs")

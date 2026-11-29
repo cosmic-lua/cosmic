@@ -98,7 +98,9 @@ local FORMS <const>: {string: function(n: integer): string} = {
     for i = 1, n * 25 do
       out[i] = "local function f" .. tostring(i) .. "(x: T" .. tostring(i) .. "): T" .. tostring(i) .. " end\n"
     end
-    for i = 1, n * 25 do out[#out + 1] = "local record T" .. tostring(i) .. " end\n" end
+    for i = 1, n * 25 do
+      out[#out + 1] = "local record T" .. tostring(i) .. " end\n"
+    end
     return table.concat(out)
   end,
   ["blocks nested"] = function(n: integer): string

@@ -427,7 +427,9 @@ local function test_the_bridge_makes_the_table_the_formats_name(tmp: string)
     local found = assert(db:rows(
       "SELECT sql FROM sqlite_schema WHERE name LIKE 'bridge_v%' ORDER BY name"))
     local out: mut {string} = {}
-    for _, row in ipairs(found) do out[#out + 1] = row:text(1):gsub("%s+", "") end
+    for _, row in ipairs(found) do
+      out[#out + 1] = row:text(1):gsub("%s+", "")
+    end
     return table.concat(out, ";")
   end
   local made = assert(Sqlite.open(cache))

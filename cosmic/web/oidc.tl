@@ -391,8 +391,12 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   end
   local scope = table.concat(scopes, " ")
   local keep: mut {string} = {}
-  for _, name in ipairs(STANDARD) do keep[#keep + 1] = name end
-  for _, name in ipairs(opts.keep_claims or {}) do keep[#keep + 1] = name end
+  for _, name in ipairs(STANDARD) do
+    keep[#keep + 1] = name
+  end
+  for _, name in ipairs(opts.keep_claims or {}) do
+    keep[#keep + 1] = name
+  end
   local fetch: Oidc.Fetch = opts.fetch or function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
     local body, why = Http.request(method, url, o)
     if body == nil then return nil, tostring(why) end
@@ -581,7 +585,9 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       { name = "code_challenge_method", value = "S256" },
     }
     local extra: mut {string} = {}
-    for name in pairs(opts.params or {}) do extra[#extra + 1] = name end
+    for name in pairs(opts.params or {}) do
+      extra[#extra + 1] = name
+    end
     table.sort(extra)
     for _, name in ipairs(extra) do
       params[#params + 1] = { name = name, value = assert((opts.params or {})[name]) }

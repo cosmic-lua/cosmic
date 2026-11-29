@@ -68,7 +68,9 @@ end
 local function test_a_policy_without_a_loopback_grant_has_the_same_environment()
   local plain = RelayConfig.proxy_env({ "127.0.0.2" })
   local given = RelayConfig.proxy_env({ "127.0.0.2" }, nil, nil, { "api.example.com:443", "192.0.2.1:80" })
-  for name, value in pairs(plain) do assert(given[name] == value, name) end
+  for name, value in pairs(plain) do
+    assert(given[name] == value, name)
+  end
   assert(plain.NO_PROXY == "localhost,127.0.0.1,::1,127.0.0.2") -- checked: map_field
 end
 

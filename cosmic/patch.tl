@@ -417,7 +417,9 @@ end
 
 --- Closes every directory a run opened.
 local function close_all(tree: Tree)
-  for _, opened in pairs(tree.opened) do opened:close() end
+  for _, opened in pairs(tree.opened) do
+    opened:close()
+  end
   tree.opened = {}
   tree.recent = {}
   tree.root:close()

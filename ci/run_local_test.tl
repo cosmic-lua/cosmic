@@ -80,13 +80,17 @@ local function index_paths(file: string): {string}?, string
   if text == nil then return {}, "" end
   if text:sub(1, #INDEX) ~= INDEX then return nil, "fatal: index file corrupt" end
   local paths: mut {string} = {}
-  for line in text:sub(#INDEX + 1):gmatch("[^\n]+") do paths[#paths + 1] = line end
+  for line in text:sub(#INDEX + 1):gmatch("[^\n]+") do
+    paths[#paths + 1] = line
+  end
   return paths, ""
 end
 
 local function write_index(file: string, set: {string:boolean})
   local paths: mut {string} = {}
-  for path in pairs(set) do paths[#paths + 1] = path end
+  for path in pairs(set) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   assert(Fs.write(file, INDEX .. table.concat(paths, "\n") .. "\n", 0x1a4))
 end
@@ -128,7 +132,9 @@ local function fake_git(root: string, words: {string}, env: {string:string}, inp
     local paths, trouble = index_paths(index)
     if paths == nil then return answered(128, "", trouble .. "\n") end
     local files: mut {string:string} = {}
-    for _, path in ipairs(paths) do files[path] = assert(Fs.read(root .. "/" .. path)) end
+    for _, path in ipairs(paths) do
+      files[path] = assert(Fs.read(root .. "/" .. path))
+    end
     local id = fresh("tree-")
     fake.trees[id] = files
     return answered(0, id .. "\n", "")
@@ -177,7 +183,9 @@ local function stand_in_git(seams: Local.Calls): function()
     if argv[1] ~= FAKE_GIT then return run(argv, options) end
     assert(argv[2] == "-C", "the run named no checkout for git")
     local words: mut {string} = {}
-    for position = 4, #argv do words[#words + 1] = argv[position] end
+    for position = 4, #argv do
+      words[#words + 1] = argv[position]
+    end
     local env: {string:string} = options and options.env or {}
     fake.calls[#fake.calls + 1] = { words = words, index = env["GIT_INDEX_FILE"] or "" }
     local input: string? = nil
@@ -196,7 +204,9 @@ end
 local function track(root: string, path: string)
   local paths = assert(index_paths(root .. "/.git/index"))
   local set: mut {string:boolean} = { [path] = true }
-  for _, held in ipairs(paths) do set[held] = true end
+  for _, held in ipairs(paths) do
+    set[held] = true
+  end
   write_index(root .. "/.git/index", set)
 end
 
@@ -666,7 +676,9 @@ local function test_root_probe_grants_a_copy_without_mutating_cached_relaunch(tm
       if number == slot then expected = handed.value end
       assert(option_fds[number] == expected, "another runtime grant changed")
     end
-    for name, value in pairs(launched.env) do assert(option_env[name] == value) end
+    for name, value in pairs(launched.env) do
+      assert(option_env[name] == value)
+    end
     local probe: mut {string} = {}
     for position, word in ipairs(words) do
       if position < #words then probe[#probe + 1] = word end
@@ -799,7 +811,9 @@ local function test_a_run_closes_its_signal_guard(tmp: string)
   assert(ok.ok and ok.code == 0, ok.raised)
   assert(failed.ok and failed.code == 23, failed.raised)
   assert(#guards == 2, "two runs opened " .. tostring(#guards) .. " guards")
-  for _, guard in ipairs(guards) do assert(guard.state.closed, "a run left its guard open") end
+  for _, guard in ipairs(guards) do
+    assert(guard.state.closed, "a run left its guard open")
+  end
 end
 
 local record CredentialedTally

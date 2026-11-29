@@ -233,8 +233,12 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   if facts == true then
     wraps = FactWraps.of(checked.narrowed, result.text, result.source.filename, result.chunk)
     boundary_checks = BoundaryChecks.of(checked.boundaries, result.text, result.source.filename)
-    for _ in pairs(wraps) do wrap_count = wrap_count + 1 end
-    for _ in pairs(boundary_checks) do check_count = check_count + 1 end
+    for _ in pairs(wraps) do
+      wrap_count = wrap_count + 1
+    end
+    for _ in pairs(boundary_checks) do
+      check_count = check_count + 1
+    end
   end
   local generated = Codegen.generate(result.chunk, result.scoped, result.never_false, classes, Check.enums(lowered), wraps, kinds,
     served == true, boundary_checks, checked.spreads, checked.tags, checked.lists)

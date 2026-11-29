@@ -182,7 +182,9 @@ local function module_files(root: string, working: boolean): {string:string}?, s
       if rows == nil then
         return nil, path .. ": " .. tostring(trouble)
       end
-      for _, row in ipairs(rows) do files[row:text(1)] = row:text(2) end
+      for _, row in ipairs(rows) do
+        files[row:text(1)] = row:text(2)
+      end
     end
   end
   return files, ""
@@ -214,7 +216,9 @@ local function describe_under(path: string, about: function(string): boolean): i
       return nil, tostring(column_trouble)
     end
     local has: mut {string:boolean} = {}
-    for _, c in ipairs(columns) do has[c:text(1)] = true end
+    for _, c in ipairs(columns) do
+      has[c:text(1)] = true
+    end
     local chosen: string? = nil
     for _, candidate in ipairs(source_columns) do
       if chosen == nil and has[candidate] == true then chosen = candidate end

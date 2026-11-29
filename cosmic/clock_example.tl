@@ -76,7 +76,9 @@ function Example.span()
       assert(Clock.sleep(Clock.ms(1)))
     end
   end
-  for _, line in ipairs(Clock.report(spans)) do print(line) end
+  for _, line in ipairs(Clock.report(spans)) do
+    print(line)
+  end
   assert(assert(spans["pass"]).count == 3 and assert(spans["wait"]).count == 3)
 end
 
@@ -88,7 +90,9 @@ function Example.report()
     write = { count = 1, wall_ns = Clock.ms(80), cpu_ns = Clock.ms(2) },
   }
   local lines = Clock.report(spans)
-  for _, line in ipairs(lines) do print(line) end
+  for _, line in ipairs(lines) do
+    print(line)
+  end
   assert(lines[1] == "write  1 span, 80.000 ms wall, 2.000 ms cpu")
   assert(lines[2] == "parse  12 spans, 35.000 ms wall, 30.000 ms cpu")
 end

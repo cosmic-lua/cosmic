@@ -133,7 +133,9 @@ local SETUP <const>: {string:boolean} = {
 }
 
 local names: mut {string} = {}
-for name in pairs(KINDS) do names[#names + 1] = name end
+for name in pairs(KINDS) do
+  names[#names + 1] = name
+end
 table.sort(names)
 local NAMES <const> = table.concat(names, ", ")
 

@@ -52,7 +52,9 @@ local function round_trips(input: string): boolean, string
   local want: integer? = ns
   if digits >= 0 then
     local unit = 1
-    for _ = digits + 1, 9 do unit = unit * 10 end
+    for _ = digits + 1, 9 do
+      unit = unit * 10
+    end
     if ns < math.mininteger + ns % unit then
       -- Cut toward the past, the range's first second names a moment
       -- before it, which parse refuses.

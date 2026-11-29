@@ -452,7 +452,9 @@ local function tokens_of(got: Http.Body, scopes: {string}, server: Issuer, refre
   local scope = doc["scope"]
   if scope is string then
     local list: mut {string} = {}
-    for each in scope:gmatch("%S+") do list[#list + 1] = each end
+    for each in scope:gmatch("%S+") do
+      list[#list + 1] = each
+    end
     granted = list
   end
   local new_refresh = doc["refresh_token"]

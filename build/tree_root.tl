@@ -216,7 +216,9 @@ function tree_root.move(argv: {string},
     slot = slot + 1
   end
   local line: mut {string} = {}
-  for at, word in ipairs(argv) do line[#line + 1] = rewrites[at] or word end
+  for at, word in ipairs(argv) do
+    line[#line + 1] = rewrites[at] or word
+  end
   return { move = { root = root, argv = line }, refused = "", note = "" }
 end
 

@@ -89,7 +89,9 @@ local function test_the_default_inputs_are_the_closure_and_the_pinned_environmen
   local m, by_path = tree()
   local effective = test_inputs.effective(m, by_path, staged)
   local files: mut {string} = {}
-  for file in pairs(effective.files) do files[#files + 1] = file end
+  for file in pairs(effective.files) do
+    files[#files + 1] = file
+  end
   table.sort(files)
   assert(table.concat(files, " ") ==
       "lib/declared.d.tl lib/deep/init.tl lib/helper.tl lib/thing_test.tl", table.concat(files, " "))
@@ -257,8 +259,12 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
   by_path["build.importer"] = module("build.importer", "build/importer.tl", {})
   local names = test_inputs.modules(m, by_path, staged)
   local held: mut {string:boolean} = {}
-  for _, name in ipairs(names) do held[name] = true end
-  for _, name in ipairs(test_inputs.lua_loads) do assert(held[name] == true, name) end
+  for _, name in ipairs(names) do
+    held[name] = true
+  end
+  for _, name in ipairs(test_inputs.lua_loads) do
+    assert(held[name] == true, name)
+  end
   assert(held["build.importer"] ~= true, "what dispatch requires lazily is out")
   assert(held["lib.helper"] == true and held["lib.deep"] == true, "the module's own closure is in")
   local effective = test_inputs.effective(m, by_path, staged)
@@ -266,7 +272,9 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
   assert(effective.files["build/importer.tl"] ~= true)
   -- Without it, none of them.
   local plain, plain_by_path = tree()
-  for name, one in pairs(by_path) do plain_by_path[name] = plain_by_path[name] or one end
+  for name, one in pairs(by_path) do
+    plain_by_path[name] = plain_by_path[name] or one
+  end
   local without = table.concat(test_inputs.modules(plain, plain_by_path, staged), " ")
   assert(not without:find("build.dispatch", 1, true), without)
 end
@@ -289,7 +297,9 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
     assert(by_path["build.standalone"]).requires = needed
     if standalone then m.requires[#m.requires + 1] = "build.standalone" end -- checked: view_written
     local held: mut {string:boolean} = {}
-    for _, name in ipairs(test_inputs.modules(m, by_path, staged)) do held[name] = true end
+    for _, name in ipairs(test_inputs.modules(m, by_path, staged)) do
+      held[name] = true
+    end
     return held, test_inputs.effective(m, by_path, staged)
   end
   local chunk, chunk_effective = names_of(declaring({ lua = true }), false)
@@ -308,8 +318,12 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
   assert(plain_effective.files["build/standalone.tl"] == nil)
   -- No module is on both ways' lists: each is held by the narrowest.
   local on_e: mut {string:boolean} = {}
-  for _, name in ipairs(test_inputs.lua_loads) do on_e[name] = true end
-  for _, name in ipairs(test_inputs.standalone_loads) do assert(on_e[name] == nil, name) end
+  for _, name in ipairs(test_inputs.lua_loads) do
+    on_e[name] = true
+  end
+  for _, name in ipairs(test_inputs.standalone_loads) do
+    assert(on_e[name] == nil, name)
+  end
 end
 
 --- What `lua` adds to a closure is no reader of the compiler's identity
@@ -319,8 +333,12 @@ end
 --- closure, build.run_stamp, still keys it, whether it declares `lua` or not.
 local function test_what_lua_adds_reads_no_compiler()
   local closure = { "lib.thing_test" }
-  for _, name in ipairs(test_inputs.lua_loads) do closure[#closure + 1] = name end
-  for _, name in ipairs(test_inputs.standalone_loads) do closure[#closure + 1] = name end
+  for _, name in ipairs(test_inputs.lua_loads) do
+    closure[#closure + 1] = name
+  end
+  for _, name in ipairs(test_inputs.standalone_loads) do
+    closure[#closure + 1] = name
+  end
   assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
   assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
   closure[#closure + 1] = "build.run_stamp"
@@ -365,7 +383,9 @@ local function test_a_pure_test_is_given_only_its_own_source_file()
     local m, by_path = tree(inputs)
     local effective = test_inputs.effective(m, by_path, staged, nil, pure)
     local files: mut {string} = {}
-    for file in pairs(effective.files) do files[#files + 1] = file end
+    for file in pairs(effective.files) do
+      files[#files + 1] = file
+    end
     table.sort(files)
     return table.concat(files, " ")
   end

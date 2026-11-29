@@ -35,7 +35,9 @@ end
 --- Headers as a browser at the page sends them.
 local function headers(more?: {string: string}): {string: string}
   local all: mut {string: string} = { host = "127.0.0.1:8765" }
-  for name, value in pairs(more or {}) do all[name] = value end
+  for name, value in pairs(more or {}) do
+    all[name] = value
+  end
   return all
 end
 
@@ -135,7 +137,9 @@ local function wrote(body: Stream.Reader, count: integer): string
   local text = ""
   local function seen(): integer
     local n = 0
-    for _ in text:gmatch("event: agent\n") do n = n + 1 end
+    for _ in text:gmatch("event: agent\n") do
+      n = n + 1
+    end
     return n
   end
   while seen() < count do
@@ -231,7 +235,9 @@ end
 
 local function test_the_oldest_events_go_past_the_most_kept()
   local fx = fixture()
-  for i = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"n","i":' .. tostring(i) .. '}') end
+  for i = 1, Serve.KEPT + 5 do
+    fx.built.feed('{"type":"n","i":' .. tostring(i) .. '}')
+  end
   assert(fx.built.kept() == Serve.KEPT)
 end
 
