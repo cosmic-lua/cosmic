@@ -504,6 +504,13 @@ A result that may be a failure (`nil, why` or `false, why`) must be handled. Whe
 `local _, _ = call()`, one `_` for each value the call returns. `cosmic docs project` has the case and an example, in the
 section "discarding a failure on purpose".
 
+## the last expression is the value
+
+An expression that is the last statement of a file's main chunk is its value, as if `return` stood before it: `p.items`
+or `x + 1` on the last line returns what `return p.items` or `return x + 1` would. It is the same in a file, in
+`cosmic -e` and in an agent's snippet. An expression anywhere else is not a statement and the compiler refuses it
+(`not_a_statement`): only a call or an assignment may stand there. A call on the last line is a call as before.
+
 ## optionals are written T?
 
 A value that may be nil has the type `T?`: `string?` is a string or nil. `T | nil` is the old spelling and is refused. A

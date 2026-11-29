@@ -818,7 +818,22 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
     text = "[Output cut: its start and end are shown; the whole is kept in sessions.db.]\n" .. text
   end
   local value = answer["value"]
-  if value ~= nil then
+  local listed, _ = Json.to_array(value)
+  local strings: mut {string} = {}
+  for _, item in ipairs(listed or {}) do
+    if item is string then strings[#strings + 1] = item end
+  end
+  if listed ~= nil and #listed > 0 and #strings == #listed then
+    -- A list of strings is lines to read, so it shows one a line, as `print` of each would.
+    value = table.concat(strings, "\n")
+    local shown = if #value > RUN_BYTES then String.cut(value, RUN_BYTES) .. "\n... (" .. String.counted(#value, "byte") ..
+        "; the whole is kept in sessions.db)" else value end
+    if #value > RUN_BYTES then
+      said = said .. "\nReturned:\n" .. value
+      cut = true
+    end
+    text = text .. (if text == "" or text:sub(-1) == "\n" then "" else "\n" end) .. "Returned:\n" .. shown
+  elseif value ~= nil then
     local encoded, _ = Json.encode(value)
     local shown = encoded or "?"
     if #shown > RUN_BYTES then
