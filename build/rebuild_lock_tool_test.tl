@@ -185,7 +185,9 @@ local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string
     for _, child in ipairs(children) do
       local result = assert(child:wait(Clock.seconds(30)))
       local said: mut {string} = {}
-      for _, file in ipairs(errors) do said[#said + 1] = Fs.read(file) or "" end
+      for _, file in ipairs(errors) do
+        said[#said + 1] = Fs.read(file) or ""
+      end
       assert(result.ok, "a run failed: " .. table.concat(said, "\n"))
     end
     local text = assert(Fs.read(log))
