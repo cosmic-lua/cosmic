@@ -111,10 +111,10 @@ end
 
 local function test_cpu_ns_does_not_count_a_sleep()
   local wall_before, cpu_before = Clock.monotonic_ns(), Clock.cpu_ns()
-  assert(Clock.sleep(Clock.ms(200)))
+  assert(Clock.sleep(Clock.ms(20)))
   local wall, cpu = Clock.monotonic_ns() - wall_before, Clock.cpu_ns() - cpu_before
-  assert(wall >= Clock.ms(200), tostring(wall))
-  assert(cpu < wall // 4, "slept " .. tostring(wall) .. " ns of wall time and used " .. tostring(cpu) .. " ns of CPU")
+  assert(wall >= Clock.ms(20), tostring(wall))
+  assert(cpu < math.max(wall // 4, Clock.ms(5)), "slept " .. tostring(wall) .. " ns of wall time and used " .. tostring(cpu) .. " ns of CPU")
 end
 
 local function test_a_span_in_a_loop_adds_each_pass_to_its_name()

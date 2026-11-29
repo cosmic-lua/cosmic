@@ -1298,7 +1298,7 @@ local function jobs_main(g: Grade, w: string): integer
     after_broken = { cmd = sh(": > " .. w .. "/after_broken.ran"), needs = { "broken" } },
     after_after = { cmd = sh(": > " .. w .. "/after_after.ran"),
       needs = { "first", "after_broken" } },
-    slow = { cmd = sh("(/bin/sleep 2; : > " .. w .. "/late) & /bin/sleep 30"), timeout = 0.5 },
+    slow = { cmd = sh("(/bin/sleep 1.5; : > " .. w .. "/late) & /bin/sleep 30"), timeout = 0.5 },
   })
   local _, _ = Fs.mkdirs(w .. "/sub")
   local args = { "run", "w/main.json", "--parallel", "3", "--logs", "w/logs" }
@@ -1312,7 +1312,7 @@ local function jobs_main(g: Grade, w: string): integer
   local report, trouble = jobs_report(result)
   if report == nil then
     fail(g, label(g, args) .. ": " .. trouble .. "; stderr: " .. first_line(result.stderr or ""))
-    return started + Clock.ms(took + 2600)
+    return started + Clock.ms(took + 2100)
   end
   each_job(g, report, "status", { first = "ok", second = "ok", envcheck = "ok", here = "ok",
     flaky = "ok", broken = "failed", missing = "failed", after_broken = "skipped",
@@ -1347,7 +1347,7 @@ local function jobs_main(g: Grade, w: string): integer
   -- start, it may have started as late as the run ended, and a start
   -- the report puts outside the run (epoch milliseconds) is not slept on.
   local slow_at = math.floor(math.min(math.max(slow_start or took, 0), took))
-  return started + Clock.ms(slow_at + 2600)
+  return started + Clock.ms(slow_at + 2100)
 end
 
 --- Runs term.json and sends it SIGTERM; returns the time when the
@@ -1355,7 +1355,7 @@ end
 --- outlived its job, or 0 when it never started.
 local function jobs_interrupt(g: Grade, w: string): integer
   jobfile(g, "w/term.json", {
-    long = { cmd = sh("(/bin/sleep 1.5; : > " .. w .. "/term.late) & /bin/sleep 30") },
+    long = { cmd = sh("(/bin/sleep 0.8; : > " .. w .. "/term.late) & : > " .. w .. "/long.started; /bin/sleep 30") },
     quick = { cmd = sh(": > " .. w .. "/quick.done") },
     next = { cmd = sh(": > " .. w .. "/next.ran"), needs = { "long" } },
   })
@@ -1368,17 +1368,16 @@ local function jobs_interrupt(g: Grade, w: string): integer
     return 0
   end
   local deadline = Clock.monotonic_ns() + Clock.seconds(3)
-  while not exists(w .. "/quick.done") and Clock.monotonic_ns() < deadline do
-    local _, _ = Clock.sleep(Clock.ms(20))
+  while not (exists(w .. "/quick.done") and exists(w .. "/long.started")) and Clock.monotonic_ns() < deadline do
+    local _, _ = Clock.sleep(Clock.ms(5))
   end
-  local _, _ = Clock.sleep(Clock.ms(300))
   local signalled = Clock.monotonic_ns()
   local _, _ = handle:stop()
   local result, _ = handle:wait(Clock.seconds(5))
   local took = since_ms(signalled)
   local _, _ = handle:close()
   -- long starts with the run; it has no needs.
-  local late = started + Clock.ms(1500 + 600)
+  local late = started + Clock.ms(800 + 600)
   if result == nil or result.timed_out then
     fail(g, label(g, args) .. " was still running 5 s after SIGTERM")
     return late
@@ -1462,13 +1461,23 @@ local record Span
   finish: number
 end
 
---- Three one-second jobs at the default bound of two take about two
---- seconds: one when the bound is ignored, three when they run in turn.
-local function jobs_parallel(g: Grade)
+--- A command that leaves a marker for `me`, waits up to five seconds for
+--- the marker of `other` -- so it ends in time only if both run at
+--- once -- and then holds for 100 ms, so two that overlap show it.
+local function barrier(w: string, me: string, other: string): {string}
+  return sh(": > " .. w .. "/par." .. me .. "; n=0; while [ ! -e " .. w .. "/par." .. other ..
+      " ] && [ $n -lt 500 ]; do n=$((n+1)); /bin/sleep 0.01; done; [ -e " .. w .. "/par." .. other ..
+      " ] && /bin/sleep 0.1")
+end
+
+--- Three jobs at the default bound of two: the first two wait for each
+--- other, so they end ok only when they run at once, and the third starts
+--- only after one of them has ended (the bound is not ignored).
+local function jobs_parallel(g: Grade, w: string)
   jobfile(g, "w/par.json", {
-    one = { cmd = { "/bin/sleep", "1" } },
-    two = { cmd = { "/bin/sleep", "1" } },
-    three = { cmd = { "/bin/sleep", "1" } },
+    one = { cmd = barrier(w, "one", "two") },
+    two = { cmd = barrier(w, "two", "one") },
+    three = { cmd = sh(": > " .. w .. "/three.ran") },
   })
   local started = Clock.monotonic_ns()
   local args = { "run", "w/par.json" }
@@ -1476,8 +1485,8 @@ local function jobs_parallel(g: Grade)
   local took = since_ms(started)
   check(g, status(result) == 0, label(g, args) .. " exits 0 when every job is ok",
     "exit " .. tostring(status(result)) .. "; stderr: " .. first_line(result.stderr or ""))
-  check(g, took >= 1800 and took < 2900, label(g, args) .. " took " .. tostring(took) ..
-      " ms for three 1 s jobs two at a time", "wanted about 2000 ms")
+  check(g, took < 4000, label(g, args) .. " took " .. tostring(took) ..
+      " ms for two jobs that wait for each other and a third", "the first two should run at once")
   local report, trouble = jobs_report(result)
   if report == nil then
     fail(g, label(g, args) .. ": " .. trouble)
@@ -1499,13 +1508,21 @@ local function jobs_parallel(g: Grade)
   end
   check(g, #spans == 3 and most == 2, "report offsets show at most and at least two at once",
     tostring(#spans) .. " spans, " .. tostring(most) .. " at once")
+  -- The bound is two: the third starts only once one of the first two has ended (5 ms of slack: the
+  -- report is in whole milliseconds).
+  local first_end = math.min(number_of(field(report["one"], "end_ms")) or 0,
+    number_of(field(report["two"], "end_ms")) or 0)
+  local third_start = number_of(field(report["three"], "start_ms"))
+  check(g, third_start ~= nil and third_start + 5 >= first_end,
+    "the third job started at " .. shown(third_start) .. " ms, before either of two ended (first end " ..
+      tostring(first_end) .. " ms)", "a bound of two lets the third start only when one has ended")
 end
 
 local function jobs(g: Grade)
   local w = g.empty .. "/w"
   local _, _ = Fs.mkdirs(w)
-  -- The timed-out job's grandchild writes w/late 2 s after the job
-  -- started, and the interrupted one's w/term.late 1.5 s after it did,
+  -- The timed-out job's grandchild writes w/late 1.5 s after the job
+  -- started, and the interrupted one's w/term.late 0.8 s after it did,
   -- unless they were killed with their jobs: each is looked for once
   -- its own time has passed, timed from just before its run started,
   -- with 600 ms to spare less what jobs takes to start its jobs.
@@ -1515,7 +1532,7 @@ local function jobs(g: Grade)
   sleep_until(math.max(main_late, term_late))
   check(g, not exists(w .. "/late"), "a timed-out job's own children are killed with it")
   check(g, not exists(w .. "/term.late"), "an interrupted job's own children are killed with it")
-  jobs_parallel(g)
+  jobs_parallel(g, w)
   help(g, { "run", "--parallel", "--logs" })
 end
 
