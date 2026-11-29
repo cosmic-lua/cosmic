@@ -38,7 +38,7 @@ local LONGEST <const> = 20000000
 --- The CPU time, in nanoseconds, that the pairs of `within` use before it fails where it was not given a count of pairs.
 local BUDGET <const> = 5000000000
 --- The wall time, in nanoseconds, after which `within` stops taking pairs and fails with the times it has: a suite's
---- test has 10 s (`suite_test_timeout_s` in ci/cosmic_ci/orchestration.tl), and a test that calls `within` for a few
+--- test has 10 s (`suite_test_timeout_s` in ci/orchestration.tl), and a test that calls `within` for a few
 --- forms must keep the sum of its calls under that, or the harness ends it as a timeout, which says nothing of the ratio. On a loaded runner a pair takes more wall time
 --- than its CPU time, so the CPU budget alone does not keep it under.
 local WALL <const> = 3000000000

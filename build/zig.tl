@@ -574,7 +574,7 @@ end
 --- model. Debug's maker logs at debug level, so a build prints zig's
 --- `debug:` lines (a configuration cache hit, say) on standard error.
 --- It is 89 MB, so CI's prune drops it before a save
---- (cosmic_ci/zig_prune.tl).
+--- (ci/zig_prune.tl).
 function Zig.build_environment(shared: string,
                                environment: {string:string}): {string:string}
   local out: mut {string:string} = {}

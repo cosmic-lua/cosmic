@@ -181,7 +181,7 @@ const own_warnings = [_][]const u8{
 // builds it in the global cache with none of ours, keyed without the
 // cwd): each musl unit names the tree root of whichever checkout first
 // built libc into zig-global, so the checked core's bytes are not the
-// same from every checkout, and ci/cosmic_ci/orchestration.tl cannot
+// same from every checkout, and ci/orchestration.tl cannot
 // hold every unit's DW_AT_comp_dir to `.`. No verdict's key moves with
 // it: a core carrying DWARF is keyed by its image, which leaves the
 // debug sections out (build/core_image.tl). Building from a fixed cwd
@@ -535,7 +535,7 @@ const core_sources = [_][]const u8{
 /// source's absolute path and its flags' bytes, an include directory's
 /// among them, so a file compiled where the tree is would be compiled
 /// again for every path a checkout sits at -- CI's is a new one each commit
-/// (ci/cosmic_ci/place_tree.tl). A copy sits in a directory named by
+/// (ci/place_tree.tl). A copy sits in a directory named by
 /// its contents, so its path is the same from every checkout.
 ///
 /// Each source file is copied on its own, beside a copy of the headers it

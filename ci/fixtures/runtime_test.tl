@@ -1,21 +1,21 @@
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local Fixture = require("cosmic_ci.fixture")
-local Process = require("cosmic_ci.process")
+local Fixture = require("ci.fixture")
+local Process = require("ci.process")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")
 
 -- What the runtime setup made (o/fixtures/runtime,
--- cosmic_ci/runtime_setup.tl), each file the tests read or run by name,
+-- ci/runtime_setup.tl), each file the tests read or run by name,
 -- which holds the database it was written from, and the prefix of the
 -- product it was made from (o/fixtures/product's `prefix`: its
 -- launcher, manifest and cores): each is in every verdict's key, so no
 -- verdict stands for a product part it was not reached on
--- (cosmic_ci/orchestration.tl's `sandboxed_fixtures`).
+-- (ci/orchestration.tl's `sandboxed_fixtures`).
 -- A core of another target's is not there, and is keyed as missing.
 -- `system`: runtime.* launch through /bin/sh, and the fixtures run
--- uname, mkfifo, cat and tee through /usr/bin/env (cosmic_ci/process.tl).
+-- uname, mkfifo, cat and tee through /usr/bin/env (ci/process.tl).
 Test.policy{
   grants = {
     { path = "o/fixtures/product/prefix", letters = "r" },

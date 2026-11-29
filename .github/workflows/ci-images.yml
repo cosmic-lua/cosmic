@@ -12,7 +12,7 @@
   # index's digest to its run's summary. ci.yml names an image by that
   # digest, so publishing a new one changes nothing until an edit to
   # ci.yml moves the digest. The jobs run on the CI driver
-  # (ci/cosmic_ci/images.tl): what goes into an image, the driver's code
+  # (ci/images.tl): what goes into an image, the driver's code
   # that builds and publishes one, the driver's pin, and the publish
   # workflow start them, but not every change to the rest of the driver.
   # TODO: rebuild on a schedule, so a security update in either base is a
@@ -28,7 +28,7 @@
         "ci/images/**",
         ".github/workflows/ci-images.yml",
         ".github/workflows/ci-images-publish.yml",
-        "ci/cosmic_ci/images.tl",
+        "ci/images.tl",
         "ci/cosmic-driver.pin",
       ],
     },
@@ -87,7 +87,7 @@
             ARCH: "${{ matrix.arch }}",
           },
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl image-build",
+          run: "cosmic-ci image-build",
         },
       ],
     },

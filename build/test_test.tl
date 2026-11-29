@@ -649,7 +649,7 @@ local function test_the_shares_deal_each_test_once()
 end
 
 --- The census says a key's harness parts as one word, which a report
---- compares whole (ci/cosmic_ci/report.tl) and reads as the rest of a
+--- compares whole (ci/report.tl) and reads as the rest of a
 --- part, up to a space: two bumps of the epoch from one count say
 --- a moved harness, as another timeout does.
 local function test_the_census_says_each_bump_of_the_epoch_apart()

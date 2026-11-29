@@ -634,7 +634,7 @@ end
 --- A passing run's summary, after `test: `: an outcome a reader sees
 --- at a glance, then the figures. A figure the summary adds goes after
 --- `stood`: CI's driver reads the figures before it by their places
---- (ci/cosmic_ci/suite_output.tl). A run where none ran and some stood
+--- (ci/suite_output.tl). A run where none ran and some stood
 --- says why, and how to run them, last of the figures.
 function test_report.passed(counts: test_report.Passed, elapsed: string): string
   local unchecked, na = counts.unchecked or 0, counts.na or 0

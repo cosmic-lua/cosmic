@@ -69,8 +69,8 @@ conflict with the parent's squash.
   ([`doc/testing.md`] says how long it takes).
 - `bin/cosmic fix --check .` when the change touches what the whole-tree
   checks read, or a stdlib API that `ci/` or a file of
-  [`ci/bootstrap-files.txt`] uses: it also checks `ci/` with this tool and
-  with the pinned release ([`build/fix/ci_project.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
+  [`ci/bootstrap-files.txt`] uses: it also checks `ci/` on the pinned
+  release, from a staged copy ([`build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
   checkout of the host has checked the tree's files with the same
   checking code, and about 3 where one has: what a check found of a file
   is kept by the file's content, and the checkouts whose `cosmic fix`
@@ -84,10 +84,9 @@ conflict with the parent's squash.
 - a change to C, `ci/`, the launcher, startup, the artifact format or a
   fixture: [`ci/run-local`] (`ci/run-local fixtures` to re-run edited
   fixtures), and for C the checklist in [`doc/c.md`]. a change to `ci/`
-  also needs `bin/cosmic fix --check .` at the root, which checks `ci/`,
-  a tree of its own with its own build directory, with this tool and
-  with the pinned release. its `fixtures/*_test.tl` run only under
-  the CI driver. run as root, [`ci/run-local`] runs the driver as an
+  also needs `bin/cosmic fix --check .` at the root, which checks `ci/`
+  with this tool and with the pinned release. its `fixtures/*_test.tl`
+  run only under the CI driver. run as root, [`ci/run-local`] runs the driver as an
   unprivileged user (`COSMIC_CI_LOCAL_USER`), as CI's runners are. the
   launcher fixture's core is a stand-in that checks nothing: a case about
   the real core belongs in `runtime_test.tl`.
@@ -278,7 +277,7 @@ push, and enable auto-merge again. a flake or a runner's loss is not
 this: find its cause as above.
 
 where the queue drops an entry whose own run passed, requeue.yml puts it
-back ([`ci/cosmic_ci/requeue.tl`]); do not queue it again by hand, which
+back ([`ci/requeue.tl`]); do not queue it again by hand, which
 races that job.
 
 once it has merged, clean up:
@@ -368,7 +367,7 @@ the tool named can be older than the tree's generator.
 [`build.fix.format`]: ../build/fix/format.tl
 [`build/ceilings_base.tl`]: ../build/ceilings_base.tl
 [`build/check_memo.tl`]: ../build/check_memo.tl
-[`build/fix/ci_project.tl`]: ../build/fix/ci_project.tl
+[`build/fix/pinned_ci.tl`]: ../build/fix/pinned_ci.tl
 [`build/markers.tl`]: ../build/markers.tl
 [`build/paths.tl`]: ../build/paths.tl
 [`build/seed.tl`]: ../build/seed.tl
@@ -378,8 +377,8 @@ the tool named can be older than the tree's generator.
 [`build/zig.tl`]: ../build/zig.tl
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/cosmic_ci/requeue.tl`]: ../ci/cosmic_ci/requeue.tl
 [`ci/README.md`]: ../ci/README.md
+[`ci/requeue.tl`]: ../ci/requeue.tl
 [`ci/run-local`]: ../ci/run-local
 [`core/bridge.lua`]: ../core/bridge.lua
 [`doc/c.md`]: c.md

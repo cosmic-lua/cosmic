@@ -48,10 +48,10 @@ local function prove(argv: {string}): integer
   local ok, why = pcall(function(): boolean
     assert(Fs.chmod(scratch, 0x1ed))
     local root, state = scratch .. "/source tree", scratch .. "/state space"
-    assert(Fs.mkdirs(root .. "/ci/cosmic_ci"))
+    assert(Fs.mkdirs(root .. "/ci"))
     assert(Fs.mkdirs(root .. "/o/bin"))
     assert(Fs.write(root .. "/ci/run_local.tl", (assert(Fs.read(source .. "/ci/run_local.tl")))))
-    assert(Fs.write(root .. "/ci/cosmic_ci/driver.tl", "fixture driver"))
+    assert(Fs.write(root .. "/ci/driver.tl", "fixture driver"))
     assert(Fs.write(root .. "/ci/.hidden", "hidden"))
     assert(Fs.mkdirs(root .. "/build"))
     assert(Fs.write(root .. "/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))

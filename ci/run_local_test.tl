@@ -1,7 +1,5 @@
---- The tests of [`ci/run-local`]. CI does not run this file: its `ci/`
---- step selects `cosmic_ci` alone (.github/workflows/ci.yml), and this file
---- sits beside that directory, not in it. Run it by hand after a change to
---- run_local.tl or to this file: `cd ci && ../bin/cosmic test run_local_test.tl`.
+--- The tests of [`ci/run-local`], which make a git checkout of a fixture tree, so they need git: the tree's own run
+--- (`bin/cosmic test ci/run_local_test.tl`) runs them where git is found, as CI's linux-x86_64 leg promises.
 --- On a root host the test that hands files to the driver's user for real
 --- runs only unsandboxed (`COSMIC_TEST_SANDBOX=0`): a sandbox maps no other user.
 ---
@@ -10,15 +8,16 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Local = require("run_local")
-local Maps = require("cosmic_ci.maps")
+local Local = require("ci.run_local")
+local Maps = require("ci.maps")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
-Test.policy{ profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } },
+  env = { "PATH" }, requires = { "program:git" } }
 
 --- A number a stand-in keeps.
 local record Count
@@ -45,8 +44,8 @@ end
 local function checkout(tmp: string): string, {string:string}
   local root = tmp .. "/source tree"
   assert(Fs.mkdirs(root .. "/o/bin"))
-  assert(Fs.mkdirs(root .. "/ci/cosmic_ci"))
-  assert(Fs.write(root .. "/ci/cosmic_ci/driver.tl", "fixture driver\n"))
+  assert(Fs.mkdirs(root .. "/ci"))
+  assert(Fs.write(root .. "/ci/driver.tl", "fixture driver\n"))
   assert(Fs.mkdirs(root .. "/build"))
   -- The checkout builds in its o/, where the phase tool is; a candidate under the cache its driver is given, as
   -- build/paths.tl names a build directory outside its project.
@@ -182,15 +181,15 @@ local function test_named_rerun_refreshes_ci_but_keeps_candidate(tmp: string)
   local root, env = checkout(tmp)
   assert(invoke(root, env, { "build" }) == 0)
   local state = env["COSMIC_CI_LOCAL"]
-  assert(Fs.mkdirs(assert(state) .. "/ci/o"))
-  assert(Fs.write(assert(state) .. "/ci/o/sentinel", "stale"))
+  assert(Fs.mkdirs(assert(state) .. "/ci/ci/o"))
+  assert(Fs.write(assert(state) .. "/ci/ci/o/sentinel", "stale"))
   assert(Fs.write(assert(state) .. "/ci/obsolete", "remove"))
-  assert(Fs.write(root .. "/ci/cosmic_ci/driver.tl", "edited fixture\n"))
+  assert(Fs.write(root .. "/ci/driver.tl", "edited fixture\n"))
   assert(Fs.write(root .. "/tracked", "later\n"))
   assert(invoke(root, env, { "fixtures" }) == 0)
   assert(assert(Fs.read(assert(state) .. "/candidate/tracked")) == "old\n")
-  assert(assert(Fs.read(assert(state) .. "/ci/cosmic_ci/driver.tl")) == "edited fixture\n")
-  assert(assert(Fs.status(assert(state) .. "/ci/o")).exists == false)
+  assert(assert(Fs.read(assert(state) .. "/ci/ci/driver.tl")) == "edited fixture\n")
+  assert(assert(Fs.status(assert(state) .. "/ci/ci/o")).exists == false)
   assert(assert(Fs.status(assert(state) .. "/ci/obsolete")).exists == false)
   assert(assert(Fs.read(assert(env["TRACE"]))) == "build\nfixtures\n")
 end

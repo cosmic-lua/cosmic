@@ -4,7 +4,7 @@
   name: "fuzz",
 
   # The only run that fuzzes: CI's, which gate a merge, set FUZZ_ITERS=0
-  # and check only each property's corpus (ci/cosmic_ci/orchestration.tl).
+  # and check only each property's corpus (ci/orchestration.tl).
   # This one draws a seed of its own each week, from the run's id, and
   # fuzzes on the checked core, so the properties keep meeting inputs no
   # run has checked. A failure's report names the `FUZZ_CASE` that checks
@@ -146,7 +146,7 @@
           name: "move the tree to a path of this commit's own",
           env: {COSMIC_WORKER: "fuzz"},
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree",
+          run: "cosmic-ci place-tree",
         },
 
         # TODO: this compiles vendor/ and core/ cold each week; restoring
@@ -159,7 +159,7 @@
         {
           name: "fuzz every property on the checked core",
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl fuzz",
+          run: "cosmic-ci fuzz",
         },
 
         {
@@ -168,7 +168,7 @@
           # happened.
           if: "cancelled() && steps.driver.outcome == 'success'",
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl fuzz-cancelled",
+          run: "cosmic-ci fuzz-cancelled",
         },
 
         {
@@ -192,7 +192,7 @@
           if: "always() && steps.driver.outcome == 'success'",
           "working-directory": "ci",
           env: {COSMIC_WORKER: "fuzz"},
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree --restore",
+          run: "cosmic-ci place-tree --restore",
         },
       ],
     },

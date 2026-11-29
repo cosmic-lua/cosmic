@@ -1313,13 +1313,15 @@ function writer.write_recorded(handle: work.Handle, out: string, result: importe
 end
 
 --- The modules a projection holds that the tool built from it does not
---- carry: its tests and examples. A module a carried one requires is
+--- carry: its tests and examples, and the CI driver's modules under `ci/`,
+--- which run on the pinned release from a copy ([`identity.is_tool`]'s
+--- `not_carried`). A module a carried one requires is
 --- carried anyway, since the tool could not load without it. A module's
 --- kind is only its file name. Each statement below names `dropped` from
 --- this, so a row is left out only for being about one.
 local dropped_modules <const> =
   "WITH RECURSIVE carried(path) AS (" ..
-  "SELECT path FROM whole.modules WHERE kind NOT IN ('test', 'example') " ..
+  "SELECT path FROM whole.modules WHERE kind NOT IN ('test', 'example') AND file NOT GLOB 'ci/*' " ..
   "UNION SELECT i.requires FROM whole.imports i " ..
   "JOIN carried c ON i.path = c.path), " ..
   "dropped(path) AS (SELECT path FROM whole.modules " ..

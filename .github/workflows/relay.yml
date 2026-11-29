@@ -64,7 +64,7 @@
           id: "queue-run",
           "continue-on-error": true,
           env: {SHA: "${{ github.sha }}", ARTIFACT: "queue-verdicts-${{ matrix.leg }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-run",
+          run: "cosmic-ci queue-run",
         },
         # The verdicts, with the name of the cache the queue's host gave
         # them (driver.tl verdicts-name), merged into main's newest of that
@@ -87,7 +87,7 @@
           id: "verdicts-key",
           if: "steps.queue-download.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-key \"${{ runner.temp }}/queue-verdicts\" ${{ matrix.leg }}",
+          run: "cosmic-ci verdicts-key \"${{ runner.temp }}/queue-verdicts\" ${{ matrix.leg }}",
         },
         {
           name: "restore test verdicts",
@@ -107,7 +107,7 @@
           if: "steps.verdicts-key.outputs.verdicts != ''",
           "continue-on-error": true,
           env: {COSMIC_VERDICT_CACHE: "${{ runner.temp }}/verdicts/verdicts.db"},
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-merge \"${{ runner.temp }}/queue-verdicts\"",
+          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/queue-verdicts\"",
         },
         {
           name: "save test verdicts",
@@ -165,7 +165,7 @@
           id: "queue-checks-held",
           if: "steps.queue-checks.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl checks-seal \"${{ runner.temp }}/cache/cosmic/build/checks.db\"",
+          run: "cosmic-ci checks-seal \"${{ runner.temp }}/cache/cosmic/build/checks.db\"",
         },
         {
           name: "save the tree checks' memo",

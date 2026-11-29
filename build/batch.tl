@@ -11,7 +11,7 @@
 --- open, its checks at its head have not all finished and passed, macOS's
 --- suite among them (build/batch_checks.tl), or it does not apply on what
 --- is stacked before it. Where main is red (an open `main-red` issue,
---- ci/cosmic_ci/main_red.tl), it says so first. It writes the batch pull request's body to
+--- ci/main_red.tl), it says so first. It writes the batch pull request's body to
 --- standard output; the caller pushes BRANCH and opens the pull request.
 --- A stack of four or more members can run past a foreground tool's
 --- ten minutes; start it in the background and read its standard error.
@@ -203,7 +203,7 @@ end
 local ISSUES <const> = Shape.list(Shape.record_of("Issue").spec)
 
 --- Says so where main is red: the issue main-red.yml opens on a failed
---- push run of main (ci/cosmic_ci/main_red.tl) is open. A batch stacked
+--- push run of main (ci/main_red.tl) is open. A batch stacked
 --- on a red main fails the queue on what main broke, not what it carries.
 local function warn_of_red_main()
   local text, why = api("repos/" .. REPO .. "/issues?state=open&labels=main-red&per_page=20")

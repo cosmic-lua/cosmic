@@ -1,14 +1,14 @@
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local Fixture = require("cosmic_ci.fixture")
-local LauncherFixture = require("cosmic_ci.launcher_fixture")
-local Process = require("cosmic_ci.process")
+local Fixture = require("ci.fixture")
+local LauncherFixture = require("ci.launcher_fixture")
+local Process = require("ci.process")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
 
 -- The launcher contract's compressed payloads (o/fixtures/launcher,
--- cosmic_ci/launcher_setup.tl): the launcher cuts out the target's decoder
+-- ci/launcher_setup.tl): the launcher cuts out the target's decoder
 -- stub, runs it on the payload's frame, and publishes what it wrote, which it
 -- holds to the length and SHA-256 of the raw payload as it does a raw core.
 -- launcher_test.tl is the same launcher on raw payloads; the cases here are

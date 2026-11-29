@@ -1,4 +1,4 @@
---- What CI's driver (ci/cosmic_ci) holds the tree to, checked by the
+--- What CI's driver (ci) holds the tree to, checked by the
 --- tree's own suite rather than by the driver's, whose tests of it
 --- `ci.yml` skips wherever its marker's key, which hashes none of these
 --- sources, found an earlier pass: here each verdict is keyed by the
@@ -10,7 +10,7 @@ local Test = require("cosmic.test")
 local String = require("cosmic.string")
 
 --- The tree's sources, the variables the driver keeps from a gating
---- suite (ci/cosmic_ci/run_names.json), and the darwin list.
+--- suite (ci/run_names.json), and the darwin list.
 Test.policy{
   grants = {
     { path = "build/", letters = "r" },
@@ -20,20 +20,20 @@ Test.policy{
     { path = "eval/", letters = "r" },
     { path = "cmd/", letters = "r" },
     { path = "doc/", letters = "r" },
-    { path = "ci/cosmic_ci/run_names.json", letters = "r" },
+    { path = "ci/run_names.json", letters = "r" },
     { path = "ci/darwin-tests.txt", letters = "r" },
     { path = "ci/strict-files.txt", letters = "r" },
     { path = "ci/bootstrap-files.txt", letters = "r" },
     { path = "ci/run_local.tl", letters = "r" },
     { path = "ci/run_local_proof.tl", letters = "r" },
-    { path = "ci/cosmic_ci/runtime_setup.tl", letters = "r" },
+    { path = "ci/runtime_setup.tl", letters = "r" },
     { path = "ci/testdata/portable/", letters = "r" },
   },
 }
 
 --- The names a gating suite's workers are not given, as
---- ci/cosmic_ci/run_names.json lists them: JSON, since no module of ci/
---- is the tree's to require.
+--- ci/run_names.json lists them: JSON, read alone, so this test
+--- needs no module of ci/.
 local record RunNames
   exact: {string}
   prefixes: {string}
@@ -43,12 +43,12 @@ end
 local RUN_NAMES <const> = Shape.record_of("RunNames")
 
 local function run_names(): RunNames
-  local names, why = RUN_NAMES:decode_into((assert(Fs.read("ci/cosmic_ci/run_names.json"))))
+  local names, why = RUN_NAMES:decode_into((assert(Fs.read("ci/run_names.json"))))
   assert(names ~= nil, why)
   return names
 end
 
---- Whether `names` says `name` names the run: as cosmic_ci.orchestration's
+--- Whether `names` says `name` names the run: as ci.orchestration's
 --- [`names_the_run`], over the same list.
 local function names_the_run(names: RunNames, name: string): boolean
   for _, kept in ipairs(names.kept) do
@@ -120,9 +120,9 @@ local function test_a_read_of_a_forgotten_variable_is_found()
 end
 
 --- No tree source names a variable a gating suite's workers are not
---- given (cosmic_ci.orchestration's `forget_run`) but one that sets it
+--- given (ci.orchestration's `forget_run`) but one that sets it
 --- itself (`sets_what_it_reads`): a test that read one would find it
---- unset in CI. A new one is kept out of ci/cosmic_ci/run_names.json or
+--- unset in CI. A new one is kept out of ci/run_names.json or
 --- set by the test. This module, which names them only as what it
 --- checks for, is left out.
 local function test_no_tree_source_reads_what_a_suite_forgets()
@@ -145,7 +145,7 @@ end
 --- module renamed or removed fails here rather than dropping out of the
 --- macOS leg's darwin suite, whose `cosmic test` would refuse to run a
 --- selector that chooses nothing only on macOS. The list is read as
---- cosmic_ci.orchestration's `darwin_modules` reads it: one path a
+--- ci.orchestration's `darwin_modules` reads it: one path a
 --- line, with what a `#` starts and blank lines left out.
 local function test_the_darwin_list_names_test_modules_of_the_tree()
   local modules: mut {string} = {}
@@ -191,7 +191,7 @@ local function test_a_file_run_without_markers_has_none()
   end
 end
 
---- The files test/portable/probe.tl reaches in the tree ci/cosmic_ci/runtime_setup.tl packs for it: `require` by a literal
+--- The files test/portable/probe.tl reaches in the tree ci/runtime_setup.tl packs for it: `require` by a literal
 --- name through the tree's modules, the module [`build.artifact`] replaced by the row of ci/testdata/portable that stands for it.
 local function test_the_files_the_portable_probe_reaches_are_listed()
   local listed: mut {string:boolean} = {}
@@ -253,7 +253,7 @@ local function test_the_portable_tool_is_listed()
 end
 
 --- The strings of `path` that `pattern` captures, from `opening` to the `}` that closes the list: the lists are
---- ci/cosmic_ci's, which no module of build/ may require, so they are read as text.
+--- ci's, which no module of build/ may require, so they are read as text.
 local function strings_of(path: string, opening: string, pattern: string): {string}
   local text = (assert(Fs.read(path)))
   local from = assert(text:find(opening, 1, true), path .. " no longer has " .. opening)
@@ -270,7 +270,7 @@ local function test_every_file_the_bootstrap_may_run_is_listed_as_strict()
   local listed: mut {string:boolean} = {}
   for _, file in ipairs(strict_files()) do listed[file] = true end
   local count = 0
-  -- The reader of the list, copied from `Islands.paths` in ci/cosmic_ci/islands.tl, which build/ cannot require, and the
+  -- The reader of the list, copied from [`Islands.paths`] in ci/islands.tl, which build/ cannot require, and the
   -- same as bin/cosmic-bootstrap's sed: one path a line, what a `#` starts dropped, white space trimmed.
   for line in (assert(Fs.read("ci/bootstrap-files.txt"))):gmatch("[^\n]+") do
     local file = String.trim((line:gsub("#.*$", "")))
@@ -282,11 +282,11 @@ local function test_every_file_the_bootstrap_may_run_is_listed_as_strict()
   assert(count > 0, "ci/bootstrap-files.txt lists no file")
 end
 
---- The file that stands for a module of the tree in the probe's packed tree (`RuntimeSetup.artifact_row`) is listed.
+--- The file that stands for a module of the tree in the probe's packed tree ([`RuntimeSetup.artifact_row`]) is listed.
 local function test_the_file_standing_for_a_packed_module_is_listed()
   local listed: mut {string:boolean} = {}
   for _, file in ipairs(strict_files()) do listed[file] = true end
-  local stand_ins = strings_of("ci/cosmic_ci/runtime_setup.tl", "RuntimeSetup.artifact_row = {", '= "([^"]+)"')
+  local stand_ins = strings_of("ci/runtime_setup.tl", "RuntimeSetup.artifact_row = {", '= "([^"]+)"')
   assert(#stand_ins > 0, "RuntimeSetup.artifact_row names no file")
   for _, file in ipairs(stand_ins) do
     assert(listed[file] == true, file .. " stands for a module in RuntimeSetup.artifact_row and is not in ci/strict-files.txt")

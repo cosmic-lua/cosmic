@@ -436,7 +436,7 @@ local function execute(argv: {string}, program: string): integer
     env["GIT_CONFIG_VALUE_" .. tostring(n)] = candidate
     successful(probe("local s = require('cosmic.sys') assert(s.access(" .. string.format("%q", state) ..
         ", s.W_OK)) assert(s.access(" .. string.format("%q", cosmic) .. ", s.X_OK)) assert(s.access(" ..
-        string.format("%q", root .. "/ci/cosmic_ci/driver.tl") .. ", s.R_OK))", env), "driver access")
+        string.format("%q", root .. "/ci/driver.tl") .. ", s.R_OK))", env), "driver access")
     if present(seed) and not probe("local s = require('cosmic.sys') assert(s.access(" ..
           string.format("%q", seed) .. ", s.R_OK | s.X_OK))", env).ok then
       say(user .. " cannot read " .. seed .. "; the candidate builds without it")
@@ -453,19 +453,21 @@ local function execute(argv: {string}, program: string): integer
     if assert(Fs.stat(zig_global)).uid ~= credentials.user then reown(zig_global, true) end
   end
 
-  -- The phase project belongs to the driver, which is the checkout's own
-  -- tool and so builds it in a build directory under the phases'
-  -- XDG_CACHE_HOME, kept from run to run. Refresh every entry of the
-  -- project, even on named-phase reruns; an o/ in ci/, where a driver
-  -- older than the pinned one built it, is no input and is not copied.
+  -- The phase project belongs to the driver, which runs on the pinned
+  -- release from a copy of ci/ at the project's ci/ (as CI stages it,
+  -- .github/scripts/cosmic-driver.sh) and builds it in a build directory
+  -- under the phases' XDG_CACHE_HOME, kept from run to run. Refresh every
+  -- entry of the project, even on named-phase reruns; an o/ in ci/, where
+  -- a driver older than the pinned one built it, is no input and is not copied.
   owned_root(project)
   assert(Fs.mkdirs(project))
   reown(project, false)
   successful(probe("local F = require('cosmic.fs') local p = " .. string.format("%q", project) ..
       " local old = assert(F.list(p)) for _, n in ipairs(old) do assert(F.remove_tree(p .. '/' .. n)) end " ..
       "local s = " .. string.format("%q", root .. "/ci") ..
-      " local names = assert(F.list(s)) " ..
-      "for _, n in ipairs(names) do if n ~= 'o' then assert(F.copy_tree(s .. '/' .. n, p .. '/' .. n)) end end", env), "CI copy")
+      " local names = assert(F.list(s)) assert(F.mkdirs(p .. '/ci')) " ..
+      "for _, n in ipairs(names) do if n ~= 'o' then assert(F.copy_tree(s .. '/' .. n, p .. '/ci/' .. n)) end end", env),
+    "CI copy")
   local phases: mut {string} = {}
   for _, word in ipairs(argv) do
     phases[#phases + 1] = word
@@ -573,7 +575,7 @@ local function execute(argv: {string}, program: string): integer
     local fd, open_why = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC | sys.O_NOFOLLOW, 0x1a4)
     local log <close>: Opened = { fd = assert(fd, path .. ": " .. tostring(open_why)) }
     local start = Clock.monotonic_ns()
-    local result, why = current.child_run({ cosmic, "cosmic_ci/driver.tl", "platform", phase, "success" },
+    local result, why = current.child_run({ cosmic, "ci/driver.tl", "platform", phase, "success" },
       { timeout_ns = Child.FOREVER, cwd = project, env = driver_env, credentials = credentials, stdout = log.fd, stderr = log.fd })
     local closed, close_why = log:close()
     assert(result, why)

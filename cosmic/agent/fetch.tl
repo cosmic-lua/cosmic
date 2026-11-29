@@ -1,5 +1,5 @@
 --- @public
---- The HTTP request a snippet of cosmic agent's `run` tool makes with [`Host.fetch`], in its worker; it follows
+--- The HTTP request a snippet of cosmic agent's `run` tool makes with [`cosmic.agent.host.fetch`], in its worker; it follows
 --- no redirect:
 ---
 ---     local AgentFetch = require("cosmic.agent.fetch")
