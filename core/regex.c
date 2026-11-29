@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bytes.h"
 #include "guard.h"
 #include "lauxlib.h"
 #include "memory.h"
@@ -34,6 +35,12 @@
  * thread's slots for each instruction, so this also bounds the work one
  * byte of text costs. */
 #define CELLS_MAX (1u << 17)
+/* The most bytes of a literal start a search looks for. */
+#define PREFIX_MAX 16
+/* Programs up to this many instructions find their start set on the stack. */
+#define START_HERE 256
+/* The most runs of start bytes a search tests a vector at a time. */
+#define RANGES_MAX 4
 #define INFINITY_COUNT UINT32_MAX
 #define NO_CHAR UINT32_MAX
 #define REPLACEMENT_CHAR 0xFFFDu
@@ -147,6 +154,32 @@ struct cls {
   u32 count;
 };
 
+/* Where a match can start, which a search reads to pass over the bytes
+ * that cannot begin one without running the machine on them. */
+struct start {
+  /* SCAN_NONE: every offset may start a match (one may be empty, or the
+   * first characters are too many to list); SCAN_BYTE: only an offset at
+   * `byte`; SCAN_PREFIX: only an offset where the text goes on with the
+   * `length` bytes of `prefix`, which every match begins with;
+   * SCAN_EMPTY: no offset; SCAN_TABLE: only an offset at a byte `stop` marks, and where the
+   * marked bytes are `nranges` runs, the run r from `low[r]` for
+   * `span[r]` + 1 bytes, a scan tests 32 bytes a step against them. */
+  u32 scan;
+  u32 byte;
+  u32 length;
+  unsigned char prefix[PREFIX_MAX];
+  u32 nranges;
+  unsigned char low[RANGES_MAX];
+  unsigned char span[RANGES_MAX];
+  /* The pattern starts with \A: only offset 0 starts a match. */
+  bool anchored;
+  /* A byte at or above 0x80 is marked whenever any character at or above
+   * U+0080, or U+FFFD, can start a match. */
+  bool stop[256];
+};
+
+enum { SCAN_NONE, SCAN_BYTE, SCAN_PREFIX, SCAN_TABLE, SCAN_EMPTY };
+
 /* The userdata of a compiled pattern. The arrays are in the same block,
  * after the header. User value 1 is the match's scratch memory, made at the
  * first match. */
@@ -155,6 +188,7 @@ struct program {
   u32 ncls;
   u32 nrange;
   u32 ngroups;
+  struct start start;
   struct inst *inst;
   struct cls *cls;
   struct range *range;
@@ -220,6 +254,7 @@ struct compiler {
   struct rset spare;
   struct inst *code;
   size_t ncode;
+  struct start start;
   const char *error;
   size_t error_at;
   bool out_of_memory;
@@ -1324,6 +1359,39 @@ static void add_thread (const struct program *p, struct scratch *sc,
   }
 }
 
+/* The first offset at or after `pos` where `s` goes on with the prefix of
+ * `st`, or `n`. */
+static size_t prefix_at (const struct start *st, const unsigned char *s, size_t n,
+                         size_t pos) {
+  while (n - pos >= st->length) {
+    const unsigned char *at = (const unsigned char *)cosmic_find_byte(
+        (const char *)s + pos, st->prefix[0], n - pos - st->length + 1);
+    if (at == NULL) return n;
+    pos = (size_t)(at - s);
+    if (memcmp(at + 1, st->prefix + 1, st->length - 1) == 0) return pos;
+    pos++;
+  }
+  return n;
+}
+
+/* The first offset at or after `pos` whose byte `st->stop` marks, or `n`. */
+static size_t table_at (const struct start *st, const unsigned char *s, size_t n,
+                        size_t pos) {
+  if (st->nranges > 0) {
+    while (n - pos >= 32) {
+      cosmic_bytes32 x, hit = {0};
+      memcpy(&x, s + pos, sizeof x);
+      for (u32 r = 0; r < st->nranges; r++) {
+        hit |= (cosmic_bytes32)((cosmic_bytes32)(x - st->low[r]) <= st->span[r]);
+      }
+      if (__builtin_reduce_or(hit) != 0) break;
+      pos += 32;
+    }
+  }
+  while (pos < n && !st->stop[s[pos]]) pos++;
+  return pos;
+}
+
 /* Searches `s` from offset `from` for the first match, of the earliest
  * start and of its alternatives the first the pattern lists. With `nslots`
  * zero it only says whether there is one; else it leaves the offsets of the
@@ -1331,14 +1399,34 @@ static void add_thread (const struct program *p, struct scratch *sc,
 static bool run (const struct program *p, struct scratch *sc,
                  const unsigned char *s, size_t n, size_t from, u32 nslots) {
   memset(sc->mark, 0, p->ninst * sizeof *sc->mark);
+  const struct start *st = &p->start;
   u32 stamp = 0;
   struct thread_list *now = &sc->list[0], *next = &sc->list[1];
   now->count = 0;
   bool matched = false;
-  for (u32 k = 0; k < nslots; k++) sc->current[k] = -1;
-  add_thread(p, sc, now, ++stamp, 0, s, n, from, nslots);
   size_t pos = from;
   for (;;) {
+    if (now->count == 0) {
+      /* No thread is alive: the next match starts at the next offset
+       * that can start one, which the start set finds. */
+      if (matched) break;
+      if (st->anchored && pos > 0) break;
+      if (st->scan == SCAN_EMPTY) break;
+      if (st->scan == SCAN_BYTE) {
+        const unsigned char *at = pos < n ? (const unsigned char *)cosmic_find_byte(
+            (const char *)s + pos, (int)st->byte, n - pos) : NULL;
+        if (at == NULL) break;
+        pos = (size_t)(at - s);
+      } else if (st->scan == SCAN_PREFIX) {
+        pos = prefix_at(st, s, n, pos);
+        if (pos >= n) break;
+      } else if (st->scan == SCAN_TABLE) {
+        pos = table_at(st, s, n, pos);
+        if (pos >= n) break;
+      }
+      for (u32 k = 0; k < nslots; k++) sc->current[k] = -1;
+      add_thread(p, sc, now, ++stamp, 0, s, n, pos, nslots);
+    }
     u32 cp = NO_CHAR;
     size_t width = 0;
     if (pos < n) width = subject_char(s + pos, n - pos, &cp);
@@ -1367,20 +1455,136 @@ static bool run (const struct program *p, struct scratch *sc,
       }
     }
     if (pos >= n) break;
-    if (!matched) {
+    pos += width;
+    /* A thread is alive, so the start at the next offset joins them, after
+     * them in priority; with none alive the top of the loop starts it. */
+    if (!matched && next->count > 0 && !(st->anchored && pos > 0)) {
       for (u32 k = 0; k < nslots; k++) sc->current[k] = -1;
-      add_thread(p, sc, next, stamp, 0, s, n, pos + width, nslots);
+      add_thread(p, sc, next, stamp, 0, s, n, pos, nslots);
     }
     struct thread_list *swap = now;
     now = next;
     next = swap;
-    pos += width;
-    if (now->count == 0 && matched) break;
   }
   return matched;
 }
 
 /* ---- building a program ---- */
+
+/* Fills `c->start` from the program `c` emitted: the bytes the first
+ * character of a match can begin with, read from the instructions that
+ * the start reaches without reading a character. An assertion on the
+ * way is taken to hold, so the set is never too small. False where it
+ * ran out of memory. */
+static bool find_start (struct compiler *c) {
+  struct start *st = &c->start;
+  memset(st, 0, sizeof *st);
+  st->anchored = c->ncode > 1 && c->code[1].op == OP_ASSERT &&
+                 c->code[1].x == ASSERT_BEGIN_TEXT;
+  /* A small program, the common case, needs no allocation. */
+  bool seen_here[START_HERE];
+  u32 todo_here[START_HERE];
+  bool *seen = seen_here;
+  u32 *todo = todo_here;
+  if (c->ncode > START_HERE) {
+    seen = cosmic_calloc(c->ncode, sizeof *seen);
+    todo = cosmic_malloc(c->ncode * sizeof *todo);
+    if (seen == NULL || todo == NULL) {
+      cosmic_free(seen);
+      cosmic_free(todo);
+      c->out_of_memory = true;
+      return false;
+    }
+  } else {
+    memset(seen_here, 0, c->ncode * sizeof *seen);
+  }
+  bool high = false, every = false;
+  size_t count = 0;
+  todo[count++] = 0;
+  seen[0] = true;
+  while (count > 0 && !every) {
+    u32 i = todo[--count];
+    const struct inst *in = &c->code[i];
+    u32 to[2];
+    u32 nto = 0;
+    switch (in->op) {
+      case OP_JUMP: to[nto++] = in->x; break;
+      case OP_SPLIT: to[nto++] = in->x; to[nto++] = in->y; break;
+      case OP_SAVE:
+      case OP_ASSERT: to[nto++] = i + 1; break;
+      case OP_MATCH:
+      case OP_ANY:
+      case OP_ANY_NEWLINE: every = true; break;
+      case OP_CHAR:
+      if (in->x < 128) {
+        st->stop[in->x] = true;
+      } else {
+        high = true;
+      }
+      break;
+      default: {
+        const struct cls *k = &c->cls[in->x];
+        for (u32 b = 0; b < 128; b++) {
+          if ((k->ascii[b >> 5] >> (b & 31)) & 1u) st->stop[b] = true;
+        }
+        if (k->count > 0) high = true;
+        break;
+      }
+    }
+    for (u32 t = 0; t < nto; t++) {
+      if (!seen[to[t]]) {
+        seen[to[t]] = true;
+        todo[count++] = to[t];
+      }
+    }
+  }
+  if (seen != seen_here) {
+    cosmic_free(seen);
+    cosmic_free(todo);
+  }
+  if (every) {
+    memset(st->stop, 0, sizeof st->stop);
+    st->scan = SCAN_NONE;
+    return true;
+  }
+  if (high) memset(st->stop + 128, 1, 128);
+  u32 marked = 0;
+  for (u32 b = 0; b < 256; b++) {
+    if (st->stop[b]) {
+      marked++;
+      st->byte = b;
+    }
+  }
+  /* No byte starts a match (an empty class): the search ends at once. */
+  st->scan = marked == 0 ? SCAN_EMPTY : marked == 1 ? SCAN_BYTE : SCAN_TABLE;
+  /* The runs of marked bytes, where they are few enough to test. */
+  u32 runs = 0;
+  for (u32 b = 0; b < 256 && runs <= RANGES_MAX; b++) {
+    if (!st->stop[b] || (b > 0 && st->stop[b - 1])) continue;
+    u32 end = b;
+    while (end + 1 < 256 && st->stop[end + 1]) end++;
+    if (runs < RANGES_MAX) {
+      st->low[runs] = (unsigned char)b;
+      st->span[runs] = (unsigned char)(end - b);
+    }
+    runs++;
+  }
+  st->nranges = runs <= RANGES_MAX ? runs : 0;
+  /* The characters from instruction 1 on, up to the first that is not an
+   * ASCII CHAR, are where every match starts: the start enters them in
+   * order, whatever jumps back into them later. */
+  u32 length = 0;
+  while (length < PREFIX_MAX && 1 + length < c->ncode &&
+         c->code[1 + length].op == OP_CHAR && c->code[1 + length].x < 128) {
+    st->prefix[length] = (unsigned char)c->code[1 + length].x;
+    length++;
+  }
+  if (length >= 2) {
+    st->scan = SCAN_PREFIX;
+    st->length = length;
+  }
+  return true;
+}
 
 /* Parses `pattern` and emits its program into `c->code`: false with
  * `c->error` set, or `c->out_of_memory`. */
@@ -1409,7 +1613,7 @@ static bool compile_pattern (struct compiler *c, const char *pattern, size_t len
   emit(c, root);
   put(c, OP_SAVE, 1, 0);
   put(c, OP_MATCH, 0, 0);
-  return true;
+  return find_start(c);
 }
 
 /* The bytes of the program `c` built: the header, then its arrays. */
@@ -1424,6 +1628,7 @@ static void place_program (struct program *p, const struct compiler *c) {
   p->ncls = (u32)c->ncls;
   p->nrange = (u32)c->nranges;
   p->ngroups = c->ngroups;
+  p->start = c->start;
   p->inst = (struct inst *)(p + 1);
   p->cls = (struct cls *)(p->inst + p->ninst);
   p->range = (struct range *)(p->cls + p->ncls);
@@ -1614,11 +1819,11 @@ static int program_test (lua_State *L) {
 }
 
 /* exec(program, text, init, after): the first match at or after byte
- * `init`, or nil: a list of the start and stop of the whole match and of
- * each group (1-based, the stop the last byte; 0 for both of a group that
- * took no part). An empty match at the offset `after` (0-based; -1 for
- * none) is passed over and the search goes on from the next character, as
- * a loop over every match must. */
+ * `init`, or nil: its start and stop (1-based, the stop the last byte)
+ * and, where the pattern has groups, a list of the start and stop of each
+ * group (0 for both of a group that took no part). An empty match at the
+ * offset `after` (0-based; -1 for none) is passed over and the search
+ * goes on from the next character, as a loop over every match must. */
 static int program_exec (lua_State *L) {
   struct program *p = luaL_checkudata(L, 1, PROGRAM_TYPE);
   const unsigned char *s;
@@ -1644,16 +1849,21 @@ static int program_exec (lua_State *L) {
     u32 skipped;
     from = start + subject_char(s + start, n - start, &skipped);
   }
-  lua_createtable(L, (int)nslots, 0);
-  for (u32 k = 0; k < nslots; k += 2) {
+  lua_pushinteger(L, (lua_Integer)sc->best[0] + 1);
+  lua_pushinteger(L, (lua_Integer)sc->best[1]);
+  if (nslots <= 2) return 2;
+  /* A list only where there are groups: a table is most of the cost of a
+   * short match. */
+  lua_createtable(L, (int)nslots - 2, 0);
+  for (u32 k = 2; k < nslots; k += 2) {
     int32_t start = sc->best[k], stop = sc->best[k + 1];
     bool took = start >= 0 && stop >= start;
     lua_pushinteger(L, took ? (lua_Integer)start + 1 : 0);
-    lua_rawseti(L, -2, (lua_Integer)k + 1);
+    lua_rawseti(L, -2, (lua_Integer)k - 1);
     lua_pushinteger(L, took ? (lua_Integer)stop : 0);
-    lua_rawseti(L, -2, (lua_Integer)k + 2);
+    lua_rawseti(L, -2, (lua_Integer)k);
   }
-  return 1;
+  return 3;
 }
 
 static const luaL_Reg program_methods[] = {

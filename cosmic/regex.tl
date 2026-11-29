@@ -76,6 +76,14 @@ local record Span
   stop: integer
 end
 
+--- The text group `n` (1 or more) took in `subject`, by the group
+--- offsets `exec` returned, or nil where it took no part.
+local function group_text(subject: string, groups: {integer}, n: integer): string?
+  local start = groups[2 * n - 1]!
+  if start == 0 then return nil end
+  return subject:sub(start, groups[2 * n]!)
+end
+
 --- One match of a [`Regex.Pattern`] in a text: where it is, and what each
 --- group took.
 local class Match
@@ -87,9 +95,9 @@ local class Match
   text: string
   --- Internal: the text that was searched.
   subject: string
-  --- Internal: the start and stop of the match and of each group, as
-  --- `exec` returns them.
-  offsets: {integer}
+  --- Internal: the start and stop of each group from group 1, as `exec`
+  --- returns them; nil where the pattern has no groups.
+  groups: {integer}?
   --- Internal: the group numbers by name.
   names: {string: integer}
 
@@ -98,9 +106,11 @@ local class Match
   --- Raises where the pattern has no such group.
   function span(self, which: integer | string): Span?
     local n = self:index_of(which)
-    local start = self.offsets[2 * n + 1]!
+    if n == 0 then return { start = self.start, stop = self.stop } end
+    local groups = self.groups!
+    local start = groups[2 * n - 1]!
     if start == 0 then return nil end
-    return { start = start, stop = self.offsets[2 * n + 2]! }
+    return { start = start, stop = groups[2 * n]! }
   end
 
   --- The text group `which` (a number, or a name) took, or nil where it
@@ -108,16 +118,16 @@ local class Match
   --- has no such group.
   function group(self, which: integer | string): string?
     local n = self:index_of(which)
-    local start = self.offsets[2 * n + 1]!
-    if start == 0 then return nil end
-    return self.subject:sub(start, self.offsets[2 * n + 2]!)
+    if n == 0 then return self.text end
+    return group_text(self.subject, self.groups!, n)
   end
 
   --- Internal: the number of group `which`, raising at the caller of the
   --- method that called this where the pattern has no such group.
   function index_of(self, which: integer | string): integer
     local n: integer = if which is string then self.names[which] or -1 else which end
-    if n < 0 or 2 * n + 2 > #self.offsets then
+    local groups = self.groups
+    if n < 0 or (n > 0 and (groups == nil or 2 * n > #groups)) then
       error("regex: the pattern has no group " .. tostring(which), 3)
     end
     return n
@@ -206,12 +216,11 @@ local class Pattern
     return self.program:test(text, init)
   end
 
-  --- Internal: the match of the offsets `exec` returned.
-  function match_of(self, text: string, offsets: {integer}): Match
-    local start, stop = offsets[1]!, offsets[2]!
+  --- Internal: the match `exec` returned.
+  function match_of(self, text: string, start: integer, stop: integer, groups: {integer}?): Match
     local m: Match = {
       start = start, stop = stop, text = text:sub(start, stop),
-      subject = text, offsets = offsets, names = self.names,
+      subject = text, groups = groups, names = self.names,
     }
     return m
   end
@@ -219,9 +228,9 @@ local class Pattern
   --- The first match in `text` at or after byte `init` (1 by default;
   --- negative counts from the end), or nil.
   function find(self, text: string, init?: integer): Match?
-    local offsets = self.program:exec(text, init)
-    if offsets == nil then return nil end
-    return self:match_of(text, offsets)
+    local start, stop, groups = self.program:exec(text, init)
+    if start == nil then return nil end
+    return self:match_of(text, start, stop, groups)
   end
 
   --- Each match in `text` from byte `init`, in order, none overlapping:
@@ -230,37 +239,49 @@ local class Pattern
   --- three times ("" at 1, "aaa" at 2 and "" at 6), and not again just
   --- after "aaa".
   function find_all(self, text: string, init?: integer): function(): Match?
+    local each = self:each(text, init)
+    return function(): Match?
+      local start, stop, groups = each()
+      if start == nil then return nil end
+      return self:match_of(text, start, stop!, groups)
+    end
+  end
+
+  --- Internal: as [`find_all`], each match's start, stop and group offsets,
+  --- with no match made.
+  function each(self, text: string, init?: integer): function(): integer?, integer?, {integer}?
     local at = init or 1
     local after = -1
     local done = false
-    return function(): Match?
-      if done then return nil end
-      local offsets = self.program:exec(text, at, after)
-      if offsets == nil then
+    return function(): integer?, integer?, {integer}?
+      if done then return nil, nil, nil end
+      local start, stop, groups = self.program:exec(text, at, after)
+      if start == nil then
         done = true
-        return nil
+        return nil, nil, nil
       end
-      local stop = offsets[2]!
       at = stop + 1
       after = stop
-      return self:match_of(text, offsets)
+      return start, stop, groups
     end
   end
 
   --- Internal: `text` with at most `limit` matches replaced by what
   --- `replace` makes of each, and how many were.
-  function substitute(self, text: string, limit: integer?, replace: function(Match): string): string, integer
+  function substitute(self, text: string, limit: integer?,
+                      replace: function(integer, integer, {integer}?): string): string, integer
     if limit ~= nil and limit < 0 then error("regex: the limit must not be negative", 3) end
     local out: mut {string} = {}
     local last = 1
     local count = 0
-    for m in self:find_all(text) do
+    for start, last_byte, groups in self:each(text) do
+      local stop = last_byte!
       if limit ~= nil and count >= limit then break end
-      local piece_text = text:sub(last, m.start - 1)
+      local piece_text = text:sub(last, start - 1)
       out[#out + 1] = piece_text
-      local replaced = replace(m)
+      local replaced = replace(start, stop, groups)
       out[#out + 1] = replaced
-      last = m.stop + 1
+      last = stop + 1
       count = count + 1
     end
     local piece_text = text:sub(last)
@@ -277,13 +298,13 @@ local class Pattern
   --- group the pattern lacks, or has a `$` of none of these forms.
   function replace(self, text: string, template: string, limit?: integer): string, integer
     local pieces = pieces_of(template, self.names, self.group_count)
-    return self:substitute(text, limit, function(m: Match): string
+    return self:substitute(text, limit, function(start: integer, stop: integer, groups: {integer}?): string
       local out: mut {string} = {}
       for _, piece in ipairs(pieces) do
         if piece is string then
           out[#out + 1] = piece
         else
-          local piece_text = m:group(piece) or ""
+          local piece_text = if piece == 0 then text:sub(start, stop) else group_text(text, groups!, piece) or "" end
           out[#out + 1] = piece_text
         end
       end
@@ -294,7 +315,9 @@ local class Pattern
   --- `text` with each match (or the first `limit`) replaced by what
   --- `fn` returns for it, and how many were.
   function replace_with(self, text: string, fn: function(Match): string, limit?: integer): string, integer
-    return self:substitute(text, limit, fn)
+    return self:substitute(text, limit, function(start: integer, stop: integer, groups: {integer}?): string
+      return fn(self:match_of(text, start, stop, groups))
+    end)
   end
 
   --- The pieces of `text` between its matches, in order, and at most
@@ -306,13 +329,14 @@ local class Pattern
     if limit ~= nil and limit < 1 then error("regex: split's limit must be at least 1", 2) end
     local out: mut {string} = {}
     local last = 1
-    for m in self:find_all(text) do
+    for start, last_byte in self:each(text) do
+      local stop = last_byte!
       if limit ~= nil and #out >= limit - 1 then break end
-      local empty = m.stop < m.start
-      if not (empty and (m.start == 1 or m.start > #text)) then
-        local piece_text = text:sub(last, m.start - 1)
+      local empty = stop < start
+      if not (empty and (start == 1 or start > #text)) then
+        local piece_text = text:sub(last, start - 1)
         out[#out + 1] = piece_text
-        last = m.stop + 1
+        last = stop + 1
       end
     end
     local piece_text = text:sub(last)
