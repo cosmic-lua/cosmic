@@ -90,6 +90,7 @@ local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local Audio = require("cosmic.agent.audio")
 local Image = require("cosmic.agent.image")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
@@ -804,10 +805,50 @@ local function laid_out(code: string): string?
   return (laid:gsub("\n+$", ""))
 end
 
-local function prompting(text: string, images?: {Image.Picture}): Go
+local function prompting(text: string, images?: {Image.Picture}, audio?: {Audio.Clip}): Go
   return function(s: Agent.Session): boolean, string
-    return s:prompt(text, images)
+    return s:prompt(text, images, audio)
   end
+end
+
+--- What the repeats of `flag` name, read as `open` reads a file and `parse` reads bytes from standard
+--- input (`-`, once, and not where the prompt takes it, which `taken` says): the list, whether standard
+--- input is taken now, and no code; or no list and the refusal's code.
+local function load_inputs<T>(r: Run, got: Flags.Parsed, flag: string, wants: boolean, taken: boolean,
+                              parse: function(string): T?, string, open: function(string): T?, string,
+                              noun: string): {T}?, boolean, integer
+  local found: mut {T} = {}
+  for _, path in ipairs(got.all[flag] or {}) do
+    local item: T? = nil
+    local why = ""
+    if path == "-" then
+      -- Standard input is read once: the prompt, where it reads it, has it.
+      if wants or taken then
+        r.complain("ask: " .. flag .. " -: standard input is the prompt's or another file's; name a file")
+        return nil, taken, bare.refused
+      end
+      if r.io.tty() then
+        r.complain("ask: " .. flag .. " -: standard input is a terminal: pipe " .. noun .. " in, or name a file")
+        return nil, taken, bare.refused
+      end
+      taken = true
+      local bytes, bytes_why = r.io.read_all()
+      if bytes == nil then
+        r.complain("ask: " .. flag .. " -: " .. bytes_why)
+        return nil, taken, bare.undone
+      end
+      item, why = parse(bytes)
+      if item == nil then why = "standard input: " .. why end
+    else
+      item, why = open(path)
+    end
+    if item == nil then
+      r.complain("ask: " .. flag .. " " .. why)
+      return nil, taken, bare.refused
+    end
+    found[#found + 1] = item
+  end
+  return found, taken, 0
 end
 
 local function ask(r: Run, got: Flags.Parsed): integer
@@ -843,47 +884,31 @@ local function ask(r: Run, got: Flags.Parsed): integer
     r.complain("ask: give a prompt, as words or on standard input; " .. Flags.usage(Verb, "cosmic agent", { "ask" }))
     return bare.refused
   end
-  -- The images are read before a session starts, so a bad file leaves none.
-  local images: mut {Image.Picture} = {}
-  local stdin_taken = false
-  for _, path in ipairs(got.all["--image"] or {}) do
-    local image, image_why: Image.Picture?, string = nil, ""
-    if path == "-" then
-      -- Standard input is read once: the prompt, where it reads it, has it.
-      if wants or stdin_taken then
-        r.complain("ask: --image -: standard input is the prompt's or another image's; name a file")
-        return bare.refused
-      end
-      if r.io.tty() then
-        r.complain("ask: --image -: standard input is a terminal: pipe an image in, or name a file")
-        return bare.refused
-      end
-      stdin_taken = true
-      local bytes, bytes_why = r.io.read_all()
-      if bytes == nil then
-        r.complain("ask: --image -: " .. bytes_why)
-        return bare.undone
-      end
-      image, image_why = Image.new(bytes)
-      if image == nil then image_why = "standard input: " .. image_why end
-    else
-      image, image_why = Image.from_file(path)
-    end
-    if image == nil then
-      r.complain("ask: --image " .. image_why)
-      return bare.refused
-    end
-    images[#images + 1] = image
-  end
+  -- The images and clips are read before a session starts, so a bad file leaves none.
+  local images, taken, refusal = load_inputs(r, got, "--image", wants, false, Image.new, Image.from_file, "an image")
+  if images == nil then return refusal end
   local fits, fit_why = Image.check(images)
   if not fits then
     r.complain("ask: --image: " .. fit_why)
+    return bare.refused
+  end
+  local clips, _, clips_refusal = load_inputs(r, got, "--audio", wants, taken, Audio.new, Audio.from_file, "a clip")
+  if clips == nil then return clips_refusal end
+  local sounds, sound_why = Audio.check(clips)
+  if not sounds then
+    r.complain("ask: --audio: " .. sound_why)
     return bare.refused
   end
   local json = got.set["--json"] == true
   local events = if json then Show.json(r.io.out) else Show.text(r.io.out, r.io.err, laid_out) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
     if json then emit(r, { type = "session", id = s.id or 0 }) end
+    -- Before the unfinished turn: that one is a paid request the audio's refusal should not follow.
+    if #clips > 0 and not s.provider.takes_audio then
+      r.complain("ask: --audio: the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
+          "with a model that hears")
+      return bare.refused
+    end
     -- A turn the last run left unfinished is finished first.
     if s:unfinished() then
       local ok, trouble = turn(r, s, events, resuming)
@@ -893,7 +918,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
         if s.stopped then return bare.failed end
       end
     end
-    local ok, trouble = turn(r, s, events, prompting(text, images))
+    local ok, trouble = turn(r, s, events, prompting(text, images, clips))
     if json then emit_end(r, ok, trouble) end
     if not ok then
       -- A spent turn is over: resume finds nothing to finish, and a new prompt goes on.
