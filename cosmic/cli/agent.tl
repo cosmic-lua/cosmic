@@ -1,4 +1,4 @@
---- `cosmic agent <ask|chat|policy|prompt|resume|rpc|sessions|worker> ...`: a
+--- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -32,6 +32,13 @@
 ---   each such request costs 0.05x of the conversation's input price, and
 ---   the cache miss it saves costs 1.25x. rpc tells each as a request
 ---   event, with `"warm": true`.
+--- - `serve` runs one session, as `rpc` does, and shows it as a web page on
+---   this machine (`--port`, default 8765). It prints a URL with a secret
+---   token: open it once, and the browser keeps a cookie. The page sends
+---   prompts, steers and stops a turn. The server holds no key and runs no
+---   tool; the session behind it does, held to the sandbox as every
+---   session is. Close the page and the session goes on; reopen it and the
+---   page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -185,12 +192,19 @@ local function waiting_spec(): mut {string: Flags.Option}
   return spec
 end
 
+--- The options of `serve`: a waiting session's, and the port.
+local function serve_spec(): mut {string: Flags.Option}
+  local spec = waiting_spec()
+  spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
+  return spec
+end
+
 local ask_spec = session_spec()
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|policy|prompt|resume|rpc|sessions|show|worker> ...",
+  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -203,6 +217,7 @@ local command: Flags.Command = {
     chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
     rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
+    serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
       spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },

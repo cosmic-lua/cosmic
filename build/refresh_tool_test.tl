@@ -16,12 +16,14 @@ local artifact = require("build.artifact")
 local refresh = require("build.refresh")
 local Clock = require("cosmic.clock")
 
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- The zone a release is made of, and the tool it refreshes, run as a
 --- host program of this program's core: the kernel runs it, with no
 --- launcher of the system's `sh` to run.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" }, { path = "vendor/tzdata/zoneinfo/Etc/GMT", letters = "r" } },
+  grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "vendor/tzdata/zoneinfo/Etc/GMT", letters = "r" } },
 }
 
 local zones <const> = "vendor/tzdata/zoneinfo"

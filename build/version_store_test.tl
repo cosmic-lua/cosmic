@@ -5,9 +5,11 @@
 local Test = require("cosmic.test")
 local invoke = require("build.invoke")
 
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- `store`: `help version`, run in this process, reads every module's
 --- docs through [`Store.databases()`].
-Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
+Test.policy{ grants = { { path = "build", letters = "r" }, { path = "o/cosmic.db", letters = "r" } } }
 
 local function test_help_describes_version_by_either_spelling(tmp: string)
   for _, word in ipairs({ "version", "--version" }) do
