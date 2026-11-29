@@ -1322,7 +1322,9 @@ COSMIC_SYSCALL(spawn, 13) {
   struct spawn_options o;
   memset(&o, 0, sizeof o);
   /* Stack slots that hold what is made for the grants, the unveiled paths
-   * and the rest of the start as userdata, so an error frees it. */
+   * and the rest of the start as userdata, so an error frees it. They sit
+   * past the 13 arguments, which a caller may pass fewer of. */
+  lua_settop(L, 13);
   lua_pushnil(L);
   o.grants_anchor = lua_gettop(L);
   lua_pushnil(L);
