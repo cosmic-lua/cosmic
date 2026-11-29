@@ -2,7 +2,7 @@
 --- holds, and where it refuses to lay one.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Arena = require("arena")
+local Arena = require("eval.arena")
 
 --- A repository at `root` whose eval/ has one task, `t`, and a
 --- journal; and an executable beside it.

@@ -694,38 +694,6 @@ local function test_a_nested_tree_is_not_indexed(tmp: string)
     "kept/README.md:1:5 text symbol hello #" })
 end
 
---- In cosmic's own tree C is indexed too, at the column of its file a
---- link is at, and a tree of its own inside it (eval/) is not: its links
---- are that tree's.
-local function test_a_c_comments_links_are_rows_but_not_eval(tmp: string)
-  local root = assert(Fs.absolute(tmp)) .. "/tree"
-  write_project(root, "greet.hello", "bye")
-  assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.mkdirs(root .. "/eval"))
-  assert(Fs.write(root .. "/core/greet.c", source(
-    "/* Greets as [`greet.hello`] does. */",
-    "int greet (void);",
-    "",
-    "  // Then [`greet.bye`].")))
-  assert(Fs.write(root .. "/eval/README.md", source("The evals' own [`greet.hello`].")))
-  -- What a tree of cosmic's own is compiled against.
-  assert(Fs.mkdirs(root .. "/lang"))
-  assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))
-  assert(Fs.write(root .. "/lang/stdlib.d.tl", (assert(Fs.read("lang/stdlib.d.tl")))))
-  assert(Fs.mkdirs(root .. "/build"))
-  local handle = assert(work.open(root))
-  assert(work.stage(handle, { own = true }))
-  local result = assert(importer.compile(handle, "link-index-test"))
-  local out = support.build_dir(root) .. "/cosmic.db"
-  assert(writer.write_result(handle, out, result, nil, link_index.none))
-  assert(work.close(handle))
-  same(file_links(out), {
-    "core/greet.c:1:14 comment symbol hello #",
-    "core/greet.c:4:11 comment symbol bye #",
-  })
-  same(places(out, "greet.hello"), { "core/greet.c:1 link", "greet.tl:1 link", "wave.tl:3" })
-end
-
 --- A standard library standing in for the binary's, named `identity`:
 --- [`cosmic.fs`], whose `write` it carries only `with_write`, linking to
 --- its own `read`, and an internal module no project sees.
@@ -976,4 +944,33 @@ local function test_a_projects_own_links_read_no_library(tmp: string)
       })
   assert(db:close())
   assert(work.close(handle))
+end
+
+--- In cosmic's own tree C is indexed too, at the column of its file a
+--- link is at.
+local function test_a_c_comments_links_are_rows(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/tree"
+  write_project(root, "greet.hello", "bye")
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.write(root .. "/core/greet.c", source(
+    "/* Greets as [`greet.hello`] does. */",
+    "int greet (void);",
+    "",
+    "  // Then [`greet.bye`].")))
+  -- What a tree of cosmic's own is compiled against.
+  assert(Fs.mkdirs(root .. "/lang"))
+  assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))
+  assert(Fs.write(root .. "/lang/stdlib.d.tl", (assert(Fs.read("lang/stdlib.d.tl")))))
+  assert(Fs.mkdirs(root .. "/build"))
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = true }))
+  local result = assert(importer.compile(handle, "link-index-test"))
+  local out = support.build_dir(root) .. "/cosmic.db"
+  assert(writer.write_result(handle, out, result, nil, link_index.none))
+  assert(work.close(handle))
+  same(file_links(out), {
+    "core/greet.c:1:14 comment symbol hello #",
+    "core/greet.c:4:11 comment symbol bye #",
+  })
+  same(places(out, "greet.hello"), { "core/greet.c:1 link", "greet.tl:1 link", "wave.tl:3" })
 end
