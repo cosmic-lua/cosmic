@@ -2849,6 +2849,10 @@ local function parse_expression_statement(): Ast.Stat
     if final ~= nil then
       return final
     end
+    -- Not the last: the operator and its right side are read, so the whole is an expression that is no statement.
+    report("not_a_statement", first, "`" .. quoted_text(first, S.pos - 1) .. "` is not a statement: a statement is a call or an assignment",
+      "call it, assign it (`local x = ...`), or delete it; a comparison alone does nothing")
+    return skip_junk(first, false)
   end
   if (e.kind == "Call") then
     return { kind = "CallStat", id = 0, first = first, last = S.pos - 1, call = e }
