@@ -89,9 +89,19 @@
 --- the gitdir is <common>/worktrees/<name>, and its gitdir file names
 --- this .git back; anything else grants nothing.
 ---
+--- Where there is no .git, an empty one is made, so the same cap holds the
+--- name: a snippet cannot make one with a config or a hook of its own.
+--- (git ignores an empty .git; a `git init` of your own finds it there; one
+--- run by a command under --sandbox write is refused, as any write of .git
+--- is.) The empty .git stays after the run. Where the directory cannot be
+--- written, none is made.
+---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
---- capped to rx, so a snippet cannot change what the next run runs.
+--- capped to rx, so a snippet cannot change what the next run runs. In a
+--- checkout (bin/cosmic-bootstrap is there) the launcher is held too: ./bin
+--- and the file that names what the next run starts. The sources the
+--- tool rebuilds itself from stay as writable as the tree.
 ---
 --- A command's process group ends when it ends, times out, or the turn
 --- is stopped; on Linux, so does what it started outside the group,
@@ -179,6 +189,15 @@ local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki"
   "/etc/gitconfig", "/usr/share/zoneinfo" }
 
 local darwin <const> = Sandbox.on_macos
+
+--- What a checkout's launcher is, beneath its root: its `bin` and the file naming what to run.
+local LAUNCHER <const>: {string} = { "bin", "build/paths.tl" }
+
+--- Whether a file is at `path`; false where nothing is, or it cannot be looked at.
+local function is_file(path: string): boolean
+  local status, _ = Fs.status(path)
+  return status ~= nil and status.exists and not status.is_dir
+end
 
 --- Whether a directory is at `path`; false where nothing is, or it cannot be looked at.
 local function is_dir(path: string): boolean
@@ -377,6 +396,17 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- written there would run when a person next runs git. Host.git's add
   -- and commit are served by the agent's own process, outside this.
   local dotgit, _ = Fs.status(root .. "/.git")
+  if config.mode == "write" and (dotgit == nil or not dotgit.exists) then
+    -- A cap needs a path that is there, and a snippet that makes `.git`
+    -- (a config with core.fsmonitor, a hook) sets what the next git
+    -- run obeys. Where there is none, an empty directory holds the name:
+    -- git ignores an empty .git, and a `git init` of the person's own
+    -- finds it there.
+    -- Where this process cannot make it (a read-only directory, a link
+    -- that leads nowhere), a snippet, which is this user too, cannot either.
+    local _made, _ = Fs.mkdirs(root .. "/.git", 0x1ed)
+    dotgit, _ = Fs.status(root .. "/.git")
+  end
   if dotgit ~= nil and dotgit.exists then table.insert(repository, 1, root .. "/.git") end
   if config.mode == "write" then
     for _, dir in ipairs(repository) do grants[#grants + 1] = { at_most = dir, letters = "r" } end
@@ -416,6 +446,22 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
         entry = Fs.dirname(entry)
       end
       if entry ~= held.path then grants[#grants + 1] = { at_most = entry, letters = "rx" } end
+    end
+  end
+  -- A checkout's launcher runs outside the sandbox when the person next
+  -- runs the tool: bin/cosmic, the bootstrap it starts and build/paths.tl
+  -- that names what to run. A snippet changes none of them.
+  if config.mode == "write" and is_file(root .. "/bin/cosmic-bootstrap") then
+    for _, name in ipairs(LAUNCHER) do
+      local at = root .. "/" .. name
+      local status, _ = Fs.status(at)
+      local capped = false
+      for _, g in ipairs(grants) do
+        if g is Sandbox.Cap and g.at_most == at then capped = true end
+      end
+      if status ~= nil and status.exists and not capped then
+        grants[#grants + 1] = { at_most = at, letters = "rx" }
+      end
     end
   end
   local guarded: mut {string} = { root }
