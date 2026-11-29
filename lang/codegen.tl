@@ -124,10 +124,12 @@ local record Codegen
   --- `spreads` names, by the id of a table literal that begins with a spread, the fields the spread copies, in the order
   --- the record declares them ([`lang.check`]'s [`Checked.spreads`]): the literal is then a function called on the spot with
   --- the spread's value and the other items' values, so each is evaluated once and in the order written.
+  --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
+  --- loops over the values of an array, which is written as `for _, x in ipairs(list) do`.
   generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                      classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                      kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
-                     spreads?: {integer: {string}}, tags?: {integer: {string}}): Generated
+                     spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean}): Generated
 
   --- `lua`, the Lua of this generator, once the layout of a `continue` is set aside: the `::continue::` that ends a
   --- loop is deleted, and a line's trailing blanks are ignored. Two texts that are equal then are the same Lua, line for
@@ -190,6 +192,8 @@ local record State
   mut tags: {integer: {string}}
   --- The names of the fields the spread of a table literal copies, by the id of the literal.
   mut spreads: {integer: {string}}
+  --- The generic `for` statements that loop over the values of an array, by the id of the statement.
+  mut lists: {integer: boolean}
 end
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -198,7 +202,7 @@ local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
   truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
-  checks = {}, spreads = {},
+  checks = {}, spreads = {}, lists = {},
 }
 
 local function base_of(node: Ast.Node): Ast.Base
@@ -1684,9 +1688,25 @@ local function for_in_statement(s: Ast.ForIn): Output
   local head = s.vars[1]
   local iterator = s.iterators[1]
   assert(head ~= nil and iterator ~= nil, "a for statement without a name or an iterator")
-  add_child(out, list(line_of(head.first), names), " ")
+  local shown: mut {Output} = names
+  if G.lists[s.id] == true then
+    -- The values of an array: the checker found one name and an array, and `ipairs` gives the index first.
+    shown = { text(line_of(head.first), "_") }
+    for _, name in ipairs(names) do
+      shown[#shown + 1] = name
+    end
+  end
+  add_child(out, list(line_of(head.first), shown), " ")
   put(out, " in")
-  add_child(out, exps(s.iterators, line_of(iterator.first)), " ")
+  if G.lists[s.id] == true then
+    local call = new(line_of(iterator.first))
+    put(call, "ipairs(")
+    add_child(call, exp(iterator))
+    put(call, ")")
+    add_child(out, call, " ")
+  else
+    add_child(out, exps(s.iterators, line_of(iterator.first)), " ")
+  end
   put(out, " do")
   local body, labelled = loop_body(s.body)
   add_child(out, body, " ")
@@ -1984,11 +2004,12 @@ end
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
-                          spreads?: {integer: {string}}, tags?: {integer: {string}}): Codegen.Generated
+                          spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean}): Codegen.Generated
   G.tokens, G.scoped = chunk.tokens, scoped
   G.tags = tags or {}
   G.checks = checks or {}
   G.spreads = spreads or {}
+  G.lists = lists or {}
   G.served = served == true
   G.truthy = truthy or syntactically_truthy
   G.classes = classes or {}
@@ -2008,7 +2029,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   local errors = G.errors
   G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body, G.classes =
     NO_TOKENS, {}, {}, {}, nil, nil, {}
-  G.enums, G.wraps, G.kinds, G.served, G.checks, G.spreads, G.tags = {}, {}, {}, false, {}, {}, {}
+  G.enums, G.wraps, G.kinds, G.served, G.checks, G.spreads, G.tags, G.lists = {}, {}, {}, false, {}, {}, {}, {}
   return { text = written, errors = errors }
 end
 
