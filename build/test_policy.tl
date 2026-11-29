@@ -42,6 +42,7 @@
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local confine = require("build.confine")
+local plural = require("build.plural")
 local test_inputs = require("build.test_inputs")
 local test_sandbox = require("build.test_sandbox")
 
@@ -184,6 +185,32 @@ function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effe
   end
   policy.grants = grants -- checked: field_fixed
   return policy
+end
+
+--- Why a worker started on `policy` would hold more paths than a start
+--- takes, or "". It counts as [`cosmic.child`]'s `unmet` does, the merged
+--- grants, tmp's directory where `isolate` is not "file", and the sandbox's
+--- /proc as one more under "file", and adds the two grants a sealed start
+--- makes, the core and the database. It does not count the binds of live
+--- caps, which a start adds after.
+--- @param policy the policy of a worker
+--- @return why, "" for nothing; the policy's merge trouble where it does not merge
+function test_policy.held(policy: Sandbox.Policy): string
+  local merged, why = Sandbox.union(policy)
+  if merged == nil then return tostring(why) end
+  local setup = merged.setup or {}
+  local file = false
+  for _, kind in ipairs(merged.isolate or {}) do
+    if kind == "file" then file = true end
+  end
+  local held = #Sandbox.paths(merged)
+  if setup.tmp == true and not file then held = held + 1 end
+  if setup.database ~= nil then held = held + 2 end
+  local most = confine.unveil_max - (if file then 1 else 0 end)
+  if held <= most then return "" end
+  return "past the most a start takes: " .. plural.count(held, "path") .. " held, the most is " ..
+    tostring(most) .. (if file then " (the sandbox's /proc is one more)" else "" end) ..
+    "; grant a directory above them instead"
 end
 
 --- The paths `policy` lets a worker run, as its profiles resolve: those of
