@@ -146,7 +146,7 @@ local function test_todos_names_what_it_did_not_index_and_a_word_read_as_a_path(
   -- a Markdown heading or list item that opens with the word is no comment
   assert(Fs.write(root .. "/notes.md", text({ "# TODO list", "", "* TODO the second" })))
   local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
-  local result = invoke.run({ "todos" }, { cwd = root, env = env })
+  local result = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(result.code == 0 and result.stdout:find("a.tl:1: ", 1, true) ~= nil, result.stdout .. result.stderr)
   assert(result.stderr:find("; 2 comments open with `TODO(perf):` and are not indexed (a.tl:2 and 1 more): " ..
       "write `TODO: perf: ...`; 1 comment opens with `FIXME:` and is not indexed (a.tl:5): write `TODO: ...`\n", 1, true),
@@ -154,17 +154,17 @@ local function test_todos_names_what_it_did_not_index_and_a_word_read_as_a_path(
   assert(result.stderr:find("with no colon", 1, true) == nil, result.stderr)
   -- tags that differ are named as a tag, not the first one's
   assert(Fs.write(root .. "/b.tl", text({ "-- TODO(speed): another" })))
-  local tags = invoke.run({ "todos" }, { cwd = root, env = env })
+  local tags = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(tags.stderr:find("3 comments open with `TODO(perf):` or the like and are not indexed (a.tl:2 and 2 more): " ..
       "write `TODO: <tag>: ...`", 1, true), tags.stderr)
   -- `data` names a directory, so it narrows to one that holds none
-  local narrowed = invoke.run({ "todos", "data" }, { cwd = root, env = env })
+  local narrowed = invoke.run({ "todos", "list", "data" }, { cwd = root, env = env })
   assert(narrowed.code == 0 and narrowed.stdout == "", narrowed.stdout .. narrowed.stderr)
   assert(narrowed.stderr:find("'data' was read as a path, which holds no TODO: to search the TODOs for the word, " ..
       "write `data:`, or `^data` for those that open with it", 1, true), narrowed.stderr)
   assert(narrowed.stderr:find("not indexed", 1, true) == nil, narrowed.stderr)
   for _, word in ipairs({ "data:", "^data" }) do
-    local searched = invoke.run({ "todos", word }, { cwd = root, env = env })
+    local searched = invoke.run({ "todos", "list", word }, { cwd = root, env = env })
     assert(searched.code == 0 and searched.stdout:find("a.tl:1: ", 1, true) ~= nil, word .. ": " .. searched.stdout .. searched.stderr)
   end
 end
@@ -610,7 +610,7 @@ local function test_todos_makes_a_free_database_of_another_schema_again(tmp: str
   local made = assert(work.open(root))
   assert(made.db:run("UPDATE meta SET value = 'another' WHERE key = 'schema'"))
   assert(work.close(made))
-  local result = invoke.run({ "todos" }, { cwd = root,
+  local result = invoke.run({ "todos", "list" }, { cwd = root,
     env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
   assert(result.code == 0, result.stdout .. result.stderr)
   assert(result.stdout:find("a.tl:1: ", 1, true), result.stdout .. result.stderr)
@@ -630,7 +630,7 @@ local function test_todos_refuses_a_held_database_of_another_schema(tmp: string)
   assert(work.close(made))
   local held = assert(Sqlite.open(path, { writable = true }))
   assert(held:exec("BEGIN IMMEDIATE"))
-  local result = invoke.run({ "todos" }, { cwd = root,
+  local result = invoke.run({ "todos", "list" }, { cwd = root,
     env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
   assert(held:exec("ROLLBACK"))
   assert(held:close())
@@ -649,23 +649,51 @@ local function test_todos_reads_a_held_database_only_where_its_own_code_staged_i
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/a.tl", text({ "-- TODO: listed while held" })))
   local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
-  local staged = invoke.run({ "todos" }, { cwd = root, env = env })
+  local staged = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(staged.code == 0, staged.stdout .. staged.stderr)
   local made = assert(work.open(root))
   local path = made.dir .. "/build.db"
   assert(work.close(made))
   local held = assert(Sqlite.open(path, { writable = true }))
   assert(held:exec("BEGIN IMMEDIATE"))
-  local own = invoke.run({ "todos" }, { cwd = root, env = env })
+  local own = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(held:exec("ROLLBACK"))
   assert(own.code == 0, tostring(own.code) .. ": " .. own.stdout .. own.stderr)
   assert(own.stdout:find("a.tl:1: ", 1, true), own.stdout .. own.stderr)
   assert(held:exec("UPDATE meta SET value = 'another tool' WHERE key = 'staged_by'"))
   assert(held:exec("BEGIN IMMEDIATE"))
-  local other = invoke.run({ "todos" }, { cwd = root, env = env })
+  local other = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(held:exec("ROLLBACK"))
   assert(held:close())
   assert(other.code == 1, tostring(other.code) .. ": " .. other.stdout .. other.stderr)
   assert(other.stderr:find("was staged by the tool of boot hash another tool", 1, true), other.stderr)
   assert(not other.stdout:find("a.tl", 1, true), other.stdout)
+end
+
+--- `cosmic todos` names a command, and `--overlay DIR` brings a folder of JSON items beside the tree's TODOs: `add` writes
+--- there, `list` shows them after the TODOs, and `$TODO_DIR` is the folder where none is given.
+local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
+  local root = tmp .. "/tree"
+  local overlay = tmp .. "/overlay"
+  assert(Fs.mkdirs(root))
+  assert(Fs.mkdirs(overlay))
+  assert(Fs.write(root .. "/a.tl", text({ "-- TODO: tidy the data reader once the pin moves" })))
+  local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
+  local bare = invoke.run({ "todos" }, { cwd = root, env = env })
+  assert(bare.code == 2 and bare.stderr:find("give a command", 1, true) ~= nil, bare.stderr)
+  local alone = invoke.run({ "todos", "list" }, { cwd = root, env = env })
+  assert(alone.code == 0 and alone.stdout:find("a.tl:1: ", 1, true) ~= nil, alone.stdout .. alone.stderr)
+  local added = invoke.run({ "todos", "--overlay", overlay, "add", "--title", "json-skip-bom", "--area", "json",
+    "--source", "a test", "--what", "Decode skips a UTF-8 BOM at the start.",
+    "--why", "Files from Windows tools start with one.", "--check", "cosmic/json_test.tl decodes a BOM file" },
+    { cwd = root, env = env })
+  assert(added.code == 0, added.stdout .. added.stderr)
+  local listed = invoke.run({ "todos", "--overlay", overlay, "list" }, { cwd = root, env = env })
+  assert(listed.code == 0 and listed.stdout:find("a.tl:1: ", 1, true) ~= nil and
+      listed.stdout:find("json-skip-bom", 1, true) ~= nil, listed.stdout .. listed.stderr)
+  -- With no overlay, the TODOs alone are listed.
+  assert(alone.stdout:find("json-skip-bom", 1, true) == nil, alone.stdout)
+  local through_env = invoke.run({ "todos", "list" }, { cwd = root,
+    env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")), TODO_DIR = overlay } })
+  assert(through_env.stdout:find("json-skip-bom", 1, true) ~= nil, through_env.stdout .. through_env.stderr)
 end

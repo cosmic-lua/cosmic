@@ -40,6 +40,9 @@ local record Prompt
     --- Without `cosmic` the prompt lists no `cosmic.*` module; with `.` it says a snippet may require the working
     --- directory's own.
     loads?: {string}
+    --- The branch prefix of the agent's GitHub forge (cosmic.agent.github), where a credential is set:
+    --- the prompt then says how a snippet pushes and opens a pull request. Nil for no GitHub credential.
+    github?: string
   end
 end
 
@@ -144,6 +147,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     cosmic = cosmic,
     instructions = if #instructions > 0 then instructions else nil end,
     modules = modules,
+    github = if run and options ~= nil then options.github else nil end,
   })
 end
 

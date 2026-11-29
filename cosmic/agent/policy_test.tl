@@ -55,6 +55,10 @@ local function test_the_sandbox_holds_the_tools()
     assert(env ~= nil, "Linux sets an environment")
     assert(env["USER"] == "agent" and env["LOGNAME"] == "agent" and env["HOME"] == "/tmp")
   end
+  -- No credential of the agent's reaches the tools: GitHub's are the agent's own process's alone.
+  for _, name in ipairs(Sandbox.env(p)) do
+    assert(name == "PATH" or name == "LANG" or name == "LC_ALL" or name == "TERM", "the tools get " .. name)
+  end
   assert(allows(p, dir .. "/new/file.txt", "w"))
   assert(allows(p, "/usr/bin", "r") and not allows(p, "/usr/bin/x", "w"))
   assert(not allows(p, outside .. "/x", "w"))
