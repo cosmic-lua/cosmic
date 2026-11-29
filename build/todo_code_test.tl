@@ -18,10 +18,24 @@ local function test_a_key_survives_a_move_and_a_change_of_case_or_spacing()
   assert(first[1]!.key:find("^a.tl#%x%x%x%x%x%x%x%x%x%x$") ~= nil, first[1]!.key)
 end
 
-local function test_a_repeated_text_in_a_file_is_numbered()
-  local rows = Code.rows({ source("a.tl", 1, "same"), source("a.tl", 5, "same"), source("b.tl", 1, "same") })
-  assert(rows[2]!.key == rows[1]!.key .. ".2", rows[2]!.key)
-  assert(rows[3]!.key:find(".", 1, true) == 2 and rows[3]!.key:sub(-2) ~= ".2", rows[3]!.key)
+local function test_a_repeated_text_in_a_file_is_told_apart_by_the_line_after()
+  local function twin(line: integer, after: string): Code.Source
+    return { path = "a.tl", line = line, text = "same", date = "2026-01-02", commit = "abc1234", after = after }
+  end
+  local both = Code.rows({ twin(1, "local x = 1"), twin(5, "local y = 2") })
+  assert(both[1]!.key ~= both[2]!.key, both[1]!.key)
+  assert(both[1]!.key:find("#", 1, true) == 5 and both[2]!.key:find(both[1]!.key:sub(1, 15), 1, true) == 1)
+  -- Deleting the first duplicate leaves the second one found under its key.
+  local one = Code.rows({ twin(1, "local y = 2") })
+  assert(Code.state(one, both[2]!.key, alike, "").state == "present", one[1]!.key)
+  -- The same text and the same line after still get numbers.
+  local same = Code.rows({ twin(1, "z"), twin(5, "z") })
+  assert(same[2]!.key == same[1]!.key .. ".2", same[2]!.key)
+  -- Another file's repeat is not a repeat.
+  local other = Code.rows({ source("a.tl", 1, "same"), source("b.tl", 1, "same") })
+  assert(other[2]!.key:find(".", 1, true) == 2 and other[2]!.key:sub(-2) ~= ".2", other[2]!.key)
+  -- A lone survivor of a pair still counts as present under the old key.
+  assert(Code.state(one, both[1]!.key, alike, "").state == "present")
 end
 
 local function test_state_tells_present_changed_and_gone()

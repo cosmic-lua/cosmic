@@ -738,6 +738,40 @@ function Todos.triage(db: Sqlite.Handle, dir: string, title: string, group: stri
   return count
 end
 
+--- Clears the blocker of an item, so `rank --unblocked` lists it again. Returns how many
+--- items it changed (0 when none has the title, or it names no blocker).
+--- @param db the database
+--- @param dir the log's folder
+--- @param title the item's title
+function Todos.unblock(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+  local ok, why = db:run("UPDATE todo SET blocked_by = '' WHERE title = ?1 AND blocked_by != ''", { title })
+  if not ok then return nil, why end
+  local count = db:changes()
+  if count == 1 then
+    local saved, bad = Todos.save(db, dir, title)
+    if not saved then return nil, Failure.new(tostring(bad)) end
+  end
+  return count
+end
+
+--- Points an item at another code TODO: sets its `code_ref`. Returns how many items it
+--- changed (0 when none has the title).
+--- @param db the database
+--- @param dir the log's folder
+--- @param title the item's title
+--- @param key the key of the TODO it tracks now
+function Todos.relink(db: Sqlite.Handle, dir: string, title: string, key: string): (integer) | (nil, Failure)
+  local ok, why = db:run("UPDATE todo SET code_ref = ?2 WHERE title = ?1 AND code_ref IS NOT NULL AND code_ref != ?2",
+    { title, key })
+  if not ok then return nil, why end
+  local count = db:changes()
+  if count == 1 then
+    local saved, bad = Todos.save(db, dir, title)
+    if not saved then return nil, Failure.new(tostring(bad)) end
+  end
+  return count
+end
+
 --- The score of a triaged item: `impact * group weight / size`, with size 1 for S, 2
 --- for M and 4 for L. 0 when the item is not triaged.
 --- @param todo the item

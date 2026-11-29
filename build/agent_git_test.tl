@@ -65,6 +65,29 @@ local function test_a_snippet_commits_but_cannot_write_dot_git()
   assert(#status.staged == 0 and #status.unstaged == 1 and status.unstaged[1]!.path == "b.txt", "b.txt left alone")
 end
 
+local NEW_REPOSITORY <const> = [[
+local Fs = require("cosmic.fs")
+local made, _ = Fs.mkdirs(".git/hooks")
+local config, _ = Fs.write(".git/config", "[core]\n\tfsmonitor = /tmp/x\n")
+local head, _ = Fs.write(".git/HEAD", "ref: refs/heads/main\n")
+return { made = made == true, config = config == true, head = head == true }
+]]
+
+--- With no .git at all, a snippet cannot make one: the session holds an empty one, read alone.
+local function test_a_snippet_in_a_directory_with_no_dot_git_cannot_make_one()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  local w = Worker.new()
+  local context: Tools.Context = { cwd = dir, worker = w,
+    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
+  local r = Tools.run("run", { code = NEW_REPOSITORY }, context)
+  Worker.close(w)
+  assert(not r.is_error, r.text)
+  assert(r.text:find('"config":false', 1, true) ~= nil and r.text:find('"head":false', 1, true) ~= nil, r.text)
+  assert(not Fs.status(dir .. "/.git/config")!.exists and not Fs.status(dir .. "/.git/HEAD")!.exists)
+  assert(Fs.status(dir .. "/.git")!.is_dir)
+  assert(Git.open(dir) == nil, "an empty .git is no repository")
+end
+
 local function test_a_read_only_session_commits_nothing()
   local dir = assert(Fs.mkdtemp("agent-git-"))
   repository(dir)

@@ -1088,3 +1088,29 @@ local function test_a_hint_never_names_the_file_itself_and_a_long_list_is_cut_sh
   assert(said:find("did you mean one of `d01.m` (d01/m.tl), `d02.m` (d02/m.tl), `d03.m` (d03/m.tl), `d04.m` (d04/m.tl), " ..
       "`d05.m` (d05/m.tl) and 20 more?", 1, true) ~= nil and #said < 300, said)
 end
+
+local function test_builds_given_one_table_of_reads_parse_a_source_once_and_judge_it_alike()
+  local files = {
+    { "box.tl", RECORD },
+    { "use.tl", "local Box = require(\"box\")\nlocal bad: Box = { n = \"s\" }\nreturn bad\n" },
+  }
+  local function build_over(reads: (mut {string: Driver.Read})?): Driver.Build
+    local index = Driver.index(files, nothing)
+    local build = Driver.new({
+      globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
+      adjust = nil, external = { "cosmic.sys" }, types = true, meant = TreeProgram.meant(index, true), reads = reads,
+    })
+    build:provide(Driver.files(index))
+    return build
+  end
+  local reads: mut {string: Driver.Read} = {}
+  local first = build_over(reads)
+  local second = build_over(reads)
+  local alone = build_over(nil)
+  local judged = codes_of(assert(first:result("use", true)).bodies)
+  assert(judged == "not_assignable", judged)
+  assert(codes_of(assert(second:result("use", true)).bodies) == judged)
+  assert(codes_of(assert(alone:result("use", true)).bodies) == judged)
+  assert(rawequal(assert(first:parsed("box")).chunk, assert(second:parsed("box")).chunk), "one syntax serves both builds")
+  assert(not rawequal(assert(first:parsed("box")).chunk, assert(alone:parsed("box")).chunk), "a build given no table parses its own")
+end

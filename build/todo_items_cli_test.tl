@@ -68,6 +68,48 @@ local function test_items_promote_tracks_a_code_todo_and_check_follows_it()
   assert(Items({ "code", "--overlay", dir, "--check" }, gone) ~= 0)
 end
 
+local function test_relink_follows_a_changed_todo_and_triage_unblocks()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  local rows = a_tree()()
+  assert(rows ~= nil and rows[1] ~= nil)
+  local tree = a_tree()
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot", "--area", "build", rows[1]!.key }, tree) == 0)
+  local edited = function(): ({Code.Row}) | (nil, string)
+    return Code.rows({ { path = "build/x.tl", line = 4, text = "split the boot once the pin moves to a newer release", date = "2026-01-01", commit = "abc" } })
+  end
+  assert(Items({ "code", "--overlay", dir, "--check" }, edited) ~= 0)
+  -- A key the tree does not have is refused; no key means the changed TODO.
+  assert(Items({ "relink", "--overlay", dir, "--to", "build/x.tl#0000000000", "build-split-boot" }, edited) ~= 0)
+  assert(Items({ "relink", "--overlay", dir, "build-split-boot" }, edited) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check" }, edited) == 0)
+  -- --relink does the same inside the check, and needs --check.
+  assert(Items({ "code", "--overlay", dir, "--relink" }, edited) ~= 0)
+  -- Blockers: set, list, clear.
+  assert(Items({ "triage", "--overlay", dir, "--group", "tooling-meta", "--impact", "2", "--effort", "S", "--blocked-by", "#9", "build-split-boot" }) == 0)
+  assert(Items({ "items", "--overlay", dir, "--blocked" }) == 0)
+  assert(Items({ "triage", "--overlay", dir, "--unblock", "--blocked-by", "#9", "build-split-boot" }) ~= 0)
+  assert(Items({ "triage", "--overlay", dir, "--unblock", "--note", "x", "build-split-boot" }) ~= 0)
+  assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == 0)
+end
+
+local function test_two_items_never_follow_one_todo()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  local first = a_tree()()
+  assert(first ~= nil and first[1] ~= nil and first[2] ~= nil)
+  local tree = a_tree()
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot", "--area", "build", first[1]!.key }, tree) == 0)
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-tidy-other", "--area", "build", "--distinct", "another TODO", first[2]!.key }, tree) == 0)
+  -- The first TODO is edited to read like the second's neighbor; the second item's TODO stays.
+  local edited = function(): ({Code.Row}) | (nil, string)
+    return Code.rows({
+      { path = "build/x.tl", line = 4, text = "split the boot once the pin moves to a newer release", date = "2026-01-01", commit = "abc" },
+      { path = "build/y.tl", line = 9, text = "tidy the other thing", date = "2026-02-01", commit = "def" },
+    })
+  end
+  assert(Items({ "code", "--overlay", dir, "--check", "--relink" }, edited) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check" }, edited) == 0)
+end
+
 local function test_items_code_needs_a_tree()
   local dir = assert(Fs.mkdtemp("items-cli-"))
   assert(Items({ "code", "--overlay", dir }) ~= 0)

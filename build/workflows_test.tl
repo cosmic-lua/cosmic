@@ -1773,7 +1773,8 @@ local function test_mains_push_repeats_nothing_the_queue_checked()
     assert(name ~= "driver", "a job checks the pinned driver apart from the tree's suite")
     for _, s in ipairs(job.steps) do
       local run = s.run or ""
-      assert(run:find("cosmic-driver test cosmic_ci", 1, true) == nil and run:find("cosmic-driver test ci", 1, true) == nil,
+      assert(run:find("cosmic-driver test cosmic_ci", 1, true) == nil and run:find("cosmic-driver test ci", 1, true) == nil and
+          run:find("--check-types cosmic_ci", 1, true) == nil and run:find("--check-types ci", 1, true) == nil,
         name .. " runs ci/'s tests on the pinned driver, apart from the tree's suite")
     end
   end

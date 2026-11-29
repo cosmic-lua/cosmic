@@ -1152,6 +1152,8 @@ function closure_store.write(whole: string, out: string, names: {string},
       end
       uses_from = "extracted.uses"
     end
+    -- Deferred: the writes land in the memory database; an immediate begin would also take the write lock
+    -- of the attached `whole` and `extracted` files, which forked copies (build.test_key) share.
     local made, refused = db:transact(function(): (true) | (nil, Failure)
       for _, statement in ipairs(if own ~= nil then closed_pure(image) else closed(uses_from, image) end) do
         local ok, failure = db:exec(statement)
@@ -1187,7 +1189,7 @@ function closure_store.write(whole: string, out: string, names: {string},
         end
       end
       return true
-    end)
+    end, "deferred")
     local _, _ = db:exec("DETACH whole")
     if extraction ~= nil and own == nil then local _, _ = db:exec("DETACH extracted") end
     if not made then return false, tostring(refused) end

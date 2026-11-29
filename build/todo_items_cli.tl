@@ -161,6 +161,7 @@ A stamp is set once; a second try says so. To change what an item says, use
   cosmic todos show <title>        one item in full, with the state of its code TODO
   cosmic todos code [words]        TODO comments of the tree, read live (--unlogged, --oldest, --pin, --check)
   cosmic todos promote <key>       log an item that tracks a code TODO
+  cosmic todos relink <title>      follow a TODO that moved or changed (or: code --check --relink)
   cosmic todos index <file>        write the index as SQLite; then
                            cosmic sql --db <file> 'select title, state from todo_state'
 
@@ -171,8 +172,12 @@ read them live from the checkout the command runs in, so there is no
 snapshot to forget. A TODO's key (`path#hash`, printed in braces) survives
 line moves. `promote <key>` logs an item with code_ref set; `code --check`
 lists items whose TODO is gone or changed, done items whose TODO remains,
-and the oldest TODOs with no item.]],
-    see = { "items", "search", "show", "index", "code", "promote" },
+and the oldest TODOs with no item. Identical TODOs in one file are told apart
+by the line after each, so deleting one keeps the keys of the others; where a
+TODO changed, `relink <title>` (or `code --check --relink`, for every
+item) points its item at it. For a TODO moved to another file, give its key:
+`relink --to <key> <title>`.]],
+    see = { "items", "search", "show", "index", "code", "promote", "relink" },
   },
   ranking = {
     about = "how items are grouped and ranked",
@@ -188,6 +193,8 @@ and the local loop, 1 the rest.
   cosmic todos triage --group G --impact N --effort E [--note T] [--part-of L] [--blocked-by X] <title>
   cosmic todos rank --quick                items of effort S and impact 3 or more
   cosmic todos rank --unblocked            leave out items that name a blocker
+  cosmic todos items --blocked             items that name a blocker: has it landed?
+  cosmic todos triage --unblock <title>    clear a blocker that landed
   cosmic todos brief --cluster L           a thread brief (Markdown) for one cluster, or --group G
   cosmic todos clusters                    labels (--part-of) that group items one change would fix
   cosmic todos items --untriaged            items still to triage
@@ -215,7 +222,7 @@ local KINDS = { "idea", "friction", "flake" }
 
 --- Says what drifted between the items and the tree; returns the exit code:
 --- 0 when nothing did, else [`Flags.UNDONE`].
-local function reconcile(db: Sqlite.Handle, rows: {Code.Row}): integer
+local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relink: boolean): integer
   local items, why = Todos.list(db, "all", "all", nil)
   if items == nil then
     log:complain(tostring(why))
@@ -223,19 +230,41 @@ local function reconcile(db: Sqlite.Handle, rows: {Code.Row}): integer
   end
   local drift = 0
   local tracked: mut {string: boolean} = {}
+  -- Every key an item holds: a TODO another item holds is not the one this item means.
+  local claimed: mut {string: boolean} = {}
+  for _, todo in ipairs(items) do
+    local ref = todo.code_ref
+    if ref ~= nil and ref ~= "" then claimed[ref] = true end
+  end
   for _, todo in ipairs(items) do
     local key = todo.code_ref
     if key ~= nil and key ~= "" then
-      tracked[key] = true
       local state = Todos.state(todo)
       local at = Code.state(rows, key, Todos.alike, todo.what)
       local live = state == "open" or state == "picked"
-      if live and at.state ~= "present" then
+      local at_row = at.row
+      if at.state == "present" and at_row ~= nil and at_row.key ~= key and claimed[at_row.key] == true then
+        at = { state = "gone", row = nil }
+        at_row = nil
+      end
+      -- A repeated TODO whose twins went keeps its item: it is the one the item means.
+      tracked[if at.state == "present" and at_row ~= nil then at_row.key else key end] = true
+      if live and at.state == "changed" and relink and at_row ~= nil and tracked[at_row.key] ~= true and
+          claimed[at_row.key] ~= true then
+        local moved, moved_why = Todos.relink(db, dir, todo.title, at_row.key)
+        if moved == nil then
+          log:complain(tostring(moved_why))
+          return Flags.FAILED
+        end
+        tracked[at_row.key] = true
+        claimed[at_row.key] = true
+        print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
+      elseif live and at.state ~= "present" then
         drift = drift + 1
         local row = at.row
         print(todo.title .. " [" .. state .. "]: its TODO " .. key .. " is " .. at.state ..
             (if row ~= nil then "; the file now has " .. row.key .. " at line " .. tostring(row.line) else "" end) ..
-            "; `cosmic todos done` it and `promote` the new key")
+            "; `cosmic todos relink " .. todo.title .. "` follows it, or `done` the item")
       elseif state == "done" and at.state == "present" then
         drift = drift + 1
         print(todo.title .. " [done]: its TODO " .. key .. " is still in the tree")
@@ -330,6 +359,7 @@ local commands: {string:Flags.Command} = {
       ["--full"] = { about = "show every field" },
       ["--untriaged"] = { about = "only items with no group, impact and effort yet" },
       ["--stale"] = { about = "only triaged items that got a sighting after their triage" },
+      ["--blocked"] = { about = "only items that name a blocker: check whether it landed, then `triage --unblock`" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
@@ -347,6 +377,13 @@ local commands: {string:Flags.Command} = {
         end
         found = rest
       end
+      if got.set["--blocked"] == true then
+        local rest: mut {Todos.Todo} = {}
+        for _, todo in ipairs(found) do
+          if todo.blocked_by ~= "" then rest[#rest + 1] = todo end
+        end
+        found = rest
+      end
       if got.set["--stale"] == true then
         local rest: mut {Todos.Todo} = {}
         for _, todo in ipairs(found) do
@@ -357,7 +394,10 @@ local commands: {string:Flags.Command} = {
       if got.set["--full"] == true then
         show_all(found)
       else
-        for _, todo in ipairs(found) do print_line(todo) end
+        for _, todo in ipairs(found) do
+          print_line(todo)
+          if got.set["--blocked"] == true then print("    blocked by " .. todo.blocked_by) end
+        end
       end
       return 0
     end,
@@ -546,25 +586,59 @@ local commands: {string:Flags.Command} = {
   },
   triage = {
     about = "Set an item's work group, impact and effort; `cosmic todos rank` orders by them.",
-    usage = "--group G --impact 1-5 --effort S|M|L [--note T] [--part-of L] [--blocked-by X] <title>",
+    usage = "--group G --impact 1-5 --effort S|M|L [--note T] [--part-of L] [--blocked-by X | --unblock] <title>; or --unblock <title>",
     spec = {
       ["--overlay"] = DIR,
-      ["--group"] = { value = "group", required = true, about = "see `cosmic todos groups`" },
-      ["--impact"] = { value = "1-5", required = true, about = "1 a nuisance to 5 blocks work for everyone" },
-      ["--effort"] = { value = "size", required = true, choices = { "S", "M", "L" }, about = "S under an hour, M a PR, L several PRs" },
+      ["--group"] = { value = "group", about = "see `cosmic todos groups` (with --impact and --effort, unless only --unblock)" },
+      ["--impact"] = { value = "1-5", about = "1 a nuisance to 5 blocks work for everyone" },
+      ["--effort"] = { value = "size", choices = { "S", "M", "L" }, about = "S under an hour, M a PR, L several PRs" },
+      ["--unblock"] = { about = "clear the item's blocker (its PR landed); alone, it changes nothing else" },
       ["--note"] = { value = "text", about = "why it ranks so (up to 400 bytes)" },
       ["--part-of"] = { value = "label", about = "a label shared by the items one change or PR series would fix (see `cosmic todos clusters`)" },
       ["--blocked-by"] = { value = "title-or-pr", about = "an item title or PR that must land first" },
     },
     examples = {
       { line = "--group boot-stale-and-locks --impact 4 --effort M --note \"every thread waits 3 min\" build-readonly-file-runs-take-tree-lock", about = "triage one item" },
+      { line = "--unblock build-readonly-file-runs-take-tree-lock", about = "its blocker landed: clear it" },
     },
     run = function(got: Flags.Parsed): integer
       local impact = math.tointeger(tonumber(got.values["--impact"] or "") or 0) or 0
+      local unblock = got.set["--unblock"] == true
+      local given = (if got.values["--group"] ~= nil then 1 else 0 end) + (if got.values["--impact"] ~= nil then 1 else 0 end) +
+        (if got.values["--effort"] ~= nil then 1 else 0 end)
+      if unblock and got.values["--blocked-by"] ~= nil then
+        log:complain("--unblock clears the blocker and --blocked-by sets one: give one of them")
+        return Flags.REFUSED
+      end
+      if unblock and given == 0 and (got.values["--note"] ~= nil or got.values["--part-of"] ~= nil) then
+        log:complain("--unblock alone changes nothing else: add --group, --impact and --effort to set --note or --part-of")
+        return Flags.REFUSED
+      end
+      if given == 0 and not unblock then
+        log:complain("give --group, --impact and --effort, or --unblock alone; see `cosmic todos triage --help`")
+        return Flags.REFUSED
+      end
+      if given > 0 and given < 3 then
+        log:complain("--group, --impact and --effort go together: give all three")
+        return Flags.REFUSED
+      end
       return on_title(got, "triage", "triaged", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
-        return Todos.triage(db, dir_of(got), title, got.values["--group"] or "", impact,
-          got.values["--effort"] or "", got.values["--note"] or "",
-          got.values["--part-of"], got.values["--blocked-by"])
+        local count = 0
+        if given == 3 then
+          local triaged, why = Todos.triage(db, dir_of(got), title, got.values["--group"] or "", impact,
+            got.values["--effort"] or "", got.values["--note"] or "",
+            got.values["--part-of"], got.values["--blocked-by"])
+          if triaged == nil then return nil, why end
+          count = triaged
+        end
+        if unblock then
+          local cleared, why = Todos.unblock(db, dir_of(got), title)
+          if cleared == nil then return nil, why end
+          if given == 0 then
+            count = cleared
+          end
+        end
+        return count
       end)
     end,
   },
@@ -712,11 +786,13 @@ local commands: {string:Flags.Command} = {
       ["--path"] = { value = "pattern", about = "only files whose path contains this text" },
       ["--top"] = { value = "n", default = "40", about = "how many to show" },
       ["--check"] = { about = "reconcile: items whose TODO is gone or changed, done items whose TODO remains, and the oldest unlogged TODOs" },
+      ["--relink"] = { about = "with --check: point each item whose TODO changed at the changed TODO (see `relink`)" },
       ["--full"] = { about = "show the whole text of each TODO" },
     },
     examples = {
       { line = "--unlogged --oldest --top 20", about = "the oldest TODOs nobody tracks" },
       { line = "--pin", about = "TODOs that wait on a pin move or a release" },
+      { line = "--check --relink", about = "follow TODOs that changed in their file (a TODO moved to another file needs `relink --to`)" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
@@ -726,8 +802,13 @@ local commands: {string:Flags.Command} = {
         local _, _ = db:close()
         return Flags.FAILED
       end
+      if got.set["--relink"] == true and got.set["--check"] ~= true then
+        local _, _ = db:close()
+        log:complain("--relink goes with --check: `cosmic todos code --check --relink`")
+        return Flags.REFUSED
+      end
       if got.set["--check"] == true then
-        local status = reconcile(db, all)
+        local status = reconcile(db, dir_of(got), all, got.set["--relink"] == true)
         local _, _ = db:close()
         return status
       end
@@ -830,6 +911,83 @@ local commands: {string:Flags.Command} = {
         return Flags.UNDONE
       end
       print("logged " .. (got.values["--title"] or "") .. " for " .. key)
+      return 0
+    end,
+  },
+  relink = {
+    about = "Point an item at the code TODO it tracks now, after the TODO moved to another file or changed.",
+    usage = "[--to <key>] <title>",
+    spec = {
+      ["--overlay"] = DIR,
+      ["--to"] = { value = "key", about = "the TODO's key, as `code` prints it in braces (default: the TODO that reads like the item's)" },
+    },
+    examples = {
+      { line = "build-split-boot", about = "follow the TODO to where it reads alike now" },
+      { line = "--to 'build/y.tl#0123456789' build-split-boot", about = "name the TODO" },
+    },
+    run = function(got: Flags.Parsed): integer
+      local title = title_arg(got, "relink")
+      if title == nil then return Flags.REFUSED end
+      local rows = code_rows()
+      if rows == nil then return Flags.FAILED end
+      local db = open(got)
+      if db == nil then return Flags.FAILED end
+      local found, why = Todos.find(db, title)
+      local logged, lwhy = logged_by_key(db)
+      if found == nil or logged == nil then
+        local _, _ = db:close()
+        log:complain(tostring(why or lwhy))
+        return Flags.FAILED
+      end
+      local item = found[1]
+      if item == nil then
+        local _, _ = db:close()
+        log:complain("no item " .. title)
+        return Flags.UNDONE
+      end
+      local old = item.code_ref
+      if old == nil or old == "" then
+        local _, _ = db:close()
+        log:complain(title .. " tracks no code TODO; `cosmic todos promote` makes one that does")
+        return Flags.UNDONE
+      end
+      local target = got.values["--to"]
+      if target == nil then
+        local at = Code.state(rows, old, Todos.alike, item.what)
+        local row = at.row
+        if at.state == "present" then
+          local _, _ = db:close()
+          log:complain(title .. " already follows " .. old .. ", which is in the tree")
+          return Flags.UNDONE
+        end
+        if at.state ~= "changed" or row == nil then
+          local _, _ = db:close()
+          log:complain("no TODO reads like " .. title .. " any more; name the one it tracks with --to <key>, or `cosmic todos done` it")
+          return Flags.UNDONE
+        end
+        target = row.key
+      elseif Code.find(rows, target) == nil then
+        local _, _ = db:close()
+        log:complain("no code TODO with key " .. target .. "; `cosmic todos code <words>` lists them")
+        return Flags.UNDONE
+      end
+      local other = logged[target]
+      if other ~= nil and other ~= title then
+        local _, _ = db:close()
+        log:complain(target .. " is already tracked by " .. other)
+        return Flags.UNDONE
+      end
+      local moved, moved_why = Todos.relink(db, dir_of(got), title, target)
+      local _, _ = db:close()
+      if moved == nil then
+        log:complain(tostring(moved_why))
+        return Flags.FAILED
+      end
+      if moved == 0 then
+        log:complain(title .. " already follows " .. target)
+        return Flags.UNDONE
+      end
+      print("relinked " .. title .. " from " .. old .. " to " .. target)
       return 0
     end,
   },

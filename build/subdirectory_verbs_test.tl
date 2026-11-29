@@ -11,8 +11,10 @@ local build_paths = require("build.paths")
 local invoke = require("build.invoke")
 
 -- `store`: the verbs, run in this process, read every module's docs.
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 Test.policy{
-  grants = { { path = "o/cosmic.db", letters = "r" } },
+  grants = { { path = "build", letters = "r" }, { path = "o/cosmic.db", letters = "r" } },
   env = { "COSMIC_TREE" },
 }
 

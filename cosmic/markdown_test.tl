@@ -1,5 +1,6 @@
 --- [`cosmic.markdown`]: the blocks and inline forms it reads, and that
 --- hostile text never becomes script, an attribute or a loaded resource.
+local Clock = require("cosmic.clock")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
 local String = require("cosmic.string")
@@ -127,18 +128,51 @@ local function test_deep_nesting_stays_text_and_does_not_overflow()
   assert(#render(table.concat(list, "\n")) > 0)
 end
 
---- `text` repeated up to `size` bytes, rendered: a run that grows with the square of its size runs into the test's timeout.
-local function timed(text: string, size: integer): string
-  return render(text:rep(size // #text))
+local SMALL, LARGE, ATTEMPTS = 4000, 64000, 3
+local SMALL_RUNS, LARGE_RUNS = 3, 1
+local LIMIT = 64
+local FLOOR_NS = 100000
+local GIVE_UP_NS = 500000000
+
+--- Nanoseconds of CPU time to render `text` repeated up to `size` bytes; the fastest of `runs`. CPU time, not elapsed
+--- time, so a loaded runner does not count the stretches in which it ran something else.
+local function nanoseconds(text: string, size: integer, runs: integer): integer
+  local input = text:rep(size // #text)
+  local best = math.maxinteger
+  for _ = 1, runs do
+    local start = Clock.cpu_ns()
+    local _ = render(input)
+    best = math.min(best, Clock.cpu_ns() - start)
+  end
+  return best
 end
 
+--- Rendering sixteen times the text takes about sixteen times as long, not 256. `LIMIT` is the middle of the two on a
+--- log scale, so a quarter of the work turning quadratic, or four times the cost of the linear work, fails. One slow
+--- run (a pause in the collector) can still skew a measurement, so a piece passes on the first of `ATTEMPTS`
+--- measurements under the limit; real superlinear work fails every one of them. The small size is the fastest of
+--- `SMALL_RUNS` runs and the large size is `LARGE_RUNS` run, so a pass costs under a second on a development machine and
+--- a loaded runner stays inside the test's 10 s timeout. Noise on either size only raises the ratio, and the next attempt
+--- corrects it. The small size is 4000 bytes, so a quadratic term under about a quarter of the linear cost at that size
+--- can pass. `FLOOR_NS` keeps a piece that renders in microseconds from dividing by noise. A large run past `GIVE_UP_NS`
+--- ends the attempts, so quadratic work fails with its ratios instead of running into the test's timeout.
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
-      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n" }) do
-    local _ = timed(piece, 200000)
+      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* " }) do
+    local seen = {}
+    local ok = false
+    for _ = 1, ATTEMPTS do
+      local small = math.max(nanoseconds(piece, SMALL, SMALL_RUNS), FLOOR_NS)
+      local large = nanoseconds(piece, LARGE, LARGE_RUNS)
+      seen[#seen + 1] = ("%.1fx"):format(large / small)
+      if large < small * LIMIT then
+        ok = true
+        break
+      end
+      if large > GIVE_UP_NS then break end
+    end
+    assert(ok, ("%q: %dx the text took %s as long"):format(piece, LARGE // SMALL, table.concat(seen, ", ")))
   end
-  assert(#timed("[a](b)", 200000) > 0)
-  assert(#timed("*a* ", 200000) > 0)
   -- Many nested pairs at once: tags are joined once, not rebuilt per pair.
   local n = 60000
   assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)

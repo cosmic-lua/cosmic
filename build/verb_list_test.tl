@@ -7,6 +7,16 @@
 
 local Cli = require("cosmic.cli")
 local verb_list = require("build.verb_list")
+local Test = require("cosmic.test")
+
+--- The worker starts with every module of the tree it loads, one grant each,
+--- and a start takes 512 at most: the directory of cosmic/agent stands for
+--- its files, which keeps the count under that as the agent grows.
+Test.policy{
+  grants = {
+    { path = "cosmic/agent", letters = "r" },
+  },
+}
 
 --- The verbs that run code -- a file, a chunk, `--version` -- which no
 --- module of the list holds, and `help`, which build/dispatch.tl holds

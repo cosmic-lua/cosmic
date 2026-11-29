@@ -134,12 +134,18 @@ local function test_a_start_takes_as_many_grants_as_a_sandbox_unveils_paths_less
   assert(Fs.mkdirs(tmp .. "/many"))
   local most = confine.unveil_max - 1
   --- `count` grants: the program and the directory, and a file each of the rest.
+  --- The files are made once, the list is copied once.
+  local written = 0
   local function grants(count: integer): {Sandbox.Grant}
-    local out = at.grants
+    local out: mut {Sandbox.Grant} = {}
+    for _, grant in ipairs(at.grants) do out[#out + 1] = grant end
     for i = 1, count - 2 do
       local path = tmp .. "/many/f" .. tostring(i)
-      assert(Fs.write(path, "x"))
-      out = ChildPolicy.with(out, { path = path, letters = "r" })
+      if i > written then
+        assert(Fs.write(path, "x"))
+        written = i
+      end
+      out[#out + 1] = { path = path, letters = "r" }
     end
     return out
   end

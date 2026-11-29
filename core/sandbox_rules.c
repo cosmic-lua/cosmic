@@ -792,21 +792,27 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, int count
 int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   message[0] = '\0';
   size_t length = strlen(text);
-  char *copy = malloc(length + 1);
-  if (copy == NULL) {
+  /* The grants end each with a newline: no more than that many, in arrays
+   * made with the copy of the text, which `block` frees. */
+  size_t most = 1;
+  for (const char *at_newline = text; (at_newline = strchr(at_newline, '\n')) != NULL; at_newline++) most++;
+  size_t header = most * (sizeof(char *) + sizeof(unsigned));
+  char *block = malloc(header + length + 1);
+  if (block == NULL) {
     snprintf(message, room, "no memory for the grants");
     return ENOMEM;
   }
+  const char **paths = (const char **)block;
+  unsigned *letters = (unsigned *)(paths + most);
+  char *copy = block + header;
   memcpy(copy, text, length + 1);
-  const char *paths[GRANT_MAX];
-  unsigned letters[GRANT_MAX];
   int count = 0;
   bool runs = false;
   char *at = copy;
   static const char order[] = "rwxcu";
   while (*at != '\0') {
     if (count >= GRANT_MAX) {
-      free(copy);
+      free(block);
       snprintf(message, room, "more than %d grants", GRANT_MAX);
       return E2BIG;
     }
@@ -826,7 +832,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     }
     if (held == 0 || end == NULL || end == at + 1 || *end != ':' || size == 0 ||
         size > (unsigned long long)(copy + length - (end + 1)) || end[1 + size] != '\n') {
-      free(copy);
+      free(block);
       snprintf(message, room, "grant %d is not \"<letters> <length>:<path>\" and a newline",
                count + 1);
       return EINVAL;
@@ -842,7 +848,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
   if (abi < 1) {
     int number = abi < 0 ? errno : ENOSYS;
-    free(copy);
+    free(block);
     snprintf(message, room, "Landlock is not available here (%s)",
              cosmic_errno_describe(number, NULL));
     return number;
@@ -853,7 +859,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   long made = syscall(SYS_landlock_create_ruleset, &attr, sizeof attr.handled_access_fs, 0);
   if (made < 0) {
     int number = errno;
-    free(copy);
+    free(block);
     snprintf(message, room, "landlock_create_ruleset: %s", cosmic_errno_describe(number, NULL));
     return number;
   }
@@ -880,11 +886,11 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     if (number != 0) {
       close(ruleset);
       snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
-      free(copy);
+      free(block);
       return number;
     }
   }
-  free(copy);
+  free(block);
   int failure = 0;
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) failure = errno;
   if (!failure && syscall(SYS_landlock_restrict_self, ruleset, 0) != 0) failure = errno;
@@ -956,7 +962,7 @@ int read_rlimits (lua_State *L, int table, int arg, struct spawn_rlimit *into) {
 }
 
 /* The grants the list at stack index `list` holds, as paths and letter
- * sets, into arrays of GRANT_MAX: how many. The strings stay alive in the
+ * sets, into arrays of room for as many as the list holds, up to GRANT_MAX: how many. The strings stay alive in the
  * list, which the caller keeps on the stack. */
 int read_grants (lua_State *L, int list, int arg, const char **paths, unsigned *letters) {
   int count = 0;
@@ -1268,8 +1274,8 @@ COSMIC_SYSCALL(restrict_self, 2) {
   unsigned promise_bits = 0;
   struct spawn_rlimit rlimits[SPAWN_RLIMIT_MAX];
   int rlimit_count = 0;
-  const char *grant_paths[GRANT_MAX];
-  unsigned grant_letters[GRANT_MAX];
+  const char **grant_paths;
+  unsigned *grant_letters;
   int grant_count = 0;
   lua_pushliteral(L, "promises");
   lua_rawget(L, 1);
@@ -1287,7 +1293,14 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_pushliteral(L, "grants");
   lua_rawget(L, 1);
   if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "grants must be a list");
-  grant_count = read_grants(L, lua_gettop(L), 1, grant_paths, grant_letters);
+  lua_Integer granted = (lua_Integer)lua_rawlen(L, -1);
+  if (granted > GRANT_MAX) return luaL_argerror(L, 1, "too many grants");
+  /* Room for them in a userdata above the list, which Lua frees. */
+  size_t grant_room = (size_t)granted + 1;
+  char *grant_block = lua_newuserdatauv(L, grant_room * (sizeof(char *) + sizeof(unsigned)), 0);
+  grant_paths = (const char **)grant_block;
+  grant_letters = (unsigned *)(grant_paths + grant_room);
+  grant_count = read_grants(L, lua_gettop(L) - 1, 1, grant_paths, grant_letters);
   /* The grants stay on the stack: their strings are what the paths point at. */
   lua_pushliteral(L, "seatbelt");
   lua_rawget(L, 1);

@@ -528,13 +528,14 @@
         },
         # eval/ is a project of its own, built and tested on the pinned
         # driver in place (eval/README.md), as cosmic's own build leaves it
-        # out: its format check and its tests. COSMIC_TREE holds the driver
+        # out: its format check and its tests, on a checked run
+        # (`--check-types`, as the `narrowing` job runs the root's). COSMIC_TREE holds the driver
         # to eval/, not the checkout around it.
         {
           name: "check eval/ on the pinned driver",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push'",
           env: {COSMIC_TREE: "."},
-          run: "cd ../eval && cosmic-driver fix --check . && cosmic-driver test",
+          run: "cd ../eval && cosmic-driver fix --check . && cosmic-driver test --check-types",
         },
         {
           name: "build release Cosmic",

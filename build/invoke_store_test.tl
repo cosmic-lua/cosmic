@@ -6,9 +6,11 @@ local invoke = require("build.invoke")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- `help` reads every module's docs through [`Store.databases()`], and a
 --- test here counts the databases it returns. Without `store`, it raises.
-Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
+Test.policy{ grants = { { path = "build", letters = "r" }, { path = "o/cosmic.db", letters = "r" } } }
 
 --- A verb's output and exit come back as a started binary's would.
 local function test_a_run_captures_a_verbs_output(tmp: string)
