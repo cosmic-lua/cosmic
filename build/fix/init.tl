@@ -1015,8 +1015,12 @@ end
 --- would, writes the file, and checks its links as written; "check"
 --- lists each such span in `would` and writes nothing. With no mode,
 --- no span is looked at.
+---
+--- What a file's links read of its parse is `facts` of it, else what `recall` gives for its text as read now, else a
+--- parse of it again.
 function fix.links(context: link_resolve.Context, files: {string}, mode?: string,
-                   facts?: {string: links.Facts}, kept?: fix.LinkMemo): fix.Linked
+                   facts?: {string: links.Facts}, kept?: fix.LinkMemo,
+                   recall?: function(file: string, source: string): links.Facts?): fix.Linked
   local known: {string: links.Facts} = facts or {}
   -- A path the tree ignores is no link's target. Only this layer asks: `context` is the build's, and a copy is enough.
   local left_alone = ignored.of(context.root, ignored_notice)
@@ -1070,8 +1074,10 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
       local said: Said = { out = #out, would = #would, redefined = #redefined, unchecked = resolver.unchecked,
         trouble = resolver.trouble }
       if memo ~= nil then resolver.heard = {} end
+      local given = known[file]
+      if given == nil and recall ~= nil then given = recall(file, source) end
       if mode ~= nil then
-        local linked = SyntaxLinks.rewrite(resolver, file, absolute, kind, source, known[file])
+        local linked = SyntaxLinks.rewrite(resolver, file, absolute, kind, source, given)
         if linked.source ~= source and mode == "check" then
           for _, line in ipairs(linked.linked) do
             would[#would + 1] = line
@@ -1095,7 +1101,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
           end
         end
       end
-      for _, line in ipairs(SyntaxLinks.check(resolver, file, absolute, kind, source, known[file])) do
+      for _, line in ipairs(SyntaxLinks.check(resolver, file, absolute, kind, source, given)) do
         out[#out + 1] = line
       end
       if memo ~= nil then
@@ -1349,8 +1355,10 @@ local record Fix
   -- The C ([`lay_out_c`]).
   mut c_files?: {string}
 
-  -- The Teal ([`lay_out_teal`]).
+  -- The Teal ([`lay_out_teal`]). `facts` holds what the links read only of a file whose read the read memo does not keep;
+  -- the links read the others back from the memo, by `read_salt` ([`recall_reads`]).
   mut facts?: {string: links.Facts}
+  mut read_salt?: string
   mut ready?: {string: {near.Candidate}}
   mut plurals?: {string: tree_checks.Plurals}
 
@@ -1761,7 +1769,8 @@ local function lay_out_teal(ctx: Fix)
       if text ~= nil then held = ReadMemo.decode(text, source) end
     end
     if source ~= nil and held ~= nil and laid.format(kept, source, file).text == source then
-      FixRead.take(file, source, held, facts, ready, plurals)
+      -- What its links read stays in the memo until the links ask ([`recall_reads`]).
+      FixRead.take(file, source, held, {}, ready, plurals)
     elseif source == nil then
       failures[#failures + 1] = read_trouble or file .. ": not read"
     else
@@ -1785,6 +1794,7 @@ local function lay_out_teal(ctx: Fix)
         local made = FixRead.off(file, chunk, text, facts, ready, plurals)
         if reads_kept and plurals ~= nil and done.state == "laid" then
           check_memo.put(assert(memo), READS, read_key, ReadMemo.encode(made))
+          facts[file] = nil
         end
       end
     end
@@ -1803,6 +1813,7 @@ local function lay_out_teal(ctx: Fix)
   ctx.failures = failures
   ctx.changed = changed
   ctx.facts = facts
+  if reads_kept then ctx.read_salt = read_salt end
   ctx.ready = ready
   ctx.plurals = plurals
 end
@@ -2091,6 +2102,33 @@ local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   return memo, { db = memo, salt = salt }
 end
 
+--- What the links read of a Teal file, from the read memo ([`lay_out_teal`]) by `salt`, for the text the links read:
+--- the parse of each file of a tree, held from the layout to the links, is some 100 MB, and the checks of the tree
+--- fork copies of the process between the two, each of which would carry it. Nil where the memo is not kept or does not
+--- open, and for a file it does not hold; the second result closes the memo where this opened it. The read memo is a table of the file
+--- [`link_memo`] opens: `open`, when given, is that handle, since a second one would wait on its writes for good.
+local type Recall = function(file: string, source: string): links.Facts?
+local function recall_reads(root: string, salt?: string, open?: Sqlite.Handle): Recall?, function()
+  if salt == nil then return nil, function() end end
+  local found: Sqlite.Handle? = open
+  if found == nil then
+    local opened, _ = Sqlite.open(build_paths.resolve(root).translate_check)
+    found = opened
+  end
+  if found == nil then return nil, function() end end
+  local db = found
+  return function(file: string, source: string): links.Facts?
+    local text = check_memo.peek(db, READS, check_memo.key(salt, "tl", file .. "\0" .. source))
+    local read = if text ~= nil then ReadMemo.decode(text, source) else nil end
+    if read == nil then return nil end
+    return SyntaxLinks.facts_of(read.settled, source)
+  end, function()
+    if open == nil then
+      local _, _ = db:close()
+    end
+  end
+end
+
 --- Every link, once the files are as the run leaves them. What a link
 --- names is read from the project's databases, rebuilt first so a
 --- narrowed run sees the tree as it stands; over the whole tree, the
@@ -2146,8 +2184,10 @@ local function check_links(ctx: Fix)
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
     end
+    local reads, close_reads = recall_reads(root, ctx.read_salt, memo)
     linked_out = fix.links(source.context, linked, if ctx.checking == true then "check" else "write" end, ctx.facts,
-      kept)
+      kept, reads)
+    close_reads()
     if memo ~= nil then
       check_memo.finish(memo, "links", nil, not whole)
       local _, _ = memo:close()
