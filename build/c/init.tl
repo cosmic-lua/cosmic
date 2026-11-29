@@ -793,6 +793,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           for _, handle in ipairs(running) do
             local _, _ = handle:close()
             local stopped = held_in(which, handle)
+            which[handle] = nil
             results[stopped] = { file = nth(files, nth(jobs, stopped).file), trouble = trouble }
           end
           running = {}
@@ -819,6 +820,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           if job.analyze ~= true and store ~= nil and made_key ~= nil and made_findings ~= nil and unit ~= nil then
             check_memo.put(store, "c", made_key, encoded(made_findings, unit))
           end
+          -- A finished handle keeps its Result, whose dump can be tens of megabytes: let it go.
+          which[done] = nil
           local still: mut {Child.Handle} = {}
           for _, handle in ipairs(running) do
             if handle ~= done then still[#still + 1] = handle end
