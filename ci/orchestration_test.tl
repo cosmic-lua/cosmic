@@ -813,7 +813,7 @@ local function test_a_fixture_limit_covers_its_longest_step_bound(tmp: string)
   local driven: {string:boolean} = {
     fixed_point = true, performance = true, self_driven = true, self_rebuild = true,
   }
-  for _, entry in ipairs((assert(Fs.list("fixtures")))) do
+  for _, entry in ipairs((assert(Fs.list("ci/fixtures")))) do
     local name = entry:match("^(.*)_test%.tl$")
     if name ~= nil and driven[name] == nil then
       local code = code_of(name)
