@@ -564,6 +564,7 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   for _, line in ipairs(tree_checked.untyped(root, memo, nil, paths)) do
     findings[#findings + 1] = "untyped: " .. line
   end
+  tree_checked.release()
   if memo ~= nil then
     local _, _ = memo:close()
   end
