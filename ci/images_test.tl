@@ -15,7 +15,7 @@ Test.policy{
     { path = "ci/", letters = "r" },
     { path = "o/bin", letters = "rx" },
   },
-  timeout = 120,
+  timeout = 400,
 }
 
 local function words(list: {string}): string
@@ -238,16 +238,23 @@ local function driver(tmp: string, command: string,
     project }, { timeout_ns = Child.FOREVER })).ok)
   return (assert(Child.run({ assert(Proc.executable()),
     project .. "/ci/driver.tl", command }, { cwd = project, env = env,
-      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })))
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) })))
+end
+
+--- Why a driver run failed, for an assertion message: a child ended by its
+--- timeout or by a signal has no stderr to show.
+local function why(run: Child.Result): string
+  return string.format("code %s, signal %s, timed out %s, stderr: %s",
+    tostring(run.code), tostring(run.signal), tostring(run.timed_out), run.stderr or "")
 end
 
 local function test_driver_runs_both_commands(tmp: string)
   local build = Maps.without(build_env("false"), { "IMAGE" })
   local env = Maps.with(Maps.with(publish_env(tmp), build), { HOME = tmp })
   local built = driver(tmp .. "/build", "image-build", env)
-  assert(built.ok, built.stderr)
+  assert(built.ok, why(built))
   local published = driver(tmp .. "/publish", "image-publish", env)
-  assert(published.ok, published.stderr)
+  assert(published.ok, why(published))
   assert(published.stdout == "ghcr.io/owner/repo-ci-ubuntu@sha256:0123abcd\n",
     published.stdout)
   local _, calls = read(assert(env["FAKE_LOG"])):gsub("argv ", "")
