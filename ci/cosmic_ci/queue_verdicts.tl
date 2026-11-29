@@ -298,7 +298,9 @@ local function modes_of(host: Github.Host, repository: string, sha: string, path
   local listed, _ = TREE_ROW:decode_into((pages or {})[1] or "")
   if listed == nil or listed.truncated ~= false or listed.tree == nil then return nil end
   local wanted: mut {string:boolean} = {}
-  for _, path in ipairs(paths) do wanted[path] = true end
+  for _, path in ipairs(paths) do
+    wanted[path] = true
+  end
   local modes: mut {string:string} = {}
   for _, item in ipairs(listed.tree) do
     local entry, _ = TREE_ENTRY:into(item)
@@ -596,7 +598,9 @@ local function column(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value}): 
   local rows, trouble = db:rows(sql, values)
   if rows == nil then return nil, tostring(trouble) end
   local out: mut {string} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = row:as_text(1) or "" end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = row:as_text(1) or ""
+  end
   return out, ""
 end
 
@@ -639,7 +643,9 @@ local function merged(into: string, from: string): integer?, string
         if shared == nil then return nil, shared_trouble end
         if #shared > 0 then
           local names: mut {string} = {}
-          for i, each in ipairs(shared) do names[i] = quoted(each) end
+          for i, each in ipairs(shared) do
+            names[i] = quoted(each)
+          end
           local list = table.concat(names, ", ")
           local ok, why = db:run("INSERT OR REPLACE INTO main." .. quoted(name) .. " (" .. list ..
               ") SELECT " .. list .. " FROM queue." .. quoted(name))
@@ -906,7 +912,9 @@ function QueueVerdicts.head(env: {string:string}, host: Github.Host): integer
   else
     lines[#lines + 1] = "the pull request's branch is at " .. pull.head.sha
   end
-  for _, line in ipairs(lines) do Github.say(host, line) end
+  for _, line in ipairs(lines) do
+    Github.say(host, line)
+  end
   return 0
 end
 

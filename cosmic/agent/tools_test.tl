@@ -30,7 +30,9 @@ end
 
 local function names(tools: {Tools.Tool}): string
   local out: mut {string} = {}
-  for _, t in ipairs(tools) do out[#out + 1] = t.name end
+  for _, t in ipairs(tools) do
+    out[#out + 1] = t.name
+  end
   return table.concat(out, " ")
 end
 

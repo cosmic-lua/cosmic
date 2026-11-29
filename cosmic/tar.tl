@@ -556,7 +556,9 @@ local class EntryReader is Tar.Reader
         elseif typeflag == "x" then
           pax_local = parse_pax(data)
         else
-          for key, value in pairs(parse_pax(data)) do self.pax_global[key] = value end
+          for key, value in pairs(parse_pax(data)) do
+            self.pax_global[key] = value
+          end
         end
       else
         local f, ftrouble = parse_header(block, long_name, long_link, pax_local, self.pax_global)

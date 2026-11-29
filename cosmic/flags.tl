@@ -446,7 +446,9 @@ end
 --- `names` in order, as a list of its own.
 local function sorted(names: {string}): {string}
   local out: mut {string} = {}
-  for _, name in ipairs(names) do out[#out + 1] = name end
+  for _, name in ipairs(names) do
+    out[#out + 1] = name
+  end
   table.sort(out)
   return out
 end
@@ -454,7 +456,9 @@ end
 --- The keys of `map`, in no order.
 local function keys<V>(map: {string:V}): {string}
   local out: mut {string} = {}
-  for key in pairs(map) do out[#out + 1] = key end
+  for key in pairs(map) do
+    out[#out + 1] = key
+  end
   return out
 end
 
@@ -515,7 +519,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
     local entry = spec[spec_name]
     if not (entry is Flags.Option and entry.moved ~= nil) then known[#known + 1] = name end
   end
-  for _, name in ipairs(also) do known[#known + 1] = name end
+  for _, name in ipairs(also) do
+    known[#known + 1] = name
+  end
   -- Whether the spec names an option that begins with a digit ("-1"), which then is what such a word is.
   local digits = false
   for name in pairs(named) do
@@ -808,7 +814,9 @@ local function measures(rows: {Row}): {Measure}
     local whole = about == "" or about:find("\n", 1, true) ~= nil or about:find("%S") == nil
     local words: mut {integer} = {}
     if not whole then
-      for word in about:gmatch("%S+") do words[#words + 1] = columns(word) end
+      for word in about:gmatch("%S+") do
+        words[#words + 1] = columns(word)
+      end
     end
     out[i] = { head = columns(row.head), whole = whole, first = if whole then 0 else columns(about) end,
       words = words }
@@ -919,7 +927,9 @@ local function option_rows(spec: {string:boolean | Flags.Option}): {Row}
     local head = name
     if entry is Flags.Option and entry.aliases ~= nil and #entry.aliases > 0 then
       local spellings: mut {string} = {}
-      for _, alias in ipairs(entry.aliases) do spellings[#spellings + 1] = alias end
+      for _, alias in ipairs(entry.aliases) do
+        spellings[#spellings + 1] = alias
+      end
       spellings[#spellings + 1] = name
       table.sort(spellings, function(a: string, b: string): boolean
         local long_a, long_b = a:sub(2, 2) == "-", b:sub(2, 2) == "-"
@@ -992,7 +1002,9 @@ local function usage_of(command: Flags.Command): string
   local listed = typed_subcommands(command)
   if #listed > 0 then
     local words: mut {string} = {}
-    for _, pair in ipairs(listed) do words[#words + 1] = pair.word end
+    for _, pair in ipairs(listed) do
+      words[#words + 1] = pair.word
+    end
     return "<" .. table.concat(words, "|") .. "> ..."
   end
   return if next(command.spec or {}) ~= nil then "[options]" else "" end
@@ -1082,10 +1094,14 @@ function Flags.help(command: Flags.Command, name: string, width?: integer): stri
   end
   -- A subcommand typed by no word runs when the line names none, so its options are shown with the command's own.
   local spec: mut {string: boolean | Flags.Option} = {}
-  for option_name, option in pairs(command.spec or {}) do spec[option_name] = option end
+  for option_name, option in pairs(command.spec or {}) do
+    spec[option_name] = option
+  end
   for _, sub in pairs(command.subcommands or {}) do
     if sub.typed == "" then
-      for option_name, option in pairs(sub.spec or {}) do spec[option_name] = option end
+      for option_name, option in pairs(sub.spec or {}) do
+        spec[option_name] = option
+      end
     end
   end
   local parts: mut {string} = { Flags.usage(command, name) }
@@ -1231,7 +1247,9 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   local titles: mut {string} = {}
   local every: mut {Row} = {}
   local any_options = false
-  for name in pairs(commands) do names[#names + 1] = name end
+  for name in pairs(commands) do
+    names[#names + 1] = name
+  end
   -- The commands the caller orders come first, in its order.
   local listed: mut {string: integer} = {}
   for place, name in ipairs(documented and documented.order or {}) do
@@ -1288,7 +1306,9 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   local function section(heading: string, rows: {Row})
     lines[#lines + 1] = ""
     lines[#lines + 1] = heading .. ":"
-    for _, line in ipairs(row_lines(rows, width, wrap)) do lines[#lines + 1] = line end
+    for _, line in ipairs(row_lines(rows, width, wrap)) do
+      lines[#lines + 1] = line
+    end
   end
   for _, title in ipairs(titles) do
     section(title, sections[title] or {})
@@ -1471,7 +1491,9 @@ local function docs_answer(argv: {string}, from: integer, program: string, comma
     return nil, "docs: " .. answer.said
   end
   local lines: mut {string} = {}
-  for _, line in ipairs(answer.lines) do lines[#lines + 1] = line end
+  for _, line in ipairs(answer.lines) do
+    lines[#lines + 1] = line
+  end
   while lines[#lines] == "" do lines[#lines] = nil end
   return { code = 0, help = table.concat(lines, "\n") }, ""
 end
@@ -1684,7 +1706,9 @@ function Flags.dispatch(argv: {string}, from: integer,
         local typed = command.typed or other
         held[#held + 1] = if typed ~= "" then typed else other end
       end
-      for other in pairs(topics) do held[#held + 1] = other end
+      for other in pairs(topics) do
+        held[#held + 1] = other
+      end
       local what = if next(topics) ~= nil then "no such command or topic: " else "no such command: " end
       return nil, what .. asked .. meant(asked, held)
     end

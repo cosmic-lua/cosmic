@@ -25,7 +25,9 @@ end
 local function run(words: {string}, token?: string): Ran
   local out, err: mut {string}, mut {string} = {}, {}
   local argv: mut {string} = { "mcp" }
-  for _, w in ipairs(words) do argv[#argv + 1] = w end
+  for _, w in ipairs(words) do
+    argv[#argv + 1] = w
+  end
   local code = verb.run(argv, {
     out = function(text: string): boolean, string
       out[#out + 1] = text
@@ -96,7 +98,9 @@ local function test_it_prints_what_a_server_over_http_answers()
       local url = "http://127.0.0.1:" .. tostring(at.port) .. "/mcp"
       local function asked(words: {string}, token?: string): Ran
         local all: mut {string} = {}
-        for _, w in ipairs(words) do all[#all + 1] = w end
+        for _, w in ipairs(words) do
+          all[#all + 1] = w
+        end
         for _, w in ipairs({ "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }) do
           all[#all + 1] = w
         end

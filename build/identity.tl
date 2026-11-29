@@ -342,7 +342,9 @@ local function seed_paths(root: string): {string}?, string
   local listed, trouble = Fs.read(path)
   if listed == nil then return nil, "seed list: " .. tostring(trouble) end
   local paths: mut {string} = {}
-  for line in listed:gmatch("[^\n]+") do paths[#paths + 1] = line end
+  for line in listed:gmatch("[^\n]+") do
+    paths[#paths + 1] = line
+  end
   return paths, ""
 end
 
@@ -487,7 +489,9 @@ local function requires_in(db: Database): function(string): {string}?, string
     local found = all[name]
     local required: mut {string} = {}
     if found ~= nil then
-      for i, item in ipairs(found) do required[i] = item end
+      for i, item in ipairs(found) do
+        required[i] = item
+      end
     end
     return required, ""
   end
@@ -594,14 +598,18 @@ local compiler_roots: {string} = {
 function identity.compiler_modules(requires: function(string): {string}?, string): {string}?, string
   local reached: mut {string:boolean} = {}
   local stack: mut {string} = {}
-  for _, name in ipairs(compiler_roots) do stack[#stack + 1] = name end
+  for _, name in ipairs(compiler_roots) do
+    stack[#stack + 1] = name
+  end
   while #stack > 0 do
     local name = table.remove(stack)
     if name ~= nil and reached[name] ~= true then
       reached[name] = true
       local required, trouble = requires(name)
       if required == nil then return nil, trouble end
-      for _, next_name in ipairs(required) do stack[#stack + 1] = next_name end
+      for _, next_name in ipairs(required) do
+        stack[#stack + 1] = next_name
+      end
     end
   end
   local names: mut {string} = {}
@@ -703,10 +711,14 @@ local writer_left_out <const>: {string:string} = {
 --- to the roots' requires.
 function identity.writer_modules(requires: function(string): {string}?, string): {string}?, string
   local roots: mut {string:boolean} = {}
-  for _, name in ipairs(writer_roots) do roots[name] = true end
+  for _, name in ipairs(writer_roots) do
+    roots[name] = true
+  end
   local reached: mut {string:boolean} = {}
   local stack: mut {string} = {}
-  for _, name in ipairs(writer_roots) do stack[#stack + 1] = name end
+  for _, name in ipairs(writer_roots) do
+    stack[#stack + 1] = name
+  end
   while #stack > 0 do
     local name = table.remove(stack)
     if name ~= nil and reached[name] ~= true then
@@ -721,7 +733,9 @@ function identity.writer_modules(requires: function(string): {string}?, string):
     end
   end
   local names: mut {string} = {}
-  for name in pairs(reached) do names[#names + 1] = name end
+  for name in pairs(reached) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return names, ""
 end
@@ -730,7 +744,9 @@ end
 --- the roots' requires to.
 function identity.writer_left_out(): {string:string}
   local copy: mut {string:string} = {}
-  for name, why in pairs(writer_left_out) do copy[name] = why end
+  for name, why in pairs(writer_left_out) do
+    copy[name] = why
+  end
   return copy
 end
 

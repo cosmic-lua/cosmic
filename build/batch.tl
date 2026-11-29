@@ -95,7 +95,9 @@ local function run(argv: {string}, input?: string): Ran
   local path, missing = Proc.find(name, Env.get("PATH"))
   if path == nil then return { ok = false, out = "", err = tostring(missing) } end
   local full: mut {string} = { path }
-  for i = 2, #argv do full[#full + 1] = argv[i] end
+  for i = 2, #argv do
+    full[#full + 1] = argv[i]
+  end
   local result, failure = Child.run(full, { timeout_ns = TIMEOUT_NS, stdout = "capture",
     stderr = "capture", input = input })
   if result == nil then return { ok = false, out = "", err = tostring(failure) } end
@@ -104,7 +106,9 @@ end
 
 local function git(argv: {string}): Ran
   local full: mut {string} = { "git" }
-  for _, word in ipairs(argv) do full[#full + 1] = word end
+  for _, word in ipairs(argv) do
+    full[#full + 1] = word
+  end
   return run(full)
 end
 

@@ -207,7 +207,9 @@ local function address_of(ts: Tailscale.Client, word: string): string?, string
   local nodes: mut {Tailscale.Peer} = {}
   local me = status.self
   if me ~= nil then nodes[#nodes + 1] = me end
-  for _, peer in ipairs(status.peers) do nodes[#nodes + 1] = peer end
+  for _, peer in ipairs(status.peers) do
+    nodes[#nodes + 1] = peer
+  end
   for _, node in ipairs(nodes) do
     local name = node.dns_name:lower()
     if name == wanted or name:match("^[^.]*") == wanted or node.host_name:lower() == wanted then
@@ -234,14 +236,18 @@ end
 --- `list` as a JSON array, an empty one too.
 local function strings(list: {string}): {Json.Value}
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(list) do out[#out + 1] = item end
+  for _, item in ipairs(list) do
+    out[#out + 1] = item
+  end
   return Json.array(out)
 end
 
 --- `list` as a JSON array, an empty one too.
 local function values_of(list: {Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(list) do out[#out + 1] = item end
+  for _, item in ipairs(list) do
+    out[#out + 1] = item
+  end
   return Json.array(out)
 end
 
@@ -272,7 +278,9 @@ local function aligned(raw: {{string}}): string
   local lines: mut {{string}} = {}
   for _, columns in ipairs(raw) do
     local escaped: mut {string} = {}
-    for i, column in ipairs(columns) do escaped[i] = safe(column) end
+    for i, column in ipairs(columns) do
+      escaped[i] = safe(column)
+    end
     lines[#lines + 1] = escaped
   end
   local widths: mut {integer: integer} = {}
@@ -331,7 +339,9 @@ end
 --- are.
 local function status_json(status: Tailscale.Status): Json.Value
   local users: mut {string: Json.Value} = {}
-  for id, user in pairs(status.users) do users[tostring(id)] = user_json(user) end
+  for id, user in pairs(status.users) do
+    users[tostring(id)] = user_json(user)
+  end
   local peers: mut {Json.Value} = {}
   for _, peer in ipairs(status.peers) do
     local value = peer_json(peer)
@@ -379,7 +389,9 @@ local function show_status(to: verb.Io, complain: function(line: string), ts: Ta
     lines[#lines + 1] = peer_line(status, peer, reached(peer))
   end
   text[#text + 1] = aligned(lines)
-  for _, health in ipairs(status.health) do text[#text + 1] = "health: " .. safe(health) .. "\n" end
+  for _, health in ipairs(status.health) do
+    text[#text + 1] = "health: " .. safe(health) .. "\n"
+  end
   local wrote = bare.written(complain, to.out(table.concat(text)))
   return if wrote ~= bare.ok or running then wrote else bare.failed end
 end
@@ -407,7 +419,9 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
   end
   if parsed.set["--json"] == true then
     local caps: mut {string: Json.Value} = {}
-    for name, values in pairs(who.caps) do caps[name] = values_of(values) end
+    for name, values in pairs(who.caps) do
+      caps[name] = values_of(values)
+    end
     local node: {string: Json.Value} = {
       id = who.node.id, stable_id = who.node.stable_id, name = who.node.name, host_name = who.node.host_name,
       os = who.node.os, user_id = who.node.user_id, addresses = strings(who.node.addresses),
@@ -428,7 +442,9 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
   end
   if who.node.os ~= "" then lines[#lines + 1] = { "os", who.node.os } end
   local names: mut {string} = {}
-  for name in pairs(who.caps) do names[#names + 1] = name end
+  for name in pairs(who.caps) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     local values = assert(who.caps[name])
@@ -734,7 +750,9 @@ local function file_list(to: verb.Io, complain: function(line: string), ts: Tail
     return bare.written(complain, to.out(json_line(Json.array(list))))
   end
   local lines: mut {{string}} = {}
-  for _, file in ipairs(files) do lines[#lines + 1] = { tostring(file.size), file.name } end
+  for _, file in ipairs(files) do
+    lines[#lines + 1] = { tostring(file.size), file.name }
+  end
   return bare.written(complain, to.out(aligned(lines)))
 end
 

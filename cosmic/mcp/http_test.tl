@@ -108,7 +108,9 @@ end
 --- A hand-written POST to `url`.
 local function post(url: string, body: string, headers: {string: string}): Http.Body
   local all: mut {string: string} = { ["Content-Type"] = "application/json", Accept = "application/json, text/event-stream" }
-  for k, v in pairs(headers) do all[k] = v end
+  for k, v in pairs(headers) do
+    all[k] = v
+  end
   local got = assert(Http.request("POST", url, { timeout_ns = WAIT, headers = all, body = body }))
   return got
 end
@@ -121,10 +123,14 @@ local function test_the_handler_refuses_what_the_transport_refuses()
     local good = { ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/list" }
     assert(post(url, list, good).status == 200)
     local evil: mut {string: string} = { Origin = "https://evil.example" }
-    for k, v in pairs(good) do evil[k] = v end
+    for k, v in pairs(good) do
+      evil[k] = v
+    end
     assert(post(url, list, evil).status == 403, "a foreign origin is refused")
     local ok_origin: mut {string: string} = { Origin = "https://ok.example" }
-    for k, v in pairs(good) do ok_origin[k] = v end
+    for k, v in pairs(good) do
+      ok_origin[k] = v
+    end
     assert(post(url, list, ok_origin).status == 200)
     local no_version = post(url, list, { ["Mcp-Method"] = "tools/list" })
     assert(no_version.status == 400 and no_version.body:find("-32020", 1, true) ~= nil, no_version.body)
@@ -343,7 +349,9 @@ local function test_a_tool_asks_for_input_over_http_and_its_state_is_the_callers
     local state = result["requestState"]
     assert(state is string)
     local other: mut {string: string} = {}
-    for k, v in pairs(headers) do other[k] = v end
+    for k, v in pairs(headers) do
+      other[k] = v
+    end
     other["Authorization"] = "Bearer two"
     local stolen = post(url, '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"connect",' ..
         '"requestState":' .. Json.quote(state) .. ',"inputResponses":{"signin":{"action":"accept"}},' .. caps .. "}}", other)

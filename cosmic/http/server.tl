@@ -704,7 +704,9 @@ local function joined(headers: {string: string | {string}}, lower: string): stri
     if value is string then
       parts[#parts + 1] = value
     elseif value ~= nil then
-      for _, entry in ipairs(value) do parts[#parts + 1] = entry end
+      for _, entry in ipairs(value) do
+        parts[#parts + 1] = entry
+      end
     end
   end
   return table.concat(parts, ", ")
@@ -752,7 +754,9 @@ local function varied(headers: {string: string | {string}}, drop_length: boolean
     copy[vary] = if value == "" then "Accept-Encoding" else value .. ", Accept-Encoding" end
   else
     local list: mut {string} = {}
-    for i, entry in ipairs(value) do list[i] = entry end
+    for i, entry in ipairs(value) do
+      list[i] = entry
+    end
     list[#list + 1] = "Accept-Encoding"
     copy[vary] = list
   end
@@ -1200,8 +1204,12 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     on_stop = function(server: Net.Server)
       s.stopping = true
       local idle: mut {Net.Conn} = {}
-      for conn in pairs(s.idle) do idle[#idle + 1] = conn end
-      for _, conn in ipairs(idle) do local _, _ = conn:close() end
+      for conn in pairs(s.idle) do
+        idle[#idle + 1] = conn
+      end
+      for _, conn in ipairs(idle) do
+        local _, _ = conn:close()
+      end
       local on_stop = spec.on_stop
       if on_stop ~= nil then on_stop(server) end
     end,

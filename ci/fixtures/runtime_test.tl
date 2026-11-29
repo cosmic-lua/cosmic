@@ -306,7 +306,9 @@ local function test_runtime_environment_scrubbing(tmp: string)
 
   local argv: mut {string} = { fixture_dir .. "/runtime.old",
     tool .. "/test/portable/probe.tl", "environment-clean", cache }
-  for _, name in ipairs(names) do argv[#argv + 1] = name end
+  for _, name in ipairs(names) do
+    argv[#argv + 1] = name
+  end
 
   -- probe.tl's require("build.artifact") and require("test.portable")
   -- resolve relative to the process cwd, so this (like every other probe.tl

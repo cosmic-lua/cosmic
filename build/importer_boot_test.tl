@@ -90,7 +90,9 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
         { { text = name } })
       if rows == nil then return nil, tostring(trouble) end
       local names: mut {string} = {}
-      for _, row in ipairs(rows) do names[#names + 1] = row:text(1) end
+      for _, row in ipairs(rows) do
+        names[#names + 1] = row:text(1)
+      end
       return names, ""
     end,
     source = function(name: string): string?, string

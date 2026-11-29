@@ -934,7 +934,9 @@ local function describe_database(db: Sqlite.Handle): Described?, string
       lines[#lines + 1] = plain(name) .. ": " .. tostring(count) .. (if count == 1 then " row" else " rows" end)
       local columns, _ = db:rows("SELECT name, type FROM pragma_table_info(" .. Sqlite.literal(name) .. ")")
       local width = 0
-      for _, column in ipairs(columns or {}) do width = math.max(width, #plain(column:text(1))) end
+      for _, column in ipairs(columns or {}) do
+        width = math.max(width, #plain(column:text(1)))
+      end
       for _, column in ipairs(columns or {}) do
         local column_name, declared = plain(column:text(1)), column:text(2)
         lines[#lines + 1] = "  " .. column_name .. string.rep(" ", width - #column_name) .. "  " ..

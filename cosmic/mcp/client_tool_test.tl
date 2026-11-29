@@ -67,7 +67,9 @@ end
 ]]))
   local token = "0123456789abcdef-token"
   local env: mut {string: string} = {}
-  for k, v in pairs(Test.environment()) do env[k] = v end
+  for k, v in pairs(Test.environment()) do
+    env[k] = v
+  end
   env["MCP_TOKEN"] = token
   local started = Test.cosmic({ "--standalone", script, "--http", "127.0.0.1:0", "--token-env", "MCP_TOKEN" },
     { env = env, stderr = "stream", timeout_ns = Clock.seconds(60) })

@@ -998,7 +998,9 @@ local function head_text(reply: wire.Reply, length: integer?, chunked: boolean,
     if value is string then
       lines[#lines + 1] = name .. ": " .. value
     elseif value ~= nil then
-      for _, entry in ipairs(value) do lines[#lines + 1] = name .. ": " .. entry end
+      for _, entry in ipairs(value) do
+        lines[#lines + 1] = name .. ": " .. entry
+      end
     end
   end
   if length ~= nil then lines[#lines + 1] = "Content-Length: " .. tostring(length) end

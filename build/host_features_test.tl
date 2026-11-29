@@ -33,7 +33,9 @@ local function listed(text: string): mut {string}
   local found: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
     local flags = line:match("^flags%s*:%s*(.*)$") or line:match("^Features%s*:%s*(.*)$")
-    for flag in (flags or ""):gmatch("[^ \t]+") do found[#found + 1] = flag end
+    for flag in (flags or ""):gmatch("[^ \t]+") do
+      found[#found + 1] = flag
+    end
   end
   return found
 end
@@ -156,7 +158,9 @@ local function test_a_macos_host_is_named_by_its_system_version(tmp: string)
   assert(darwin[3] == "", "a version beside the system's")
   local plist = tmp .. "/SystemVersion.plist"
   local system: mut {string} = {}
-  for _, path in ipairs(darwin) do system[#system + 1] = path == darwin[2] and plist or path end -- checked: and_ternary
+  for _, path in ipairs(darwin) do
+    system[#system + 1] = path == darwin[2] and plist or path -- checked: and_ternary
+  end
   local sources: declared_key.HostSources = {
     packages = {}, system = system, cpu_features = {}, machine = "arm64", sysname = "Darwin",
     status = tmp .. "/status", own_proc = false, host_id = "macos-15", uid = 501,

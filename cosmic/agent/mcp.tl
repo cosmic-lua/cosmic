@@ -177,7 +177,9 @@ local function decode(text: string): ({AgentMcp.Server}) | (nil, Failure)
     return nil, Failure.new("mcp config: servers: want an object of servers by name")
   end
   local names: mut {string} = {}
-  for name in pairs(entries) do names[#names + 1] = name end
+  for name in pairs(entries) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local servers: mut {AgentMcp.Server} = {}
   for _, name in ipairs(names) do
@@ -412,8 +414,12 @@ end
 --- Ends every server of `set` that was started.
 function AgentMcp.close(set: AgentMcp.Set)
   local started: mut {string} = {}
-  for name in pairs(set.sessions) do started[#started + 1] = name end
-  for _, name in ipairs(started) do ended(set, name) end
+  for name in pairs(set.sessions) do
+    started[#started + 1] = name
+  end
+  for _, name in ipairs(started) do
+    ended(set, name)
+  end
 end
 
 return AgentMcp

@@ -123,7 +123,9 @@ end
 --- The probe's words: the mode, the directories, "--", and the grants of `layer`.
 local function words(script: string, mode: string, dirs: {string}, layer: {Sandbox.Grant}): {string}
   local argv: mut {string} = { (assert(Proc.executable())), script, mode }
-  for _, dir in ipairs(dirs) do argv[#argv + 1] = dir end
+  for _, dir in ipairs(dirs) do
+    argv[#argv + 1] = dir
+  end
   argv[#argv + 1] = "--"
   for _, grant in ipairs(layer) do
     if grant is Sandbox.Path then argv[#argv + 1] = grant.path .. "=" .. grant.letters end

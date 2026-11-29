@@ -65,7 +65,9 @@ local cases: {string:function({string}): integer} = {
   -- Starts the program and words past the count that many times.
   ["start-count"] = function(words: {string}): integer
     local argv: mut {string} = {}
-    for i = 2, #words do argv[#argv + 1] = words[i] end
+    for i = 2, #words do
+      argv[#argv + 1] = words[i]
+    end
     return Steps.finish(Steps.start_count(Steps.int(words[1]!), argv) or 0)
   end,
   -- Makes file `words[1]` holding `words[2]`, and reads it back.
@@ -175,7 +177,9 @@ local cases: {string:function({string}): integer} = {
 local function main(argv: {string}): integer
   local name = argv[1] or ""
   local words: mut {string} = {}
-  for i = 2, #argv do words[#words + 1] = argv[i] end
+  for i = 2, #argv do
+    words[#words + 1] = argv[i]
+  end
   if name:sub(1, 1) == "/" then
     local text, trouble = Fs.read(name)
     if text == nil then return Steps.fail(name, tostring(trouble)) end

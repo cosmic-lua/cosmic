@@ -44,7 +44,9 @@ end
 --- makes every write to standard output fail.
 local function run(words: {string}, script?: {string}, fail_out?: string): Ran
   local argv: mut {string} = { "fetch" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local out: mut {string} = {}
   local err: mut {string} = {}
   local code = fetch.run(argv, {
@@ -150,7 +152,9 @@ end
 
 local function test_a_redirect_loop_fails()
   local script: mut {string} = {}
-  for _ = 1, 12 do script[#script + 1] = reply("302 Found", "Location: /again\r\n") end
+  for _ = 1, 12 do
+    script[#script + 1] = reply("302 Found", "Location: /again\r\n")
+  end
   local ran = run({ url }, script)
   assert(ran.code == 5 and ran.out == "", ran.err)
   assert(ran.err:find("cosmic: fetch: ", 1, true) == 1, ran.err)

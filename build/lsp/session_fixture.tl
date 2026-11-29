@@ -131,7 +131,9 @@ session_fixture.EXIT = '{"jsonrpc":"2.0","method":"exit"}'
 --- `messages`, each JSON text, framed as an editor sends them.
 function session_fixture.framed(messages: {string}): string
   local out: mut {string} = {}
-  for _, message in ipairs(messages) do out[#out + 1] = protocol.frame(message) end
+  for _, message in ipairs(messages) do
+    out[#out + 1] = protocol.frame(message)
+  end
   return table.concat(out)
 end
 
@@ -304,7 +306,9 @@ end
 function session_fixture.served_between(root: string, batches: {{string}},
                                         between: function(after: integer), store?: {Sqlite.Handle}): Ran
   local framed: mut {string} = {}
-  for _, messages in ipairs(batches) do framed[#framed + 1] = session_fixture.framed(messages) end
+  for _, messages in ipairs(batches) do
+    framed[#framed + 1] = session_fixture.framed(messages)
+  end
   local reader: Batches = { batches = framed, following = 1, rest = "", between = between }
   local serving = begin(root, store)
   return ran_of(serving, serve(serving, reader), {})
@@ -416,7 +420,9 @@ end
 --- The messages of `diagnostics`, one a line.
 function session_fixture.messages_of(diagnostics: {Diagnostic}): string
   local out: mut {string} = {}
-  for _, diagnostic in ipairs(diagnostics) do out[#out + 1] = diagnostic.message end
+  for _, diagnostic in ipairs(diagnostics) do
+    out[#out + 1] = diagnostic.message
+  end
   return table.concat(out, "\n")
 end
 
@@ -480,7 +486,9 @@ end
 --- A change of the document `name` that sends each of `texts` whole.
 function session_fixture.changes(root: string, name: string, texts: {string}): string
   local quoted: mut {string} = {}
-  for _, text in ipairs(texts) do quoted[#quoted + 1] = '{"text":' .. Json.quote(text) .. "}" end
+  for _, text in ipairs(texts) do
+    quoted[#quoted + 1] = '{"text":' .. Json.quote(text) .. "}"
+  end
   return '{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":' ..
     uri(root, name) .. ',"version":2},"contentChanges":[' .. table.concat(quoted, ",") .. "]}}"
 end

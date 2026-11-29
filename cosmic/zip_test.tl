@@ -197,7 +197,9 @@ local function test_more_than_65535_entries_round_trip_through_zip64()
   local c = Stream.collect()
   local w = Zip.writer(c, { deterministic = true })
   local n = 70000
-  for i = 1, n do assert(w:add_file("f" .. tostring(i), "", { method = "store" })) end
+  for i = 1, n do
+    assert(w:add_file("f" .. tostring(i), "", { method = "store" }))
+  end
   assert(w:close())
   local r = assert(Zip.open_string(c:result()))
   local entries = assert(r:entries())
@@ -689,7 +691,9 @@ end
 
 local function test_a_streamed_body_takes_bounded_memory()
   local block = {} as {integer} -- checked: cast_refused, literal_needs_type
-  for i = 1, 65536 do block[i] = (i * 131 + (i >> 8) + (i >> 3) * 7) & 255 end
+  for i = 1, 65536 do
+    block[i] = (i * 131 + (i >> 8) + (i >> 3) * 7) & 255
+  end
   local pieces: mut {string} = {}
   for first = 1, #block, 4096 do
     pieces[#pieces + 1] = string.char(table.unpack(block, first, first + 4095))
@@ -882,7 +886,9 @@ local function test_the_recorded_crc32_matches_the_known_value_and_continues()
   -- Long, and at an unaligned start: the hardware paths fold 16 bytes
   -- at a time and handle the ragged ends apart (binascii.crc32 again).
   local bytes: mut {string} = {}
-  for i = 0, 255 do bytes[#bytes + 1] = string.char(i) end
+  for i = 0, 255 do
+    bytes[#bytes + 1] = string.char(i)
+  end
   local block = table.concat(bytes)
   local long = block:rep(40)
   assert(recorded_crc(long) == 3150855069)
@@ -1217,13 +1223,17 @@ end
 local function sample_archive(): string
   local out = Stream.collect()
   local w = Zip.writer(out)
-  for i = 1, 1000 do assert(w:add_file("dir/f" .. tostring(i), string.rep(tostring(i), 20))) end
+  for i = 1, 1000 do
+    assert(w:add_file("dir/f" .. tostring(i), string.rep(tostring(i), 20)))
+  end
   assert(w:close())
   return out:result()
 end
 
 local function bench_writer_1000_files(b: Bench.B)
-  for _ = 1, b.n do local _ = sample_archive() end
+  for _ = 1, b.n do
+    local _ = sample_archive()
+  end
 end
 
 local function bench_reader_1000_files(b: Bench.B)

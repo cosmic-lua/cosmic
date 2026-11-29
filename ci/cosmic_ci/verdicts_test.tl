@@ -49,7 +49,9 @@ end
 local function outputs(file: string): {string:string}
   local out: mut {string:string} = {}
   local got, _ = Fs.read(file)
-  for name, value in (got or ""):gmatch("([%w_]+)=([^\n]*)\n") do out[name] = value end
+  for name, value in (got or ""):gmatch("([%w_]+)=([^\n]*)\n") do
+    out[name] = value
+  end
   return out
 end
 

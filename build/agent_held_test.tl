@@ -43,7 +43,9 @@ local function agent(tmp: string, args: {string}): Ran
     if name ~= "HOME" and name ~= "XDG_CACHE_HOME" then env[name] = value end
   end
   local argv: mut {string} = { "agent" }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local started = Test.cosmic(argv, { env = env, cwd = work, timeout_ns = Child.FOREVER,
     stdin = "null", stdout = "capture", stderr = "capture" })
   local result = assert(Child.run(started.argv, started.options))

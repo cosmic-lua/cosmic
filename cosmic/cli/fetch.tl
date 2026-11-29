@@ -80,7 +80,9 @@ local function fetch_spec(own: {string: boolean | Flags.Option}): {string: boole
     ["--pin"] = { value = "pin", about = "fail unless the server's key hashes to this sha256//<base64>; " ..
         "repeat for more than one" },
   }
-  for name, option in pairs(own) do spec[name] = option end
+  for name, option in pairs(own) do
+    spec[name] = option
+  end
   return spec
 end
 

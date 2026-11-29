@@ -705,7 +705,9 @@ local function test_a_verb_is_held_to_its_registration(dir: string)
       ["build/thing.tl"] = thing,
       ["build/thing_test.tl"] = source("return {}"),
     }
-    for path, text in pairs(extra or {}) do files[path] = text end
+    for path, text in pairs(extra or {}) do
+      files[path] = text
+    end
     return tree_docs.verbs(fixture.database(dir, files), quickstart)
   end
   local ok = "\"build.thing_test\""
@@ -752,7 +754,9 @@ local function test_a_spec_is_read_in_any_layout_of_literals(dir: string)
       ["build/thing.tl"] = thing,
       ["build/thing_test.tl"] = source("return {}"),
     }
-    for path, text in pairs(extra or {}) do files[path] = text end
+    for path, text in pairs(extra or {}) do
+      files[path] = text
+    end
     return tree_docs.verbs(fixture.database(dir, files), quickstart)
   end
   local function spec(...: string): string
@@ -1140,7 +1144,9 @@ local function test_plurals_found_before_stand_for_the_same_text(dir: string)
   local site = assert(counted.sites[1])
   assert(site[1] == "2" and site[2] == "tests", table.concat(site, "|"))
   local edited: mut {string} = {}
-  for at, part in ipairs(site) do edited[#edited + 1] = if at == 2 then "kept" else part end end
+  for at, part in ipairs(site) do
+    edited[#edited + 1] = if at == 2 then "kept" else part end
+  end
   local kept: tree_docs.Plurals = { source = counted.source, sites = { edited } }
   local read: {string: tree_docs.Plurals} = {
     ["build/count.tl"] = kept,

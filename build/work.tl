@@ -1047,9 +1047,13 @@ function work.moved_since_stage(handle: work.Handle): {string}?, string
   local digests, digest_trouble = handle.db:rows("SELECT path, sha256 FROM files")
   if digests == nil then return nil, tostring(digest_trouble) end
   local staged_sha: mut {string:string} = {}
-  for _, row in ipairs(digests) do staged_sha[row:text(1)] = row:text(2) end
+  for _, row in ipairs(digests) do
+    staged_sha[row:text(1)] = row:text(2)
+  end
   local paths: mut {string} = {}
-  for path in pairs(known) do paths[#paths + 1] = path end
+  for path in pairs(known) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   local out: mut {string} = {}
   for _, path in ipairs(paths) do
@@ -1073,7 +1077,9 @@ end
 function work.moved_line(paths: {string}): string
   if #paths == 0 then return "" end
   local named: mut {string} = {}
-  for i = 1, math.min(#paths, 5) do named[i] = paths[i] end
+  for i = 1, math.min(#paths, 5) do
+    named[i] = paths[i]
+  end
   local list = table.concat(named, ", ")
   if #paths > 5 then list = list .. (" and %d more"):format(#paths - 5) end
   return list .. " changed during the run, which checked the tree as staged; run it again"
@@ -1219,7 +1225,9 @@ local function static_refusal(root: string, real_root: string, file: string, siz
   local held: mut {string:string} = seen[lowered] or {}
   seen[lowered] = held
   local programs: mut {string} = {}
-  for other in pairs(held) do programs[#programs + 1] = other end
+  for other in pairs(held) do
+    programs[#programs + 1] = other
+  end
   table.sort(programs)
   for _, other in ipairs(programs) do
     local earlier = assert(held[other], "a program listed holds a file")
@@ -1768,7 +1776,9 @@ local function links_finder(db: Database): string?, string
     return nil, tostring(last_trouble)
   end
   local recorded: mut {string:string} = {}
-  for _, row in ipairs(last) do recorded[row:text(1)] = row:text(2) end
+  for _, row in ipairs(last) do
+    recorded[row:text(1)] = row:text(2)
+  end
   if recorded["links_boot"] == boot_hash and recorded["links_by"] ~= nil then
     return recorded["links_by"], ""
   end

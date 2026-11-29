@@ -23,7 +23,9 @@ Test.policy{ profiles = { "cosmic" }, env = { "PATH", "HOME" },
 --- Runs fix with `args` in `root`; `extra` is added to the program's environment.
 local function run(root: string, args: {string}, extra?: {string: string}): Child.Result
   local env = Test.environment()
-  for name, value in pairs(extra or {}) do env[name] = value end
+  for name, value in pairs(extra or {}) do
+    env[name] = value
+  end
   local started = Test.cosmic(args, { cwd = root, env = env,
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(90) })
   return (assert(Child.run(started.argv, started.options)))
@@ -32,7 +34,9 @@ end
 local function git(root: string, args: {string})
   local found = assert(Proc.find("git"))
   local argv: mut {string} = { found, "-C", root }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local result = assert(Child.run(argv, { stdout = "capture", stderr = "stdout",
     timeout_ns = Clock.seconds(30) }))
   assert(result.ok, result.stdout)

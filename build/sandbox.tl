@@ -721,8 +721,12 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
     lines[#lines + 1] = if layers.root then "landlock: none (the root's binds hold the files)" else
       "landlock: a ruleset that grants no file" end
   end
-  for _, grant in ipairs(layers.landlock) do lines[#lines + 1] = "landlock: " .. granted(grant) end
-  for _, grant in ipairs(layers.boot) do lines[#lines + 1] = "boot: " .. granted(grant) end
+  for _, grant in ipairs(layers.landlock) do
+    lines[#lines + 1] = "landlock: " .. granted(grant)
+  end
+  for _, grant in ipairs(layers.boot) do
+    lines[#lines + 1] = "boot: " .. granted(grant)
+  end
   lines[#lines + 1] = "calls: " .. listing(layers.calls)
   lines[#lines + 1] = "exec: " .. (if layers.exec_refused then "refused (no x in the last ruleset)" else "by the x grants" end)
   lines[#lines + 1] = "sockets: " .. listing(layers.sockets)
@@ -736,7 +740,9 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   end
   lines[#lines + 1] = "caps: " .. listing(caps)
   local names: mut {string} = {}
-  for name in pairs(layers.rlimits) do names[#names + 1] = name end
+  for name in pairs(layers.rlimits) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local held: mut {string} = {}
   for _, name in ipairs(names) do

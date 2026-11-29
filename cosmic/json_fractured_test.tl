@@ -21,7 +21,9 @@ end
 
 local function test_an_array_of_short_values_is_written_several_to_a_line()
   local numbers: mut {string} = {}
-  for i = 1, 30 do numbers[i] = tostring(i * 7) end
+  for i = 1, 30 do
+    numbers[i] = tostring(i * 7)
+  end
   local text = laid("[" .. table.concat(numbers, ",") .. "]", 40)
   assert(text == [=[
 [
@@ -127,7 +129,9 @@ end
 
 local function test_elements_too_wide_to_line_up_are_packed_as_they_are()
   local words: mut {string} = {}
-  for i = 1, 12 do table.insert(words, '"w' .. tostring(i) .. '"') end
+  for i = 1, 12 do
+    table.insert(words, '"w' .. tostring(i) .. '"')
+  end
   table.insert(words, '"' .. string.rep("long", 4) .. '"')
   local text = laid("[" .. table.concat(words, ",") .. "]", 40)
   assert(text == [=[

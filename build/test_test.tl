@@ -138,7 +138,9 @@ local function test_a_run_of_adjacent_lines_is_spelled_as_one_and_read_as_each()
     local hits: mut {string:mut {integer:boolean}} = {}
     local _ = test.decode_hits(encoded, hits, texts, {})
     local lines: mut {integer} = {}
-    for line in pairs(hits["build.a"] or {}) do lines[#lines + 1] = line end
+    for line in pairs(hits["build.a"] or {}) do
+      lines[#lines + 1] = line
+    end
     table.sort(lines)
     return table.concat(lines, ",")
   end
@@ -400,7 +402,9 @@ local function test_a_standing_rows_ordinals_are_placed_at_the_lines_of_this_run
     past, now, past_stale, nil, lines_of, codes)
   local some = assert(past["build.lib"])
   local count = 0
-  for _ in pairs(some) do count = count + 1 end
+  for _ in pairs(some) do
+    count = count + 1
+  end
   assert(some[5] == true and count == 1, "an ordinal past the instructions was credited")
   assert(past_stale["build.lib"] == "were not placed at its lines: instruction 4 is past the module's 3",
     past_stale["build.lib"])
@@ -468,7 +472,9 @@ end
 --- line of them and of two lines it does not have.
 local function coverage_of(lines: integer): Sqlite.Handle, {string:{integer:boolean}}
   local db = assert(Sqlite.open(":memory:", { writable = true }))
-  for _, statement in ipairs(work.schema) do assert(db:exec(statement)) end
+  for _, statement in ipairs(work.schema) do
+    assert(db:exec(statement))
+  end
   local numbers: mut {string} = {}
   local hit: mut {integer:boolean} = { [lines + 1] = true, [lines + 7] = true }
   for line = 1, lines do
@@ -538,7 +544,9 @@ local function module_hits(files: integer, lines: integer): {string:{integer:boo
   local hits: mut {string:mut {integer:boolean}} = {}
   for file = 1, files do
     local per_line: mut {integer:boolean} = {}
-    for line = 1, lines do per_line[line] = true end
+    for line = 1, lines do
+      per_line[line] = true
+    end
     hits["build.module_" .. tostring(file)] = per_line
   end
   return hits
@@ -620,7 +628,9 @@ local function test_the_shares_deal_each_test_once()
     end
   end
   local reversed: mut {string} = {}
-  for i = #ids, 1, -1 do reversed[#reversed + 1] = support.nth(ids, i) end
+  for i = #ids, 1, -1 do
+    reversed[#reversed + 1] = support.nth(ids, i)
+  end
   for count = 1, 4 do
     local held: mut {string:integer} = {}
     local sizes: mut {integer} = {}
@@ -635,7 +645,9 @@ local function test_the_shares_deal_each_test_once()
         size = size + 1
         modules[assert(id:match("^(%S+)"), id .. " names a module")] = true
       end
-      for id in pairs(again) do assert(dealt[id] == true, id) end
+      for id in pairs(again) do
+        assert(dealt[id] == true, id)
+      end
       sizes[#sizes + 1] = size
       -- m5's fifteen tests reach every share.
       assert(modules.m5, "share " .. tostring(index) .. " of " .. tostring(count) .. " holds none of m5") -- checked: map_field
@@ -698,7 +710,9 @@ local function test_a_refused_name_is_shown_the_nearest_names_first()
   assert(table.concat(near, " ") == "test_rows_escaped test_row test_a test_b",
     table.concat(near, " "))
   local many: mut {string} = {}
-  for i = 1, 12 do many[i] = string.format("test_%02d", i) end
+  for i = 1, 12 do
+    many[i] = string.format("test_%02d", i)
+  end
   near = test.nearest("test_12x", many)
   assert(#near == 10 and near[1] == "test_12" and near[2] == "test_10", near[2])
 end
@@ -766,7 +780,9 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
       { blob = dumped("return " .. string.format("%q", bytecode .. (named_in[name] or "")), false) } }))
   end
   for _, list in ipairs({ worker.loads, key_code, others }) do
-    for _, name in ipairs(list) do set(name, "return 'a key'\n", "bytecode") end
+    for _, name in ipairs(list) do
+      set(name, "return 'a key'\n", "bytecode")
+    end
   end
   -- A digest to each module the harness holds, and none else.
   local function each_named(modules: {string:string}, names: {string})
@@ -775,7 +791,9 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
       named[name] = true
       assert(modules[name] ~= nil, name .. " has no digest of its own")
     end
-    for name in pairs(modules) do assert(named[name] == true, name .. " is none of `names`") end
+    for name in pairs(modules) do
+      assert(named[name] == true, name .. " is none of `names`")
+    end
   end
   local before = assert(test_key.harness(db))
   each_named(before.modules, before.names)
@@ -846,12 +864,16 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
   assert(moves("build.test_report", "return 'a key'\n", "other bytecode") == "")
   -- The harness's modules are named, and those it runs apart.
   local named: mut {string:boolean} = {}
-  for _, name in ipairs(before.names) do named[name] = true end
+  for _, name in ipairs(before.names) do
+    named[name] = true
+  end
   assert(named["build.caches"] == true and named["build.zig_caches"] == true and named["build.test_key"] == true and
       named["build.test"] == nil and named["build.test_state"] == nil and
       named["build.harness_epoch"] ~= true and named["build.test_report"] ~= true)
   local runs: mut {string:boolean} = {}
-  for _, name in ipairs(before.runs) do runs[name] = true end
+  for _, name in ipairs(before.runs) do
+    runs[name] = true
+  end
   assert(runs["build.test_sandbox"] == true and runs["build.test_policy"] == true and runs["build.test_worker"] == true and
       runs["build.test_key"] ~= true)
   -- A module that makes a key and that the binary does not carry fails
@@ -889,7 +911,9 @@ local function test_the_harness_walks_the_key_code_by_value()
       { blob = Hash.hex_sha256(source) },
       { blob = dumped(source, true) } }))
   end
-  for _, name in ipairs(worker.loads) do add(name) end
+  for _, name in ipairs(worker.loads) do
+    add(name)
+  end
   for _, name in ipairs({ "build.test_key", "build.stamp", "build.declared_key", "build.shared_verdicts",
       "build.host_requires", "build.artifact", "build.test_sandbox", "build.test_policy",
       "build.caches", "build.zig_caches", "build.closure_store", "build.schema", "build.lua_tail",
@@ -907,7 +931,9 @@ local function test_the_harness_walks_the_key_code_by_value()
   local found = assert(test_key.harness(db))
   local _, _ = db:close()
   local named: mut {string:boolean} = {}
-  for _, name in ipairs(found.names) do named[name] = true end
+  for _, name in ipairs(found.names) do
+    named[name] = true
+  end
   assert(named["build.artifact"] == true and named["cosmic.sqlite"] == true and named["cosmic.child"] == true)
   assert(named["cosmic.stream"] ~= true and named["cosmic.time"] ~= true)
 end
@@ -916,7 +942,9 @@ end
 --- rest, with the `test_runs` row nothing refers to any more.
 local function test_coverage_is_kept_for_the_newest_ten_runs_only()
   local db = assert(Sqlite.open(":memory:", { writable = true }))
-  for _, statement in ipairs(work.schema) do assert(db:exec(statement)) end
+  for _, statement in ipairs(work.schema) do
+    assert(db:exec(statement))
+  end
   for run = 1, 13 do
     assert(db:exec("INSERT INTO test_runs (ran_at_ns) VALUES (" .. tostring(run) .. ")"))
     assert(db:exec("INSERT INTO coverage (ran_at_ns, path, line, hit) VALUES (" .. tostring(run) ..
@@ -936,9 +964,13 @@ end
 --- count.
 local function test_failures_keep_each_tests_newest_ten()
   local db = assert(Sqlite.open(":memory:", { writable = true }))
-  for _, statement in ipairs(work.schema) do assert(db:exec(statement)) end
+  for _, statement in ipairs(work.schema) do
+    assert(db:exec(statement))
+  end
   assert(test.record_failure(db, "a_test", "test_x", "boom", 1, "k", 1))
-  for at = 2, 30 do assert(test.record_failure(db, "a_test", "test_y", "again", at, "k", at)) end
+  for at = 2, 30 do
+    assert(test.record_failure(db, "a_test", "test_y", "again", at, "k", at))
+  end
   assert(test.prune_history(db, 100))
   local kept = assert(db:rows(
     "SELECT test, count(*), min(ran_at_ns), max(ran_at_ns) FROM failures GROUP BY test ORDER BY test"))

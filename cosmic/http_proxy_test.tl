@@ -31,7 +31,9 @@ local function got_with(proxy: string, url: string, variable?: string): string
   assert(Fs.write(tmp .. "/get.tl", GET))
   local relaunch = assert(Proc.relaunch())
   local env = Env.all()
-  for name, value in pairs(relaunch.env) do env[name] = value end
+  for name, value in pairs(relaunch.env) do
+    env[name] = value
+  end
   for _, name in ipairs({ "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy" }) do
     env[name] = nil
   end

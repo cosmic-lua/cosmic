@@ -71,7 +71,9 @@ local function entries(repo: Git.Repo, pack: string, oids: {string}): {string:in
       size = size >> 7
     end
     local head: mut {integer} = {}
-    for i, g in ipairs(groups) do head[#head + 1] = if i < #groups then g | 0x80 else g end end
+    for i, g in ipairs(groups) do
+      head[#head + 1] = if i < #groups then g | 0x80 else g end
+    end
     local entry = string.char(table.unpack(head)) .. assert(Compress.encode("zlib", object.data))
     local at = pack:find(entry, 13, true)
     assert(at ~= nil, oid .. " is not in the pack")
@@ -87,7 +89,9 @@ end
 --- of `starts`, as `git index-pack` would.
 local function install(root: string, pack: string, starts: {string:integer})
   local oids: mut {string} = {}
-  for oid in pairs(starts) do oids[#oids + 1] = oid end
+  for oid in pairs(starts) do
+    oids[#oids + 1] = oid
+  end
   table.sort(oids)
   local below: mut {integer:integer} = {}
   for _, oid in ipairs(oids) do
@@ -101,10 +105,18 @@ local function install(root: string, pack: string, starts: {string:integer})
     fanout[#fanout + 1] = running
   end
   local parts: mut {string} = { "\255tOc", be32(2) }
-  for _, n in ipairs(fanout) do parts[#parts + 1] = be32(n) end
-  for _, oid in ipairs(oids) do parts[#parts + 1] = Codec.unhex(oid)! end
-  for _ in ipairs(oids) do parts[#parts + 1] = be32(0) end
-  for _, oid in ipairs(oids) do parts[#parts + 1] = be32(starts[oid]!) end
+  for _, n in ipairs(fanout) do
+    parts[#parts + 1] = be32(n)
+  end
+  for _, oid in ipairs(oids) do
+    parts[#parts + 1] = Codec.unhex(oid)!
+  end
+  for _ in ipairs(oids) do
+    parts[#parts + 1] = be32(0)
+  end
+  for _, oid in ipairs(oids) do
+    parts[#parts + 1] = be32(starts[oid]!)
+  end
   parts[#parts + 1] = pack:sub(-20)
   local idx = table.concat(parts)
   idx = idx .. Hash.digest("sha1", idx)
@@ -187,7 +199,9 @@ end
 
 local function report(lines: {string}): string
   local out: mut {string} = {}
-  for _, line in ipairs(lines) do out[#out + 1] = pkt(line .. "\n") end
+  for _, line in ipairs(lines) do
+    out[#out + 1] = pkt(line .. "\n")
+  end
   out[#out + 1] = "0000"
   return reply("200 OK", "application/x-git-receive-pack-result", table.concat(out))
 end

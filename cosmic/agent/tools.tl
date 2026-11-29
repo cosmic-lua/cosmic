@@ -321,7 +321,9 @@ local function objects_of(db: Sqlite.Handle, query: string, session: integer?, o
   local statement, why = db:prepare(query)
   if statement == nil then return nil, why end
   local names: mut {string} = {}
-  for _, name in ipairs(statement:names()) do names[#names + 1] = String.as_utf8(name) end
+  for _, name in ipairs(statement:names()) do
+    names[#names + 1] = String.as_utf8(name)
+  end
   local found, query_why = statement:query(session_values(statement, session))
   if found == nil then
     statement:close()
@@ -789,11 +791,15 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   -- The checker's rewrites of the snippet's errors ([`build.agent_worker`]): the model is told what they changed.
   local fixed, _ = Json.to_array(answer["fixed"])
   local rewrites: mut {string} = {}
-  for _, line in ipairs(fixed or {}) do rewrites[#rewrites + 1] = tostring(line) end
+  for _, line in ipairs(fixed or {}) do
+    rewrites[#rewrites + 1] = tostring(line)
+  end
   local refused, _ = Json.to_array(answer["refused"])
   if refused ~= nil then
     local told: mut {string} = {}
-    for _, line in ipairs(refused) do told[#told + 1] = tostring(line) end
+    for _, line in ipairs(refused) do
+      told[#told + 1] = tostring(line)
+    end
     if #rewrites > 0 then
       return fail("The checker refused the snippet, so it did not run. It made these rewrites, which keep what it " ..
           "meant; write them so in the next one:\n" .. table.concat(rewrites, "\n") .. "\nThe errors left, with columns " ..
@@ -851,7 +857,9 @@ end
 
 local function schema(properties: {string: Json.Value}, required: {string}): Tools.Object
   local names: mut {Json.Value} = {}
-  for _, r in ipairs(required) do names[#names + 1] = r end
+  for _, r in ipairs(required) do
+    names[#names + 1] = r
+  end
   return { type = "object", properties = properties, required = Json.array(names) }
 end
 
@@ -866,7 +874,9 @@ local KEPT_TABLES <const> = "Tables: sessions (id, cwd, started (Unix time), mod
 --- (eval/agent --drop sets COSMIC_RUN_TEXT_DROP): the bullet is gone at render time, with no template edit.
 function Tools.without_bullets(text: string, spec: string): Tools.Dropped
   local prefixes: mut {string} = {}
-  for prefix in spec:gmatch("[^,]+") do prefixes[#prefixes + 1] = prefix end
+  for prefix in spec:gmatch("[^,]+") do
+    prefixes[#prefixes + 1] = prefix
+  end
   local seen: mut {string: boolean} = {}
   local kept: mut {string} = {}
   for line in (text .. "\n"):gmatch("(.-)\n") do
@@ -925,7 +935,9 @@ local ALL <const>: {Tools.Tool} = {
 ---     for _, t in ipairs(Tools.all()) do print(t.name) end -- run
 function Tools.all(): mut {Tools.Tool}
   local out: mut {Tools.Tool} = {}
-  for _, t in ipairs(ALL) do out[#out + 1] = t end
+  for _, t in ipairs(ALL) do
+    out[#out + 1] = t
+  end
   return out
 end
 

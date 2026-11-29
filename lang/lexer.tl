@@ -290,13 +290,21 @@ end
 -- (7), `-` (8), `.` (9), `:` (10) or `[` (11). Any other byte is looked at
 -- singly.
 local class: mut {integer: integer} = {}
-for c = byte("a"), byte("z") do class[c] = 1 end -- checked: float_key -- untyped: call*2
-for c = byte("A"), byte("Z") do class[c] = 1 end -- checked: float_key -- untyped: call*2
+for c = byte("a"), byte("z") do -- untyped: call*2
+  class[c] = 1 -- checked: float_key
+end
+for c = byte("A"), byte("Z") do -- untyped: call*2
+  class[c] = 1 -- checked: float_key
+end
 class[byte("_")] = 1 -- untyped: call
-for _, c in ipairs({ 32, 9, 11, 12 }) do class[c] = 2 end
+for _, c in ipairs({ 32, 9, 11, 12 }) do
+  class[c] = 2
+end
 class[10] = 3
 class[13] = 3
-for c = byte("0"), byte("9") do class[c] = 5 end -- checked: float_key -- untyped: call*2
+for c = byte("0"), byte("9") do -- untyped: call*2
+  class[c] = 5 -- checked: float_key
+end
 class[34] = 6
 class[39] = 6
 
@@ -309,7 +317,9 @@ local second: {integer: {integer: boolean}} = {
   [byte(">")] = { [byte("=")] = true, [byte(">")] = true }, -- untyped: call*3
   [byte("/")] = { [byte("/")] = true }, -- untyped: call*2
 }
-for c in pairs(second) do class[c] = 7 end
+for c in pairs(second) do
+  class[c] = 7
+end
 class[byte("-")] = 8 -- untyped: call
 class[byte(".")] = 9 -- untyped: call
 class[byte(":")] = 10 -- untyped: call

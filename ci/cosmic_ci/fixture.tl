@@ -156,7 +156,9 @@ function Fixture.figure_lines(directory: string): {string}
   local listed, _ = Fs.list(directory)
   if listed == nil then return lines end
   local names: mut {string} = {}
-  for _, name in ipairs(listed) do names[#names + 1] = name end
+  for _, name in ipairs(listed) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     if name:match("%.figure$") then
@@ -392,7 +394,9 @@ function Fixture.environment_of(base: {string:string},
   environment["COSMIC_BUILD_CACHE"] = "0"
   environment["COSMIC_TEST_SANDBOX"] = "0"
   if extra then
-    for name, value in pairs(extra) do environment[name] = value end
+    for name, value in pairs(extra) do
+      environment[name] = value
+    end
   end
   return environment
 end

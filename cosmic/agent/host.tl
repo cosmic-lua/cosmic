@@ -324,7 +324,9 @@ local function without_nulls(value: Json.Value): Json.Value
   local list = Json.array_of(value)
   if list ~= nil then
     local out: mut {Json.Value} = {}
-    for i, item in ipairs(list) do out[i] = without_nulls(item) end
+    for i, item in ipairs(list) do
+      out[i] = without_nulls(item)
+    end
     return Json.array(out)
   end
   return value
@@ -384,7 +386,9 @@ end
 local function search_of(query: string, options?: Host.SearchOptions): (Host.Searched) | (nil, Failure)
   local words: mut {string} = {}
   -- What is no space and no ASCII punctuation is a word's, so a letter beyond ASCII stays one.
-  for word in query:gmatch("[^%s%p]+") do words[#words + 1] = "\"" .. word .. "\"*" end
+  for word in query:gmatch("[^%s%p]+") do
+    words[#words + 1] = "\"" .. word .. "\"*"
+  end
   if #words == 0 then return nil, Failure.new("host: search: the query has no word to look for") end
   local opts: Host.SearchOptions = options or {}
   local limit = opts.limit or 8
@@ -609,7 +613,9 @@ function Host.edit(path: string, edits: {Host.Replacement}): integer
   if hears ~= nil then
     -- A copy, so a list the snippet changes after the call shows what was written.
     local copy: mut {Host.Replacement} = {}
-    for _, r in ipairs(edits) do copy[#copy + 1] = { old = r.old, new = r.new } end
+    for _, r in ipairs(edits) do
+      copy[#copy + 1] = { old = r.old, new = r.new }
+    end
     hears({ path = path, edits = copy })
   end
   return made
@@ -631,7 +637,9 @@ end
 --- What the agent's call `cosmic` ran (`cosmic <verb> <args>`), as [`Host.Ran`]; raises where it could not run.
 local function cosmic_ran(verb: string, args: {string}): Host.Ran
   local words: mut {Json.Value} = {}
-  for _, word in ipairs(args) do words[#words + 1] = word end
+  for _, word in ipairs(args) do
+    words[#words + 1] = word
+  end
   local value, why = Host.call("cosmic", { verb = verb, args = Json.array(words) })
   if value == nil then error("host: " .. verb .. ": " .. tostring(why), 3) end
   local fields, _ = Json.to_object(value)
@@ -648,7 +656,9 @@ end
 --- nothing refers to it; raises where the tree does not build. `uses` builds the tree first where no build has.
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   local args: mut {string} = { symbol }
-  for _, path in ipairs(paths or {}) do args[#args + 1] = path end
+  for _, path in ipairs(paths or {}) do
+    args[#args + 1] = path
+  end
   local ran = cosmic_ran("uses", args)
   if ran.cut then error("host: uses: its answer was cut; name paths to narrow it", 2) end
   local hits: mut {Host.Hit} = {}
@@ -678,7 +688,9 @@ end
 --- in file and line order; raises where the tree does not build.
 function Host.unused(paths?: {string}): mut {string}
   local args: mut {string} = { "--unused" }
-  for _, path in ipairs(paths or {}) do args[#args + 1] = path end
+  for _, path in ipairs(paths or {}) do
+    args[#args + 1] = path
+  end
   local ran = cosmic_ran("uses", args)
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
   local names: mut {string} = {}

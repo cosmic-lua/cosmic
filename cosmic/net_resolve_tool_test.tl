@@ -171,7 +171,9 @@ local function lookup(tmp: string, name: string, timeout_ms: integer,
   local finished = assert(result)
   assert(finished.code == 0, tostring(finished.code) .. " " .. tostring(finished.stderr))
   local lines: mut {string} = {}
-  for line in ((finished.stdout or "") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  for line in ((finished.stdout or "") .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
   table.sort(seen)
   return lines, seen
 end

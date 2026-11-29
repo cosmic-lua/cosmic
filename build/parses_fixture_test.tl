@@ -20,7 +20,9 @@ local function dumped(tmp: string, name: string, columns: {string}, rows: {{stri
   assert(db:run("CREATE TABLE t (" .. table.concat(defs, ", ") .. ")"))
   for _, row in ipairs(rows) do
     local params: mut {Sqlite.Value} = {}
-    for i, field in ipairs(row) do params[i] = { text = field } end
+    for i, field in ipairs(row) do
+      params[i] = { text = field }
+    end
     assert(db:run("INSERT INTO t VALUES (" .. table.concat(marks, ", ") .. ")", params))
   end
   assert(db:close())
@@ -140,7 +142,9 @@ local function test_non_null_cells_dump_as_sqlite_casts_them(tmp: string)
   local cells = { "1", "1.5", "1.0e+300", "30000000000.0", "-0.0", "'a b'", "x'61'", "x''", "'q\"'",
     "9223372036854775807", "0.1" }
   local casts: mut {string} = {}
-  for i, cell in ipairs(cells) do casts[i] = "CAST(" .. cell .. " AS TEXT)" end
+  for i, cell in ipairs(cells) do
+    casts[i] = "CAST(" .. cell .. " AS TEXT)"
+  end
   local sql = "SELECT " .. table.concat(cells, ", ")
   local path = tmp .. "/kinds.db"
   local db = assert(Sqlite.open(path, { writable = true, create = true }))
@@ -163,7 +167,9 @@ end
 
 local function test_the_parse_table_rows_keep_their_header_lines(tmp: string)
   local db = assert(Sqlite.open(tmp .. "/parses.db", { writable = true, create = true }))
-  for _, statement in ipairs(analysis_schema.statements) do assert(db:run(statement)) end
+  for _, statement in ipairs(analysis_schema.statements) do
+    assert(db:run(statement))
+  end
   local text = parses_fixture.rows(db)
   assert(db:close())
   assert(text:find("^[%w_]+ 0\n") ~= nil, text)

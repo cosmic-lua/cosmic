@@ -264,8 +264,12 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     directories[held.path] = held.directory
     grants[#grants + 1] = { at_most = held.path, letters = cap.letters }
   end
-  for _, promise in ipairs(rules.calls(policy)) do grants[#grants + 1] = { calls = promise } end
-  for _, name in ipairs(rules.env(policy)) do grants[#grants + 1] = { env = name } end
+  for _, promise in ipairs(rules.calls(policy)) do
+    grants[#grants + 1] = { calls = promise }
+  end
+  for _, name in ipairs(rules.env(policy)) do
+    grants[#grants + 1] = { env = name }
+  end
   local merged, failure = rules.merge({ grants = grants,
     limits = policy.limits, setup = { set_env = setup.set_env, set_env_digests = setup.set_env_digests, user = setup.user, group = setup.group } })
   if merged == nil then return nil, failure end
@@ -366,7 +370,9 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   -- Child.start passes `tmp` as one more parameter once it makes the
   -- directory, so it counts against the same limit.
   local count = if tmp ~= nil then 1 else 0 end
-  for _, _ in pairs(parameters) do count = count + 1 end
+  for _, _ in pairs(parameters) do
+    count = count + 1
+  end
   if count > process.SEATBELT_PARAMETER_MAX then
     return refuse("grants: the paths the profile holds, " .. tostring(count) .. ", are past the most it takes, " ..
         tostring(process.SEATBELT_PARAMETER_MAX) .. "; grant a directory above them instead")
@@ -416,7 +422,9 @@ function Seatbelt.grants(policy: rules.Policy): {rules.Path}
       end
     end
   end
-  for _, grant in ipairs(rules.paths(policy)) do out[#out + 1] = grant end
+  for _, grant in ipairs(rules.paths(policy)) do
+    out[#out + 1] = grant
+  end
   return out
 end
 

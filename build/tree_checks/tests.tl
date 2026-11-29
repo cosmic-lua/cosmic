@@ -120,7 +120,9 @@ function tree_tests.test_clones(root: string, threshold?: integer): {string}
     for _, head in ipairs(scan.heads) do
       local files = assert(in_files[head.key])
       local count = 0
-      for _ in pairs(files) do count = count + 1 end
+      for _ in pairs(files) do
+        count = count + 1
+      end
       if count >= 2 then
         local helper, cut_trouble = TestClones.read(scan, head, file)
         if helper == nil then
@@ -142,7 +144,9 @@ function tree_tests.test_clones(root: string, threshold?: integer): {string}
       end
     end
   end
-  for _, line in ipairs(unreadable) do out[#out + 1] = line end
+  for _, line in ipairs(unreadable) do
+    out[#out + 1] = line
+  end
   for _, body in ipairs(order) do
     local group = assert(groups[body])
     local files: mut {string: boolean} = {}

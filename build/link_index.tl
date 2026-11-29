@@ -294,7 +294,9 @@ local function digest_of(root: string, memo: link_index.Memo, rows: {link_index.
     local said = "-"
     if read ~= nil then
       local anchors: mut {string} = {}
-      for anchor in pairs(link_resolve.anchors(read)) do anchors[#anchors + 1] = anchor end
+      for anchor in pairs(link_resolve.anchors(read)) do
+        anchors[#anchors + 1] = anchor
+      end
       table.sort(anchors)
       said = Hash.hex_sha256(table.concat(anchors, "\n"))
     end
@@ -395,9 +397,15 @@ local function remember(db: Database, fingerprint: string, memo: link_index.Memo
     add("fingerprint", "", fingerprint)
     add("asked", "", if asked then "1" else "0" end)
     add("digest", signed, digest)
-    for path, kind in pairs(memo.kinds) do add("kind", path, kind) end
-    for path, answer in pairs(memo.reals) do add("real", path, answer[1]) end
-    for path, answer in pairs(memo.reads) do add("read", path, answer[1]) end
+    for path, kind in pairs(memo.kinds) do
+      add("kind", path, kind)
+    end
+    for path, answer in pairs(memo.reals) do
+      add("real", path, answer[1])
+    end
+    for path, answer in pairs(memo.reads) do
+      add("read", path, answer[1])
+    end
   end
   put:close()
 end
@@ -731,9 +739,15 @@ end
 --- How many results `memo` holds, which only grows.
 local function answers(memo: link_index.Memo): integer
   local n = 0
-  for _ in pairs(memo.kinds) do n = n + 1 end
-  for _ in pairs(memo.reads) do n = n + 1 end
-  for _ in pairs(memo.reals) do n = n + 1 end
+  for _ in pairs(memo.kinds) do
+    n = n + 1
+  end
+  for _ in pairs(memo.reads) do
+    n = n + 1
+  end
+  for _ in pairs(memo.reals) do
+    n = n + 1
+  end
   return n
 end
 

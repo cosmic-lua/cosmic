@@ -253,7 +253,9 @@ local function usable(r: ApiRelease): verb.Release?
   local commit = tag_commit(r.tag_name)
   if commit == nil then return nil end
   local names: mut {string:boolean} = {}
-  for _, asset in ipairs(r.assets) do names[asset.name] = true end
+  for _, asset in ipairs(r.assets) do
+    names[asset.name] = true
+  end
   for _, name in ipairs(required_assets) do
     if names[name] ~= true then return nil end
   end
@@ -504,7 +506,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       if by_commit == nil then return nil, tags_why end
       for _, commit in ipairs(order) do
         if commit:sub(1, #prefix) == prefix then
-          for _, tag in ipairs(by_commit[commit] or {}) do tags[#tags + 1] = tag end
+          for _, tag in ipairs(by_commit[commit] or {}) do
+            tags[#tags + 1] = tag
+          end
         end
       end
       if #tags > max_tags then
@@ -590,7 +594,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       return written(to.out(encoded .. "\n"))
     end
     local lines: mut {string} = {}
-    for _, r in ipairs(shown) do lines[#lines + 1] = r.published_at .. "  " .. r.commit .. "\n" end
+    for _, r in ipairs(shown) do
+      lines[#lines + 1] = r.published_at .. "  " .. r.commit .. "\n"
+    end
     return written(to.out(table.concat(lines)))
   end
 

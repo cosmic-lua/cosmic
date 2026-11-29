@@ -24,7 +24,9 @@ end
 local function plan_of(reads: {string}, writes: {string}, at: {string:string},
                        runs: {string}): test_sandbox.Plan
   local running: mut {string:boolean} = {}
-  for _, path in ipairs(runs) do running[path] = true end
+  for _, path in ipairs(runs) do
+    running[path] = true
+  end
   return { sandbox = { unveil = { reads = reads, writes = writes, at = at }, offline = true },
     env = {}, over = 0, trouble = "", runs = running, own_scratch = false, why_shared = "" }
 end
@@ -152,7 +154,9 @@ end
 local function test_held_paths_are_counted_as_the_start_counts_them(tmp: string)
   local function many(count: integer): {Sandbox.Grant}
     local grants: mut {Sandbox.Grant} = {}
-    for i = 1, count do grants[i] = { path = "/tree/f" .. tostring(i), letters = "r" } end
+    for i = 1, count do
+      grants[i] = { path = "/tree/f" .. tostring(i), letters = "r" }
+    end
     return grants
   end
   local most = confine.unveil_max

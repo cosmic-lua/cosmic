@@ -70,7 +70,9 @@ local function open(host: string, path: string, headers?: {string:string}): Feed
   local conn = assert(Net.connect(Net.tcp(ip, assert(math.tointeger(tonumber(port)))), { timeout_ns = WAIT_NS }))
   conn:set_timeout(WAIT_NS)
   local lines = { "GET " .. path .. " HTTP/1.1", "Host: " .. host }
-  for name, value in pairs(headers or {}) do lines[#lines + 1] = name .. ": " .. value end
+  for name, value in pairs(headers or {}) do
+    lines[#lines + 1] = name .. ": " .. value
+  end
   assert(conn:write(table.concat(lines, "\r\n") .. "\r\n\r\n"))
   local feed: Feed = { conn = conn, buf = "", status = 0, headers = {}, ended = false }
   feed.status = math.tointeger(tonumber(line(feed):match("^HTTP/1%.1 (%d+)"))) or 0
@@ -230,7 +232,9 @@ end
 
 local function test_last_event_id_replays_what_the_ring_holds_after_it()
   local hub = Sse.new_hub({ replay = 3, queue = 8 })
-  for i = 1, 5 do assert(hub:publish("t", { data = "e" .. tostring(i) }) == 0) end
+  for i = 1, 5 do
+    assert(hub:publish("t", { data = "e" .. tostring(i) }) == 0)
+  end
   Web.with_server(hub_app(hub), function(client: Web.LoopbackClient)
     local feed = open(client.host, "/events/t", { ["Last-Event-ID"] = "3" })
     assert(chunk(feed) == "retry: 100\n\n")
@@ -247,7 +251,9 @@ end
 
 local function test_a_last_event_id_the_ring_lost_starts_with_a_reset()
   local hub = Sse.new_hub({ replay = 3 })
-  for i = 1, 5 do hub:publish("t", { data = "e" .. tostring(i) }) end
+  for i = 1, 5 do
+    hub:publish("t", { data = "e" .. tostring(i) })
+  end
   Web.with_server(hub_app(hub), function(client: Web.LoopbackClient)
     for _, lost in ipairs({ "1", "99", "not a number" }) do
       local feed = open(client.host, "/events/t", { ["Last-Event-ID"] = lost })
@@ -270,7 +276,9 @@ local function test_a_topic_that_dropped_newer_events_makes_a_replay_across_topi
   Poll.run(function()
     local hub = Sse.new_hub({ replay = 2 })
     hub:publish("a", { data = "a1" })
-    for i = 1, 5 do hub:publish("b", { data = "b" .. tostring(i) }) end
+    for i = 1, 5 do
+      hub:publish("b", { data = "b" .. tostring(i) })
+    end
     local sub = assert(hub:subscribe({ "a", "b" }, { after = "1" }))
     assert(sub.gap, "b has dropped events newer than the client's")
     assert(event_of(sub, 0).event == "reset")
@@ -282,7 +290,9 @@ end
 local function test_the_ring_boundary_is_oldest_minus_one_against_oldest()
   Poll.run(function()
     local hub = Sse.new_hub({ replay = 3 })
-    for i = 1, 5 do hub:publish("t", { data = "e" .. tostring(i) }) end
+    for i = 1, 5 do
+      hub:publish("t", { data = "e" .. tostring(i) })
+    end
     local lost = assert(hub:subscribe({ "t" }, { after = "2" }))
     assert(lost.gap, "the event before the oldest is gone, and so may be its successors")
     local held = assert(hub:subscribe({ "t" }, { after = "3" }))
@@ -390,12 +400,16 @@ local function test_the_drop_policies_keep_a_subscriber_without_ever_waiting_the
   Poll.run(function()
     local oldest = Sse.new_hub({ queue = 2, overflow = "drop_oldest" })
     local sub = assert(oldest:subscribe({ "t" }))
-    for i = 1, 5 do assert(oldest:publish("t", { data = tostring(i) }) == 1) end
+    for i = 1, 5 do
+      assert(oldest:publish("t", { data = tostring(i) }) == 1)
+    end
     assert(sub:dropped() == 3 and not sub:closed())
     assert(event_of(sub, 0).data == "4" and event_of(sub, 0).data == "5")
     local newest = Sse.new_hub({ queue = 2, overflow = "drop_newest" })
     local kept = assert(newest:subscribe({ "t" }))
-    for i = 1, 5 do newest:publish("t", { data = tostring(i) }) end
+    for i = 1, 5 do
+      newest:publish("t", { data = tostring(i) })
+    end
     assert(event_of(kept, 0).data == "1" and event_of(kept, 0).data == "2" and kept:dropped() == 3)
   end)
 end
@@ -406,7 +420,9 @@ local function test_a_slow_client_over_the_wire_is_cut_off_and_reconnects_to_its
     local feed = open(client.host, "/events/t")
     assert(chunk(feed) == "retry: 100\n\n")
     -- Published with no wait between: the stream task has not run to drain the queue.
-    for i = 1, 4 do hub:publish("t", { data = "e" .. tostring(i) }) end
+    for i = 1, 4 do
+      hub:publish("t", { data = "e" .. tostring(i) })
+    end
     assert(hub:subscribers() == 0, "overflow dropped the subscription")
     assert(chunk(feed) == "id: 1\ndata: e1\n\n" and chunk(feed) == "id: 2\ndata: e2\n\n")
     assert(chunk(feed) == nil, "its stream ends, so the browser reconnects")
@@ -507,7 +523,9 @@ local function test_stopping_the_server_ends_every_stream_long_before_the_grace(
   local started = Clock.monotonic_ns()
   serving(Web.app(app.spec), Clock.seconds(8), function(host: string, server: Net.Server)
     local feeds = { open(host, "/events/t"), open(host, "/events/u"), open(host, "/queue") }
-    for _, feed in ipairs(feeds) do assert(feed.status == 200 and chunk(feed) ~= nil) end
+    for _, feed in ipairs(feeds) do
+      assert(feed.status == 200 and chunk(feed) ~= nil)
+    end
     assert(hub:subscribers() == 2)
     server:stop()
     for _, feed in ipairs(feeds) do

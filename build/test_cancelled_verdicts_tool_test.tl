@@ -23,7 +23,9 @@ local function snapshot(path: string, query: string): string
   local rows = assert(db:rows(query))
   assert(db:close())
   local out: mut {string} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = table.concat(row:as_texts(), "|") end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = table.concat(row:as_texts(), "|")
+  end
   return table.concat(out, "\n")
 end
 
@@ -59,7 +61,9 @@ local function test_d_unstarted() assert(true) end
     local output = tmp .. "/" .. name .. ".out"
     local fd = assert(Fs.open_write(output))
     local args: mut {string} = { "test", "--jobs", "1" }
-    for _, word in ipairs(words) do args[#args + 1] = word end
+    for _, word in ipairs(words) do
+      args[#args + 1] = word
+    end
     local start = Test.cosmic(args, { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
     local result = assert(Child.run(start.argv, start.options))
     assert(Fs.close(fd))

@@ -307,7 +307,9 @@ function VendorLibs.pack(root: string, manifest: string, libs: string, out: stri
   end
   table.sort(targets)
   local listed: mut {string} = {}
-  for _, name in ipairs(found) do listed[#listed + 1] = name end
+  for _, name in ipairs(found) do
+    listed[#listed + 1] = name
+  end
   table.sort(listed)
   if table.concat(listed, " ") ~= table.concat(targets, " ") then
     return nil, libs .. " holds " .. table.concat(listed, ", ") .. ", not the release targets " ..
@@ -369,9 +371,13 @@ function VendorLibs.pin(root: string, manifest: string, cache: string, base?: st
     return nil, from .. "/" .. pin_asset .. " names key " .. pin.key .. ", not " .. key
   end
   local named = 0
-  for _ in pairs(pin.bundles) do named = named + 1 end
+  for _ in pairs(pin.bundles) do
+    named = named + 1
+  end
   local targets = 0
-  for _ in VendorLibs.records:gmatch("[^\n]+") do targets = targets + 1 end
+  for _ in VendorLibs.records:gmatch("[^\n]+") do
+    targets = targets + 1
+  end
   if named ~= targets then
     return nil, from .. "/" .. pin_asset .. " does not name one bundle per release target: it names " ..
       tostring(named) .. " of " .. tostring(targets)

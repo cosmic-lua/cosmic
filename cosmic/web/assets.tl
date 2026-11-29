@@ -206,7 +206,9 @@ function Assets.memory(files: {string:string}, opts?: Assets.MemoryOptions): Ass
     end,
     paths = function(_self: Assets.Source): {string}
       local copy: mut {string} = {}
-      for i, name in ipairs(names) do copy[i] = name end
+      for i, name in ipairs(names) do
+        copy[i] = name
+      end
       return copy
     end,
     dynamic = function(_self: Assets.Source): boolean return false end,
@@ -321,7 +323,9 @@ function Assets.embedded(): Assets.Source
     paths = function(_self: Assets.Source): {string}
       local rows = payload_query("SELECT path FROM payload ORDER BY path", {})
       local list: mut {string} = {}
-      for i, row in ipairs(rows or {}) do list[i] = row:text(1) end
+      for i, row in ipairs(rows or {}) do
+        list[i] = row:text(1)
+      end
       return list
     end,
     dynamic = function(_self: Assets.Source): boolean return false end,
@@ -428,7 +432,9 @@ end
 --- @return Assets.Source The source
 function Assets.only(source: Assets.Source, names: {string}): Assets.Source
   local listed: mut {string:boolean} = {}
-  for _, name in ipairs(names) do listed[name] = true end
+  for _, name in ipairs(names) do
+    listed[name] = true
+  end
   return {
     get = function(_self: Assets.Source, path: string): Assets.Asset?, string
       if listed[path] == nil then return miss(path, "not one of the names this source answers") end

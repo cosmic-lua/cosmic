@@ -42,7 +42,9 @@ end
 
 local function runs_text(...: string): string
   local items: mut {string} = {}
-  for _, item in ipairs({ ... }) do items[#items + 1] = item end
+  for _, item in ipairs({ ... }) do
+    items[#items + 1] = item
+  end
   return '{"workflow_runs":[' .. table.concat(items, ",") .. "]}"
 end
 

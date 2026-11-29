@@ -278,7 +278,9 @@ function ZigPrune.plan(caches: {ZigPrune.Cache}): ZigPrune.Plan?, string
   for output in pairs(vouching) do
     local listed = files[output]
     if listed ~= nil then
-      for _, under in ipairs(listed.names) do vouched_files[under] = true end
+      for _, under in ipairs(listed.names) do
+        vouched_files[under] = true
+      end
     end
   end
   local removed: mut {string:boolean} = {}
@@ -316,7 +318,9 @@ function ZigPrune.plan(caches: {ZigPrune.Cache}): ZigPrune.Plan?, string
     end
     if maker then
       removed[output] = true
-      for _, path in ipairs(list.names) do gone[path] = true end
+      for _, path in ipairs(list.names) do
+        gone[path] = true
+      end
     end
   end
   local moved = true

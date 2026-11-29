@@ -162,7 +162,9 @@ end
 
 local function test_uuid_of_writes_sixteen_bytes_as_canonical_text()
   local counted = ""
-  for value = 0, 15 do counted = counted .. string.char(value) end
+  for value = 0, 15 do
+    counted = counted .. string.char(value)
+  end
   assert(Rand.uuid_of(counted) == "00010203-0405-0607-0809-0a0b0c0d0e0f", Rand.uuid_of(counted))
   -- RFC 9562's own example, upper-case digits and all: every bit is kept.
   local example = string.pack(">I4I2I2I2I6", 0xF81D4FAE, 0x7DEC, 0x11D0, 0xA765, 0x00A0C91E6BF6)
@@ -535,7 +537,9 @@ end
 --- Draws `count` values with `single` from `twin`, to set against a bulk.
 local function singles(count: integer, single: function(): number): {number}
   local values: mut {number} = {}
-  for i = 1, count do values[i] = single() end
+  for i = 1, count do
+    values[i] = single()
+  end
   return values
 end
 
@@ -592,7 +596,9 @@ local function test_bulk_and_single_draws_interleave()
   local got: mut {number} = {}
   local want: mut {number} = {}
   local function take(values: {number})
-    for _, v in ipairs(values) do got[#got + 1] = v end
+    for _, v in ipairs(values) do
+      got[#got + 1] = v
+    end
   end
   local function expect(single: function(): number, count: integer)
     for _ = 1, count do

@@ -97,7 +97,9 @@ printf 'error: fixture phase\n'
     assert(Fs.mkdirs(state))
     assert(Fs.symlink(outside, state .. "/external-link"))
     local env: mut {string:string} = {}
-    for name, value in pairs(Env.all()) do env[name] = value end
+    for name, value in pairs(Env.all()) do
+      env[name] = value
+    end
     env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = "Local proof", "Local proof"
     env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = "proof@example.invalid", "proof@example.invalid"
     env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "nobody"
@@ -108,7 +110,9 @@ printf 'error: fixture phase\n'
     local git = assert(Proc.find("git"))
     local function git_run(args: {string}): string
       local words = { git, "-C", root }
-      for _, word in ipairs(args) do words[#words + 1] = word end
+      for _, word in ipairs(args) do
+        words[#words + 1] = word
+      end
       local answer = command(words, env)
       good(answer)
       return answer.stdout or ""
@@ -124,7 +128,9 @@ printf 'error: fixture phase\n'
     assert(Fs.write(root .. "/ignored", "excluded"))
     local function run(phases: {string}): Child.Result
       local words = { driver, "--standalone", root .. "/ci/run_local.tl" }
-      for _, phase in ipairs(phases) do words[#words + 1] = phase end
+      for _, phase in ipairs(phases) do
+        words[#words + 1] = phase
+      end
       local result = command(words, env)
       assert(runtime_scratch() == initial_scratch, "runtime grant survived runner exit")
       return result

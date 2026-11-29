@@ -596,7 +596,9 @@ local function test_transform_drains_a_pending_codec_before_feeding_it_more()
   local codec: Fake = {
     update = function(_self: Fake, chunk: string, _max_bytes?: integer): (string) | (nil, Failure)
       assert(chunk == "" or held == "", "fed new input while output was pending")
-      for i = 1, #chunk do held = held .. string.rep(chunk:sub(i, i), 10) end
+      for i = 1, #chunk do
+        held = held .. string.rep(chunk:sub(i, i), 10)
+      end
       local out = held:sub(1, 4)
       held = held:sub(5)
       return out
@@ -1010,11 +1012,15 @@ local function test_a_long_line_in_small_chunks_costs_linear_time()
     local got, trouble = all_lines(trickle(text))
     local elapsed = Clock.monotonic_ns() - started
     assert(trouble == "" and #got == #want, trouble)
-    for i, line in ipairs(want) do assert(got[i] == line) end
+    for i, line in ipairs(want) do
+      assert(got[i] == line)
+    end
     return elapsed
   end
   local eight: mut {string} = {}
-  for i = 1, 8 do eight[i] = short end
+  for i = 1, 8 do
+    eight[i] = short
+  end
   -- The least of three of each, taken in turn, so a pause elsewhere on
   -- the host inflates neither.
   local one_ns, eight_ns = math.maxinteger, math.maxinteger
@@ -1042,7 +1048,9 @@ local function test_lines_stop_at_a_reader_failure()
   }
   local lines = Stream.lines(r)
   local seen: mut {string} = {}
-  for line in lines:each() do seen[#seen + 1] = line end
+  for line in lines:each() do
+    seen[#seen + 1] = line
+  end
   assert(#seen == 1 and seen[1] == "a", table.concat(seen, "|"))
   assert(lines:failure() == "boom", lines:failure())
 end
@@ -1088,7 +1096,9 @@ end
 local function test_each_reads_every_line_and_leaves_no_failure()
   local lines = Stream.lines(Stream.from_string("x\ny\n"))
   local seen: mut {string} = {}
-  for line in lines:each() do seen[#seen + 1] = line end
+  for line in lines:each() do
+    seen[#seen + 1] = line
+  end
   assert(table.concat(seen, "|") == "x|y" and lines:failure() == "")
 end
 
@@ -1109,12 +1119,16 @@ local function test_each_gives_the_lines_read_gives()
     end
     local by_each: mut {string} = {}
     local each = Stream.lines(make(text), 9)
-    for line in each:each() do by_each[#by_each + 1] = line end
+    for line in each:each() do
+      by_each[#by_each + 1] = line
+    end
     assert(table.concat(by_each, "|") == table.concat(by_read, "|"), table.concat(by_each, "|"))
     assert(table.concat(by_each, "|") == "one||xxxxxxxxx|four|123456|after", table.concat(by_each, "|"))
     local long = Stream.lines(make("ab\n" .. string.rep("y", 6) .. "\nz\n"), 5)
     local got: mut {string} = {}
-    for line in long:each() do got[#got + 1] = line end
+    for line in long:each() do
+      got[#got + 1] = line
+    end
     assert(table.concat(got, "|") == "ab", table.concat(got, "|"))
     assert(long:failure():find("longer than 5 bytes", 1, true) ~= nil, long:failure())
     local mixed = Stream.lines(make("a\nb\nc\nd\ne\n"))
@@ -1143,7 +1157,9 @@ local function test_rest_gives_the_bytes_after_the_last_line()
     local text, count, want = case.text, case.count, case.want
     for _, reader in ipairs({ Stream.from_string(text), trickle(text) }) do
       local lines = Stream.lines(reader)
-      for _ = 1, count do local _ = line_of(lines) end
+      for _ = 1, count do
+        local _ = line_of(lines)
+      end
       local rest = lines:rest()
       local got = assert(Stream.read_all(rest))
       assert(got == want, string.format("%q after %d: %q", text:sub(1, 20), count,
@@ -1171,7 +1187,9 @@ local function test_rest_after_the_last_line_reads_nothing_more()
   }
   local lines = Stream.lines(r)
   local seen: mut {string} = {}
-  for line in lines:each() do seen[#seen + 1] = line end
+  for line in lines:each() do
+    seen[#seen + 1] = line
+  end
   assert(table.concat(seen, "|") == "a|b")
   local chunk, trouble = lines:rest():read()
   assert(chunk == false, trouble)
@@ -1235,7 +1253,8 @@ local function test_rest_ends_the_lines_and_closes_the_reader()
       function() local _, _ = lines:read() end,
       function() lines:rest() end,
       function()
-        for _ in lines:each() do end
+        for _ in lines:each() do
+        end
       end,
   }) do
     local ok, trouble = pcall(call as function(): any) -- checked: cast_refused
@@ -1447,7 +1466,9 @@ end
 --- Benches. 1 MiB of text in 16384 lines.
 local function lines_mib(): string
   local parts: mut {string} = {}
-  for i = 1, 16384 do parts[i] = string.rep("x", 60 + i % 7) end
+  for i = 1, 16384 do
+    parts[i] = string.rep("x", 60 + i % 7)
+  end
   return table.concat(parts, "\n") .. "\n"
 end
 
@@ -1457,7 +1478,9 @@ local function bench_lines_1_mib(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     local count = 0
-    for _ in Stream.lines(Stream.from_string(text)):each() do count = count + 1 end
+    for _ in Stream.lines(Stream.from_string(text)):each() do
+      count = count + 1
+    end
     assert(count == 16384)
   end
 end
@@ -1466,7 +1489,9 @@ local function bench_read_all_1_mib(b: Bench.B)
   local text = lines_mib()
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do assert(#assert(Stream.read_all(Stream.from_string(text))) == #text) end
+  for _ = 1, b.n do
+    assert(#assert(Stream.read_all(Stream.from_string(text))) == #text)
+  end
 end
 
 --- Bench: 1 MiB of random bytes read in chunks of 4 KiB.

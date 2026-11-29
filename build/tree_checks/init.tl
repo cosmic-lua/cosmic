@@ -176,7 +176,9 @@ function tree_checks.run(db: Build, quickstart: string?, extra?: {{string}}, car
                          reopen?: function(): Build?, Build?): {string}
   local given: Given = { quickstart = quickstart, extra = extra, help = help, read = read }
   local by_name: mut {string: Check} = {}
-  for _, check in ipairs(checks) do by_name[check.name] = check end
+  for _, check in ipairs(checks) do
+    by_name[check.name] = check
+  end
   local found: mut {string: {string}} = {}
   local copies = if reopen ~= nil then fanout.copies(#checks, Proc.cpu_count(), run_copy_bytes, nil, 2) else 0 end
   local dir: string? = nil
@@ -212,7 +214,9 @@ function tree_checks.run(db: Build, quickstart: string?, extra?: {{string}}, car
             if list ~= nil then list[#list + 1] = line end
           end
         end
-        for name, lines in pairs(got) do found[name] = lines end
+        for name, lines in pairs(got) do
+          found[name] = lines
+        end
       end
     end
     local _, _ = Fs.remove_tree(dir)
@@ -299,7 +303,9 @@ local function promise_findings(root: string): {string}
   for _, line in ipairs(tree_build.promises(declared, legs)) do
     out[#out + 1] = "promises: " .. line
   end
-  for _, line in ipairs(unguarded) do out[#out + 1] = "requirements: " .. line end
+  for _, line in ipairs(unguarded) do
+    out[#out + 1] = "requirements: " .. line
+  end
   return out
 end
 
@@ -517,14 +523,18 @@ end
 --- name a file that was not named: a new module's name can break a reference in another.
 function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string}): {string}
   local findings: mut {string} = {}
-  for _, line in ipairs(tree_checks.named_plurals("", named)) do findings[#findings + 1] = line end
+  for _, line in ipairs(tree_checks.named_plurals("", named)) do
+    findings[#findings + 1] = line
+  end
   local db, projection_trouble = tree_build.projection(root, standing)
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
     return findings
   end
   local paths: mut {string: boolean} = {}
-  for _, path in pairs(named) do paths[path] = true end
+  for _, path in pairs(named) do
+    paths[path] = true
+  end
   for _, line in ipairs(tree_docs.public_docs(db, nil, paths)) do
     findings[#findings + 1] = "public docs: " .. line
   end

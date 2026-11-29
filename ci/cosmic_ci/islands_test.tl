@@ -13,7 +13,9 @@ local function checkout(tmp: string, given: {string:string}): string
   local root = tmp .. "/checkout"
   assert(Fs.mkdirs(root .. "/ci"))
   local files: mut {string:string} = {}
-  for path, text in pairs(given) do files[path] = text end
+  for path, text in pairs(given) do
+    files[path] = text
+  end
   files["ci/islands.txt"] = "# nothing is listed\n"
   files["ci/cosmic-driver.pin"] = "0123456789abcdef0123456789abcdef01234567\nurl\ndigest\n"
   for path, text in pairs(files) do

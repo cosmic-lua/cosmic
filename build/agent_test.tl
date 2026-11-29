@@ -74,7 +74,9 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
   if home == "" then home = scratch() end
   local a = agent_fixture.api(replies)
   local early: mut {string} = {}
-  for _, line in ipairs(meanwhile or {}) do early[#early + 1] = line end
+  for _, line in ipairs(meanwhile or {}) do
+    early[#early + 1] = line
+  end
   local out: mut {string} = {}
   local err: mut {string} = {}
   local at = 0
@@ -128,9 +130,13 @@ local function test_chat_keeps_the_cache_warm_while_it_waits()
   -- The first wait after a turn sees two warm requests, then a line; the
   -- second sees no line, and warm requests stop at the hour: 13 of them.
   local replies: mut {Json.Value} = { text_reply("one"), warm, warm, text_reply("two") }
-  for _ = 1, 13 do replies[#replies + 1] = warm end
+  for _ = 1, 13 do
+    replies[#replies + 1] = warm
+  end
   local answers: mut {boolean} = { false, false, true }
-  for _ = 1, 20 do answers[#answers + 1] = false end
+  for _ = 1, 20 do
+    answers[#answers + 1] = false
+  end
   local waited: Waited = { answers = answers, now = Clock.now_ns(), asked = 0 }
   local r, a = cli({ "chat" }, KEYED, replies, { "first", "second" }, nil, waited)
   assert(r.code == 0 and r.out == "one\ntwo" and r.err == "", r.out .. r.err)
@@ -233,7 +239,9 @@ local function test_json_rpc_and_resume_on_the_command_line()
   local r = cli({ "ask", "--json", "hi" }, KEYED, { { content = { run_call("t", "print(1)") }, stop_reason = "tool_use" },
     text_reply("there") })
   local lines: mut {string} = {}
-  for line in (r.out .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  for line in (r.out .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
   assert(r.code == 0 and assert(lines[1]):find('^{"id":%d+,"type":"session"}$') ~= nil, r.out)
   assert(r.out:find('{"input":{"code":"print(1)"},"name":"run","type":"tool"}', 1, true) ~= nil, r.out)
   assert(r.out:find('{"is_error":false,"name":"run","type":"result"}', 1, true) ~= nil, r.out)

@@ -65,7 +65,9 @@ function refusals.cascade(lines: {string}, roots: {string:{integer}}, chosen?: {
         end
       end
       if any then
-        for _, root in ipairs(roots[file_of(line)] or {}) do shown[root] = true end
+        for _, root in ipairs(roots[file_of(line)] or {}) do
+          shown[root] = true
+        end
       end
     end
   end
@@ -136,7 +138,9 @@ end
 function refusals.text(lines: {string}, roots: {string:{integer}}): string
   local cascade = refusals.cascade(lines, roots)
   local out: mut {string} = {}
-  for _, line in ipairs(cascade.roots) do out[#out + 1] = line end
+  for _, line in ipairs(cascade.roots) do
+    out[#out + 1] = line
+  end
   local collapsed, counted = refusals.collapsed(cascade), refusals.counted(cascade)
   if collapsed ~= nil then out[#out + 1] = collapsed end
   if counted ~= nil then out[#out + 1] = counted end

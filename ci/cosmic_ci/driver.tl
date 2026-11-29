@@ -77,7 +77,9 @@ local function summarize(_argv: {string}): integer
     lines[#lines + 1] = "|---|---|---|---|---:|---:|---:|---:|---|\n"
     for _, row in ipairs(rows) do
       local cells: mut {string} = {}
-      for i = 1, 9 do cells[#cells + 1] = clean(row:as_text(i) or "") end
+      for i = 1, 9 do
+        cells[#cells + 1] = clean(row:as_text(i) or "")
+      end
       lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
     end
     -- Each suite's row (orchestration's `record_suite`), for a reader

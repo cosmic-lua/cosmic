@@ -59,7 +59,9 @@ end
 
 function GithubFake.new(answer: GithubFake.Answer, refuse?: {string}): GithubFake.Fake
   local refused: mut {string:boolean} = {}
-  for _, id in ipairs(refuse or {}) do refused[id] = true end
+  for _, id in ipairs(refuse or {}) do
+    refused[id] = true
+  end
   local asks: mut {string:integer} = {}
   local calls: mut {string} = {}
   local origin <const> = "https://api.test"

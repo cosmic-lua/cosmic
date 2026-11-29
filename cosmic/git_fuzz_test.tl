@@ -243,7 +243,9 @@ local FILES <const>: {string: string} = { ["a.txt"] = "one\n", ["dir/b.txt"] = "
 --- The commit's name.
 local function make_repo(root: string): string
   init(root)
-  for path, text in pairs(FILES) do put(root .. "/" .. path, text) end
+  for path, text in pairs(FILES) do
+    put(root .. "/" .. path, text)
+  end
   local repo = assert(Git.open(root))
   assert(repo:add({ "a.txt", "dir/b.txt", "dir-x/c" }))
   assert(repo:commit({ message = "first", author = PERSON, committer = PERSON }))
@@ -322,7 +324,9 @@ local CONFIG_LINES <const> = {
 local function fuzz_every_call_is_total_over_a_damaged_repository(tmp: string): Fuzz.Target
   local sample = samples(tmp .. "/template")
   local paths: mut {string} = {}
-  for path in pairs(sample) do paths[#paths + 1] = path end
+  for path in pairs(sample) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   local case = 0
   return Fuzz.target({

@@ -108,7 +108,9 @@ local function read_der(der: string, at: integer): integer, string, integer
   local length, start = first, at + 2
   if first >= 0x80 then
     length = 0
-    for i = 1, first & 0x7f do length = (length << 8) | assert(der:byte(at + 1 + i)) end
+    for i = 1, first & 0x7f do
+      length = (length << 8) | assert(der:byte(at + 1 + i))
+    end
     start = at + 2 + (first & 0x7f)
   end
   return tag, der:sub(start, start + length - 1), start + length
@@ -246,7 +248,9 @@ end
 local function leaf_for(spki: string, names: {string}): string
   local ecdsa_sha256 = "\x30\x0a\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"
   local general: mut {string} = {}
-  for i, name in ipairs(names) do general[i] = tlv(0x82, name) end
+  for i, name in ipairs(names) do
+    general[i] = tlv(0x82, name)
+  end
   local san = tlv(0x30, "\x06\x03\x55\x1d\x11" .. tlv(0x04, tlv(0x30, table.concat(general))))
   local tbs = tlv(0x30, "\xa0\x03\x02\x01\x02" .. "\x02\x01\x01" .. ecdsa_sha256 .. "\x30\x00" ..
       tlv(0x30, tlv(0x17, "260101000000Z") .. tlv(0x18, "21260101000000Z")) .. "\x30\x00" .. spki ..
@@ -254,7 +258,9 @@ local function leaf_for(spki: string, names: {string}): string
   local der = tlv(0x30, tbs .. ecdsa_sha256 .. tlv(0x03, "\0" .. string.rep("\1", 64)))
   local text = Codec.base64(der)
   local lines: mut {string} = { "-----BEGIN CERTIFICATE-----" }
-  for i = 1, #text, 64 do lines[#lines + 1] = text:sub(i, i + 63) end
+  for i = 1, #text, 64 do
+    lines[#lines + 1] = text:sub(i, i + 63)
+  end
   lines[#lines + 1] = "-----END CERTIFICATE-----"
   return table.concat(lines, "\n") .. "\n"
 end
@@ -263,7 +269,9 @@ end
 
 local function reply(status: integer, value: Json.Value, headers?: {string: string}): Http.Body
   local h: mut {string: string} = { ["content-type"] = "application/json" }
-  for k, v in pairs(headers or {}) do h[k] = v end
+  for k, v in pairs(headers or {}) do
+    h[k] = v
+  end
   return { status = status, body = assert(Json.encode(value)), headers = h }
 end
 
@@ -383,7 +391,9 @@ local function new_server(): Server
       server.rate_limited = server.rate_limited - 1
       local limited = problem(429, "rateLimited", "too many new orders")
       local headers: mut {string: string} = {}
-      for k, v in pairs(limited.headers) do headers[k] = v end
+      for k, v in pairs(limited.headers) do
+        headers[k] = v
+      end
       if server.rate_retry_after ~= "" then headers["retry-after"] = server.rate_retry_after end
       return { payload = {}, payload_text = "", refused = { status = 429, body = limited.body, headers = headers } }
     end
@@ -441,7 +451,9 @@ local function new_server(): Server
     local fresh: mut {string: string} = { ["replay-nonce"] = issued }
     if refused ~= nil then
       local headers: mut {string: string} = { ["replay-nonce"] = issued }
-      for k, v in pairs(refused.headers) do headers[k] = v end
+      for k, v in pairs(refused.headers) do
+        headers[k] = v
+      end
       return { status = refused.status, body = refused.body, headers = headers }
     end
     fresh["location"] = BASE .. "/acct/1"
@@ -492,7 +504,9 @@ local function new_server(): Server
             if c.status == "processing" then c.status = server.settle end
           end
           local all = true
-          for _, other in ipairs(server.authorizations) do all = all and other.status == "valid" end
+          for _, other in ipairs(server.authorizations) do
+            all = all and other.status == "valid"
+          end
           if all then server.order_status = "ready" end
         end
       end
@@ -512,7 +526,9 @@ local function new_server(): Server
         c.status = check(a.domain, c.token)
         a.status = c.status
         local all = true
-        for _, other in ipairs(server.authorizations) do all = all and other.status == "valid" end
+        for _, other in ipairs(server.authorizations) do
+          all = all and other.status == "valid"
+        end
         if all then server.order_status = "ready" end
       end
       return reply(200, { type = c.type, token = c.token, status = c.status }, fresh)
@@ -535,7 +551,9 @@ local function new_server(): Server
         asked[#asked + 1] = prefix .. a.domain
       end
       local named: mut {string} = {}
-      for _, name in ipairs(read_csr(server.csr).names) do named[#named + 1] = name end
+      for _, name in ipairs(read_csr(server.csr).names) do
+        named[#named + 1] = name
+      end
       table.sort(asked)
       table.sort(named)
       if table.concat(asked, " ") ~= table.concat(named, " ") then

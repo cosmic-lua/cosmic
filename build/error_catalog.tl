@@ -143,13 +143,27 @@ function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
       out[#out + 1] = { code = code, stage = stage }
     end
   end
-  for _, code in ipairs(Lexer.codes) do add(code, "lexer") end
-  for _, code in ipairs(Parser.codes) do add(code, "parser") end
-  for _, code in ipairs(Scopes.codes) do add(code, "scopes") end
-  for _, code in ipairs(Declarations.codes) do add(code, "declarations") end
-  for _, code in ipairs(Codes.codes) do add(code, "checker") end
-  for _, code in ipairs(Warnings.codes) do add(code, "warning") end
-  for _, code in ipairs(Codegen.codes) do add(code, "generator") end
+  for _, code in ipairs(Lexer.codes) do
+    add(code, "lexer")
+  end
+  for _, code in ipairs(Parser.codes) do
+    add(code, "parser")
+  end
+  for _, code in ipairs(Scopes.codes) do
+    add(code, "scopes")
+  end
+  for _, code in ipairs(Declarations.codes) do
+    add(code, "declarations")
+  end
+  for _, code in ipairs(Codes.codes) do
+    add(code, "checker")
+  end
+  for _, code in ipairs(Warnings.codes) do
+    add(code, "warning")
+  end
+  for _, code in ipairs(Codegen.codes) do
+    add(code, "generator")
+  end
   return out
 end
 

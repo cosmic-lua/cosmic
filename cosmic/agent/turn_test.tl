@@ -89,7 +89,9 @@ local function test_the_user_stops_and_steers_a_turn()
     end
     t.steering = function(): {string}
       local out: mut {string} = {}
-      for _, x in ipairs(typed) do out[#out + 1] = x end
+      for _, x in ipairs(typed) do
+        out[#out + 1] = x
+      end
       typed = {}
       return out
     end

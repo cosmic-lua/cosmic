@@ -155,7 +155,9 @@ local function finite(value: any): any
   if not (value is {any: any}) then return value end -- declared: key_type
   local out: mut {any: any} -- declared: key_type
   if Json.is_array(value) then out = Json.array() as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
-  for k, v in pairs(value) do out[k] = finite(v) end -- checked: any_use
+  for k, v in pairs(value) do -- checked: any_use
+    out[k] = finite(v)
+  end
   return out
 end
 
@@ -502,7 +504,9 @@ end
 --- this copy with it.
 local function fnv(s: string): integer
   local h = 2166136261
-  for i = 1, #s do h = ((h ~ String.byte_at(s, i)) * 16777619) & 0xffffffff end
+  for i = 1, #s do
+    h = ((h ~ String.byte_at(s, i)) * 16777619) & 0xffffffff
+  end
   return h
 end
 
@@ -958,7 +962,9 @@ local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any
   end
   if op == 7 then
     local t = any_table()
-    for i = 1, next_byte(r) % 5 do t[i] = recipe_value(r, depth + 1, t) end
+    for i = 1, next_byte(r) % 5 do
+      t[i] = recipe_value(r, depth + 1, t)
+    end
     return t
   end
   if op == 8 then
@@ -1275,7 +1281,9 @@ local function put_integers(r: Recipe, low: boolean, put: function(integer))
     elseif op == 1 then
       put(next_byte(r) % 90 + 1)
     elseif op == 2 then
-      for i = 1, next_byte(r) % 100 + 1 do put(i) end
+      for i = 1, next_byte(r) % 100 + 1 do
+        put(i)
+      end
     elseif low then
       put(-(next_byte(r) % 3))
     end
@@ -1292,7 +1300,9 @@ local function put_strings(r: Recipe, put: function(string))
     elseif op == 1 then
       put(next_bytes(r, next_byte(r) % 10))
     else
-      for i = 1, 60 + next_byte(r) % 20 do put("k" .. tostring(i * 7919 % 1000)) end
+      for i = 1, 60 + next_byte(r) % 20 do
+        put("k" .. tostring(i * 7919 % 1000))
+      end
     end
   end
 end
@@ -1325,7 +1335,9 @@ local function same_layout<K is Key, V>(t: {K: V}): boolean, string
   if got ~= want then return false, ("layout %s, the reference %s"):format(got, want) end
   Fuzz.label(got)
   local count = 0
-  for _ in pairs(t) do count = count + 1 end
+  for _ in pairs(t) do
+    count = count + 1
+  end
   if count > 64 then Fuzz.label("many keys") end
   -- An object of more keys than the core sorts on the stack.
   if count > 64 and got == "object" then Fuzz.label("many string keys") end

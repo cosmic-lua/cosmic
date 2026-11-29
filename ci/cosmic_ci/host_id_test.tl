@@ -169,7 +169,9 @@ local function named(tmp: string, host: string, words: {string}, env: {string:st
   local dir = tmp .. "/run-" .. tostring(runs.value)
   assert(Fs.mkdirs(dir))
   local merged: mut {string:string} = { GITHUB_ENV = dir .. "/env", GITHUB_OUTPUT = dir .. "/output" }
-  for name, value in pairs(env) do merged[name] = value end
+  for name, value in pairs(env) do
+    merged[name] = value
+  end
   local said: mut {string} = {}
   local code = HostId.leg_host_id(words, merged, facts_of(vector_named(host), docker),
     function(text: string) said[#said + 1] = text end)

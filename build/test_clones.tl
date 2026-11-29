@@ -58,7 +58,9 @@ end
 
 function TestClones.scan(text: string): TestClones.Scan
   local lines: mut {string} = {}
-  for line in (text .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
   local heads: mut {TestClones.Head} = {}
   for i, line in ipairs(lines) do
     local name, rest = line:match("^local function ([%w_]+)(.*)$")

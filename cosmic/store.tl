@@ -160,7 +160,9 @@ end
 --- it through, in search order.
 local function borrowed(): {Sqlite.Handle}
   local out: mut {Sqlite.Handle} = {}
-  for index, connection in ipairs(store.databases()) do out[index] = Sqlite.borrowed(connection) end
+  for index, connection in ipairs(store.databases()) do
+    out[index] = Sqlite.borrowed(connection)
+  end
   return out
 end
 

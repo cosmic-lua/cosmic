@@ -23,7 +23,9 @@ local function handler(): Types.Handler
   local built = served[1]
   if built == nil then
     local held: mut {string:string} = {}
-    for path, file in pairs(Htmx.assets()) do held[path:sub(#PREFIX + 3)] = file.data end
+    for path, file in pairs(Htmx.assets()) do
+      held[path:sub(#PREFIX + 3)] = file.data
+    end
     built = StaticFiles.handler{
       source = Assets.memory(held, { gzip = true, zstd = true }),
       cache_control = "public, max-age=31536000, immutable",

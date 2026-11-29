@@ -187,7 +187,9 @@ function Prerelease.complete_assets(names: {string}): boolean, string
     return false, "the release holds " .. Plural.count(#names, "asset") .. ", not " .. tostring(#ASSETS)
   end
   local seen: mut {string:boolean} = {}
-  for _, name in ipairs(names) do seen[name] = true end
+  for _, name in ipairs(names) do
+    seen[name] = true
+  end
   for _, name in ipairs(ASSETS) do
     if seen[name] ~= true then return false, "the release holds no " .. name end
   end
@@ -899,7 +901,9 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
   local names, asset_ids = assets_of(state)
   for _, name in ipairs(names) do
     local known = false
-    for _, asset in ipairs(assets.names) do known = known or asset == name end
+    for _, asset in ipairs(assets.names) do
+      known = known or asset == name
+    end
     assert(known, tag .. " holds an unexpected asset: " .. name)
     existing[name] = true
     local destination = fresh(p, "vendor-existing-" .. name)

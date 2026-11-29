@@ -38,7 +38,9 @@ local function test_the_coding_on_the_wire_follows_accept_encoding()
   Web.with_server(app_of(), function(client: Web.LoopbackClient)
     local function fetch(accept: string?, extra?: {string:string}): Web.TestResponse
       local headers: mut {string:string} = {}
-      for name, value in pairs(extra or {}) do headers[name] = value end
+      for name, value in pairs(extra or {}) do
+        headers[name] = value
+      end
       if accept ~= nil then headers["Accept-Encoding"] = accept end
       local res = assert(client:get("/static/css/app.css", { headers = headers }))
       return res

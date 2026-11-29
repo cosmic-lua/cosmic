@@ -49,7 +49,9 @@ end
 --- options are for [`Child.run`] or [`Child.start`].
 function child_lua_fixture.lua(chunk: string, args?: {string}, opts?: Child.Options): Test.Start
   local words: mut {string} = { "-e", chunk }
-  for _, word in ipairs(args or {}) do words[#words + 1] = word end
+  for _, word in ipairs(args or {}) do
+    words[#words + 1] = word
+  end
   return Test.cosmic(words, opts)
 end
 

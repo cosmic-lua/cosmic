@@ -49,7 +49,9 @@ end
 
 local function runs_of(...: string): string
   local items: mut {string} = {}
-  for _, item in ipairs({ ... }) do items[#items + 1] = item end
+  for _, item in ipairs({ ... }) do
+    items[#items + 1] = item
+  end
   return '{"workflow_runs":[' .. table.concat(items, ",") .. "]}"
 end
 
@@ -135,7 +137,9 @@ local function test_a_repeated_failure_is_not_run_again(tmp: string)
   local client, calls = fake(listed, "[]", nil, same)
   local said = PrereleaseSweep.sweep(context(client, tmp .. "/output"))
   assert(said:find("would fail again", 1, true), said)
-  for _, call in ipairs(calls) do assert(call:find("^POST") == nil, table.concat(calls, "|")) end
+  for _, call in ipairs(calls) do
+    assert(call:find("^POST") == nil, table.concat(calls, "|"))
+  end
   local fresh: {string:string} = { [jobs_path(7)] = jobs_of(70), [notes_path(70)] = notes_of("test: FAIL  new"),
     [jobs_path(5)] = jobs_of(50), [notes_path(50)] = notes_of("test: FAIL  a") }
   client, calls = fake(listed, "[]", nil, fresh)

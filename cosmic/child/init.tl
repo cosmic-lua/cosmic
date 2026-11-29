@@ -1170,7 +1170,9 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
   end
   local fds: mut {integer} = {}
   local events: mut {integer} = {}
-  for _, e in ipairs(entries) do fds[#fds + 1], events[#events + 1] = e.fd, e.events end
+  for _, e in ipairs(entries) do
+    fds[#fds + 1], events[#events + 1] = e.fd, e.events
+  end
   if #fds == 0 then
     -- Nothing here could end a wait with no limit: it waits a slice.
     if timeout_ns < 0 then timeout_ns = POLL_NS end
@@ -1448,7 +1450,9 @@ local function consume(pipes: {Pipe}): Consumption
     if pipe.consuming then error("child: output is already being consumed", 3) end
   end
   local owner: Consumption = { pipes = pipes, discard = false, reason = "child: output sink did not complete" }
-  for _, pipe in ipairs(pipes) do pipe.consuming = true end
+  for _, pipe in ipairs(pipes) do
+    pipe.consuming = true
+  end
   return owner
 end
 
@@ -2082,7 +2086,9 @@ local function descriptor(value: (integer | string)?, name: string, words: {stri
   if value is string then return value end
   if value >= 0 and value <= INT_MAX then return value end
   local allowed: mut {string} = {}
-  for word in pairs(words) do allowed[#allowed + 1] = "'" .. word .. "'" end
+  for word in pairs(words) do
+    allowed[#allowed + 1] = "'" .. word .. "'"
+  end
   table.sort(allowed)
   error("child: " .. name .. " must be a file descriptor or one of " .. table.concat(allowed, ", "), 4)
 end
@@ -2226,9 +2232,13 @@ local record Wiring
 end
 
 local function unwire(wiring: Wiring, keep_ours: boolean)
-  for _, fd in ipairs(wiring.child_ends) do local _, _ = sys.close(fd) end
+  for _, fd in ipairs(wiring.child_ends) do
+    local _, _ = sys.close(fd)
+  end
   if not keep_ours then
-    for _, fd in ipairs(wiring.ours) do local _, _ = sys.close(fd) end
+    for _, fd in ipairs(wiring.ours) do
+      local _, _ = sys.close(fd)
+    end
   end
 end
 
@@ -2325,7 +2335,9 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
   local fds = opts.fds
   if fds ~= nil then
     local numbers: mut {integer} = {}
-    for number in pairs(fds) do numbers[#numbers + 1] = number end
+    for number in pairs(fds) do
+      numbers[#numbers + 1] = number
+    end
     table.sort(numbers)
     for _, number in ipairs(numbers) do
       local value = fds[number]
@@ -2488,7 +2500,9 @@ local function root_shows(root: raw_process.Unveil, name: string, real: string):
     return false
   end
   local rest: mut {string} = {}
-  for part in name:gmatch("[^/]+") do rest[#rest + 1] = part end
+  for part in name:gmatch("[^/]+") do
+    rest[#rest + 1] = part
+  end
   local at = ""
   local followed = 0
   while #rest > 0 do
@@ -2520,8 +2534,12 @@ local function root_shows(root: raw_process.Unveil, name: string, real: string):
         followed = followed + 1
         if followed > MAX_LINKS then return false end
         local spliced: mut {string} = {}
-        for piece in points:gmatch("[^/]+") do spliced[#spliced + 1] = piece end
-        for _, left in ipairs(rest) do spliced[#spliced + 1] = left end
+        for piece in points:gmatch("[^/]+") do
+          spliced[#spliced + 1] = piece
+        end
+        for _, left in ipairs(rest) do
+          spliced[#spliced + 1] = left
+        end
         rest = spliced
         if points:sub(1, 1) == "/" then at = "" end
       else
@@ -2908,7 +2926,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     local value = sys.getenv(name)
     if value ~= nil then env[name] = value end
   end
-  for name, value in pairs(setup_of(merged).set_env or {}) do env[name] = value end
+  for name, value in pairs(setup_of(merged).set_env or {}) do
+    env[name] = value
+  end
   if relayed then
     for name, value in pairs(RelayConfig.proxy_env(Rules.loopback(merged), nil, nil, Rules.connects(merged))) do
       env[name] = value
@@ -2916,13 +2936,19 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   end
   local run_argv: mut {string}?
   if relaunch ~= nil then
-    for name, value in pairs(relaunch.env) do env[name] = value end
+    for name, value in pairs(relaunch.env) do
+      env[name] = value
+    end
     -- A file it runs is run as `--standalone`, writing no build directory,
     -- which its user may have none to write, unless the policy says otherwise.
     if env["COSMIC_STANDALONE"] == nil then env.COSMIC_STANDALONE = "1" end -- checked: map_field
     run_argv = {}
-    for _, word in ipairs(relaunch.argv) do run_argv[#run_argv + 1] = word end -- checked: nil_not_allowed*2
-    for i = 2, #argv do run_argv[#run_argv + 1] = argv[i] end -- checked: nil_not_allowed*2
+    for _, word in ipairs(relaunch.argv) do
+      run_argv[#run_argv + 1] = word -- checked: nil_not_allowed*2
+    end
+    for i = 2, #argv do
+      run_argv[#run_argv + 1] = argv[i] -- checked: nil_not_allowed*2
+    end
   end
   local rlimits: mut {string:integer} = Rules.rlimits(merged.limits)
   local counted, count_trouble = process_limit(merged, file or isolates(merged, "proc"))
@@ -2932,7 +2958,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if user == nil and user_trouble ~= "" then return nil, "sandbox: " .. user_trouble end
   rlimits.nproc = counted -- checked: map_field
   local promises: mut {string} = {}
-  for _, promise in ipairs(Rules.calls(merged)) do promises[#promises + 1] = promise end
+  for _, promise in ipairs(Rules.calls(merged)) do
+    promises[#promises + 1] = promise
+  end
   -- A network namespace of its own with a loopback holds the network of a
   -- program that declares addresses of it, has a relay to reach, or has a
   -- unix socket to reach: the filter then lets it make inet sockets (the
@@ -3124,16 +3152,24 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     local value = sys.getenv(name)
     if value ~= nil then env[name] = value end
   end
-  for name, value in pairs(setup_of(merged).set_env or {}) do env[name] = value end
+  for name, value in pairs(setup_of(merged).set_env or {}) do
+    env[name] = value
+  end
   local run_argv: mut {string}?
   if relaunch ~= nil then
-    for name, value in pairs(relaunch.env) do env[name] = value end
+    for name, value in pairs(relaunch.env) do
+      env[name] = value
+    end
     -- As under Landlock: run as `--standalone`, writing no build
     -- directory, unless the policy says otherwise.
     if env["COSMIC_STANDALONE"] == nil then env.COSMIC_STANDALONE = "1" end -- checked: map_field
     run_argv = {}
-    for _, word in ipairs(relaunch.argv) do run_argv[#run_argv + 1] = word end -- checked: nil_not_allowed*2
-    for i = 2, #argv do run_argv[#run_argv + 1] = argv[i] end -- checked: nil_not_allowed*2
+    for _, word in ipairs(relaunch.argv) do
+      run_argv[#run_argv + 1] = word -- checked: nil_not_allowed*2
+    end
+    for i = 2, #argv do
+      run_argv[#run_argv + 1] = argv[i] -- checked: nil_not_allowed*2
+    end
   end
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then
@@ -3756,7 +3792,9 @@ begin_relay = function(prep: RelayPrep, channel: integer?): RelayLaunch?, string
   end
   local fds: mut {integer: integer} = {}
   if channel ~= nil then fds[3] = channel end
-  for number, fd in pairs(prep.handover.fds) do fds[number] = fd end
+  for number, fd in pairs(prep.handover.fds) do
+    fds[number] = fd
+  end
   local started, trouble = start({ program }, { policy = prep.policy, cwd = "/", stdin = "stream",
     stdout = "stream", stderr = log, fds = fds, capture_limit = 4096, timeout_ns = RELAY_READY_NS },
     nil, prep.port, true)
@@ -3894,7 +3932,9 @@ function Child.layers(argv: {string}, opts: Options): Rules.Layers?, string
     namespaces[#namespaces + 1] = "net"
   end
   local rlimits: mut {string:integer} = {}
-  for name, value in pairs(sandbox.rlimits or {}) do rlimits[name] = value end
+  for name, value in pairs(sandbox.rlimits or {}) do
+    rlimits[name] = value
+  end
   return {
     landlock = landlock, boot = boot, calls = calls, exec_refused = not runs,
     sockets = sockets, namespaces = namespaces, root = sandbox.unveil ~= nil, relay = held.relay or {},
@@ -4028,7 +4068,9 @@ function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (ni
       end
     end
     local soonest = deadline
-    for _, h in ipairs(handles) do soonest = sooner(soonest, h) end
+    for _, h in ipairs(handles) do
+      soonest = sooner(soonest, h)
+    end
     local left = slice(soonest, handles)
     if left ~= nil then
       local _, cancelled = pump(watching(handles), left, true)
@@ -4047,7 +4089,9 @@ local function strays(): {integer}?
   local children, _ = raw.children()
   if children == nil then return nil end
   local inits: mut {integer:boolean} = {}
-  for _, pid in ipairs(raw.sandbox_inits()) do inits[pid] = true end
+  for _, pid in ipairs(raw.sandbox_inits()) do
+    inits[pid] = true
+  end
   local found: mut {integer} = {}
   for _, pid in ipairs(children) do
     if owned[pid] ~= true and inits[pid] ~= true then found[#found + 1] = pid end
@@ -4067,7 +4111,9 @@ end
 function Child.end_strays(spared?: {integer}): integer
   if reaping.adopting ~= true then return 0 end
   local groups: mut {integer:boolean} = {}
-  for _, group in ipairs(spared or {}) do groups[group] = true end
+  for _, group in ipairs(spared or {}) do
+    groups[group] = true
+  end
   local ended = 0
   local seen: mut {integer:boolean} = {}
   local deadline = now() + KILL_REAP_NS

@@ -139,7 +139,9 @@ end
 local function cache_fault(name: string): string
   if cache_names.names[name] ~= nil then return "" end
   local known: mut {string} = {}
-  for each in pairs(cache_names.names) do known[#known + 1] = each end
+  for each in pairs(cache_names.names) do
+    known[#known + 1] = each
+  end
   table.sort(known)
   return "no cache " .. name .. "; the caches are " .. table.concat(known, ", ")
 end

@@ -98,12 +98,20 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
   local listed: mut {string: boolean} = {}
   local names: mut {string} = {}
   if named ~= nil then
-    for _, name in ipairs(named) do names[#names + 1] = name end
+    for _, name in ipairs(named) do
+      names[#names + 1] = name
+    end
   else
-    for _, name in ipairs(entry.readers) do names[#names + 1] = name end
-    for _, name in ipairs(entry.carriers) do names[#names + 1] = name end
+    for _, name in ipairs(entry.readers) do
+      names[#names + 1] = name
+    end
+    for _, name in ipairs(entry.carriers) do
+      names[#names + 1] = name
+    end
   end
-  for _, name in ipairs(names) do listed[name] = true end
+  for _, name in ipairs(names) do
+    listed[name] = true
+  end
   local what = table.concat(entry.keys, "/")
   local missing, stale: mut {string}, mut {string} = {}, {}
   for name in pairs(found) do
@@ -121,7 +129,9 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
   end
   table.sort(missing)
   table.sort(stale)
-  for _, line in ipairs(stale) do missing[#missing + 1] = line end
+  for _, line in ipairs(stale) do
+    missing[#missing + 1] = line
+  end
   return missing
 end
 
@@ -181,7 +191,9 @@ function tree_readers.build_directory(db: Build, excused?: {string: string}): {s
     end
   end
   table.sort(stale)
-  for _, line in ipairs(stale) do out[#out + 1] = line end
+  for _, line in ipairs(stale) do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -475,7 +487,9 @@ local function reads_text_table(run: string): boolean
       local items: mut {string} = { list }
       if not after_join then
         items = {}
-        for item in (list .. ","):gmatch("([^,]*),") do items[#items + 1] = item end
+        for item in (list .. ","):gmatch("([^,]*),") do
+          items[#items + 1] = item
+        end
       end
       for _, item in ipairs(items) do
         if text_tables[table_of(item)] == true then return true end
@@ -547,7 +561,9 @@ function tree_readers.text_readers(db: Build, excusing?: {string:string}): {stri
     "SELECT path, CAST(inflate(source) AS TEXT) FROM modules WHERE kind NOT IN ('test', 'example') ORDER BY path")
   if modules == nil then return { "reading the modules: " .. tostring(trouble) } end
   local source_of: mut {string:string} = {}
-  for _, row in ipairs(modules) do source_of[row:text(1)] = row:text(2) end
+  for _, row in ipairs(modules) do
+    source_of[row:text(1)] = row:text(2)
+  end
   local called, called_trouble = db:rows(
     "SELECT DISTINCT from_module, symbol FROM uses WHERE module = 'cosmic.store' " ..
       "AND symbol IN ('source', 'withheld') ORDER BY from_module, symbol")

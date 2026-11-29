@@ -31,7 +31,9 @@ end
 
 local function test_pick_keeps_the_first_lines_and_cuts_a_long_one()
   local lines: mut {string} = {}
-  for n = 1, 60 do lines[#lines + 1] = "test: FAIL  case " .. tostring(n) end
+  for n = 1, 60 do
+    lines[#lines + 1] = "test: FAIL  case " .. tostring(n)
+  end
   lines[1] = "test: FAIL  " .. string.rep("x", 1000)
   local picked = Failures.pick(table.concat(lines, "\n"))
   assert(#picked == 40)
@@ -120,7 +122,9 @@ end
 local function test_the_failures_step_says_the_end_of_a_command_the_job_was_ended_under(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cosmic-ci"))
   local lines: mut {string} = {}
-  for n = 1, 150 do lines[#lines + 1] = "line " .. tostring(n) end
+  for n = 1, 150 do
+    lines[#lines + 1] = "line " .. tostring(n)
+  end
   assert(Fs.write(tmp .. "/out", table.concat(lines, "\n") .. "\n"))
   assert(Fs.write(tmp .. "/err", "warning: slow"))
   local name = ""

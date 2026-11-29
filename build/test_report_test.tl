@@ -277,7 +277,9 @@ local function test_a_partial_figure_names_a_module_dropped_for_another_reason()
       "; `--all` reruns them) is under --min-file 50%", table.concat(short.lines, "\n"))
   -- A mass of them names the first few, by path, and counts the rest.
   local many: mut {string:string} = {}
-  for _, path in ipairs({ "e.m", "d.m", "c.m", "b.m", "f.m" }) do many[path] = why end
+  for _, path in ipairs({ "e.m", "d.m", "c.m", "b.m", "f.m" }) do
+    many[path] = why
+  end
   local capped = test_report.coverage(1, 4, {}, many)
   assert(capped == "test: coverage 25.0% (1/4 lines; partial: hits of 5 modules are left out (the hits of b.m " ..
       why .. "; the hits of c.m " .. why .. "; the hits of d.m " .. why .. "; and 2 more); `--all` reruns them)", capped)

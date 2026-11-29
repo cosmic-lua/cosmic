@@ -112,7 +112,9 @@ end
 --- ([`Test.runtime_environment`]).
 local pinned_env: mut {string} = { "FUZZ_SEED", "FUZZ_ITERS", "FUZZ_SECONDS", "FUZZ_CASE",
   "COSMIC_SANDBOX" }
-for _, name in ipairs(Test.runtime_environment) do pinned_env[#pinned_env + 1] = name end
+for _, name in ipairs(Test.runtime_environment) do
+  pinned_env[#pinned_env + 1] = name
+end
 
 --- The modules of the tree a process of this program runs before the
 --- chunk `cosmic -e` hands it runs ([`build.dispatch`]'s `evaluate`), and
@@ -162,7 +164,9 @@ function test_inputs.compiler_sought(closure: {string}, lua?: boolean): {string}
   if lua ~= true then return closure end
   local added: mut {string:boolean} = {}
   for _, list in ipairs({ test_inputs.lua_loads, test_inputs.standalone_loads }) do
-    for _, name in ipairs(list) do added[name] = true end
+    for _, name in ipairs(list) do
+      added[name] = true
+    end
   end
   local out: mut {string} = {}
   for _, name in ipairs(closure) do
@@ -334,7 +338,9 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   end
   out.pure = pure
   local files, fuzzes = closure(m, by_path, declarations, type_only, pure)
-  for _, file in ipairs(files) do out.files[file] = true end
+  for _, file in ipairs(files) do
+    out.files[file] = true
+  end
   -- Every corpus, not only the ones the module names: a property's
   -- name may be computed, and corpora are small.
   if fuzzes then out.reads[1] = corpora end
@@ -346,10 +352,18 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   end
   local declared: PolicyRules.Declared? = m.inputs
   if declared ~= nil then
-    for _, path in ipairs(declared.reads) do out.reads[#out.reads + 1] = path end
-    for _, path in ipairs(declared.host) do out.host[#out.host + 1] = path end
-    for _, name in ipairs(declared.env) do out.env[name] = true end
-    for _, name in ipairs(declared.network) do out.network[name] = true end
+    for _, path in ipairs(declared.reads) do
+      out.reads[#out.reads + 1] = path
+    end
+    for _, path in ipairs(declared.host) do
+      out.host[#out.host + 1] = path
+    end
+    for _, name in ipairs(declared.env) do
+      out.env[name] = true
+    end
+    for _, name in ipairs(declared.network) do
+      out.network[name] = true
+    end
     out.tool, out.store = declared.tool, declared.store
     out.lua = declared.lua == true
     out.nests = declared.nests == true
@@ -357,11 +371,15 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
     out.system = declared.system == true
     out.cpu_features = declared.cpu_features == true
     out.store_text = declared.store_text == true
-    for _, relative in ipairs(declared.parent or {}) do parent[#parent + 1] = relative end
+    for _, relative in ipairs(declared.parent or {}) do
+      parent[#parent + 1] = relative
+    end
     -- A cache is declared with the variables that locate it.
     for _, name in ipairs(declared.caches) do
       caches[#caches + 1] = name
-      for _, variable in ipairs(cache_names.variables(name)) do out.env[variable] = true end
+      for _, variable in ipairs(cache_names.variables(name)) do
+        out.env[variable] = true
+      end
     end
   end
   return out

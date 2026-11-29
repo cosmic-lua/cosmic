@@ -43,7 +43,9 @@ end
 local function under(program: string, policy: Sandbox.Policy, args: {string}, opts?: Child.Options): Outcome
   local options: Child.Options = { ...(opts or { timeout_ns = Child.FOREVER }), policy = policy, stdout = "capture", stderr = "stdout" }
   local argv: mut {string} = { program }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local result, why = Child.run(argv, options)
   if result == nil then
     assert(unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
@@ -57,7 +59,9 @@ end
 --- A grant of the program itself, which a child needs to run at all.
 local function itself(program: string, more?: {Sandbox.Grant}): {Sandbox.Grant}
   local grants: mut {Sandbox.Grant} = { { path = program, letters = "rx" } }
-  for _, grant in ipairs(more or {}) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(more or {}) do
+    grants[#grants + 1] = grant
+  end
   return grants
 end
 

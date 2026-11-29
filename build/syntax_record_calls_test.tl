@@ -106,7 +106,9 @@ local function test_a_type_is_spelled_as_the_calling_module_names_it()
   local st, pt, gt = server.type, port.type, grant.type
   assert(st.tag == "named" and pt.tag == "named" and gt.tag == "named")
   local aliases: mut {string: string} = {}
-  for module, alias in pairs(required) do aliases[module] = alias end
+  for module, alias in pairs(required) do
+    aliases[module] = alias
+  end
   local namer: RecordCalls.Namer = {
     program = build.program, module = "main", aliases = aliases, visible = RecordCalls.visible(outcome, last),
     target = st.decl, spelled = "Server",

@@ -767,7 +767,9 @@ local function turn(r: Run, s: Agent.Session, on: function(event: Agent.Event), 
     for i, t in ipairs(held) do
       out[i] = t
     end
-    for i = #held, 1, -1 do table.remove(held, i) end
+    for i = #held, 1, -1 do
+      table.remove(held, i)
+    end
     return out
   end
   s.stopping = function(): boolean
@@ -1036,7 +1038,9 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           for i, t in ipairs(steers) do
             table.insert(queue, i, { type = "prompt", text = t })
           end
-          for i = #steers, 1, -1 do table.remove(steers, i) end
+          for i = #steers, 1, -1 do
+            table.remove(steers, i)
+          end
         end
       end
     end
@@ -1179,7 +1183,9 @@ local function policy(r: Run, got: Flags.Parsed): integer
     r.io.out("programs: none run by Host.bash without --commands, but on macOS a snippet may still run those the " ..
         "grants below let it run (x)")
   end
-  for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do r.io.out(line) end
+  for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
+    r.io.out(line)
+  end
   return bare.ok
 end
 
@@ -1244,7 +1250,9 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
     local via = target_of(OpenRouter.base_url(r.io.env))
     if via ~= nil then connect[#connect + 1] = via end
   end
-  for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
+  for _, target in ipairs(AgentGithub.reaches(r.io.env)) do
+    connect[#connect + 1] = target
+  end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
     local url, server_policy = server.url, server.policy
@@ -1277,7 +1285,9 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- anew at each exchange.
   local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
     r.io.env("GITHUB_APP_KEY_FILE") or "" }
-  for _, context in ipairs(Prompt.contexts(here)) do named[#named + 1] = context.path end
+  for _, context in ipairs(Prompt.contexts(here)) do
+    named[#named + 1] = context.path
+  end
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then
     named[#named + 1] = Fs.dirname(if token:sub(1, 1) == "/" then token else here .. "/" .. token end)
@@ -1354,8 +1364,12 @@ end
 
 --- Ends `plumbing`'s pumps' input, so they finish, and waits for them.
 local function unplumb(plumbing: Plumbing)
-  for _, fd in ipairs(plumbing.kept) do local _, _ = sys.close(fd) end
-  for _, pump in ipairs(plumbing.pumps) do local _, _ = pump:wait() end
+  for _, fd in ipairs(plumbing.kept) do
+    local _, _ = sys.close(fd)
+  end
+  for _, pump in ipairs(plumbing.pumps) do
+    local _, _ = pump:wait()
+  end
 end
 
 --- The plumbing of a held run of `program`: each standard stream that

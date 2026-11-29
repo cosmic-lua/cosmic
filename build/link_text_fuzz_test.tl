@@ -47,7 +47,9 @@ local FORMS <const>: {string: boolean} = {
 local function parse_holds(input: string): boolean, string
   local found = link_text.parse(input)
   local lines: mut {string} = {}
-  for line in String.lines(input) do lines[#lines + 1] = line end
+  for line in String.lines(input) do
+    lines[#lines + 1] = line
+  end
   if #found == 0 then
     Fuzz.label("none")
   end
@@ -65,7 +67,9 @@ local function parse_holds(input: string): boolean, string
     if link.target == "" then return false, "an empty target" end
   end
   local shown: mut {string} = {}
-  for line in String.lines(link_text.without_code(input)) do shown[#shown + 1] = line end
+  for line in String.lines(link_text.without_code(input)) do
+    shown[#shown + 1] = line
+  end
   if #shown ~= #lines then
     return false, "without_code made " .. tostring(#lines) .. " lines " .. tostring(#shown)
   end

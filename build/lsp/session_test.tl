@@ -1034,7 +1034,9 @@ local function test_a_message_with_no_method_is_never_answered()
   local before = served(root, responses)
   assert(#before.sent == 0, table.concat(before.sent, "\n"))
   local messages: mut {string} = { initialize(root) }
-  for _, response in ipairs(responses) do messages[#messages + 1] = response end
+  for _, response in ipairs(responses) do
+    messages[#messages + 1] = response
+  end
   local after = served(root, messages)
   assert(#after.sent == 1, table.concat(after.sent, "\n"))
   initialized(assert(after.sent[1]))

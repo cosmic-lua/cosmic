@@ -55,7 +55,9 @@ end
 --- Runs `-e` with `chunk` and `args` and returns the child's result.
 local function evaluate(tmp: string, chunk: string, args?: {string}): Child.Result
   local words: mut {string} = { "-e", chunk }
-  for _, word in ipairs(args or {}) do words[#words + 1] = word end
+  for _, word in ipairs(args or {}) do
+    words[#words + 1] = word
+  end
   local started = Test.cosmic(words, { env = {}, cwd = tmp, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(30) })
   local result = assert(Child.run(started.argv, started.options))

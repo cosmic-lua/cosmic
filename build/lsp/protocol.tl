@@ -438,7 +438,9 @@ end
 --- The `file:` URI of the absolute path `path`, each segment percent-escaped.
 function protocol.uri_of(path: string): string
   local out: mut {string} = {}
-  for segment in path:gmatch("[^/]+") do out[#out + 1] = Url.escape(segment) end
+  for segment in path:gmatch("[^/]+") do
+    out[#out + 1] = Url.escape(segment)
+  end
   return "file:///" .. table.concat(out, "/")
 end
 

@@ -347,7 +347,9 @@ local function with_caps(merged: Rules.Policy, base: string, binds: {raw_process
     end
     out[#out + 1] = binds[i]!
   end
-  for j = next_cap, #pending do out[#out + 1] = pending[j]! end
+  for j = next_cap, #pending do
+    out[#out + 1] = pending[j]!
+  end
   return out
 end
 
@@ -785,7 +787,9 @@ function Hold.relaunch_of(user: MappedUser?, database?: string): Proc.Relaunch?,
   end
   local core_fd = math.tointeger(tonumber(launched.env["COSMIC_PORTABLE_CORE_FD"]))
   local fds: mut {integer:integer} = {}
-  for number, given in pairs(launched.fds) do fds[number] = number == core_fd and fd or given end -- checked: and_ternary
+  for number, given in pairs(launched.fds) do
+    fds[number] = number == core_fd and fd or given -- checked: and_ternary
+  end
   local argv: mut {string} = { copy }
   table.move(launched.argv, 2, #launched.argv, #argv + 1, argv)
   return { argv = argv, env = launched.env, fds = fds, cwd = launched.cwd }, ""
@@ -799,8 +803,12 @@ local HANDED <const>: {string} = { "COSMIC_PORTABLE_ARTIFACT_FD", "COSMIC_PORTAB
 --- and the core it runs as itself.
 function Hold.by_path(found: Proc.Relaunch): Proc.Relaunch
   local env: mut {string:string} = {}
-  for name, value in pairs(found.env) do env[name] = value end
-  for _, name in ipairs(HANDED) do env[name] = nil end
+  for name, value in pairs(found.env) do
+    env[name] = value
+  end
+  for _, name in ipairs(HANDED) do
+    env[name] = nil
+  end
   return { argv = found.argv, env = env, fds = {}, cwd = found.cwd }
 end
 
@@ -906,8 +914,12 @@ function Hold.reserved_by_relay(merged: Rules.Policy): string
   local setup = merged.setup or {}
   if #Rules.connects(merged) == 0 then return "" end
   local variables: mut {string} = {}
-  for _, name in ipairs(Rules.env(merged)) do variables[#variables + 1] = name end
-  for name, _ in pairs(setup.set_env or {}) do variables[#variables + 1] = name end
+  for _, name in ipairs(Rules.env(merged)) do
+    variables[#variables + 1] = name
+  end
+  for name, _ in pairs(setup.set_env or {}) do
+    variables[#variables + 1] = name
+  end
   table.sort(variables)
   local reserved = RelayConfig.reserved(variables)
   if reserved == "" then return "" end
@@ -942,8 +954,12 @@ end
 --- program's start files, unmerged, as [`Seatbelt.compile`] takes it.
 function Hold.with_grants(p: Rules.Policy, extra: {Rules.Path}): Rules.Policy
   local grants: mut {Rules.Grant} = {}
-  for _, grant in ipairs(p.grants or {}) do grants[#grants + 1] = grant end
-  for _, grant in ipairs(extra) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(p.grants or {}) do
+    grants[#grants + 1] = grant
+  end
+  for _, grant in ipairs(extra) do
+    grants[#grants + 1] = grant
+  end
   return Hold.grants_replaced(p, grants)
 end
 
@@ -1036,7 +1052,9 @@ end
 --- 0 to 2 not in it are this process's own.
 function Hold.nest_descriptors(slots: {integer:integer}): string
   local numbers: mut {integer} = {}
-  for number, _ in pairs(slots) do numbers[#numbers + 1] = number end
+  for number, _ in pairs(slots) do
+    numbers[#numbers + 1] = number
+  end
   for number = 0, 2 do
     if slots[number] == nil then numbers[#numbers + 1] = number end
   end

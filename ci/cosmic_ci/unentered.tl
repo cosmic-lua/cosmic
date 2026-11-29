@@ -32,7 +32,9 @@ function Unentered.parse(text: string): Unentered.Share?, string
   local index, count = (head or ""):match("^shard (%d+)/(%d+)$")
   if index == nil or count == nil then return nil, "its first line is not `shard I/N`" end
   local keys: mut {string} = {}
-  for line in (rest or ""):gmatch("[^\n]+") do keys[#keys + 1] = line end
+  for line in (rest or ""):gmatch("[^\n]+") do
+    keys[#keys + 1] = line
+  end
   return { index = math.tointeger(tonumber(index)) or 0, count = math.tointeger(tonumber(count)) or 0,
     keys = keys }, ""
 end
@@ -65,7 +67,9 @@ function Unentered.join(shares: {Unentered.Share}): {string}?, string
   end
   local times: mut {string: integer} = {}
   for _, share in ipairs(shares) do
-    for _, key in ipairs(share.keys) do times[key] = (times[key] or 0) + 1 end
+    for _, key in ipairs(share.keys) do
+      times[key] = (times[key] or 0) + 1
+    end
   end
   local out: mut {string} = {}
   for key, n in pairs(times) do

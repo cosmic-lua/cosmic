@@ -368,7 +368,9 @@ local function gen_laid_out(src: Fuzz.Source): string
   end
 
   out[#out + 1] = prefix
-  for _, r in ipairs(recs) do out[#out + 1] = packed(r) end
+  for _, r in ipairs(recs) do
+    out[#out + 1] = packed(r)
+  end
   return table.concat(out)
 end
 

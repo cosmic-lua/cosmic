@@ -143,13 +143,19 @@ function Round.parse(argv: {string}): Round.Options?, string
       local seen: mut {string: boolean} = {}
       local names: mut {string} = {}
       if word == "all" then
-        for _, each in ipairs(Round.all_tasks) do names[#names + 1] = each end
+        for _, each in ipairs(Round.all_tasks) do
+          names[#names + 1] = each
+        end
       else
-        for name in word:gmatch("[^,]+") do names[#names + 1] = name end
+        for name in word:gmatch("[^,]+") do
+          names[#names + 1] = name
+        end
       end
       for _, name in ipairs(names) do
         local known = false
-        for _, each in ipairs(Round.all_tasks) do known = known or each == name end
+        for _, each in ipairs(Round.all_tasks) do
+          known = known or each == name
+        end
         if not known then return nil, "no task " .. name end
         if seen[name] ~= true then
           seen[name] = true
@@ -262,7 +268,9 @@ function Round.execute(plan: Round.Plan, system: Round.System): integer
     end
   end
   local waiting: mut {Round.Entry} = {}
-  for _, entry in ipairs(laid) do waiting[#waiting + 1] = entry end
+  for _, entry in ipairs(laid) do
+    waiting[#waiting + 1] = entry
+  end
   local running: mut {integer} = {}
   local owner: mut {integer: Round.Entry} = {}
   while #waiting > 0 or #running > 0 do
@@ -300,7 +308,9 @@ function Round.execute(plan: Round.Plan, system: Round.System): integer
     system.write(log, graded.text)
     say("round: " .. entry.task .. ": grade exit " .. tostring(graded.code) .. " (" .. log .. ")")
     local result: mut {string} = {}
-    for _, word in ipairs(entry.result) do result[#result + 1] = word end
+    for _, word in ipairs(entry.result) do
+      result[#result + 1] = word
+    end
     -- The log is named from the arena, as the transcript is.
     local relative = log
     if log:sub(1, #entry.arena + 1) == entry.arena .. "/" then

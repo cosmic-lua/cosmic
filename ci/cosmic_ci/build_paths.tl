@@ -29,16 +29,26 @@ function BuildPaths.driver(words: {string}, values: {string:string}): BuildPaths
   local argv: mut {string} = {}
   local env: mut {string:string} = {}
   local fds: mut {integer:integer | string} = {}
-  for name, value in pairs(values) do env[name] = value end
+  for name, value in pairs(values) do
+    env[name] = value
+  end
   local relaunch, _why = Proc.relaunch()
   if relaunch then
-    for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-    for name, value in pairs(relaunch.env) do env[name] = value end
-    for number, fd in pairs(relaunch.fds) do fds[number] = fd end
+    for _, word in ipairs(relaunch.argv) do
+      argv[#argv + 1] = word
+    end
+    for name, value in pairs(relaunch.env) do
+      env[name] = value
+    end
+    for number, fd in pairs(relaunch.fds) do
+      fds[number] = fd
+    end
   else
     argv[#argv + 1] = assert(Proc.executable())
   end
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   return { argv = argv, env = env, fds = fds }
 end
 
@@ -69,8 +79,12 @@ function BuildPaths.directory(root: string, environment?: {string:string}, sourc
   -- the one run of a file standalone by the driver's own path in this module.
   local driver = BuildPaths.driver({}, values)
   local argv: mut {string} = {}
-  for _, word in ipairs(driver.argv) do argv[#argv + 1] = word end
-  for _, word in ipairs({ "--standalone", resolver, root }) do argv[#argv + 1] = word end
+  for _, word in ipairs(driver.argv) do
+    argv[#argv + 1] = word
+  end
+  for _, word in ipairs({ "--standalone", resolver, root }) do
+    argv[#argv + 1] = word
+  end
   local answer, why = Child.run(argv,
     { env = driver.env, fds = driver.fds, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   assert(answer, why)

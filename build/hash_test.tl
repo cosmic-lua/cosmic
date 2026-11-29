@@ -45,7 +45,9 @@ end
 local function run(words: {string}, stdin?: string | Stream.Reader,
                    out?: function(text: string): boolean, string): Ran
   local argv: mut {string} = { "hash" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = hash.run(argv, {
     out = out or function(text: string): boolean, string
@@ -423,7 +425,9 @@ local function test_a_large_input_streams_in_bounded_memory()
   local chunk = string.rep("0123456789abcdef", 4096)
   local total = 96 * 1024 * 1024
   local expected = (assert(Hash.hasher("sha256")))
-  for _ = 1, total // #chunk do expected:update(chunk) end
+  for _ = 1, total // #chunk do
+    expected:update(chunk)
+  end
   local raw = expected:digest()
   local want = Codec.hex(raw as string) -- checked: cast_refused
   collectgarbage()

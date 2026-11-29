@@ -67,7 +67,9 @@ local function test_the_node_describes_the_fields()
   assert(node.kind == "record" and not node.optional)
   local fields = assert(node.fields)
   local names: mut {string} = {}
-  for name in pairs(fields) do names[#names + 1] = name end
+  for name in pairs(fields) do
+    names[#names + 1] = name
+  end
   assert(#names == 15, tostring(#names))
   assert(assert(fields["address"]).kind == "record" and not assert(fields["address"]).optional)
   assert(assert(fields["previous"]).kind == "record" and assert(fields["previous"]).optional)
@@ -77,7 +79,9 @@ local function test_the_node_describes_the_fields()
   assert(assert(fields["by_key"]).kind == "map" and assert(fields["weights"]).kind == "map")
   local level = assert(fields["level"])
   local values: mut {string} = {}
-  for _, value in ipairs(assert(level.values)) do values[#values + 1] = tostring(value) end
+  for _, value in ipairs(assert(level.values)) do
+    values[#values + 1] = tostring(value)
+  end
   assert(level.kind == "one_of" and table.concat(values, ",") == "debug,info,warn")
   local strict = described(PROFILE:strict().spec)
   assert(strict.strict == true and assert(assert(strict.fields)["address"]).strict == true)

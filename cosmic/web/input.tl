@@ -189,7 +189,9 @@ end
 --- A copy of `q` without the names in `secret`.
 local function without(q: Url.Query, secret: {string}?): Url.Query
   local hidden: mut {string:boolean} = {}
-  for _, name in ipairs(secret or {}) do hidden[name] = true end
+  for _, name in ipairs(secret or {}) do
+    hidden[name] = true
+  end
   local out: Url.Query = { pairs = {}, by_name = {} }
   for _, pair in ipairs(q.pairs) do
     if hidden[pair.name] ~= true then
@@ -808,7 +810,9 @@ end
 
 local function listed(spec: Shape.Node): string
   local parts: mut {string} = {}
-  for i, v in ipairs(assert(spec.values)) do parts[i] = tostring(v) end
+  for i, v in ipairs(assert(spec.values)) do
+    parts[i] = tostring(v)
+  end
   return table.concat(parts, ", ")
 end
 
@@ -870,7 +874,9 @@ end
 --- The names of `fields` in byte order, which is the order a record's fields are bound and checked in.
 local function sorted_names(fields: {string: Shape.Node}): {string}
   local names: mut {string} = {}
-  for name in pairs(fields) do names[#names + 1] = name end
+  for name in pairs(fields) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return names
 end
@@ -953,7 +959,9 @@ bind_record = function(w: Walk, prefix: string, spec: Shape.Node, depth: integer
       end
     end
     table.sort(unknown)
-    for _, name in ipairs(unknown) do refuse(w, name, "unknown", "is not a known field") end
+    for _, name in ipairs(unknown) do
+      refuse(w, name, "unknown", "is not a known field")
+    end
   end
   local out: mut {string:any} = {}
   for _, name in ipairs(names) do
@@ -1229,7 +1237,9 @@ end
 --- @return Types.Parsed<T> The record, or status 422
 function Input.path_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local sorted: mut {Url.Pair} = {}
-  for name, value in pairs(req.params) do sorted[#sorted + 1] = { name = name, value = value } end
+  for name, value in pairs(req.params) do
+    sorted[#sorted + 1] = { name = name, value = value }
+  end
   table.sort(sorted, function(a: Url.Pair, b: Url.Pair): boolean return a.name < b.name end)
   local q: Url.Query = { pairs = {}, by_name = {} }
   for _, pair in ipairs(sorted) do

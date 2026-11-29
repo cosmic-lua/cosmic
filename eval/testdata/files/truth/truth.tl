@@ -71,7 +71,9 @@ end
 --- Rows by count, most first, then by name.
 local function ranked(rows: {Row}, most?: integer): {Row}
   local sorted: mut {Row} = {}
-  for _, row in ipairs(rows) do sorted[#sorted + 1] = row end
+  for _, row in ipairs(rows) do
+    sorted[#sorted + 1] = row
+  end
   table.sort(sorted, function(a: Row, b: Row): boolean
     if a.n ~= b.n then return a.n > b.n end
     return a.name < b.name
@@ -85,19 +87,25 @@ local function ranked(rows: {Row}, most?: integer): {Row}
 end
 
 local function show(rows: {Row})
-  for _, row in ipairs(rows) do print(tostring(row.n) .. " " .. row.name) end
+  for _, row in ipairs(rows) do
+    print(tostring(row.n) .. " " .. row.name)
+  end
 end
 
 local function count_lines(text: string): integer
   local n = 0
-  for _ in text:gmatch("\n") do n = n + 1 end
+  for _ in text:gmatch("\n") do
+    n = n + 1
+  end
   return n
 end
 
 --- The distinct `require("cosmic.<...>")` module names of a text, or all of them with their repeats.
 local function required(text: string): {string}
   local out: mut {string} = {}
-  for name in text:gmatch('require%("(cosmic%.[^"]*)"%)') do out[#out + 1] = name end
+  for name in text:gmatch('require%("(cosmic%.[^"]*)"%)') do
+    out[#out + 1] = name
+  end
   return out
 end
 
@@ -116,9 +124,13 @@ end
 
 local function counted(names: {string}): {Row}
   local n: mut {string: integer} = {}
-  for _, name in ipairs(names) do n[name] = (n[name] or 0) + 1 end
+  for _, name in ipairs(names) do
+    n[name] = (n[name] or 0) + 1
+  end
   local out: mut {Row} = {}
-  for name, count in pairs(n) do out[#out + 1] = { n = count, name = name } end
+  for name, count in pairs(n) do
+    out[#out + 1] = { n = count, name = name }
+  end
   return out
 end
 
@@ -189,7 +201,9 @@ tasks["tests"] = function()
     if a.n ~= b.n then return a.n > b.n end
     return a.name < b.name
   end)
-  for _, row in ipairs(rows) do print(row.name .. " " .. tostring(row.n)) end
+  for _, row in ipairs(rows) do
+    print(row.name .. " " .. tostring(row.n))
+  end
 end
 
 tasks["undocumented"] = function()
@@ -203,7 +217,9 @@ end
 tasks["fan-in"] = function()
   local files = sources("cosmic", true)
   local texts: mut {string: string} = {}
-  for _, path in ipairs(files) do texts[path] = text_of(path) end
+  for _, path in ipairs(files) do
+    texts[path] = text_of(path)
+  end
   local rows: mut {Row} = {}
   for _, own in ipairs(only(sources("cosmic", false), plain)) do
     local module = own:match("([^/]*)%.tl$") or ""
@@ -279,7 +295,9 @@ end
 tasks["imports"] = function()
   local names: mut {string} = {}
   for _, path in ipairs(sources("cosmic/agent", true)) do
-    for _, name in ipairs(required(text_of(path))) do names[#names + 1] = name end
+    for _, name in ipairs(required(text_of(path))) do
+      names[#names + 1] = name
+    end
   end
   show(ranked(counted(names), 5))
 end
@@ -306,7 +324,9 @@ local function records(data: string?): {{string}}
   local out: mut {{string}} = {}
   for _, line in ipairs(lines_of(text_of(assert(data)))) do
     local fields: mut {string} = {}
-    for field in (line .. "\t"):gmatch("([^\t]*)\t") do fields[#fields + 1] = field end
+    for field in (line .. "\t"):gmatch("([^\t]*)\t") do
+      fields[#fields + 1] = field
+    end
     out[#out + 1] = fields
   end
   return out
@@ -319,7 +339,9 @@ local function sums_by(data: string?, key: integer, amount: function({string}): 
     totals[name] = (totals[name] or 0) + amount(fields)
   end
   local out: mut {Row} = {}
-  for name, n in pairs(totals) do out[#out + 1] = { n = n, name = name } end
+  for name, n in pairs(totals) do
+    out[#out + 1] = { n = n, name = name }
+  end
   return ranked(out)
 end
 
@@ -335,7 +357,9 @@ local function low_stock(data: string?)
     end
   end
   table.sort(ids)
-  for _, line in ipairs(ids) do print(line) end
+  for _, line in ipairs(ids) do
+    print(line)
+  end
 end
 
 tasks["mcp-value"] = function(data: string?) show(sums_by(data, 3, stock_value)) end
@@ -467,7 +491,9 @@ tasks["write-wordfreq"] = function()
     end
   end
   local names: mut {string} = {}
-  for found in table.concat(joined):lower():gmatch("[a-z]+") do names[#names + 1] = found end
+  for found in table.concat(joined):lower():gmatch("[a-z]+") do
+    names[#names + 1] = found
+  end
   show(ranked(counted(names), 5))
 end
 

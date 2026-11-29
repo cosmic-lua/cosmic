@@ -146,11 +146,15 @@ end
 --- say.
 local function named_now(git: ChangedPaths.Git, fetching: Fetching, refs: {string}): {string:string}
   local argv: mut {string} = { "ls-remote", "origin" }
-  for _, ref in ipairs(refs) do argv[#argv + 1] = ref end
+  for _, ref in ipairs(refs) do
+    argv[#argv + 1] = ref
+  end
   local ran = git(argv, fetching.seconds)
   local names: mut {string:string} = {}
   if not ran.ok then return names end
-  for commit, ref in ran.output:gmatch("(%x+)\t([^\n]+)") do names[ref] = commit end
+  for commit, ref in ran.output:gmatch("(%x+)\t([^\n]+)") do
+    names[ref] = commit
+  end
   return names
 end
 

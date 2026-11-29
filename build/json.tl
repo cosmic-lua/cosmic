@@ -446,7 +446,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
         complain(why)
         return bare.undone
       end
-      for _, leaf in ipairs(under) do leaves[#leaves + 1] = leaf end
+      for _, leaf in ipairs(under) do
+        leaves[#leaves + 1] = leaf
+      end
     end
     return print_lines(leaves, false)
   end

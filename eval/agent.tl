@@ -1092,7 +1092,9 @@ function Agent.parse(argv: {string}): Agent.Options?, string
   local commands: mut {string: boolean} = {}
   local testdata: string? = nil
   local tasks: mut {Agent.Task} = {}
-  for _, t in ipairs(Agent.tasks) do tasks[#tasks + 1] = t end
+  for _, t in ipairs(Agent.tasks) do
+    tasks[#tasks + 1] = t
+  end
   local i = 1
   while argv[i] ~= nil do
     local word, value = argv[i], argv[i + 1]
@@ -1208,7 +1210,9 @@ function Agent.parse(argv: {string}): Agent.Options?, string
           end
         end
         if name == "all" then
-          for _, t in ipairs(Agent.tasks) do picked[#picked + 1] = t end
+          for _, t in ipairs(Agent.tasks) do
+            picked[#picked + 1] = t
+          end
         elseif found == nil then
           return nil, "no task " .. name
         else
@@ -1262,7 +1266,9 @@ end
 --- `text`'s lines, each without its trailing blanks, and with no blank lines at its end: what grading compares.
 function Agent.lines_of(text: string): string
   local out: mut {string} = {}
-  for line in (text .. "\n"):gmatch("(.-)\n") do out[#out + 1] = (line:gsub("%s+$", "")) end
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    out[#out + 1] = (line:gsub("%s+$", ""))
+  end
   while #out > 0 and out[#out] == "" do out[#out] = nil end
   return table.concat(out, "\n")
 end
@@ -1271,7 +1277,9 @@ end
 --- PATH where it is given.
 local function env_of(base: {string: string}, key: string, data: string, home: string, bin: string?): {string: string}
   local e: mut {string: string} = {}
-  for k, v in pairs(base) do e[k] = v end
+  for k, v in pairs(base) do
+    e[k] = v
+  end
   if bin ~= nil then
     local path = e["PATH"]
     e["PATH"] = if path ~= nil and path ~= "" then bin .. ":" .. path else bin end
@@ -1327,7 +1335,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
   -- Every directory the evals make, each removed once it is used, and all that are left where a step raises.
   local made: mut {string} = {}
   local function sweep()
-    for _, dir in ipairs(made) do system.discard(dir) end
+    for _, dir in ipairs(made) do
+      system.discard(dir)
+    end
     made = {}
   end
   local own: Agent.System = {
@@ -1395,7 +1405,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
       return truths[task.name] or ""
     end
     local only: mut {string: boolean} = {}
-    for _, name in ipairs(options.arms or {}) do only[name] = true end
+    for _, name in ipairs(options.arms or {}) do
+      only[name] = true
+    end
     for _, tool in ipairs(options.tools) do
       if halted ~= nil then break end
       if options.arms ~= nil and only[tool.name] ~= true then continue end
@@ -1436,7 +1448,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
               'chmod 1777 "$0/tmp"', scratch }, "/", nil, 60)
           assert(laid.code == 0, "the scratch directory of a run was not laid out: " .. laid.stderr)
           local run_env: mut {string: string} = {}
-          for k, v in pairs(env) do run_env[k] = v end
+          for k, v in pairs(env) do
+            run_env[k] = v
+          end
           run_env["COSMIC_BUILD_HOME"] = scratch .. "/build"
           run_env["TMPDIR"] = scratch .. "/tmp"
           local program = tool.path
@@ -1492,7 +1506,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
           end
           local follow_up = task.follow_up
           local again: mut {string} = {}
-          for _, word in ipairs(argv) do again[#again + 1] = word end
+          for _, word in ipairs(argv) do
+            again[#again + 1] = word
+          end
           argv[#argv + 1] = prompt
           -- A run that raises still ends the web API.
           local asked: Agent.Output = { code = 127, stdout = "", stderr = unserved or "" }
@@ -1592,9 +1608,13 @@ end
 --- `earlier` with each tool the names of `renames` (NEW=OLD, `--against-as`) says it had under the name it has now.
 function Agent.renamed(earlier: {string: Agent.Earlier}, renames: {string: string}?): {string: Agent.Earlier}
   local wanted: mut {string: string} = {}
-  for now, then_ in pairs(renames or {}) do wanted[then_] = now end
+  for now, then_ in pairs(renames or {}) do
+    wanted[then_] = now
+  end
   local out: mut {string: Agent.Earlier} = {}
-  for name, e in pairs(earlier) do out[wanted[name] or name] = e end
+  for name, e in pairs(earlier) do
+    out[wanted[name] or name] = e
+  end
   return out
 end
 
@@ -1605,7 +1625,9 @@ function Agent.unmatched(options: Agent.Options, earlier: {string: Agent.Earlier
     if earlier[tool.name] ~= nil then return nil end
   end
   local names: mut {string} = {}
-  for name in pairs(earlier) do names[#names + 1] = name end
+  for name in pairs(earlier) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return "it has no tool named like a tool of this round, so nothing is compared; its tools are " ..
     (if #names > 0 then table.concat(names, ", ") else "none" end) .. ": name them with --against-as NEW=OLD."
@@ -1701,7 +1723,9 @@ end
 --- `counts` as "key n, key n", most first, ties by key, each count written by `show`; nil when empty.
 local function ranked(counts: {string: integer}, show: function(k: integer): string): string?
   local keys: mut {string} = {}
-  for key in pairs(counts) do keys[#keys + 1] = key end
+  for key in pairs(counts) do
+    keys[#keys + 1] = key
+  end
   if #keys == 0 then return nil end
   table.sort(keys, function(a: string, b: string): boolean
     local ka, kb = counts[a] or 0, counts[b] or 0
@@ -1792,7 +1816,9 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
   local bands: mut {ReportData.Band} = {}
   local is_control: mut {string: boolean} = {}
   local controls = options.controls or {}
-  for _, name in ipairs(controls) do is_control[name] = true end
+  for _, name in ipairs(controls) do
+    is_control[name] = true
+  end
   if #controls > 0 then
     local function range(values: {number}): number, number
       local low, high = values[1] or 0, values[1] or 0
@@ -1873,8 +1899,12 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
             sum["first_read"] = (sum["first_read"] or 0) + s.first_read
             sum["resends"] = (sum["resends"] or 0) + s.resends
             sum["sorts"] = (sum["sorts"] or 0) + s.sorts
-            for code, k in pairs(s.codes) do codes[code] = (codes[code] or 0) + k end
-            for name, k in pairs(s.helpers) do helpers[name] = (helpers[name] or 0) + k end
+            for code, k in pairs(s.codes) do
+              codes[code] = (codes[code] or 0) + k
+            end
+            for name, k in pairs(s.helpers) do
+              helpers[name] = (helpers[name] or 0) + k
+            end
           end
         end
       end
@@ -1910,7 +1940,9 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
       if r.tool == tool.name and s ~= nil then
         refused = refused + s.refused
         counted_runs = counted_runs + 1
-        for tag, k in pairs(s.layers) do by_layer[tag] = (by_layer[tag] or 0) + k end
+        for tag, k in pairs(s.layers) do
+          by_layer[tag] = (by_layer[tag] or 0) + k
+        end
         for key, k in pairs(s.causes) do
           by_cause[key] = (by_cause[key] or 0) + k
           local per = cause_tasks[key] or {}
@@ -1932,7 +1964,9 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
       local tag, name = key:match("^(%l+): (.*)$")
       local per_task = cause_tasks[key] or {}
       local breadth = 0
-      for _, _ in pairs(per_task) do breadth = breadth + 1 end
+      for _, _ in pairs(per_task) do
+        breadth = breadth + 1
+      end
       local spread = (if breadth == 1 then "one task only, so fitting it is likely" else tostring(breadth) .. " tasks" end)
       listed[#listed + 1] = { tag = tag or "untagged", name = name or key, count = k,
         tasks = spread .. ": " .. (ranked(per_task, shown) or ""), was = if before ~= nil then before.causes[key] or 0 else nil end }
@@ -1989,7 +2023,9 @@ local function real(out: string): Agent.System
       program = found or first
     end
     local full: mut {string} = { program }
-    for i = 2, #argv do full[#full + 1] = argv[i] end
+    for i = 2, #argv do
+      full[#full + 1] = argv[i]
+    end
     local began = Clock.monotonic_ns()
     local res, why = Child.run(full, { cwd = cwd, env = env, stdin = "null", stdout = "capture",
       stderr = "capture", timeout_ns = seconds * 1000000000 })
@@ -2111,7 +2147,9 @@ end
 --- `counts` as a JSON object.
 local function counts_of(counts: {string: integer}): {string: Json.Value}
   local object: mut {string: Json.Value} = {}
-  for key, k in pairs(counts) do object[key] = k end
+  for key, k in pairs(counts) do
+    object[key] = k
+  end
   return object
 end
 
@@ -2139,9 +2177,13 @@ end
 --- The runs of `all` that are of a tool and a task of `options`, and a rep it asks for.
 local function wanted(options: Agent.Options, all: {Agent.Result}): {Agent.Result}
   local tools: mut {string: boolean} = {}
-  for _, t in ipairs(options.tools) do tools[t.name] = true end
+  for _, t in ipairs(options.tools) do
+    tools[t.name] = true
+  end
   local tasks: mut {string: boolean} = {}
-  for _, t in ipairs(options.tasks) do tasks[t.name] = true end
+  for _, t in ipairs(options.tasks) do
+    tasks[t.name] = true
+  end
   local kept: mut {Agent.Result} = {}
   for _, r in ipairs(all) do
     if tools[r.tool] == true and tasks[r.task] == true and r.rep <= options.reps then
@@ -2160,14 +2202,22 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
     return nil, "--jobs: this program cannot start again: " .. tostring(again_why)
   end
   local env: mut {string: string} = {}
-  for k, v in pairs(Env.all()) do env[k] = v end
-  for k, v in pairs(again.env) do env[k] = v end
+  for k, v in pairs(Env.all()) do
+    env[k] = v
+  end
+  for k, v in pairs(again.env) do
+    env[k] = v
+  end
   local running: mut {string: Child.Handle} = {}
   local waiting: mut {string} = {}
-  for _, name in ipairs(names) do waiting[#waiting + 1] = name end
+  for _, name in ipairs(names) do
+    waiting[#waiting + 1] = name
+  end
   local function count(): integer
     local n = 0
-    for _, _ in pairs(running) do n = n + 1 end
+    for _, _ in pairs(running) do
+      n = n + 1
+    end
     return n
   end
   local failed: mut {string} = {}
@@ -2175,16 +2225,22 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
     while #waiting > 0 and count() < jobs do
       local name = table.remove(waiting, 1) or ""
       local words: mut {string} = {}
-      for _, w in ipairs(again.argv) do words[#words + 1] = w end
+      for _, w in ipairs(again.argv) do
+        words[#words + 1] = w
+      end
       local script = again.script
       if script ~= nil then words[#words + 1] = script end
-      for _, w in ipairs(argv) do words[#words + 1] = w end
+      for _, w in ipairs(argv) do
+        words[#words + 1] = w
+      end
       words[#words + 1] = "--arm"
       words[#words + 1] = name
       local handle, why = Child.start(words, { cwd = again.cwd, env = env, fds = again.fds, stdin = "null",
         stdout = "inherit", stderr = "inherit", timeout_ns = Child.FOREVER })
       if handle == nil then
-        for _, h in pairs(running) do local _, _ = h:close() end
+        for _, h in pairs(running) do
+          local _, _ = h:close()
+        end
         return nil, "arm " .. name! .. " did not start: " .. tostring(why)
       end
       log("arm " .. name! .. " started in its own process")
@@ -2263,7 +2319,9 @@ function Agent.main(argv: {string}): integer
   if db == nil then return complain(db_why) end
   -- The arms this process runs, each as the binary it keeps.
   local only: mut {string: boolean} = {}
-  for _, name in ipairs(options.arms or {}) do only[name] = true end
+  for _, name in ipairs(options.arms or {}) do
+    only[name] = true
+  end
   local running: mut {Agent.Tool} = {}
   local arms: mut {Runs.Arm} = {}
   local by_name: mut {string: Runs.Arm} = {}

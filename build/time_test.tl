@@ -26,7 +26,9 @@ end
 --- One run of `cosmic time` with `words`, the clock at NOW and Tokyo the host's zone.
 local function run(words: {string}, writes?: boolean): Ran
   local argv: mut {string} = { "time" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = time_verb.run(argv, {
     out = function(text: string): boolean, string
@@ -95,7 +97,9 @@ end
 local function test_a_time_in_a_gap_lands_after_it_by_default()
   local function gap(...: string): string
     local words: mut {string} = { "convert", "2026-03-08T02:30", "--local-zone", "America/New_York", "--zone", "UTC" }
-    for _, word in ipairs({ ... }) do words[#words + 1] = word end
+    for _, word in ipairs({ ... }) do
+      words[#words + 1] = word
+    end
     return said(words)
   end
   -- Clocks went from 02:00 EST to 03:00 EDT: 02:30 never happened.
@@ -111,7 +115,9 @@ end
 local function test_a_time_in_an_overlap_is_the_earlier_by_default()
   local function overlap(...: string): string
     local words: mut {string} = { "convert", "2026-11-01T01:30", "--local-zone", "America/New_York", "--zone", "UTC" }
-    for _, word in ipairs({ ... }) do words[#words + 1] = word end
+    for _, word in ipairs({ ... }) do
+      words[#words + 1] = word
+    end
     return said(words)
   end
   -- Clocks went from 02:00 EDT back to 01:00 EST: 01:30 happened twice.
@@ -167,7 +173,9 @@ end
 local function test_between_across_a_day_a_zone_skipped()
   local function between(...: string): string
     local words: mut {string} = { "between", "2011-12-29T23:00", "2011-12-31T01:00", "--zone", "Pacific/Apia" }
-    for _, word in ipairs({ ... }) do words[#words + 1] = word end
+    for _, word in ipairs({ ... }) do
+      words[#words + 1] = word
+    end
     return said(words)
   end
   assert(between() == "2h\n")
@@ -342,7 +350,9 @@ local function test_each_subcommand_lists_its_own_options()
   }
   for sub, names in pairs(takes) do
     local help = Flags.help(assert((Verb.subcommands or {})[sub]), "cosmic time " .. sub)
-    for _, name in ipairs(names) do assert(help:find(name, 1, true), sub .. ": " .. name) end
+    for _, name in ipairs(names) do
+      assert(help:find(name, 1, true), sub .. ": " .. name)
+    end
   end
 end
 

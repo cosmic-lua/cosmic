@@ -93,14 +93,18 @@ local function test_a_query_failure_leaves_other_connections_and_files_alone(tmp
   assert(Fs.write(sibling, "earlier evidence"))
   local files = { path, path .. "-wal", path .. "-shm", sibling }
   local inodes: mut {integer} = {}
-  for index, file in ipairs(files) do inodes[index] = assert(Fs.stat(file)).ino end
+  for index, file in ipairs(files) do
+    inodes[index] = assert(Fs.stat(file)).ino
+  end
   local bytes = assert(Fs.read(path))
   local wal = assert(Fs.read(path .. "-wal"))
   assert(#build.analyzers({ "hash" }) == 0)
   assert(#build.analyzers({ "hash" }) == 0)
   build.finish()
   build.finish()
-  for index, file in ipairs(files) do assert(assert(Fs.stat(file)).ino == inodes[index], file) end
+  for index, file in ipairs(files) do
+    assert(assert(Fs.stat(file)).ino == inodes[index], file)
+  end
   assert(assert(Fs.read(path)) == bytes and assert(Fs.read(path .. "-wal")) == wal)
   assert(assert(Fs.read(sibling)) == "earlier evidence")
   assert(#assert(Fs.list(Fs.dirname(path))) == 4, "a cache was renamed or replaced")

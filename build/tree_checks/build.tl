@@ -79,7 +79,9 @@ function tree_build.unsealed(build: Sqlite.Handle): {string:boolean}?, string
       "WHERE t.field IN ('tool', 'store') OR (t.field = 'requires' AND t.value = 'portable')")
   if rows == nil then return nil, "reading the unsealed modules: " .. tostring(trouble) end
   local out: mut {string:boolean} = {}
-  for _, row in ipairs(rows) do out[row:text(1)] = true end
+  for _, row in ipairs(rows) do
+    out[row:text(1)] = true
+  end
   return out, ""
 end
 
@@ -163,7 +165,9 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
     end
   end
   table.sort(stale)
-  for _, line in ipairs(stale) do out[#out + 1] = line end
+  for _, line in ipairs(stale) do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -203,7 +207,9 @@ end
 function tree_build.promises(declared: {string:{string}}, legs: {string:{string}}): {string}
   local out: mut {string} = {}
   local leg_names: mut {string} = {}
-  for leg in pairs(legs) do leg_names[#leg_names + 1] = leg end
+  for leg in pairs(legs) do
+    leg_names[#leg_names + 1] = leg
+  end
   table.sort(leg_names)
   local all: mut {string} = {}
   for _, leg in ipairs(leg_names) do
@@ -217,7 +223,9 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
     end
   end
   local modules: mut {string} = {}
-  for module in pairs(declared) do modules[#modules + 1] = module end
+  for module in pairs(declared) do
+    modules[#modules + 1] = module
+  end
   table.sort(modules)
   for _, module in ipairs(modules) do
     for _, name in ipairs(lookup_in(declared, module)) do

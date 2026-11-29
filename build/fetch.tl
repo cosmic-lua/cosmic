@@ -446,7 +446,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
 
   if head then
     local names: mut {string} = {}
-    for name in pairs(response.headers) do names[#names + 1] = name end
+    for name in pairs(response.headers) do
+      names[#names + 1] = name
+    end
     table.sort(names)
     local text: string
     if as_json then

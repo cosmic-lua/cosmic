@@ -787,7 +787,9 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       local header: mut {string: Json.Value} = { alg = jws_alg, nonce = fresh, url = url }
       if with_jwk == true then
         local jwk: mut {string: Json.Value} = {}
-        for name, value in pairs(key.public:jwk()) do jwk[name] = value end
+        for name, value in pairs(key.public:jwk()) do
+          jwk[name] = value
+        end
         header["jwk"] = jwk
       else
         local kid = account_url
@@ -853,7 +855,9 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       local contact = o.contact
       if contact ~= nil then
         local listed: mut {Json.Value} = {}
-        for i, address in ipairs(contact) do listed[i] = address end
+        for i, address in ipairs(contact) do
+          listed[i] = address
+        end
         payload["contact"] = Json.array(listed)
       end
       if o.terms_agreed == true then payload["termsOfServiceAgreed"] = true end
@@ -964,7 +968,9 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       local order, trouble = self:order(names)
       if order == nil then return nil, trouble end
       local asked: mut {string: boolean} = {}
-      for _, name in ipairs(names) do asked[name:lower()] = true end
+      for _, name in ipairs(names) do
+        asked[name:lower()] = true
+      end
       for _, url in ipairs(order.authorizations) do
         local authorization, failed = self:authorization(url)
         if authorization == nil then return nil, failed end
@@ -1077,7 +1083,9 @@ local function fresh(pair: Tls.Pair, names: {string}, min_validity_ns?: integer)
   local leaf, _ = Tls.leaf(pair.cert)
   if leaf == nil then return false end
   local named: mut {string: boolean} = {}
-  for _, name in ipairs(leaf.names) do named[name:lower()] = true end
+  for _, name in ipairs(leaf.names) do
+    named[name:lower()] = true
+  end
   for _, name in ipairs(names) do
     if named[name:lower()] ~= true then return false end
   end

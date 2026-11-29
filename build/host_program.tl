@@ -111,7 +111,9 @@ local function named_by(path: string, search: string): {string}
   local line = head:sub(1, SHEBANG_MAX):match("^#![ \t]*([^\n]*)")
   if line ~= nil then
     local words: mut {string} = {}
-    for word in line:gmatch("%S+") do words[#words + 1] = word end
+    for word in line:gmatch("%S+") do
+      words[#words + 1] = word
+    end
     local interpreter = words[1]
     if interpreter ~= nil then
       out[#out + 1] = interpreter
@@ -133,7 +135,9 @@ local function named_by(path: string, search: string): {string}
   local loader = loader_of(head, path)
   if loader ~= nil then
     out[#out + 1] = loader
-    for _, library in ipairs(libraries(loader, path)) do out[#out + 1] = library end
+    for _, library in ipairs(libraries(loader, path)) do
+      out[#out + 1] = library
+    end
   end
   return out
 end

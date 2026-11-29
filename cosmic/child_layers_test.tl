@@ -149,7 +149,9 @@ local function test_grants_past_the_most_with_the_starts_own_are_refused(tmp: st
   -- Under `isolate` file each grant is a bind of the root, beside its
   -- /proc: one short of the most, with a cosmic child's core, is past it.
   local fewer: mut {Sandbox.Grant} = {}
-  for i = 1, confine.unveil_max - 1 do fewer[i] = assert(grants[i]) end
+  for i = 1, confine.unveil_max - 1 do
+    fewer[i] = assert(grants[i])
+  end
   local rooted, rooted_why = Child.layers({ assert(Proc.executable()), "-e", "return 0" },
     { policy = { isolate = { "file" }, grants = fewer }, cwd = base, timeout_ns = Child.FOREVER })
   assert(rooted == nil and rooted_why:find("past the most a start takes", 1, true) ~= nil, rooted_why)

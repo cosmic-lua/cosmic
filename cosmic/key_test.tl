@@ -148,7 +148,9 @@ local function test_an_rsa_key_reads_back_from_its_own_pem()
   local key = assert(Key.secret("rsa", rsa_fixture.FIRST))
   local pem = key:pem()
   assert(pem:find("^%-%-%-%-%-BEGIN RSA PRIVATE KEY%-%-%-%-%-\n") ~= nil, pem)
-  for line in pem:gmatch("[^\n]+") do assert(#line <= 64, line) end
+  for line in pem:gmatch("[^\n]+") do
+    assert(#line <= 64, line)
+  end
   local read = assert(Key.read(pem))
   assert(read.public:thumbprint() == key.public:thumbprint() and read:pem() == pem)
 end
@@ -304,9 +306,13 @@ end
 
 --- Benches. A key pair made, of each curve.
 local function bench_generate_p256(b: Bench.B)
-  for _ = 1, b.n do local _ = Key.generate("p256") end
+  for _ = 1, b.n do
+    local _ = Key.generate("p256")
+  end
 end
 
 local function bench_generate_ed25519(b: Bench.B)
-  for _ = 1, b.n do local _ = Key.generate("ed25519") end
+  for _ = 1, b.n do
+    local _ = Key.generate("ed25519")
+  end
 end

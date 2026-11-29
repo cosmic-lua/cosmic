@@ -539,7 +539,9 @@ local function machine(set: Settings): Machine
     end
     if set.accepted[protocol] ~= true then
       local names: mut {string} = {}
-      for accepted in pairs(set.accepted) do names[#names + 1] = accepted end
+      for accepted in pairs(set.accepted) do
+        names[#names + 1] = accepted
+      end
       table.sort(names)
       return refuse("the protocol is not " .. table.concat(names, " or "))
     end
@@ -856,7 +858,9 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
     header_lines[#header_lines + 1] = { name = field.name, value = field.value }
   end
   local names: mut {string} = {}
-  for name in pairs(headers) do names[#names + 1] = name end
+  for name in pairs(headers) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     header_lines[#header_lines + 1] = { name = name, value = assert(headers[name]) }

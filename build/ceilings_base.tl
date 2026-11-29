@@ -228,7 +228,9 @@ local function marked_lines(text: string, name: string): {string: integer}
   local marks = Markers.read(text, name).marks
   if #marks == 0 then return out end
   local lines: mut {string} = {}
-  for line in (text .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
   for _, mark in ipairs(marks) do
     local held = (Markers.bare(lines[mark.line] or "")):match("^%s*(.-)%s*$") or ""
     for _, segment in ipairs(mark.segments) do
@@ -335,7 +337,9 @@ local function marks_rise(root: string, base: string, held: CeilingsBase.Held, s
   end
   local was = based.counts
   local gone: mut {string: integer} = {}
-  for key, count in pairs(based.gone) do gone[key] = count end
+  for key, count in pairs(based.gone) do
+    gone[key] = count
+  end
   local files: mut {string} = {}
   for file in pairs(held) do
     files[#files + 1] = file
@@ -367,7 +371,9 @@ local function marks_rise(root: string, base: string, held: CeilingsBase.Held, s
         local own: mut {string: integer} = {}
         local lines = marked_lines(text, file)
         local keys: mut {string} = {}
-        for key in pairs(lines) do keys[#keys + 1] = key end
+        for key in pairs(lines) do
+          keys[#keys + 1] = key
+        end
         table.sort(keys)
         for _, key in ipairs(keys) do
           local took = math.min(assert(lines[key]), gone[key] or 0)

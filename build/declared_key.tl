@@ -405,7 +405,9 @@ end
 function declared_key.kept(digests: declared_key.Digests): {{string}}
   local out: mut {{string}} = {}
   local paths: mut {string} = {}
-  for path in pairs(digests.used) do paths[#paths + 1] = path end
+  for path in pairs(digests.used) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   for _, path in ipairs(paths) do
     local was = digests.hashed[path]
@@ -825,7 +827,9 @@ local function tree(digests: declared_key.Digests, path: string, programs?: bool
         return
       end
       local names: mut {string} = {}
-      for name in pairs(listed) do names[#names + 1] = name end
+      for name in pairs(listed) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       for _, name in ipairs(names) do
         local here = directory .. "/" .. name
@@ -987,7 +991,9 @@ function declared_key.preimage(digests: declared_key.Digests,
   if checks ~= nil then lines[#lines + 1] = part("checks", checks, "") end
   local answers = spec.requires or {}
   local required: mut {string} = {}
-  for name in pairs(answers) do required[#required + 1] = name end
+  for name in pairs(answers) do
+    required[#required + 1] = name
+  end
   table.sort(required)
   for _, name in ipairs(required) do
     -- `required` lists the keys of `answers`, which nothing changes here.
@@ -1002,7 +1008,9 @@ function declared_key.preimage(digests: declared_key.Digests,
   local spec_tree = spec.tree
   if spec_tree ~= nil then lines[#lines + 1] = part("tree", spec_tree, "") end
   local files: mut {string} = {}
-  for file in pairs(effective.files) do files[#files + 1] = file end
+  for file in pairs(effective.files) do
+    files[#files + 1] = file
+  end
   table.sort(files)
   for _, file in ipairs(files) do
     local plain, path = of_tree(digests, file)
@@ -1013,7 +1021,9 @@ function declared_key.preimage(digests: declared_key.Digests,
     lines[#lines + 1] = part("f", plain, answer)
   end
   local reads: mut {string} = {}
-  for _, read in ipairs(effective.reads) do reads[#reads + 1] = read end
+  for _, read in ipairs(effective.reads) do
+    reads[#reads + 1] = read
+  end
   if effective.tool or spec.runs_tool then -- checked: or_mix
     -- o/bin, as its sandbox gives it, each program in it by what it
     -- runs as rather than its bytes (`program`): a rebuild that moved
@@ -1056,7 +1066,9 @@ function declared_key.preimage(digests: declared_key.Digests,
     end
   end
   local hosts: mut {string} = {}
-  for _, path in ipairs(effective.host) do hosts[#hosts + 1] = test_inputs.plain(path) end
+  for _, path in ipairs(effective.host) do
+    hosts[#hosts + 1] = test_inputs.plain(path)
+  end
   table.sort(hosts)
   -- What the host has installed, for a module given the system's paths:
   -- the package database stands for what they hold.
@@ -1071,7 +1083,9 @@ function declared_key.preimage(digests: declared_key.Digests,
   -- Each file above the project by its relative path and contents, never
   -- by where the project is.
   local parents: mut {string} = {}
-  for _, relative in ipairs(effective.parent or {}) do parents[#parents + 1] = relative end
+  for _, relative in ipairs(effective.parent or {}) do
+    parents[#parents + 1] = relative
+  end
   table.sort(parents)
   if #parents > 0 then
     local above = test_inputs.parent_directory(digests.root)
@@ -1080,7 +1094,9 @@ function declared_key.preimage(digests: declared_key.Digests,
     end
   end
   local names: mut {string} = {}
-  for name in pairs(spec.environment) do names[#names + 1] = name end
+  for name in pairs(spec.environment) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     -- `names` lists the keys of `spec.environment`, which nothing changes here.
@@ -1139,14 +1155,18 @@ local dispatched: {string:{string:boolean}} = {
 function declared_key.dispatched(machine?: string): {string}
   local sorted: mut {string} = {}
   if machine == nil then
-    for name in pairs(dispatched) do sorted[#sorted + 1] = name end
+    for name in pairs(dispatched) do
+      sorted[#sorted + 1] = name
+    end
   else
     local kept = dispatched[machine]
     -- TODO: once build/dispatched_features_test.tl narrows the no-machine call of
     -- declared_key.dispatched it iterates (and drops that line's stale compare_disjoint
     -- marker), declare this return an optional list and drop this marker.
     if kept == nil then return nil end -- checked: nil_not_allowed
-    for flag in pairs(kept) do sorted[#sorted + 1] = flag end
+    for flag in pairs(kept) do
+      sorted[#sorted + 1] = flag
+    end
   end
   table.sort(sorted)
   return sorted
@@ -1158,7 +1178,9 @@ end
 --- code by (`dispatched`).
 local function features(listed?: {string}, machine?: string): {string}
   local seen: mut {string:boolean} = {}
-  for _, flag in ipairs(listed or sys.cpu_features()) do seen[flag] = true end
+  for _, flag in ipairs(listed or sys.cpu_features()) do
+    seen[flag] = true
+  end
   if machine == nil then
     local names, _ = sys.uname()
     machine = if names ~= nil then names.machine else nil end
@@ -1209,7 +1231,9 @@ local darwin_system: {string} = { "/System/Library/CoreServices/SystemVersion.pl
 function declared_key.system_sources(sysname: string): {string}
   local chosen = if sysname == "Darwin" then darwin_system else default_system end
   local out: mut {string} = {}
-  for _, path in ipairs(chosen) do out[#out + 1] = path end
+  for _, path in ipairs(chosen) do
+    out[#out + 1] = path
+  end
   return out
 end
 
@@ -1320,7 +1344,9 @@ function declared_key.host_split(digests: declared_key.Digests,
       end
       table.sort(sorted)
       local named: mut {string} = {}
-      for i, group in ipairs(sorted) do named[i] = tostring(group) end
+      for i, group in ipairs(sorted) do
+        named[i] = tostring(group)
+      end
       lines[#lines + 1] = "groups " .. table.concat(named, " ")
     end
   end

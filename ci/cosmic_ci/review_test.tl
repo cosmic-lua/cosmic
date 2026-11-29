@@ -93,7 +93,9 @@ end
 
 local function new_seen(tokens: {string}, timeouts: integer): Seen
   local copy: mut {string} = {}
-  for i, token in ipairs(tokens) do copy[i] = token end
+  for i, token in ipairs(tokens) do
+    copy[i] = token
+  end
   return { gets = {}, runs = {}, started = {}, cwd = "", env = {}, closed = 0, waited = 0,
     said = {}, warned = {}, tokens = copy, timeouts = timeouts, status = 3, signal_after = 0,
     userns = false, failing = "", clock = 0, stderr = "", log = "" }

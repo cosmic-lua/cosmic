@@ -52,7 +52,9 @@ local function test_the_loop_runs_tools_until_the_turn_ends()
     system = "sys", cwd = dir, send = send })
   -- The default tools, and one of the test's own that answers with no worker.
   local tools: mut {Tools.Tool} = {}
-  for _, t in ipairs(s.tools) do tools[#tools + 1] = t end
+  for _, t in ipairs(s.tools) do
+    tools[#tools + 1] = t
+  end
   tools[#tools + 1] = agent_fixture.SAY
   s.tools = tools
   local seen = agent_fixture.events()
@@ -463,7 +465,9 @@ local function test_a_turn_left_unfinished_is_resumed()
   assert(not ok and why == "no unfinished turn", why)
   -- A turn is started again at most RESTARTS times.
   s, a, db = kept({ "down", "down", "down", "down", "down", "down" }, { { role = "user", content = "go" } })
-  for _ = 1, RESTARTS do assert(not s:resume()) end
+  for _ = 1, RESTARTS do
+    assert(not s:resume())
+  end
   ok, why = s:resume()
   assert(not ok and why:find("5 times", 1, true) ~= nil and #a.sent == RESTARTS, why)
   local loaded = assert(Sessions.load(db, assert(s.id)))
@@ -475,7 +479,9 @@ local function test_a_turn_left_unfinished_is_resumed()
   ok, why = s:prompt("  ")
   assert(not ok and why == "the prompt is blank", why)
   s, a, db = kept({ "down", "down", "down", "down", "down", "down" }, { { role = "user", content = "go" } })
-  for _ = 1, RESTARTS do assert(not s:resume()) end
+  for _ = 1, RESTARTS do
+    assert(not s:resume())
+  end
   -- A new prompt starts the count again.
   local _, fine = api({ text_reply("fine") })
   s.send = fine

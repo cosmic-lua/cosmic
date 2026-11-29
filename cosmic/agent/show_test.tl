@@ -14,7 +14,9 @@ local function shown(events: {Agent.Event}): {string}, {string}
   local errs: mut {string} = {}
   local text = Show.text(function(line: string) outs[#outs + 1] = line end,
     function(line: string) errs[#errs + 1] = line end)
-  for _, e in ipairs(events) do text(e) end
+  for _, e in ipairs(events) do
+    text(e)
+  end
   return outs, errs
 end
 
@@ -41,7 +43,9 @@ end
 local function test_json_writes_a_line_an_event_but_text()
   local lines: mut {string} = {}
   local json = Show.json(function(line: string) lines[#lines + 1] = line end)
-  for _, e in ipairs(EVENTS) do json(e) end
+  for _, e in ipairs(EVENTS) do
+    json(e)
+  end
   assert(#lines == 4, tostring(#lines))
   assert(lines[1] == '{"input":{"offset":3,"path":"a.tl"},"name":"read","type":"tool"}', lines[1])
   assert(lines[2] == '{"is_error":false,"name":"read","type":"result"}', lines[2])
@@ -101,7 +105,9 @@ local function test_call_shows_code_commands_and_edits()
   -- An offset with no integer shows no line, and raises nothing.
   assert(joined("read", { path = "a", offset = 1e300 }) == "read a")
   local long: mut {string} = {}
-  for i = 1, 20 do long[#long + 1] = "print(" .. tostring(i) .. ")" end
+  for i = 1, 20 do
+    long[#long + 1] = "print(" .. tostring(i) .. ")"
+  end
   local cut = Show.call("run", { code = table.concat(long, "\n") })
   assert(#cut == 15 and cut[14] == "... 8 more lines" and cut[15] == "```", cut[14])
   -- A failure's first line is cut as the others are.
@@ -110,7 +116,9 @@ local function test_call_shows_code_commands_and_edits()
   assert(#errs == 3 and #first == 120, tostring(#first))
   -- What run or bash said shows below the call, its first lines in a fence named output.
   local said: mut {string} = {}
-  for i = 1, 9 do said[#said + 1] = tostring(i) end
+  for i = 1, 9 do
+    said[#said + 1] = tostring(i)
+  end
   local _, outs = shown({ { kind = "result", name = "run", result = { text = table.concat(said, "\n"), is_error = false } } })
   assert(table.concat(outs, "|") == "```output|1|2|3|4|5|6|... 3 more lines|```", table.concat(outs, "|"))
 end

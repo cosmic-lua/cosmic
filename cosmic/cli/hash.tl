@@ -62,7 +62,9 @@ local function shared(own: {string: boolean | Flags.Option}): {string: boolean |
       "sha3-512" }) do
     spec["--" .. name] = { moved = "name the algorithm with -a " .. name }
   end
-  for name, option in pairs(own) do spec[name] = option end
+  for name, option in pairs(own) do
+    spec[name] = option
+  end
   return spec
 end
 

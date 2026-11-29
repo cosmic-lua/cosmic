@@ -136,7 +136,9 @@ end
 
 local function test_escaped_text_holds_no_control_byte()
   local all: mut {string} = {}
-  for code = 0, 255 do all[#all + 1] = string.char(code) end
+  for code = 0, 255 do
+    all[#all + 1] = string.char(code)
+  end
   local text = table.concat(all)
   local options: {bare.EscapeOptions} = { {}, { named = true }, { keep_tab_newline = true } }
   for _, each in ipairs(options) do

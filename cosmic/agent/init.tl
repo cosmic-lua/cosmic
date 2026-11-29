@@ -598,7 +598,9 @@ local function held_policy(s: Agent.Session): Sandbox.Policy?, string
   local policy, why = joined(layers)
   if policy == nil and why ~= "" then return nil, why end
   local copy: mut {Sandbox.Policy} = {}
-  for _, layer in ipairs(layers or {}) do copy[#copy + 1] = layer end
+  for _, layer in ipairs(layers or {}) do
+    copy[#copy + 1] = layer
+  end
   if layers ~= nil then JOINED[s] = { from = copy, policy = policy } else JOINED[s] = nil end
   return policy, ""
 end
@@ -766,7 +768,9 @@ function Agent.billed(model: string, usage: {string: Json.Value}): number?
     -- The attempt that replied is the top-level usage, whose split of
     -- cache writes (5m, 1h) an attempt may not carry.
     local priced: mut {string: Json.Value} = {}
-    for k, v in pairs(attempt) do priced[k] = v end
+    for k, v in pairs(attempt) do
+      priced[k] = v
+    end
     local split = usage["cache_creation"]
     if attempt["type"] == "fallback_message" and attempt["cache_creation"] == nil and split ~= nil then
       priced["cache_creation"] = split
@@ -1199,7 +1203,9 @@ local function loop(s: Agent.Session): boolean, string
           end
         end
         if #sent == 0 and not halted and failed == "" then
-          for _, t in ipairs(steering(s)) do sent[#sent + 1] = t end
+          for _, t in ipairs(steering(s)) do
+            sent[#sent + 1] = t
+          end
         end
         if halted or failed ~= "" or #sent > 0 or reply_given ~= nil then
           -- Given results all the same: the API takes no tool call left without its result.
@@ -1270,9 +1276,13 @@ local function loop(s: Agent.Session): boolean, string
       end
     end
     if #results > 0 and not halted and failed == "" then
-      for _, t in ipairs(steering(s)) do sent[#sent + 1] = t end
+      for _, t in ipairs(steering(s)) do
+        sent[#sent + 1] = t
+      end
     end
-    for _, t in ipairs(sent) do results[#results + 1] = { type = "text", text = t } end
+    for _, t in ipairs(sent) do
+      results[#results + 1] = { type = "text", text = t }
+    end
     -- None where the budget is spent already: the turn ends next, and a later prompt would read it stale.
     local near = if #results > 0 and not halted and spent_why(s, spent) == nil then nearly_spent(s, spent) else nil end
     if near ~= nil then results[#results + 1] = { type = "text", text = near } end
@@ -1330,7 +1340,9 @@ local function prompt(s: Agent.Session, text: string, images?: {Image.Picture}):
   local content: Json.Value = text
   if budget ~= nil or (images ~= nil and #images > 0) then
     local blocks: mut {Json.Value} = { { type = "text", text = text } }
-    for _, image in ipairs(images or {}) do blocks[#blocks + 1] = Image.block(image) end
+    for _, image in ipairs(images or {}) do
+      blocks[#blocks + 1] = Image.block(image)
+    end
     if budget ~= nil then blocks[#blocks + 1] = { type = "text", text = budget_note(budget) } end
     content = Json.array(blocks)
   end
@@ -1431,7 +1443,9 @@ end
 local function servers_of(set?: AgentMcp.Set): {AgentMcp.Server}
   local out: mut {AgentMcp.Server} = {}
   if set == nil then return out end
-  for _, name in ipairs(set.names) do out[#out + 1] = assert(set.servers[name]) end
+  for _, name in ipairs(set.names) do
+    out[#out + 1] = assert(set.servers[name])
+  end
   return out
 end
 
@@ -1443,9 +1457,13 @@ end
 ---     print(agent.model, agent.effort) -- claude-opus-5-5  low
 function Agent.new(options: Agent.Options): Agent.Session
   local held: mut {Json.Value} = {}
-  for _, m in ipairs(options.messages or {}) do held[#held + 1] = m end
+  for _, m in ipairs(options.messages or {}) do
+    held[#held + 1] = m
+  end
   local tools: mut {Tools.Tool} = {}
-  for _, t in ipairs(options.tools or Tools.all()) do tools[#tools + 1] = t end
+  for _, t in ipairs(options.tools or Tools.all()) do
+    tools[#tools + 1] = t
+  end
   local model = options.model or Agent.MODELS.opus
   local agent: AgentSession = {
     model = model, effort = options.effort or Agent.effort(model), sign = options.sign, base_url = options.base_url,

@@ -50,7 +50,9 @@ local function test_deletion_removes_an_indivisible_twelve_draw_block()
   end
   local function fails(values: {integer}): boolean, {Shrink.Draw}
     local used: mut {Shrink.Draw} = {}
-    for i, value in ipairs(values) do used[i] = { min = value, max = value, value = value } end
+    for i, value in ipairs(values) do
+      used[i] = { min = value, max = value, value = value }
+    end
     return (#values == 2 or #values == 14) and values[1] == 101 and values[#values] == 102, used
   end
   local result = Shrink.shrink(draws, fails, 2000)
@@ -101,7 +103,9 @@ end
 
 local function test_repetitive_replays_bound_proposals_too()
   local draws: mut {Shrink.Draw} = {}
-  for _ = 1, 128 do draws[#draws + 1] = { min = 0, max = 0, value = 0 } end
+  for _ = 1, 128 do
+    draws[#draws + 1] = { min = 0, max = 0, value = 0 }
+  end
   local function fails(_values: {integer}): boolean, {Shrink.Draw}
     return true, draws
   end
@@ -123,7 +127,9 @@ end
 local function test_duplicate_deletions_cannot_starve_integer_reduction()
   local function fails(values: {integer}): boolean, {Shrink.Draw}
     local used: mut {Shrink.Draw} = {}
-    for i = 1, 1024 do used[i] = { min = 0, max = 100, value = values[i] or 0 } end
+    for i = 1, 1024 do
+      used[i] = { min = 0, max = 100, value = values[i] or 0 }
+    end
     return support.nth(used, 1).value >= 60, used
   end
   local _, draws = fails({ 100 })

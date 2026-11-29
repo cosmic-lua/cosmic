@@ -51,7 +51,9 @@ function symbols.public_modules(db: Sqlite.Handle): {string: boolean}?, string
     return nil, tostring(trouble)
   end
   local out: mut {string: boolean} = {}
-  for _, row in ipairs(rows) do out[row:text(1)] = true end
+  for _, row in ipairs(rows) do
+    out[row:text(1)] = true
+  end
   return out, ""
 end
 
@@ -323,7 +325,9 @@ function symbols.has_example_query(databases: {Sqlite.Handle}, public: {boolean}
     end
   end
   local words: mut {string} = {}
-  for word in name:gmatch("[%w_]+") do words[#words + 1] = word end
+  for word in name:gmatch("[%w_]+") do
+    words[#words + 1] = word
+  end
   local phrase = '"' .. table.concat(words, " ") .. '"'
   for index, db in ipairs(databases) do
     local lookups: {ExampleQuery} = {

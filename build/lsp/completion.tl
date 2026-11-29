@@ -377,12 +377,18 @@ local function members_of(program: Declarations.Program, decl: Types.Decl, value
       add(field.name, field.type, false)
     end
   end
-  for _, method in ipairs(body.methods) do add(method.name, method.type, true) end
+  for _, method in ipairs(body.methods) do
+    add(method.name, method.type, true)
+  end
   local statics = program.statics[decl] or {}
   if value then
-    for name, field in pairs(statics) do add(name, field.type, false) end
+    for name, field in pairs(statics) do
+      add(name, field.type, false)
+    end
     if decl.kind == "enum" then
-      for _, name in ipairs(body.values) do add(name, nil, false) end
+      for _, name in ipairs(body.values) do
+        add(name, nil, false)
+      end
     end
     -- TODO: complete an integer enum's members and its `of` and `name` after `E.`; today a `decl.kind ==
     -- "integer_enum"` table offers nothing here.
@@ -596,7 +602,9 @@ local function documented(request: Request, d: hover.Docs, decl: Types.Decl, mem
   local view = hover.view(d)
   if prefix == nil or view == nil then return out end
   local symbols: mut {string} = {}
-  for _, member in ipairs(members) do symbols[#symbols + 1] = prefix .. member.name end
+  for _, member in ipairs(members) do
+    symbols[#symbols + 1] = prefix .. member.name
+  end
   local found, _ = Doc.named_all(view, symbols)
   if found == nil then return out end
   for _, entry in ipairs(found) do
@@ -652,7 +660,9 @@ local function rows_of(request: Request, decl: Types.Decl, value: boolean, depth
   local body = decl.body
   if owner == nil or owner.kind == "" or body == nil then return nil end
   local fields: mut {string: Types.Type} = {}
-  for _, field in ipairs(body.fields) do fields[field.name] = field.type end
+  for _, field in ipairs(body.fields) do
+    fields[field.name] = field.type
+  end
   local out: mut {Member} = {}
   local seen: mut {string: boolean} = {}
   for _, row in ipairs(owner.members) do
@@ -906,7 +916,9 @@ local function nested_items(request: Request, decl: Types.Decl, context: Context
     end
   end
   local sorted: mut {string} = {}
-  for name in pairs(found) do sorted[#sorted + 1] = name end
+  for name in pairs(found) do
+    sorted[#sorted + 1] = name
+  end
   table.sort(sorted)
   for _, name in ipairs(sorted) do
     local kind = assert(found[name])
@@ -940,7 +952,9 @@ local function name_items(request: Request, scope: {string: Scopes.Var}, types: 
                           out: mut {protocol.CompletionItem}, edit: protocol.Range)
   local checked = request.outcome.checked
   local names: mut {string} = {}
-  for name in pairs(scope) do names[#names + 1] = name end
+  for name in pairs(scope) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local program = request.program
   for _, name in ipairs(names) do
@@ -979,7 +993,9 @@ local function name_items(request: Request, scope: {string: Scopes.Var}, types: 
       if entry.decl ~= nil then globals[#globals + 1] = name end
     end
   else
-    for name in pairs(program.values) do globals[#globals + 1] = name end
+    for name in pairs(program.values) do
+      globals[#globals + 1] = name
+    end
     for name, entry in pairs(program.globals) do
       if entry.decl ~= nil then globals[#globals + 1] = name end
     end
@@ -1025,7 +1041,9 @@ local function module_items(checker: check.Checker, d: hover.Docs, uses: Uses, c
   local view = hover.view(d)
   if view ~= nil then
     local index, _ = Doc.index(view)
-    for _, summary in ipairs(index or {}) do names[summary.module] = true end
+    for _, summary in ipairs(index or {}) do
+      names[summary.module] = true
+    end
   end
   local sorted: mut {string} = {}
   for name in pairs(names) do

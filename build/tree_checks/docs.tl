@@ -102,7 +102,9 @@ function tree_docs.unnamed_types(db: Build): {string}
     return { "reading the modules: " .. tostring(why) }
   end
   local text: mut {string:string} = {}
-  for _, row in ipairs(sources) do text[row:text(1)] = row:text(2) end
+  for _, row in ipairs(sources) do
+    text[row:text(1)] = row:text(2)
+  end
   local by_module: mut {string:Sqlite.Rows} = {}
   local order: mut {string} = {}
   for _, row in ipairs(rows) do
@@ -235,7 +237,9 @@ function tree_docs.anchors(db: Build, expected?: {string}): {string}
   for _, r in ipairs(all) do
     if r.kind == "function" or r.kind == "method" or r.kind == "field" then
       callable[#callable + 1] = r.signature
-      for word in r.signature:gmatch("[%w_]+") do words[word] = true end
+      for word in r.signature:gmatch("[%w_]+") do
+        words[word] = true
+      end
     end
     local rows_of = of_module[r.module] or {}
     rows_of[#rows_of + 1] = r
@@ -488,7 +492,9 @@ function tree_docs.verbs(db: Build, quickstart: string?): {string}
     return { "reading the imports: " .. tostring(trouble) }
   end
   local listed: mut {string:boolean} = {}
-  for _, row in ipairs(required) do listed[row:text(1)] = true end
+  for _, row in ipairs(required) do
+    listed[row:text(1)] = true
+  end
   local modules, module_trouble = db:rows(
     "SELECT path, kind, CAST(inflate(source) AS TEXT) FROM modules ORDER BY path")
   if modules == nil then
@@ -591,7 +597,9 @@ function tree_docs.verbs(db: Build, quickstart: string?): {string}
     end
   end
   table.sort(unread)
-  for _, line in ipairs(unread) do out[#out + 1] = line end
+  for _, line in ipairs(unread) do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -711,7 +719,9 @@ function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {s
     return { "reading the modules: " .. tostring(names_trouble) }
   end
   local modules: mut {string: boolean} = {}
-  for _, row in ipairs(names) do modules[row:text(1)] = true end
+  for _, row in ipairs(names) do
+    modules[row:text(1)] = true
+  end
   local out: mut {string} = {}
   local found: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
@@ -752,7 +762,9 @@ function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {s
     end
   end
   table.sort(stale)
-  for _, line in ipairs(stale) do out[#out + 1] = line end
+  for _, line in ipairs(stale) do
+    out[#out + 1] = line
+  end
   return out
 end
 
@@ -845,8 +857,12 @@ function tree_docs.plurals(db: Build, extra?: {{string}}, excused?: {string: str
     return { "reading the sources: " .. tostring(trouble) }
   end
   local sources: mut {{string}} = {}
-  for _, row in ipairs(rows) do sources[#sources + 1] = { row:text(1), row:text(2) } end
-  for _, row in ipairs(extra or {}) do sources[#sources + 1] = row end
+  for _, row in ipairs(rows) do
+    sources[#sources + 1] = { row:text(1), row:text(2) }
+  end
+  for _, row in ipairs(extra or {}) do
+    sources[#sources + 1] = row
+  end
   local out, found = plural_lines(sources, excused, read)
   local stale: mut {string} = {}
   for key in pairs(excused) do
@@ -856,7 +872,9 @@ function tree_docs.plurals(db: Build, extra?: {{string}}, excused?: {string: str
     end
   end
   table.sort(stale)
-  for _, tail in ipairs(stale) do out[#out + 1] = tail end
+  for _, tail in ipairs(stale) do
+    out[#out + 1] = tail
+  end
   return out
 end
 

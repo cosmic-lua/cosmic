@@ -13,7 +13,9 @@ local function test_a_prepared_statement_binds_each_run_afresh()
   assert(db:exec("CREATE TABLE t (owner TEXT, n INTEGER)"))
   local insert = assert(db:prepare("INSERT INTO t (owner, n) VALUES (?1, ?2)"))
   assert(insert:parameters() == 2)
-  for n = 1, 3 do assert(insert:run({ "me", n })) end
+  for n = 1, 3 do
+    assert(insert:run({ "me", n }))
+  end
   local short, why = insert:run({ "me" })
   assert(short == nil and why.code == Sqlite.RANGE, tostring(why))
   assert(insert:run({ "you", 4 }))
@@ -65,7 +67,9 @@ local function test_a_statement_under_an_open_query_does_not_run()
     local second, twice = statement:query(values)
     assert(second == nil and twice.code == Sqlite.MISUSE)
     local seen: mut {integer} = {}
-    for row in q:each() do seen[#seen + 1] = row:integer(1) end
+    for row in q:each() do
+      seen[#seen + 1] = row:integer(1)
+    end
     assert(table.concat(seen, " ") == "2 3 4", table.concat(seen, " "))
     assert(#assert(statement:rows(values)) == 4)
     statement:close()

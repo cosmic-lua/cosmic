@@ -195,7 +195,9 @@ end
 --- name through the tree's modules, the module [`build.artifact`] replaced by the row of ci/testdata/portable that stands for it.
 local function test_the_files_the_portable_probe_reaches_are_listed()
   local listed: mut {string:boolean} = {}
-  for _, file in ipairs(strict_files()) do listed[file] = true end
+  for _, file in ipairs(strict_files()) do
+    listed[file] = true
+  end
   local seen: mut {string:boolean} = {}
   local function visit(file: string)
     if seen[file] == true then return end
@@ -223,7 +225,9 @@ end
 --- runs it: the guard walks the directory, so a file added there cannot be left off the list.
 local function assert_directory_listed(directory: string, why: string)
   local listed: mut {string:boolean} = {}
-  for _, file in ipairs(strict_files()) do listed[file] = true end
+  for _, file in ipairs(strict_files()) do
+    listed[file] = true
+  end
   local names = assert(Fs.walk(directory))
   local count = 0
   for _, name in ipairs(names) do
@@ -248,7 +252,9 @@ end
 --- The helper the fixtures run by path from the checkout has no pin, and is listed to keep it so.
 local function test_the_portable_tool_is_listed()
   local listed: mut {string:boolean} = {}
-  for _, file in ipairs(strict_files()) do listed[file] = true end
+  for _, file in ipairs(strict_files()) do
+    listed[file] = true
+  end
   assert(listed["test/portable/tool.tl"] == true, "test/portable/tool.tl is not in ci/strict-files.txt")
 end
 
@@ -259,7 +265,9 @@ local function strings_of(path: string, opening: string, pattern: string): {stri
   local from = assert(text:find(opening, 1, true), path .. " no longer has " .. opening)
   local to = assert(text:find("}", from, true))
   local out: mut {string} = {}
-  for found in text:sub(from, to):gmatch(pattern) do out[#out + 1] = found end
+  for found in text:sub(from, to):gmatch(pattern) do
+    out[#out + 1] = found
+  end
   return out
 end
 
@@ -268,7 +276,9 @@ end
 --- tree's own suite, which CI and a local `bin/cosmic test` both run, can hold.)
 local function test_every_file_the_bootstrap_may_run_is_listed_as_strict()
   local listed: mut {string:boolean} = {}
-  for _, file in ipairs(strict_files()) do listed[file] = true end
+  for _, file in ipairs(strict_files()) do
+    listed[file] = true
+  end
   local count = 0
   -- The reader of the list, copied from `Islands.paths` in ci/cosmic_ci/islands.tl, which build/ cannot require, and the
   -- same as bin/cosmic-bootstrap's sed: one path a line, what a `#` starts dropped, white space trimmed.
@@ -285,7 +295,9 @@ end
 --- The file that stands for a module of the tree in the probe's packed tree (`RuntimeSetup.artifact_row`) is listed.
 local function test_the_file_standing_for_a_packed_module_is_listed()
   local listed: mut {string:boolean} = {}
-  for _, file in ipairs(strict_files()) do listed[file] = true end
+  for _, file in ipairs(strict_files()) do
+    listed[file] = true
+  end
   local stand_ins = strings_of("ci/cosmic_ci/runtime_setup.tl", "RuntimeSetup.artifact_row = {", '= "([^"]+)"')
   assert(#stand_ins > 0, "RuntimeSetup.artifact_row names no file")
   for _, file in ipairs(stand_ins) do

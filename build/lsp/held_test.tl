@@ -137,7 +137,9 @@ local function test_many_modules_changed_on_disk_make_the_program_again()
   local main = table.concat(requires, "\n") .. "\nlocal total: integer = " .. table.concat(sum, " + ") .. "\nreturn total\n"
   assert(Fs.write(root .. "/main.tl", main))
   local watched: mut {string} = {}
-  for n = 1, 14 do watched[#watched + 1] = changed_on_disk(root, "mod" .. tostring(n) .. ".tl") end
+  for n = 1, 14 do
+    watched[#watched + 1] = changed_on_disk(root, "mod" .. tostring(n) .. ".tl")
+  end
   local ran = session_fixture.served_between(root, { { initialize(root), open(root, "main.tl", main) }, watched },
     function(_after: integer)
       for n = 1, 14 do
@@ -282,12 +284,20 @@ local function test_a_long_session_of_edits_holds_no_more_than_a_short_one()
     check.set_text(helper, HELPER .. "-- " .. tostring(n) .. "\n")
     assert(#check.diagnose(checker, helper, "utf-16") == 0)
   end
-  for n = 1, 2 do edit(n) end
-  for n = 3, 4 do switch(n) end
+  for n = 1, 2 do
+    edit(n)
+  end
+  for n = 3, 4 do
+    switch(n)
+  end
   local base = heap()
   local started = Clock.monotonic_ns()
-  for n = 5, 12 do edit(n) end
-  for n = 13, 16 do switch(n) end
+  for n = 5, 12 do
+    edit(n)
+  end
+  for n = 13, 16 do
+    switch(n)
+  end
   local took = Clock.monotonic_ns() - started
   local grown = heap() - base
   print(("lsp held: %d checks in %.0f ms, heap grown %.0f KiB"):format(20, took / 1e6, grown))

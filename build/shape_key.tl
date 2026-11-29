@@ -41,9 +41,13 @@ local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
     pending[#pending] = nil
     if (node.kind == "Fn") then
       local body = node.body
-      for i = body.first, body.last do inside[i] = true end
+      for i = body.first, body.last do
+        inside[i] = true
+      end
       -- Its parameters and returns are read; its body is not, nor anything nested in it.
-      for _, p in ipairs(node.params) do pending[#pending + 1] = p end
+      for _, p in ipairs(node.params) do
+        pending[#pending + 1] = p
+      end
       local rets = node.rets
       if rets ~= nil then pending[#pending + 1] = rets end
     else

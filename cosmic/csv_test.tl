@@ -384,7 +384,9 @@ local function bench_parse_1000_rows(b: Bench.B)
   local text = table.concat(rows, "\n") .. "\n"
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do assert(#assert(Csv.parse(text)) == 1001) end
+  for _ = 1, b.n do
+    assert(#assert(Csv.parse(text)) == 1001)
+  end
 end
 
 --- Bench: 1000 rows of five fields written, one of them quoted.
@@ -395,5 +397,7 @@ local function bench_encode_1000_rows(b: Bench.B)
     rows[#rows + 1] = row
   end
   b.reset()
-  for _ = 1, b.n do local _ = Csv.encode(rows) end
+  for _ = 1, b.n do
+    local _ = Csv.encode(rows)
+  end
 end

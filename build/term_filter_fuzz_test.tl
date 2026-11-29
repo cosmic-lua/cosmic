@@ -91,7 +91,9 @@ end
 local function sgr_holds(text: string): boolean
   if text:find("%d%d%d%d%d%d") then return false end
   local count = 1
-  for _ in text:gmatch("[;:]") do count = count + 1 end
+  for _ in text:gmatch("[;:]") do
+    count = count + 1
+  end
   return count <= 32
 end
 
@@ -194,7 +196,9 @@ local function linear_holds(input: string): boolean, string
   if #out > #input * copies then return false, "a stream passed more than it was fed" end
   local filter = TermFilter.new()
   local passed: mut {string} = {}
-  for _ = 1, copies do passed[#passed + 1] = filter:feed(input) end
+  for _ = 1, copies do
+    passed[#passed + 1] = filter:feed(input)
+  end
   if table.concat(passed) ~= out then return false, "copies fed one after another differ" end
   if #input > 0 then Fuzz.label("fed") end
   return true, ""

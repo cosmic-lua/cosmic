@@ -27,12 +27,16 @@ local where: mut {string} = {}
 local function run(words: {string}, input?: string): Ran
   local argv: mut {string} = { "compile" }
   local rooted = false
-  for _, word in ipairs(words) do rooted = rooted or word == "--root" end
+  for _, word in ipairs(words) do
+    rooted = rooted or word == "--root"
+  end
   if not rooted then
     argv[#argv + 1] = "--root"
     argv[#argv + 1] = Array.at(where, 1) -- `file` records the directory before a test runs `compile`
   end
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = compile.run(argv, {
     out = function(text: string): boolean, string
@@ -236,7 +240,9 @@ local function test_a_declaration_types_a_require_in_any_order(tmp: string)
     "local type Foo = require(\"foo\")\nlocal f: Foo = { n = \"text\" }\nreturn f\n")
   for _, order in ipairs({ { decl, user }, { user, decl } }) do
     local words: mut {string} = { "--errors", "-o", tmp .. "/out" }
-    for _, path in ipairs(order) do words[#words + 1] = path end
+    for _, path in ipairs(order) do
+      words[#words + 1] = path
+    end
     local ran = run(words)
     assert(ran.code == 0, ran.err)
     assert(ran.err:find("user.tl:2:", 1, true), ran.err)

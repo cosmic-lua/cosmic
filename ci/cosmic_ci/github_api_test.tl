@@ -44,7 +44,9 @@ local function live(script: {{string}}, env?: {string:string},
                     download?: function(url: string, path: string, opts?: Http.Options): (true) | (false, Failure)): GithubApi.Client, {string}
   local sent: mut {string} = {}
   local given: mut {string:string} = {}
-  for name, value in pairs(env or {}) do given[name] = value end
+  for name, value in pairs(env or {}) do
+    given[name] = value
+  end
   if given["GH_TOKEN"] == nil then given["GH_TOKEN"] = token end
   if given["GITHUB_API_URL"] == nil then given["GITHUB_API_URL"] = "http://api.test/" end
   local client, why = GithubApi.live(given, { script = script, download = download,

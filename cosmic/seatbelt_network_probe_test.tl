@@ -58,8 +58,12 @@ local BASE <const>: {string} = {
 --- `base` and then `more`, as the text of one profile.
 local function profile(base: {string}, more: {string}): string
   local lines: mut {string} = {}
-  for _, line in ipairs(base) do lines[#lines + 1] = line end
-  for _, line in ipairs(more) do lines[#lines + 1] = line end
+  for _, line in ipairs(base) do
+    lines[#lines + 1] = line
+  end
+  for _, line in ipairs(more) do
+    lines[#lines + 1] = line
+  end
   return table.concat(lines, "\n") .. "\n"
 end
 
@@ -633,8 +637,12 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
   local base: {string} = { OUTBOUND, table.concat(resolver_files(nil), "\n") }
   local function with(more: {string}): string
     local lines: mut {string} = {}
-    for _, line in ipairs(base) do lines[#lines + 1] = line end
-    for _, line in ipairs(more) do lines[#lines + 1] = line end
+    for _, line in ipairs(base) do
+      lines[#lines + 1] = line
+    end
+    for _, line in ipairs(more) do
+      lines[#lines + 1] = line
+    end
     return profile(strict(), lines)
   end
   local all = with(mach_rules(nil))
@@ -644,8 +652,12 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
   -- Each prefix taken out in turn: the resolver that then fails needs it.
   for _, prefix in ipairs(MACH) do
     local lines: mut {string} = {}
-    for _, line in ipairs(base) do lines[#lines + 1] = line end
-    for _, line in ipairs(mach_rules(prefix)) do lines[#lines + 1] = line end
+    for _, line in ipairs(base) do
+      lines[#lines + 1] = line
+    end
+    for _, line in ipairs(mach_rules(prefix)) do
+      lines[#lines + 1] = line
+    end
     local text = profile(strict(), lines)
     local needed: mut {string} = {}
     for _, resolver in ipairs(RESOLVERS) do
@@ -678,7 +690,9 @@ local function test_which_resolver_files_and_network_a_resolver_needs(tmp: strin
   local report: mut {string} = new_report()
   local function with(files: {string}, network: string): string
     local lines: mut {string} = { network, "(allow mach-lookup (global-name \"com.apple.SystemConfiguration.DNSConfiguration\"))" }
-    for _, line in ipairs(files) do lines[#lines + 1] = line end
+    for _, line in ipairs(files) do
+      lines[#lines + 1] = line
+    end
     return profile(strict(), lines)
   end
   local _, worked = resolve_under(tmp, with(resolver_files(nil), OUTBOUND), report, "all files")

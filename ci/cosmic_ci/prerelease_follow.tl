@@ -154,7 +154,9 @@ local function start_full(c: PrereleaseFollow.Context, base: string): string
   for _, event in ipairs({ "schedule", "workflow_dispatch" }) do
     local text = assert(GithubApi.get(c.client, base .. "/workflows/ci.yml/runs?branch=main&event=" .. event ..
         "&per_page=5"))
-    for _, run in ipairs(assert(RUNS:decode_into(text)).workflow_runs) do runs[#runs + 1] = run end
+    for _, run in ipairs(assert(RUNS:decode_into(text)).workflow_runs) do
+      runs[#runs + 1] = run
+    end
   end
   local newest = newest_full(runs)
   if newest ~= nil and c.now - newest < c.window then

@@ -206,7 +206,9 @@ local function test_the_product_answers_help_without_the_reboot_guard(tmp: strin
   local asks: {{string}} = { { "help" }, { "help", "hash" }, { "hash", "--help" } }
   for slot, words in ipairs(asks) do
     local argv: mut {string} = { product .. "/cosmic" }
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     local profile = tmp .. "/prof-help-" .. tostring(slot)
     local helped = Fixture.run("help-profiled-" .. tostring(slot), argv,
       tmp .. "/run", diagnostics, { COSMIC_PORTABLE_CACHE = tmp .. "/cache", COSMIC_PROFILE = profile })

@@ -204,9 +204,15 @@ local function invoke(request: CacheTrim.Request): Invoked
   local start, why = Proc.relaunch()
   if start == nil then return { trouble = tostring(why) } end
   local argv: mut {string} = {}
-  for _, word in ipairs(start.argv) do argv[#argv + 1] = word end
-  for _, word in ipairs({ "cache", "trim", request.family }) do argv[#argv + 1] = word end
-  for _, path in ipairs(request.paths) do argv[#argv + 1] = path end
+  for _, word in ipairs(start.argv) do
+    argv[#argv + 1] = word
+  end
+  for _, word in ipairs({ "cache", "trim", request.family }) do
+    argv[#argv + 1] = word
+  end
+  for _, path in ipairs(request.paths) do
+    argv[#argv + 1] = path
+  end
   if request.whole then
     argv[#argv + 1] = "--whole"
   else
@@ -221,7 +227,9 @@ local function invoke(request: CacheTrim.Request): Invoked
   argv[#argv + 1] = "--json"
   local env = Maps.with(Seams.calls().env_all(), start.env)
   local fds: mut {integer:integer | string} = {}
-  for fd, given in pairs(start.fds) do fds[fd] = given end
+  for fd, given in pairs(start.fds) do
+    fds[fd] = given
+  end
   local result, trouble = Seams.calls().child_run(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds,
     stdout = "capture", stderr = "capture", capture_limit = report_limit })
   if result == nil then return { trouble = trouble } end

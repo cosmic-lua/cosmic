@@ -90,7 +90,9 @@ function handoff.nonce(): string?, string
   local bytes, trouble = Rand.entropy(8)
   if bytes == nil then return nil, tostring(trouble) end
   local out: mut {string} = {}
-  for i = 1, #bytes do out[#out + 1] = string.format("%02x", bytes:byte(i) or 0) end
+  for i = 1, #bytes do
+    out[#out + 1] = string.format("%02x", bytes:byte(i) or 0)
+  end
   return table.concat(out), ""
 end
 

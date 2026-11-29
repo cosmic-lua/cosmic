@@ -32,7 +32,9 @@ end
 
 local function git(root: string, args: {string}): string
   local argv = { assert(Proc.find("git")), "-C", root }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
+  for _, word in ipairs(args) do
+    argv[#argv + 1] = word
+  end
   local result = assert(Child.run(argv, { stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(10) }))
   assert(result.code == 0, result.stderr)
@@ -493,7 +495,9 @@ local function test_root_probe_grants_a_copy_without_mutating_cached_relaunch(tm
       if number == slot then expected = handed.value end
       assert(option_fds[number] == expected, "another runtime grant changed")
     end
-    for name, value in pairs(launched.env) do assert(option_env[name] == value) end
+    for name, value in pairs(launched.env) do
+      assert(option_env[name] == value)
+    end
     local probe: mut {string} = {}
     for position, word in ipairs(words) do
       if position < #words then probe[#probe + 1] = word end
@@ -626,7 +630,9 @@ local function test_a_run_closes_its_signal_guard(tmp: string)
   assert(ok.ok and ok.code == 0, ok.raised)
   assert(failed.ok and failed.code == 23, failed.raised)
   assert(#guards == 2, "two runs opened " .. tostring(#guards) .. " guards")
-  for _, guard in ipairs(guards) do assert(guard.state.closed, "a run left its guard open") end
+  for _, guard in ipairs(guards) do
+    assert(guard.state.closed, "a run left its guard open")
+  end
 end
 
 local record CredentialedTally
