@@ -2,6 +2,7 @@
 --- defaults: each must be callable from a fresh connection, with no
 --- loading step.
 
+local Bench = require("cosmic.bench")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 
@@ -53,6 +54,38 @@ end
 local function test_regexp_is_built_in()
   local got = row("SELECT 'abc123' REGEXP '^[a-z]+[0-9]+$', 'abc' REGEXP '\\d'")
   assert(got[1] == "1" and got[2] == "0", tostring(got[1]) .. " " .. tostring(got[2]))
+end
+
+local function test_regexp_is_the_engine_of_cosmic_regex()
+  -- Groups, named groups, Perl's classes and inline flags: cosmic.regex's syntax.
+  local got = row("SELECT '2026-11-29' REGEXP '^(?<y>\\d{4})-(\\d\\d)-\\d\\d$', " ..
+      "'ABC' REGEXP '(?i)^abc$', 'x' REGEXP '[[:alpha:]]', '\u{c9}' REGEXP '^.$', " ..
+      "NULL REGEXP 'a' IS NULL, 'a' REGEXP NULL IS NULL, x'' REGEXP '^$', zeroblob(0) REGEXP '^$'")
+  local want = { "1", "1", "1", "1", "1", "1", "1", "1" }
+  for i, value in ipairs(want) do
+    assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
+  end
+end
+
+local function test_regexpi_folds_case_past_ascii()
+  local got = row("SELECT regexpi('\u{e9}t\u{e9}', '\u{c9}T\u{c9}'), " ..
+      "regexp('\u{e9}t\u{e9}', '\u{c9}T\u{c9}')")
+  assert(got[1] == "1" and got[2] == "0", table.concat(got, " "))
+end
+
+local function test_regexp_refuses_a_pattern_by_where_it_fails()
+  local handle = assert(Sqlite.memory())
+  local rows, trouble = handle:rows("SELECT 'a' REGEXP 'ab('")
+  local _, _ = handle:close()
+  assert(rows == nil, "a malformed pattern fails the statement")
+  assert(tostring(trouble):find("regexp: ", 1, true) and tostring(trouble):find("at byte 3 of the pattern", 1, true),
+    tostring(trouble))
+end
+
+local function test_regexp_matches_each_row_with_one_pattern()
+  local got = row("SELECT sum(format('w%d', value) REGEXP '^w\\d*7$'), sum(format('w%d', value) REGEXP " ..
+      "('^w' || (value % 2) || '$')) FROM generate_series(1, 1000)")
+  assert(got[1] == "100" and got[2] == "1", table.concat(got, " "))
 end
 
 local function test_decimal_arithmetic_is_exact()
@@ -354,6 +387,21 @@ local function test_rtree_checks_a_lying_depth_in_bounded_time()
     local report = table.concat(first_row(rows):as_texts(), " ")
     assert(report:find("Node 1 is reached a second time", 1, true) ~= nil,
       sql .. ": " .. report:sub(1, 400))
+  end
+  local _, _ = handle:close()
+end
+
+--- Benches. REGEXP over the rows of a table, with one pattern for all.
+local function bench_regexp_over_rows(b: Bench.B)
+  local handle = assert(Sqlite.memory())
+  assert(handle:exec("CREATE TABLE t(line TEXT); INSERT INTO t SELECT format(" ..
+      "'2026-11-%02d worker %d read %d bytes', value % 28 + 1, value % 16, value * 37) FROM generate_series(1, 10000)"))
+  local bytes = assert(handle:rows("SELECT sum(length(line)) FROM t"))
+  b.bytes = math.tointeger(tonumber(first_row(bytes):as_texts()[1])) or 0
+  b.reset()
+  for _ = 1, b.n do
+    local rows = assert(handle:rows("SELECT count(*) FROM t WHERE line REGEXP '^\\d{4}-\\d\\d-0[1-9] worker (?:1[0-5]|[2-9]) '"))
+    assert(first_row(rows):as_texts()[1] ~= "0")
   end
   local _, _ = handle:close()
 end

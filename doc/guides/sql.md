@@ -631,7 +631,7 @@ within a few hundred vectors of work.
 ## SQLite's extensions
 
 Extensions from SQLite's source tree (`ext/misc/`), compiled into the
-core.
+core, and `regexp`, which is cosmic's own.
 
 ```teal
 local Sqlite = require("cosmic.sqlite")
@@ -650,11 +650,16 @@ print(row:text(1), row:text(2), row:text(3), row:text(4))
 
 - `generate_series(START, STOP, STEP)`: a table of the integers from START
   to STOP by STEP (1 by default), in its `value` column.
-- `regexp(PATTERN, X)`: the `X REGEXP PATTERN` operator. The pattern
-  language is a small one of SQLite's own: `.`, `*`, `+`, `?`, `{n,m}`,
-  `|`, `()`, `[...]`, `^`, `$`, `\d`, `\w`, `\s` and `\b`. A malformed
-  pattern fails the statement.
-- `regexpi(PATTERN, X)`: as `regexp`, ignoring ASCII case.
+- `regexp(PATTERN, X)`: the `X REGEXP PATTERN` operator, on the engine of
+  [`cosmic.regex`]: the same syntax (groups, named groups, classes,
+  repeats, `(?i)` and the other inline flags) and the same linear time,
+  so a pattern means the same in SQL and in Teal. It is 1 when the
+  pattern matches anywhere in X and 0 when not; NULL in either gives
+  NULL. A statement compiles each pattern once, however many rows it
+  reads. A malformed pattern fails the statement with
+  `regexp: <why>, at byte <n> of the pattern`.
+- `regexpi(PATTERN, X)`: as `regexp` with the `i` flag: it folds case
+  as [`cosmic.regex`] does (ASCII, Latin-1, Greek and Cyrillic letters).
 - `decimal(X)`: X as exact decimal text. A real is expanded in full.
 - `decimal_exp(X)`: X in exponential notation, as `+1.2345e+03`.
 - `decimal_add(X, Y)`: the exact sum of two decimals.
@@ -762,6 +767,7 @@ program, as above.
 [`cosmic.csv`]: ../../cosmic/csv.tl
 [`cosmic.hash`]: ../../cosmic/hash.tl
 [`cosmic.json`]: ../../cosmic/json.tl
+[`cosmic.regex`]: ../../cosmic/regex.tl
 [`cosmic.signal`]: ../../cosmic/signal.tl
 [`cosmic.sqlite`]: ../../cosmic/sqlite.tl
 [`cosmic.store`]: ../../cosmic/store.tl

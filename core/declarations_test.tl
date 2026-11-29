@@ -320,6 +320,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
     return { instances = { Config = config, Session = session },
       release = function() call(members(session)["free"], session) end }
   end,
+  regex = function(raw: {string: any}): Made
+    return { instances = { Program = call(raw["compile"], "a") }, release = nothing }
+  end,
   xml = function(raw: {string: any}): Made
     local parser = assert(call(raw["parser"]))
     return { instances = { Parser = parser }, release = nothing }
