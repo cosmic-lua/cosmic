@@ -61,6 +61,8 @@ local record Driver
 
   --- An error or a warning of a module ([`build.source_parse`]).
   type Problem = SourceParse.Problem
+  --- What a source read gives: its syntax, errors and splices ([`SourceParse.read`]).
+  type Read = SourceParse.Read
 
   --- The errors of an outcome that its markers do not hold ([`Driver.unheld`]), by stage, each in source order.
   record Unheld
@@ -133,6 +135,11 @@ local record Driver
     --- Whether the checker keeps the type of each node: the `types` of a result. A run that reads none leaves it, and saves the
     --- time of recording them.
     types: boolean
+    --- The reads of the sources ([`SourceParse.read`]) by module and text, kept by whoever shares them between builds: a
+    --- source another build of the same tree read is not parsed again, and its syntax is held until the caller lets go of
+    --- the table. None where the build keeps no read beyond its own entries. A build writes nothing to the syntax of a read
+    --- ([`SourceParse.remembered`]), so builds may read one syntax.
+    reads?: mut {string: Driver.Read}
   end
 
   --- A build.
@@ -545,7 +552,15 @@ function Driver.new(options: Driver.Options): Driver.Build
     for _, name in ipairs(source.aliases) do
       reading[name] = true
     end
-    local read = read_source(source, written, takes)
+    local kept = options.reads
+    local text_key = table.concat({ source.module, source.filename, source.dialect, written or source.text }, "\0")
+    local read = if kept ~= nil then kept[text_key] else nil end
+    if read == nil then
+      read = read_source(source, written, takes)
+      if kept ~= nil then
+        kept[text_key] = read
+      end
+    end
     reading[source.module] = nil
     for _, name in ipairs(source.aliases) do
       reading[name] = nil
