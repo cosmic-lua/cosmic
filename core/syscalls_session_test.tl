@@ -51,12 +51,25 @@ local function read(path: string): string
   return text
 end
 
+--- The child that reports what a session of its own is: its process group is its own pid's, and a
+--- second `setsid` is refused (the process leads its session now).
+test_child.register("session", function(_args: {string}): integer
+  local first, why = sys.setsid()
+  local again, _, errno = sys.setsid()
+  print(string.format("first %s group-is-pid %s again %s errno %s", tostring(first ~= nil), tostring(sys.getpgid(0) == sys.getpid()),
+    tostring(again ~= nil), tostring(errno == sys.EPERM)))
+  if first == nil then print(tostring(why)) end
+  return 0
+end)
+
 --- The child that starts a confined child with the paths it reads, its one word, colon-joined,
 --- the program first: the child's autogroup is its own session's, not its parent's.
 test_child.register("autogroup", function(args: {string}): integer
   assert(sys.setsid())
   local reads: mut {string} = {}
-  for path in (args[1] or ""):gmatch("[^:]+") do reads[#reads + 1] = path end
+  for path in (args[1] or ""):gmatch("[^:]+") do
+    reads[#reads + 1] = path
+  end
   local program = assert(reads[1])
   local before = read("/proc/self/autogroup")
   local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
@@ -101,4 +114,11 @@ local function test_a_confined_child_s_autogroup_is_not_its_parent_s(tmp: string
   local own = confine.own_proc_given()
   assert(not own or said:find(" nice 19\n", 1, true) ~= nil, said)
   assert(not own or sys.getuid() ~= 0 or said:find("init-set\n", 1, true) ~= nil, said)
+end
+
+--- `setsid` makes a session whose leader is its own process group's: on every host, as this test
+--- needs no host program.
+local function test_setsid_starts_a_session_the_process_leads(tmp: string)
+  local said = in_own_session(tmp, "session", {})
+  assert(said:find("first true group-is-pid true again false errno true\n", 1, true) ~= nil, said)
 end
