@@ -3035,6 +3035,10 @@ local function police(s: Starting): Prepared?
   local sealed = s.sealed
   made.setup = { tmp = (made.setup or {}).tmp, database = if sealed ~= nil then { path = sealed } else nil end } -- checked: field_fixed
   s.policy = made
+  local held = test_policy.held(made)
+  if held ~= "" then
+    return cannot("its sandbox " .. held, false, nil)
+  end
   if s.hold == "forbid" then
     local ran, ran_trouble = test_policy.runs(made)
     if ran == nil then
