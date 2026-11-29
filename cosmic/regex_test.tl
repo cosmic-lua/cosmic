@@ -265,7 +265,9 @@ local function test_find_all_passes_over_an_empty_match_after_a_match()
   end
   assert(count == 3, "an empty pattern matches between characters, not bytes")
   local words: mut {string} = {}
-  for m in re("\\w+"):find_all("one, two  three", 4) do words[#words + 1] = m.text end
+  for m in re("\\w+"):find_all("one, two  three", 4) do
+    words[#words + 1] = m.text
+  end
   assert(#words == 2 and words[1] == "two" and words[2] == "three")
 end
 
@@ -377,7 +379,9 @@ local function bench_test_a_literal_absent_from_a_long_text(b: Bench.B)
   local pattern = re("zebra")
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do assert(not pattern:test(text)) end
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
 end
 
 local function bench_test_a_class_repeat_absent_from_a_long_text(b: Bench.B)
@@ -385,7 +389,9 @@ local function bench_test_a_class_repeat_absent_from_a_long_text(b: Bench.B)
   local pattern = re("[A-Z]{3}\\d+")
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do assert(not pattern:test(text)) end
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
 end
 
 local function bench_find_all_words(b: Bench.B)
@@ -395,7 +401,9 @@ local function bench_find_all_words(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     local count = 0
-    for _ in pattern:find_all(text) do count = count + 1 end
+    for _ in pattern:find_all(text) do
+      count = count + 1
+    end
     assert(count > 0)
   end
 end
@@ -430,9 +438,13 @@ local function bench_test_a_pattern_that_backtracks_badly(b: Bench.B)
   local pattern = re("(a|aa)+b")
   b.bytes = #text
   b.reset()
-  for _ = 1, b.n do assert(not pattern:test(text)) end
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
 end
 
 local function bench_compile_a_date_pattern(b: Bench.B)
-  for _ = 1, b.n do re("(?<year>\\d{4})-(?<month>\\d\\d)-(?<day>\\d\\d)") end
+  for _ = 1, b.n do
+    re("(?<year>\\d{4})-(?<month>\\d\\d)-(?<day>\\d\\d)")
+  end
 end
