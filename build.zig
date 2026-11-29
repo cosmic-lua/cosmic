@@ -507,6 +507,7 @@ const core_sources = [_][]const u8{
     "namespace_calls.c",
     "sign.c",
     "protobuf.c",
+    "regex.c",
     "socket.c",
     "sqlite.c",
     "store.c",
@@ -1813,8 +1814,8 @@ fn vendorLibraries(
         .root = sqlite_ext_misc,
         .files = &.{
             "basexx.c", "compress.c", "csv.c",    "decimal.c", "ieee754.c",
-            "regexp.c", "series.c",   "sha1.c",   "shathree.c", "totype.c",
-            "uint.c",   "uuid.c",
+            "series.c", "sha1.c",     "shathree.c", "totype.c", "uint.c",
+            "uuid.c",
         },
         .flags = &(sqlite_flags ++ [_][]const u8{
             "-DSQLITE_CORE=1",

@@ -89,9 +89,9 @@ local function fuzz_uncompress_is_total_and_round_trips(): Fuzz.Target
   })
 end
 
---- What regexp.c's patterns are made of.
+--- What REGEXP's patterns (cosmic.regex's syntax) are made of.
 local PATTERN_TOKENS <const> = { "a", "b", ".", "*", "+", "?", "|", "(", ")", "[", "]", "^", "$",
-  "\\", "\\d", "\\w", "\\s", "\\b", "{", "}", "{2}", "{1,3}", "{,", "-", "[^", "\xc3\xa9", "\0",
+  "\\", "\\d", "(?:", "(?<n>", "(?i)", "*?", "\\z", "[[:alpha:]]", "\\w", "\\s", "\\b", "{", "}", "{2}", "{1,3}", "{,", "-", "[^", "\xc3\xa9", "\0",
   "\xff" }
 
 local function fuzz_regexp_is_total(): Fuzz.Target

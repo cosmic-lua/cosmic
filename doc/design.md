@@ -162,7 +162,8 @@ kernel                               Linux; macOS
     mbedtls, miniz, curl, yyjson     vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
     monocypher, nanopb, sha1dc
-    argon2, a regex engine           intended
+    regex                            the core's own C, a Pike VM
+    argon2                           intended
     syscall table                    C, one function per syscall
   cosmic binary
     modules in a sqlite database     the only module source
@@ -259,7 +260,8 @@ native, per target:
 - miniz for deflate, yyjson for JSON, and expat for XML.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
-- intended: argon2 and a regex engine.
+- the core's own regex engine ([`cosmic.regex`]).
+- intended: argon2.
 - the syscall table, the database VFS and the entry.
 
 measured stripped on x86_64 musl: Lua 360 KB, SQLite with the flags
@@ -314,9 +316,14 @@ is: `fs` over `open`, `poll` over `poll(2)`.
 nothing is borrowed from the libc where semantics are observable:
 regex, DNS resolution, anything locale-shaped. musl and libSystem
 agree on `open`. they do not agree on `regcomp`'s corners or
-`getaddrinfo`'s ordering. intended: the regex engine is a standalone
-extraction of musl's TRE-derived one, about 4,300 lines, compiled the
-same on both OSes. DNS is c-ares, one resolver compiled the same on
+`getaddrinfo`'s ordering. the regex engine is the core's own C
+(core/regex.c), compiled the same on both OSes ([`cosmic.regex`]). it
+is a Pike VM: it runs every pattern in time linear in the text, so an
+untrusted pattern cannot make it backtrack for ever. musl's
+TRE-derived engine was the plan. it was not taken: it matches POSIX
+leftmost-longest, its backreferences backtrack, and it has no named
+groups. the core's engine reads RE2's syntax and matches leftmost-first,
+as Perl does, without backreferences or lookaround. DNS is c-ares, one resolver compiled the same on
 every target in place of each libc's `getaddrinfo`. the core's own
 poll loop drives it (core/ares_config.h). it reads `/etc/resolv.conf`
 and `/etc/hosts`. on macOS it also reads the system's DNS
@@ -1207,7 +1214,7 @@ extensions, mbedtls, miniz, bzip2, xz's liblzma (decoder and LZMA2
 encoder), zstd, c-ares, curl, yyjson, expat, Monocypher, nanopb, sha1dc,
 mimalloc, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
-without threads, and the regex engine. a library that needs a
+without threads. a library that needs a
 configuration header gets a hand-written one under `core/`
 (`curl_config.h`, `ares_config.h`, `xz_config/config.h`,
 `mbedtls_cosmic_config.h`, `expat_config.h`). it never gets one
@@ -1987,6 +1994,7 @@ in [roadmap.md](roadmap.md).
 [`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.protobuf`]: ../cosmic/protobuf/init.tl
 [`cosmic.rand`]: ../cosmic/rand.tl
+[`cosmic.regex`]: ../cosmic/regex.tl
 [`cosmic.sandbox.seatbelt`]: ../cosmic/sandbox/seatbelt.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.shape`]: ../cosmic/shape.tl

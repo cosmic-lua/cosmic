@@ -16,6 +16,7 @@
 #include "crypto.h"
 #include "memory.h"
 #include "process.h"
+#include "regex.h"
 #include "sqlite3.h"
 #include "vector.h"
 
@@ -632,6 +633,72 @@ static void chunk_function (sqlite3_context *ctx, int argc,
   result_inflated(ctx, data, len);
 }
 
+/* regexp(PATTERN, X), the `X REGEXP PATTERN` operator, and regexpi, its
+ * case-folding form: whether X matches PATTERN anywhere, by the core's own
+ * engine, the one [`cosmic.regex`] runs, so SQL and Teal read a pattern
+ * the same way. A pattern stays compiled while the statement runs with it
+ * (SQLite's auxiliary data on argument 0). */
+/* The auxdata destructor, which SQLite calls with a void pointer. */
+static void free_regex (void *r) { cosmic_regex_free(r); }
+
+/* The text of `v` and its length; "" for an empty blob, whose text
+ * SQLite may give as NULL. NULL only when SQLite ran out of memory. */
+static const char *text_of (sqlite3_value *v, size_t *length) {
+  const char *text = (const char *)sqlite3_value_text(v);
+  *length = (size_t)sqlite3_value_bytes(v);
+  if (text == NULL && *length == 0) return "";
+  return text;
+}
+
+static void regexp_function (sqlite3_context *ctx, int argc,
+                             sqlite3_value **argv) {
+  if (cosmic_any_null(argc, argv)) {
+    sqlite3_result_null(ctx);
+    return;
+  }
+  struct cosmic_regex *r = sqlite3_get_auxdata(ctx, 0);
+  if (r == NULL) {
+    size_t length;
+    const char *pattern = text_of(argv[0], &length);
+    if (pattern == NULL) {
+      sqlite3_result_error_nomem(ctx);
+      return;
+    }
+    const char *error;
+    size_t error_at;
+    r = cosmic_regex_new(pattern, length, sqlite3_user_data(ctx), &error, &error_at);
+    if (r == NULL) {
+      if (error == NULL) {
+        sqlite3_result_error_nomem(ctx);
+        return;
+      }
+      char *message = sqlite3_mprintf("regexp: %s, at byte %d of the pattern",
+                                      error, (int)error_at + 1);
+      if (message == NULL) {
+        sqlite3_result_error_nomem(ctx);
+        return;
+      }
+      sqlite3_result_error(ctx, message, -1);
+      sqlite3_free(message);
+      return;
+    }
+    /* SQLite frees `r` on a failure here too, so it is read again. */
+    sqlite3_set_auxdata(ctx, 0, r, free_regex);
+    r = sqlite3_get_auxdata(ctx, 0);
+    if (r == NULL) {
+      sqlite3_result_error_nomem(ctx);
+      return;
+    }
+  }
+  size_t length;
+  const char *text = text_of(argv[1], &length);
+  if (text == NULL) {
+    sqlite3_result_error_nomem(ctx);
+    return;
+  }
+  sqlite3_result_int(ctx, cosmic_regex_test(r, text, length));
+}
+
 struct function {
   const char *name;
   int arity;
@@ -658,7 +725,6 @@ int sqlite3_compress_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_csv_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_decimal_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_ieee_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_regexp_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_series_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_sha_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_shathree_init (sqlite3 *, char **, const sqlite3_api_routines *);
@@ -669,7 +735,7 @@ int sqlite3_uuid_init (sqlite3 *, char **, const sqlite3_api_routines *);
 static const extension_init extensions[] = {
   sqlite3_basexx_init, sqlite3_compress_init, sqlite3_csv_init,
   sqlite3_decimal_init,
-  sqlite3_ieee_init, sqlite3_regexp_init, sqlite3_series_init,
+  sqlite3_ieee_init, sqlite3_series_init,
   sqlite3_sha_init, sqlite3_shathree_init, sqlite3_totype_init,
   sqlite3_uint_init, sqlite3_uuid_init,
 };
@@ -695,6 +761,17 @@ int cosmic_sqlite_functions (sqlite3 *db) {
         SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY, NULL,
         functions[i].call, NULL, NULL);
   }
+  /* Innocuous, as SQLite's own regexp.c marked them: a match only reads
+   * its arguments and takes a time linear in the text, so a view or
+   * trigger of an untrusted database may call them. */
+  if (rc == SQLITE_OK)
+    rc = sqlite3_create_function(db, "regexp", 2,
+                                 SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS,
+                                 (void *)"", regexp_function, NULL, NULL);
+  if (rc == SQLITE_OK)
+    rc = sqlite3_create_function(db, "regexpi", 2,
+                                 SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS,
+                                 (void *)"i", regexp_function, NULL, NULL);
   for (size_t i = 0;
        rc == SQLITE_OK && i < sizeof extensions / sizeof *extensions; i++) {
     char *trouble = NULL;

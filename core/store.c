@@ -25,6 +25,7 @@
 #include "crypto.h"
 #include "executable.h"
 #include "hash.h"
+#include "regex.h"
 #include "html.h"
 #include "process.h"
 #include "profile.h"
@@ -123,6 +124,7 @@ static const struct raw_value {
   {"cosmic.internal.debug", NULL, 0},
   {"cosmic.internal.sqlite", cosmic_open_sqlite, 1},
   {"cosmic.internal.hash", cosmic_open_hash, 1},
+  {"cosmic.internal.regex", cosmic_open_regex, 1},
   {"cosmic.internal.cipher", cosmic_open_cipher, 1},
   {"cosmic.internal.html", cosmic_open_html, 1},
   {"cosmic.internal.vector", cosmic_open_vector, 1},

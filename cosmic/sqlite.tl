@@ -42,10 +42,10 @@
 ---
 --- Every handle has the SQL functions, virtual tables and
 --- collations [the SQL guide](doc/guides/sql.md) lists, and only those:
---- SQLite's own, its math and percentile functions, cosmic's, and the
---- extensions from SQLite's `ext/misc/` the core is built with
---- (`generate_series`, `REGEXP`, `decimal`, `uuid`, `sha3`, `base64`,
---- `compress`, ...).
+--- SQLite's own, its math and percentile functions, cosmic's (`REGEXP`
+--- is [`cosmic.regex`]'s engine), and the extensions from SQLite's
+--- `ext/misc/` the core is built with (`generate_series`, `decimal`,
+--- `uuid`, `sha3`, `base64`, `compress`, ...).
 
 -- The raw module behind this one lives under the reserved
 -- `cosmic.internal.` namespace, which only cosmic's own tree may require

@@ -1,0 +1,450 @@
+--- Proves [`cosmic.regex`]: the syntax it reads and the matches it finds,
+--- worked by hand as Perl and RE2 find them; every refusal and where it
+--- points; the loops over matches with their empty-match edges; and
+--- patterns that take a backtracking engine exponential time, which here
+--- finish at once.
+
+local Bench = require("cosmic.bench")
+local Regex = require("cosmic.regex")
+local Test = require("cosmic.test")
+
+Test.policy{}
+
+--- The compiled `source`, which must compile.
+local function re(source: string, flags?: string): Regex.Pattern
+  local pattern, why = Regex.compile(source, flags)
+  assert(pattern ~= nil, "compile " .. source .. ": " .. tostring(why))
+  return pattern
+end
+
+--- The text of the first match of `source` in `text`, or nil.
+local function first(source: string, text: string, flags?: string): string?
+  local m = re(source, flags):find(text)
+  if m == nil then return nil end
+  return m.text
+end
+
+--- The message and column of the refusal of `source`.
+local function refusal(source: string, flags?: string): string, integer
+  local pattern, why = Regex.compile(source, flags)
+  assert(pattern == nil, source .. " compiled")
+  return why.message, why.column or -1
+end
+
+local function test_a_match_has_its_place_and_groups()
+  local m = re("a(b+)(x)?c"):find("zzabbbc")!
+  assert(m.start == 3 and m.stop == 7 and m.text == "abbbc")
+  assert(m:group(0) == "abbbc" and m:group(1) == "bbb" and m:group(2) == nil)
+  local span = m:span(1)!
+  assert(span.start == 4 and span.stop == 6)
+  assert(m:span(2) == nil)
+  Test.raises(function() m:group(3) end, "no group 3")
+  Test.raises(function() m:group("name") end, "no group name")
+  assert(re("x"):find("abc") == nil)
+end
+
+local function test_named_groups_are_found_by_name_and_number()
+  local date = re([[(?<year>\d{4})-(?P<month>\d\d)(?:-(?<day>\d\d))?]])
+  assert(date.group_count == 3 and date.names["year"] == 1 and date.names["month"] == 2 and date.names["day"] == 3)
+  local m = date:find("due 2026-11!")!
+  assert(m:group("year") == "2026" and m:group(2) == "11" and m:group("day") == nil)
+  local named = m:named()
+  assert(named["year"] == "2026" and named["month"] == "11" and named["day"] == nil)
+end
+
+local function test_the_leftmost_match_is_the_one_perl_finds()
+  local m = re("(a|ab)(c|bcd)(d*)"):find("abcd")!
+  assert(m:group(1) == "a" and m:group(2) == "bcd" and m:group(3) == "")
+  assert(first("a|ab", "ab") == "a")
+  assert(first("ab|a", "ab") == "ab")
+  assert(first("a*", "baaa") == "")
+  assert(first("a+", "baaa") == "aaa")
+  assert(first("a+?", "aaa") == "a")
+  assert(first("a*?b", "aaab") == "aaab")
+  assert(first("<.*>", "<a><b>") == "<a><b>")
+  assert(first("<.*?>", "<a><b>") == "<a>")
+  assert(first("(a|b)*c", "xababcx") == "ababc")
+  -- A turn that matches empty ends a repeat, as in Perl.
+  assert(first("(|a)*", "aa") == "")
+  assert(first("(|a)+", "aa") == "")
+  assert(first("(a|)*", "aa") == "aa")
+  assert(first("(|a)*?b", "aab") == "aab")
+end
+
+local function test_repeats_count_as_written()
+  assert(first("a{2}", "aaaa") == "aa")
+  assert(first("a{2,}", "aaaa") == "aaaa")
+  assert(first("a{1,3}", "aaaa") == "aaa")
+  assert(first("a{1,3}?", "aaaa") == "a")
+  assert(first("a{0}b", "ab") == "b")
+  assert(first("(ab){2}", "abababx") == "abab")
+  assert(first("a??b", "ab") == "ab")
+  -- A brace that does not start a repeat is itself.
+  assert(first("a{", "a{") == "a{")
+  assert(first("a{x}", "a{x}") == "a{x}")
+  assert(first("a{1,2", "a{1,2") == "a{1,2")
+  assert(first("{", "{") == "{")
+  assert(first("a{,3}", "a{,3}") == "a{,3}")
+end
+
+local function test_classes_match_what_they_list()
+  assert(first("[abc]+", "xxcabz") == "cab")
+  assert(first("[^abc]+", "abxyzc") == "xyz")
+  assert(first("[a-cx-z]+", "-bxc-") == "bxc")
+  assert(first("[]a]+", "x]a]x") == "]a]")
+  assert(first("[^]a]+", "]]bc]") == "bc")
+  assert(first("[-a]+", "x-a-x") == "-a-")
+  assert(first("[a-]+", "x-a-x") == "-a-")
+  assert(first("[[:digit:][:upper:]]+", "ab12CDe") == "12CD")
+  assert(first("[[:^alpha:]]+", "ab12!c") == "12!")
+  assert(first("[\\d.]+", "v1.25x") == "1.25")
+  assert(first("[\\]]", "a]") == "]")
+  assert(first("\\d+", "ab123c") == "123")
+  assert(first("\\D+", "12ab3") == "ab")
+  assert(first("\\w+", "  foo_1 ") == "foo_1")
+  assert(first("\\W+", "ab, cd") == ", ")
+  assert(first("\\s+", "a \t\nb") == " \t\n")
+  assert(first("\\S+", "  ab ") == "ab")
+  assert(first("[^\\s]+", "  ab ") == "ab")
+  assert(first("[\\S]+", "  ab ") == "ab")
+  -- \d and \w are ASCII: an Arabic-Indic digit and é are neither.
+  assert(first("\\d", "\u{663}") == nil)
+  assert(first("\\w", "\u{e9}") == nil)
+end
+
+local function test_anchors_mean_the_text_ends_unless_m()
+  assert(first("^a", "ba") == nil)
+  assert(first("a$", "a\n") == nil)
+  assert(first("^b$", "a\nb\nc") == nil)
+  assert(first("^b$", "a\nb\nc", "m") == "b")
+  assert(first("(?m)^c", "a\nb\nc") == "c")
+  assert(first("\\Aa", "a\na", "m") == "a")
+  assert(re("a\\z", "m"):find("a\na\n") == nil)
+  assert(re("a$", "m"):find("xa\nb")!.start == 2)
+  assert(first("\\bfoo\\b", "a foo b") == "foo")
+  assert(first("\\bfoo\\b", "afoo b") == nil)
+  assert(first("\\Boo\\b", "afoo b") == "oo")
+  assert(first("^$", "") == "")
+end
+
+local function test_flags_change_case_newlines_and_spacing()
+  assert(first("abc", "xABCx", "i") == "ABC")
+  assert(first("(?i)abc", "xAbCx") == "AbC")
+  assert(first("a(?i:b)c", "aBc") == "aBc")
+  assert(first("a(?i:b)c", "aBC") == nil)
+  assert(first("(?i)a(?-i)b", "Ab") == "Ab")
+  assert(first("(?i)a(?-i)b", "AB") == nil)
+  assert(first("[a-c]+", "xABCx", "i") == "ABC")
+  assert(first("[^a]", "A", "i") == nil)
+  assert(first("a.c", "a\nc") == nil)
+  assert(first("a.c", "a\nc", "s") == "a\nc")
+  assert(first("(?s:.)", "\n") == "\n")
+  assert(first("a b c # spaces and a comment\n", "abc", "x") == "abc")
+  assert(first("a\\ b[ ]c", "a b c", "x") == "a b c")
+  assert(first("a#b", "a#b") == "a#b")
+  assert(re("a", "imsx").flags == "imsx")
+  Test.raises(function() local _ = Regex.compile("a", "q") end, "the flags are i, m, s and x")
+end
+
+local function test_case_folding_reaches_past_ascii()
+  assert(first("\u{e9}t\u{e9}", "\u{c9}T\u{c9}", "i") == "\u{c9}T\u{c9}")
+  assert(first("\u{3b1}\u{3b2}", "\u{391}\u{392}", "i") == "\u{391}\u{392}")
+  assert(first("\u{434}\u{430}", "\u{414}\u{410}", "i") == "\u{414}\u{410}")
+  assert(first("[\u{e0}-\u{e5}]", "\u{c3}", "i") == "\u{c3}")
+end
+
+local function test_the_text_is_read_as_utf8()
+  assert(first(".", "\u{e9}") == "\u{e9}")
+  assert(first("^.$", "\u{1f600}") == "\u{1f600}")
+  assert(first("[^a]", "\u{e9}") == "\u{e9}")
+  assert(first("\\x{e9}", "caf\u{e9}") == "\u{e9}")
+  assert(first("[\u{3b1}-\u{3c9}]+", "x\u{3b1}\u{3b2}y") == "\u{3b1}\u{3b2}")
+  -- A byte that starts no character is U+FFFD, one byte wide.
+  assert(first(".", "\xff\xfe") == "\xff")
+  assert(first("..", "\xc3") == nil)
+  assert(first("\\x{fffd}", "a\x80b") == "\x80")
+  assert(first("a.b", "a\xe2\x82b") == nil)
+  assert(first("a..b", "a\xe2\x82b") == "a\xe2\x82b")
+end
+
+local function test_escapes_name_characters()
+  assert(first("\\n\\t\\r\\f\\v\\a", "\n\t\r\f\v\a") == "\n\t\r\f\v\a")
+  assert(first("\\x41\\x{42}", "AB") == "AB")
+  assert(first("\\x{1F600}", "\u{1f600}") == "\u{1f600}")
+  assert(first("a\\0b", "a\0b") == "a\0b")
+  assert(first("\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\^\\$\\\\\\-\\#", ".*+?()[]{}|^$\\-#") == ".*+?()[]{}|^$\\-#")
+  assert(first("(?#a comment)x", "x") == "x")
+end
+
+local function test_a_refused_pattern_says_why_and_where()
+  local cases: {{string}} = {
+    { "(a", "no closing )", "1" },
+    { "a)", "with no ( before it", "2" },
+    { "*a", "nothing to repeat", "1" },
+    { "a**", "repeat", "3" },
+    { "[a", "no closing ]", "1" },
+    { "[z-a]", "backwards", "2" },
+    { "a{2,1}", "backwards", "2" },
+    { "a{1001}", "more than 1000", "2" },
+    { "\\1", "backreferences are not supported", "1" },
+    { "(?=a)", "lookaround is not supported", "1" },
+    { "(?!a)", "lookaround is not supported", "1" },
+    { "(?<=a)", "lookaround is not supported", "1" },
+    { "(?<!a)", "lookaround is not supported", "1" },
+    { "(?>a)", "atomic groups are not supported", "1" },
+    { "\\p{L}", "Unicode properties are not supported", "1" },
+    { "\\q", "unknown escape", "1" },
+    { "a\\", "ends in a backslash", "2" },
+    { "\\x{110000}", "past U+10FFFF", "1" },
+    { "\\x{d800}", "surrogate", "1" },
+    { "\\xZ1", "two hexadecimal digits", "1" },
+    { "\\01", "octal", "1" },
+    { "(?<1a>x)", "group name", "4" },
+    { "(?<a>x)(?<a>y)", "same name", "11" },
+    { "(?z)", "unknown flag", "3" },
+    { "[[:nope:]]", "class name", "2" },
+    { "a\xffb", "UTF-8", "2" },
+  }
+  for _, case in ipairs(cases) do
+    local message, column = refusal(case[1]!)
+    assert(message:find(case[2]!, 1, true), case[1]! .. ": " .. message)
+    assert(message:sub(1, 7) == "regex: ", message)
+    assert(tostring(column) == case[3], case[1]! .. ": column " .. tostring(column))
+  end
+end
+
+local function test_a_pattern_too_large_to_run_is_refused()
+  assert(refusal(string.rep("(?:", 201) .. string.rep(")", 201)):find("nested more than 200 deep", 1, true))
+  re(string.rep("(?:", 200) .. string.rep(")", 200))
+  assert(refusal(string.rep("(a)", 100)):find("more than 99 groups", 1, true))
+  assert(refusal("(a{1000}){1000}"):find("too large", 1, true))
+  assert(refusal(string.rep("a", 65537)):find("65536 bytes", 1, true))
+  re(string.rep("(a)", 99))
+  -- Each thread carries two offsets for each group and two more, for each
+  -- instruction, so many groups lower the instructions a pattern may hold.
+  assert(refusal(string.rep("(a)", 99) .. string.rep("b", 700)):find("too large", 1, true))
+  re(string.rep("(a)", 9) .. string.rep("b", 700))
+end
+
+local function test_a_repeat_of_nothing_compiles_at_once()
+  -- Each level would emit a thousand copies of the one inside it: a
+  -- trillion steps, which the test's deadline would end.
+  local p = re("(?:(?:(?:(?:){1000}){1000}){1000}){1000}x")
+  assert(p:find("ax")!.start == 2)
+  assert(re("(?:)*a"):find("a")!.text == "a")
+  assert(re("(?:){5,}?"):find("b")!.text == "")
+end
+
+local function test_find_starts_where_it_is_told()
+  local p = re("a.")
+  assert(p:find("a1a2a3", 2)!.text == "a2")
+  assert(p:find("a1a2a3", -2)!.text == "a3")
+  assert(p:find("a1a2a3", -100)!.text == "a1")
+  assert(p:find("a1a2a3", 6) == nil)
+  assert(re("$"):find("ab", 3)!.start == 3)
+  assert(re(""):find("ab", 4) == nil)
+  assert(p:test("xxa1") and not p:test("a1", 2))
+  -- Anchors see the whole text, not the part searched.
+  assert(re("^a"):find("aa", 2) == nil)
+  assert(re("\\ba"):find("aa", 2) == nil)
+end
+
+local function test_find_all_passes_over_an_empty_match_after_a_match()
+  local texts: mut {string} = {}
+  local starts: mut {integer} = {}
+  for m in re("a*"):find_all("baaab") do
+    texts[#texts + 1] = m.text
+    starts[#starts + 1] = m.start
+  end
+  assert(#texts == 3 and texts[1] == "" and texts[2] == "aaa" and texts[3] == "")
+  assert(starts[1] == 1 and starts[2] == 2 and starts[3] == 6)
+  local count = 0
+  for m in re(""):find_all("\u{e9}a") do
+    count = count + 1
+    assert(m.text == "")
+  end
+  assert(count == 3, "an empty pattern matches between characters, not bytes")
+  local words: mut {string} = {}
+  for m in re("\\w+"):find_all("one, two  three", 4) do
+    words[#words + 1] = m.text
+  end
+  assert(#words == 2 and words[1] == "two" and words[2] == "three")
+end
+
+local function test_replace_fills_in_groups()
+  local email = re("(\\w+)@(?<domain>\\w+)")
+  local out, count = email:replace("a@b, c@d", "$2:${1}/${domain}$$")
+  assert(out == "b:a/b$, d:c/d$" and count == 2)
+  assert(email:replace("a@b c@d", "[$0]", 1) == "[a@b] c@d")
+  assert(select(2, email:replace("a@b", "x", 0)) == 0)
+  assert(re("(a)|b"):replace("ab", "<$1>") == "<a><>")
+  assert(re("(a)"):replace("a", "${1}1") == "a1")
+  assert(re("x*"):replace("abc", "-") == "-a-b-c-")
+  assert(re("b*"):replace("abc", "-") == "-a-c-")
+  Test.raises(function() local _ = email:replace("a@b", "$3") end, "group 3")
+  Test.raises(function() local _ = email:replace("a@b", "$host") end, "group host")
+  Test.raises(function() local _ = email:replace("a@b", "cost: $") end, "a $ in a template")
+  Test.raises(function() local _ = email:replace("a@b", "${}") end, "names no group")
+  Test.raises(function() local _ = email:replace("a@b", "$99999999999999999999") end, "group")
+  Test.raises(function() local _ = email:replace("a@b", "x", -1) end, "negative")
+end
+
+local function test_replace_with_calls_back_for_each_match()
+  local out, count = re("\\d+"):replace_with("a1b22c333", function(m: Regex.Match): string
+    return tostring(#m.text)
+  end)
+  assert(out == "a1b2c3" and count == 3)
+  assert(re("\\d"):replace_with("123", function(m: Regex.Match): string return m.text .. m.text end, 2) == "11223")
+end
+
+local function test_split_cuts_between_matches()
+  local function joined(source: string, text: string, limit?: integer): string
+    return table.concat(re(source):split(text, limit), "|")
+  end
+  assert(joined(",", "a,b,,c") == "a|b||c")
+  assert(joined(",", "a,b,") == "a|b|")
+  assert(joined(",", ",a") == "|a")
+  assert(joined(",", "") == "")
+  assert(#re(","):split("") == 1)
+  assert(joined("\\s*,\\s*", "a , b,c") == "a|b|c")
+  assert(joined("", "abc") == "a|b|c")
+  assert(joined("x*", "axbc") == "a|b|c")
+  assert(joined(",", "a,b,c", 2) == "a|b,c")
+  assert(joined(",", "a,b,c", 1) == "a,b,c")
+  Test.raises(function() local _ = re(","):split("a", 0) end, "at least 1")
+end
+
+local function test_escape_makes_a_pattern_of_a_text()
+  local text = "1+1=2? (a.b) [c] {d} ^$ | \\ # -\n\t"
+  local p = re(Regex.escape(text))
+  assert(p:find("x" .. text .. "y")!.start == 2)
+  assert(not p:test("1+1=2"))
+  assert(re(Regex.escape(text), "x"):test(text))
+  assert(Regex.escape("abc") == "abc")
+end
+
+local function test_a_group_in_a_repeat_keeps_its_last_turn_that_matched_text()
+  -- The match is Perl's, but a group keeps its last turn that matched
+  -- text, where Perl's takes the empty turn after it ("").
+  local m = re("(a|)+"):find("aa")!
+  assert(m.text == "aa" and m:group(1) == "a")
+  m = re("(a|)*b"):find("aab")!
+  assert(m.text == "aab" and m:group(1) == "a")
+  -- With no turn that matched text, the empty turn is the group.
+  m = re("(|a)*"):find("a")!
+  assert(m.text == "" and m:group(1) == "")
+end
+
+local function test_find_from_the_middle_of_a_character_starts_after_it()
+  -- Byte 2 is inside the two bytes of U+00E9: it reads as U+FFFD.
+  assert(re("."):find("\u{e9}a", 2)!.start == 2)
+  assert(re("a"):find("\u{e9}a", 2)!.start == 3)
+  assert(re("\u{e9}"):find("\u{e9}a", 2) == nil)
+end
+
+local function test_patterns_that_backtrack_badly_run_in_linear_time()
+  -- Each of these takes a backtracking engine time exponential in the
+  -- text's length: at 20,000 bytes it would never finish.
+  local a = string.rep("a", 20000)
+  assert(not re("(a*)*b"):test(a))
+  assert(not re("(a|aa)+b"):test(a))
+  assert(not re("(a|a)*b"):test(a))
+  assert(not re("(x+x+)+y"):test(string.rep("x", 20000)))
+  assert(not re("^(\\w+\\s?)*$"):test(string.rep("word ", 4000) .. "!"))
+  assert(re("(a*)*$"):find(a)!.stop == 20000)
+  assert(re("a{0,1000}a{0,1000}b"):find(a .. "b") ~= nil)
+  -- With groups, each step copies the offsets threads carry.
+  local groups = re(string.rep("(a?)", 40) .. "b")
+  assert(not groups:test(a))
+end
+
+local function test_a_pattern_prints_its_source()
+  assert(tostring(re("a+b", "i")) == "Regex.Pattern /a+b/i")
+  assert(re("x").source == "x" and re("x").flags == "")
+end
+
+--- Benches, to time and profile the engine. A text of about 100 KB:
+--- lines of words, numbers and dates, as a log reads.
+local function sample_log(): string
+  local lines: mut {string} = {}
+  for i = 1, 1600 do
+    lines[#lines + 1] = string.format("2026-11-%02d 12:%02d:07 worker %d read %d bytes from host-%d.example.com",
+      i % 28 + 1, i % 60, i % 16, i * 37, i % 9)
+  end
+  return table.concat(lines, "\n")
+end
+
+local function bench_test_a_literal_absent_from_a_long_text(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("zebra")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
+end
+
+local function bench_test_a_class_repeat_absent_from_a_long_text(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("[A-Z]{3}\\d+")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
+end
+
+local function bench_find_all_words(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("\\w+")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local count = 0
+    for _ in pattern:find_all(text) do
+      count = count + 1
+    end
+    assert(count > 0)
+  end
+end
+
+local function bench_find_all_dates_with_groups(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("(?<year>\\d{4})-(?<month>\\d\\d)-(?<day>\\d\\d) (\\d\\d):(\\d\\d)")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local count = 0
+    for m in pattern:find_all(text) do
+      if m:group("day") ~= nil then count = count + 1 end
+    end
+    assert(count == 1600)
+  end
+end
+
+local function bench_replace_hosts(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("host-(\\d+)\\.example\\.com")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local _, count = pattern:replace(text, "h$1")
+    assert(count == 1600)
+  end
+end
+
+local function bench_test_a_pattern_that_backtracks_badly(b: Bench.B)
+  local text = string.rep("a", 10000)
+  local pattern = re("(a|aa)+b")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
+end
+
+local function bench_compile_a_date_pattern(b: Bench.B)
+  for _ = 1, b.n do
+    re("(?<year>\\d{4})-(?<month>\\d\\d)-(?<day>\\d\\d)")
+  end
+end
