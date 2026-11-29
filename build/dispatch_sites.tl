@@ -110,6 +110,13 @@ local sites: {string:dispatch_sites.Site} = {
   ["vendor/zstd/lib/common/cpu.h"] = { lines = "2a52cdfcf036b836", reads = {} },
   ["vendor/zstd/lib/common/zstd_internal.h"] = { lines = "7db2f12b59d3e0b4", reads = {} },
   ["vendor/zstd/lib/compress/zstd_compress.c"] = { lines = "e1810b0562e88cca", reads = {} },
+  -- mimalloc's unix primitives ask the processor (riscv hwprobe and
+  -- /proc/cpuinfo) only on riscv, which no core targets.
+  ["vendor/mimalloc/src/prim/unix/prim.c"] = { lines = "64214f7c092dc376", reads = {} },
+  -- mimalloc's cpuid for popcnt: only MSVC's popcount in
+  -- include/mimalloc/bits.h chooses by it; clang compiles
+  -- __builtin_popcount for the core's fixed target, so it chooses no code.
+  ["vendor/mimalloc/src/util/libc.c"] = { lines = "12285a68c3d3caa7", reads = {} },
   -- `cpu_features`, which returns what the processor has for a key
   -- (build/declared_key.tl's `features`), its declaration and its test:
   -- none chooses code by it. Its result is the processor's own, so a
