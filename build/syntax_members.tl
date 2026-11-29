@@ -156,7 +156,9 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     local names = named[symbol] or {}
     named[symbol] = names
     local supers: mut {string} = {}
-    for _, super in ipairs(held.supers) do supers[#supers + 1] = spell(super.first, super.last) end
+    for _, super in ipairs(held.supers) do
+      supers[#supers + 1] = spell(super.first, super.last)
+    end
     add(symbol, "", held.kind, "both", table.concat(supers, ", "))
     for _, member in ipairs(held.members) do
       if member.kind == "FieldDecl" then
@@ -172,7 +174,9 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
         if nested ~= nil then add_type(nested, symbol .. "." .. nested.name.name) end
       end
     end
-    for _, value in ipairs(held.values) do add(symbol, value.value, "value", "value", "") end
+    for _, value in ipairs(held.values) do
+      add(symbol, value.value, "value", "value", "")
+    end
   end
 
   --- Adds the types at the top of the module that no other declaration of the module has the name of. The checker names

@@ -38,7 +38,9 @@ local function test_all_is_every_task_there_is()
   end
   table.sort(names)
   local listed: mut {string} = {}
-  for _, name in ipairs(Round.all_tasks) do listed[#listed + 1] = name end
+  for _, name in ipairs(Round.all_tasks) do
+    listed[#listed + 1] = name
+  end
   table.sort(listed)
   assert(table.concat(listed, ",") == table.concat(names, ","), table.concat(listed, ","))
 end

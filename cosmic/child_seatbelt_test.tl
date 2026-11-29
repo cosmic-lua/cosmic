@@ -172,7 +172,9 @@ local function test_what_seatbelt_cannot_hold_fails_the_start_with_its_own_refus
   local granted = files(tmp)
   local function says(field: Sandbox.Policy, expected: string)
     local grants: mut {Sandbox.Grant} = { { profile = "system" }, { path = granted, letters = "r" } }
-    for _, grant in ipairs(field.grants or {}) do grants[#grants + 1] = grant end
+    for _, grant in ipairs(field.grants or {}) do
+      grants[#grants + 1] = grant
+    end
     local why = refusal({ ...field, grants = grants })
     assert(why:find("^child: start: sandbox: seatbelt: ") and why:find(expected, 1, true), why)
   end

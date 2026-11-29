@@ -419,7 +419,9 @@ function Markers.without(text: string, name: string, spots: {Markers.Spot}): str
     if wanted ~= nil then
       local drop = left[mark.line] or {}
       if left[mark.line] == nil then
-        for key, n in pairs(wanted) do drop[key] = n end
+        for key, n in pairs(wanted) do
+          drop[key] = n
+        end
         left[mark.line] = drop
       end
       -- What is to go is taken from the markers of the line in turn, so that one that holds the line twice (a comment above

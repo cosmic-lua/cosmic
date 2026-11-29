@@ -532,7 +532,9 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
     target = s.store:non_nil(target)
   end
   visit(aside, pattern, target, "from", 0)
-  for index in pairs(aside.invalid_at) do s.invalid_at[index] = true end
+  for index in pairs(aside.invalid_at) do
+    s.invalid_at[index] = true
+  end
   if #aside.conflicts > 0 then
     return
   end

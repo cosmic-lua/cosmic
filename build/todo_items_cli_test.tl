@@ -15,7 +15,9 @@ local ADD = {
 
 local function with_dir(dir: string, words: {string}): {string}
   local argv: mut {string} = { "add", "--overlay", dir }
-  for index = 2, #words do argv[#argv + 1] = words[index] end
+  for index = 2, #words do
+    argv[#argv + 1] = words[index]
+  end
   return argv
 end
 

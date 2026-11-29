@@ -235,13 +235,21 @@ local function standalone(root: string, script: string,
                           words: {string}, given?: {string:string}): Child.Result?, string
   local argv: mut {string} = {}
   local env: mut {string:string} = {}
-  for name, value in pairs(given or Env.all()) do env[name] = value end
+  for name, value in pairs(given or Env.all()) do
+    env[name] = value
+  end
   local fds: mut {integer:integer | string} = {}
   local relaunch, _ = Proc.relaunch()
   if relaunch ~= nil then
-    for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-    for name, value in pairs(relaunch.env) do env[name] = value end
-    for number, fd in pairs(relaunch.fds) do fds[number] = fd end
+    for _, word in ipairs(relaunch.argv) do
+      argv[#argv + 1] = word
+    end
+    for name, value in pairs(relaunch.env) do
+      env[name] = value
+    end
+    for number, fd in pairs(relaunch.fds) do
+      fds[number] = fd
+    end
   else
     local self, self_trouble = Proc.executable()
     if self == nil then
@@ -395,7 +403,9 @@ end
 --- it patches is named by the directory it sits in.
 function Zig.lib_key(records: {string:string}): string
   local names: mut {string} = {}
-  for name in pairs(records) do names[#names + 1] = name end
+  for name in pairs(records) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local lines: mut {string} = {}
   for _, name in ipairs(names) do
@@ -551,7 +561,9 @@ end
 function Zig.passthrough_environment(output: string,
                                      environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
-  for name, value in pairs(environment) do out[name] = value end
+  for name, value in pairs(environment) do
+    out[name] = value
+  end
   if (out["ZIG_GLOBAL_CACHE_DIR"] or "") == "" then
     out["ZIG_GLOBAL_CACHE_DIR"] = Zig.global_cache(output, environment)
   end
@@ -578,7 +590,9 @@ end
 function Zig.build_environment(shared: string,
                                environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
-  for name, value in pairs(environment) do out[name] = value end
+  for name, value in pairs(environment) do
+    out[name] = value
+  end
   out["ZIG_GLOBAL_CACHE_DIR"] = shared
   out["ZIG_DEBUG_CMD"] = "1"
   return out
@@ -1104,7 +1118,9 @@ function Zig.with_lock(output: string, environment: {string:string},
       if written then local _, _ = Fs.rename(aside, out .. holder_name) end
     end
     local env: mut {string:string} = {}
-    for key, value in pairs(environment) do env[key] = value end
+    for key, value in pairs(environment) do
+      env[key] = value
+    end
     env[handed_variable] = path
     return run(env)
   end
@@ -1131,7 +1147,9 @@ local function seeded(root: string, given: {string}): boolean
   local output = (selected.stdout or ""):gsub("\n$", "")
   if output == "" then return false end
   local environment: mut {string:string} = {}
-  for name, value in pairs(Env.all()) do environment[name] = value end
+  for name, value in pairs(Env.all()) do
+    environment[name] = value
+  end
   local project = Zig.project_cache(output, environment)
   return Zig.with_lock(output, environment, function(env: {string:string}): integer
     -- A patch that fails is the zig build's to say, which patches again.
@@ -1161,7 +1179,9 @@ function Zig.enter(argv: {string}, script: string): integer
   -- The pinned release runs on its library with patch/zig-lib/'s records
   -- applied, unless the caller names a library of their own.
   local environment: mut {string:string} = {}
-  for name, value in pairs(Env.all()) do environment[name] = value end
+  for name, value in pairs(Env.all()) do
+    environment[name] = value
+  end
   -- A stand-in named relative to the caller's directory is made whole:
   -- the seed compile runs at the tree's root, and zig keys the file it
   -- names by its path, so both read the one file.

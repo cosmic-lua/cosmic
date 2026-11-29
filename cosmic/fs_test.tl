@@ -588,7 +588,9 @@ local function test_a_second_close_of_a_scratch_leaves_a_reused_descriptor(tmp: 
   assert(reused ~= nil, "open hands the freed descriptor out again")
   scratch:__close()
   assert(sys.fstat(reused) ~= nil, "a second close must not close the descriptor open reused")
-  for _, fd in ipairs(opened) do local _, _ = sys.close(fd) end
+  for _, fd in ipairs(opened) do
+    local _, _ = sys.close(fd)
+  end
 end
 
 local function test_scratch_sweeps_only_a_provably_dead_owner(tmp: string)
@@ -644,7 +646,9 @@ local function test_remove_tree_of_a_link_removes_the_link_and_walks_a_deep_tree
   -- A directory of links to directories, and one of wide and deep names.
   local tree = tmp .. "/deep"
   local path = tree
-  for i = 1, 40 do path = path .. "/d" .. tostring(i) end
+  for i = 1, 40 do
+    path = path .. "/d" .. tostring(i)
+  end
   assert(Fs.mkdirs(path))
   for i = 1, 300 do
     assert(Fs.write(tree .. "/f" .. tostring(i), "x"))
@@ -694,7 +698,9 @@ local function test_remove_tree_deeper_than_its_bound_fails_and_leaves_the_tree(
   -- What is left is taken from the bottom for the test's own directory
   -- to be removable.
   assert(sys.chdir(deep))
-  for _ = 1, levels do assert(sys.chdir("d")) end
+  for _ = 1, levels do
+    assert(sys.chdir("d"))
+  end
   for _ = 1, levels do
     assert(sys.chdir(".."))
     assert(sys.rmdir("d"))
@@ -1074,7 +1080,9 @@ local MIB <const> = 1024 * 1024
 local function many(dir: string, count: integer): string
   local root = dir .. "/many"
   assert(Fs.mkdirs(root))
-  for i = 1, count do assert(Fs.write(root .. "/f" .. tostring(i), "x")) end
+  for i = 1, count do
+    assert(Fs.write(root .. "/f" .. tostring(i), "x"))
+  end
   return root
 end
 
@@ -1083,32 +1091,42 @@ local function bench_read_1_mib(b: Bench.B)
   assert(Fs.write(file, Rand.new(2026):bytes(MIB)))
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Fs.read(file)! end
+  for _ = 1, b.n do
+    local _ = Fs.read(file)!
+  end
 end
 
 local function bench_write_1_mib(b: Bench.B)
   local bytes, file = Rand.new(2026):bytes(MIB), b.dir .. "/out"
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do assert(Fs.write(file, bytes)) end
+  for _ = 1, b.n do
+    assert(Fs.write(file, bytes))
+  end
 end
 
 local function bench_list_1000_files(b: Bench.B)
   local root = many(b.dir, 1000)
   b.reset()
-  for _ = 1, b.n do local _ = Fs.list(root)! end
+  for _ = 1, b.n do
+    local _ = Fs.list(root)!
+  end
 end
 
 local function bench_walk_1000_files(b: Bench.B)
   local root = many(b.dir, 1000)
   b.reset()
-  for _ = 1, b.n do local _ = Fs.walk(root)! end
+  for _ = 1, b.n do
+    local _ = Fs.walk(root)!
+  end
 end
 
 local function bench_stat_1000_files(b: Bench.B)
   local root = many(b.dir, 1000)
   b.reset()
   for _ = 1, b.n do
-    for i = 1, 1000 do local _ = Fs.stat(root .. "/f" .. tostring(i))! end
+    for i = 1, 1000 do
+      local _ = Fs.stat(root .. "/f" .. tostring(i))!
+    end
   end
 end

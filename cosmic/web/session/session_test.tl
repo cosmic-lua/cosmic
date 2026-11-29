@@ -225,7 +225,9 @@ end
 
 local function test_flashes_are_capped_in_number_and_size()
   local client = browser(make_app(options(cookie_store())))
-  for i = 1, 12 do client:post("/flash/info/m" .. tostring(i)) end
+  for i = 1, 12 do
+    client:post("/flash/info/m" .. tostring(i))
+  end
   local texts = client:get("/flashes"):text()
   assert(not texts:find("m1|", 1, true) and not texts:find("m2|", 1, true) and texts:find("m12", 1, true) ~= nil)
   local _, bars = texts:gsub("|", "")
@@ -566,7 +568,9 @@ end
 --- A value nested `levels` arrays deep.
 local function nest(levels: integer): Json.Value
   local value: Json.Value = 1
-  for _ = 1, levels do value = { value } end
+  for _ = 1, levels do
+    value = { value }
+  end
   return value
 end
 

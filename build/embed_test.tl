@@ -91,7 +91,9 @@ local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
   local own = assert(tree.built_from(root))
   for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "cmd/hello" } }) do
     local argv = { "build", "--out", tmp .. "/refused" }
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     assert(embed.run(argv, root, own) == 2, table.concat(words, " ") .. " was taken")
   end
   assert(not assert(Fs.status(tmp .. "/refused")).exists, "a refused command line wrote a copy")

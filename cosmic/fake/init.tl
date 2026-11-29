@@ -91,7 +91,9 @@ function Fake.build(dir: string, main: string): (string) | (nil, Failure)
   local made, trouble = Fs.mkdirs(dir)
   if not made then return nil, trouble end
   local roots: mut {string} = { main }
-  for _, name in ipairs(core_requires) do roots[#roots + 1] = name end
+  for _, name in ipairs(core_requires) do
+    roots[#roots + 1] = name
+  end
   local found, names = pcall(Store.closure, roots)
   if not found then
     local why = tostring(names)

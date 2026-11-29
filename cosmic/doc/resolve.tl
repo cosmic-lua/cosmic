@@ -44,8 +44,12 @@ end
 function Resolve.lookup(entries: {Entry}, exact: boolean, count: integer,
                         partial?: boolean, ahead?: {Entry}): Lookup
   local items: mut {Entry} = {}
-  for _, entry in ipairs(ahead or {}) do items[#items + 1] = entry end
-  for _, entry in ipairs(entries) do items[#items + 1] = entry end
+  for _, entry in ipairs(ahead or {}) do
+    items[#items + 1] = entry
+  end
+  for _, entry in ipairs(entries) do
+    items[#items + 1] = entry
+  end
   -- A record that is also an array takes its items where it is made and nowhere after.
   local out: Lookup = { exact = exact, named = count, closest = partial == true, modules = 0,
     table.unpack(items) }
@@ -99,7 +103,9 @@ local function by_help(view: View, query: string,
     return nil, trouble
   end
   local held: mut {string:boolean} = {}
-  for _, entry in ipairs(found) do held[entry.module .. "\n" .. entry.symbol] = true end
+  for _, entry in ipairs(found) do
+    held[entry.module .. "\n" .. entry.symbol] = true
+  end
   local function carries(spoken: string): boolean
     for _, phrase in ipairs(wanted) do
       if not spoken:find(phrase, 1, true) then return false end
@@ -149,7 +155,9 @@ local function by_help(view: View, query: string,
       end
     end
   end
-  for _, entry in ipairs(after) do first[#first + 1] = entry end
+  for _, entry in ipairs(after) do
+    first[#first + 1] = entry
+  end
   return first, ""
 end
 
@@ -335,9 +343,13 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
         rest[#rest + 1] = entry
       end
     end
-    for _, entry in ipairs(modules) do answers[#answers + 1] = entry end
+    for _, entry in ipairs(modules) do
+      answers[#answers + 1] = entry
+    end
     local module_count = #answers
-    for _, entry in ipairs(rest) do answers[#answers + 1] = entry end
+    for _, entry in ipairs(rest) do
+      answers[#answers + 1] = entry
+    end
     local counted, count_trouble = effective_counts(view, answers)
     if not counted then
       return nil, count_trouble
@@ -373,13 +385,17 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     -- is not all there is to say of it: the verbs whose options carry it
     -- follow, as for a search.
     local answers: mut {Entry} = {}
-    for _, entry in ipairs(exact) do answers[#answers + 1] = entry end
+    for _, entry in ipairs(exact) do
+      answers[#answers + 1] = entry
+    end
     if query:match("^%u[%u%d_]*$") ~= nil then
       local verbs, verbs_trouble = by_help(view, query, exact)
       if verbs == nil then
         return nil, verbs_trouble
       end
-      for _, entry in ipairs(verbs) do answers[#answers + 1] = entry end
+      for _, entry in ipairs(verbs) do
+        answers[#answers + 1] = entry
+      end
     end
     local counted, count_trouble = effective_counts(view, answers)
     if not counted then
@@ -451,7 +467,9 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     if verbs == nil then
       return nil, verbs_trouble
     end
-    for _, entry in ipairs(verbs) do found[#found + 1] = entry end
+    for _, entry in ipairs(verbs) do
+      found[#found + 1] = entry
+    end
     if #found == 0 then
       local ruled, ruled_trouble = coded_words(view, query)
       if ruled == nil then

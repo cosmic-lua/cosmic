@@ -50,12 +50,16 @@ end
 local function test_a_large_file_streams(tmp: string)
   local chunk = string.rep("x", 1 << 20)
   local writer = (assert(Stream.create(tmp .. "/big")))
-  for _ = 1, 16 do assert(writer:write(chunk)) end
+  for _ = 1, 16 do
+    assert(writer:write(chunk))
+  end
   assert(writer:close())
   local ran = tool_fixture.cosmic(tmp, { "hash", "-a", "md5", "big" })
   assert(ran.code == 0, ran.err)
   local expected = (assert(Stream.hashing("md5")))
-  for _ = 1, 16 do assert(expected:write(chunk)) end
+  for _ = 1, 16 do
+    assert(expected:write(chunk))
+  end
   local raw = expected:digest()
   local hex = Codec.hex(raw as string) -- checked: cast_refused
   assert(ran.out == hex .. "  big\n", ran.out)

@@ -518,26 +518,36 @@ end
 --- Benches. RFC 3339 and HTTP dates, written and parsed, and civil fields in a named zone.
 local function bench_format_rfc3339(b: Bench.B)
   local now = Clock.now_ns()
-  for _ = 1, b.n do local _ = Time.format_rfc3339(now) end
+  for _ = 1, b.n do
+    local _ = Time.format_rfc3339(now)
+  end
 end
 
 local function bench_parse_rfc3339(b: Bench.B)
   local stamp = Time.format_rfc3339(Clock.now_ns())
-  for _ = 1, b.n do local _ = Time.parse_rfc3339(stamp)! end
+  for _ = 1, b.n do
+    local _ = Time.parse_rfc3339(stamp)!
+  end
 end
 
 local function bench_format_http(b: Bench.B)
   local now = Clock.now_ns()
-  for _ = 1, b.n do local _ = Time.format_http(now) end
+  for _ = 1, b.n do
+    local _ = Time.format_http(now)
+  end
 end
 
 local function bench_parse_http(b: Bench.B)
   local http = Time.format_http(Clock.now_ns())
-  for _ = 1, b.n do local _ = Time.parse_http(http)! end
+  for _ = 1, b.n do
+    local _ = Time.parse_http(http)!
+  end
 end
 
 local function bench_civil_in_zone(b: Bench.B)
   local now, zone = Clock.now_ns(), Time.zone("America/Los_Angeles")!
   b.reset()
-  for _ = 1, b.n do local _ = Time.civil(now, zone) end
+  for _ = 1, b.n do
+    local _ = Time.civil(now, zone)
+  end
 end

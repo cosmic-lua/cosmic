@@ -137,7 +137,9 @@ local function token_lines(text: string, size: integer, opts: Json.ReaderOptions
     local out: mut {string} = {}
     while true do
       -- A caller that peeks before it reads gets the same tokens.
-      for _ = 1, peeks or 0 do peek_text(r) end
+      for _ = 1, peeks or 0 do
+        peek_text(r)
+      end
       local t, why = next_text(r)
       if t == nil then
         lines, failure = table.concat(out, "\n"), why

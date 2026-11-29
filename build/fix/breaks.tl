@@ -11,6 +11,8 @@
 --- A block that has any of those on a line with the code before it is judged where the layout reaches its first
 --- statement (so after the statement around it has moved, and an inner block is judged where it lands). It stays as
 --- it is when all of the following hold, and is otherwise opened:
+--- - it is no `for` loop (a `for` body begins its own line, so a loop that prints each item reads as three lines;
+---   but a `for` in code written as it stands, below, is left as it is);
 --- - the whole of it from the first statement on is on one line in the source (and each piece shares that line);
 --- - each body holds at most one statement, that statement is no block (an `if`, loop, `do`, `repeat`, function,
 ---   `match` or declaration), and an `if` has at most two branches;
@@ -124,9 +126,10 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
 
   --- Notes the block `body` of the node at `at`, whose statements and end are those of the construct.
   --- `bodies` are all its bodies; `last` is its last token.
-  local function construct(at: integer, bodies: {Ast.Node}, last: integer, branches: integer, bounded: boolean)
+  local function construct(at: integer, bodies: {Ast.Node}, last: integer, branches: integer, bounded: boolean,
+                           always: boolean)
     local pieces: mut {integer} = {}
-    local shaped = branches <= 2
+    local shaped = branches <= 2 and not always
     for _, body in ipairs(bodies) do
       local stats = kids_of(body)
       local first = stats[1]
@@ -188,24 +191,24 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
           bodies[#bodies + 1] = body
         end
       end
-      construct(at, bodies, node.last, #bodies, true)
+      construct(at, bodies, node.last, #bodies, true, false)
     elseif kind == "While" or kind == "ForNum" or kind == "ForIn" or kind == "Do" or kind == "Repeat" or
         kind == "Method" then
       local body = body_of(node)
       if body ~= nil then
-        construct(at, { body }, node.last, 1, true)
+        construct(at, { body }, node.last, 1, true, kind == "ForNum" or kind == "ForIn")
       end
     elseif kind == "LocalFunction" or kind == "Function" or kind == "FunctionLit" then
       for _, kid in ipairs(kids) do
         local body = if kid.kind == "Fn" then body_of(kid) else nil end
         if body ~= nil then
-          construct(at, { body }, node.last, 1, true)
+          construct(at, { body }, node.last, 1, true, false)
         end
       end
     elseif kind == "MatchArm" then
       local body = body_of(node)
       if body ~= nil then
-        construct(at, { body }, node.last, 1, false)
+        construct(at, { body }, node.last, 1, false, false)
       end
     end
   end

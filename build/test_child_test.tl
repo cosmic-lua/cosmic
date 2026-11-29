@@ -9,7 +9,9 @@ Test.policy{ profiles = { "cosmic" } }
 
 --- A child that says its arguments, one a line, and exits with their count.
 test_child.register("echo", function(args: {string}): integer
-  for _, word in ipairs(args) do print(word) end
+  for _, word in ipairs(args) do
+    print(word)
+  end
   return #args
 end)
 

@@ -58,7 +58,9 @@ end
 local function test_a_search_in_words_finds_the_symbol_meant()
   local databases: {Sqlite.Handle} = Store.databases()
   local public: mut {boolean} = {}
-  for index = 1, #databases do public[index] = true end
+  for index = 1, #databases do
+    public[index] = true
+  end
   local view = assert(docs.view(databases, public))
   for _, row in ipairs(QUERIES) do
     local top = names(view, row.query)

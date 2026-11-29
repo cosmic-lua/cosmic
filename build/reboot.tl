@@ -208,12 +208,16 @@ local entering: (function(): {string:string}?, string)? = nil
 --- saying why.
 local function enter(program: string, argv: {string}, given: {string:string}): string
   local environment: mut {string:string} = {}
-  for name, value in pairs(given) do environment[name] = value end
+  for name, value in pairs(given) do
+    environment[name] = value
+  end
   local hook = entering
   if hook ~= nil then
     local extra, why = hook()
     if extra == nil then return why end
-    for name, value in pairs(extra) do environment[name] = value end
+    for name, value in pairs(extra) do
+      environment[name] = value
+    end
   end
   return tostring(Proc.exec(reentry(program, argv), { env = environment }))
 end
@@ -256,7 +260,9 @@ end
 --- to run in.
 local function running_in(): mut {string:string}
   local run_in: mut {string:string} = {}
-  for name, value in pairs(sys.environ()) do run_in[name] = value end
+  for name, value in pairs(sys.environ()) do
+    run_in[name] = value
+  end
   return run_in
 end
 

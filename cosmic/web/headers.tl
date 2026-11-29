@@ -193,7 +193,9 @@ function Headers.middleware(opts?: Headers.Options): Types.Middleware
   local csp_name = if opts.csp_report_only == true then "Content-Security-Policy-Report-Only" else "Content-Security-Policy" end
   if policy ~= nil then
     local directives: mut {string:{string}} = {}
-    for name, sources in pairs(policy.directives) do directives[name] = sources end
+    for name, sources in pairs(policy.directives) do
+      directives[name] = sources
+    end
     if directives["frame-ancestors"] == nil and frame ~= "" then
       directives["frame-ancestors"] = { if frame == "DENY" then "'none'" else "'self'" end }
     end
@@ -234,7 +236,9 @@ function Headers.middleware(opts?: Headers.Options): Types.Middleware
       end
       if #adds == 0 then return res end
       local out = Response.copy(res)
-      for _, each in ipairs(adds) do Response.set_header(out, each.name, each.value) end
+      for _, each in ipairs(adds) do
+        Response.set_header(out, each.name, each.value)
+      end
       return out
     end
   end

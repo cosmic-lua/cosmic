@@ -149,7 +149,9 @@ local function test_a_check_that_branches_for_ever_ends()
   local looped, lfailed = loop:check(1)
   assert(not looped and assert(lfailed).message ~= "", "a loop through anyOf ends")
   local same: mut {Json.Value} = {}
-  for _ = 1, 2000 do same[#same + 1] = decoded('{"a":[1,2,3]}') end
+  for _ = 1, 2000 do
+    same[#same + 1] = decoded('{"a":[1,2,3]}')
+  end
   local unique = schema_of('{"uniqueItems":true,"items":{"type":"object"}}')
   local _, dup = unique:check(Json.array(same))
   assert(assert(dup).message:find("are the same", 1, true) ~= nil)
@@ -157,7 +159,9 @@ end
 
 local function test_a_value_nested_too_deep_fails()
   local v: Json.Value = 1
-  for _ = 1, 70 do v = Json.array({ v }) end
+  for _ = 1, 70 do
+    v = Json.array({ v })
+  end
   local ok, failed = schema_of('{"uniqueItems":true}'):check(Json.array({ v, v }))
   assert(not ok and assert(failed).message:find("nested past 64", 1, true) ~= nil)
 end
@@ -177,7 +181,9 @@ end
 local function bench_compile(b: Bench.B)
   local value = sample_schema_value()
   b.reset()
-  for _ = 1, b.n do local _ = JsonSchema.compile(value)! end
+  for _ = 1, b.n do
+    local _ = JsonSchema.compile(value)!
+  end
 end
 
 local function bench_check_1000_records(b: Bench.B)

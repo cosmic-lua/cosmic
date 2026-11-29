@@ -86,7 +86,9 @@ local function test_the_prompt_is_exactly_its_sections()
   local contexts: {Prompt.Context} = { { path = "/w/AGENTS.md", content = "top" }, { path = "/w/a/CLAUDE.md", content = "sub" } }
   local servers: {AgentMcp.Server} = { { name = "gh", description = "GitHub\n  tools" }, { name = "plain" } }
   local guidelines: mut {string} = {}
-  for _, g in ipairs(note.guidelines) do guidelines[#guidelines + 1] = "\n- " .. g end
+  for _, g in ipairs(note.guidelines) do
+    guidelines[#guidelines + 1] = "\n- " .. g
+  end
   local p = Prompt.build("/w/a", contexts, { tools = { note } })
   local want = "You are a coding assistant running inside cosmic agent, the coding agent of cosmic. " ..
     "Help users inspect files, run commands, and modify code.\n\n" ..

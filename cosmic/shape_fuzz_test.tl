@@ -25,7 +25,9 @@ end
 --- The names of a record node's fields in byte order.
 local function names_of(node: Shape.Node): {string}
   local names: mut {string} = {}
-  for name in pairs(assert(node.fields)) do names[#names + 1] = name end
+  for name in pairs(assert(node.fields)) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return names
 end
@@ -121,7 +123,9 @@ local function gen_value(r: Recipe, spec: Shape.Node, depth: integer, strict: bo
     return assert(values)[byte(r, #assert(values)) + 1] -- checked: any_use
   elseif kind == "list" then
     local t: mut {integer: any} = {}
-    for i = 1, byte(r, 4) do t[i] = gen_value(r, assert(spec.of), depth - 1, strict) end
+    for i = 1, byte(r, 4) do
+      t[i] = gen_value(r, assert(spec.of), depth - 1, strict)
+    end
     -- A list the recipe marks is a JSON array, however empty; an item that is nil leaves a hole.
     local answer: {integer: any} = t
     if byte(r, 4) ~= 0 then
@@ -131,7 +135,9 @@ local function gen_value(r: Recipe, spec: Shape.Node, depth: integer, strict: bo
     return answer -- checked: any_use
   elseif kind == "map" then
     local t: mut {string: any} = {}
-    for _ = 1, byte(r, 4) do t[key(r)] = gen_value(r, assert(spec.of), depth - 1, strict) end
+    for _ = 1, byte(r, 4) do
+      t[key(r)] = gen_value(r, assert(spec.of), depth - 1, strict)
+    end
     return t -- checked: any_use
   elseif kind == "record" then
     local t: mut {string: any} = {}
@@ -294,7 +300,9 @@ local function filled(value: any): any
       out[i] = v
     end
   else
-    for k, v in pairs(value) do out[k] = filled(v) end -- checked: any_use
+    for k, v in pairs(value) do -- checked: any_use
+      out[k] = filled(v)
+    end
   end
   return out
 end

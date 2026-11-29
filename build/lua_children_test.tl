@@ -51,7 +51,9 @@ end
 --- read `package`, so it is registered here, as part of the tree.
 test_child.register("loaded", function(_args: {string}): integer
   local names: mut {string} = {}
-  for name in pairs(package.loaded) do names[#names + 1] = tostring(name) end
+  for name in pairs(package.loaded) do
+    names[#names + 1] = tostring(name)
+  end
   table.sort(names, function(a: string, b: string): boolean return a < b end)
   print(table.concat(names, " "))
   return 0
@@ -65,7 +67,9 @@ local function test_a_chunk_runs_on_what_e_loads(tmp: string)
   assert(ok, err)
   local allowed: mut {string:boolean} = { ["cosmic.sys"] = true }
   for _, list in ipairs({ test_inputs.lua_loads, test_inputs.standalone_loads }) do
-    for _, name in ipairs(list) do allowed[name] = true end
+    for _, name in ipairs(list) do
+      allowed[name] = true
+    end
   end
   for name in pairs(package.loaded) do
     if name is string then allowed[name] = true end

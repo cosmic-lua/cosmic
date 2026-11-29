@@ -73,7 +73,9 @@ local function test_a_cap_holds_a_sandbox_the_program_starts(tmp: string)
   local scratch = assert(sys.realpath(tmp)) .. "/scratch"
   -- The sandbox the program starts builds its root in TMPDIR.
   local grants: mut {Sandbox.Grant} = { { path = scratch, letters = "rwc" }, { calls = "fork" } }
-  for _, grant in ipairs(at.grants) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(at.grants) do
+    grants[#grants + 1] = grant
+  end
   local policy: Sandbox.Policy = { isolate = { "file" }, setup = { set_env = { TMPDIR = scratch } }, grants = grants }
   -- The program grants its own sandbox `.` to write: the cap's bind is
   -- part of what it binds there, and stays read-only.
@@ -92,7 +94,9 @@ local function test_a_cap_beneath_a_cap_runs_nothing_it_did_not(tmp: string)
   assert(Fs.write(at.work .. "/.git/hooks/p", assert(Fs.read(at.probe))))
   assert(sys.chmod(at.work .. "/.git/hooks/p", 0x1ed))
   local grants: mut {Sandbox.Grant} = { { at_most = at.work .. "/.git/hooks", letters = "rx" }, { calls = "fork" } }
-  for _, grant in ipairs(at.grants) do grants[#grants + 1] = grant end
+  for _, grant in ipairs(at.grants) do
+    grants[#grants + 1] = grant
+  end
   local policy: Sandbox.Policy = { isolate = { "file" }, grants = grants }
   local ran = ChildPolicy.under(at.probe, policy, at.work, { "run-program", at.work .. "/.git/hooks/p", "print", "hi" })
   assert(ran.code ~= 0, ran.said)

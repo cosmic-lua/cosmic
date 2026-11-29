@@ -764,7 +764,9 @@ local function made_stub(src: source.View, file: string, text: string, hash: str
   if held == nil then
     held = syntax_read.stub_of(file, text)
     local count = 0
-    for _ in pairs(src.made) do count = count + 1 end
+    for _ in pairs(src.made) do
+      count = count + 1
+    end
     if count >= MADE_HELD then src.made = {} end
     src.made[hash] = held
   end
@@ -821,7 +823,9 @@ end
 --- `held`, or an empty table where it has `MADE_HELD` entries.
 local function bounded(held: mut {string:string}): mut {string:string}
   local count = 0
-  for _ in pairs(held) do count = count + 1 end
+  for _ in pairs(held) do
+    count = count + 1
+  end
   if count >= MADE_HELD then return {} end
   return held
 end
@@ -1036,7 +1040,9 @@ function source.requires_of(src: source.View, found: Module, text: string, hash:
   if rows == nil then return nil end
   if held == src.scratch then src.tally.scratch_requires = src.tally.scratch_requires + 1 end
   local names: mut {string} = {}
-  for _, row in ipairs(rows) do names[#names + 1] = row:text(1) end
+  for _, row in ipairs(rows) do
+    names[#names + 1] = row:text(1)
+  end
   return names
 end
 
@@ -1063,7 +1069,9 @@ local function scratch_stub(src: source.View, file: string, text: string, hash: 
     return nil
   end
   local count = 0
-  for _ in pairs(src.stub_only) do count = count + 1 end
+  for _ in pairs(src.stub_only) do
+    count = count + 1
+  end
   if count >= MADE_HELD then
     for each in pairs(src.stub_only) do
       if not held_by_another(src, each, "") then forget_rows(scratch, each) end
@@ -1402,7 +1410,9 @@ local function prune_extracted(src: source.View, directory: string)
   local rows, _ = held:rows("SELECT CAST(source_hash AS TEXT) FROM modules")
   if rows == nil then return end
   local named: mut {string:boolean} = {}
-  for _, row in ipairs(rows) do named[row:text(1)] = true end
+  for _, row in ipairs(rows) do
+    named[row:text(1)] = true
+  end
   local entries, _ = Fs.list(directory)
   if entries == nil then return end
   for _, entry in ipairs(entries) do

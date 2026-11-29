@@ -140,8 +140,12 @@ local function test_a_map_reports_its_least_failing_key()
   local spec = Shape.map(Shape.string)
   local forward: mut {string: integer} = {}
   local backward: mut {string: integer} = {}
-  for i = 1, 40 do forward["k" .. string.format("%02d", i)] = i end
-  for i = 40, 1, -1 do backward["k" .. string.format("%02d", i)] = i end
+  for i = 1, 40 do
+    forward["k" .. string.format("%02d", i)] = i
+  end
+  for i = 40, 1, -1 do
+    backward["k" .. string.format("%02d", i)] = i
+  end
   fails(forward, spec, "$.k01: want string, got integer")
   fails(backward, spec, "$.k01: want string, got integer")
 end

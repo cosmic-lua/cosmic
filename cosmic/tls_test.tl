@@ -159,7 +159,9 @@ local function test_a_replaced_configuration_is_collected()
   local certs = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
   assert(certs:load())
   local before = collectgarbage("count")
-  for _ = 1, 20 do assert(certs:load()) end
+  for _ = 1, 20 do
+    assert(certs:load())
+  end
   collectgarbage("collect")
   collectgarbage("collect")
   -- Twenty configurations held would be more than this.

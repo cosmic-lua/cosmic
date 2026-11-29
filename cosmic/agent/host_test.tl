@@ -21,7 +21,9 @@ local function test_the_modules_a_snippet_may_require_are_listed_short()
     { module = "cosmic.key", text = "Keys: keys that sign and keys that check -- and more.", closed = "" },
   })
   local lines: mut {string} = {}
-  for line in modules:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in modules:gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   assert(#lines == 7 and lines[1] == "cosmic.fs: Files and directories" and lines[3] == "cosmic.bare", modules)
   assert(lines[4] == "cosmic.comma: " .. string.rep("a", 58) .. "...", modules)
   -- With no space to cut at, the cut ends at a character's end.

@@ -80,8 +80,12 @@ end
 local function checkout(root: string, changed?: {string:string})
   assert(Fs.mkdirs(root))
   local files: mut {string:string} = {}
-  for name, source in pairs(project) do files[name] = source end
-  for name, source in pairs(changed or {}) do files[name] = source end
+  for name, source in pairs(project) do
+    files[name] = source
+  end
+  for name, source in pairs(changed or {}) do
+    files[name] = source
+  end
   for name, source in pairs(files) do
     if source ~= "" then assert(Fs.write(root .. "/" .. name, source)) end
   end
@@ -129,7 +133,9 @@ local function dump(path: string, sql: string): string
   local rows = assert(db:rows(sql))
   assert(db:close())
   local lines: mut {string} = {}
-  for _, row in ipairs(rows) do lines[#lines + 1] = table.concat(row:as_texts(), "\t") end
+  for _, row in ipairs(rows) do
+    lines[#lines + 1] = table.concat(row:as_texts(), "\t")
+  end
   return table.concat(lines, "\n")
 end
 

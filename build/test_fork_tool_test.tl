@@ -239,7 +239,9 @@ end
     shown = shown + 1
   end
   local distinct = 0
-  for _ in pairs(numbers) do distinct = distinct + 1 end
+  for _ in pairs(numbers) do
+    distinct = distinct + 1
+  end
   assert(shown == 4 and distinct == 1, text)
 end
 

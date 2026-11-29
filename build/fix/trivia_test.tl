@@ -204,7 +204,9 @@ local function gaps_differ(source: string, stream: Trivia.Stream, tokens: Lexer.
       return string.format("item %d: %q lies between the items", i, between)
     end
     local breaks = 0
-    for _ in normal_breaks(between):gmatch("\n") do breaks = breaks + 1 end
+    for _ in normal_breaks(between):gmatch("\n") do
+      breaks = breaks + 1
+    end
     local starts_line = if i == 1 then shebang == nil else previous_text:find("[\r\n]$") ~= nil end
 
     if item.newlines ~= breaks or item.blank ~= (breaks >= (if starts_line then 1 else 2 end)) then

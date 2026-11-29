@@ -119,8 +119,12 @@ local function asking(text: string): {string}
     end
   end
   every(text:lower(), "hwcap", true)
-  for _, needle in ipairs(NEEDLES) do every(text, needle, true) end
-  for _, pattern in ipairs(PATTERNS) do every(text, pattern, false) end
+  for _, needle in ipairs(NEEDLES) do
+    every(text, needle, true)
+  end
+  for _, pattern in ipairs(PATTERNS) do
+    every(text, pattern, false)
+  end
   if #starts == 0 then return {} end
   table.sort(starts)
   -- Each find's line, by number, and where it starts, found from the
@@ -148,7 +152,9 @@ local function asking(text: string): {string}
     end
   end
   local numbers: mut {integer} = {}
-  for j in pairs(kept) do numbers[#numbers + 1] = j end
+  for j in pairs(kept) do
+    numbers[#numbers + 1] = j
+  end
   table.sort(numbers)
   local found: mut {string} = {}
   for _, j in ipairs(numbers) do
@@ -168,9 +174,13 @@ local function sites(): {string:{string}}
     if #lines > 0 then found[path] = lines end
   end
   local roots: mut {string} = { "core", "patch" }
-  for _, library in ipairs(LIBRARIES) do roots[#roots + 1] = "vendor/" .. library end
+  for _, library in ipairs(LIBRARIES) do
+    roots[#roots + 1] = "vendor/" .. library
+  end
   for _, root in ipairs(roots) do
-    for _, relative in ipairs((assert(Fs.walk(root)))) do scan(root .. "/" .. relative) end
+    for _, relative in ipairs((assert(Fs.walk(root)))) do
+      scan(root .. "/" .. relative)
+    end
   end
   scan("build.zig")
   return found
@@ -181,11 +191,15 @@ end
 local function test_asking_keeps_what_a_line_at_a_time_would()
   local function by_line(text: string): {string}
     local lines: mut {string} = {}
-    for line in String.lines(text) do lines[#lines + 1] = line end
+    for line in String.lines(text) do
+      lines[#lines + 1] = line
+    end
     local kept: mut {integer:boolean} = {}
     for i, line in ipairs(lines) do
       if asks(line) then
-        for j = i, math.min(i + AFTER, #lines) do kept[j] = true end
+        for j = i, math.min(i + AFTER, #lines) do
+          kept[j] = true
+        end
       end
     end
     local found: mut {string} = {}
@@ -199,9 +213,13 @@ local function test_asking_keeps_what_a_line_at_a_time_would()
   -- one line; a find in any case; and the last line, with and without
   -- a newline after it.
   local lines: mut {string} = { "#define MBEDTLS_AESNI_X", "0x1", "a", "cpuid" }
-  for i = 1, AFTER - 1 do lines[#lines + 1] = "filler " .. tostring(i) end
+  for i = 1, AFTER - 1 do
+    lines[#lines + 1] = "filler " .. tostring(i)
+  end
   lines[#lines + 1] = "xgetbv on the window's last line"
-  for i = 1, AFTER + 4 do lines[#lines + 1] = "more " .. tostring(i) end
+  for i = 1, AFTER + 4 do
+    lines[#lines + 1] = "more " .. tostring(i)
+  end
   lines[#lines + 1] = "cpuid and cpuid, HwCaP too"
   lines[#lines + 1] = ""
   lines[#lines + 1] = "getauxval last"
@@ -219,7 +237,9 @@ end
 local function test_every_library_build_zig_compiles_is_walked()
   local source = assert(Fs.read("build.zig"))
   local walked: mut {string:boolean} = {}
-  for _, library in ipairs(LIBRARIES) do walked[library] = true end
+  for _, library in ipairs(LIBRARIES) do
+    walked[library] = true
+  end
   local count = 0
   for library in source:gmatch('patched%(b, trees, "([%w_%-]+)"%)') do
     count = count + 1
@@ -267,16 +287,22 @@ local function test_every_feature_a_site_reads_is_keyed()
     else
       wanted = known
     end
-    for _, flag in ipairs(flags) do wanted[flag] = true end
+    for _, flag in ipairs(flags) do
+      wanted[flag] = true
+    end
   end
   for _, site in pairs(SITES) do
-    for machine, flags in pairs(site.reads) do add(machine, flags) end
+    for machine, flags in pairs(site.reads) do
+      add(machine, flags)
+    end
   end
   for machine, flags in pairs(want) do
     local keyed = declared_key.dispatched(machine)
     assert(keyed ~= nil, machine .. " has sites but no audited list") -- checked: compare_disjoint
     local have: mut {string:boolean} = {}
-    for _, flag in ipairs(keyed) do have[flag] = true end
+    for _, flag in ipairs(keyed) do
+      have[flag] = true
+    end
     for flag in pairs(flags) do
       assert(have[flag] == true, machine .. ": " .. flag .. " is read but not keyed")
     end
@@ -329,7 +355,9 @@ end
 --- The lines of the core's C that turn on the processor, by function key.
 local function reached(found: {DispatchSites.Reach}): {string:DispatchSites.Reach}
   local out: mut {string:DispatchSites.Reach} = {}
-  for _, each in ipairs(found) do out[each.key] = each end
+  for _, each in ipairs(found) do
+    out[each.key] = each
+  end
   return out
 end
 
@@ -376,7 +404,9 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   -- that registers the module and picks (which every open of a database enters).
   local text = assert(Fs.read("core/vector.c"))
   local own_lines: mut {string} = {}
-  for line in String.lines(text) do own_lines[#own_lines + 1] = line end
+  for line in String.lines(text) do
+    own_lines[#own_lines + 1] = line
+  end
   local own: {string:{string}} = { ["core/vector.c"] = own_lines }
   local own_functions: mut {Coverage.Function} = {}
   for _, name in ipairs({ "dot_i8_avx512_vnni", "dot_i8_avx_vnni", "dot_i8_generic", "cosmic_vector_functions",
@@ -455,7 +485,9 @@ local function test_a_call_through_the_chosen_kernel_is_seen_by_the_lines_of_its
   local found = reached(DispatchSites.reaching(c_functions.spans(functions, sources), sources))
   local scan = assert(found["core/vector.c:scan"], "the scan that calls the kernel chosen")
   local inside: mut {integer:boolean} = {}
-  for _, line in ipairs(scan.lines) do inside[line] = true end
+  for _, line in ipairs(scan.lines) do
+    inside[line] = true
+  end
   assert(inside[15] == true and inside[17] == true and inside[21] == true, "the branch of the call")
   assert(inside[12] == nil and inside[13] == nil, "the branch that makes no call")
   assert(inside[11] == nil, "the switch that picks a branch")

@@ -49,12 +49,16 @@ local function put(res: Types.Response, name: string, value: string | {string})
   for key in pairs(headers) do
     if key:lower() == want then stale[#stale + 1] = key end
   end
-  for _, key in ipairs(stale) do headers[key] = nil end
+  for _, key in ipairs(stale) do
+    headers[key] = nil
+  end
   if value is string then
     headers[name] = value
   else
     local copy: mut {string} = {}
-    for i, line in ipairs(value) do copy[i] = line end
+    for i, line in ipairs(value) do
+      copy[i] = line
+    end
     headers[name] = copy
   end
 end
@@ -91,7 +95,9 @@ end
 --- The tokens of a Vary line, lowercase.
 local function tokens(value: string): {string}
   local out: mut {string} = {}
-  for token in value:gmatch("[^,%s]+") do out[#out + 1] = token:lower() end
+  for token in value:gmatch("[^,%s]+") do
+    out[#out + 1] = token:lower()
+  end
   return out
 end
 
@@ -110,7 +116,9 @@ function Response.copy(res: Types.Response): Types.Response
       headers[name] = value
     else
       local lines: mut {string} = {}
-      for i, line in ipairs(value) do lines[i] = line end
+      for i, line in ipairs(value) do
+        lines[i] = line
+      end
       headers[name] = lines
     end
   end
@@ -145,7 +153,9 @@ function Response.add_header(res: Types.Response, name: string, value: string)
       end
     end
     local have: mut {string:boolean} = {}
-    for _, token in ipairs(tokens(old)) do have[token] = true end
+    for _, token in ipairs(tokens(old)) do
+      have[token] = true
+    end
     if have["*"] == true then return end
     local add: mut {string} = {}
     for piece in value:gmatch("[^,%s]+") do
@@ -205,7 +215,9 @@ local function finish(res: Types.Response, opts: Types.ResponseOptions?): Types.
   if length ~= nil then res.length = length end
   local headers = opts.headers
   if headers ~= nil then
-    for name, value in pairs(headers) do put(res, name, value) end
+    for name, value in pairs(headers) do
+      put(res, name, value)
+    end
   end
   return res
 end
@@ -349,7 +361,9 @@ function Response.problem(status: integer, detail?: string, extra?: {string: Jso
   local reason = Server.reason(status)
   local body: mut {string: Json.Value} = { type = "about:blank", title = if reason ~= "" then reason else "Error" end }
   if extra ~= nil then
-    for name, value in pairs(extra) do body[name] = value end
+    for name, value in pairs(extra) do
+      body[name] = value
+    end
   end
   body["status"] = status
   if detail ~= nil then body["detail"] = detail end

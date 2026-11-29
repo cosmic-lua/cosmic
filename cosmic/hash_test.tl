@@ -314,7 +314,9 @@ end
 --- Bytes `first` through `last`, one of each in order.
 local function run_of(first: integer, last: integer): string
   local bytes: mut {string} = {}
-  for byte = first, last do bytes[#bytes + 1] = string.char(byte) end
+  for byte = first, last do
+    bytes[#bytes + 1] = string.char(byte)
+  end
   return table.concat(bytes)
 end
 
@@ -499,8 +501,12 @@ local siphash_vectors: {SipHash} = {
 
 local function test_siphash_matches_reference_vectors()
   local key, message = "", ""
-  for i = 0, 15 do key = key .. string.char(i) end
-  for i = 0, 299 do message = message .. string.char(i % 256) end
+  for i = 0, 15 do
+    key = key .. string.char(i)
+  end
+  for i = 0, 299 do
+    message = message .. string.char(i % 256)
+  end
   for _, case in ipairs(siphash_vectors) do
     for i, n in ipairs(siphash_lengths) do
       local got = Codec.hex(Hash.siphash(key, message:sub(1, n), case.options))
@@ -597,7 +603,9 @@ local function digesting(b: Bench.B, algorithm: Hash.Algorithm)
   local bytes = Rand.new(2026):bytes(MIB)
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Hash.digest(algorithm, bytes) end
+  for _ = 1, b.n do
+    local _ = Hash.digest(algorithm, bytes)
+  end
 end
 
 local function bench_sha256_1_mib(b: Bench.B) digesting(b, "sha256") end
@@ -609,12 +617,16 @@ local function bench_hmac_sha256_1_mib(b: Bench.B)
   local bytes = Rand.new(2026):bytes(MIB)
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Hash.hmac("sha256", "key", bytes) end
+  for _ = 1, b.n do
+    local _ = Hash.hmac("sha256", "key", bytes)
+  end
 end
 
 local function bench_siphash_1_mib(b: Bench.B)
   local bytes = Rand.new(2026):bytes(MIB)
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Hash.siphash(string.rep("k", 16), bytes) end
+  for _ = 1, b.n do
+    local _ = Hash.siphash(string.rep("k", 16), bytes)
+  end
 end

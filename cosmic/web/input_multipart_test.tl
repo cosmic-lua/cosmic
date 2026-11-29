@@ -306,7 +306,9 @@ end
 
 local function test_the_part_and_file_counts_are_capped(tmp: string)
   local text = ""
-  for i = 1, 4 do text = text .. field("f" .. tostring(i), "v") end
+  for i = 1, 4 do
+    text = text .. field("f" .. tostring(i), "v")
+  end
   local bad = refusal(body_of(text), { max_parts = 3 })
   assert(bad.status == 413 and first_error(bad).code == "too_many")
   local two = refusal(body_of(file("a", "a", "1"), file("b", "b", "2"), file("c", "c", "3")), { dir = tmp, max_files = 2 })
@@ -609,7 +611,9 @@ end
 local function test_a_long_filename_is_cut_to_its_last_component_in_linear_time(tmp: string)
   local name = ("a"):rep(3000) .. "/" .. ("b"):rep(3000) .. "/c.txt"
   local parts: mut {string} = {}
-  for i = 1, 100 do parts[i] = file("f", name, "data") end
+  for i = 1, 100 do
+    parts[i] = file("f", name, "data")
+  end
   local start = Clock.monotonic_ns()
   local names: mut {string} = {}
   post(body_of(table.concat(parts)), function(req: Web.Request): Web.Response
@@ -617,7 +621,9 @@ local function test_a_long_filename_is_cut_to_its_last_component_in_linear_time(
     local invalid = read.invalid
     local value = read.value
     assert(value ~= nil, if invalid ~= nil then invalid.message else "no value" end)
-    for _, up in ipairs(uploads(value, "f")) do names[#names + 1] = up.filename end
+    for _, up in ipairs(uploads(value, "f")) do
+      names[#names + 1] = up.filename
+    end
     return Web.empty()
   end)
   local took = Clock.monotonic_ns() - start

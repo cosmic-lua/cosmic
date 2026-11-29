@@ -209,7 +209,9 @@ local function values_of(text: string): mut {string: Json.Value}?
   local value, _ = Json.decode_object(text, { max_depth = Session.MAX_DEPTH, null_value = Json.null })
   if value == nil then return nil end
   local out: mut {string: Json.Value} = {}
-  for key, entry in pairs(value) do out[key] = entry end
+  for key, entry in pairs(value) do
+    out[key] = entry
+  end
   return out
 end
 
@@ -247,10 +249,16 @@ end
 local function apply(values: {string: Json.Value}, changes: Session.Changes): {string: Json.Value}
   local out: mut {string: Json.Value} = {}
   if changes.cleared ~= true then
-    for key, value in pairs(values) do out[key] = value end
+    for key, value in pairs(values) do
+      out[key] = value
+    end
   end
-  for key, value in pairs(changes.set) do out[key] = value end
-  for _, key in ipairs(changes.removed) do out[key] = nil end
+  for key, value in pairs(changes.set) do
+    out[key] = value
+  end
+  for _, key in ipairs(changes.removed) do
+    out[key] = nil
+  end
   return out
 end
 
@@ -396,7 +404,9 @@ function SessionSqlite.list(store: Session.Store, now: integer, opts?: SessionSq
       format(INFO_COLUMNS, b.table, where, #params), params)
   if rows == nil then return nil, Failure.within(why, "sessions") end
   local out: mut {SessionSqlite.Info} = {}
-  for _, row in ipairs(rows) do out[#out + 1] = info_of(row) end
+  for _, row in ipairs(rows) do
+    out[#out + 1] = info_of(row)
+  end
   return out
 end
 
@@ -421,7 +431,9 @@ end
 local function scoped(sql: string, params: {Sqlite.Value}, subject?: string): string, {Sqlite.Value}
   if subject == nil then return sql, params end
   local out: mut {Sqlite.Value} = {}
-  for _, value in ipairs(params) do out[#out + 1] = value end
+  for _, value in ipairs(params) do
+    out[#out + 1] = value
+  end
   out[#out + 1] = { text = subject }
   return ("%s AND subject = ?%d"):format(sql, #out), out
 end
@@ -493,7 +505,9 @@ CREATE INDEX IF NOT EXISTS %s_subject ON %s (subject) WHERE subject IS NOT NULL;
     local columns, columns_why = db:rows(("PRAGMA table_info(%s)"):format(name))
     if columns == nil then return nil, columns_why end
     local have: mut {string: boolean} = {}
-    for _, column in ipairs(columns) do have[column:text(2)] = true end
+    for _, column in ipairs(columns) do
+      have[column:text(2)] = true
+    end
     for _, added in ipairs(ADDED) do
       local column, kind = assert(added[1]), assert(added[2])
       if have[column] == nil then

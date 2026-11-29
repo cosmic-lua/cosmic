@@ -52,7 +52,9 @@ function Example.guard()
     end
     running = still
   end
-  for _, h in ipairs(running) do assert(h:close()) end
+  for _, h in ipairs(running) do
+    assert(h:close())
+  end
 end
 
 --- A supervisor that reports what it was running when a signal
@@ -97,7 +99,9 @@ function Example.supervisor()
     report[#report + 1] = assert(names[h]) .. " interrupted"
   end
   local caught = assert(guard:release())
-  for _, line in ipairs(report) do print(line) end
+  for _, line in ipairs(report) do
+    print(line)
+  end
   -- A program would exit with this status, as a shell's does for a
   -- command a signal ended.
   local status = if caught ~= 0 then 128 + caught else 0 end

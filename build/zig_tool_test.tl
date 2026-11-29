@@ -237,7 +237,9 @@ local function test_boot_refuses_an_install_prefix_that_would_name_another_lock(
       { "build", "sanitized", "--prefix=" .. tmp .. "/other" },
       { "build", "boot", "-p", tmp .. "/other" } }) do
     local words = { "--standalone", script }
-    for _, word in ipairs(args) do words[#words + 1] = word end
+    for _, word in ipairs(args) do
+      words[#words + 1] = word
+    end
     local started = Test.cosmic(words, {
       env = { COSMIC_ZIG = tmp .. "/zig-for-test" },
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),

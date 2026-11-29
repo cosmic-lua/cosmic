@@ -68,7 +68,9 @@ local METHOD <const> = "^[A-Z][A-Z0-9_-]*$"
 local function path_of(segments: {string}, slash: boolean): string
   if #segments == 0 then return "/" end
   local escaped: mut {string} = {}
-  for i, segment in ipairs(segments) do escaped[i] = Url.escape(segment) end
+  for i, segment in ipairs(segments) do
+    escaped[i] = Url.escape(segment)
+  end
   return "/" .. table.concat(escaped, "/") .. (if slash then "/" else "" end)
 end
 
@@ -223,8 +225,12 @@ end
 --- The segments of the prefix of the router built so far plus `segments`.
 local function joined(prefix: {string}, segments: {Types.Segment}): {Types.Segment}
   local out: mut {Types.Segment} = {}
-  for i, text in ipairs(prefix) do out[i] = { kind = "literal", text = text } end
-  for _, segment in ipairs(segments) do out[#out + 1] = segment end
+  for i, text in ipairs(prefix) do
+    out[i] = { kind = "literal", text = text }
+  end
+  for _, segment in ipairs(segments) do
+    out[#out + 1] = segment
+  end
   return out
 end
 
@@ -273,8 +279,12 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   local full_segments = joined(ctx.prefix, segments)
   local full_pattern = pattern_text(full_segments, slash)
   local stack: mut {Types.Middleware} = {}
-  for _, mw in ipairs(ctx.chain) do stack[#stack + 1] = mw end
-  for _, mw in ipairs(route.middleware or {}) do stack[#stack + 1] = mw end -- checked: condition_type, literal_needs_type
+  for _, mw in ipairs(ctx.chain) do
+    stack[#stack + 1] = mw
+  end
+  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type, literal_needs_type
+    stack[#stack + 1] = mw
+  end
   local handler = Middleware.compose(stack, assert(route.handler))
   local full_name = if route.name ~= "" then ctx.name_prefix .. route.name else "" end
   local info: Types.RouteInfo = { name = full_name, pattern = full_pattern, methods = route.methods }
@@ -369,7 +379,9 @@ local class Built is Types.Router
     end
     if query ~= nil and next(query) ~= nil then
       local names: mut {string} = {}
-      for key in pairs(query) do names[#names + 1] = key end
+      for key in pairs(query) do
+        names[#names + 1] = key
+      end
       table.sort(names)
       local entries: mut {Url.Pair} = {}
       for _, key in ipairs(names) do
@@ -403,8 +415,12 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
   local full_segments = joined(ctx.prefix, segments)
   local full_prefix = pattern_text(full_segments, false)
   local own: mut {Types.Middleware} = {}
-  for _, mw in ipairs(ctx.chain) do own[#own + 1] = mw end
-  for _, mw in ipairs(route.middleware or {}) do own[#own + 1] = mw end -- checked: condition_type, literal_needs_type
+  for _, mw in ipairs(ctx.chain) do
+    own[#own + 1] = mw
+  end
+  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type, literal_needs_type
+    own[#own + 1] = mw
+  end
   if route.name ~= "" and route.name:find(":", 1, true) ~= nil then
     refuse(what, "a mount's name holds no ':'")
   end
@@ -415,8 +431,12 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
       pattern = if full_prefix == "/" then "/*" else full_prefix .. "/*" end, methods = {} }
   else
     local inner_prefix: mut {string} = {}
-    for i, text in ipairs(ctx.prefix) do inner_prefix[i] = text end
-    for _, part in ipairs(segments) do inner_prefix[#inner_prefix + 1] = part.text end
+    for i, text in ipairs(ctx.prefix) do
+      inner_prefix[i] = text
+    end
+    for _, part in ipairs(segments) do
+      inner_prefix[#inner_prefix + 1] = part.text
+    end
     local inner: Router.Context = {
       policy = ctx.policy, terminal = ctx.terminal, miss = Middleware.compose(own, ctx.terminal),
       chain = own,
@@ -524,7 +544,9 @@ end
 --- GET, OPTIONS always.
 local function allow_of(verbs: {string:boolean}): string
   local list: mut {string} = {}
-  for method in pairs(verbs) do list[#list + 1] = method end
+  for method in pairs(verbs) do
+    list[#list + 1] = method
+  end
   if verbs["GET"] == true and verbs["HEAD"] ~= true then list[#list + 1] = "HEAD" end
   if verbs["OPTIONS"] ~= true then list[#list + 1] = "OPTIONS" end
   table.sort(list)
@@ -534,7 +556,9 @@ end
 --- The methods handled at `methods`.
 local function verbs_of(methods: Types.Methods): {string:boolean}
   local verbs: mut {string:boolean} = {}
-  for method in pairs(methods.by_method) do verbs[method] = true end
+  for method in pairs(methods.by_method) do
+    verbs[method] = true
+  end
   return verbs
 end
 

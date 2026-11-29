@@ -199,7 +199,9 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
     if mine == nil then
       return nil, mine_trouble
     end
-    for _, member in ipairs(mine) do own[last_name(member.source_symbol)] = true end
+    for _, member in ipairs(mine) do
+      own[last_name(member.source_symbol)] = true
+    end
   end
   local inherited = if (entry.kind == "record" or entry.kind == "interface") then "inherited " else "" end
   local fields: mut {string} = {}
@@ -239,7 +241,9 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
     if #rows > 0 then
       if #lines > 0 then lines[#lines + 1] = "" end
       lines[#lines + 1] = "  " .. title
-      for _, row in ipairs(rows) do lines[#lines + 1] = row end
+      for _, row in ipairs(rows) do
+        lines[#lines + 1] = row
+      end
     end
   end
   emit(inherited .. "values:", values)
@@ -374,7 +378,9 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
   -- a colon, after the run of indented or fenced blocks it introduces
   -- (an example), or else the next block, so the two stay together.
   local text_lines: mut {string} = {}
-  for line in String.lines(link_text.unlinked(entry.text)) do text_lines[#text_lines + 1] = line end
+  for line in String.lines(link_text.unlinked(entry.text)) do
+    text_lines[#text_lines + 1] = line
+  end
   local function code_at(from: integer): boolean
     for j = from, #text_lines do
       local text_line = text_lines[j]
@@ -395,7 +401,9 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
         hold = true
       elseif not (hold and code_at(at + 1)) then
         lines[#lines + 1] = ""
-        for _, row in ipairs(index) do lines[#lines + 1] = row end
+        for _, row in ipairs(index) do
+          lines[#lines + 1] = row
+        end
         placed = true
       end
     end
@@ -404,7 +412,9 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
   end
   if not placed then
     if entry.text ~= "" then lines[#lines + 1] = "" end
-    for _, row in ipairs(index) do lines[#lines + 1] = row end
+    for _, row in ipairs(index) do
+      lines[#lines + 1] = row
+    end
   end
   if entry.symbol ~= "" and (entry.kind == "record" or entry.kind == "interface" or
       entry.kind == "enum") then
@@ -434,7 +444,9 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
     return nil, inherited_trouble
   end
   if #inherited > 0 and lines[#lines] ~= "" then lines[#lines + 1] = "" end
-  for _, line in ipairs(inherited) do lines[#lines + 1] = line end
+  for _, line in ipairs(inherited) do
+    lines[#lines + 1] = line
+  end
   -- What a command's help says is data ([`cosmic.doc.types.Command`]), not prose: shown under its field in the order its help
   -- shows it, and searched by `by_help` in [`cosmic.doc.resolve`].
   local command = command_of(view, entry)
@@ -448,7 +460,9 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
       end
     end
     if about ~= nil and about ~= "" then
-      for line in String.lines(about) do lines[#lines + 1] = "  " .. line end
+      for line in String.lines(about) do
+        lines[#lines + 1] = "  " .. line
+      end
     end
     if options ~= nil then
       lines[#lines + 1] = "  options:"

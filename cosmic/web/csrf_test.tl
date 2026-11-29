@@ -28,7 +28,9 @@ local function memory_store(): Session.Store
       local row = rows[token]
       if row == nil or row.expires <= now then return false end
       local values: mut {string: Json.Value} = {}
-      for k, v in pairs(row.values) do values[k] = v end
+      for k, v in pairs(row.values) do
+        values[k] = v
+      end
       return { values = values, created = row.created, expires = row.expires }
     end,
     save = function(_self: Session.Store, previous: string, data: Session.Data, changes: Session.Changes,
@@ -40,7 +42,9 @@ local function memory_store(): Session.Store
         rows[previous] = nil
       end
       local values: mut {string: Json.Value} = {}
-      for k, v in pairs(data.values) do values[k] = v end
+      for k, v in pairs(data.values) do
+        values[k] = v
+      end
       rows[id] = { values = values, created = data.created, expires = data.expires }
       return id
     end,
@@ -109,7 +113,9 @@ local function make_app(opts?: Csrf.Options, spec?: Web.AppSpec): Web.App
       if got.invalid ~= nil then return Web.text("invalid", { status = 400 }) end
       local multipart = assert(got.value)
       local count = 0
-      for _ in pairs(multipart.files) do count = count + 1 end
+      for _ in pairs(multipart.files) do
+        count = count + 1
+      end
       return Web.text(("name=%s files=%d"):format((multipart.fields.by_name["name"] or { "-" })[1], count))
     end),
   }
@@ -371,7 +377,9 @@ local function test_the_refusal_is_a_403_that_says_why_without_the_token()
   assert(htmx.status == 403 and htmx.body:find("reload the page", 1, true) ~= nil, htmx.body)
   assert(#lines >= 3 and lines[1]:find("csrf: refused POST /do (origin)", 1, true), lines[1])
   assert(not lines[1]:find("\1", 1, true), "a control byte of the client's is not written")
-  for _, line in ipairs(lines) do assert(not line:find(token, 1, true)) end
+  for _, line in ipairs(lines) do
+    assert(not line:find(token, 1, true))
+  end
   local with = client:post("/do", { headers = { ["X-CSRF-Token"] = token .. "x" } })
   assert(with.status == 403)
   for _, line in ipairs(lines) do

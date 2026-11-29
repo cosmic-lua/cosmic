@@ -246,7 +246,9 @@ local function server_hello(hello: string, version: integer): string
   at = at + 1 + id_length
   local suites_length = string.unpack(">I2", hello, at)
   local offered: mut {integer: boolean} = {}
-  for i = at + 2, at + 1 + suites_length, 2 do offered[string.unpack(">I2", hello, i)] = true end
+  for i = at + 2, at + 1 + suites_length, 2 do
+    offered[string.unpack(">I2", hello, i)] = true
+  end
   local suite = 0
   for _, ecdhe in ipairs({ 0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8 }) do
     if suite == 0 and offered[ecdhe] == true then suite = ecdhe end

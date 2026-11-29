@@ -151,7 +151,9 @@ local function test_bootstrap_and_runtime_resolve_the_same_directory(tmp: string
   local root, home = project(tmp)
   for _, words in ipairs({ { root }, { "--prepare", root } } as {{string}}) do -- checked: cast_refused
     local argv = { "--standalone", script }
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     local started = Test.cosmic(argv, {
       cwd = tmp, env = { COSMIC_BUILD_HOME = home }, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(30),
@@ -177,7 +179,9 @@ local function test_bootstrap_refuses_missing_and_extra_roots(tmp: string)
   assert(Fs.write(script, (assert(Fs.read("build/paths.tl")))))
   for _, words in ipairs({ {}, { tmp, tmp }, { "--prepare" }, { "--prepare", tmp, tmp } } as {{string}}) do -- checked: cast_refused, literal_needs_type
     local argv = { "--standalone", script }
-    for _, word in ipairs(words) do argv[#argv + 1] = word end
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
     local started = Test.cosmic(argv, {
       env = {}, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),
     })

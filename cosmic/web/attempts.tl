@@ -167,8 +167,12 @@ local class Tracked is Attempts.Limiter
   --- `max_keys / 8` of them.
   function make_room(self, now: integer)
     local keys: mut {string} = {}
-    for key in pairs(self.times) do keys[#keys + 1] = key end
-    for _, key in ipairs(keys) do self:live(key, now) end
+    for key in pairs(self.times) do
+      keys[#keys + 1] = key
+    end
+    for _, key in ipairs(keys) do
+      self:live(key, now)
+    end
     if self.count < self.max_keys then return end
     local newest: mut {string: integer} = {}
     local held: mut {string} = {}
@@ -209,7 +213,9 @@ local class Tracked is Attempts.Limiter
       self.count = self.count + 1
     else
       local from = math.max(1, #list - self.limit + 2)
-      for i = from, #list do kept[#kept + 1] = assert(list[i]) end
+      for i = from, #list do
+        kept[#kept + 1] = assert(list[i])
+      end
     end
     kept[#kept + 1] = now
     self.times[key] = kept

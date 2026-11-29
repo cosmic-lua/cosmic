@@ -213,14 +213,18 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
   for _, cap in ipairs(Sandbox.caps(merged)) do
     grants[#grants + 1] = { at_most = cap.at_most, letters = cap.letters }
   end
-  for _, promise in ipairs(promises) do grants[#grants + 1] = { calls = promise } end
+  for _, promise in ipairs(promises) do
+    grants[#grants + 1] = { calls = promise }
+  end
   for _, target in ipairs(Sandbox.connects(merged)) do
     grants[#grants + 1] = { connect = target }
   end
   for _, address in ipairs(Sandbox.loopback(merged)) do
     grants[#grants + 1] = { loopback = address }
   end
-  for _, name in ipairs(Sandbox.env(merged)) do grants[#grants + 1] = { env = name } end
+  for _, name in ipairs(Sandbox.env(merged)) do
+    grants[#grants + 1] = { env = name }
+  end
   if core ~= nil and program ~= nil then
     grants[#grants + 1] = { path = core, letters = "rx" }
     grants[#grants + 1] = { path = program, letters = "r" }
@@ -249,7 +253,9 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   local base = set.base
   local argv: mut {string} = {}
-  for _, word in ipairs(set.argv) do argv[#argv + 1] = word end
+  for _, word in ipairs(set.argv) do
+    argv[#argv + 1] = word
+  end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
@@ -343,8 +349,12 @@ local function answer_of(lines: Stream.Lines, writer: Stream.Writer, id: integer
     done = true
     -- Shielded: a cancelled run (a timeout, a stop) still waits for the calls it served to end.
     Poll.shielded(function()
-      for _, task in ipairs(serving) do task:cancel() end
-      for _, task in ipairs(serving) do local _, _ = task:join() end
+      for _, task in ipairs(serving) do
+        task:cancel()
+      end
+      for _, task in ipairs(serving) do
+        local _, _ = task:join()
+      end
     end)
   end)
   local got = answer
@@ -533,7 +543,9 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
       return nil, Failure.new("worker: its output has no end; the worker was ended, and the next run starts a new one")
     end
     local with: mut {string: Json.Value} = {}
-    for k, v in pairs(got) do with[k] = v end
+    for k, v in pairs(got) do
+      with[k] = v
+    end
     local total = output.dropped + #output.kept
     if total <= Worker.OUTPUT_BYTES then
       with["output"] = String.as_utf8(output.kept)
@@ -593,7 +605,9 @@ function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: 
   for at, word in ipairs(given) do
     if at > 1 and at <= kept then argv[#argv + 1] = word end
   end
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   local base = set.base
   return Child.run(argv, { cwd = cwd, stdin = "null", stdout = "capture", stderr = "stdout", policy = held,
     timeout_ns = timeout_ns or Child.FOREVER, env = if base ~= nil then base.env else nil end,

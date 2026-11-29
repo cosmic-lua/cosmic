@@ -209,7 +209,9 @@ end
 
 local function test_draft_ids_reads_a_page_and_says_where_the_drafts_end()
   local full: mut {string} = {}
-  for i = 1, 98 do full[#full + 1] = release(10 + i, "next-x" .. tostring(i), true) end
+  for i = 1, 98 do
+    full[#full + 1] = release(10 + i, "next-x" .. tostring(i), true)
+  end
   full[#full + 1] = release(2, tag, true)
   full[#full + 1] = release(3, tag, true)
   local found = Prerelease.draft_ids(array_of(full), tag)
@@ -559,7 +561,9 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
   end
   if (rest:match("^compare/%x+%.%.%.main$") and method == "GET") == true then
     local files: mut {string} = {}
-    for _, name in ipairs(r.compare) do files[#files + 1] = json({ filename = name }) end
+    for _, name in ipairs(r.compare) do
+      files[#files + 1] = json({ filename = name })
+    end
     return reply(200, '{"status":"ahead","files":' .. array_of(files) .. "}"), ""
   end
   if rest == "git/refs" and method == "POST" then
@@ -675,7 +679,9 @@ end
 
 local function staged(r: Repo): {string:string}
   local assets: mut {string:string} = {}
-  for _, name in ipairs(Prerelease.assets()) do assets[name] = read(r.release .. "/" .. name) end
+  for _, name in ipairs(Prerelease.assets()) do
+    assets[name] = read(r.release .. "/" .. name)
+  end
   return assets
 end
 
@@ -707,7 +713,9 @@ local function test_publish_tags_the_commit_by_its_committer_date(tmp: string)
   local made = "20261019-" .. commit
   assert(publish(r) == "prerelease published and verified: " .. made)
   assert(r.tags[made] == commit and r.tags[tag] == nil)
-  for _, rel in ipairs(r.releases) do assert(rel.tag == made and not rel.tag:find("^next%-")) end
+  for _, rel in ipairs(r.releases) do
+    assert(rel.tag == made and not rel.tag:find("^next%-"))
+  end
   -- The day is the commit's, not the run's: the same commit gives the same tag.
   r.temp = tmp .. "/rerun"
   assert(Fs.mkdirs(r.temp))
@@ -809,7 +817,9 @@ local function test_publish_resumes_a_draft_uploading_only_what_is_missing(tmp: 
   assert(count(r, "POST") == 0)
   assert(not rel.draft)
   local data: mut {string:string} = {}
-  for _, asset in ipairs(rel.assets) do data[asset.name] = asset.data end
+  for _, asset in ipairs(rel.assets) do
+    data[asset.name] = asset.data
+  end
   assert(data["source.json"] == earlier)
   assert(data["cosmic"] == released)
   assert(data["SHA256SUMS"] == read(r.release .. "/SHA256SUMS"))

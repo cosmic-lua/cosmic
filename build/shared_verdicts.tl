@@ -271,7 +271,9 @@ local function packed(hits: string, known: mut {string:string}, rows: {string:Re
         for first_digits, more_digits in lines:gmatch("(%d+)%+?(%d*)") do
           local first = math.tointeger(tonumber(first_digits)) or 0
           local final = if more_digits == "" then first else first + (math.tointeger(tonumber(more_digits)) or 0) end
-          for line = first, final do numbers[#numbers + 1] = line end
+          for line = first, final do
+            numbers[#numbers + 1] = line
+          end
         end
         return distances(path, numbers)
       end)
@@ -546,7 +548,9 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
     end
     local stored = owed.stores or {}
     local addresses: mut {string} = {}
-    for address in pairs(stored) do addresses[#addresses + 1] = address end
+    for address in pairs(stored) do
+      addresses[#addresses + 1] = address
+    end
     table.sort(addresses)
     -- A digest here that differs from the run's for the same address
     -- was reported by the run as an error ([`build.test_key`]'s

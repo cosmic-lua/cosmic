@@ -56,7 +56,9 @@ end
 --- Each command of `command`, itself first, by its name ("tailscale file send").
 local function walk(name: string, command: Flags.Command, out: mut {string:Flags.Command})
   out[name] = command
-  for sub, inner in pairs(command.subcommands or {}) do walk(name .. " " .. sub, inner, out) end
+  for sub, inner in pairs(command.subcommands or {}) do
+    walk(name .. " " .. sub, inner, out)
+  end
 end
 
 local function commands(): {string:Flags.Command}

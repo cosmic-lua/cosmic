@@ -368,7 +368,9 @@ local function test_the_carried_database_holds_the_documentation_of_the_public_m
 
   local function listed(sql: string): string
     local out: mut {string} = {}
-    for _, row in ipairs(rows_of(path, sql)) do out[#out + 1] = (row:as_text(1) or "") end
+    for _, row in ipairs(rows_of(path, sql)) do
+      out[#out + 1] = (row:as_text(1) or "")
+    end
     return table.concat(out, " ")
   end
   local internal = rows_of(support.build_dir(tmp) .. "/cosmic.db",
@@ -471,7 +473,9 @@ local function test_each_program_carries_only_what_its_main_requires(tmp: string
   assert(Fs.write(path, database))
   local function listed(sql: string): string
     local out: mut {string} = {}
-    for _, row in ipairs(rows_of(path, sql)) do out[#out + 1] = (row:as_text(1) or "") end
+    for _, row in ipairs(rows_of(path, sql)) do
+      out[#out + 1] = (row:as_text(1) or "")
+    end
     return table.concat(out, " ")
   end
   local modules = listed("SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' ORDER BY path")
@@ -1687,7 +1691,9 @@ end
 --- What the built till prints for `words`, and its exit status.
 local function till(tmp: string, words: {string}): Child.Result
   local argv: mut {string} = { support.build_dir(tmp) .. "/bin/till" }
-  for _, word in ipairs(words) do argv[#argv + 1] = word end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   return (assert(Child.run(argv, { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
 end
 

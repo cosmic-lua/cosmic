@@ -138,7 +138,9 @@ end
 local function test_messages_around_a_block_round_trip()
   local v = sunscreen
   local bytes: mut {string} = {}
-  for i = 1, 4096 do bytes[i] = string.char((i * 7 + i // 256) % 256) end
+  for i = 1, 4096 do
+    bytes[i] = string.char((i * 7 + i // 256) % 256)
+  end
   local long = table.concat(bytes)
   for _, length in ipairs({ 0, 1, 15, 16, 17, 63, 64, 65, 4096 }) do
     local message = long:sub(1, length)
@@ -170,7 +172,9 @@ end
 --- Two keys no test's vector shares: bytes 0 to 31 and 32 to 63.
 local function channel_keys(): string, string
   local bytes: mut {string} = {}
-  for i = 1, 64 do bytes[i] = string.char(i - 1) end
+  for i = 1, 64 do
+    bytes[i] = string.char(i - 1)
+  end
   local all = table.concat(bytes)
   return all:sub(1, 32), all:sub(33)
 end
@@ -345,12 +349,16 @@ local function bench_seal_chacha20_1_mib(b: Bench.B)
   local bytes = Rand.new(2026):bytes(MIB)
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Cipher.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, bytes) end
+  for _ = 1, b.n do
+    local _ = Cipher.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, bytes)
+  end
 end
 
 local function bench_open_chacha20_1_mib(b: Bench.B)
   local sealed = Cipher.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, Rand.new(2026):bytes(MIB))
   b.bytes = MIB
   b.reset()
-  for _ = 1, b.n do local _ = Cipher.open("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, sealed)! end
+  for _ = 1, b.n do
+    local _ = Cipher.open("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, sealed)!
+  end
 end

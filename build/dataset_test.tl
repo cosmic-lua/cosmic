@@ -196,7 +196,9 @@ end
 
 local function test_too_many_columns_says_the_limit_and_the_count()
   local row: dataset.Row = {}
-  for index = 1, 1999 do row["k" .. tostring(index)] = index end -- checked: view_written
+  for index = 1, 1999 do
+    row["k" .. tostring(index)] = index -- checked: view_written
+  end
   local db = memory()
   assert(dataset.load(db, "t", { row }), "1999 keys and `_json` are 2000 columns")
   row.extra = 1 -- checked: map_field

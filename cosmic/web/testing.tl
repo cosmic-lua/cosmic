@@ -125,7 +125,9 @@ local type Response = Types.TestResponse
 --- Every name of `table`, sorted.
 local function sorted_names<V>(table_: {string:V}): {string}
   local names: mut {string} = {}
-  for name in pairs(table_) do names[#names + 1] = name end
+  for name in pairs(table_) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   return names
 end
@@ -138,7 +140,9 @@ local function pairs_of(values: {string: string | {string}}): {Url.Pair}
     if value is string then
       out[#out + 1] = { name = name, value = value }
     elseif value ~= nil then
-      for _, each in ipairs(value) do out[#out + 1] = { name = name, value = each } end
+      for _, each in ipairs(value) do
+        out[#out + 1] = { name = name, value = each }
+      end
     end
   end
   return out
@@ -181,7 +185,9 @@ local function prepare(method: string, path: string, opts: Options): Prepared
     if extra ~= "" then query = (if query == "" then extra else query .. "&" .. extra end) end
   end
   local headers: mut {string:string} = { host = "testserver" }
-  for name, value in pairs(opts.headers or {}) do headers[name:lower()] = value end
+  for name, value in pairs(opts.headers or {}) do
+    headers[name:lower()] = value
+  end
   local body = ""
   local form, json, raw = opts.form, opts.json, opts.body
   if form ~= nil then
@@ -212,7 +218,9 @@ local REDIRECT <const>: {integer:boolean} = {
 local class Answered is Types.TestResponse
   function header_list(self, name: string): {string}
     local out: mut {string} = {}
-    for i, line in ipairs(self.lines[name:lower()] or {}) do out[i] = line end
+    for i, line in ipairs(self.lines[name:lower()] or {}) do
+      out[i] = line
+    end
     return out
   end
 
@@ -330,7 +338,9 @@ local function lines_of(reply: Reply): mut {HeaderLine}
     if value is string then
       out[#out + 1] = { name = name, value = value }
     elseif value ~= nil then
-      for _, each in ipairs(value) do out[#out + 1] = { name = name, value = each } end
+      for _, each in ipairs(value) do
+        out[#out + 1] = { name = name, value = each }
+      end
     end
   end
   return out
@@ -356,7 +366,9 @@ local function send(client: Testing.Client, method: string, path: string, opts: 
   if client.scheme == "https" and prepared.headers["x-forwarded-proto"] == nil then
     prepared.headers["x-forwarded-proto"] = "https"
   end
-  for name, value in pairs(opts.cookies or {}) do cookies[name] = value end
+  for name, value in pairs(opts.cookies or {}) do
+    cookies[name] = value
+  end
   if next(cookies) ~= nil then
     local list: mut {string} = {}
     for _, name in ipairs(sorted_names(cookies)) do

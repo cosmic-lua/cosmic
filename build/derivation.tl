@@ -264,7 +264,9 @@ function derivation.packed_parses(db: Sqlite.Handle,
   local widths, widths_trouble = derivation.table_widths(db)
   if widths == nil then return nil, widths_trouble end
   local hashes: mut {string} = {}
-  for _, source in ipairs(sources) do hashes[#hashes + 1] = source.source_hash end
+  for _, source in ipairs(sources) do
+    hashes[#hashes + 1] = source.source_hash
+  end
   local list = { text(json_list(hashes)) }
   local chosen = "WHERE source_hash IN (SELECT value FROM json_each(?1)) " ..
     "AND source_hash IN (SELECT source_hash FROM parsed)"

@@ -193,7 +193,9 @@ end
 
 local function bytes(n: integer): Bytes
   local made: Bytes = { n = n, at = {} }
-  for i = 1, n do made.at[i] = 0 end
+  for i = 1, n do
+    made.at[i] = 0
+  end
   return made
 end
 
@@ -227,7 +229,9 @@ local function field(): Field
     log[x] = i
     x = multiply(x, 2)
   end
-  for i = 255, 509 do exp[i] = exp[i - 255] or 0 end
+  for i = 255, 509 do
+    exp[i] = exp[i - 255] or 0
+  end
   return { exp = exp, log = log }
 end
 
@@ -263,9 +267,13 @@ local function remainder(data: Bytes, div: Bytes): Bytes
   local result = bytes(div.n)
   for k = 1, data.n do
     local factor = byte_at(data, k) ~ byte_at(result, 1)
-    for i = 1, div.n - 1 do result.at[i] = byte_at(result, i + 1) end
+    for i = 1, div.n - 1 do
+      result.at[i] = byte_at(result, i + 1)
+    end
     result.at[div.n] = 0
-    for i = 1, div.n do result.at[i] = byte_at(result, i) ~ times(byte_at(div, i), factor) end
+    for i = 1, div.n do
+      result.at[i] = byte_at(result, i) ~ times(byte_at(div, i), factor)
+    end
   end
   return result
 end
@@ -296,7 +304,9 @@ local function alignments(version: integer, size: integer): {integer}
   local count = version // 7 + 2
   local step = (version * 8 + count * 3 + 5) // (count * 4 - 4) * 2
   local result: mut {integer} = { 6 }
-  for i = count - 2, 0, -1 do result[#result + 1] = size - 7 - i * step end
+  for i = count - 2, 0, -1 do
+    result[#result + 1] = size - 7 - i * step
+  end
   return result
 end
 
@@ -325,16 +335,26 @@ end
 local function format_bits(g: Grid, s: Shape, mask: integer)
   local data = (s.format << 3) | mask
   local rem = data
-  for _ = 1, 10 do rem = (rem << 1) ~ ((rem >> 9) * 0x537) end
+  for _ = 1, 10 do
+    rem = (rem << 1) ~ ((rem >> 9) * 0x537)
+  end
   local bits = ((data << 10) | rem) ~ 0x5412
   local function bit(i: integer): boolean return ((bits >> i) & 1) ~= 0 end
-  for i = 0, 5 do set(g, 8, i, bit(i)) end
+  for i = 0, 5 do
+    set(g, 8, i, bit(i))
+  end
   set(g, 8, 7, bit(6))
   set(g, 8, 8, bit(7))
   set(g, 7, 8, bit(8))
-  for i = 9, 14 do set(g, 14 - i, 8, bit(i)) end
-  for i = 0, 7 do set(g, g.size - 1 - i, 8, bit(i)) end
-  for i = 8, 14 do set(g, 8, g.size - 15 + i, bit(i)) end
+  for i = 9, 14 do
+    set(g, 14 - i, 8, bit(i))
+  end
+  for i = 0, 7 do
+    set(g, g.size - 1 - i, 8, bit(i))
+  end
+  for i = 8, 14 do
+    set(g, 8, g.size - 15 + i, bit(i))
+  end
   set(g, 8, g.size - 8, true)
 end
 
@@ -343,7 +363,9 @@ end
 local function version_bits(g: Grid, version: integer)
   if version < 7 then return end
   local rem = version
-  for _ = 1, 12 do rem = (rem << 1) ~ ((rem >> 11) * 0x1F25) end
+  for _ = 1, 12 do
+    rem = (rem << 1) ~ ((rem >> 11) * 0x1F25)
+  end
   local bits = (version << 12) | rem
   for i = 0, 17 do
     local dark = ((bits >> i) & 1) ~= 0
@@ -376,7 +398,9 @@ local function function_patterns(g: Grid, version: integer, s: Shape)
     for j, py in ipairs(positions) do
       if not ((i == 1 and j == 1) or (i == 1 and j == last) or (i == last and j == 1)) then
         for dy = -2, 2 do
-          for dx = -2, 2 do set(g, px + dx, py + dy, math.max(math.abs(dx), math.abs(dy)) ~= 1) end
+          for dx = -2, 2 do
+            set(g, px + dx, py + dy, math.max(math.abs(dx), math.abs(dy)) ~= 1)
+          end
         end
       end
     end
@@ -444,7 +468,9 @@ local function penalty(g: Grid): integer
   local function h(i: integer): integer return history[i] or 0 end
   local function push(length: integer)
     if h(1) == 0 then length = length + n end -- the quiet zone before the line
-    for i = 7, 2, -1 do history[i] = h(i - 1) end
+    for i = 7, 2, -1 do
+      history[i] = h(i - 1)
+    end
     history[1] = length
   end
   -- How many finder-like patterns end at the light run just pushed: 0 to 2.
@@ -456,7 +482,9 @@ local function penalty(g: Grid): integer
   end
   for pass = 1, 2 do
     for a = 0, n - 1 do
-      for i = 1, 7 do history[i] = 0 end
+      for i = 1, 7 do
+        history[i] = 0
+      end
       local colour, run = false, 0
       for b = 0, n - 1 do
         local here = if pass == 1 then is_dark(g, b, a) else is_dark(g, a, b) end
@@ -509,13 +537,19 @@ local function interleave(data: Bytes, version: integer, s: Shape): Bytes
   for i = 0, blocks_n - 1 do
     local length = short_len - ecc_len + (if i < short_blocks then 0 else 1 end)
     local block = bytes(length)
-    for j = 1, length do block.at[j] = byte_at(data, k + j - 1) end
+    for j = 1, length do
+      block.at[j] = byte_at(data, k + j - 1)
+    end
     k = k + length
     local ecc = remainder(block, div)
     local whole = bytes(short_len + 1)
-    for j = 1, length do whole.at[j] = byte_at(block, j) end
+    for j = 1, length do
+      whole.at[j] = byte_at(block, j)
+    end
     local at = length + (if i < short_blocks then 1 else 0 end)
-    for j = 1, ecc.n do whole.at[at + j] = byte_at(ecc, j) end
+    for j = 1, ecc.n do
+      whole.at[at + j] = byte_at(ecc, j)
+    end
     blocks[i + 1] = whole
   end
   local all = bytes(raw)
@@ -569,7 +603,9 @@ local function encode_text(text: string, options?: Qr.Options): Qr.Code?, string
   end
   put(4, 4)
   put(#text, count_bits(version))
-  for i = 1, #text do put(text:byte(i) or 0, 8) end
+  for i = 1, #text do
+    put(text:byte(i) or 0, 8)
+  end
   put(0, math.min(4, capacity * 8 - nbits))
   put(0, (8 - nbits % 8) % 8)
   local pad = 0xEC
@@ -661,7 +697,9 @@ function Qr.text(code: Qr.Code, options?: Qr.TextOptions): string
   if options ~= nil and options.ascii == true then
     for y = 0, side - 1 do
       local line: mut {string} = {}
-      for x = 0, side - 1 do line[#line + 1] = if ink(x, y) then "##" else "  " end end
+      for x = 0, side - 1 do
+        line[#line + 1] = if ink(x, y) then "##" else "  " end
+      end
       lines[#lines + 1] = before .. table.concat(line) .. after .. "\n"
     end
   else
@@ -741,7 +779,9 @@ end
 --- constant at 0 up to degree `n`.
 local function poly_at(p: {integer: integer}, n: integer, x: integer): integer
   local y = 0
-  for i = n, 0, -1 do y = gmul(y, x) ~ (p[i] or 0) end
+  for i = n, 0, -1 do
+    y = gmul(y, x) ~ (p[i] or 0)
+  end
   return y
 end
 
@@ -753,7 +793,9 @@ local function syndromes(c: Bytes, nsym: integer): {integer: integer}, boolean
   local clean = true
   for j = 0, nsym - 1 do
     local root, y = gexp(j), 0
-    for i = 1, c.n do y = gmul(y, root) ~ byte_at(c, i) end
+    for i = 1, c.n do
+      y = gmul(y, root) ~ byte_at(c, i)
+    end
     s[j] = y
     if y ~= 0 then clean = false end
   end
@@ -772,14 +814,20 @@ local function mend(c: Bytes, nsym: integer): integer?
   local l, m, b = 0, 1, 1
   for n = 0, nsym - 1 do
     local d = s[n] or 0
-    for i = 1, l do d = d ~ gmul(lam[i] or 0, s[n - i] or 0) end
+    for i = 1, l do
+      d = d ~ gmul(lam[i] or 0, s[n - i] or 0)
+    end
     if d == 0 then
       m = m + 1
     else
       local before: mut {integer: integer} = {}
-      for i, v in pairs(lam) do before[i] = v end
+      for i, v in pairs(lam) do
+        before[i] = v
+      end
       local factor = gdiv(d, b)
-      for i, v in pairs(prev) do lam[i + m] = (lam[i + m] or 0) ~ gmul(factor, v) end
+      for i, v in pairs(prev) do
+        lam[i + m] = (lam[i + m] or 0) ~ gmul(factor, v)
+      end
       if 2 * l <= n then
         l, prev, b, m = n + 1 - l, before, d, 1
       else
@@ -792,12 +840,16 @@ local function mend(c: Bytes, nsym: integer): integer?
   local omega: mut {integer: integer} = {}
   for i = 0, nsym - 1 do
     local v = 0
-    for j = 0, math.min(i, l) do v = v ~ gmul(lam[j] or 0, s[i - j] or 0) end
+    for j = 0, math.min(i, l) do
+      v = v ~ gmul(lam[j] or 0, s[i - j] or 0)
+    end
     omega[i] = v
   end
   -- The locator's formal derivative: its odd terms, each a power down.
   local derivative: mut {integer: integer} = {}
-  for i = 1, l, 2 do derivative[i - 1] = lam[i] or 0 end
+  for i = 1, l, 2 do
+    derivative[i - 1] = lam[i] or 0
+  end
   local found = 0
   for p = 0, c.n - 1 do
     -- A byte `p` powers from the end is wrong where the locator is 0 at 2^-p.
@@ -821,7 +873,9 @@ end
 local function format_word(level_bits: integer, mask: integer): integer
   local data = (level_bits << 3) | mask
   local rem = data
-  for _ = 1, 10 do rem = (rem << 1) ~ ((rem >> 9) * 0x537) end
+  for _ = 1, 10 do
+    rem = (rem << 1) ~ ((rem >> 9) * 0x537)
+  end
   return ((data << 10) | rem) ~ 0x5412
 end
 
@@ -848,11 +902,19 @@ local function read_format(g: Grid): Format?
     return if is_dark(g, x, y) then 1 << i else 0 end
   end
   local first, second = 0, 0
-  for i = 0, 5 do first = first | bit(8, i, i) end
+  for i = 0, 5 do
+    first = first | bit(8, i, i)
+  end
   first = first | bit(8, 7, 6) | bit(8, 8, 7) | bit(7, 8, 8)
-  for i = 9, 14 do first = first | bit(14 - i, 8, i) end
-  for i = 0, 7 do second = second | bit(g.size - 1 - i, 8, i) end
-  for i = 8, 14 do second = second | bit(8, g.size - 15 + i, i) end
+  for i = 9, 14 do
+    first = first | bit(14 - i, 8, i)
+  end
+  for i = 0, 7 do
+    second = second | bit(g.size - 1 - i, 8, i)
+  end
+  for i = 8, 14 do
+    second = second | bit(8, g.size - 15 + i, i)
+  end
   local found: Format? = nil
   local best = 4
   for level, level_bits in pairs(FORMAT_LEVEL) do
@@ -880,7 +942,9 @@ local function deinterleave(all: Bytes, version: integer, s: Shape): Opened?, st
   local short_blocks = blocks_n - raw % blocks_n
   local short_len = raw // blocks_n
   local wholes: mut {integer: Bytes} = {}
-  for j = 1, blocks_n do wholes[j] = bytes(short_len + 1) end
+  for j = 1, blocks_n do
+    wholes[j] = bytes(short_len + 1)
+  end
   local taken = 0
   for i = 1, short_len + 1 do
     for j = 1, blocks_n do
@@ -898,8 +962,12 @@ local function deinterleave(all: Bytes, version: integer, s: Shape): Opened?, st
     local length = short_len - ecc_len + (if j <= short_blocks then 0 else 1 end)
     local at = length + (if j <= short_blocks then 1 else 0 end)
     local codeword = bytes(length + ecc_len)
-    for k = 1, length do codeword.at[k] = byte_at(whole, k) end
-    for k = 1, ecc_len do codeword.at[length + k] = byte_at(whole, at + k) end
+    for k = 1, length do
+      codeword.at[k] = byte_at(whole, k)
+    end
+    for k = 1, ecc_len do
+      codeword.at[length + k] = byte_at(whole, at + k)
+    end
     local fixed = mend(codeword, ecc_len)
     if fixed == nil then
       return nil, ("qr: block %d of the version %d code at level %s has more errors than it can mend"):format(j,
@@ -996,7 +1064,9 @@ local function decode_modules(size: integer, dark: {integer: boolean}): Qr.Decod
   local patterns: Grid = { size = size, dark = {}, fixed = {} }
   function_patterns(patterns, version, shape("M"))
   local modules: mut {integer: boolean} = {}
-  for i, v in pairs(dark) do modules[i] = v end
+  for i, v in pairs(dark) do
+    modules[i] = v
+  end
   local g: Grid = { size = size, dark = modules, fixed = patterns.fixed }
   local format = read_format(g)
   if format == nil then return nil, "qr: the format information is unreadable" end
@@ -1109,7 +1179,9 @@ function Qr.rows(code: Qr.Code, quiet?: integer): {{boolean}}
   local rows: mut {{boolean}} = {}
   for y = 0, side - 1 do
     local row: mut {boolean} = {}
-    for x = 0, side - 1 do row[#row + 1] = Qr.dark(code, x - q, y - q) end
+    for x = 0, side - 1 do
+      row[#row + 1] = Qr.dark(code, x - q, y - q)
+    end
     rows[#rows + 1] = row
   end
   return rows
@@ -1151,7 +1223,9 @@ local function text_ink(drawing: string): {{boolean}}?, string
     end
   end
   local cut = #(indent or "")
-  for n, line in ipairs(lines) do lines[n] = line:sub(cut + 1) end
+  for n, line in ipairs(lines) do
+    lines[n] = line:sub(cut + 1)
+  end
   local blocks = false
   for _, char in ipairs({ "\u{2580}", "\u{2584}", "\u{2588}" }) do
     if plain:find(char, 1, true) ~= nil then blocks = true end
@@ -1159,7 +1233,9 @@ local function text_ink(drawing: string): {{boolean}}?, string
   local rows: mut {{boolean}} = {}
   if blocks then
     local width = 0
-    for _, line in ipairs(lines) do width = math.max(width, utf8.len(line) or 0) end
+    for _, line in ipairs(lines) do
+      width = math.max(width, utf8.len(line) or 0)
+    end
     for n, line in ipairs(lines) do
       if utf8.len(line) == nil then return nil, ("qr: line %d is not UTF-8"):format(n) end
       local above: mut {boolean} = {}
@@ -1186,7 +1262,9 @@ local function text_ink(drawing: string): {{boolean}}?, string
     if empty then table.remove(rows) end
   else
     local width = 0
-    for _, line in ipairs(lines) do width = math.max(width, #line + #line % 2) end
+    for _, line in ipairs(lines) do
+      width = math.max(width, #line + #line % 2)
+    end
     for n, line in ipairs(lines) do
       local row: mut {boolean} = {}
       local padded = line .. (" "):rep(width - #line)
@@ -1219,13 +1297,17 @@ local function svg_rows(svg: string): {{boolean}}?, string
     if x == nil or y == nil or n == nil or ns ~= back or y >= side or x + n > side then
       return nil, "qr: the SVG's path holds " .. whole .. ", which is no run of modules inside it"
     end
-    for i = x, x + n - 1 do dark[y * side + i] = true end
+    for i = x, x + n - 1 do
+      dark[y * side + i] = true
+    end
   end
   if covered ~= #d then return nil, "qr: the SVG's path is not the runs of modules Qr.svg draws" end
   local rows: mut {{boolean}} = {}
   for y = 0, side - 1 do
     local row: mut {boolean} = {}
-    for x = 0, side - 1 do row[#row + 1] = dark[y * side + x] == true end
+    for x = 0, side - 1 do
+      row[#row + 1] = dark[y * side + x] == true
+    end
     rows[#rows + 1] = row
   end
   return rows, ""
@@ -1248,7 +1330,9 @@ local function read_text(drawing: string): Qr.Decoded?, string
     local flipped: mut {{boolean}} = {}
     for _, row in ipairs(rows) do
       local r: mut {boolean} = {}
-      for _, v in ipairs(row) do r[#r + 1] = not v end
+      for _, v in ipairs(row) do
+        r[#r + 1] = not v
+      end
       flipped[#flipped + 1] = r
     end
     rows = flipped

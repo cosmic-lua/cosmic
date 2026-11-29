@@ -85,10 +85,16 @@ end
 --- Outputs where a line's length, its end, or a chunk's edge counts.
 local function outputs(): {string}
   local many: mut {string} = {}
-  for i = 1, 40 do many[#many + 1] = "test: FAIL " .. tostring(i) .. "\n" end
-  for i = 1, 70 do many[#many + 1] = "report " .. tostring(i) .. "\n" end
+  for i = 1, 40 do
+    many[#many + 1] = "test: FAIL " .. tostring(i) .. "\n"
+  end
+  for i = 1, 70 do
+    many[#many + 1] = "report " .. tostring(i) .. "\n"
+  end
   local wide: mut {string} = {}
-  for i = 1, 45 do wide[#wide + 1] = tostring(i) .. string.rep("w", 70000) end
+  for i = 1, 45 do
+    wide[#wide + 1] = tostring(i) .. string.rep("w", 70000)
+  end
   return {
     "", "\n", "\n\n", "a", "a\n", "a\n\nb", "\nb",
     "build: PASS\ntest: PASS a\ntest: FAIL b\nreport one\n" ..
@@ -118,8 +124,12 @@ end
 
 local function test_failure_bounds_what_it_lists()
   local parts: mut {string} = {}
-  for i = 1, 40 do parts[#parts + 1] = "test: FAIL " .. tostring(i) .. "\n" end
-  for i = 1, 70 do parts[#parts + 1] = "report " .. tostring(i) .. "\n" end
+  for i = 1, 40 do
+    parts[#parts + 1] = "test: FAIL " .. tostring(i) .. "\n"
+  end
+  for i = 1, 70 do
+    parts[#parts + 1] = "report " .. tostring(i) .. "\n"
+  end
   local text = Fuzz.failure(pieces(table.concat(parts), 5), "1")
   assert(text:find("test: FAIL 30\n\n", 1, true) ~= nil and
       not text:find("test: FAIL 31", 1, true), "failing lines were not bounded")
@@ -204,7 +214,9 @@ end
 
 local function test_scan_bounds_the_slow_tests_it_keeps()
   local lines: mut {string} = {}
-  for i = 1, 100 do lines[i] = "test: slow: t" .. tostring(i) .. " took 6 min 0 s" end
+  for i = 1, 100 do
+    lines[i] = "test: slow: t" .. tostring(i) .. " took 6 min 0 s"
+  end
   local scanned = Fuzz.scan(pieces(table.concat(lines, "\n") .. "\n", 65536))
   assert(#scanned.slow == 60 and scanned.slow[60] == "slow: t60 took 6 min 0 s")
 end

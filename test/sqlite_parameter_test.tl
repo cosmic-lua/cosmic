@@ -119,7 +119,9 @@ local function test_lists_bind_as_arrays_for_carray()
   for _, case in ipairs(cases) do
     local rows = assert(db:rows("SELECT value FROM carray(?1)", { case.value }))
     local got: mut {string} = {}
-    for _, row in ipairs(rows) do got[#got + 1] = (row:as_text(1) or "") end
+    for _, row in ipairs(rows) do
+      got[#got + 1] = (row:as_text(1) or "")
+    end
     assert(table.concat(got, " ") == case.text, table.concat(got, " "))
   end
   local rows = assert(db:rows("SELECT 2 IN carray(?1), 5 IN carray(?1), quote(?1)",

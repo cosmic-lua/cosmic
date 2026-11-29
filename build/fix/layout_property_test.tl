@@ -43,7 +43,7 @@ local CANON <const>: {string} = {
   "x = -(a + b) * #t + (not c and d)\n",
   "local r = t:m(1, 2).k[3](f()) + g(...)\n",
   "local function k<T, U>(t: T, u?: U, ...: any): T, U return t, u end\n",
-  "for i = 1, 10, 2 do print(i) end\nfor k, v in pairs(t) do print(k) end\n",
+  "for i = 1, 10, 2 do\n  print(i)\nend\nfor k, v in pairs(t) do\n  print(k)\nend\n",
   "while a > 0 do a = a - 1 end\nrepeat a = 1 until a > 0\n",
   "local v = if a then b elseif c then d else e end\n",
   "local w = t as {string:any} -- kept\nlocal u = t is string\n",

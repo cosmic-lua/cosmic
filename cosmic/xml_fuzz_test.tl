@@ -31,7 +31,9 @@ local function read(text: string, size: integer): string
   local function take(events: {Xml.Event})
     for _, e in ipairs(events) do
       local names: mut {string} = {}
-      for name in pairs(e.attributes or {}) do names[#names + 1] = name end
+      for name in pairs(e.attributes or {}) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       local attributes: mut {string} = {}
       for _, name in ipairs(names) do

@@ -194,7 +194,9 @@ local function commands_of(b: Block): {Command}?, string
           "`cosmic`; show any other command in a text block"
       end
       local after: mut {string} = {}
-      for k = 2, #words do after[#after + 1] = assert(words[k]) end
+      for k = 2, #words do
+        after[#after + 1] = assert(words[k])
+      end
       local status = math.tointeger(tonumber(split.comment:match("^exits (%d+)$")))
       local command: Command = { words = after, status = status or 0 }
       commands[#commands + 1] = command
@@ -377,14 +379,18 @@ local function emit_example(out: mut {string}, file: string, example: Example)
     -- Tells [`doctest.relocate`] which doc lines the next lines are, so that an error
     -- in them names the doc's own line.
     local count = 0
-    for _ in String.lines(statement) do count = count + 1 end
+    for _ in String.lines(statement) do
+      count = count + 1
+    end
     local marker = "  -- doc " .. tostring(example.starts[i]) .. " " .. tostring(count)
     out[#out + 1] = marker
     emit_indented(out, statement)
   end
   for _, command in ipairs(example.commands or {}) do
     local quoted: mut {string} = {}
-    for _, word in ipairs(command.words) do quoted[#quoted + 1] = quote(word) end
+    for _, word in ipairs(command.words) do
+      quoted[#quoted + 1] = quote(word)
+    end
     out[#out + 1] = "  do"
     local call = "    local said = __doctest_cosmic(tmp, { " .. table.concat(quoted, ", ") .. " }, " ..
       tostring(command.status) .. ")"

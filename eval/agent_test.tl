@@ -414,7 +414,9 @@ local function test_a_task_of_many_servers_gives_each_run_them_all()
   local decoded = assert(Json.decode_object(assert(config)))
   local listed = assert(Json.object_of(decoded["servers"]))
   local names: mut {string} = {}
-  for name in pairs(listed) do names[#names + 1] = name end
+  for name in pairs(listed) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   assert(table.concat(names, ",") == "billing,calendar,catalog,crm,docs,metrics,tickets,warehouse",
     table.concat(names, ","))
@@ -541,7 +543,9 @@ local function test_a_task_with_a_follow_up_asks_twice_in_one_run()
   assert(#results == 2 and #asks == 3, tostring(#asks))
   local first, second = assert(asks[1]), assert(asks[2])
   assert(#second == #first, table.concat(second, " "))
-  for i = 1, #first - 1 do assert(second[i] == first[i], table.concat(second, " ")) end
+  for i = 1, #first - 1 do
+    assert(second[i] == first[i], table.concat(second, " "))
+  end
   assert((first[#first] or ""):find("http://127.0.0.1:40001", 1, true) ~= nil and second[#second] == follow_up)
   assert(results[1].wall == 5 and results[2].wall == 1, tostring(results[1].wall))
   local answer = assert(written["/o/t/earlier-log-1.txt"])
@@ -944,7 +948,9 @@ end
 local function own_runs(args: {string}): OwnRuns
   local argv: mut {string} = { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "rename-shared",
     "--reps", "2" }
-  for _, a in ipairs(args) do argv[#argv + 1] = a end
+  for _, a in ipairs(args) do
+    argv[#argv + 1] = a
+  end
   local o = options(argv)
   local made = 0
   local placed: mut {string} = {}

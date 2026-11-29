@@ -110,7 +110,9 @@ end
 --- The number of segments in a mount's prefix.
 local function depth(mount_path: string): integer
   local n = 0
-  for _ in mount_path:gmatch("[^/]+") do n = n + 1 end
+  for _ in mount_path:gmatch("[^/]+") do
+    n = n + 1
+  end
   return n
 end
 
@@ -164,7 +166,9 @@ end
 
 --- Sets `opts.headers` on `res`, over what it holds.
 local function with_headers(res: Types.Response, extra: {string:string}?): Types.Response
-  for name, value in pairs(extra or {}) do Response.set_header(res, name, value) end
+  for name, value in pairs(extra or {}) do
+    Response.set_header(res, name, value)
+  end
   return res
 end
 

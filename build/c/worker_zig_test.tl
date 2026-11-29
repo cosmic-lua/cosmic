@@ -32,7 +32,9 @@ end
 --- `variables` with COSMIC_ZIG naming `zig`.
 local function naming(variables: {string:string}, zig: string): {string:string}
   local out: mut {string:string} = { COSMIC_ZIG = zig }
-  for name, value in pairs(variables) do out[name] = value end
+  for name, value in pairs(variables) do
+    out[name] = value
+  end
   return out
 end
 

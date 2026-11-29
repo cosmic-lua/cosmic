@@ -76,7 +76,9 @@ function parses_fixture.rows(db: Sqlite.Handle): string
     for _, row in ipairs(rows) do
       -- A parse table holds integers beside its texts, each said as text here.
       local cells: mut {string} = {}
-      for i = 1, row:count() do cells[i] = row:as_text(i) or "" end
+      for i = 1, row:count() do
+        cells[i] = row:as_text(i) or ""
+      end
       out[#out + 1] = cells
     end
   end

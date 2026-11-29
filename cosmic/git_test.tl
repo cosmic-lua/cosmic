@@ -94,14 +94,18 @@ local function test_read_agrees_with_git(tmp: string)
   end
   local log = assert(repo:log())
   local got: mut {string} = {}
-  for _, c in ipairs(log) do got[#got + 1] = c.oid end
+  for _, c in ipairs(log) do
+    got[#got + 1] = c.oid
+  end
   assert(table.concat(got, ",") == THIRD .. "," .. SECOND .. "," .. FIRST, table.concat(got, ","))
   local newest, oldest = log[1]!, log[3]!
   assert(newest.message == "third\n" and oldest.parents[1] == nil, newest.message)
   assert(newest.author.email == "test@example.com", newest.author.email)
   local tree = assert(repo:tree(newest.tree))
   local names: mut {string} = {}
-  for _, entry in ipairs(tree) do names[#names + 1] = entry.mode .. " " .. entry.name end
+  for _, entry in ipairs(tree) do
+    names[#names + 1] = entry.mode .. " " .. entry.name
+  end
   assert(table.concat(names, ",") == "100644 a.txt,40000 dir-x,40000 dir", table.concat(names, ","))
   assert(at(repo, oldest.tree, "a.txt") == FIRST_A)
   local blob = assert(repo:read(FIRST_A))
@@ -122,7 +126,9 @@ local function test_status_agrees_with_git(tmp: string)
   assert(status.branch == "main", tostring(status.branch))
   assert(#status.staged == 1 and status.staged[1].path == "a.txt" and status.staged[1].kind == "modified")
   local unstaged: mut {string} = {}
-  for _, c in ipairs(status.unstaged) do unstaged[#unstaged + 1] = c.kind .. " " .. c.path end
+  for _, c in ipairs(status.unstaged) do
+    unstaged[#unstaged + 1] = c.kind .. " " .. c.path
+  end
   assert(table.concat(unstaged, ",") == "deleted dir-x/c.txt,modified dir/b.txt", table.concat(unstaged, ","))
 end
 
@@ -209,7 +215,9 @@ end
 local function raw_commit(root: string, parents: {string}, time: integer): string
   local tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
   local lines: mut {string} = { "tree " .. tree }
-  for _, parent in ipairs(parents) do lines[#lines + 1] = "parent " .. parent end
+  for _, parent in ipairs(parents) do
+    lines[#lines + 1] = "parent " .. parent
+  end
   local who = "Test <test@example.com> " .. tostring(time) .. " +0000"
   lines[#lines + 1] = "author " .. who
   lines[#lines + 1] = "committer " .. who
@@ -323,7 +331,9 @@ local function test_status_of_a_gitlink(tmp: string)
   sub_head(string.rep("cd", 20))
   local moved = assert(assert(Git.open(root, true)):status())
   local kinds: mut {string} = {}
-  for _, c in ipairs(moved.unstaged) do kinds[#kinds + 1] = c.kind .. " " .. c.path end
+  for _, c in ipairs(moved.unstaged) do
+    kinds[#kinds + 1] = c.kind .. " " .. c.path
+  end
   assert(table.concat(kinds, ",") == "modified sub", table.concat(kinds, ","))
 end
 
@@ -501,7 +511,9 @@ local function test_untracked_agrees_with_git(tmp: string)
   local want = ".gitignore,a.txt/inside,deep/y,dir/.gitignore,dir/dir-only.tmp,dir/top-only,keep.log,nested/"
   assert(table.concat(status.untracked, ",") == want, table.concat(status.untracked, ","))
   local unstaged: mut {string} = {}
-  for _, c in ipairs(status.unstaged) do unstaged[#unstaged + 1] = c.kind .. " " .. c.path end
+  for _, c in ipairs(status.unstaged) do
+    unstaged[#unstaged + 1] = c.kind .. " " .. c.path
+  end
   assert(table.concat(unstaged, ",") == "deleted a.txt", table.concat(unstaged, ","))
 end
 
@@ -700,25 +712,33 @@ end
 local function bench_open(b: Bench.B)
   local root = sample_repo(b.dir)
   b.reset()
-  for _ = 1, b.n do assert(Git.open(root)) end
+  for _ = 1, b.n do
+    assert(Git.open(root))
+  end
 end
 
 local function bench_rev_head_10(b: Bench.B)
   local _, repo = sample_repo(b.dir)
   b.reset()
-  for _ = 1, b.n do assert(repo:rev("HEAD~10")) end
+  for _ = 1, b.n do
+    assert(repo:rev("HEAD~10"))
+  end
 end
 
 local function bench_log_all(b: Bench.B)
   local _, repo = sample_repo(b.dir)
   b.reset()
-  for _ = 1, b.n do assert(repo:log({ limit = 200 })) end
+  for _ = 1, b.n do
+    assert(repo:log({ limit = 200 }))
+  end
 end
 
 local function bench_status(b: Bench.B)
   local _, repo = sample_repo(b.dir)
   b.reset()
-  for _ = 1, b.n do assert(repo:status()) end
+  for _ = 1, b.n do
+    assert(repo:status())
+  end
 end
 
 --- The tree of the repository's first commit, which is in its pack, and a blob of that tree.
@@ -737,14 +757,18 @@ local function bench_read_tree(b: Bench.B)
   local _, repo = sample_repo(b.dir)
   local tree = packed(repo)
   b.reset()
-  for _ = 1, b.n do assert(repo:tree(tree)) end
+  for _ = 1, b.n do
+    assert(repo:tree(tree))
+  end
 end
 
 local function bench_read_blob(b: Bench.B)
   local _, repo = sample_repo(b.dir)
   local _, blob = packed(repo)
   b.reset()
-  for _ = 1, b.n do assert(repo:read(blob)) end
+  for _ = 1, b.n do
+    assert(repo:read(blob))
+  end
 end
 
 local function bench_add_and_commit(b: Bench.B)

@@ -680,7 +680,9 @@ local function test_an_edge_to_a_declaration_is_kept_beside_the_runtime_edges(tm
       "SELECT requires FROM " .. table_name .. " WHERE path = 'foo' AND requires <> '' " ..
         "ORDER BY requires"))
     local out: mut {string} = {}
-    for index, row in ipairs(rows) do out[index] = row:text(1) end
+    for index, row in ipairs(rows) do
+      out[index] = row:text(1)
+    end
     return table.concat(out, ",")
   end
   assert(names("imports") == "dep", names("imports"))

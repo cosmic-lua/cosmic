@@ -335,7 +335,9 @@ local function test_the_offset_stays_where_it_failed()
     offsets[r:offset()] = true
   end
   local count = 0
-  for _ in pairs(offsets) do count = count + 1 end
+  for _ in pairs(offsets) do
+    count = count + 1
+  end
   assert(count == 1, "one offset however it was split")
   for _, cut in ipairs({ '["\\', '["\\u12', '["ab' }) do
     for size = 1, 3 do
@@ -768,7 +770,9 @@ local function test_extended_whitespace_where_an_object_key_starts_is_refused()
           local r = Json.reader(Stream.from_string(text, size), JSON5)
           local failure = ""
           while true do
-            for _ = 1, peeks do peek_text(r) end
+            for _ = 1, peeks do
+              peek_text(r)
+            end
             local t, err = next_text(r)
             if t == nil then
               failure = err

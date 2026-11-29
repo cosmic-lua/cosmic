@@ -199,7 +199,9 @@ local function without_lines(dumped: string, name: string): string?, string
       end
     end
     copy(3 * copy_varint())
-    for _ = 1, copy_varint() do copy_function() end
+    for _ = 1, copy_varint() do
+      copy_function()
+    end
     copy_string()
     for _ = 1, 4 do
       if copy_varint() ~= 0 then error(said("debug information in a stripped chunk"), 0) end
@@ -403,7 +405,9 @@ local function numbered_lines(plain: string, name: string): string?, string
     put(walk, take(walk, 3 * upvalues))
     local protos = take_varint(walk)
     put(walk, varint_of(protos))
-    for _ = 1, protos do number(false) end
+    for _ = 1, protos do
+      number(false)
+    end
     if take_string(walk) ~= "\0\0" then error(said(walk, "a source in a stripped chunk"), 0) end
     name_source()
     for _ = 1, 4 do
@@ -412,7 +416,9 @@ local function numbered_lines(plain: string, name: string): string?, string
       end
     end
     -- No line information: the core counts such a function by instruction (core/coverage.c).
-    for _ = 1, 4 do put(walk, varint_of(0)) end
+    for _ = 1, 4 do
+      put(walk, varint_of(0))
+    end
   end
   local ok, trouble = pcall(function()
     put(walk, take(walk, #bytecode_header))
@@ -473,7 +479,9 @@ local function lines_of(bytecode: string, name: string): {integer}?, {integer:in
     take(walk, count * 4)
     take_constants(walk)
     take(walk, 3 * take_varint(walk))
-    for _ = 1, take_varint(walk) do read(false) end
+    for _ = 1, take_varint(walk) do
+      read(false)
+    end
     take_string(walk)
     local steps = take(walk, take_varint(walk))
     -- A stripped or numbered function holds none; one holds them all or none.
@@ -505,7 +513,9 @@ local function lines_of(bytecode: string, name: string): {integer}?, {integer:in
       take_varint(walk)
       take_varint(walk)
     end
-    for _ = 1, take_varint(walk) do take_string(walk) end
+    for _ = 1, take_varint(walk) do
+      take_string(walk)
+    end
   end
   local ok, trouble = pcall(function()
     if bytecode:sub(1, #bytecode_header) ~= bytecode_header then

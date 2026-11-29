@@ -295,7 +295,9 @@ end
 --- cost in runner time.
 function Report.runner_seconds(run: Report.Run): integer
   local sum = 0
-  for _, job in ipairs(run.jobs) do sum = sum + (job.seconds or 0) end
+  for _, job in ipairs(run.jobs) do
+    sum = sum + (job.seconds or 0)
+  end
   return sum
 end
 
@@ -372,7 +374,9 @@ function Report.qualify(runs: {Report.Run}, shown?: integer)
       end
     end
     local keys: mut {string} = {}
-    for key in pairs(rows) do keys[#keys + 1] = key end
+    for key in pairs(rows) do
+      keys[#keys + 1] = key
+    end
     table.sort(keys)
     local by_census: mut {string} = {}
     local by_earlier, unnamed_held = 0, false
@@ -439,7 +443,9 @@ end
 function Report.median(values: {number}): number?
   if #values == 0 then return nil end
   local sorted: mut {number} = {}
-  for _, v in ipairs(values) do sorted[#sorted + 1] = v end
+  for _, v in ipairs(values) do
+    sorted[#sorted + 1] = v
+  end
   table.sort(sorted)
   local middle = (#sorted + 1) // 2
   if #sorted % 2 == 1 then return sorted[middle] end
@@ -652,7 +658,9 @@ local function read_suites(o: Report.Options, run: Report.Run, scratch: string)
     if rows == nil then
       run.missing[#run.missing + 1] = artifact.name .. ": " .. why
     else
-      for _, row in ipairs(rows) do run.suites[#run.suites + 1] = row end
+      for _, row in ipairs(rows) do
+        run.suites[#run.suites + 1] = row
+      end
     end
   end
 end
@@ -681,7 +689,9 @@ function Report.report(o: Report.Options): string
       local fetched = Report.jobs(api(o, "repos/" .. o.repo .. "/actions/runs/" .. run.id ..
           "/jobs?per_page=100"))
       run.jobs = {}
-      for _, job in ipairs(fetched) do run.jobs[#run.jobs + 1] = job end
+      for _, job in ipairs(fetched) do
+        run.jobs[#run.jobs + 1] = job
+      end
       read_suites(o, run, scratch)
     end
     for i = #shown + 1, #runs do

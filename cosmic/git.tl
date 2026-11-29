@@ -844,7 +844,9 @@ local function attr_settings(words: {string}, macros: {string:{AttrSetting}}): {
     local macro = if how == "set" then macros[name] else nil end
     if macro ~= nil then
       out[#out + 1] = { name = name, how = "set", value = "" }
-      for _, inner in ipairs(macro) do out[#out + 1] = inner end
+      for _, inner in ipairs(macro) do
+        out[#out + 1] = inner
+      end
     elseif how == "set" and name == "binary" then
       out[#out + 1] = { name = "diff", how = "unset", value = "" }
       out[#out + 1] = { name = "merge", how = "unset", value = "" }
@@ -875,7 +877,9 @@ local function parse_attributes(text: string, base: string, into: mut {AttrRule}
         pattern, rest = quoted, tail
       end
       local words: mut {string} = {}
-      for word in (rest or ""):gmatch("%S+") do words[#words + 1] = word end
+      for word in (rest or ""):gmatch("%S+") do
+        words[#words + 1] = word
+      end
       if pattern ~= nil and pattern:sub(1, 6) == "[attr]" then
         macros[pattern:sub(7)] = attr_settings(words, macros)
       elseif pattern ~= nil and pattern:sub(-1) ~= "/" and pattern:sub(1, 1) ~= "!" and #words > 0 then
@@ -1463,7 +1467,9 @@ local function read_beneath(top: string, path: string): (string) | (nil, Failure
   local real, why = sys.realpath(top)
   if real == nil then return nil, Failure.new(why, top) end
   local parts: mut {string} = {}
-  for part in path:gmatch("[^/]+") do parts[#parts + 1] = part end
+  for part in path:gmatch("[^/]+") do
+    parts[#parts + 1] = part
+  end
   local at, trouble = Fs.dir(real)
   if at == nil then return nil, trouble end
   for i = 1, #parts - 1 do
@@ -1552,7 +1558,9 @@ local function parse_advertisement(body: string, url: string): (Advertisement) |
     if i == 3 then
       local nul = line:find("\0", 1, true)
       if nul == nil then return refuse(url .. "'s first ref names no capabilities") end
-      for cap in line:sub(nul + 1):gmatch("%S+") do caps[(cap:gsub("=.*", ""))] = true end
+      for cap in line:sub(nul + 1):gmatch("%S+") do
+        caps[(cap:gsub("=.*", ""))] = true
+      end
       line = line:sub(1, nul - 1)
     end
     local oid, name = line:match("^(%x+) (.+)$")
@@ -2015,7 +2023,9 @@ local class Repository is Git.Repo
     local made: mut {string:boolean} = {}
     local text, _ = Fs.read(self.commondir .. "/shallow")
     if text ~= nil then
-      for line in text:gmatch("%x+") do made[line] = true end
+      for line in text:gmatch("%x+") do
+        made[line] = true
+      end
     end
     self.shallow = made
     return made
@@ -2305,7 +2315,9 @@ local class Repository is Git.Repo
     end
     local rules: mut {AttrRule} = {}
     local global_rules: {AttrRule} = cache.global or {}
-    for _, r in ipairs(global_rules) do rules[#rules + 1] = r end
+    for _, r in ipairs(global_rules) do
+      rules[#rules + 1] = r
+    end
     local dirs: mut {string} = { "" }
     local at = 0
     while true do
@@ -2328,10 +2340,14 @@ local class Repository is Git.Repo
         cache.dirs[dir] = own
         found = own
       end
-      for _, r in ipairs(found) do rules[#rules + 1] = r end
+      for _, r in ipairs(found) do
+        rules[#rules + 1] = r
+      end
     end
     local info_rules: {AttrRule} = cache.info or {}
-    for _, r in ipairs(info_rules) do rules[#rules + 1] = r end
+    for _, r in ipairs(info_rules) do
+      rules[#rules + 1] = r
+    end
     local function setting(name: string): AttrSetting?
       local found = attr_setting(rules, name, path, fold)
       if found ~= nil and found.how == "unspecified" then return nil end
@@ -2538,7 +2554,9 @@ local class Repository is Git.Repo
       end
       if own ~= nil then
         local more: mut {IgnoreRule} = {}
-        for _, r in ipairs(inherited) do more[#more + 1] = r end
+        for _, r in ipairs(inherited) do
+          more[#more + 1] = r
+        end
         parse_ignore(own, dir, more)
         rules = more
       end
@@ -2551,7 +2569,9 @@ local class Repository is Git.Repo
         return true
       end
       local names: mut {string} = {}
-      for name in pairs(kinds) do names[#names + 1] = name end
+      for name in pairs(kinds) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       for _, name in ipairs(names) do
         local path = dir .. name
@@ -2614,7 +2634,9 @@ local class Repository is Git.Repo
       end
       if own ~= nil then
         local more: mut {IgnoreRule} = {}
-        for _, r in ipairs(inherited) do more[#more + 1] = r end
+        for _, r in ipairs(inherited) do
+          more[#more + 1] = r
+        end
         parse_ignore(own, dir, more)
         rules = more
       end
@@ -2624,7 +2646,9 @@ local class Repository is Git.Repo
         return true
       end
       local names: mut {string} = {}
-      for name in pairs(kinds) do names[#names + 1] = name end
+      for name in pairs(kinds) do
+        names[#names + 1] = name
+      end
       table.sort(names)
       for _, name in ipairs(names) do
         local path = dir .. name
@@ -2670,8 +2694,12 @@ local class Repository is Git.Repo
     local status, strouble = self:status()
     if status == nil then return nil, strouble end
     local changed: mut {string:boolean} = {}
-    for _, c in ipairs(status.staged) do changed[c.path] = true end
-    for _, c in ipairs(status.unstaged) do changed[c.path] = true end
+    for _, c in ipairs(status.staged) do
+      changed[c.path] = true
+    end
+    for _, c in ipairs(status.unstaged) do
+      changed[c.path] = true
+    end
     local wanted: mut {string:boolean} = {}
     if paths == nil or #paths == 0 then
       wanted = changed
@@ -2687,7 +2715,9 @@ local class Repository is Git.Repo
       end
     end
     local ordered: mut {string} = {}
-    for path in pairs(wanted) do ordered[#ordered + 1] = path end
+    for path in pairs(wanted) do
+      ordered[#ordered + 1] = path
+    end
     table.sort(ordered)
     local recorded: mut {string:Recorded} = {}
     local head, htrouble = self:head()
@@ -2792,7 +2822,9 @@ local class Repository is Git.Repo
     -- read, and record, a file from wherever it points.
     local walked = self.worktree
     local parts: mut {string} = {}
-    for part in path:gmatch("[^/]+") do parts[#parts + 1] = part end
+    for part in path:gmatch("[^/]+") do
+      parts[#parts + 1] = part
+    end
     for i = 1, #parts - 1 do
       walked = walked .. "/" .. parts[i]!
       local st, _, errno = sys.lstat(walked)
@@ -2880,7 +2912,9 @@ local class Repository is Git.Repo
       end
       if not gone then entries[#entries + 1] = e end
     end
-    for _, e in pairs(put) do entries[#entries + 1] = e end
+    for _, e in pairs(put) do
+      entries[#entries + 1] = e
+    end
     table.sort(entries, entry_before)
     local now = Clock.now_ns() // NS
     local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
@@ -2916,7 +2950,9 @@ local class Repository is Git.Repo
         if mode == 0 then return refuse("the index holds an entry of unknown mode", e.path) end
         local node = top
         local parts: mut {string} = {}
-        for part in e.path:gmatch("[^/]+") do parts[#parts + 1] = part end
+        for part in e.path:gmatch("[^/]+") do
+          parts[#parts + 1] = part
+        end
         for i = 1, #parts - 1 do
           local part = parts[i]!
           if node.files[part] ~= nil then
@@ -2952,7 +2988,9 @@ local class Repository is Git.Repo
       end
       table.sort(keys)
       local body: mut {string} = {}
-      for _, key in ipairs(keys) do body[#body + 1] = bytes[key]! end
+      for _, key in ipairs(keys) do
+        body[#body + 1] = bytes[key]!
+      end
       return self:write_object("tree", table.concat(body))
     end
     return write(top)
@@ -3189,7 +3227,9 @@ local class Repository is Git.Repo
       local list, btrouble = self:tree(base)
       if list == nil then return nil, btrouble end
       local by_name: mut {string:Git.TreeEntry} = {}
-      for _, e in ipairs(list) do by_name[e.name] = e end
+      for _, e in ipairs(list) do
+        by_name[e.name] = e
+      end
       base_entries[#base_entries + 1] = by_name
     end
     for _, e in ipairs(entries) do
@@ -3276,7 +3316,9 @@ local class Repository is Git.Repo
     end
     local base = (url:gsub("/+$", ""))
     local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
-    for k, v in pairs(opts.headers or {}) do headers[k] = v end
+    for k, v in pairs(opts.headers or {}) do
+      headers[k] = v
+    end
     -- One request, read whole; what it wrote goes to `opts.sent`. A
     -- redirect is not followed: a POST it turned into a GET would not push.
     local function exchange(target: string, how: Http.OpenOptions): (Http.Body) | (nil, Failure)
@@ -3381,11 +3423,15 @@ local class Repository is Git.Repo
       caps = "report-status atomic agent=git/cosmic"
     end
     local request: mut {string} = { pkt(commands[1]! .. "\0" .. caps) }
-    for i = 2, #commands do request[#request + 1] = pkt(commands[i]!) end
+    for i = 2, #commands do
+      request[#request + 1] = pkt(commands[i]!)
+    end
     request[#request + 1] = "0000"
     request[#request + 1] = data
     local post_headers: mut {string:string} = {}
-    for k, v in pairs(headers) do post_headers[k] = v end
+    for k, v in pairs(headers) do
+      post_headers[k] = v
+    end
     post_headers["Content-Type"] = "application/x-git-receive-pack-request"
     post_headers["Accept"] = "application/x-git-receive-pack-result"
     local script = opts.script
@@ -3568,7 +3614,9 @@ function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
     if list == nil then
       config[name] = values
     else
-      for _, v in ipairs(values) do list[#list + 1] = v end
+      for _, v in ipairs(values) do
+        list[#list + 1] = v
+      end
     end
   end
   local object_dirs: mut {string} = { commondir .. "/objects" }

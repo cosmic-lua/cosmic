@@ -56,7 +56,9 @@ function Example.several()
     Poll.spawn(function() assert(device:serve()) end)
     local found = assert(Mdns.browse({ "_ipp._tcp", "_http._tcp" }, { address = "127.0.0.1",
       port = assert(device.address.port), settle_ns = Clock.ms(100), timeout_ns = Clock.seconds(5) }))
-    for _, instance in ipairs(found) do print(instance.service, instance.name, instance.port) end
+    for _, instance in ipairs(found) do
+      print(instance.service, instance.name, instance.port)
+    end
     local printer = assert(found[1])
     assert(#found == 1 and printer.service == "_ipp._tcp" and printer.name == "Front Desk. Printer")
   end)
@@ -90,7 +92,9 @@ function Example.resolve()
     Poll.spawn(function() assert(device:serve()) end)
     local addresses = assert(Mdns.resolve("printer.local", { address = "127.0.0.1",
       port = assert(device.address.port) }))
-    for _, address in ipairs(addresses) do print(address.family, address.address) end
+    for _, address in ipairs(addresses) do
+      print(address.family, address.address)
+    end
     assert(#addresses == 2 and assert(addresses[1]).address == "192.0.2.7")
     assert(assert(addresses[2]).family == "ipv6")
   end)

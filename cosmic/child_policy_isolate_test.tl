@@ -88,10 +88,14 @@ local function mount_at(text: string, point: string): Mount?
     local left, right = line:match("^(.-) %- (.*)$")
     if left ~= nil and right ~= nil then
       local fields: mut {string} = {}
-      for word in left:gmatch("%S+") do fields[#fields + 1] = word end
+      for word in left:gmatch("%S+") do
+        fields[#fields + 1] = word
+      end
       if fields[5] == point then
         local rest: mut {string} = {}
-        for word in right:gmatch("%S+") do rest[#rest + 1] = word end
+        for word in right:gmatch("%S+") do
+          rest[#rest + 1] = word
+        end
         -- A mountinfo line names its options, fstype and super options.
         local options = assert(fields[6], "a mountinfo line names its options")
         local fstype = assert(rest[1], "a mountinfo line names its fstype")
@@ -198,7 +202,9 @@ local function test_tmp_under_isolate_file_is_a_tmpfs_of_the_sandboxs_own(tmp: s
   -- Nothing of it is on the host: a tmpfs of the sandbox's own.
   local mine, _ = Fs.list(tmp)
   assert(mine ~= nil)
-  for _, name in ipairs(mine) do assert(not name:find("cosmic-sandbox-", 1, true), name) end
+  for _, name in ipairs(mine) do
+    assert(not name:find("cosmic-sandbox-", 1, true), name)
+  end
   -- Without tmp, no /tmp.
   local gone = ChildPolicy.under(at.probe, { ...policy, setup = { ...(policy.setup or {}), tmp = false } }, at.work, { "present", "/tmp/n" })
   assert(gone.code == 1, gone.said)

@@ -97,7 +97,9 @@ function Example.kinds()
   assert(xml:find("<integer>18446744073709551615</integer>", 1, true) ~= nil)
   local items = assert(assert(Plist.decode(xml)).items)
   local kinds: mut {string} = {}
-  for _, item in ipairs(items) do kinds[#kinds + 1] = item.kind end
+  for _, item in ipairs(items) do
+    kinds[#kinds + 1] = item.kind
+  end
   print(table.concat(kinds, " ")) -- string data integer real integer
   assert(table.concat(kinds, " ") == "string data integer real integer")
   assert(assert(items[5]).unsigned == true and assert(items[5]).integer == -1)

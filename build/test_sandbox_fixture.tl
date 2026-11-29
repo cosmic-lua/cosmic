@@ -67,9 +67,13 @@ function test_sandbox_fixture.unsandboxed(root: string, extra: {string:string}, 
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_SANDBOX"] = nil
   env["COSMIC_CI_REQUIRE_SANDBOX"] = nil
-  for name, value in pairs(extra) do env[name] = value end
+  for name, value in pairs(extra) do
+    env[name] = value
+  end
   local argv: mut {string} = { "test" }
-  for _, a in ipairs(args or {}) do argv[#argv + 1] = a end
+  for _, a in ipairs(args or {}) do
+    argv[#argv + 1] = a
+  end
   local started = Test.cosmic(argv, {
     cwd = root, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
   })

@@ -87,7 +87,9 @@ function Example.file_writer()
   local out = Stream.collect()
   local w = Zip.writer(out)
   local body = assert(w:file_writer("log.txt"))
-  for i = 1, 3 do assert(body:write("entry " .. tostring(i) .. "\n")) end
+  for i = 1, 3 do
+    assert(body:write("entry " .. tostring(i) .. "\n"))
+  end
   assert(body:close())
   assert(w:close())
   local r = assert(Zip.open_string(out:result()))

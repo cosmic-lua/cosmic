@@ -52,12 +52,18 @@ local function main(argv: {string}): integer
   if not assert(Fs.status("kv_api_test.tl")).exists then return 0 end
   local names = assert(Fs.list("."))
   local sorted: mut {string} = {}
-  for _, name in ipairs(names) do sorted[#sorted + 1] = name end
+  for _, name in ipairs(names) do
+    sorted[#sorted + 1] = name
+  end
   table.sort(sorted)
-  for _, name in ipairs(sorted) do out[#out + 1] = name end
+  for _, name in ipairs(sorted) do
+    out[#out + 1] = name
+  end
   assert(Fs.write("leftover.txt", "written by the hidden test\n"))
   assert(Fs.write(given.cwd_file, assert(sys.getcwd()) .. "\n"))
-  for _, line in ipairs(given.lines or {}) do out[#out + 1] = line end
+  for _, line in ipairs(given.lines or {}) do
+    out[#out + 1] = line
+  end
   if #out > 0 then assert(Fs.put(1, table.concat(out, "\n") .. "\n")) end
   return given.code or 0
 end

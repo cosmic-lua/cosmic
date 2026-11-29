@@ -489,7 +489,9 @@ local tally = 0
 
 local function parse_check(text: string): Check
   local fields: mut {string} = {}
-  for field in gmatch(text .. ";", "([^;]*);") do fields[#fields + 1] = field end
+  for field in gmatch(text .. ";", "([^;]*);") do
+    fields[#fields + 1] = field
+  end
   -- A spec is `kind;place;...`, so a text with no place is no spec: the parse raises, and `hook` reports it unreadable.
   local spec_kind, spec_at = fields[1], fields[2]
   if spec_kind == nil or spec_at == nil then lua_error("a check of no place") end
@@ -900,7 +902,9 @@ end
 --- the order met.
 function worker.violations(): {worker.Violation}
   local out: mut {worker.Violation} = {}
-  for i, met in ipairs(found) do out[i] = met end
+  for i, met in ipairs(found) do
+    out[i] = met
+  end
   return out
 end
 
@@ -956,7 +960,9 @@ function worker.time_bench(fn: function(...: any): (any...), directory: string, 
   end
   local batches: mut {integer} = {}
   local bytes = 0
-  for round = 1, rounds do batches[round], bytes = batch(n) end
+  for round = 1, rounds do
+    batches[round], bytes = batch(n)
+  end
   return { n = n, bytes = bytes, batches = batches }
 end
 
@@ -967,7 +973,9 @@ local longest_run <const> = 1 << 24
 local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits)
   if hits == nil then return end -- checked: compare_disjoint
   local paths: mut {string} = {}
-  for path in pairs(hits) do paths[#paths + 1] = path end
+  for path in pairs(hits) do
+    paths[#paths + 1] = path
+  end
   table.sort(paths)
   for _, path in ipairs(paths) do
     local numbers: mut {integer} = {}
@@ -989,7 +997,9 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
         if hit_lines[line] == true then numbers[#numbers + 1] = line end
       end
     else
-      for line in pairs(hit_lines) do numbers[#numbers + 1] = line end
+      for line in pairs(hit_lines) do
+        numbers[#numbers + 1] = line
+      end
       table.sort(numbers)
     end
     -- Each run of consecutive lines as its first and last, `first-last`.
@@ -1047,7 +1057,9 @@ function worker.encode(report: worker.Report): string
   }
   encode_hits(lines, "load-hit", report.load_hits)
   encode_hits(lines, "test-hit", report.test_hits)
-  for _, name in ipairs(report.modules) do table.insert(lines, "module " .. hex(name)) end
+  for _, name in ipairs(report.modules) do
+    table.insert(lines, "module " .. hex(name))
+  end
   local skipped = report.skipped
   if skipped ~= nil and skipped ~= "" then
     table.insert(lines, "skipped " .. hex(skipped))
@@ -1073,7 +1085,9 @@ function worker.encode(report: worker.Report): string
   local timing = report.timing
   if timing ~= nil then
     local batches: mut {string} = {}
-    for i, ns in ipairs(timing.batches) do batches[i] = tostring(ns) end
+    for i, ns in ipairs(timing.batches) do
+      batches[i] = tostring(ns)
+    end
     table.insert(lines, "timing " .. tostring(timing.n) .. " " .. tostring(timing.bytes) .. " " ..
         table.concat(batches, ","))
   end
@@ -1216,7 +1230,9 @@ function worker.decode(text: string): worker.Report?, string
       elseif tag == "load-hit" or tag == "test-hit" then
         if tag == "load-hit" and shared then
           local own: mut {string:{integer:boolean}} = {}
-          for path, lines in pairs(report.load_hits) do own[path] = lines end
+          for path, lines in pairs(report.load_hits) do
+            own[path] = lines
+          end
           report.load_hits, shared = own, false
         end
         local into = tag == "load-hit" and report.load_hits or report.test_hits -- checked: and_ternary
@@ -1383,7 +1399,9 @@ local function hold_requires(module_path: string, closure: {string:boolean},
     for name, value in pairs(package.loaded) do
       if refusal(name, module_path, closure, tree) ~= nil then set_aside[name] = value end
     end
-    for name in pairs(set_aside) do package.loaded[name] = nil end -- checked: view_written
+    for name in pairs(set_aside) do
+      package.loaded[name] = nil -- checked: view_written
+    end
     -- The table `require` and a hand-made loop both read is replaced for the call, by the gate and a guarded
     -- copy of each searcher, and put back as it was.
     local held_searchers = package.searchers
@@ -1394,7 +1412,9 @@ local function hold_requires(module_path: string, closure: {string:boolean},
     package.searchers = guarded_searchers
     local ok, produced = pcall(fn, argument) -- checked: overload_none -- untyped: call
     package.searchers = held_searchers
-    for name, value in pairs(set_aside) do package.loaded[name] = value end -- checked: view_written
+    for name, value in pairs(set_aside) do
+      package.loaded[name] = value -- checked: view_written
+    end
     -- Level 0: the value raised, as it was raised.
     if not ok then error(produced, 0) end
     return produced
@@ -1411,7 +1431,9 @@ function worker.program(): Proc.Relaunch?, string
   local relaunch, _ = Proc.relaunch()
   if relaunch ~= nil then
     local env: mut {string:string} = {}
-    for name, value in pairs(relaunch.env) do env[name] = value end
+    for name, value in pairs(relaunch.env) do
+      env[name] = value
+    end
     return { argv = relaunch.argv, env = env, fds = relaunch.fds }, ""
   end
   local executable, trouble = Proc.executable()
@@ -1448,7 +1470,9 @@ end
 --- `run_jobs`).
 function worker.invocation(given: worker.Invocation): worker.Command
   local argv: mut {string} = {}
-  for _, value in ipairs(given.start.argv) do argv[#argv + 1] = value end
+  for _, value in ipairs(given.start.argv) do
+    argv[#argv + 1] = value
+  end
   local program = given.program
   -- A relaunch's argv is the core, `--artifact` and the artifact's path,
   -- which the worker's startup takes as it is given.
@@ -1467,25 +1491,37 @@ function worker.invocation(given: worker.Invocation): worker.Command
     local runs = given.runs or {}
     argv[#argv + 1] = "--runs"
     argv[#argv + 1] = tostring(#runs)
-    for _, path in ipairs(runs) do argv[#argv + 1] = path end
+    for _, path in ipairs(runs) do
+      argv[#argv + 1] = path
+    end
   end
   local forks = given.forks
   if forks ~= nil then
     argv[#argv + 1] = "--fork"
     argv[#argv + 1] = tostring(#forks)
-    for _, test in ipairs(forks) do argv[#argv + 1] = test end
+    for _, test in ipairs(forks) do
+      argv[#argv + 1] = test
+    end
   end
   local given_store = given.store
   if given_store ~= nil then
     argv[#argv + 1] = "--store"
     argv[#argv + 1] = given_store
   end
-  for _, name in ipairs(given.closure) do argv[#argv + 1] = name end
+  for _, name in ipairs(given.closure) do
+    argv[#argv + 1] = name
+  end
   argv[#argv + 1] = "--tree"
-  for _, name in ipairs(given.tree) do argv[#argv + 1] = name end
+  for _, name in ipairs(given.tree) do
+    argv[#argv + 1] = name
+  end
   local env: mut {string:string} = {}
-  for name, value in pairs(given.env) do env[name] = value end
-  for name, value in pairs(given.start.env) do env[name] = value end
+  for name, value in pairs(given.env) do
+    env[name] = value
+  end
+  for name, value in pairs(given.start.env) do
+    env[name] = value
+  end
   env.COSMIC_COVERAGE_STARTUP = "1" -- checked: map_field
   env.COSMIC_TEST_TYPES = if given.checks == true then "1" else nil end -- checked: map_field
   -- A profiled run's workers write their profiles where it says, with the run's clock and rate; a variable
@@ -1503,7 +1539,9 @@ function worker.invocation(given: worker.Invocation): worker.Command
   local fds: mut {integer:integer | string} = { [worker.report_fd] = "capture" }
   local relayed_to = given.report
   if relayed_to ~= nil then fds[worker.report_fd] = relayed_to end
-  for number, fd in pairs(given.start.fds) do fds[number] = fd end
+  for number, fd in pairs(given.start.fds) do
+    fds[number] = fd
+  end
   local given_policy = given.policy
   if given_policy ~= nil and promises_nest(given_policy) then
     -- A worker that builds roots of its own is handed no descriptor of the
@@ -1524,7 +1562,9 @@ function worker.invocation(given: worker.Invocation): worker.Command
     -- made whole, goes in the policy's `set_env`.
     local held = given_policy2
     local grants: mut {Sandbox.Grant} = {}
-    for _, grant in ipairs(held.grants or {}) do grants[#grants + 1] = grant end
+    for _, grant in ipairs(held.grants or {}) do
+      grants[#grants + 1] = grant
+    end
     if profile ~= nil then
       grants[#grants + 1] = { path = worker.profile_place, from = profile, letters = "rwc" }
     end
@@ -1552,7 +1592,9 @@ end
 local function unkeyed(modules: {string}, carried: {string:boolean},
                        closure: {string:boolean}): {string}
   local listed: mut {string:boolean} = {}
-  for _, name in ipairs(worker.loads) do listed[name] = true end
+  for _, name in ipairs(worker.loads) do
+    listed[name] = true
+  end
   local out: mut {string} = {}
   for _, name in ipairs(modules) do
     if carried[name] == true and listed[name] ~= true and closure[name] ~= true then
@@ -1667,7 +1709,9 @@ local function unseen_note(message: string, heard: {string}): string
     end
     lines[#lines + 1] = why
   end
-  for _, why in ipairs(heard) do add(why) end
+  for _, why in ipairs(heard) do
+    add(why)
+  end
   -- A path starts the message or follows a space, a quote or a
   -- parenthesis: the tail of a relative path or a URL is none.
   for path in ("\n" .. message):gmatch("[%s'\"(](/[^%s:'\"]+): " ..
@@ -1799,7 +1843,9 @@ local function carried(): string
     end
   end
   local numbers: mut {string} = {}
-  for number in pairs(open) do numbers[#numbers + 1] = number end
+  for number in pairs(open) do
+    numbers[#numbers + 1] = number
+  end
   table.sort(numbers)
   for _, number in ipairs(numbers) do
     local named, _ = sys.readlink("/proc/thread-self/fd/" .. number)
@@ -1816,7 +1862,9 @@ end
 --- The first line of `after` that `before` does not have at its place, beside the line `before` has there.
 local function differing(before: string, after: string): string
   local was: mut {string} = {}
-  for line in before:gmatch("[^\n]+") do was[#was + 1] = line end
+  for line in before:gmatch("[^\n]+") do
+    was[#was + 1] = line
+  end
   local at = 0
   for line in after:gmatch("[^\n]+") do
     at = at + 1
@@ -1860,9 +1908,13 @@ local function shape(path: string, lines: mut {string}, depth: integer, held?: m
   if there.kind ~= "dir" or depth > 16 then return end
   local entries, _ = sys.readdir(path)
   local names: mut {string} = {}
-  for name in pairs(entries or {}) do names[#names + 1] = name end
+  for name in pairs(entries or {}) do
+    names[#names + 1] = name
+  end
   table.sort(names)
-  for _, name in ipairs(names) do shape(path .. "/" .. name, lines, depth + 1, held) end
+  for _, name in ipairs(names) do
+    shape(path .. "/" .. name, lines, depth + 1, held)
+  end
 end
 
 --- What `root` holds, itself and all beneath it ([`shape`]): the one place a forking worker can write, which is
@@ -2304,7 +2356,9 @@ function worker.run(argv: {string}): integer
         return 2
       end
       local given: mut {string} = {}
-      for i = 1, count do given[#given + 1] = argv[first + 1 + i] or "" end
+      for i = 1, count do
+        given[#given + 1] = argv[first + 1 + i] or ""
+      end
       runs = given
       first = first + 2 + count
     end
@@ -2317,7 +2371,9 @@ function worker.run(argv: {string}): integer
       return 2
     end
     local named: mut {string} = {}
-    for i = 1, count do named[#named + 1] = argv[first + 1 + i] or "" end
+    for i = 1, count do
+      named[#named + 1] = argv[first + 1 + i] or ""
+    end
     forks = named
     first = first + 2 + count
   end

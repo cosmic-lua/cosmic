@@ -24,7 +24,9 @@ end
 
 --- Writes back each line with "re " before it.
 local function answering(conn: Net.Conn)
-  for line in Stream.lines(conn):each() do assert(conn:write("re " .. line .. "\n")) end
+  for line in Stream.lines(conn):each() do
+    assert(conn:write("re " .. line .. "\n"))
+  end
 end
 
 --- Sends `line` and reads the line that comes back.
@@ -48,7 +50,9 @@ local function test_each_connection_is_served_in_a_task_of_its_own()
       local answer = asked(client, "c" .. tostring(i))
       answers[#answers + 1] = answer
     end
-    for _, client in ipairs(clients) do assert(client:close()) end
+    for _, client in ipairs(clients) do
+      assert(client:close())
+    end
   end)
   assert(port_given > 0 and port_given <= 65535, tostring(port_given))
   assert(table.concat(answers, ",") == "re c3,re c2,re c1", table.concat(answers, ","))

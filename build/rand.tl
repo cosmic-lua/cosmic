@@ -435,7 +435,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       local count = #lines
       -- The lines by slot, a map: a swap of two slots is then no write that could leave a hole.
       local items: mut {integer: string} = {}
-      for slot, line in ipairs(lines) do items[slot] = line end
+      for slot, line in ipairs(lines) do
+        items[slot] = line
+      end
       -- Fisher-Yates: each step swaps slot i with a uniform slot from i
       -- to the end, so every order is equally likely. `pick` stops after
       -- the slots it prints, `shuffle` runs to the end.

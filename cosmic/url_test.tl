@@ -295,7 +295,9 @@ end
 
 local function test_decode_query_caps_pairs_and_bytes()
   local many: mut {string} = {}
-  for i = 1, 1001 do many[i] = "a=" .. tostring(i) end
+  for i = 1, 1001 do
+    many[i] = "a=" .. tostring(i)
+  end
   local q, why = Url.decode_query(table.concat(many, "&"))
   assert(q == nil and tostring(why) == "url: the query holds more pairs than max_pairs (1000)", why)
   assert(#decoded(table.concat(many, "&", 1, 1000)).pairs == 1000)
@@ -384,7 +386,9 @@ local function bench_parse_1000_urls(b: Bench.B)
   local addresses = sample_addresses()
   b.reset()
   for _ = 1, b.n do
-    for _, a in ipairs(addresses) do local _ = Url.parse(a)! end
+    for _, a in ipairs(addresses) do
+      local _ = Url.parse(a)!
+    end
   end
 end
 
@@ -402,7 +406,9 @@ local function bench_decode_query_200_pairs(b: Bench.B)
   local query = "a=1&b=two%20words&c=%e2%82%ac&" .. string.rep("k=v&", 200) .. "last=1"
   b.bytes = #query
   b.reset()
-  for _ = 1, b.n do local _ = Url.decode_query(query)! end
+  for _ = 1, b.n do
+    local _ = Url.decode_query(query)!
+  end
 end
 
 local function bench_encode_query_200_pairs(b: Bench.B)
@@ -412,12 +418,16 @@ local function bench_encode_query_200_pairs(b: Bench.B)
     list[#list + 1] = pair
   end
   b.reset()
-  for _ = 1, b.n do local _ = Url.encode_query(list) end
+  for _ = 1, b.n do
+    local _ = Url.encode_query(list)
+  end
 end
 
 local function bench_escape_45_kb(b: Bench.B)
   local plain = string.rep("The quick brown fox jumps over the lazy dog. ", 1000)
   b.bytes = #plain
   b.reset()
-  for _ = 1, b.n do local _ = Url.escape(plain) end
+  for _ = 1, b.n do
+    local _ = Url.escape(plain)
+  end
 end

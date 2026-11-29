@@ -282,7 +282,9 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
   end
   if #declared ~= 1 then
     local names: mut {string} = {}
-    for _, e in ipairs(declared) do names[#names + 1] = e.module .. " " .. e.symbol end
+    for _, e in ipairs(declared) do
+      names[#names + 1] = e.module .. " " .. e.symbol
+    end
     if #declared == 0 then
       return nil, "'" .. old .. "' names no member a file of the tree declares"
     end
@@ -347,7 +349,9 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
       tell(p.declared, declaration_splice(tokens, p.declared, last, new, splices))
     end
     local lines: mut {integer} = {}
-    for y in pairs(p.code) do lines[#lines + 1] = y end
+    for y in pairs(p.code) do
+      lines[#lines + 1] = y
+    end
     table.sort(lines)
     for _, y in ipairs(lines) do
       if y ~= p.declared then
@@ -359,12 +363,18 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
       end
     end
     local linked: mut {integer} = {}
-    for y in pairs(p.links) do linked[#linked + 1] = y end
+    for y in pairs(p.links) do
+      linked[#linked + 1] = y
+    end
     table.sort(linked)
     local names: mut {string: boolean} = {
       [entry.module .. "." .. entry.symbol] = true, [entry.symbol] = true, [entry.source_symbol] = true }
-    for alias in pairs(owners) do names[alias .. "." .. rest .. last] = true end
-    for _, y in ipairs(linked) do tell(y, link_splices(source, y, last, new, names, splices)) end
+    for alias in pairs(owners) do
+      names[alias .. "." .. rest .. last] = true
+    end
+    for _, y in ipairs(linked) do
+      tell(y, link_splices(source, y, last, new, names, splices))
+    end
     if #splices > 0 then
       count = count + #splices
       if checking then
@@ -385,7 +395,9 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
       log:say("fix: --rename: no keys nor writes looked for: " .. more_trouble)
     else
       local more_files: mut {string} = {}
-      for file in pairs(more) do more_files[#more_files + 1] = file end
+      for file in pairs(more) do
+        more_files[#more_files + 1] = file
+      end
       table.sort(more_files)
       for _, file in ipairs(more_files) do
         local path = root .. "/" .. file
@@ -402,7 +414,9 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
       end
     end
   end
-  for _, why in ipairs(left) do log:say("fix: --rename left " .. why) end
+  for _, why in ipairs(left) do
+    log:say("fix: --rename left " .. why)
+  end
   log:say("fix: --rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
       (if #left > 0 then ", " .. String.counted(#left, "line") .. " left" else "" end) ..

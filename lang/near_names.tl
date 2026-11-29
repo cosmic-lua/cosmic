@@ -16,7 +16,9 @@ NearNames.NAMED = 40
 function NearNames.distance(a: string, b: string, limit: integer): integer
   if math.abs(#a - #b) > limit then return limit + 1 end
   local previous: mut {integer} = {}
-  for j = 0, #b do previous[#previous + 1] = j end
+  for j = 0, #b do
+    previous[#previous + 1] = j
+  end
   for i = 1, #a do
     local row: mut {integer} = { i }
     for j = 1, #b do

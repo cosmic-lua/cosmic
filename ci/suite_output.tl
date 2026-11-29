@@ -227,7 +227,9 @@ function SuiteOutput.markdown(rows: {State.SuiteRun}): string
       cell(row.stood), SuiteOutput.stood_percent(row), cell(row.shared),
       cell(row.elapsed_ms) }
     local parts = row.parts or {}
-    for _, part in ipairs(shown_parts) do cells[#cells + 1] = cell(parts[part.part]) end
+    for _, part in ipairs(shown_parts) do
+      cells[#cells + 1] = cell(parts[part.part])
+    end
     lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
   end
   return table.concat(lines)
@@ -262,7 +264,9 @@ function SuiteOutput.skips(text: string): {SuiteOutput.Skip}
     end
   end
   local out: mut {SuiteOutput.Skip} = {}
-  for reason, count in pairs(counts) do out[#out + 1] = { reason = reason, count = count } end
+  for reason, count in pairs(counts) do
+    out[#out + 1] = { reason = reason, count = count }
+  end
   table.sort(out, function(a: SuiteOutput.Skip, b: SuiteOutput.Skip): boolean
     if a.count ~= b.count then return a.count > b.count end
     return a.reason < b.reason
@@ -278,7 +282,9 @@ function SuiteOutput.skip_report(name: string, text: string): string
   local reasons = SuiteOutput.skips(text)
   if #reasons == 0 then return "" end
   local total = 0
-  for _, row in ipairs(reasons) do total = total + row.count end
+  for _, row in ipairs(reasons) do
+    total = total + row.count
+  end
   local lines: mut {string} = { "### Skipped tests: " .. name .. " (" .. tostring(total) .. ")\n\n",
     "| tests | reason |\n| ---: | --- |\n" }
   for _, row in ipairs(reasons) do

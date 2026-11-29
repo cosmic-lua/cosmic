@@ -87,7 +87,9 @@ local function test_an_edited_tree_keeps_what_it_did_not_touch()
   assert(members[1]).value = flow.scalar("y")
   local grown: mut {flow.Item} = {}
   local second = assert(members[2])
-  for _, item in ipairs(assert(second.value.items)) do grown[#grown + 1] = item end
+  for _, item in ipairs(assert(second.value.items)) do
+    grown[#grown + 1] = item
+  end
   grown[#grown + 1] = { value = flow.scalar(3), before = {} }
   second.value.items = grown
   assert(flow.render(doc) == "# head\n{\n  a: \"y\", # keep\n  b: [1, 2, 3],\n}\n", flow.render(doc))
@@ -299,15 +301,23 @@ local function test_width_is_held_where_a_node_lands()
   local long = Json.array({ string.rep("a", 40), string.rep("b", 40) })
   local doc = assert(flow.parse("{\n  jobs: {\n    a: {\n      steps: [],\n    },\n  },\n}\n"))
   doc.root = flow.update(doc.root, { jobs = { a = { steps = Json.array(), branches = long } } })
-  for line in flow.render(doc):gmatch("[^\n]+") do assert(#line <= 100, line) end
+  for line in flow.render(doc):gmatch("[^\n]+") do
+    assert(#line <= 100, line)
+  end
   doc = assert(flow.parse("{\n  a: [1],\n}\n"))
   local many: mut {integer} = {}
-  for i = 1, 60 do many[i] = i end
+  for i = 1, 60 do
+    many[i] = i
+  end
   doc.root = flow.update(doc.root, { a = Json.array(many) })
-  for line in flow.render(doc):gmatch("[^\n]+") do assert(#line <= 100, line) end
+  for line in flow.render(doc):gmatch("[^\n]+") do
+    assert(#line <= 100, line)
+  end
   doc = assert(flow.parse("{\n  a: {\n    b: {\n      c: 1,\n    },\n  },\n}\n"))
   flow.set(assert(flow.get(doc.root, "a", "b")), "d", flow.from(long, { width = 60 }))
-  for line in flow.render(doc):gmatch("[^\n]+") do assert(#line <= 60, line) end
+  for line in flow.render(doc):gmatch("[^\n]+") do
+    assert(#line <= 60, line)
+  end
 end
 
 local function test_values_the_subset_cannot_hold_are_refused()
@@ -339,7 +349,9 @@ end
 local function test_update_over_itself_keeps_a_long_line()
   local Json = require("cosmic.json")
   local items: mut {string} = {}
-  for i = 1, 20 do items[i] = "\"item" .. tostring(i) .. "\"" end
+  for i = 1, 20 do
+    items[i] = "\"item" .. tostring(i) .. "\""
+  end
   local text = "{\n  a: [" .. table.concat(items, ", ") .. "],\n}\n"
   assert(formatted(text) == text)
   local doc = assert(flow.parse(text))
@@ -379,14 +391,20 @@ local function test_update_keeps_comments_across_many_changes()
   local Json = require("cosmic.json")
   local count, moved = 1200, 400
   local lines: mut {string} = { "[" }
-  for i = 1, count do lines[#lines + 1] = "  \"m" .. tostring(i) .. "\", # c" .. tostring(i) end
+  for i = 1, count do
+    lines[#lines + 1] = "  \"m" .. tostring(i) .. "\", # c" .. tostring(i)
+  end
   lines[#lines + 1] = "]"
   lines[#lines + 1] = ""
   local rotated: mut {Json.Value} = {}
-  for i = 1, count do rotated[i] = "m" .. tostring((i + moved - 1) % count + 1) end
+  for i = 1, count do
+    rotated[i] = "m" .. tostring((i + moved - 1) % count + 1)
+  end
   local doc = assert(flow.parse(table.concat(lines, "\n")))
   doc.root = flow.update(doc.root, Json.array(rotated))
   local seen = 0
-  for _ in flow.render(doc):gmatch("# c%d+") do seen = seen + 1 end
+  for _ in flow.render(doc):gmatch("# c%d+") do
+    seen = seen + 1
+  end
   assert(seen == count - moved, tostring(seen) .. " of " .. tostring(count - moved) .. " comments stay")
 end

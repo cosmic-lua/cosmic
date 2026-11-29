@@ -43,7 +43,9 @@ end
 --- Writes the files of one control group directory under `root`.
 local function group(root: string, path: string, files: {string:string})
   assert(Fs.mkdirs(root .. path))
-  for name, text in pairs(files) do assert(Fs.write(root .. path .. "/" .. name, text)) end
+  for name, text in pairs(files) do
+    assert(Fs.write(root .. path .. "/" .. name, text))
+  end
 end
 
 --- A container's memory limit bounds the copies where the host's meminfo has more: a v2 group's limit less what it

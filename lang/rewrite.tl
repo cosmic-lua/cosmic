@@ -49,7 +49,9 @@ end
 --- one error) is made once.
 function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   local sorted: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(edits) do sorted[#sorted + 1] = e end
+  for _, e in ipairs(edits) do
+    sorted[#sorted + 1] = e
+  end
   table.sort(sorted, function(a: Rewrite.Edit, b: Rewrite.Edit): boolean
     if a.offset ~= b.offset then return a.offset < b.offset end
     return a.length > b.length
@@ -89,7 +91,9 @@ function Rewrite.rounds(text: string, edits_of: function(text: string): {Rewrite
     if #edits == 0 then break end
     local applied = Rewrite.apply(now, edits)
     if applied.text == now then break end
-    for _, m in ipairs(applied.made) do made[#made + 1] = m end
+    for _, m in ipairs(applied.made) do
+      made[#made + 1] = m
+    end
     now = applied.text
   end
   return { text = now, made = made }

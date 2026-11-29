@@ -91,7 +91,9 @@ end
 
 local function test_each_word_teal_reserves_is_no_member_or_function()
   local words: mut {string} = {}
-  for w in pairs(Lexer.reserved) do words[#words + 1] = w end
+  for w in pairs(Lexer.reserved) do
+    words[#words + 1] = w
+  end
   for _, w in ipairs(words) do
     local made = McpModule.made("s", { { name = w, inputSchema = { type = "object", properties = { [w] = { type = "string" } } } } })
     has(made.teal, "  " .. w .. "_: function(arguments?: {string: Json.Value})")
@@ -106,7 +108,9 @@ end
 
 local function test_a_deep_schema_ends_in_json_values()
   local schema: Json.Value = { type = "string" }
-  for _ = 1, 12 do schema = { type = "object", properties = { inner = schema } } end
+  for _ = 1, 12 do
+    schema = { type = "object", properties = { inner = schema } }
+  end
   local made = McpModule.made("deep", { { name = "t", inputSchema = schema } })
   has(made.teal, "inner?: Json.Value\n")
 end

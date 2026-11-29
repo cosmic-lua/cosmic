@@ -538,7 +538,9 @@ function relay_wire.connect_reader(): relay_wire.ConnectReader
         local host, port = assert(st.host), assert(st.port)
         local named = if st.kind == "ipv6" then "[" .. host .. "]" else host end
         local lines: mut {string} = { forward_line, "Host: " .. named .. (if port ~= 80 then ":" .. tostring(port) else "" end) }
-        for _, kept in ipairs(st.passed) do lines[#lines + 1] = kept end
+        for _, kept in ipairs(st.passed) do
+          lines[#lines + 1] = kept
+        end
         lines[#lines + 1] = "Connection: close"
         forward = table.concat(lines, "\r\n") .. "\r\n\r\n"
       end
