@@ -447,8 +447,12 @@ end
 --- @param allowed the references left dangling on purpose, by the text
 ---   between the backticks, with the reason; defaults to the tree's own,
 ---   and one that now resolves is reported as stale
+--- @param files where given, the files (by their path under the tree's
+---   root) whose docs are read, and nothing else: no help text, and no
+---   stale reference left to dangle, which only every file can tell
 function docs_checks.references(db: Build, help?: {string: string},
-                                verbs?: {string}, allowed?: {string: string}): {string}
+                                verbs?: {string}, allowed?: {string: string},
+                                files?: {string: boolean}): {string}
   help = help or {}
   local dangling = allowed or unresolved
   local danglers: mut {string: boolean} = {}
@@ -581,8 +585,14 @@ function docs_checks.references(db: Build, help?: {string: string},
     end
   end
   for _, row in ipairs(texts) do
-    check(row:text(4) .. ":" .. tostring(row:integer(5)) .. ": " .. row:text(1) ..
-        (if row:text(2) ~= "" then " " .. row:text(2) else "" end), row:text(3), row:text(1))
+    if files == nil or files[row:text(4)] == true then
+      check(row:text(4) .. ":" .. tostring(row:integer(5)) .. ": " .. row:text(1) ..
+          (if row:text(2) ~= "" then " " .. row:text(2) else "" end), row:text(3), row:text(1))
+    end
+  end
+  if files ~= nil then
+    table.sort(out)
+    return out
   end
   for name, text in pairs(help) do
     check("`cosmic help" .. (if name ~= "" then " " .. name else "" end) .. "`", text)
