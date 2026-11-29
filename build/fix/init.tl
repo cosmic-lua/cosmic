@@ -1333,6 +1333,9 @@ local record Fix
 
   -- The build's refusal ([`find_unbuilt`]).
   mut unbuilt?: string
+  -- Whether that build left the projection as the tree stands (it built, or its run stamp held), not refused, unchecked
+  -- or of another schema: what reads it after need not build it again.
+  mut fresh?: boolean
 
   -- The tree checks ([`run_tree_checks`]).
   mut findings?: {string}
@@ -1821,11 +1824,14 @@ end
 local function find_unbuilt(ctx: Fix)
   local picked = assert(ctx.picked)
   local unbuilt: string? = nil
+  local fresh = false
   if not picked.whole then
     local built, why = rebuild.here("fix", true)
     if not built then unbuilt = why end
+    fresh = built and rebuild.held() == ""
   end
   ctx.unbuilt = unbuilt
+  ctx.fresh = fresh
 end
 
 --- Where the build refused a run over some paths, writes the checker's rewrites of its errors into the Teal files named
@@ -1997,7 +2003,8 @@ local function run_tree_checks(ctx: Fix)
   elseif assert(ctx.standing).own then
     hold_named_markers(root, picked.files, findings)
     if ctx.unbuilt == nil and #picked.files > 0 then
-      for _, line in ipairs(tree_checks.named(root, assert(ctx.standing), named_files_of(root, picked.files))) do
+      for _, line in ipairs(tree_checks.named(root, assert(ctx.standing), named_files_of(root, picked.files),
+          ctx.fresh == true)) do
         findings[#findings + 1] = line
       end
     end
@@ -2087,7 +2094,10 @@ local function check_links(ctx: Fix)
   do
     -- Built even where no build has been made yet, so that a link resolves alike whether or not a `cosmic test` ran first.
     local source = fix.link_context(root, picked.whole, own,
-      function(verb: string): boolean, string return rebuild.here(verb, true) end,
+      function(verb: string): boolean, string
+        if ctx.fresh == true then return true, "" end
+        return rebuild.here(verb, true)
+      end,
       function(): docs.Sources return docs.databases() end, rebuild.refused)
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
