@@ -16,7 +16,7 @@
 --- `fixtures=skip` where none of the paths is one the launcher and startup
 --- fixtures check, which a pull request then skips, and `driver=skip`
 --- where none is under ci/ or .github/, whose change the queue's legs
---- check the pinned driver's tests for (`cosmic-driver test cosmic_ci`,
+--- check the pinned driver's tests for (`cosmic-driver test --check-types cosmic_ci`,
 --- on linux-x86_64 and macOS); where it cannot list the paths it writes
 --- neither, and both run. Where it cannot
 --- -- no base, a fetch or a diff that fails, a path holding a line break,

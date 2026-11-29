@@ -534,13 +534,14 @@
         },
         # eval/ is a project of its own, built and tested on the pinned
         # driver in place (eval/README.md), as cosmic's own build leaves it
-        # out: its format check and its tests. COSMIC_TREE holds the driver
+        # out: its format check and its tests, on a checked run
+        # (`--check-types`, as the `narrowing` job runs the root's). COSMIC_TREE holds the driver
         # to eval/, not the checkout around it.
         {
           name: "check eval/ on the pinned driver",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push'",
           env: {COSMIC_TREE: "."},
-          run: "cd ../eval && cosmic-driver fix --check . && cosmic-driver test",
+          run: "cd ../eval && cosmic-driver fix --check . && cosmic-driver test --check-types",
         },
         {
           name: "build release Cosmic",
@@ -627,7 +628,7 @@
           name: "check the pinned CI driver",
           if: "!cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && matrix.leg == 'macos-aarch64' && steps.changed.outputs.driver != 'skip'))",
           env: {COSMIC_VERDICT_CACHE: "0", COSMIC_TEST_SANDBOX: "${{ runner.os == 'Linux' && '1' || '0' }}", COSMIC_SANDBOX: "${{ runner.os == 'Linux' && 'must' || '' }}"},
-          run: "cosmic-driver test cosmic_ci",
+          run: "cosmic-driver test --check-types cosmic_ci",
         },
         # Fails where a part of spawn's sandbox a confined test needs did
         # not hold (COSMIC_CI_REQUIRE_SANDBOX, phase_sandbox).
@@ -1641,7 +1642,7 @@
           name: "check the pinned CI driver",
           if: "steps.changed.outputs.driver != 'skip'",
           env: {COSMIC_VERDICT_CACHE: "0", COSMIC_TEST_SANDBOX: "1", COSMIC_SANDBOX: "must"},
-          run: "cosmic-driver test cosmic_ci",
+          run: "cosmic-driver test --check-types cosmic_ci",
         },
         # Before checkout's post step, whose git refuses the repository at
         # another path.
