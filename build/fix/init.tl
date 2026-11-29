@@ -918,8 +918,21 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
   local text = check_memo.get(memo.db, "links", key)
   if text == nil then return false end
   local rows = check_memo.decode(text)
+  -- Symbols read as they did when the verdict was kept answer each query as they did then, unread.
+  local symbols_same = false
+  local said_now = resolver.context.symbols_said
+  local symbols_row: integer? = nil
+  local symbols_now: string? = nil
+  for index, row in ipairs(rows) do
+    if row[1] == "y" and said_now ~= nil then
+      symbols_row, symbols_now = index, said_now()
+      symbols_same = symbols_now ~= nil and symbols_now == row[2]
+    end
+  end
   for _, row in ipairs(rows) do
-    if row[1] == "a" and link_resolve.answer(resolver, row[2] or "", row[3] or "") ~= (row[4] or "") then
+    local kind = row[2] or ""
+    if row[1] == "a" and not (symbols_same and (kind == "s" or kind == "m")) and
+        link_resolve.answer(resolver, kind, row[3] or "") ~= (row[4] or "") then
       return false
     end
   end
@@ -935,6 +948,14 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
       resolver.unchecked = resolver.unchecked + (math.tointeger(tonumber(field)) or 0)
     end
   end
+  -- Symbols that moved and answer each query as they did: the verdict is kept again under what they are now.
+  if symbols_row ~= nil and symbols_now ~= nil and not symbols_same then
+    local again: mut {{string}} = {}
+    for index, row in ipairs(rows) do
+      again[index] = if index == symbols_row then { "y", symbols_now } else row end
+    end
+    check_memo.put(memo.db, "links", key, check_memo.encode(again))
+  end
   return true
 end
 
@@ -947,7 +968,15 @@ local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolv
   local asked: mut {string} = {}
   for question in pairs(heard) do asked[#asked + 1] = question end
   table.sort(asked)
-  local rows: mut {{string}} = { { "links 1" } }
+  local rows: mut {{string}} = { { "links 2" } }
+  local said_now = resolver.context.symbols_said
+  local read_symbols = false
+  for _, question in ipairs(asked) do
+    local kind = question:sub(1, 1)
+    if kind == "s" or kind == "m" then read_symbols = true end
+  end
+  local symbols_now = if said_now ~= nil and read_symbols then said_now() else nil end
+  if symbols_now ~= nil then rows[#rows + 1] = { "y", symbols_now } end
   for _, question in ipairs(asked) do
     local kind, ask = question:match("^(.-)%z(.*)$")
     if kind ~= nil and ask ~= nil then
@@ -996,6 +1025,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
     ignored = left_alone,
     stale = context.stale,
     named_files = context.named_files or named_files(context.root, left_alone),
+    symbols_said = context.symbols_said,
   }
   local resolver = link_resolve.resolver(guarded)
   local out: mut {string} = {}
@@ -1112,6 +1142,20 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
     opened[1] = found
     return docs.view(found.handles, found.public)
   end
+  -- The view once opened, or why it could not be: opened once, whether the symbols or their digest ask first.
+  local viewed: mut {Doc.View} = {}
+  local view_failure: mut {string} = {}
+  local function view(): Doc.View?, string
+    if viewed[1] ~= nil then return viewed[1], "" end
+    if view_failure[1] ~= nil then return nil, view_failure[1] end
+    local made, why = open()
+    if made == nil then
+      view_failure[1] = why
+      return nil, why
+    end
+    viewed[1] = made
+    return made, ""
+  end
   local function unbuilt(): string?
     if own then return nil end
     local built_before_status, _ = Fs.status(build_paths.resolve(root).projection)
@@ -1126,7 +1170,40 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
       end
     end
   end
-  local context = links.context(root, open, unbuilt)
+  local context = links.context(root, view, unbuilt)
+  -- What the view's databases hold: the signature of each projection it opened, which a write of other docs moves
+  -- ([`build.writer`]'s `signature_sql`), and the binary's identity for its own database. Nil where one has no
+  -- signature, or the store holds a database beside the binary's.
+  local said_known = false
+  local said_cache: string? = nil
+  local function said(): string?
+    local made, _ = view()
+    local found = opened[1]
+    if made == nil or found == nil then return nil end
+    local owned: mut {Sqlite.Handle: boolean} = {}
+    for _, handle in ipairs(found.opened) do owned[handle] = true end
+    local parts: mut {string} = { "symbols 1" }
+    local borrowed = 0
+    for index, handle in ipairs(found.handles) do
+      local public = if found.public[index] == true then "public" else "own" end
+      if owned[handle] == true then
+        local row, _ = handle:one("SELECT value FROM meta WHERE key = 'projected'")
+        local signature = if row ~= nil then row:as_text(1) else nil end
+        if signature == nil or signature == "" then return nil end
+        parts[#parts + 1] = public .. " " .. signature
+      else
+        borrowed = borrowed + 1
+        parts[#parts + 1] = public .. " binary " .. (Store.meta("boot_hash") or "")
+      end
+    end
+    if borrowed > 1 or Store.meta("boot_hash") == nil then return nil end
+    return Hash.hex_sha256(table.concat(parts, "\n"))
+  end
+  -- The view opens once a run, so what it says is worked out once.
+  context.symbols_said = function(): string?
+    if not said_known then said_known, said_cache = true, said() end
+    return said_cache
+  end
   -- A module's file is its name's path, or the `init.tl` of the directory it names.
   context.refused = function(module: string): boolean
     local path = module:gsub("%.", "/")
@@ -1950,7 +2027,7 @@ local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   local projection, _ = Sqlite.open(paths.projection)
   if projection == nil then return nil, nil end
   local code, _ = check_memo.closure_salt(projection, { "build.syntax_links", "build.links", "build.link_resolve",
-    "build.link_files", "cosmic.internal.link_text" }, "links 1")
+    "build.link_files", "cosmic.internal.link_text" }, "links 2")
   local _, _ = projection:close()
   local own, _ = Fs.read(root .. "/build/fix/init.tl")
   local prelude, _ = Fs.read(root .. "/lang/prelude.d.tl")
@@ -2014,16 +2091,18 @@ local function check_links(ctx: Fix)
       function(): docs.Sources return docs.databases() end, rebuild.refused)
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
-    -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a whole run's tree checks
-    -- have just written the projection it is read from.
+    -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from
+    -- the tree as it stands says it: a whole run's tree checks have just written it, and a narrowed run built it
+    -- ([`find_unbuilt`]) unless that build failed. A narrowed run keeps the verdicts it did not ask for.
     local whole = picked.whole == true and picked.every == nil
-    if ctx.checking == true and own and whole then
+    local fresh = picked.every == nil and (picked.whole == true or ctx.unbuilt == nil)
+    if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
     end
     linked_out = fix.links(source.context, linked, if ctx.checking == true then "check" else "write" end, ctx.facts,
       kept)
     if memo ~= nil then
-      check_memo.finish(memo, "links")
+      check_memo.finish(memo, "links", nil, not whole)
       local _, _ = memo:close()
     end
     source.close()
