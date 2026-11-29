@@ -58,7 +58,7 @@
             TOKEN: "${{ secrets.GITHUB_TOKEN }}",
           },
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl image-publish",
+          run: "cosmic-ci image-publish",
         },
       ],
     },

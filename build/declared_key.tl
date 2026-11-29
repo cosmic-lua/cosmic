@@ -1122,7 +1122,7 @@ end
 --- avx512* bits, a hypervisor's bits, md_clear). A vendored library that
 --- comes to dispatch on another feature adds it here, to what
 --- [`sys.cpu_features`] returns (core/syscalls.c) and to
---- ci/cosmic_ci/host_id.tl alike. A machine not named here, whose cores
+--- ci/host_id.tl alike. A machine not named here, whose cores
 --- no audit has read, keys its whole list.
 local dispatched: {string:{string:boolean}} = {
   x86_64 = { aes = true, avx2 = true, avx512_vbmi2 = true, avx512_vnni = true,
@@ -1193,7 +1193,7 @@ local default_system: {string} = { "/etc/os-release", "/proc/sys/kernel/osreleas
 --- so it names everything there a worker can read.
 -- TODO: read the OS cryptex's SystemVersion.plist too
 -- (/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist),
--- beside this one, in ci/cosmic_ci/host_id.tl alike: a Rapid
+-- beside this one, in ci/host_id.tl alike: a Rapid
 -- Security Response updates the cryptex, not the sealed volume, and
 -- names itself only there (ProductVersionExtra), so today a host
 -- before one and after it key alike.
@@ -1383,7 +1383,7 @@ end
 --- looks, for a test; a field it leaves nil is this host's own. Of
 --- these, what differs between runners of one CI leg -- the kernel --
 --- names the leg's verdict cache too ([`host_kernel`],
---- ci/cosmic_ci/host_id.tl): a change to how it is keyed changes both,
+--- ci/host_id.tl): a change to how it is keyed changes both,
 --- and the command.
 -- TODO: key the image apart from the seccomp profile and the engine, in
 -- [`system_identity`], once ci.yml names them in variables of their own
@@ -1452,7 +1452,7 @@ end
 --- as the first 16 hex digits of a sha256: the kernel's series
 --- ([`kernel_text`]), a missing release as empty -- on macOS, the system
 --- volume's SystemVersion.plist (`darwin_system`).
---- It is what ci/cosmic_ci/host_id.tl's `kernel` returns, which names a
+--- It is what ci/host_id.tl's `kernel` returns, which names a
 --- leg's verdict cache, so a run restores one whose keys its host
 --- reaches. The processor's features are no part of it: runners of
 --- other processors share a cache, and the rows of the modules that

@@ -227,7 +227,7 @@ test suite on the checked core under a 2100-second limit, with full
 undefined-behavior checking and coverage collection enabled. main's
 weekly run and a manual one with `every_test` run
 every test. the others run only the tests whose sandboxed verdict does
-not stand from an earlier run ([`ci/cosmic_ci/orchestration.tl`]'s
+not stand from an earlier run ([`ci/orchestration.tl`]'s
 `stands`).
 
 zig ships no address sanitizer runtime for any target. intended: an
@@ -1075,7 +1075,7 @@ worker is given /usr, /bin, /lib and /etc. what is installed is the
 host's package database, the system it says it is, and the image
 `COSMIC_SYSTEM_ID` names. what that key still leaves out is in the
 `TODO:`s on `host_identity` and `system_identity` there, and in
-[`ci/cosmic_ci/orchestration.tl`]'s `stands`.
+[`ci/orchestration.tl`]'s `stands`.
 
 the macOS leg has no sandbox. it stands on shared verdicts keyed the
 same way, as every unsandboxed run is, and nothing holds its workers
@@ -1130,7 +1130,7 @@ goes:
 
 the processor is keyed, for good, by the features a core chooses code
 by, alone (`dispatched` in [`build/declared_key.tl`], which
-[`ci/cosmic_ci/host_id.tl`] mirrors). they are mbedtls's AES and xz's
+[`ci/host_id.tl`] mirrors). they are mbedtls's AES and xz's
 CRC instructions, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
@@ -1151,7 +1151,7 @@ list above:
   /tree. so its key holds the tree's path whole
   ([`build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
   and the tool with it, to a path that a hash of the commit and the
-  leg chooses ([`ci/cosmic_ci/place_tree.tl`]). so a test that breaks
+  leg chooses ([`ci/place_tree.tl`]). so a test that breaks
   the rule fails a run that meets a path it breaks on.
 - *a stat's times and inode*, by rule ([`build/test_key.tl`], above
   `declared_of`). a key holds a file of the tree by its contents. so a
@@ -1891,9 +1891,9 @@ in [roadmap.md](roadmap.md).
 [`build/zig.tl`]: ../build/zig.tl
 [`build/zig_fetch.tl`]: ../build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/cosmic_ci/host_id.tl`]: ../ci/cosmic_ci/host_id.tl
-[`ci/cosmic_ci/orchestration.tl`]: ../ci/cosmic_ci/orchestration.tl
-[`ci/cosmic_ci/place_tree.tl`]: ../ci/cosmic_ci/place_tree.tl
+[`ci/host_id.tl`]: ../ci/host_id.tl
+[`ci/orchestration.tl`]: ../ci/orchestration.tl
+[`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/http.c`]: ../core/http.c

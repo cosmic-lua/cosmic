@@ -21,7 +21,7 @@ local function test_a_file_that_does_not_check_is_named_with_its_line_and_the_ch
   local all = told(dir, {
     ["sub/good_test.tl"] = "local function test_x()\n  assert(true)\nend\n",
     ["sub/bad.tl"] = "local x: integer = \"s\"\nreturn x\n",
-    ["sub/foreign.tl"] = "local m = require(\"cosmic_ci.nowhere\")\nreturn m\n",
+    ["sub/foreign.tl"] = "local m = require(\"ci.nowhere\")\nreturn m\n",
   })
   assert(all:find("ci/testdata/sub/bad.tl:1:", 1, true) ~= nil, all)
   assert(all:find("ci/testdata/sub/foreign.tl", 1, true) ~= nil, all)

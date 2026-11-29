@@ -2,7 +2,7 @@
 --- child to on this host, part by part: a trivial child is started
 --- under each part alone and under all of them, and each says whether
 --- it held, or the errno it was refused with. CI's Linux legs run it
---- (cosmic_ci/orchestration.tl's `sandbox` phase) to say whether their
+--- (ci/orchestration.tl's `sandbox` phase) to say whether their
 --- containers can confine a test at all.
 ---
 ---     cosmic build/sandbox_probe.tl

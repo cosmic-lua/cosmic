@@ -11,10 +11,10 @@
 #
 # What this runs is written in the new checker's grammar, which the release
 # reads by default. `--standalone` on a file of this
-# checkout is refused unless ci/bootstrap-files.txt lists it (below); ci.yml's
-# checked job type-checks the listed files on the pinned driver
-# (`cosmic-driver cosmic_ci/driver.tl check-islands`), and `cosmic-driver
-# test cosmic_ci` compiles ci/ on the pinned release.
+# checkout is refused unless ci/bootstrap-files.txt lists it (below);
+# `bin/cosmic fix --check` type-checks the listed files on the pinned
+# release (`check-islands`, build/fix/pinned_ci.tl), which checks a
+# staged copy of ci/ there too, as CI's `cosmic-ci` runs it.
 #
 # COSMIC_BOOTSTRAP, when set, names another cosmic to stand in for the
 # pin's -- the tree's own tool, say -- for every one of them, and
@@ -83,16 +83,18 @@ sha256_file() {
 # the same run, and only if ci/bootstrap-files.txt lists it: `check-islands`
 # (ci/README.md) type-checks exactly those on the pinned release. The one other
 # way a file reaches the release, `<file>` alone, builds the tree around it,
-# which is how CI runs its own driver (`cosmic-driver cosmic_ci/driver.tl`)
-# from ci/, and eval/agent its evals from eval/: projects `check-islands` checks
-# as a whole. It is allowed for a file under the checkout's ci/ or eval/ and
-# refused for any other of the checkout. The
+# which is how CI runs its own driver (`cosmic-ci`, ci/driver.tl in a copy of
+# ci/ staged outside the checkout, .github/scripts/cosmic-driver.sh), and
+# eval/agent its evals from eval/: projects the pinned release checks as a
+# whole. It is allowed for a file under the checkout's eval/ and refused for
+# any other of the checkout, ci/ among them: ci/ is a part of cosmic's own
+# tree, which the release refuses as a project. The
 # target and the checkout are compared as `pwd -P` resolves them, a link in the
 # file's own name followed (`cd -P`, so a `..` after a linked directory is the
 # physical one), so a link from outside into the checkout does not
 # get around it, and a target whose directory cannot be resolved is refused,
 # not let by. A file outside the checkout is not this script's to hold. The
-# list is read as ci/cosmic_ci/islands.tl (`Islands.paths`) reads it, and as
+# list is read as ci/islands.tl (`Islands.paths`) reads it, and as
 # build/ci_tree_test.tl, which cannot require ci/, copies it: one path a line,
 # what a `#` starts dropped, white space (a CR too) trimmed from both ends.
 check_listed() {
@@ -120,15 +122,15 @@ check_target() {
       relative=${full#"$physical"/}
       if [ "$2" = project ]; then
         case $relative in
-          ci/* | eval/*) return 0 ;;
+          eval/*) return 0 ;;
         esac
-        die "$relative is a file of the checkout outside ci/ and eval/, which runs on the pinned release only as \`--standalone <file>\`, listed in ci/bootstrap-files.txt"
+        die "$relative is a file of the checkout outside eval/, which runs on the pinned release only as \`--standalone <file>\`, listed in ci/bootstrap-files.txt; the CI driver runs from a staged copy of ci/ (cosmic-ci)"
       fi
       [ -f "$root/ci/bootstrap-files.txt" ] ||
         die "no $root/ci/bootstrap-files.txt, which lists the files of the checkout that may run --standalone"
       if ! sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$root/ci/bootstrap-files.txt" |
           grep -Fxq -- "$relative"; then
-        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`cosmic-driver cosmic_ci/driver.tl check-islands\` from ci/"
+        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic fix --check .\`, which checks it on the pinned release"
       fi
       ;;
   esac

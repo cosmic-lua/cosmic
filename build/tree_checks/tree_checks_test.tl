@@ -838,11 +838,11 @@ local function test_a_requirement_no_leg_promises_is_refused()
   assert(#refused == 1 and refused[1]:find("leg linux promises \"nope\", which is refused", 1, true) ~= nil, refused[1])
 end
 
---- The legs are read out of ci/cosmic_ci/capabilities.json, and a file
+--- The legs are read out of ci/capabilities.json, and a file
 --- that holds no `legs` of lists of names is refused.
 local function test_the_legs_are_read_from_the_capabilities_file(dir: string)
-  assert(Fs.mkdirs(dir .. "/ci/cosmic_ci"))
-  local path = dir .. "/ci/cosmic_ci/capabilities.json"
+  assert(Fs.mkdirs(dir .. "/ci"))
+  local path = dir .. "/ci/capabilities.json"
   assert(Fs.write(path, '{"legs": {"x": ["sandbox", "nest"], "y": []}}'))
   local legs = assert(tree_build.legs(dir))
   assert(#legs.x == 2 and legs.x[2] == "nest" and #legs.y == 0) -- checked: map_field*3
@@ -1116,11 +1116,11 @@ local function test_a_literal_plural_after_a_number_is_refused(dir: string)
   assert(#found == 2 and found[1]:find("^ci/x%.tl:1: .*`arguments`") ~= nil and
       support.nth(found, 2):find("^build/fine%.tl:tests: exempt, but nothing") ~= nil, table.concat(found, "\n"))
   -- A source with an optional type is read as written.
-  local newer = { { "ci/cosmic_ci/x.tl", "local function f(rows: {string}, x: string?): string\n" ..
+  local newer = { { "ci/x.tl", "local function f(rows: {string}, x: string?): string\n" ..
       "  return #rows .. \" tests\"\nend\nreturn f\n" } }
   local second = tree_docs.plurals(db, newer, {})
   local last = assert(second[#second])
-  assert(last:find("^ci/cosmic_ci/x%.tl:2: .*`tests`") ~= nil, table.concat(second, "\n"))
+  assert(last:find("^ci/x%.tl:2: .*`tests`") ~= nil, table.concat(second, "\n"))
 end
 
 --- The plurals found before the checks stand for a file's only while its text is the one read: a file whose text has moved
@@ -1151,8 +1151,8 @@ local function test_plurals_found_before_stand_for_the_same_text(dir: string)
   assert(#found == 2, all)
   assert(assert(found[1]):find("^build/count%.tl:2: .*`kept`") ~= nil, all)
   assert(assert(found[2]):find("^build/moved%.tl:2: .*`rows`") ~= nil, all)
-  local unread = tree_docs.plurals(db, { { "ci/cosmic_ci/bad.tl", "if x then\n" } }, {})
-  assert(assert(unread[#unread]):find("^ci/cosmic_ci/bad%.tl: cannot read it to check its plurals: ") ~= nil,
+  local unread = tree_docs.plurals(db, { { "ci/bad.tl", "if x then\n" } }, {})
+  assert(assert(unread[#unread]):find("^ci/bad%.tl: cannot read it to check its plurals: ") ~= nil,
     table.concat(unread, "\n"))
 end
 
@@ -1163,7 +1163,7 @@ local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_the
   local counting = source("local n = 2", "return n .. \" tests\"")
   local found = tree_docs.plurals_of({
     { "cosmic/count.tl", counting },
-    { "ci/cosmic_ci/rows.tl", source("local n = 2", "return n .. \" rows\"") },
+    { "ci/rows.tl", source("local n = 2", "return n .. \" rows\"") },
     { "build/kept.tl", source("local n = 2", "return n .. \" files\"") },
     { "cosmic/count_test.tl", counting },
     { "examples/count.tl", counting },
@@ -1171,27 +1171,7 @@ local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_the
   local all = table.concat(found, "\n")
   assert(#found == 2, all)
   assert(assert(found[1]):find("^cosmic/count%.tl:2: .*`tests`") ~= nil, all)
-  assert(assert(found[2]):find("^ci/cosmic_ci/rows%.tl:2: .*`rows`") ~= nil, all)
-end
-
---- The `ci/` sources the plural check reads are the modules of
---- `ci/cosmic_ci`, tests left out; `ci/fixtures` are all tests.
-local function test_ci_sources_are_the_non_test_modules_of_cosmic_ci(dir: string)
-  local base = dir .. "/tree/ci/cosmic_ci"
-  assert(Fs.mkdirs(base .. "/sub"))
-  assert(Fs.write(base .. "/b.tl", "return 2\n"))
-  assert(Fs.write(base .. "/a.tl", "return 1\n"))
-  assert(Fs.write(base .. "/a_test.tl", "return 3\n"))
-  assert(Fs.write(base .. "/sub/c.tl", "return 4\n"))
-  assert(Fs.write(base .. "/notes.md", "no\n"))
-  local found = tree_ci.ci_sources(dir .. "/tree")
-  local names: mut {string} = {}
-  for _, row in ipairs(found) do
-    names[#names + 1] = support.nth(row, 1) .. "=" .. support.nth(row, 2):gsub("\n", "")
-  end
-  assert(table.concat(names, ",") == "ci/cosmic_ci/a.tl=return 1,ci/cosmic_ci/b.tl=return 2,ci/cosmic_ci/sub/c.tl=return 4",
-    table.concat(names, ","))
-  assert(#tree_ci.ci_sources(dir .. "/nowhere") == 0)
+  assert(assert(found[2]):find("^ci/rows%.tl:2: .*`rows`") ~= nil, all)
 end
 
 --- A file under `ci/testdata` that does not type-check is named with its
@@ -1202,7 +1182,7 @@ local function test_ci_testdata_type_errors_are_named(dir: string)
   assert(Fs.write(base .. "/good_test.tl", "local function test_x()\n  assert(true)\nend\n"))
   assert(Fs.write(base .. "/bad.tl", "local x: integer = \"s\"\nreturn x\n"))
   assert(Fs.write(base .. "/loose.tl", "local function helper() end\nreturn 1\n"))
-  assert(Fs.write(base .. "/foreign.tl", "local m = require(\"cosmic_ci.nowhere\")\nreturn m\n"))
+  assert(Fs.write(base .. "/foreign.tl", "local m = require(\"ci.nowhere\")\nreturn m\n"))
   local found = tree_ci.ci_testdata(dir .. "/tree")
   local all = table.concat(found, "\n")
   assert(found[1] ~= nil and support.nth(found, 1):find("^ci/testdata/sub/bad%.tl:1:") ~= nil, all)
@@ -1223,6 +1203,23 @@ local function test_an_unused_local_in_ci_testdata_follows_the_unused_rule(dir: 
   local all = table.concat(found, "\n")
   assert(all:find("zz_test", 1, true) == nil, all)
   assert(all:find("ci/testdata/sub/label.tl:2:", 1, true) ~= nil, all)
+end
+
+--- A module of `ci/` may require only `ci.*` and `cosmic.*`, which the pinned release gives it from the stage; one that
+--- requires another module of the tree is named. Fixtures and testdata, projects of their own, are not read.
+local function test_a_ci_module_that_requires_outside_ci_and_the_stdlib_is_named(dir: string)
+  local base = dir .. "/reqtree/ci"
+  assert(Fs.mkdirs(base .. "/fixtures/x"))
+  assert(Fs.mkdirs(base .. "/testdata"))
+  assert(Fs.write(base .. "/fine.tl", "local Fs = require(\"cosmic.fs\")\nlocal o = require(\"ci.other\")\n" ..
+      "return { Fs, o }\n"))
+  assert(Fs.write(base .. "/reach.tl", "local identity = require(\"build.identity\")\nreturn identity\n"))
+  assert(Fs.write(base .. "/fixtures/x/main.tl", "local a = require(\"lang.ast\")\nreturn a\n"))
+  assert(Fs.write(base .. "/testdata/t.tl", "local a = require(\"lang.ast\")\nreturn a\n"))
+  local found = tree_ci.ci_requires(dir .. "/reqtree")
+  local all = table.concat(found, "\n")
+  assert(#found == 1, all)
+  assert(all:find("ci/reach.tl: requires `build.identity`", 1, true) ~= nil, all)
 end
 
 --- A name the scope builder cannot resolve, and a declaration that hides one, are refused past
@@ -1289,23 +1286,23 @@ local function test_a_declaration_the_lowering_refuses_is_refused_with_its_fix_a
   assert(wrong:find("(float_key)", 1, true) and wrong:find("its marker holds 1 finding of key_type", 1, true), wrong)
 end
 
---- `ci/` is a project of its own: its modules are named from its own root and checked there, so the tree's checks read none of
---- its files, whatever they hold, and a file of the tree that requires into it by the name `ci/` gives it is refused.
-local function test_the_trees_checks_read_no_file_of_ci_and_refuse_a_require_into_it(dir: string)
+--- `eval/` is a project of its own: its modules are named from its own root and checked there, so the tree's checks read none of
+--- its files, whatever they hold, and a file of the tree that requires into it by the name `eval/` gives it is refused.
+local function test_the_trees_checks_read_no_file_of_eval_and_refuse_a_require_into_it(dir: string)
   local root = dir .. "/foreigner"
   assert(Fs.mkdirs(root .. "/build"))
-  assert(Fs.mkdirs(root .. "/ci/cosmic_ci"))
-  assert(Fs.write(root .. "/ci/cosmic_ci/shape.tl", source("local record Shape", "  n: integer", "end", "return Shape")))
-  assert(Fs.write(root .. "/ci/cosmic_ci/bad.tl", source("print(unknown_to_the_tree)", "local n: integer = \"s\"", "return n")))
-  assert(Fs.write(root .. "/build/into.tl", source("local Shape = require(\"cosmic_ci.shape\")", "return Shape")))
-  assert(Fs.write(root .. "/build/whole.tl", source("local Shape = require(\"ci.cosmic_ci.shape\")", "return Shape")))
+  assert(Fs.mkdirs(root .. "/eval"))
+  assert(Fs.write(root .. "/eval/shape.tl", source("local record Shape", "  n: integer", "end", "return Shape")))
+  assert(Fs.write(root .. "/eval/bad.tl", source("print(unknown_to_the_tree)", "local n: integer = \"s\"", "return n")))
+  assert(Fs.write(root .. "/build/into.tl", source("local Shape = require(\"eval.shape\")", "return Shape")))
+  assert(Fs.write(root .. "/build/whole.tl", source("local Shape = require(\"eval.shape\")", "return Shape")))
   local found = table.concat(tree_checked.checked(root), "\n")
-  assert(found:find("build/into.tl:1:", 1, true) and found:find("the project has no module `cosmic_ci.shape`", 1, true) and
+  assert(found:find("build/into.tl:1:", 1, true) and found:find("the project has no module `eval.shape`", 1, true) and
       found:find("(require_unknown)", 1, true), found)
-  assert(found:find("build/whole.tl:1:", 1, true) and found:find("the project has no module `ci.cosmic_ci.shape`", 1, true), found)
-  assert(found:find("ci/cosmic_ci/bad.tl", 1, true) == nil, found)
-  assert(table.concat(tree_checked.scoped(root), "\n"):find("ci/", 1, true) == nil)
-  assert(table.concat(tree_checked.declared(root), "\n"):find("ci/", 1, true) == nil)
+  assert(found:find("build/whole.tl:1:", 1, true) and found:find("the project has no module `eval.shape`", 1, true), found)
+  assert(found:find("eval/bad.tl", 1, true) == nil, found)
+  assert(table.concat(tree_checked.scoped(root), "\n"):find("eval/", 1, true) == nil)
+  assert(table.concat(tree_checked.declared(root), "\n"):find("eval/", 1, true) == nil)
 end
 
 --- Narrowed to some files (`only`), the checks judge those files alone, against the modules they require: a file

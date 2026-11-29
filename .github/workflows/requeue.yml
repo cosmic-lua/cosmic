@@ -10,7 +10,7 @@
   # queue itself took it out after that run began, its head is a branch
   # of this repository tested before it was last added, and this job put
   # it back fewer than twice
-  # (cosmic_ci/requeue.tl). It acts
+  # (ci/requeue.tl). It acts
   # as the whilpbot App, with only the permissions an enqueue needs: a
   # token of the workflow's own would start no queue run. A workflow_run
   # always runs main's copy of this file, in main's context; it checks out
@@ -76,7 +76,7 @@
             STARTED: "${{ github.event.workflow_run.created_at }}",
             BOT: "${{ steps.app.outputs.app-slug }}[bot]",
           },
-          run: "cosmic-driver cosmic_ci/driver.tl requeue",
+          run: "cosmic-ci requeue",
         },
       ],
     },

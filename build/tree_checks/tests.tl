@@ -2,6 +2,7 @@
 --- copied from another file.
 
 local SyntaxNode = require("build.syntax_node")
+local identity = require("build.identity")
 local TestClones = require("build.test_clones")
 local TestReturns = require("build.test_returns")
 local _ = require("build.reads.all")
@@ -23,7 +24,9 @@ function tree_tests.test_returns(root: string): {string}
   local out: mut {string} = {}
   for _, entry in ipairs(sources) do
     local file, text = entry[1], entry[2]
-    if file ~= nil and text ~= nil and file:match("_test%.tl$") ~= nil and text:find("return", 1, true) ~= nil then
+    -- A fixture of the CI driver runs in the fixture project the driver places it in, by that project's rules.
+    if file ~= nil and text ~= nil and file:match("_test%.tl$") ~= nil and text:find("return", 1, true) ~= nil and
+        not identity.is_driver_fixture(file) then
       local sites = tree_common.known_returns(text, file)
       local parse_trouble = ""
       if sites == nil then
@@ -189,7 +192,7 @@ local BASELINE_PROGRAMS: {string: boolean} = { sh = true, cat = true, env = true
 --- Files that look for a program they do not declare, by `<file> <program>`, each with what holds it.
 local PROGRAM_EXEMPT: {string: string} = {
   ["build/fix/ignored_tool_test.tl git"] = "todo build-ignored-tool-test-no-git: build its repository from committed testdata",
-  ["ci/cosmic_ci/fuzz_test.tl setsid"] = "fails on Linux, skips on macOS, which has none (find_setsid)",
+  ["ci/fuzz_test.tl setsid"] = "fails on Linux, skips on macOS, which has none (find_setsid)",
 }
 
 --- Each `Proc.find("<program>")` of a `*_test.tl` file under `root` that names a program neither in
@@ -214,7 +217,7 @@ function tree_tests.undeclared_programs(root: string): {string}
               PROGRAM_EXEMPT[tostring(file) .. " " .. program] == nil then
             out[#out + 1] = tostring(file) .. ":" .. tostring(line_number) .. ": looks for `" .. program ..
               "` without declaring it: add `requires = { \"program:" .. program .. "\" }` to the test's policy " ..
-              "and promise it in ci/cosmic_ci/capabilities.json, or commit the testdata it would produce"
+              "and promise it in ci/capabilities.json, or commit the testdata it would produce"
           end
         end
       end

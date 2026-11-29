@@ -11,7 +11,7 @@ the [`build/artifact.tl`] fixtures.
 Product assembly, transport validation, the cross-language format contract,
 launcher construction and regression, runtime construction and regression,
 self-rebuild, and identity assertions are defined in `ci/fixtures`. The pinned
-CI helpers in `ci/cosmic_ci` assemble and run them in isolated fixture
+CI helpers in `ci` assemble and run them in isolated fixture
 projects.
 
 ## What each one covers
@@ -65,7 +65,7 @@ they ran.
 
 The driver's `runtime_setup.tl` assembles the runtime fixture
 directory (`COSMIC_FIXTURE_RUNTIME`) from a booted checkout's prebuilt cores,
-portable writer, and portable database, which `RuntimeSetup.build` takes as
+portable writer, and portable database, which [`RuntimeSetup.build`] takes as
 arguments: it writes the
 `runtime.release`/`.old`/`.new`/`.basis`/`.missing`/`.sanitized`/
 `.incompatible` complete artifacts and one `runtime.corrupt-<target>` file
@@ -151,5 +151,6 @@ command contracts are documented in `ci`.
 [`core/portable.c`]: ../../core/portable.c
 [`core/startup.h`]: ../../core/startup.h
 [`lang/check/init.tl`]: ../../lang/check/init.tl
+[`RuntimeSetup.build`]: ../../ci/runtime_setup.tl
 [`test.portable`]: init.tl
 [`vendor/lua/PIN`]: ../../vendor/lua/PIN

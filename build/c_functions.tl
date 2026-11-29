@@ -37,7 +37,7 @@ local record c_functions
     unavailable: mut {string}
   end
   --- What a share of the whole suite writes for the join of every share
-  --- (COSMIC_TEST_UNENTERED, ci/cosmic_ci/unentered.tl).
+  --- (COSMIC_TEST_UNENTERED, ci/unentered.tl).
   share_list: function(index: integer, count: integer, tally: Tally): string
 
   --- Where one C function's body is: its [`key_of`], its file, the line it

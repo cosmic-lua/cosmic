@@ -1,31 +1,15 @@
---- The checks of the tree over `ci/`: its sources listed, and every file under ci/testdata type-checking standalone.
+--- The checks of the tree over `ci/`: every file of `ci/testdata` type-checking standalone, and every module of `ci/`
+--- requiring only `ci.*` and `cosmic.*`.
 
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
+local identity = require("build.identity")
+local tree_common = require("build.tree_checks.common")
 local Pipeline = require("build.pipeline")
 local Ceilings = require("build.ceilings")
 local Warnings = require("lang.warnings")
 local _ = require("build.reads.all")
-local tree_common = require("build.tree_checks.common")
-
-local nth = tree_common.nth
-
 local record tree_ci
-end
-
---- The Teal sources of `ci/` under `root`, out of the projection (ci is
---- a tree of its own), as `{file, source}` pairs: every module of
---- `ci/cosmic_ci` that is not a test.
-function tree_ci.ci_sources(root: string): {{string}}
-  local out: mut {{string}} = {}
-  local listed, _ = Fs.walk(root .. "/ci/cosmic_ci")
-  for _, name in ipairs(listed or {}) do
-    if name:match("%.tl$") ~= nil and name:match("_test%.tl$") == nil then
-      local text, _ = Fs.read(root .. "/ci/cosmic_ci/" .. name)
-      if text ~= nil then out[#out + 1] = { "ci/cosmic_ci/" .. name, text } end
-    end
-  end
-  table.sort(out, function(a: {string}, b: {string}): boolean return nth(a, 1) < nth(b, 1) end)
-  return out
 end
 
 --- Whether `line`, a finding of the new checker, is a warning of an unused name: it ends its message with the code.
@@ -94,6 +78,42 @@ function tree_ci.ci_testdata(root: string): {string}
       end
       if made.code == nil and #made.lines == 0 then
         out[#out + 1] = file .. ": the compiler refused it"
+      end
+    end
+  end
+  return out
+end
+
+--- Whether `name`, a module a file of `ci/` requires, is one the pinned release can give it: one of `ci/`, which it runs
+--- from a staged copy, or of its own stdlib.
+local function ci_may_require(name: string): boolean
+  return name:sub(1, 3) == "ci." or name:sub(1, 7) == "cosmic."
+end
+
+--- The modules of `ci/` that require a module of the tree outside it, one line each. CI runs `ci/` on the pinned release
+--- from a copy staged alone, so a require of `build.*` or `lang.*` resolves in the tree's own run and fails only there.
+--- Fixtures (`ci/fixtures/`) and `ci/testdata/` are copied into projects of their own and are left out.
+function tree_ci.ci_requires(root: string): {string}
+  local out: mut {string} = {}
+  local listed, _ = Fs.walk(root .. "/ci")
+  local names: mut {string} = {}
+  for _, name in ipairs(listed or {}) do
+    local file = "ci/" .. name
+    if name:match("%.tl$") ~= nil and not identity.is_driver_fixture(file) and name:sub(1, 9) ~= "testdata/" and
+        name:sub(1, 2) ~= "o/" then
+      names[#names + 1] = file
+    end
+  end
+  table.sort(names)
+  for _, file in ipairs(names) do
+    local source, _ = Fs.read(root .. "/" .. file)
+    if source ~= nil then
+      for _, name in ipairs(tree_common.required_modules(source, file, Hash.hex_sha256(source))) do
+        if not ci_may_require(name) then
+          local line = file .. ": requires `" .. name .. "`, which the pinned release does not hold; " ..
+            "ci/ may require only ci.* and cosmic.*"
+          out[#out + 1] = line
+        end
       end
     end
   end

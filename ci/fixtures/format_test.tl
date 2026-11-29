@@ -1,18 +1,18 @@
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Hash = require("cosmic.hash")
-local Fixture = require("cosmic_ci.fixture")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
---- Run unsandboxed and sharing nothing (cosmic_ci/orchestration.tl's
+--- Run unsandboxed and sharing nothing (ci/orchestration.tl's
 --- `fixture`), its worker is given the variables it names: what the
 --- driver says where the candidate and its products are
 --- (COSMIC_FIXTURE_*) and what the children it starts read
 --- ([`Fixture.inherited`], which each of them hands on and no more, and
---- which cosmic_ci/orchestration_test.tl holds this list to).
+--- which ci/orchestration_test.tl holds this list to).
 Test.policy{
   env = {
     "COSMIC_FIXTURE_BUILD",

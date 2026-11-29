@@ -132,9 +132,16 @@ local spelled: {string: string} = {
     "declaration gives it, `o` below the tree's marker, wherever the host keeps it",
   ["build/perf.tl"] = "asks a baseline artifact from before build.paths for its build " ..
     "directory, which that artifact can only name by the rule it was built with",
-  ["build/identity.tl"] = "skips a checkout-local o/ of a tree of its own (ci/o) from the " ..
-    "input walk, by its name in the tree, which a stale one keeps wherever the build " ..
-    "directory goes",
+  ["ci/orchestration.tl"] = "checks that a source archive it made holds no o/, a checkout's " ..
+    "build directory by its name in the tree, which ci/ cannot ask build.paths for: it runs " ..
+    "on the pinned release from a copy of ci/ alone",
+  ["ci/run_local_proof.tl"] = "plants a fake cosmic at o/bin of a fixture checkout, where " ..
+    "bin/cosmic looks for it there; ci/ runs from a copy of ci/ alone and cannot ask build.paths",
+  ["ci/zig_prune.tl"] = "reads the o/ of zig's own cache directories, which is zig's layout, " ..
+    "not a cosmic build directory",
+  ["build/identity.tl"] = "skips a checkout-local o/ from the input walk (a stale ci/o, " ..
+    "from when ci/ was a tree of its own), by its name in the tree, which a stale one " ..
+    "keeps wherever the build directory goes",
 }
 
 --- Whether `line`, code rather than a comment, joins a path to `/o`: a

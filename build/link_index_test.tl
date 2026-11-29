@@ -695,19 +695,19 @@ local function test_a_nested_tree_is_not_indexed(tmp: string)
 end
 
 --- In cosmic's own tree C is indexed too, at the column of its file a
---- link is at, and a tree of its own inside it (ci/) is not: its links
+--- link is at, and a tree of its own inside it (eval/) is not: its links
 --- are that tree's.
-local function test_a_c_comments_links_are_rows_but_not_ci(tmp: string)
+local function test_a_c_comments_links_are_rows_but_not_eval(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/tree"
   write_project(root, "greet.hello", "bye")
   assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.mkdirs(root .. "/ci"))
+  assert(Fs.mkdirs(root .. "/eval"))
   assert(Fs.write(root .. "/core/greet.c", source(
     "/* Greets as [`greet.hello`] does. */",
     "int greet (void);",
     "",
     "  // Then [`greet.bye`].")))
-  assert(Fs.write(root .. "/ci/README.md", source("CI's own [`greet.hello`].")))
+  assert(Fs.write(root .. "/eval/README.md", source("The evals' own [`greet.hello`].")))
   -- What a tree of cosmic's own is compiled against.
   assert(Fs.mkdirs(root .. "/lang"))
   assert(Fs.write(root .. "/lang/prelude.d.tl", (assert(Fs.read("lang/prelude.d.tl")))))

@@ -810,7 +810,7 @@ end
 
 --- The word the census and key-parts lines say a key's harness parts
 --- as (`cosmic test --census`): its epoch and the workers' timeout, one
---- word, which ci/cosmic_ci/report.tl compares whole, so a bump from
+--- word, which ci/report.tl compares whole, so a bump from
 --- the same count says a moved harness.
 function test_key.harness_word(epoch: string, timeout_ns: integer): string
   return string.format("e%s-t%d", epoch, timeout_ns)

@@ -332,6 +332,9 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
   end
   local function module_level(): {string: boolean} return known().module_level end
   local markdown = kind == "markdown"
+  local asks_apart = resolver.context.apart
+  local top = resolver.context.root .. "/"
+  local apart = if asks_apart ~= nil and absolute:sub(1, #top) == top then asks_apart(absolute:sub(#top + 1)) else nil end
   local body, managed = source, ""
   if markdown then
     body, managed = split_definitions(source)
@@ -369,6 +372,11 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
         end
         local target = link_resolve.linkable(resolver, absolute, span.content, declared, module_level,
           markdown)
+        -- A file that also runs alone from a copy of its directory gains no link out of it: there it names nothing.
+        if target ~= nil and target.kind ~= "declared" and apart ~= nil and
+            file_of(target):sub(1, #apart) ~= apart then
+          target = nil
+        end
         if target ~= nil then
           local said = if target.kind == "declared" then target.name
             elseif target.kind == "file" then target.path

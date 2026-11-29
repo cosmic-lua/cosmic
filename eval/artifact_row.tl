@@ -1,6 +1,6 @@
 --- The one row of a tool's database that names the tree it was built from (`built_from`, in `meta`), rewritten in a
 --- tool: a run of a task on cosmic's own tree puts the tool in its copy's build directory with this row naming the
---- copy, as CI's fixtures do. A copy of ci/cosmic_ci/artifact_row.tl below its doc, since neither project can require
+--- copy, as CI's fixtures do. A copy of ci/artifact_row.tl below its doc, since neither project can require
 --- the other's modules; build/eval_artifact_row_test.tl holds the two to the same code.
 
 local Fs = require("cosmic.fs")
