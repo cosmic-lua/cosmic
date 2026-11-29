@@ -676,6 +676,35 @@ local function test_a_link_verdict_stands_while_each_answer_its_links_were_given
   assert(memo:close())
 end
 
+--- While what the symbols and members were read from says the same ([`link_resolve.Context`]'s `symbols_said`), a kept
+--- verdict stands without asking them again: a symbol gone from the lookup alone does not reopen it. Once that says
+--- something else, the symbols are asked again, and a link to the symbol gone is broken.
+local function test_a_link_verdict_stands_while_what_the_symbols_were_read_from_says_the_same(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/known.tl", ""))
+  assert(Fs.write(root .. "/a.md", "See [`Known.thing`].\n"))
+  local symbols: {string: {link_resolve.Symbol}} = { ["Known.thing"] = { { module = "known", symbol = "Known.thing",
+    file = "known.tl" } } }
+  local memo = assert(Sqlite.memory())
+  local kept: fix.LinkMemo = { db = memo, salt = "salt" }
+  local function check(known: {string: {link_resolve.Symbol}}, said: string): fix.Linked
+    assert(check_memo.prepare(memo, "links"))
+    local context = on_disk(root, known)
+    context.symbols_said = function(): string? return said end
+    local linked = fix.links(context, { root .. "/a.md" }, "check", nil, kept)
+    check_memo.finish(memo, "links")
+    return linked
+  end
+  assert(#check(symbols, "one").broken == 0)
+  local value = support.nth(assert(memo:rows("SELECT value FROM check_memo WHERE kind = 'links'")), 1):text(1)
+  assert(value:find("\ny\tone", 1, true) ~= nil, value)
+  assert(#check({}, "one").broken == 0, "the symbols were asked again")
+  local moved = check({}, "two")
+  assert(#moved.broken == 1 and moved.broken[1]:find("Known.thing does not resolve", 1, true) ~= nil,
+    table.concat(moved.broken, "\n"))
+  assert(memo:close())
+end
+
 --- A project's `static/` is carried verbatim: no Teal, template, Markdown
 --- or other file under it is laid out, parsed or link-checked, whether the
 --- run names it or the whole tree.

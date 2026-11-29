@@ -732,6 +732,43 @@ local function test_cpu_count_is_at_least_one()
   assert(math.type(count) == "integer" and count >= 1)
 end
 
+--- The processors a Linux list such as "0-3,5" names.
+local function processors(list: string): {integer:boolean}
+  local named: mut {integer:boolean} = {}
+  for first, last in list:gmatch("(%d+)%-?(%d*)") do
+    local from = assert(math.tointeger(tonumber(first)))
+    for cpu = from, assert(math.tointeger(tonumber(if last ~= "" then last else first end))) do
+      named[cpu] = true
+    end
+  end
+  return named
+end
+
+--- On Linux the count is the processors of the process's affinity that are online, as /proc/self/status and
+--- /sys/devices/system/cpu/online list them, not every one online: a run under taskset counts what it was given.
+local function test_cpu_count_is_the_affinity_on_linux()
+  if assert(sys.uname()).sysname ~= "Linux" then
+    Test.skip("only Linux counts processors by affinity")
+    return
+  end
+  local status, _ = Fs.read("/proc/self/status")
+  local list = (status or ""):match("\nCpus_allowed_list:%s*([%d,%-]+)")
+  local online_text, _ = Fs.read("/sys/devices/system/cpu/online")
+  local online = (online_text or ""):match("^%s*([%d,%-]+)")
+  if list == nil then
+    Test.skip("this /proc does not list the processors allowed")
+    return
+  end
+  -- A sandbox without /sys has the allowed alone, the same on a host with every possible processor online.
+  local up: {integer:boolean}? = if online ~= nil then processors(online) else nil end
+  local allowed = 0
+  for cpu in pairs(processors(list)) do
+    if up == nil or up[cpu] == true then allowed = allowed + 1 end
+  end
+  local said = list .. " allowed, " .. (online or "unread") .. " online"
+  assert(sys.cpu_count() == allowed, tostring(sys.cpu_count()) .. " counted where " .. said)
+end
+
 --- On macOS the memory available is a count of bytes, at least a megabyte and less than any machine holds; Linux
 --- has no such call, and says it in a file.
 local function test_memory_available_is_a_plausible_count_of_bytes_on_macos()

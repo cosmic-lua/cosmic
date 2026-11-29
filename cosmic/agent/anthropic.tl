@@ -66,6 +66,7 @@ Anthropic.provider = {
   warms = true,
   diagnoses = true,
   reports_cost = false,
+  takes_audio = false,
   headers = headers,
   body = body,
   message = function(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string

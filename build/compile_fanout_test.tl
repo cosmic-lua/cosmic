@@ -40,6 +40,64 @@ local function test_copies_are_bounded_by_the_memory_meminfo_says_is_available()
   assert(unsaid == 4, "a host that does not say was given " .. tostring(unsaid))
 end
 
+--- Writes the files of one control group directory under `root`.
+local function group(root: string, path: string, files: {string:string})
+  assert(Fs.mkdirs(root .. path))
+  for name, text in pairs(files) do assert(Fs.write(root .. path .. "/" .. name, text)) end
+end
+
+--- A container's memory limit bounds the copies where the host's meminfo has more: a v2 group's limit less what it
+--- uses, where the page cache it could give back is not counted, and the least of its own group and those above it.
+local function test_copies_are_bounded_by_a_v2_control_groups_memory_limit(tmp: string)
+  local gigabyte <const> = 1 << 30
+  group(tmp, "", { ["cgroup.controllers"] = "memory\n" })
+  group(tmp, "/box", { ["memory.max"] = tostring(5 * gigabyte) .. "\n", ["memory.current"] = tostring(gigabyte) .. "\n" })
+  group(tmp, "/box/shell", {
+    ["memory.max"] = "max\n",
+    ["memory.current"] = tostring(2 * gigabyte) .. "\n",
+    ["memory.stat"] = "anon 1\ninactive_file " .. tostring(gigabyte) .. "\nactive_file 9\n",
+  })
+  local root, cgroup_text = fanout.cgroup_root, fanout.cgroup
+  fanout.cgroup_root = tmp
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  fanout.cgroup = "0::/box/shell\n"
+  local bounded = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup = "0::/elsewhere\n"
+  local unseen = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup = "0::/\n"
+  local unlimited = fanout.copies(10000, 8, gigabyte)
+  fanout.meminfo = "MemTotal: 1 kB\n"
+  fanout.cgroup = "0::/box\n"
+  local only_group = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup_root, fanout.cgroup, fanout.meminfo = root, cgroup_text, nil
+  assert(bounded == 4, "a 5 GiB group using 1 GiB made " .. tostring(bounded) .. " copies of 1 GiB")
+  assert(unseen == 8, "a group outside the view bounded the copies: " .. tostring(unseen))
+  assert(unlimited == 8, "a root with no limit bounded the copies: " .. tostring(unlimited))
+  assert(only_group == 4, "a group's limit was not used where meminfo says nothing: " .. tostring(only_group))
+end
+
+--- A v1 memory hierarchy is read where /proc/self/cgroup names one, under its controllers' directory, and a limit of
+--- the kernel's "unlimited" is none.
+local function test_copies_are_bounded_by_a_v1_control_groups_memory_limit(tmp: string)
+  local gigabyte <const> = 1 << 30
+  group(tmp, "/memory", { ["memory.limit_in_bytes"] = "9223372036854771712\n", ["memory.usage_in_bytes"] = "1\n" })
+  group(tmp, "/memory/api/shell", {
+    ["memory.limit_in_bytes"] = tostring(3 * gigabyte) .. "\n",
+    ["memory.usage_in_bytes"] = tostring(gigabyte) .. "\n",
+    ["memory.stat"] = "inactive_file 1\ntotal_inactive_file " .. tostring(gigabyte) .. "\n",
+  })
+  local root, cgroup_text = fanout.cgroup_root, fanout.cgroup
+  fanout.cgroup_root = tmp
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  fanout.cgroup = "4:memory:/api/shell\n1:cpu:/\n0::/\n"
+  local bounded = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup = "4:memory:/\n"
+  local unlimited = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup_root, fanout.cgroup, fanout.meminfo = root, cgroup_text, nil
+  assert(bounded == 3, "a 3 GiB v1 group using its page cache made " .. tostring(bounded) .. " copies of 1 GiB")
+  assert(unlimited == 8, "v1's unlimited bounded the copies: " .. tostring(unlimited))
+end
+
 --- The host itself is asked where no text stands in: no copy is made of a size no host has.
 local function test_a_copy_larger_than_the_hosts_memory_is_not_made()
   local meminfo, _ = Fs.read("/proc/meminfo")

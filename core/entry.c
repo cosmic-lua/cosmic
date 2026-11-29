@@ -1,8 +1,12 @@
 #include "startup.h"
 
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <mimalloc.h>
+#endif
 
 #include "executable.h"
 #include "portable.h"
@@ -10,6 +14,18 @@
 
 int main (int argc, char **argv) {
 #if defined(__linux__)
+  /* mimalloc is a Linux core's malloc (build.zig's vendorLibraries), and
+   * this reference is what links it. It hands a freed page back to the
+   * kernel at once, where its own default waits 1 s: a delayed purge is
+   * only scheduled, and runs when mimalloc next collects (an explicit
+   * collect, or one slow-path allocation in 10000), so a program that
+   * frees and then allocates little keeps the pages resident. A build
+   * forks its compile copies seconds apart, and each copy would hold and
+   * copy on write every page its parent had not yet handed back. A cold
+   * `fix --check core` peaked at 643 MB at 0 ms and 927 MB at 10 ms, in
+   * the same time; the cost is one madvise per freed mimalloc page and
+   * the faults that refill it. MIMALLOC_PURGE_DELAY still overrides it. */
+  if (getenv("MIMALLOC_PURGE_DELAY") == NULL) mi_option_set(mi_option_purge_delay, 0);
   if (cosmic_sandbox_init_asked(argc, argv)) cosmic_sandbox_init();
 #endif
 #if defined(__APPLE__)

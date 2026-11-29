@@ -92,9 +92,9 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
-  "nanopb", "monocypher", "bzip2", "xz", "zstd", "mbedtls", "cares", "curl" }
+  "nanopb", "monocypher", "bzip2", "xz", "zstd", "mbedtls", "cares", "curl", "mimalloc" }
 
-VendorLibs.trees = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "miniz", "monocypher", "nanopb",
+VendorLibs.trees = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz", "monocypher", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..

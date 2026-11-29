@@ -77,6 +77,19 @@ local function test_an_image_goes_as_a_data_url_after_the_words()
   assert(has(text, '{"content":"and words alone","role":"user"}'), text)
 end
 
+local function test_audio_goes_as_input_audio_after_the_words()
+  local messages = assert(Json.decode_array('[{"role":"user","content":[{"type":"text","text":"what is said?"},' ..
+      '{"type":"input_audio","input_audio":{"data":"AAEC","format":"mp3"}}]}]'))
+  local out = OpenRouter.provider.body({ model = "m/n", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })
+  local text = assert(Json.encode(out))
+  assert(has(text, '{"content":[{"text":"what is said?","type":"text"},' ..
+      '{"input_audio":{"data":"AAEC","format":"mp3"},"type":"input_audio"}],"role":"user"}'), text)
+  assert(OpenRouter.provider.takes_audio)
+  local said = OpenRouter.provider.explain(404, '{"error":{"message":"No endpoints found that support audio input"}}')
+  assert(has(said, "takes audio") and has(said, "--audio"), said)
+end
+
 local function test_a_model_with_no_image_input_is_told_so()
   local said = OpenRouter.provider.explain(404, '{"error":{"message":"No endpoints found that support image input"}}')
   assert(has(said, "takes images") and has(said, "--image"), said)

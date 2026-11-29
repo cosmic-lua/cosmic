@@ -17,6 +17,7 @@ local shared_compiles = require("build.shared_compiles")
 local tree = require("build.tree")
 local work = require("build.work")
 local writer = require("build.writer")
+local run_stamp = require("build.run_stamp")
 local log = require("build.logger").log
 
 local record rebuild
@@ -209,8 +210,25 @@ local function project(root: string, verb: string, start: boolean, carried?: str
     local _, _ = work.close(handle)
     return false, stage_trouble
   end
+  local tool = GrammarMode.tool(own_compiler())
+  local projection = build_paths.resolve(root).projection
+  -- Nothing a build reads has moved since the last build here that refused nothing: the projection it left is the one
+  -- a build would write again ([`build.run_stamp`]), so none is derived, compiled or written.
+  local stamp_key = run_stamp.key(handle.db, root, found.standing.own, tool, run_stamp.whole)
+  if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, projection) then
+    -- Still a build in the tree's history ([`work.record`]): the last passing build's modules, all cached.
+    -- Not the plan table: a failed build since may have left it part filled.
+    local last, _ = handle.db:one(
+      "SELECT compiled + cached FROM builds WHERE verdict = 'PASS' ORDER BY run DESC LIMIT 1")
+    local cached = if last ~= nil then last:integer(1) else 0 end
+    local recorded, record_why = work.record(handle, clock.elapsed_ms(started), staged, 0, cached, "PASS")
+    local closed, close_why = work.close(handle)
+    if not recorded then return false, record_why end
+    if not closed then return false, close_why end
+    return true, ""
+  end
   local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool(own_compiler()), false, shared_compiles.for_build(), nil, start,
+    tool, false, shared_compiles.for_build(), nil, start,
     if start then importer.telling() else nil end)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
@@ -244,11 +262,17 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   -- holds the rebuild lock, rather than wait for it ([`writer.write_result`]).
   local reader: string? = nil
   if not start then reader = verb end
-  local written, write_trouble = writer.write_recorded(handle,
-    build_paths.resolve(root).projection, result, started, staged, reader)
+  local written, write_trouble = writer.write_recorded(handle, projection, result, started, staged, reader)
+  -- Keyed again over the plan this build made, the one the next stage finds, and the links the write signed.
+  local signed = writer.signed()
+  local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 then
+    run_stamp.key(handle.db, root, found.standing.own, tool, run_stamp.whole, signed.links) else nil end
   local _, _ = work.close(handle)
   if not written then return false, write_trouble end
   if writer.held() then last_held = "another run holds the rebuild lock" end
+  if made_key ~= nil then
+    run_stamp.mark(handle.dir, made_key, run_stamp.whole, signed.signature)
+  end
   return true, ""
 end
 

@@ -156,6 +156,7 @@ lane, not another executable format writer.
 kernel                               Linux; macOS
   libc                               musl, static, from the zig pin (Linux)
                                      libSystem (macOS)
+    malloc                           mimalloc, vendored pristine (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     mbedtls, miniz, curl, yyjson     vendored, patched (patch/)
@@ -256,6 +257,8 @@ native, per target:
   Buffers wire format, and sha1dc for SHA-1 with collision detection,
   as git names objects.
 - miniz for deflate, yyjson for JSON, and expat for XML.
+- mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
+  page it has used, and mimalloc returns freed pages to the kernel.
 - intended: argon2 and a regex engine.
 - the syscall table, the database VFS and the entry.
 
@@ -1202,7 +1205,7 @@ the build by name.
 vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
 extensions, mbedtls, miniz, bzip2, xz's liblzma (decoder and LZMA2
 encoder), zstd, c-ares, curl, yyjson, expat, Monocypher, nanopb, sha1dc,
-Mozilla's CA bundle, the IANA time zone database's compiled
+mimalloc, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads, and the regex engine. a library that needs a
 configuration header gets a hand-written one under `core/`

@@ -784,6 +784,7 @@ pub fn build(b: *std.Build) void {
     const simdutf = patched(b, trees, "simdutf");
     const expat = patched(b, trees, "expat");
     const sha1dc = patched(b, trees, "sha1dc");
+    const mimalloc = patched(b, trees, "mimalloc");
 
     // The patched copies land in the build directory's vendor/.
     const vendored = b.step("vendor", "write the patched vendor trees");
@@ -799,6 +800,7 @@ pub fn build(b: *std.Build) void {
         .{ "nanopb", nanopb },
         .{ "simdutf", simdutf },
         .{ "sha1dc", sha1dc },
+        .{ "mimalloc", mimalloc },
     }) |pair| {
         const install = b.addInstallDirectory(.{
             .source_dir = pair[1],
@@ -977,7 +979,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .debug,
         }),
     });
-    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .mbedtls = mbedtls, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .config = config };
+    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .mbedtls = mbedtls, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .config = config };
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
@@ -1602,6 +1604,8 @@ const Sources = struct {
     expat: std.Build.LazyPath,
     /// SHA-1 with collision detection, for cosmic.hash's sha1dc.
     sha1dc: std.Build.LazyPath,
+    /// mimalloc, the Linux cores' malloc ([`vendorLibraries`]).
+    mimalloc: std.Build.LazyPath,
     /// The configuration headers the libraries read from core/, copied
     /// into the zig cache (see the head of `build`).
     config: ConfigHeaders,
@@ -2262,6 +2266,27 @@ fn vendorLibraries(
         .files = &curl_sources,
         .flags = &curl_flags,
     });
+
+    // mimalloc is a Linux core's malloc. zig 0.17's libc allocates from
+    // power-of-two size classes whose 64 KiB slabs it never unmaps, and
+    // never reuses one class's free memory for another, so a process's
+    // memory stays at the high-water mark of all it ever held: a boot's
+    // compile copies were seen at 3 GB where their live heaps were a
+    // third of that. mimalloc returns freed pages to the kernel. zig's
+    // libc exports malloc and the rest weakly, so mimalloc's own, built
+    // with MI_MALLOC_OVERRIDE, are what Lua, SQLite, curl and libc's
+    // own C call; core/entry.c references mimalloc, so the archive's
+    // one object is linked. MI_SECURE=4 keeps its free lists encoded and
+    // checks frees: a double free or a write past a block is found, not
+    // made use of. A macOS core keeps the system's malloc, which returns
+    // memory already; the archive is compiled for it and never linked.
+    const mimalloc_flags = [_][]const u8{ "-std=c11", debug_dir, "-DNDEBUG", "-DMI_SECURE=4" };
+    const linux_mimalloc_flags = mimalloc_flags ++ [_][]const u8{ "-DMI_MALLOC_OVERRIDE", "-DMI_LIBC_MUSL=1", "-fno-builtin-malloc" };
+    vendorPart(b, &libraries, configuration, target, "mimalloc", &.{sources.mimalloc.path(b, "include")}).addCSourceFiles(.{
+        .root = sources.mimalloc.path(b, "src"),
+        .files = &.{"static.c"},
+        .flags = if (target.result.os.tag == .linux) &linux_mimalloc_flags else &mimalloc_flags,
+    });
     if (libraries.items.len != vendor_library_names.len) {
         std.debug.print("build.zig: vendor_library_names and vendorLibraries name a different number of libraries\n", .{});
         std.process.exit(1);
@@ -2286,6 +2311,7 @@ fn vendorLibraries(
 const vendor_library_names = [_][]const u8{
     "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua",   "miniz", "sha1dc",
     "nanopb", "monocypher", "bzip2",  "xz",      "zstd",  "mbedtls", "cares", "curl",
+    "mimalloc",
 };
 
 /// The archive of each library of `compiles`, in order.
@@ -2311,7 +2337,7 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up. mbedtls's configuration header is not among them ([`core`]).
-fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 15]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 16]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         sources.lua.path(b, "src"),
         sources.sqlite,
@@ -2325,6 +2351,7 @@ fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 15]s
         sources.xz.path(b, "src/liblzma/api"),
         sources.zstd.path(b, "lib"),
         sources.sha1dc,
+        sources.mimalloc.path(b, "include"),
     } ++ cryptoIncludes(b, sources.mbedtls.path(b, "tf-psa-crypto"), &crypto_core_dirs) ++ [_]std.Build.LazyPath{
         sources.mbedtls.path(b, "include"),
         sources.cares.path(b, "include"),

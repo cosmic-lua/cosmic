@@ -258,7 +258,7 @@ end
 --- The files of the tree the new checker lowers: every `.tl` file but those of a `testdata` directory, which hold programs for
 --- other projects.
 local record Tree
-  --- The files the checks judge: every file of the tree, or those a narrowed run names and the files that reach one.
+  --- The files the checks judge: every file of the tree, or those a narrowed run names.
   mut rows: {DeclareFile}
   --- Each file by its module, the name of its whole path ([`Driver.index`]): `eval/`, a project of its own, is no part of the tree.
   by_module: {string: DeclareFile}
@@ -283,7 +283,8 @@ end
 --- The files of `files` that a lowering covers, each with the key its result is kept under: `salt`, its dialect and
 --- its source and the sources of every module it requires, however far. `written` are the sources the build writes from
 --- other files ([`TreeProgram.derived_of`]), which count as files of the tree, named for the file each comes from.
---- `only`, where given, narrows the rows to the files it names and every file that reaches one of them.
+--- `only`, where given, narrows the rows to the files it names: the tree then reads and keys those files and the modules
+--- they require, however far, and no other file, so a run of a directory costs what its closure costs.
 local function tree_of(given: {{string}}, salt: string, bindings?: {{string}}, written?: {{string}},
                        shaping?: Shaping, only?: {string: boolean}): Tree
   local files = TreeProgram.joined(given, written or {}).files
@@ -308,14 +309,62 @@ local function tree_of(given: {{string}}, salt: string, bindings?: {{string}}, w
       store = opened
     end
   end
+  -- Each source's digest and the modules it requires, read once.
+  local exact_of: mut {Driver.Source: string} = {}
+  local imports_of: mut {Driver.Source: {string}} = {}
+  local function read_of(source: Driver.Source): string, {string}
+    local exact = exact_of[source]
+    local imports = imports_of[source]
+    if exact == nil or imports == nil then
+      exact = Hash.hex_sha256(source.text)
+      imports = required_modules(source.text, source.filename, exact)
+      exact_of[source], imports_of[source] = exact, imports
+    end
+    return exact, imports
+  end
+  -- Narrowed to `only`, the modules the files it names require, however far: the files of no other module are read.
+  local wanted: {string: boolean}? = nil
+  if only ~= nil then
+    local sources_of_module: mut {string: mut {Driver.Source}} = {}
+    local stack: mut {string} = {}
+    local closure: mut {string: boolean} = {}
+    for _, source in ipairs(index.sources) do
+      if derived[source.filename] ~= true then
+        local held = sources_of_module[source.module]
+        local list = held or {}
+        if held == nil then
+          sources_of_module[source.module] = list
+        end
+        list[#list + 1] = source
+        if only[source.filename] == true and closure[source.module] ~= true then
+          closure[source.module] = true
+          stack[#stack + 1] = source.module
+        end
+      end
+    end
+    while #stack > 0 do
+      local m = stack[#stack]
+      stack[#stack] = nil
+      for _, source in ipairs(sources_of_module[m] or {}) do
+        local _, imports = read_of(source)
+        for _, next_module in ipairs(imports) do
+          if closure[next_module] ~= true and sources_of_module[next_module] ~= nil then
+            closure[next_module] = true
+            stack[#stack + 1] = next_module
+          end
+        end
+      end
+    end
+    wanted = closure
+  end
   local row_of: mut {Driver.Source: DeclareFile} = {}
   for _, source in ipairs(index.sources) do
     -- A declaration derived from a header is no file of the tree: its text is in the salt of the checks that read it.
-    if derived[source.filename] ~= true then
-      local exact = Hash.hex_sha256(source.text)
+    if derived[source.filename] ~= true and (wanted == nil or wanted[source.module] == true) then
+      local exact, imports = read_of(source)
       local row: DeclareFile = {
         file = source.filename, source = source.text, module = source.module, dialect = source.dialect,
-        imports = required_modules(source.text, source.filename, exact), key = "",
+        imports = imports, key = "",
       }
       rows[#rows + 1] = row -- checked: view_written
       row_of[source] = row
@@ -342,13 +391,6 @@ local function tree_of(given: {{string}}, salt: string, bindings?: {{string}}, w
     local row = row_of[source]
     if row ~= nil then
       by_module[name] = row -- checked: view_written
-    end
-  end
-  -- The modules of the files `only` names, whose results the files that reach one also depend on.
-  local named: mut {string: boolean} = {}
-  if only ~= nil then
-    for _, row in ipairs(rows) do
-      if only[row.file] == true then named[row.module] = true end
     end
   end
   local judged: mut {DeclareFile} = {}
@@ -382,14 +424,10 @@ local function tree_of(given: {{string}}, salt: string, bindings?: {{string}}, w
     end
     -- The files of a cycle of requires reach the same modules: the file itself tells their keys apart.
     row.key = check_memo.key(salt, row.dialect, row.module .. "\n" .. table.concat(parts, "\n"))
-    local reaches = only == nil
-    for m in pairs(reached) do
-      if named[m] == true then reaches = true end
-    end
-    if reaches then judged[#judged + 1] = row end
+    if only ~= nil and only[row.file] == true then judged[#judged + 1] = row end
   end
-  -- Narrowed to `only`, the tree judges the files named and those that reach one; it still holds every file as a
-  -- module the others may require ([`Tree.index`]).
+  -- Narrowed to `only`, the tree judges the files named alone; a file outside them that requires one is judged by the
+  -- run of the whole tree. It still holds every file as a module the others may require ([`Tree.index`]).
   if only ~= nil then tree.rows = judged end
   return tree
 end
@@ -650,7 +688,7 @@ end
 --- place and fix, and a marker that holds more than its line has is stale. The declaration files [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] declare the
 --- globals; every other file imports the modules it names from the whole tree, so the result for a file is
 --- kept in `memo` under the sources of every module it requires, directly or not.
---- Given `only` (files by their path under `root`), it judges those files and the files that reach one ([`tree_of`]).
+--- Given `only` (files by their path under `root`), it judges those files alone, against what they require ([`tree_of`]).
 function tree_checked.declared(root: string, memo?: Sqlite.Handle, marking?: Ceilings.Marking,
                                only?: {string: boolean}): {string}
   local files, trouble = sources_of(root)
@@ -665,7 +703,7 @@ function tree_checked.declared(root: string, memo?: Sqlite.Handle, marking?: Cei
   if written == nil then
     return { "reading the derived sources: " .. written_why }
   end
-  local tree = tree_of(files, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo), only)
+  local tree = tree_of(files, salt, tree_common.bindings_of(root), written, shaping_of(root, memo), only)
   if memo ~= nil then
     local _, _ = check_memo.prepare(memo, "declared")
   end
@@ -698,7 +736,7 @@ end
 --- and fix, and a marker that holds more than its line has is stale. The result for a file is kept in `memo` under the sources of every module it requires,
 --- directly or not, and of the checker. `phases`, when given, gets the nanoseconds spent parsing and scoping
 --- (`prepare`), lowering (`lower`) and checking (`check`) the files the memo lacked.
---- Given `only` (files by their path under `root`), it judges those files and the files that reach one ([`tree_of`]).
+--- Given `only` (files by their path under `root`), it judges those files alone, against what they require ([`tree_of`]).
 function tree_checked.checked(root: string, memo?: Sqlite.Handle, phases?: {string: integer},
                               marking?: Ceilings.Marking, only?: {string: boolean}): {string}
   local files, trouble = sources_of(root)
@@ -714,7 +752,7 @@ function tree_checked.checked(root: string, memo?: Sqlite.Handle, phases?: {stri
   if written == nil then
     return { "reading the derived sources: " .. written_why }
   end
-  local tree = tree_of(files, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo), only)
+  local tree = tree_of(files, salt, tree_common.bindings_of(root), written, shaping_of(root, memo), only)
   if memo ~= nil then
     local _, _ = check_memo.prepare(memo, "checked")
   end
@@ -761,7 +799,7 @@ function tree_checked.lowered(root: string, files: {string}, version: string, me
     return nil, "reading the derived sources: " .. written_why
   end
   local salt = check_memo.salt(root, files, version)
-  local tree = tree_of(sources, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo))
+  local tree = tree_of(sources, salt, tree_common.bindings_of(root), written, shaping_of(root, memo))
   local out: mut {tree_checked.Lowered} = {}
   for _, row in ipairs(tree.rows) do
     out[#out + 1] = { file = row.file, module = row.module, dialect = row.dialect, key = row.key }
@@ -802,7 +840,7 @@ end
 --- as the build itself refuses it ([`build.pipeline`]'s `generate`), and a marker that holds more than its line has is stale. The count is the port's alone, over the program the pipeline reads ([`build.tree_program`],
 --- its calls of [`Shape.record_of`] resolved). The result for a
 --- file is kept in `memo` under its source and those of every module it requires, and of the checker.
---- Given `only` (files by their path under `root`), it judges those files and the files that reach one ([`tree_of`]).
+--- Given `only` (files by their path under `root`), it judges those files alone, against what they require ([`tree_of`]).
 function tree_checked.untyped(root: string, memo?: Sqlite.Handle, marking?: Ceilings.Marking,
                               only?: {string: boolean}): {string}
   local files, trouble = sources_of(root)
@@ -819,7 +857,7 @@ function tree_checked.untyped(root: string, memo?: Sqlite.Handle, marking?: Ceil
     "build/check_memo.tl", "build/driver.tl", "build/syntax_node.tl", "build/syntax_report.tl",
     "build/syntax_receivers.tl", "build/syntax_contracts.tl", "build/contract_rules.tl", "build/tree_checks/checked.tl", "build/tree_checks/common.tl",
     "build/tree_program.tl", "build/gen_syscalls.tl", "core/syscalls.h", "core/process.h", "core/socket.h" }, "untyped 3")
-  local tree = tree_of(files, salt, TreeProgram.bindings_of(root), written, shaping_of(root, memo), only)
+  local tree = tree_of(files, salt, tree_common.bindings_of(root), written, shaping_of(root, memo), only)
   if memo ~= nil then
     local _, _ = check_memo.prepare(memo, "untyped")
   end

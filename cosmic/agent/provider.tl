@@ -62,6 +62,8 @@ local record Provider
   warms: boolean
   --- Whether a reply says why the cache missed, against the reply before.
   diagnoses: boolean
+  --- Whether the model can be sent audio (a block of type `input_audio`).
+  takes_audio: boolean
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
   reports_cost: boolean
   --- The request's headers, from those the credential signs with.

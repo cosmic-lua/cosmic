@@ -94,10 +94,12 @@ local record TreeProgram
   meant: function(index: Driver.Index, own: boolean): function(name: string, file: string): {string}
 
   --- Hands each of `modules` to `each`, in the order they require one another, once it is lowered after
-  --- the modules it requires, and retires it when `each` is done with it ([`Driver.Build.retire`]): a build then holds the
-  --- syntax of one module at a time, and not of the tree. With `spliced` the calls the build completes in each module are
-  --- resolved before it is lowered ([`TreeProgram.splice`]); the lines that say why one could not are returned, and are among
-  --- the build's problems too. The collector is generational while it runs.
+  --- the modules it requires, and retires it when `each` is done with it ([`Driver.Build.retire`]), with every module the
+  --- build lowered in passing that is not among those still to come: a build then holds the syntax of one module at a
+  --- time, and not of the tree, though `modules` are only some of it (a copy's share of a fan). With `spliced` the calls the
+  --- build completes in each module are resolved before it is lowered ([`TreeProgram.splice`]); the lines that say why one
+  --- could not are returned, and are among the build's problems too. The collector is generational while it runs, and
+  --- collects in full when the heap grows half again past what was live.
   stream: function(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
     each: function(module: string)): {string}
   --- `modules` in the order [`TreeProgram.stream`] takes them.
@@ -202,13 +204,38 @@ function TreeProgram.ordered(index: Driver.Index, modules: {string}): {string}
   return out
 end
 
+--- The size of the Lua heap, in KB, past which [`TreeProgram.stream`] collects in full: half again what is live now, and
+--- 64 MB more, so a small heap is not collected after every module.
+local function collected_limit(): number
+  return collectgarbage("count") * 3 / 2 + 64 * 1024
+end
+
 function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
                             each: function(module: string)): {string}
   local refused: mut {string} = {}
   -- The garbage of a module is freed as the next is read, and not when the heap has doubled: the memory the default
   -- collector waits to free is the resident set the process keeps. A collector already in this mode is left in it.
   local previous = collectgarbage("generational")
-  for _, module in ipairs(TreeProgram.ordered(index, modules)) do
+  local order = TreeProgram.ordered(index, modules)
+  -- The modules still to come, by name: a module lowered in passing that is not among them (one another copy of a fan
+  -- streams, or one no caller asked for) is retired with the module that read it, and not held to the end.
+  local pending: mut {string: boolean} = {}
+  for _, module in ipairs(order) do
+    pending[module] = true
+  end
+  local function kept(outcome: Driver.Outcome): boolean
+    if pending[outcome.module] == true then
+      return true
+    end
+    for _, name in ipairs(outcome.source.aliases) do
+      if pending[name] == true then
+        return true
+      end
+    end
+    return false
+  end
+  local limit = collected_limit()
+  for _, module in ipairs(order) do
     if spliced then
       local read = build:parsed(module)
       if read ~= nil then
@@ -221,7 +248,16 @@ function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {
     end
     build:lower({ module })
     each(module)
+    pending[module] = nil
     build:retire(module)
+    build:retire_all(kept)
+    -- A retired module's syntax is old by now, and the minor collections of the generational mode do not free it: the
+    -- heap of a fix --check copy grew from 250 MB to 1.2 GB before a major collection freed it. A full collection once the
+    -- heap is half again what the last one left keeps it near what is live.
+    if collectgarbage("count") > limit then
+      collectgarbage("collect")
+      limit = collected_limit()
+    end
   end
   if previous == "incremental" then
     collectgarbage("incremental")
