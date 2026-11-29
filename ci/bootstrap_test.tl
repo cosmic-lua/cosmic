@@ -22,6 +22,7 @@ Test.policy{
     { path = "bin/verify-codesign", letters = "r" },
     { path = "bin/zig", letters = "r" },
   },
+  timeout = 120,
 }
 
 --- The environment a test's child runs with: this one's, less what

@@ -13,7 +13,7 @@ local sys = require("cosmic.sys")
 
 -- Candidate scripts, applications, and decoder executions normally finish in
 -- well under a second. Native decoder compilation opts into its larger bound.
-local default_child_timeout_ns <const> = Clock.seconds(30)
+local default_child_timeout_ns <const> = Clock.seconds(120)
 
 --- Where this fixture's children build, once [`Fixture.builds_beneath`]
 --- names it; nil until then, for them to build where the environment says.

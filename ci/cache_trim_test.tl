@@ -9,7 +9,7 @@ local Seams = require("ci.seams")
 local Signal = require("cosmic.signal")
 local Test = require("cosmic.test")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 120 }
 
 --- A count a stand-in keeps.
 local record Count

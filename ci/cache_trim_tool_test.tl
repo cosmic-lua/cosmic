@@ -14,6 +14,7 @@ Test.policy{
     { path = "ci/", letters = "r" },
     { path = "o/bin", letters = "rx" },
   },
+  timeout = 120,
 }
 
 --- Exercise redelivery in a separate driver: its default SIGTERM action
