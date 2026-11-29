@@ -35,6 +35,9 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
   env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  -- Each test runs `cosmic test` once to several times, each run bounded at 60 s: on a loaded runner the
+  -- default 10 s ended a test that was still working.
+  timeout = 120,
 }
 
 -- What these tests start is this very program.
