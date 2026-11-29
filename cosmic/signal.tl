@@ -201,7 +201,8 @@ end
 --- guard closes, either signal is caught rather than acted on:
 --- `g:cancelled()` returns the last one delivered, 0 until one is. A signal
 --- the process ignores stays ignored (a shell's `cmd &` starts with SIGINT
---- ignored). Of [`cosmic.child`]'s calls, three read the guard. `h:wait`
+--- ignored), and a child it starts has both at their default all the same.
+--- Of [`cosmic.child`]'s calls, three read the guard. `h:wait`
 --- ends its child and fails with "child: cancelled by signal N" once a
 --- signal is caught. A stream's read or write fails with the same
 --- message and leaves the child running. `h:drain` stops with kind
