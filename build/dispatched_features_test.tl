@@ -36,6 +36,7 @@ Test.policy{
     { path = "vendor/expat/", letters = "r" },
     { path = "vendor/lua/", letters = "r" },
     { path = "vendor/mbedtls/", letters = "r" },
+    { path = "vendor/mimalloc/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
     { path = "vendor/monocypher/", letters = "r" },
     { path = "vendor/nanopb/", letters = "r" },
@@ -50,7 +51,7 @@ Test.policy{
 }
 
 --- The vendored libraries build.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "miniz",
+local LIBRARIES <const> = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz",
   "monocypher", "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
