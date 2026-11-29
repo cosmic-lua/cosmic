@@ -356,6 +356,8 @@ local function recalled(db: Database, fingerprint: string): link_index.Memo?, bo
       asked = value == "1"
     elseif what == "digest" then
       kept_signed, kept_digest = path, value
+    elseif what == "code" then
+      -- The code the fingerprint names, which [`link_index.digest`] reads to ask again.
     elseif what == "kind" then
       local st, _ = Fs.stat(path)
       if (if st == nil then "" else (if st.kind == "dir" then "dir" else "file" end) end) ~= value then
@@ -381,7 +383,7 @@ end
 --- Keeps `memo` under `fingerprint` for [`recalled`], in the working
 --- transaction, replacing any other. A failure to keep it costs a later
 --- call its resolution and nothing else.
-local function remember(db: Database, fingerprint: string, memo: link_index.Memo, asked: boolean,
+local function remember(db: Database, fingerprint: string, code: string, memo: link_index.Memo, asked: boolean,
                         signed: string, digest: string)
   local prepared, _ = db:prepare(
     "INSERT INTO link_answers (kind, path, value, found) VALUES (?1, ?2, ?3, ?4)")
@@ -395,11 +397,30 @@ local function remember(db: Database, fingerprint: string, memo: link_index.Memo
     add("fingerprint", "", fingerprint)
     add("asked", "", if asked then "1" else "0" end)
     add("digest", signed, digest)
+    add("code", "", code)
     for path, kind in pairs(memo.kinds) do add("kind", path, kind) end
     for path, answer in pairs(memo.reals) do add("real", path, answer[1]) end
     for path, answer in pairs(memo.reads) do add("read", path, answer[1]) end
   end
   put:close()
+end
+
+--- The rows of [`raw_links`] in `db`, or nil and why.
+local function raw_rows(db: Database): {link_index.Raw}?, string
+  local found, trouble = db:rows(raw_links)
+  if found == nil then
+    return nil, tostring(trouble)
+  end
+  local rows: mut {link_index.Raw} = {}
+  for _, row in ipairs(found) do
+    rows[#rows + 1] = {
+      from_module = row:text(1), from_file = row:text(2),
+      line = row:integer(3), column = row:integer(4),
+      form = row:text(5), source = row:text(6), text = row:text(7), target = row:text(8),
+      own = row:integer(9) == 1, alias = row:text(10),
+    }
+  end
+  return rows, ""
 end
 
 --- The links the parse recorded in `db`'s planned modules and the stage
@@ -413,18 +434,9 @@ function link_index.pending(db: Database, root: string,
                             library: link_index.Library?, code?: string): link_index.Pending?, string
   local absolute, _ = Fs.absolute(root)
   root = absolute or root
-  local found, trouble = db:rows(raw_links)
-  if found == nil then
-    return nil, tostring(trouble)
-  end
-  local rows: mut {link_index.Raw} = {}
-  for _, row in ipairs(found) do
-    rows[#rows + 1] = {
-      from_module = row:text(1), from_file = row:text(2),
-      line = row:integer(3), column = row:integer(4),
-      form = row:text(5), source = row:text(6), text = row:text(7), target = row:text(8),
-      own = row:integer(9) == 1, alias = row:text(10),
-    }
+  local rows, trouble = raw_rows(db)
+  if rows == nil then
+    return nil, trouble
   end
   local fingerprint: string? = nil
   if code ~= nil then fingerprint = memo_fingerprint(code, root, rows) end
@@ -467,7 +479,7 @@ function link_index.pending(db: Database, root: string,
     digest = digest_of(root, memo, rows, signed)
     if fingerprint ~= nil then
       if recalled_memo == nil then
-        remember(db, fingerprint, memo, library_asked, signed or "", digest)
+        remember(db, fingerprint, assert(code), memo, library_asked, signed or "", digest)
       else
         -- Results kept before the digest was, or by a call that signed another library in.
         local _, _ = db:run("DELETE FROM link_answers WHERE kind = 'digest'")
@@ -478,6 +490,38 @@ function link_index.pending(db: Database, root: string,
   end
   return { root = root, rows = rows, memo = memo, library = if library_asked then library else nil end,
     digest = digest, remembered = recalled_memo ~= nil, fingerprint = fingerprint }, ""
+end
+
+--- The digest the last [`link_index.pending`] that named code kept in `db` ([`remember`]), where it holds for the rows
+--- `db` has now under that code, every result of the disk is still the same ([`recalled`]), and it signed in what
+--- `library` would: what that call would find again, asked nothing more. Nil where any is not so. It writes nothing.
+local function recorded_digest(db: Database, root: string, library: link_index.Library?): string?
+  local row, _ = db:one("SELECT value FROM link_answers WHERE kind = 'code'")
+  if row == nil then return nil end
+  local code = row:text(1)
+  local rows, _ = raw_rows(db)
+  if rows == nil then return nil end
+  local memo, asked, kept_digest, kept_signed = recalled(db, memo_fingerprint(code, root, rows))
+  if memo == nil or kept_digest == nil then return nil end
+  local signed = if library ~= nil and asked then library.identity else "" end
+  if kept_signed ~= signed then return nil end
+  return kept_digest
+end
+
+--- The digest [`link_index.pending`] finds of the links of `db` in the tree at `root`, naming `library` beside its
+--- own symbols: the one the last call that named code kept ([`recorded_digest`]) where it holds, so a run of a tree
+--- a build just wrote asks the disk only what that build's links read. Nil and why where `db` cannot say.
+function link_index.digest(db: Database, root: string, library: link_index.Library?): string?, string
+  local absolute, _ = Fs.absolute(root)
+  local recorded = recorded_digest(db, absolute or root, library)
+  if recorded ~= nil then
+    return recorded, ""
+  end
+  local pending, trouble = link_index.pending(db, root, library)
+  if pending == nil then
+    return nil, trouble
+  end
+  return pending.digest, ""
 end
 
 --- The `docs` of the projection under `qualifier`, held in memory, with

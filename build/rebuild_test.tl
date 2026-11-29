@@ -122,3 +122,62 @@ local function test_a_stage_reads_the_sources_with_the_new_checker(tmp: string)
   end
   assert(symbols == ",Box,width,label", symbols)
 end
+
+--- A build of a project in which nothing a build reads has moved since the last one leaves the projection that build
+--- wrote, compiling and writing nothing ([`build.run_stamp`]), and is still a row of the build history; an edit builds
+--- again.
+local function test_a_build_nothing_moved_for_builds_nothing(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/a.tl", "--- A.\nlocal record A\nend\n\nreturn A\n"))
+  local path = build_paths.required(root) .. "/build.db"
+  local projection = build_paths.resolve(root).projection
+  --- The last row of the build history, and the projection's inode.
+  local function last(): string
+    local db = assert(Sqlite.open(path))
+    local row = assert(db:one("SELECT (SELECT count(*) FROM builds), compiled, cached, verdict FROM builds " ..
+        "ORDER BY run DESC LIMIT 1"))
+    assert(db:close())
+    local ino = assert(assert(Fs.status(projection)).stat).ino
+    return table.concat(row:as_texts(), " ") .. " " .. tostring(ino)
+  end
+  assert(rebuild.here("fix", true, root))
+  local first = last()
+  assert(first:find("^1 1 0 PASS ") ~= nil, first)
+  local ino = assert(first:match(" (%d+)$"))
+  assert(rebuild.here("fix", true, root))
+  local again = last()
+  assert(again == "2 0 1 PASS " .. ino, "a build nothing moved for wrote again or was not recorded: " .. again)
+  assert(Fs.write(root .. "/a.tl", "--- A, edited.\nlocal record A\nend\n\nreturn A\n"))
+  assert(rebuild.here("fix", true, root))
+  local edited = last()
+  assert(edited:find("^3 1 0 PASS ") ~= nil and edited:match(" (%d+)$") ~= ino, "an edit did not build again: " .. edited)
+  assert(rebuild.here("fix", true, root))
+  local after = last()
+  assert(after == "4 0 1 PASS " .. assert(edited:match(" (%d+)$")), "a build after the edit's wrote again: " .. after)
+end
+
+--- A build that failed between two passing ones leaves the next unchanged build all modules cached.
+local function test_a_build_after_a_failed_one_counts_every_module(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  local good = "--- B.\nlocal record B\nend\n\nreturn B\n"
+  assert(Fs.write(root .. "/a.tl", "--- A.\nlocal record A\nend\n\nreturn A\n"))
+  assert(Fs.write(root .. "/b.tl", good))
+  local path = build_paths.required(root) .. "/build.db"
+  --- The last row of the build history.
+  local function last(): string
+    local db = assert(Sqlite.open(path))
+    local row = assert(db:one("SELECT compiled, cached, verdict FROM builds ORDER BY run DESC LIMIT 1"))
+    assert(db:close())
+    return table.concat(row:as_texts(), " ")
+  end
+  assert(rebuild.here("fix", true, root))
+  assert(Fs.write(root .. "/b.tl", "--- B.\nlocal x: integer = \"no\"\nreturn x\n"))
+  local _, _ = rebuild.here("fix", true, root)
+  assert(Fs.write(root .. "/b.tl", good))
+  assert(rebuild.here("fix", true, root))
+  assert(rebuild.here("fix", true, root))
+  local got = last()
+  assert(got == "0 2 PASS", "a build nothing moved for after a failed one did not count every module: " .. got)
+end

@@ -1308,21 +1308,28 @@ local function test_the_trees_checks_read_no_file_of_ci_and_refuse_a_require_int
   assert(table.concat(tree_checked.declared(root), "\n"):find("ci/", 1, true) == nil)
 end
 
---- Narrowed to some files (`only`), the checks judge those files and every file that reaches one, and leave the rest:
---- a module that requires a named one is judged, and one that requires none is not, whatever it holds.
-local function test_the_checks_narrowed_to_a_file_judge_it_and_what_reaches_it(dir: string)
+--- Narrowed to some files (`only`), the checks judge those files alone, against the modules they require: a file
+--- that requires a named one waits for the run of the whole tree, as does a module a named file requires, and one
+--- that requires none is not read.
+local function test_the_checks_narrowed_to_a_file_judge_it_against_what_it_requires(dir: string)
   local root = dir .. "/narrowed"
   assert(Fs.mkdirs(root .. "/build"))
-  assert(Fs.write(root .. "/build/named.tl", source("local record Named", "  n: integer", "end", "return Named")))
+  assert(Fs.write(root .. "/build/named.tl", source("local record Named", "  n: integer", "end",
+    "local wrong: integer = \"named\"", "return Named")))
   assert(Fs.write(root .. "/build/above.tl", source("local Named = require(\"build.named\")",
-    "local n: integer = \"above\"", "return { n = n, Named = Named }")))
+    "local r: Named = { n = \"above\" }", "return r")))
   assert(Fs.write(root .. "/build/apart.tl", source("local n: integer = \"apart\"", "return n")))
-  local only = { ["build/named.tl"] = true }
-  local checked = table.concat(tree_checked.checked(root, nil, nil, nil, only), "\n")
+  local checked = table.concat(tree_checked.checked(root, nil, nil, nil, { ["build/above.tl"] = true }), "\n")
+  -- The record it requires is read: its field's type is what judges the line.
   assert(checked:find("build/above.tl:2:", 1, true), checked)
+  assert(checked:find("build/named.tl", 1, true) == nil, checked)
   assert(checked:find("build/apart.tl", 1, true) == nil, checked)
+  checked = table.concat(tree_checked.checked(root, nil, nil, nil, { ["build/named.tl"] = true }), "\n")
+  assert(checked:find("build/named.tl:4:", 1, true), checked)
+  assert(checked:find("build/above.tl", 1, true) == nil, checked)
   local whole = table.concat(tree_checked.checked(root), "\n")
-  assert(whole:find("build/apart.tl:1:", 1, true), whole)
+  assert(whole:find("build/apart.tl:1:", 1, true) and whole:find("build/above.tl:2:", 1, true), whole)
+  local only = { ["build/named.tl"] = true }
   assert(#tree_checked.scoped(root, nil, nil, only) == 0, table.concat(tree_checked.scoped(root, nil, nil, only), "\n"))
 end
 
@@ -1745,5 +1752,43 @@ local function test_the_projection_of_the_tree_checks_is_written_by_the_code_tha
   local db = assert(tree_build.projection(root, (assert(Tree.standing(root, (assert(Tree.built_from(root))))))))
   local own, trouble = writer.other_code(db, rebuild.compiled_by())
   assert(own == nil and trouble == "", tostring(own) .. trouble)
+  assert(db:close())
+end
+
+--- A run of some paths keeps the carried database of a projection under a name of its signature: a second run of the
+--- same projection opens the one the first made, and a run of a new signature makes its own and removes the old one.
+local function test_the_carried_database_of_a_projection_is_kept_for_its_signature(dir: string)
+  assert(fixture.database(dir, { ["cosmic/thing.tl"] = source("--- A thing.", "local thing = {}", "", "return thing") }):close())
+  local projection = ""
+  for _, entry in ipairs(assert(Fs.list(dir))) do
+    if entry:match("^cosmic%-%d+%.db$") then projection = dir .. "/" .. entry end
+  end
+  assert(projection ~= "", "a projection")
+  local db = assert(Sqlite.open(projection, { schema = build_schema.Build, writable = true }))
+  local docs_check = dir .. "/docs-check.db"
+  local function names(): {string}
+    local out: mut {string} = {}
+    for _, entry in ipairs(assert(Fs.list(dir))) do
+      if entry:find("docs-check.db.named", 1, true) then out[#out + 1] = entry end
+    end
+    table.sort(out)
+    return out
+  end
+  assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('projected', 'one')"))
+  local first = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(first:close())
+  local made = names()
+  assert(#made == 1 and made[1]:find("^docs%-check%.db%.named%-%x+$") ~= nil, table.concat(made, " "))
+  local before = assert(assert(Fs.status(dir .. "/" .. made[1])).stat)
+  local again = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(again:close())
+  local kept = names()
+  assert(#kept == 1 and kept[1] == made[1], table.concat(kept, " "))
+  assert(assert(assert(Fs.status(dir .. "/" .. kept[1])).stat).ino == before.ino, "the same file is opened again")
+  assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('projected', 'two')"))
+  local other = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(other:close())
+  local now = names()
+  assert(#now == 1 and now[1] ~= made[1], table.concat(now, " "))
   assert(db:close())
 end

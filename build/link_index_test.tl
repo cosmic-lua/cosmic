@@ -506,6 +506,32 @@ local function test_a_kept_answer_the_disk_no_longer_gives_is_not_served(tmp: st
   assert(work.close(handle))
 end
 
+--- A digest asked without code is the one the last call that named code kept, while the rows and the disk's results
+--- are the same, and is worked out again, without keeping anything, once the disk moves.
+local function test_a_digest_is_the_kept_one_while_the_disk_says_the_same(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  assert(importer.compile(handle, "link-index-test"))
+  local function kept_rows(): integer
+    local row = assert(handle.db:one("SELECT count(*) FROM link_answers"))
+    return row:integer(1)
+  end
+  assert(link_index.digest(handle.db, root, link_index.none) ==
+      assert(link_index.pending(handle.db, root, link_index.none)).digest, "nothing kept: a fresh resolution's")
+  assert(kept_rows() == 0, "a call without code kept its answers")
+  local first = assert(link_index.pending(handle.db, root, link_index.none, "one"))
+  local kept = kept_rows()
+  assert(link_index.digest(handle.db, root, link_index.none) == first.digest)
+  assert(Fs.write(root .. "/notes.md", source("# Usage")))
+  local moved = assert(link_index.digest(handle.db, root, link_index.none))
+  assert(moved ~= first.digest, "a kept digest was served after the disk moved")
+  assert(moved == assert(link_index.pending(handle.db, root, link_index.none)).digest)
+  assert(kept_rows() == kept, "a call without code changed what was kept")
+  assert(work.close(handle))
+end
+
 --- The rows a projection's links resolved to are kept, and copied by a
 --- projection whose links, code, disk results and symbols are the same: an
 --- edit to a body writes the rows it wrote. An edit that renames a symbol,

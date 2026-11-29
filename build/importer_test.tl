@@ -2703,6 +2703,11 @@ local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_
   local fan = assert(shared.fan)
   local fanned = false
   local made_path = root .. "/made-by-copies"
+  local tried_path = root .. "/tried-by-copies"
+  local function settled(tried: string): boolean
+    return tried:find("a_a_broken\n", 1, true) ~= nil and tried:find("a_b_user\n", 1, true) ~= nil and
+      tried:find("a_needed\n", 1, true) ~= nil
+  end
   local watched: importer.Shared = { ...shared,
     fan = function(due: {importer.Module}, own_tree: boolean,
                    make: function(m: importer.Module, rest: {string:boolean}): importer.Shared.Compile?,
@@ -2710,9 +2715,18 @@ local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_
       local made = fan(due, own_tree, function(m: importer.Module, rest: {string:boolean}): importer.Shared.Compile?
         -- Every module after the refused one is slow, so the word to stop reaches a copy with most of its share to
         -- make, and the module that requires a broken one slower than the refusal it then knows of.
-        if m.path:find("^other") ~= nil then local _, _ = sys.nanosleep(100 * 1000000) end
+        -- And starts once the three the stop rests on are made, however long a compile takes on this host: otherwise a
+        -- slow host makes more of them before the stop than the bound allows.
+        if m.path:find("^other") ~= nil then
+          for _ = 1, 1000 do
+            if settled(Fs.read(tried_path) or "") then break end
+            local _, _ = sys.nanosleep(20 * 1000000)
+          end
+          local _, _ = sys.nanosleep(200 * 1000000)
+        end
         if m.path == "a_b_user" then local _, _ = sys.nanosleep(300 * 1000000) end
         local one = make(m, rest)
+        assert(Fs.append(tried_path, m.path .. "\n"))
         if one ~= nil then assert(Fs.append(made_path, m.path .. "\n")) end
         return one
       end, watch)
