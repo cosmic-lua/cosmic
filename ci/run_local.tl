@@ -20,6 +20,7 @@ local record Local
     mut env_all: function(): {string:string}
     mut fs_put: function(fd: integer, bytes: string): boolean, string
     mut fs_read: function(path: string): string?, string
+    mut proc_find: function(name: string): string?, string
     mut proc_user: function(name: string): Proc.User?, string
     mut signal_guard: function(): Signal.Guard?, string
     mut sys_getuid: function(): integer
@@ -49,6 +50,11 @@ local current: Local.Calls = {
     return text, ""
   end,
   -- Words on both checkers: the pinned release returns a string, this checkout a Failure.
+  proc_find = function(name: string): string?, string
+    local path, why = Proc.find(name)
+    if path == nil then return nil, tostring(why) end
+    return path, ""
+  end,
   proc_user = function(name: string): Proc.User?, string
     local account, why = Proc.user(name)
     if account == nil then return nil, tostring(why) end
@@ -267,8 +273,8 @@ local function execute(argv: {string}, program: string): integer
   local cache = fallback_value(env, "XDG_CACHE_HOME", (env["HOME"] or "") .. "/.cache") .. "/cosmic"
   local zig_global = fallback_value(env, "COSMIC_ZIG_GLOBAL_CACHE", cache .. "/zig-global")
   local seed = fallback_value(env, "COSMIC_ZIG_CACHE", cache .. "/zig-project")
-  local git = assert(Proc.find("git"))
-  local cksum = assert(Proc.find("cksum"))
+  local git = assert(current.proc_find("git"))
+  local cksum = assert(current.proc_find("cksum"))
   local sum = assert(current.child_run({ cksum }, { timeout_ns = Child.FOREVER, input = root, stdout = "capture", stderr = "capture" }))
   successful(sum, "cksum")
   local key = assert((sum.stdout or ""):match("^(%d+) %d+\n$"), "cksum returned an invalid checksum")
@@ -382,7 +388,7 @@ local function execute(argv: {string}, program: string): integer
   end
   local chown: string? = nil
   if credentials then
-    chown = assert(Proc.find("chown"))
+    chown = assert(current.proc_find("chown"))
     successful(probe("local s = require('cosmic.sys') assert(s.getuid() == " ..
         tostring(credentials.user) .. " and s.getgid() == " .. tostring(credentials.group) ..
         " and #assert(s.getgroups()) == 0)"), "credential preflight")
