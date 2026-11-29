@@ -149,16 +149,16 @@ printf 'error: fixture phase\n'
     -- An o/ an older driver left in the project, its user's: the refresh
     -- removes it with the rest, the driver's database being in its build
     -- directory outside the project.
-    assert(Fs.mkdirs(state .. "/ci/o"))
-    assert(Fs.write(state .. "/ci/o/stale", "stale"))
-    for _, path in ipairs({ state .. "/ci/o", state .. "/ci/o/stale" }) do
+    assert(Fs.mkdirs(state .. "/ci/ci/o"))
+    assert(Fs.write(state .. "/ci/ci/o/stale", "stale"))
+    for _, path in ipairs({ state .. "/ci/ci/o", state .. "/ci/ci/o/stale" }) do
       assert(sys.chown(path, account.uid, account.gid))
     end
     assert(Fs.write(root .. "/ci/.hidden", "edited"))
     assert(Fs.write(root .. "/tracked", "later"))
     good(run({ "fixtures" }))
-    assert((assert(Fs.read(candidate .. "/tracked"))) == "working" and assert(Fs.read(state .. "/ci/.hidden")) == "edited")
-    assert(missing(state .. "/ci/o"), "the refresh kept a stale o/")
+    assert((assert(Fs.read(candidate .. "/tracked"))) == "working" and assert(Fs.read(state .. "/ci/ci/.hidden")) == "edited")
+    assert(missing(state .. "/ci/ci/o"), "the refresh kept a stale o/")
     local failed = run({ "failure", "later" })
     assert(failed.code == 23 and assert(Fs.read(candidate .. "/phases")) == "build\nfixtures\nfixtures\nfailure\n")
     assert((assert(Fs.read(state .. "/logs/failure.log"))) == "error: fixture phase\n")
