@@ -328,6 +328,37 @@ local function test_chown(tmp: string)
   raises(sys.chown, tmp .. "/a", own.uid, 4294967295)
 end
 
+--- link gives a file a second name that shares its inode and bytes; a name
+--- already there is EEXIST, a missing source ENOENT. A link at the source is
+--- itself linked, not followed.
+local function test_link_names_a_file_twice(tmp: string)
+  local fd = assert(create(tmp .. "/a"))
+  assert(sys.write(fd, "bytes"))
+  sys.close(fd)
+  assert(sys.link(tmp .. "/a", tmp .. "/b"))
+  local first, second = assert(sys.stat(tmp .. "/a")), assert(sys.stat(tmp .. "/b"))
+  assert(first.ino == second.ino and first.dev == second.dev and first.nlink == 2, tostring(first.nlink))
+  failed_with(sys.EEXIST, sys.link(tmp .. "/a", tmp .. "/b"))
+  failed_with(sys.ENOENT, sys.link(tmp .. "/missing", tmp .. "/c"))
+  assert(sys.symlink("a", tmp .. "/ln"))
+  assert(sys.link(tmp .. "/ln", tmp .. "/ln2"))
+  assert(assert(sys.lstat(tmp .. "/ln2")).kind == "link")
+end
+
+--- lchown acts on a link itself, to what its owner is, or leaves either at
+--- -1; an id past a 32-bit one's range raises.
+local function test_lchown_changes_the_link_not_its_target(tmp: string)
+  sys.close(create(tmp .. "/a"))
+  assert(sys.symlink("a", tmp .. "/ln"))
+  local own = assert(sys.lstat(tmp .. "/ln"))
+  assert(sys.lchown(tmp .. "/ln", own.uid, own.gid))
+  assert(sys.lchown(tmp .. "/ln", -1, -1))
+  local after = assert(sys.lstat(tmp .. "/ln"))
+  assert(after.uid == own.uid and after.gid == own.gid)
+  failed_with(sys.ENOENT, sys.lchown(tmp .. "/missing", own.uid, own.gid))
+  raises(sys.lchown, tmp .. "/ln", -2, own.gid)
+end
+
 --- dumpable returns whether this process may be dumped, 0, 1 or 2,
 --- and sets it to 0 or 1 first where asked; any other value raises. Off
 --- Linux it is ENOSYS.
@@ -350,7 +381,9 @@ local function test_readdir_lists_entries_without_dot_and_dot_dot(tmp: string)
   assert(sys.mkdir(tmp .. "/d/sub"))
   local entries = assert(sys.readdir(tmp .. "/d"))
   local count = 0
-  for _ in pairs(entries) do count = count + 1 end
+  for _ in pairs(entries) do
+    count = count + 1
+  end
   assert(count == 3, "three entries, got " .. tostring(count))
   assert(entries[".hidden"] == "file" and entries["a"] == "file")
   assert(entries["sub"] == "dir", "each entry says what it is")
@@ -619,7 +652,9 @@ local function test_a_child_is_handed_only_the_descriptors_asked_for(tmp: string
   local status = assert(process.waitpid(pid, false))
   assert(status.code == 0, tostring(status.code))
   assert(assert(sys.pread(report, 64, 0)) == "handed\nkept\n")
-  for _, fd in ipairs({ below, handed, kept, above, report }) do sys.close(fd) end
+  for _, fd in ipairs({ below, handed, kept, above, report }) do
+    sys.close(fd)
+  end
 end
 
 --- A program named by a relative path is found from the directory its
@@ -921,7 +956,9 @@ local function test_getgid_and_getgroups_answer_the_groups_the_process_runs_with
     listed[#listed + 1] = group
   end
   local answered: mut {string} = {}
-  for i, group in ipairs(groups) do answered[i] = tostring(group) end
+  for i, group in ipairs(groups) do
+    answered[i] = tostring(group)
+  end
   assert(table.concat(answered, " ") == table.concat(listed, " "),
     table.concat(answered, " ") .. " | " .. table.concat(listed, " "))
 end
@@ -1043,7 +1080,9 @@ end
 local function test_sandbox_inits_lists_the_inits_still_running()
   local before = process.sandbox_inits()
   assert(type(before) == "table")
-  for _, pid in ipairs(before) do assert(math.type(pid) == "integer" and pid > 0) end
+  for _, pid in ipairs(before) do
+    assert(math.type(pid) == "integer" and pid > 0)
+  end
   local names = assert(sys.uname())
   if names.sysname ~= "Linux" then assert(#before == 0) end
 end
@@ -1225,7 +1264,9 @@ local class Restored
   limits: sys.Limits
 
   function __close(self)
-    for _, fd in ipairs(self.fds) do sys.close(fd) end
+    for _, fd in ipairs(self.fds) do
+      sys.close(fd)
+    end
     assert(sys.setrlimit(sys.RLIMIT_NOFILE, self.limits.soft, self.limits.hard))
   end
 end

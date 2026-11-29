@@ -733,6 +733,24 @@ local function test_read_takes_a_file_in_the_one_read_its_size_asks_for(tmp: str
   assert(file_reads == 2, "one read for the bytes and one for the end, not " .. tostring(file_reads))
 end
 
+--- `write_new` writes through a temporary neighbor and a link: the bytes and
+--- mode are those asked, nothing is left beside the file, and a name there
+--- (a file or a link) fails EEXIST, untouched.
+local function test_write_new_never_replaces_a_name(tmp: string)
+  assert(Fs.write_new(tmp .. "/key", "secret", 0x180))
+  assert(Fs.read(tmp .. "/key") == "secret")
+  assert(assert(sys.stat(tmp .. "/key")).mode & 0x1ff == 0x180)
+  assert(#assert(Fs.list(tmp)) == 1)
+  local again, why = Fs.write_new(tmp .. "/key", "other")
+  assert(again == nil and why.errno == sys.EEXIST, tostring(why))
+  assert(Fs.read(tmp .. "/key") == "secret")
+  assert(sys.symlink("key", tmp .. "/ln"))
+  local through, link_why = Fs.write_new(tmp .. "/ln", "other")
+  assert(through == nil and link_why.errno == sys.EEXIST, tostring(link_why))
+  assert(Fs.read(tmp .. "/key") == "secret")
+  assert(#assert(Fs.list(tmp)) == 2)
+end
+
 --- A write the kernel takes part of goes on from where it stopped.
 local function test_write_resumes_a_short_write(tmp: string)
   local path = tmp .. "/short"

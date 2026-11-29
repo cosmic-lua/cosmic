@@ -588,6 +588,38 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
   return file:close()
 end
 
+--- Writes `data` to a new file at `path` through a temporary neighbor and a
+--- link, so a crash mid-write leaves no cut file at `path` and a name
+--- there already, a link included, is never replaced or written through:
+--- the failure is EEXIST (`why.errno == sys.EEXIST`) and the temporary file
+--- is gone. The file gets `mode` (default 0644, less the umask). Nothing is
+--- synced. Where a file system takes no hard link (EPERM, EOPNOTSUPP), the
+--- failure says so and `path` is not made. Returns true, or nil and a
+--- [`Failure`] that names `path` and the errno.
+function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  local file, trouble = staged_file(path, mode)
+  if file == nil then return nil, trouble end
+  local temporary = file.temporary
+  local wrote, write_why, write_errno = write_all(temporary.fd, data, "")
+  local closed, close_why, close_errno = sys.close(temporary.fd)
+  file.closed = true
+  local why, errno = "", 0
+  if not wrote then
+    why, errno = write_why, write_errno
+  elseif not closed then
+    why, errno = close_why, close_errno
+  else
+    local linked, link_why, link_errno = sys.link(temporary.path, path)
+    if linked then
+      local _, _ = sys.unlink(temporary.path)
+      return true
+    end
+    why, errno = link_why, link_errno
+  end
+  local _, _ = sys.unlink(temporary.path)
+  return nil, failure_of(errno, why, path)
+end
+
 --- What [`Fs.output`] returns for a path written in place (a device, a
 --- FIFO, `/dev/stdout`): the calls of [`Fs.Staged`] over a descriptor,
 --- with no temporary file, so `abort` only closes it.
