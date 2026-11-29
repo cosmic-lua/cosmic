@@ -20,17 +20,15 @@ function seatbelt_fixture.macos_only(held?: string)
 end
 
 --- What Seatbelt denied lately, as the system's log names it, which says
---- what a profile lacks. Empty where the log cannot be read.
--- TODO: bound the `log show` well under the time left to the test: its
--- 60 s outlasts the test's 10 s timeout, so a check that fails on a busy
--- runner can lose its message to the timeout.
+--- what a profile lacks. The read is bounded to 4 s, well under the 10 s of the tests that call it, so
+--- a check that fails on a busy runner still reports its own message.
 --- @param window how far back `log show` reads, as its `--last` takes it; "1m" where nil
 --- @return "\nlog: " and the last 60 lines of the log
 function seatbelt_fixture.denials(window?: string): string
   local result, _ = Child.run({ "/usr/bin/log", "show", "--last", window or "1m", "--style", "compact",
     "--predicate", "eventMessage CONTAINS \"Sandbox: \"" },
-    { stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(60) })
-  if result == nil then return "" end
+    { stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(4) })
+  if result == nil or result.timed_out then return "\nlog: unread (`log show` took over 4 s)" end
   local lines: mut {string} = {}
   for line in (result.stdout or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
   return "\nlog: " .. table.concat(lines, "\n", math.max(1, #lines - 60), #lines)

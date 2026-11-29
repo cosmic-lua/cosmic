@@ -809,10 +809,13 @@
           if: "always() && steps.driver.outcome == 'success'",
           run: "cosmic-driver cosmic_ci/driver.tl summarize",
         },
-        # The run's operations and suite rows, for `driver.tl report`.
+        # The run's operations and suite rows, for `driver.tl report`. A
+        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+        # job whose tests passed.
         {
           name: "preserve CI driver database",
           if: "always()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "ci-driver-${{ matrix.name }}",
@@ -824,6 +827,7 @@
         {
           name: "preserve failure diagnostics",
           if: "failure()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "platform-diagnostics-${{ matrix.name }}",
@@ -1187,10 +1191,13 @@
           if: "always() && steps.driver.outcome == 'success'",
           run: "cosmic-driver cosmic_ci/driver.tl summarize",
         },
-        # The run's operations and suite rows, for `driver.tl report`.
+        # The run's operations and suite rows, for `driver.tl report`. A
+        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+        # job whose tests passed.
         {
           name: "preserve CI driver database",
           if: "always()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "ci-driver-${{ matrix.name }}",
@@ -1202,6 +1209,7 @@
         {
           name: "preserve failure diagnostics",
           if: "failure()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "platform-diagnostics-${{ matrix.name }}",
@@ -1477,10 +1485,13 @@
           if: "always() && steps.driver.outcome == 'success'",
           run: "cosmic-driver cosmic_ci/driver.tl summarize",
         },
-        # The run's operations and suite rows, for `driver.tl report`.
+        # The run's operations and suite rows, for `driver.tl report`. A
+        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+        # job whose tests passed.
         {
           name: "preserve CI driver database",
           if: "always()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "ci-driver-${{ matrix.name }}",
@@ -1492,6 +1503,7 @@
         {
           name: "preserve failure diagnostics",
           if: "failure()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "platform-diagnostics-${{ matrix.name }}",
@@ -1792,6 +1804,7 @@
         {
           name: "preserve provenance operations",
           if: "always() && github.event_name != 'pull_request'",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "provenance-operations",

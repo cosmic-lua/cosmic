@@ -479,12 +479,15 @@ local function find_setsid(): string?
   return nil
 end
 
-local function test_fuzz_waits_after_output_eof_and_drains_a_finite_post_exit_tail(tmp: string)
-  local eof = tmp .. "/eof"
-  assert(Fs.mkdirs(eof))
-  local first <close>, temp = start_fuzz(eof, { "#!/bin/sh", "exec 1>&- 2>&-", "sleep 0.2", "exit 7" }, {})
+-- Each of these two starts the driver once: a start takes about 5 s, so two in one test spent
+-- 10 s of the test's 30 s, and a busy runner ran out of it.
+local function test_fuzz_waits_after_output_eof(tmp: string)
+  local first <close>, temp = start_fuzz(tmp, { "#!/bin/sh", "exec 1>&- 2>&-", "sleep 0.2", "exit 7" }, {})
   assert(assert(first:wait(Clock.seconds(30))).code == 7)
   assert(read(temp .. "/fuzz.status") == "7\n")
+end
+
+local function test_fuzz_drains_a_finite_post_exit_tail(tmp: string)
   local setsid = find_setsid()
   if setsid == nil then return end
   local tail = tmp .. "/tail"

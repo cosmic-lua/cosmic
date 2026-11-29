@@ -28,14 +28,14 @@ local SH <const> = "/bin/sh"
 
 --- What Seatbelt denied lately, as the system's log names it: the
 --- operation and path of each refusal, which says what a profile lacks.
---- Empty where the log cannot be read.
+--- Bounded to 4 s, well under the test's 10 s.
 local function denials(): string
   local result, _ = Child.run({ "/usr/bin/log", "show", "--last", "1m", "--style", "compact",
     "--predicate", "eventMessage CONTAINS \"Sandbox: cat(\" OR eventMessage CONTAINS \"Sandbox: sh(\" " ..
       "OR eventMessage CONTAINS \"Sandbox: cosmic\" OR eventMessage CONTAINS \"Sandbox: bash(\" " ..
       "OR eventMessage CONTAINS \"Sandbox: test(\" OR process == \"cat\" OR process == \"sh\"" }, { stdout = "capture", stderr = "capture",
-        stdin = "null", timeout_ns = Clock.seconds(60) })
-  if result == nil then return "" end
+        stdin = "null", timeout_ns = Clock.seconds(4) })
+  if result == nil or result.timed_out then return "\nlog: unread (`log show` took over 4 s)" end
   local lines: mut {string} = {}
   for line in (result.stdout or ""):gmatch("[^\n]+") do
     lines[#lines + 1] = line
