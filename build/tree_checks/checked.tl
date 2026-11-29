@@ -260,7 +260,7 @@ end
 local record Tree
   --- The files the checks judge: every file of the tree, or those a narrowed run names.
   mut rows: {DeclareFile}
-  --- Each file by its module, the name of its whole path ([`Driver.index`]): `ci/`, a project of its own, is no part of the tree.
+  --- Each file by its module, the name of its whole path ([`Driver.index`]): `eval/`, a project of its own, is no part of the tree.
   by_module: {string: DeclareFile}
   --- The same files as the sources a build is given ([`build.driver`]).
   index: Driver.Index

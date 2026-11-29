@@ -1562,35 +1562,33 @@ local function test_places_follow_the_source_they_were_read_from()
   assert(again == edited, again)
 end
 
---- `ci/` is the pinned CI driver's own project, walked and built by
---- the pinned host with cwd `ci/`, never by cosmic's own build: staging
---- cosmic's own tree must record nothing under `ci/`, and deriving
---- inputs from what was staged must yield no module from there either.
-local function test_own_tree_staging_skips_the_ci_driver_tree()
+--- `ci/` is part of cosmic's own tree: staging it records its modules, but not a stale `ci/o`, a build directory from when
+--- ci/ was a tree of its own, and deriving inputs from what was staged yields its modules too.
+local function test_own_tree_staging_reads_ci_but_not_a_stale_build_directory()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-skip-ci-"))
   for _, dir in ipairs({ "build", "core", "cosmic", "cmd/cosmic", "lang",
       "patch/lua", "vendor/lua", "bin",
-      "ci/cosmic_ci", "ci/o" }) do
+      "ci", "ci/o" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
   assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
   assert(Fs.write(root .. "/build/importer.tl",
     "local record importer\nend\nreturn importer\n"))
-  assert(Fs.write(root .. "/ci/cosmic_ci/probe_test.tl",
+  assert(Fs.write(root .. "/ci/probe_test.tl",
     "local function test_probe()\n  assert(true)\nend\n"))
-  assert(Fs.write(root .. "/ci/o/build.db", "not a real sqlite database"))
+  assert(Fs.write(root .. "/ci/o/stale.tl", "return 1\n"))
 
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   local staged = assert(handle.db:rows(
-    "SELECT path FROM files WHERE path GLOB 'ci/*'"))
-  assert(#staged == 0, "staging recorded a file under ci/: " .. tostring(staged[1]))
+    "SELECT path FROM files WHERE path GLOB 'ci/*' ORDER BY path"))
+  assert(#staged == 1 and assert(staged[1]):text(1) == "ci/probe_test.tl", "staging did not record ci/ alone: " ..
+      tostring(#staged))
 
   assert(importer.derive(handle))
   local inputs = assert(handle.db:rows(
     "SELECT file FROM inputs WHERE file GLOB 'ci/*'"))
-  assert(#inputs == 0, "derived inputs included a module under ci/: " ..
-      tostring(inputs[1]))
+  assert(#inputs == 1, "derived inputs did not include the module under ci/: " .. tostring(#inputs))
   work.close(handle)
 end
 

@@ -157,6 +157,7 @@ local test_sandbox = require("build.test_sandbox")
 local test_sandbox_probe = require("build.test_sandbox_probe")
 local declared_key = require("build.declared_key")
 local hashing = require("build.digest")
+local identity = require("build.identity")
 local host_names = require("build.host_names")
 local host_requires = require("build.host_requires")
 local worker = require("build.test_worker")
@@ -2776,7 +2777,7 @@ local function read_command(ctx: Run): integer?
   -- checkout's own evidence, or a run.
   ctx.consult = not (parsed.set["--no-shared"] == true or
     Env.read("COSMIC_TEST_NO_SHARED") == "1")
-  -- Only the CI gathering run asks this (ci/cosmic_ci/orchestration.tl's
+  -- Only the CI gathering run asks this (ci/orchestration.tl's
   -- `checked_suite`); it reads verdicts the shares of the same run kept.
   ctx.accept_foreign = Env.read("COSMIC_TEST_FOREIGN_KERNEL") == "1"
   ctx.census = parsed.set["--census"] == true
@@ -2900,16 +2901,6 @@ local function hold_checkout(ctx: Run): integer?
     return 1
   end
   ctx.own_tree = standing.own
-  -- The tree's tool in its ci/, which runs on the pinned release and whose fixtures run only under the CI driver: the
-  -- fixtures fail for want of the driver's environment, which reads as broken tests.
-  local here, _ = Fs.absolute(root)
-  if not standing.own and here ~= nil and Fs.basename(here) == "ci" then
-    local outer, _ = tree.standing(Fs.dirname(here))
-    if outer ~= nil and outer.own then
-      log:say("test: ci/ is the CI driver's project, which runs on the pinned release: run its tests as the queue " ..
-          "does, `../bin/cosmic-bootstrap test cosmic_ci`; fixtures/ runs only under the driver (ci/run-local)")
-    end
-  end
   local handle, open_trouble = work.open(root, nil, "test")
   if handle == nil then
     log:complain("test: " .. open_trouble)
@@ -3122,7 +3113,10 @@ local function select_tests(ctx: Run): integer?
   -- The module each selector matched, for a named test it lacks.
   local module_of: mut {string:Module} = {}
   for _, m in ipairs(result.modules) do
-    if (m.kind == "test" or m.kind == "example") and #m.tests == 0 then
+    -- A fixture of the CI driver runs only where the driver places it, never in the tree.
+    local testy = (m.kind == "test" or m.kind == "example") and
+      not (ctx.own_tree == true and identity.is_driver_fixture(m.file))
+    if testy and #m.tests == 0 then
       -- A test module with no test, once named, matches and has nothing to run: it is not a missing module.
       for _, selector in ipairs(selectors) do
         if test.matches(selector, m.path, m.file) then
@@ -3130,7 +3124,7 @@ local function select_tests(ctx: Run): integer?
           found[selector] = true
         end
       end
-    elseif (m.kind == "test" or m.kind == "example") and #m.tests > 0 then
+    elseif testy and #m.tests > 0 then
       local chosen: mut {string} = {}
       for _, name in ipairs(m.tests) do
         local wanted = #selectors == 0
@@ -3245,7 +3239,7 @@ local function select_tests(ctx: Run): integer?
   -- A share of the whole suite writes the C functions its tests did not
   -- enter where COSMIC_TEST_UNENTERED names a file: a function no share
   -- entered is one the whole suite does not, which a join of every
-  -- share's file finds (CI's merge queue, cosmic_ci/unentered.tl).
+  -- share's file finds (CI's merge queue, ci/unentered.tl).
   local unentered_out = Env.read("COSMIC_TEST_UNENTERED") or ""
   ctx.unentered_out = if shard ~= nil and #selectors == 0 and unentered_out ~= "" then unentered_out else nil end
   -- Said after the sandbox, last on the summary line, whichever verdict.
@@ -3531,7 +3525,7 @@ local function look_up_verdicts(ctx: Run)
   local parts: mut {{string}} = {}
   if rec.shared ~= nil or census_asked == true then
     parts = {
-      -- As ci/cosmic_ci/host_id.tl names CI's verdict cache.
+      -- As ci/host_id.tl names CI's verdict cache.
       { "host kernel", declared_key.host_kernel() },
       { "host", assert(rec.host):sub(1, 12) },
       { "system", (rec.system or ""):sub(1, 12) },
@@ -3578,7 +3572,7 @@ local function look_up_verdicts(ctx: Run)
   -- parts alone wherever the line would not be said. Then say the key
   -- parts the cache's rows name, as this run found them, so a report
   -- tells whether its own were among what CI restored
-  -- (ci/cosmic_ci/report.tl's `qualify`).
+  -- (ci/report.tl's `qualify`).
   local shared = rec.shared
   if census_asked == true or (shared ~= nil and looked_count > 0 and
       looked_count == keyed_count and ran_here == 0 and found_count == 0) then

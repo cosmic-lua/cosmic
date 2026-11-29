@@ -1,5 +1,5 @@
 local Compress = require("cosmic.compress")
-local Fixture = require("cosmic_ci.fixture")
+local Fixture = require("ci.fixture")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -10,7 +10,7 @@ local Test = require("cosmic.test")
 --- file, a decoded length. It is another build of zstd than the core's
 --- (the decoder alone, one Huffman decoder, no legacy formats), so its
 --- cases are its own. Run unsandboxed and sharing nothing
---- (cosmic_ci/orchestration.tl's `fixture`), its worker is given the
+--- (ci/orchestration.tl's `fixture`), its worker is given the
 --- variables it names.
 Test.policy{
   env = {

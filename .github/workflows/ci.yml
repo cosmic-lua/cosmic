@@ -11,9 +11,8 @@
     # what main's daily run does, macOS only when it asks (`macos`).
     push: {branches: ["main"]},
     # A pull request runs a light check (linux-x86_64's leg, below, with the
-    # launcher fixtures where it changes what they check, the pinned CI
-    # driver's check where it changes ci/ or .github/, and macOS's suite
-    # once it is not a draft), which reports the `ci` check the merge queue
+    # launcher fixtures where it changes what they check, and macOS's
+    # suite once it is not a draft), which reports the `ci` check the merge queue
     # requires of it. Marking it ready (`ready_for_review`) runs it again.
     pull_request: {types: ["opened", "synchronize", "reopened", "ready_for_review"]},
     # main takes changes only through the merge queue, which waits on
@@ -87,7 +86,7 @@
     # by code the queue ran, and a job's restore would take it before
     # main's, extracting it over the checkout. Every job that restores a
     # cache waits on this one, which restores none and fails where the
-    # ref holds a cache (cosmic_ci/queue_verdicts.tl's `ref_caches`); the
+    # ref holds a cache (ci/queue_verdicts.tl's `ref_caches`); the
     # `ci` gate checks again once they have run.
     "queue-ref": {
       if: "github.event_name == 'merge_group'",
@@ -104,14 +103,14 @@
         {
           name: "refuse a cache the merge-queue ref saved",
           env: {GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-ref-caches",
+          run: "cosmic-ci queue-ref-caches",
         },
         # What the entry tests, on the run's summary: its commits and the
         # branch's head, so a stale copy of a branch shows at once.
         {
           name: "say which commits the entry tests",
           env: {GH_TOKEN: "${{ github.token }}", SHA: "${{ github.sha }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-head",
+          run: "cosmic-ci queue-head",
         },
       ],
     },
@@ -119,8 +118,7 @@
     # the complete product, its regressions and its portable suite, the
     # bytes it ran uploaded for the join. The merge queue runs what main's
     # push runs on Linux, so a commit that breaks a push breaks its queue
-    # entry first: the same three legs and the checked jobs, and the `driver`
-    # job's check of the pinned CI driver. Each queue leg is two jobs at
+    # entry first: the same three legs and the checked jobs. Each queue leg is two jobs at
     # once, so an entry takes about as long as the longer half: its
     # native suite (part `suite`), and assemble, the regressions, the
     # portable suite and the product (part `product`); the tree's format
@@ -128,8 +126,8 @@
     # macOS's native suite (part `suite`, no product): macOS failures
     # blocked prereleases, and the daily run was the first to meet them. A pull request runs
     # a light gate: linux-x86_64's boot, native suite and format check of
-    # what it changed (and the launcher fixtures, where it reaches them), the
-    # `driver` job, and, once it is not a draft, macOS's suite, each suite
+    # what it changed (and the launcher fixtures, where it reaches them),
+    # and, once it is not a draft, macOS's suite, each suite
     # on main's verdicts.
     # A draft leaves the few macOS runners to the queue (ci/README.md says
     # why). A push to main runs
@@ -143,8 +141,8 @@
     # (45561589392 waited 35 min).
     # A batch's pull request (a branch of this repository named
     # claude/batch-*, which build/batch.tl stacks from members whose own
-    # newest `ci` jobs passed, macOS's suite among them) runs no leg and
-    # no driver check, and its gate passes: the merge queue tests the
+    # newest `ci` jobs passed, macOS's suite among them) runs no leg, and
+    # its gate passes: the merge queue tests the
     # batch, on every leg, before it lands. The skip goes by the branch's
     # name: what vouches for the members is build/batch.tl's check. The
     # run it skips takes 22 min (p50) of each batch's way to main.
@@ -328,7 +326,7 @@
           id: "host-id",
           shell: "sh",
           env: {STARTED: "${{ hashFiles('.github/seccomp/**', '.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl leg-host-id \"${{ matrix.leg }}\" \"${{ matrix.image }}\" \"${{ matrix.runner }}\" \"$STARTED\"",
+          run: "cosmic-ci leg-host-id \"${{ matrix.leg }}\" \"${{ matrix.image }}\" \"${{ matrix.runner }}\" \"$STARTED\"",
         },
         # Main's newest verdicts and compiles for this host; only main
         # saves. A restore decides how many tests stand, never whether a
@@ -345,7 +343,7 @@
         },
         # Main's push of the commit the merge queue just passed takes the
         # verdicts that run reached, so its suites run only the tests
-        # whose keys differ (cosmic_ci/queue_verdicts.tl): without them it
+        # whose keys differ (ci/queue_verdicts.tl): without them it
         # stood on main's last cache, one commit or more behind, and ran
         # its whole native suite again. Each leg takes its own leg's.
         # A key holds everything its verdict was reached under, so these
@@ -358,7 +356,7 @@
           shell: "sh",
           "continue-on-error": true,
           env: {SHA: "${{ github.sha }}", ARTIFACT: "queue-verdicts-${{ matrix.leg }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-run",
+          run: "cosmic-ci queue-run",
         },
         {
           name: "download the merge queue's verdicts",
@@ -377,10 +375,10 @@
           name: "take in the merge queue's verdicts",
           if: "steps.queue-download.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-merge \"${{ runner.temp }}/queue-verdicts\"",
+          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/queue-verdicts\"",
         },
         # A merge-queue run takes in what the last failed try of its pull
-        # request, built on main with the same change, reached (cosmic_ci/queue_verdicts.tl's
+        # request, built on main with the same change, reached (ci/queue_verdicts.tl's
         # `find_tried`): the queue keeps no cache, so this is all a try
         # the deadline stopped keeps. None of the three fails the job.
         {
@@ -390,7 +388,7 @@
           shell: "sh",
           "continue-on-error": true,
           env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "queue-tried-verdicts-${{ matrix.name }}", PASSED_ARTIFACT: "${{ matrix.part == 'suite' && format('queue-verdicts-{0}', matrix.leg) || '' }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-tried-run",
+          run: "cosmic-ci queue-tried-run",
         },
         {
           name: "download the last failed try's verdicts",
@@ -412,7 +410,7 @@
           name: "take in the last failed try's verdicts",
           if: "steps.tried-download.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
+          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
         },
         {
           name: "restore compiles and parses",
@@ -457,7 +455,7 @@
         # What the tree checks found in each file (build/check_memo.tl's
         # shared rows, in the cache directory and apart from the compiles),
         # for the format check: main's newest, which the relay (relay.yml)
-        # took from the queue's check of the commit (cosmic_ci/checks_seal.tl).
+        # took from the queue's check of the commit (ci/checks_seal.tl).
         {
           name: "restore the tree checks' memo",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push' && github.event.schedule != '41 3 * * 1-6'",
@@ -486,17 +484,13 @@
         # moves: actions/checkout keeps its credentials in an
         # `includeIf.gitdir` of the checkout's own path, which a git run
         # in the moved tree does not match, so it would fetch with none.
-        # The macOS leg in the queue finds the base too, for the paths
-        # that tell whether it checks the pinned driver ("check the
-        # pinned CI driver"). Where it finds none it fails as
-        # linux-x86_64-format's does, which fails the entry anyway.
         {
           name: "find the base the markers are held to",
           id: "ceilings-base",
-          if: "(matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push' && github.event.schedule != '41 3 * * 1-6') || (matrix.leg == 'macos-aarch64' && github.event_name == 'merge_group')",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push' && github.event.schedule != '41 3 * * 1-6'",
           shell: "sh",
           env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}", BASE_REF: "${{ github.event.merge_group.base_ref }}", PR_BASE_REF: "${{ github.base_ref }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl ceilings-base",
+          run: "cosmic-ci ceilings-base",
         },
         {
           name: "name the base the ceilings are held to",
@@ -513,11 +507,11 @@
         {
           name: "name the paths the commit changed",
           id: "changed",
-          if: "((matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && (github.event_name == 'merge_group' || github.event_name == 'pull_request')) || (matrix.leg == 'macos-aarch64' && github.event_name == 'merge_group')) && steps.ceilings-base.outputs.sha != ''",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && (github.event_name == 'merge_group' || github.event_name == 'pull_request') && steps.ceilings-base.outputs.sha != ''",
           shell: "sh",
           "continue-on-error": true,
           env: {BASE: "${{ steps.ceilings-base.outputs.sha }}", OUT: "${{ runner.temp }}/changed-paths"},
-          run: "cosmic-driver cosmic_ci/driver.tl changed-paths",
+          run: "cosmic-ci changed-paths",
         },
         # To a path of this commit's and leg's own, so a test that turns
         # on the tree's path fails some run (driver.tl place-tree). After
@@ -530,7 +524,7 @@
         # no sandbox at all.
         {
           name: "move the tree to a path of its own",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree",
+          run: "cosmic-ci place-tree",
         },
         # eval/ is a project of its own, built and tested on the pinned
         # driver in place (eval/README.md), as cosmic's own build leaves it
@@ -546,25 +540,25 @@
         {
           name: "build release Cosmic",
           id: "boot",
-          run: "cosmic-driver cosmic_ci/driver.tl platform boot",
+          run: "cosmic-ci platform boot",
         },
         {
           name: "run release Cosmic's native suite",
           id: "release-suite",
           if: "(matrix.part == 'all' || matrix.part == 'suite')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform local-suite",
+          run: "cosmic-ci platform local-suite",
         },
         {
           name: "verify the delayed native database boundary",
           if: "(matrix.part == 'all' || matrix.part == 'suite')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform local-boundary",
+          run: "cosmic-ci platform local-boundary",
         },
         {
           name: "check the tree's format",
           id: "format",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push' && github.event.schedule != '41 3 * * 1-6'",
           env: {COSMIC_CI_FORMAT: "run", COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl platform format",
+          run: "cosmic-ci platform format",
         },
         # Project dispatch writes the working database: after the native
         # suite's delayed boundary.
@@ -610,32 +604,14 @@
         {
           name: "run the darwin suite",
           if: "(matrix.part == 'all' || matrix.part == 'suite')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform darwin-suite",
-        },
-        # After the leg's own suites, whichever way they ended, so a break here (macOS's host programs, for one)
-        # hides no verdict of theirs. Every test, sandboxed on Linux (each module declares the host
-        # programs and files it reads), and unsandboxed on macOS, which
-        # has no sandbox. Every leg of the daily, weekly and a manual run;
-        # on a pull request, the
-        # `driver` job's, and in the queue, that job's and the macOS
-        # leg's, where the change touches ci/ or .github/ or its paths are
-        # not known (changed_paths.tl's `driver=skip`); never on main's push, whose
-        # commit the queue checked. cosmic_ci's tests start the host's
-        # programs, which macOS keeps elsewhere (/sbin/sha256sum): before
-        # the macOS leg ran them in the queue, such a break showed only in
-        # the next daily or manual run.
-        {
-          name: "check the pinned CI driver",
-          if: "!cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && matrix.leg == 'macos-aarch64' && steps.changed.outputs.driver != 'skip'))",
-          env: {COSMIC_VERDICT_CACHE: "0", COSMIC_TEST_SANDBOX: "${{ runner.os == 'Linux' && '1' || '0' }}", COSMIC_SANDBOX: "${{ runner.os == 'Linux' && 'must' || '' }}"},
-          run: "cosmic-driver test --check-types cosmic_ci",
+          run: "cosmic-ci platform darwin-suite",
         },
         # Fails where a part of spawn's sandbox a confined test needs did
         # not hold (COSMIC_CI_REQUIRE_SANDBOX, phase_sandbox).
         {
           name: "probe the sandbox a confined test runs in",
           if: "runner.os == 'Linux' && github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'suite')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform sandbox",
+          run: "cosmic-ci platform sandbox",
         },
         # A pull request builds them and runs the regressions only where a
         # path it changed reaches what they check, or where the paths
@@ -644,35 +620,35 @@
           name: "build local portable and checked artifacts",
           id: "assemble",
           if: "(github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable' || matrix.part == 'regressions' || matrix.part == 'rebuild')) || (github.event_name == 'pull_request' && steps.changed.outputs.fixtures != 'skip')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform assemble",
+          run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree
-        # reads (cosmic_ci/zig_prune.tl): only before main's save.
+        # reads (ci/zig_prune.tl): only before main's save.
         {
           name: "prune the zig build outputs no step vouches for",
           if: "always() && (steps.assemble.outcome == 'success' || matrix.part == 'suite' && steps.boot.outcome == 'success') && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}full-', steps.names.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}boot-', steps.names.outputs.vendor)))",
-          run: "cosmic-driver cosmic_ci/driver.tl zig-prune",
+          run: "cosmic-ci zig-prune",
         },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
           if: "(github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'regressions' || matrix.part == 'rebuild')) || (github.event_name == 'pull_request' && steps.changed.outputs.fixtures != 'skip')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform fixtures",
+          run: "cosmic-ci platform fixtures",
         },
         {
           name: "run the product suite from fresh tracked source",
           id: "portable-suite",
           if: "github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform portable",
+          run: "cosmic-ci platform portable",
         },
         {
           name: "verify the delayed portable database boundary",
           if: "always() && steps.portable-suite.outcome != 'skipped'",
-          run: "cosmic-driver cosmic_ci/driver.tl platform portable-boundary \"${{ steps.portable-suite.outcome }}\"",
+          run: "cosmic-ci platform portable-boundary \"${{ steps.portable-suite.outcome }}\"",
         },
         {
           name: "attest the exact executed product bytes",
           if: "github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable')",
-          run: "cosmic-driver cosmic_ci/driver.tl platform attest",
+          run: "cosmic-ci platform attest",
         },
         # Read by the `ci` join, and by prerelease.yml as main's run ends.
         {
@@ -688,7 +664,7 @@
         },
         # Every target's vendor libraries, as bundles under the key of
         # their inputs, for prerelease.yml to publish as that key's release
-        # (cosmic_ci/prerelease.tl's publish_vendor_libs): a full run's alone, on
+        # (ci/prerelease.tl's publish_vendor_libs): a full run's alone, on
         # one leg, after `assemble` compiled them for every core.
         {
           name: "pack the vendor library bundles",
@@ -697,7 +673,7 @@
           # its prerelease.
           "continue-on-error": true,
           if: "github.event_name != 'pull_request' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.leg == 'linux-x86_64' && matrix.part == 'all'",
-          run: "cosmic-driver cosmic_ci/driver.tl platform vendor-libs",
+          run: "cosmic-ci platform vendor-libs",
         },
         {
           name: "upload the vendor library bundles",
@@ -715,7 +691,7 @@
           name: "keep only this run's compiles and parses",
           id: "compiles-trim",
           if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-driver cosmic_ci/driver.tl compiles-trim \"${{ steps.names.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
+          run: "cosmic-ci compiles-trim \"${{ steps.names.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
         },
         # A run that failed keeps what it restored too (`whole`), but in
         # the merge queue, which saves no cache, only what it used. Cut to
@@ -726,7 +702,7 @@
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
           if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
+          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue ("find
         # this pull request's last failed try"): the rows a failed try
@@ -751,7 +727,7 @@
           if: "github.event_name == 'merge_group' && job.status == 'success' && steps.release-suite.outcome == 'success' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
           env: {VERDICTS: "${{ steps.host-id.outputs.verdicts }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-name \"${{ runner.temp }}/verdicts\"",
+          run: "cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"",
         },
         # Read by the relay (relay.yml) and main's push of this commit
         # ("find the merge queue's run of this commit"), once the queue
@@ -790,7 +766,7 @@
           id: "checks-seal",
           if: "github.event_name == 'merge_group' && steps.format.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl checks-seal \"${{ runner.temp }}/cache/cosmic/build/checks.db\" \"${{ steps.names.outputs.since }}\"",
+          run: "cosmic-ci checks-seal \"${{ runner.temp }}/cache/cosmic/build/checks.db\" \"${{ steps.names.outputs.since }}\"",
         },
         {
           name: "upload the merge queue's tree checks memo",
@@ -807,7 +783,7 @@
         {
           name: "summarize worker operations",
           if: "always() && steps.driver.outcome == 'success'",
-          run: "cosmic-driver cosmic_ci/driver.tl summarize",
+          run: "cosmic-ci summarize",
         },
         # The run's operations and suite rows, for `driver.tl report`.
         {
@@ -861,18 +837,18 @@
           shell: "sh",
           "continue-on-error": true,
           env: {SHA: "${{ github.sha }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl main-newest",
+          run: "cosmic-ci main-newest",
         },
         # As late as the tree is in place, so that a failed job's log ends
         # near why it failed: the lines its failed commands said of that
-        # (cosmic_ci/failures.tl), and where the job was ended under a
+        # (ci/failures.tl), and where the job was ended under a
         # command, the end of what that command said. On the runner, since a
         # leg's container is gone by now.
         {
           name: "say again what failed",
           if: "(failure() || cancelled()) && steps.driver.outcome == 'success'",
           shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl failures",
+          run: "cosmic-ci failures",
         },
         # Before checkout's post step, whose git refuses the repository at
         # another path, and before the saves, whose paths actions/cache
@@ -881,7 +857,7 @@
           name: "move the tree back to where it was checked out",
           if: "always() && steps.driver.outcome == 'success'",
           shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree --restore",
+          run: "cosmic-ci place-tree --restore",
         },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
@@ -1060,7 +1036,7 @@
           id: "host-id",
           shell: "sh",
           env: {STARTED: "${{ hashFiles('.github/seccomp/**', '.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl leg-host-id \"linux-x86_64-checked\" \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\" \"ubuntu-24.04\" \"$STARTED\"",
+          run: "cosmic-ci leg-host-id \"linux-x86_64-checked\" \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\" \"ubuntu-24.04\" \"$STARTED\"",
         },
         # Main's newest verdicts and compiles for this host; only main
         # saves. A restore decides how many tests stand, never whether a
@@ -1084,7 +1060,7 @@
           shell: "sh",
           "continue-on-error": true,
           env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "queue-tried-verdicts-${{ matrix.name }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-tried-run",
+          run: "cosmic-ci queue-tried-run",
         },
         {
           name: "download the last failed try's verdicts",
@@ -1104,7 +1080,7 @@
           name: "take in the last failed try's verdicts",
           if: "steps.tried-download.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
+          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
         },
         {
           name: "restore compiles and parses",
@@ -1121,21 +1097,21 @@
         # every hashFiles, which reads the checkout.
         {
           name: "move the tree to a path of its own",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree",
+          run: "cosmic-ci place-tree",
         },
         {
           name: "build release Cosmic",
           id: "boot",
-          run: "cosmic-driver cosmic_ci/driver.tl platform boot",
+          run: "cosmic-ci platform boot",
         },
         {
           name: "build the checked core and the format decoder",
-          run: "cosmic-driver cosmic_ci/driver.tl platform checked-build",
+          run: "cosmic-ci platform checked-build",
         },
         {
           name: "run the checked core's suite",
           id: "checked-suite",
-          run: "cosmic-driver cosmic_ci/driver.tl platform checked",
+          run: "cosmic-ci platform checked",
         },
         # A share's tests enter only some of the core's C functions: the
         # ones they did not are a file for the `ci` gate's join, which
@@ -1156,7 +1132,7 @@
         {
           name: "check performance fixture histories on the checked core",
           if: "matrix.performance == 'run'",
-          run: "cosmic-driver cosmic_ci/driver.tl platform performance-checked",
+          run: "cosmic-ci platform performance-checked",
         },
         # A run that failed keeps what it restored too (`whole`), but in
         # the merge queue, which saves no cache, only what it used. Cut to
@@ -1165,7 +1141,7 @@
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
           if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
+          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue where
         # the run fails, whether this job passed or failed: no other step
@@ -1185,7 +1161,7 @@
         {
           name: "summarize worker operations",
           if: "always() && steps.driver.outcome == 'success'",
-          run: "cosmic-driver cosmic_ci/driver.tl summarize",
+          run: "cosmic-ci summarize",
         },
         # The run's operations and suite rows, for `driver.tl report`.
         {
@@ -1228,14 +1204,14 @@
         },
         # As late as the tree is in place, so that a failed job's log ends
         # near why it failed: the lines its failed commands said of that
-        # (cosmic_ci/failures.tl), and where the job was ended under a
+        # (ci/failures.tl), and where the job was ended under a
         # command, the end of what that command said. On the runner, since a
         # leg's container is gone by now.
         {
           name: "say again what failed",
           if: "(failure() || cancelled()) && steps.driver.outcome == 'success'",
           shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl failures",
+          run: "cosmic-ci failures",
         },
         # Before checkout's post step, whose git refuses the repository at
         # another path, and before the saves, whose paths actions/cache
@@ -1244,7 +1220,7 @@
           name: "move the tree back to where it was checked out",
           if: "always() && steps.driver.outcome == 'success'",
           shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree --restore",
+          run: "cosmic-ci place-tree --restore",
         },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
@@ -1375,7 +1351,7 @@
           id: "host-id",
           shell: "sh",
           env: {STARTED: "${{ hashFiles('.github/seccomp/**', '.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl leg-host-id \"linux-x86_64-checked-narrowing\" \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\" \"ubuntu-24.04\" \"$STARTED\"",
+          run: "cosmic-ci leg-host-id \"linux-x86_64-checked-narrowing\" \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\" \"ubuntu-24.04\" \"$STARTED\"",
         },
         # Main's newest verdicts and compiles for this host; only main
         # saves. A restore decides how many tests stand, never whether a
@@ -1399,7 +1375,7 @@
           shell: "sh",
           "continue-on-error": true,
           env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "queue-tried-verdicts-${{ matrix.name }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-tried-run",
+          run: "cosmic-ci queue-tried-run",
         },
         {
           name: "download the last failed try's verdicts",
@@ -1419,7 +1395,7 @@
           name: "take in the last failed try's verdicts",
           if: "steps.tried-download.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
+          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
         },
         {
           name: "restore compiles and parses",
@@ -1436,17 +1412,17 @@
         # every hashFiles, which reads the checkout.
         {
           name: "move the tree to a path of its own",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree",
+          run: "cosmic-ci place-tree",
         },
         {
           name: "build release Cosmic",
           id: "boot",
-          run: "cosmic-driver cosmic_ci/driver.tl platform boot",
+          run: "cosmic-ci platform boot",
         },
         {
           name: "run the whole suite on a checked run",
           id: "checked-narrowing",
-          run: "cosmic-driver cosmic_ci/driver.tl platform checked-narrowing",
+          run: "cosmic-ci platform checked-narrowing",
         },
         # A run that failed keeps what it restored too (`whole`), but in
         # the merge queue, which saves no cache, only what it used. Cut to
@@ -1455,7 +1431,7 @@
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
           if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-driver cosmic_ci/driver.tl verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
+          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue where
         # the run fails, whether this job passed or failed: no other step
@@ -1475,7 +1451,7 @@
         {
           name: "summarize worker operations",
           if: "always() && steps.driver.outcome == 'success'",
-          run: "cosmic-driver cosmic_ci/driver.tl summarize",
+          run: "cosmic-ci summarize",
         },
         # The run's operations and suite rows, for `driver.tl report`.
         {
@@ -1518,14 +1494,14 @@
         },
         # As late as the tree is in place, so that a failed job's log ends
         # near why it failed: the lines its failed commands said of that
-        # (cosmic_ci/failures.tl), and where the job was ended under a
+        # (ci/failures.tl), and where the job was ended under a
         # command, the end of what that command said. On the runner, since a
         # leg's container is gone by now.
         {
           name: "say again what failed",
           if: "(failure() || cancelled()) && steps.driver.outcome == 'success'",
           shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl failures",
+          run: "cosmic-ci failures",
         },
         # Before checkout's post step, whose git refuses the repository at
         # another path, and before the saves, whose paths actions/cache
@@ -1534,7 +1510,7 @@
           name: "move the tree back to where it was checked out",
           if: "always() && steps.driver.outcome == 'success'",
           shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree --restore",
+          run: "cosmic-ci place-tree --restore",
         },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
@@ -1553,115 +1529,12 @@
       ],
     },
 
-    # The check of the pinned CI driver of a pull request and the queue,
-    # beside the legs and booting nothing: cosmic_ci's tests, where what
-    # the commit changed since main reaches what they read (ci/ and, of
-    # the tree around it, .github/workflows/ci.yml alone, their
-    # Test.policy grants), or where the paths changed are not known. A
-    # pull request runs it so that a ci/ change which breaks those tests
-    # fails there, not in a queue entry. The other runs check it on each
-    # leg ("check the pinned CI driver" above). A batch's pull request
-    # skips it, as it skips the legs (`platform` above).
-    driver: {
-      needs: ["queue-ref"],
-      if: "!cancelled() && (github.event_name != 'merge_group' || needs.queue-ref.result == 'success') && (github.event_name == 'merge_group' || github.event_name == 'pull_request') && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'claude/batch-'))",
-      name: "linux-x86_64-driver",
-      defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
-      "runs-on": "ubuntu-24.04",
-      permissions: {contents: "read", packages: "read"},
-      "timeout-minutes": 20,
-      env: {COSMIC_WORKER: "linux-x86_64", TARGET: "x86_64-linux-musl"},
-      steps: [
-        {
-          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
-          # As the format job's checkout, for the base the change is held to.
-          with: {"fetch-depth": 2},
-        },
-        # The leg's container and its unprivileged builder, as the
-        # platform job's linux-x86_64 leg has them.
-        {
-          name: "start the leg's container",
-          "working-directory": ".",
-          shell: "sh",
-          env: {IMAGE: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", TOKEN: "${{ secrets.GITHUB_TOKEN }}", ACTOR: "${{ github.actor }}"},
-          run: "sh .github/scripts/leg-container.sh start \"$IMAGE\"",
-        },
-        {
-          name: "create the unprivileged builder",
-          "working-directory": "/",
-          shell: "leg-shell --root {0}",
-          run: "uid=\"$(stat -c %u \"$GITHUB_WORKSPACE\")\"; if command -v useradd >/dev/null; then useradd -m -o -u \"$uid\" runner; else adduser -D -u \"$uid\" runner; fi",
-        },
-        # One cosmic cache for every step after this: the launcher's cores
-        # and the driver lie under $XDG_CACHE_HOME, and the unprivileged
-        # builder cannot write the default ~/.cache. The platform job has
-        # it from the driver action's `zig-cache`, whose caches this job
-        # does not restore. $RUNNER_TEMP lies at its host path in the
-        # leg's container.
-        {
-          name: "name the cosmic cache every later step shares",
-          "working-directory": "/",
-          shell: "sh",
-          run: "echo \"XDG_CACHE_HOME=$RUNNER_TEMP/cache\" >> \"$GITHUB_ENV\"",
-        },
-        {
-          name: "bootstrap the pinned CI driver",
-          id: "driver",
-          uses: "./.github/actions/cosmic-driver",
-          with: {shell: "leg-shell {0}"},
-        },
-        {
-          name: "find the base the markers are held to",
-          id: "ceilings-base",
-          shell: "sh",
-          env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}", BASE_REF: "${{ github.event.merge_group.base_ref }}", PR_BASE_REF: "${{ github.base_ref }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl ceilings-base",
-          # With no base the paths changed are not known, and the check runs.
-          "continue-on-error": true,
-        },
-        {
-          name: "name the paths the commit changed",
-          id: "changed",
-          if: "steps.ceilings-base.outputs.sha != ''",
-          shell: "sh",
-          "continue-on-error": true,
-          env: {BASE: "${{ steps.ceilings-base.outputs.sha }}", OUT: "${{ runner.temp }}/changed-paths"},
-          run: "cosmic-driver cosmic_ci/driver.tl changed-paths",
-        },
-        # At a path of the commit's own, as the legs run it, so a test
-        # that turns on the tree's path fails here too (driver.tl
-        # place-tree).
-        {
-          name: "move the tree to a path of its own",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree",
-        },
-        # Every test, sandboxed, as the platform job's step runs them on
-        # Linux: a module that reads the host without declaring it fails
-        # here, as it does in a plain `cosmic test` in ci/.
-        {
-          name: "check the pinned CI driver",
-          if: "steps.changed.outputs.driver != 'skip'",
-          env: {COSMIC_VERDICT_CACHE: "0", COSMIC_TEST_SANDBOX: "1", COSMIC_SANDBOX: "must"},
-          run: "cosmic-driver test --check-types cosmic_ci",
-        },
-        # Before checkout's post step, whose git refuses the repository at
-        # another path.
-        {
-          name: "move the tree back to where it was checked out",
-          if: "always() && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-driver cosmic_ci/driver.tl place-tree --restore",
-        },
-      ],
-    },
-
     # The one check a ruleset requires: it fails when a leg, the checked
-    # suite, the checked narrowing run, the pinned driver check or the
-    # queue's check of its ref's caches did not pass, or when the queue
-    # ref holds a cache once they have run. The checked jobs read as
-    # passed on a pull request, which skips them; the driver job's result
-    # is read in the queue and on a pull request, where it runs. On every
-    # run but a pull request's it is
+    # suite, the checked narrowing run or the queue's check of its ref's
+    # caches did not pass, or when the queue ref holds a cache once they
+    # have run. The checked jobs read as passed on a pull request, which
+    # skips them. ci/'s tests are the tree's, run in each leg's suite.
+    # On every run but a pull request's it is
     # the provenance join too, proving the legs attested identical bytes:
     # the queue's and a branch's manual run's three, a push's, the
     # scheduled run's and a manual run of main's or with `macos` four.
@@ -1670,10 +1543,10 @@
     # reads as passed, not failed: the merge queue's run, whose gate fails
     # on a cancelled job, is what lets a change reach main. Every other
     # run's gate fails on a cancelled job, since a skipped required check
-    # passes. A batch's pull request, whose legs and driver check are
-    # skipped (`platform` above), reads its legs and driver check as passed.
+    # passes. A batch's pull request, whose legs are skipped (`platform`
+    # above), reads its legs as passed.
     ci: {
-      needs: ["queue-ref", "platform", "checked", "narrowing", "driver"],
+      needs: ["queue-ref", "platform", "checked", "narrowing"],
       if: "always() && !(cancelled() && github.event_name == 'pull_request')",
       "runs-on": "ubuntu-24.04",
       # actions: to list the merge-queue ref's caches again.
@@ -1705,7 +1578,7 @@
           "working-directory": "ci",
           shell: "sh",
           env: {GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl queue-ref-caches",
+          run: "cosmic-ci queue-ref-caches",
         },
         {
           name: "every job passed",
@@ -1713,10 +1586,9 @@
             RESULT: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'claude/batch-')) && 'success' || needs.platform.result }}",
             CHECKED: "${{ github.event_name == 'pull_request' && 'success' || needs.checked.result }}",
             NARROWING: "${{ github.event_name == 'pull_request' && 'success' || needs.narrowing.result }}",
-            DRIVER: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'claude/batch-')) && 'success' || (github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.driver.result || 'success' }}",
             QUEUE_REF: "${{ github.event_name == 'merge_group' && needs.queue-ref.result || 'success' }}",
           },
-          run: "echo \"merge-queue ref: $QUEUE_REF; legs: $RESULT; checked suite: $CHECKED; checked narrowing: $NARROWING; pinned driver: $DRIVER\"; [ \"$QUEUE_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ] && [ \"$NARROWING\" = success ] && [ \"$DRIVER\" = success ]",
+          run: "echo \"merge-queue ref: $QUEUE_REF; legs: $RESULT; checked suite: $CHECKED; checked narrowing: $NARROWING\"; [ \"$QUEUE_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ] && [ \"$NARROWING\" = success ]",
         },
         {
           name: "bootstrap the pinned provenance driver",
@@ -1728,7 +1600,7 @@
         # run's, ci.yml's `checked`) each wrote the C functions their
         # tests did not enter: one in every list is one no test of the
         # whole suite entered, which fails here as it fails main's push,
-        # which runs the suite whole (cosmic_ci/unentered.tl).
+        # which runs the suite whole (ci/unentered.tl).
         {
           name: "download the C functions each checked share did not enter",
           id: "unentered-download",
@@ -1754,7 +1626,7 @@
           name: "fail for a C function no checked share entered",
           if: "steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success'",
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl unentered-join \"${{ runner.temp }}/checked-unentered\"",
+          run: "cosmic-ci unentered-join \"${{ runner.temp }}/checked-unentered\"",
         },
         {
           name: "download the products to compare",
@@ -1781,13 +1653,13 @@
           if: "github.event_name != 'pull_request'",
           "working-directory": "ci",
           env: {COSMIC_CI_PRODUCTS: "${{ (github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.macos)) && '4' || '3' }}"},
-          run: "cosmic-driver cosmic_ci/driver.tl provenance",
+          run: "cosmic-ci provenance",
         },
         {
           name: "summarize provenance operations",
           if: "always() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success')",
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl summarize",
+          run: "cosmic-ci summarize",
         },
         {
           name: "preserve provenance operations",

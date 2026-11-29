@@ -119,11 +119,8 @@ function rules.quieted_names(): {string}
 end
 
 --- Whether a module is held to the discipline: every module and main
---- of cosmic's own tree, not its tests, examples, declarations, or
---- generated doctests.
--- TODO: hold ci/'s modules to it too. ci/ builds as a tree of its own,
--- never cosmic's, so the importer never asks; and it runs on the
--- bootstrap pin's release, so a fix there must suit both.
+--- of cosmic's own tree, `ci/`'s among them, not its tests, examples,
+--- declarations, or generated doctests.
 --- @param kind the module's kind as the importer staged it
 --- @param generated whether a generator wrote it
 function rules.applies(kind: string, generated?: boolean): boolean

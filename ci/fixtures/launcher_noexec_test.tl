@@ -1,8 +1,8 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local Fixture = require("cosmic_ci.fixture")
-local LauncherFixture = require("cosmic_ci.launcher_fixture")
+local Fixture = require("ci.fixture")
+local LauncherFixture = require("ci.launcher_fixture")
 local String = require("cosmic.string")
 
 local Test = require("cosmic.test")

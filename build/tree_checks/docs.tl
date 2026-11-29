@@ -816,7 +816,7 @@ end
 
 --- Every place in the Teal sources under `build/`, `cmd/` and
 --- `cosmic/` of `db` (a test's excepted), and in `extra` (`{file,
---- source}` pairs, [`build.tree_checks.ci.ci_sources`]'s), that puts a literal plural noun
+--- source}` pairs), that puts a literal plural noun
 --- after a number, as `<file>:<line>: ...` with the fix, and then each
 --- name in `excused` (by default `plural_exempt`) that nothing matches
 --- any more.

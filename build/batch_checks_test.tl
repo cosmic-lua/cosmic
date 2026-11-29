@@ -48,7 +48,7 @@ end
 local function test_a_draft_run_with_no_macos_suite_holds_it_out()
   local runs = {
     check("linux-x86_64", "completed", "success", "2026-11-26T21:36:55Z"),
-    check("linux-x86_64-driver", "completed", "success", "2026-11-26T21:36:55Z"),
+    check("linux-x86_64-checked", "completed", "success", "2026-11-26T21:36:55Z"),
     check("ci", "completed", "success", "2026-11-26T21:45:00Z"),
   }
   assert(said(runs):match("^no passed macos%-aarch64 check at its head: mark it ready") ~= nil, said(runs))

@@ -376,7 +376,7 @@ tasks["docedit"] = function()
 end
 
 tasks["json-legs"] = function()
-  local capabilities = assert(Json.decode_object(text_of("ci/cosmic_ci/capabilities.json")))
+  local capabilities = assert(Json.decode_object(text_of("ci/capabilities.json")))
   local legs = Json.object_of(capabilities["legs"]) or {}
   local rows: mut {Row} = {}
   for name, members in pairs(legs) do

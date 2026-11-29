@@ -10,7 +10,7 @@
   # them.
   #
   # The agent is `cosmic agent`, from the pinned CI driver
-  # (ci/cosmic_ci/review.tl), not the Claude Code action: subscriber API
+  # (ci/review.tl), not the Claude Code action: subscriber API
   # credits pay for the Claude API and the Agent SDK but not for Claude
   # Code, and the action's calls count as Claude Code. cosmic agent calls
   # the API directly.
@@ -70,7 +70,7 @@
         {
           name: "run the weekly review",
           "working-directory": "ci",
-          run: "cosmic-driver cosmic_ci/driver.tl review",
+          run: "cosmic-ci review",
           env: {
             ANTHROPIC_FEDERATION_RULE_ID: "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
             ANTHROPIC_ORGANIZATION_ID: "${{ vars.ANTHROPIC_ORGANIZATION_ID }}",

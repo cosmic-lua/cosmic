@@ -5,7 +5,8 @@
 # cache, keyed by ci/cosmic-driver.pin, then runs
 # .github/scripts/cosmic-driver.sh from ci/, which checks what was
 # restored against the pin, fetches it where it is missing and puts it
-# on the job's PATH as cosmic-driver. A job uses it after its checkout,
+# on the job's PATH as cosmic-driver, with the CI driver as cosmic-ci (run
+# on it from a staged copy of ci/). A job uses it after its checkout,
 # as one step; one that later asks whether the driver is there gives it
 # `id: driver` and reads its outcome.
 #

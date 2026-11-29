@@ -1,10 +1,10 @@
 # The test modules whose code under test takes a path only macOS takes,
 # one a line from the checkout's root. On the macOS leg's gating runs,
 # which stand on verdicts keyed by what each test declares, these run
-# every time all the same (cosmic_ci/orchestration.tl's `darwin_words`):
+# every time all the same (ci/orchestration.tl's `darwin_words`):
 # a Linux leg's verdict stands for the same key on macOS, but it never
 # ran their macOS branch. The scheduled run's `--all` is the backstop
-# for every other test. cosmic_ci/orchestration_test.tl holds each line
+# for every other test. ci/orchestration_test.tl holds each line
 # to a test module of the tree.
 #
 # The core's platform-conditional C: darwin and aarch64 C is neither
@@ -69,7 +69,7 @@ cosmic/fs_test.tl
 build/declared_key_test.tl
 build/declared_unenforced_test.tl
 build/verify_codesign_test.tl
-# ci/cosmic_ci/host_id.tl's Darwin branch runs everywhere (the recorded
+# ci/host_id.tl's Darwin branch runs everywhere (the recorded
 # macOS hosts in ci/testdata/host_features); listed for its default,
 # what `uname` prints.
 build/host_features_test.tl

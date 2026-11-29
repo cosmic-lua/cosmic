@@ -207,7 +207,7 @@ many seconds have passed since the run began. As with `--bail`, the
 tests already running finish and keep their verdicts, a test never
 started keeps none, and the run fails, saying how many did not run. CI's
 suites set it under the bound each suite is held to
-(ci/cosmic_ci/orchestration.tl), so a suite of main's push or a
+(ci/orchestration.tl), so a suite of main's push or a
 scheduled run that runs out of time still keeps the verdicts it reached,
 and the next run stands on them.
 
@@ -299,7 +299,7 @@ The rules:
   `profiles = { "proc" }`, not a grant of /proc: on macOS the grant names
   a path that is not there.
 - A grant of `"r"` on `/parent/<file>` reads a file beside the project
-  root. It is for a project such as `ci/` that lives in another's tree.
+  root. It is for a project that lives in another's tree.
   The path is plain names, none empty, `.` or `..`, with no `$` and no
   trailing `/`. The test reads it at the path `Test.parent("<file>")`
   returns (`/tree-up/<file>` sandboxed, `<root>/../<file>` not). The key
@@ -697,7 +697,7 @@ Every other core finds it not applicable. The checked leg promises it.
 ### CI legs
 
 Each CI leg promises a list of requirements in
-[`ci/cosmic_ci/capabilities.json`]. Add a name to a leg's list in the same
+[`ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic fix --check .`
 fails a requirement no leg promises, because a module that is n/a or
 skipped on every leg runs nowhere.
@@ -733,7 +733,7 @@ passes having checked nothing.
 one of the `requires` names, such as `"nest"`. In a held run
 (`COSMIC_SANDBOX=must`, `COSMIC_CI_REQUIRE_SANDBOX=1` or
 `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
-name in ci/cosmic_ci/capabilities.json. A skip for a promised host
+name in ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
 the leg does not promise, stays a skip.
 
@@ -989,7 +989,7 @@ read the checker narrowed wrongly is a failing test and a row of
 one).
 
 CI runs the whole suite so in the `checked-narrowing` job
-(`cosmic-driver cosmic_ci/driver.tl platform checked-narrowing`): whole
+(`cosmic-ci platform checked-narrowing`): whole
 on main's push and the scheduled run, and in three shares at once
 (`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
 `-3`) in the merge queue and a manual run of a branch. It stands on the
@@ -1482,7 +1482,7 @@ Other rules:
 [`build/type_watch.tl`]: ../build/type_watch.tl
 [`build/zig.tl`]: ../build/zig.tl
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
-[`ci/cosmic_ci/capabilities.json`]: ../ci/cosmic_ci/capabilities.json
+[`ci/capabilities.json`]: ../ci/capabilities.json
 [`ci/README.md`]: ../ci/README.md
 [`cosmic.bench`]: ../cosmic/bench.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl

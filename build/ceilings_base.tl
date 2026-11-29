@@ -250,9 +250,9 @@ local record Based
   gone: {string: integer}
 end
 
---- Whether `path` is a file whose markers count: a Teal source outside `vendor/` and `ci/` (the tree `ci/` is its own).
+--- Whether `path` is a file whose markers count: a Teal source outside `vendor/`.
 local function counted(path: string): boolean
-  return path:sub(-3) == ".tl" and path:sub(1, 7) ~= "vendor/" and path:sub(1, 3) ~= "ci/"
+  return path:sub(-3) == ".tl" and path:sub(1, 7) ~= "vendor/"
 end
 
 --- The markers each file holds at `base`, by file and code, read from the commit: the files that mention the keyword,

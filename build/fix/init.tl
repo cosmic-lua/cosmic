@@ -14,8 +14,8 @@
 --- A second run changes nothing the first did not. CI's format-check step runs `cosmic fix --check .` over the whole
 --- tree.
 ---
---- A run over the whole of cosmic's own tree (or `--changed`) also checks `ci/`, a project of its own the tree's checks
---- read none of, with this tool and on the pinned release, beside its own checks ([`build.fix.ci_project`]).
+--- A run over the whole of cosmic's own tree (or `--changed`) also checks `ci/`, the CI driver, on the pinned release it
+--- runs on, from a copy staged as CI runs it, beside its own checks ([`build.fix.pinned_ci`]).
 ---
 --- It also lays out YAML in flow style ([`build.flow`]): a file it is named, and, in cosmic's own tree, the files under
 --- `.github/` (the workflows and actions) when a directory covering them is named. A file in block style is refused when
@@ -58,7 +58,7 @@ local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local clock = require("build.clock")
-local CiProject = require("build.fix.ci_project")
+local PinnedCi = require("build.fix.pinned_ci")
 local docs = require("build.docs")
 local Diff = require("cosmic.diff")
 local Doc = require("cosmic.doc")
@@ -252,7 +252,7 @@ end
 --- build: outside it, under a directory identity never takes ([`identity.is_input`]), or under a hidden one. The path is
 --- judged as named ([`named_as`]): a link inside the build to a file under `bin/` is the build's, which reads it.
 local function checked_alone(root: string, own: boolean, path: string): boolean
-  -- TODO: once `fix` can check a file of cosmic's own tree that is no input of it (`ci/`, which is a project of its own, and
+  -- TODO: once `fix` can check a file of cosmic's own tree that is no input of it (`eval/`, which is a project of its own, and
   -- `lang/*.d.tl`) in the project that reads it, ask the rest of this (hidden, `is_input`) of cosmic's own tree too.
   local top, _ = Fs.absolute(root)
   if top == nil then return false end
@@ -422,7 +422,7 @@ local function workflow_sources(dir: string, root: string): {string}?, string
   return out, ""
 end
 
---- The tree of its own inside cosmic's ([`identity.is_foreign_tree`], `ci/`) that the absolute path `real` is, or is below, from
+--- The tree of its own inside cosmic's ([`identity.is_foreign_tree`], `eval/`) that the absolute path `real` is, or is below, from
 --- `root`'s: nil for any other path.
 local function foreign_tree_in(root: string, real: string): string?
   local top, _ = Fs.absolute(root)
@@ -1023,6 +1023,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
     unbuilt = context.unbuilt,
     refused = context.refused,
     ignored = left_alone,
+    apart = context.apart,
     stale = context.stale,
     named_files = context.named_files or named_files(context.root, left_alone),
     symbols_said = context.symbols_said,
@@ -1205,6 +1206,8 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
     return said_cache
   end
   -- A module's file is its name's path, or the `init.tl` of the directory it names.
+  -- `ci/` also runs on the pinned release from a copy of it alone, whose `fix --check` refuses a link it cannot follow.
+  if own then context.apart = identity.runs_apart end
   context.refused = function(module: string): boolean
     local path = module:gsub("%.", "/")
     return not_built[path .. ".tl"] == true or not_built[path .. "/init.tl"] == true
@@ -1339,8 +1342,8 @@ local record Fix
 
   -- The tree checks ([`run_tree_checks`]).
   mut findings?: {string}
-  --- The checks of `ci/` running beside the tree's ([`build.fix.ci_project`]).
-  mut ci?: CiProject.Started
+  --- The check of `ci/` on the pinned release, running beside the tree's ([`build.fix.pinned_ci`]).
+  mut ci?: PinnedCi.Started
 
   -- The links ([`check_links`]).
   mut linked_out?: fix.Linked
@@ -1396,12 +1399,12 @@ local function rename_first(ctx: Fix): integer?
   return nil
 end
 
---- Starts the check of `ci/` beside a run over the whole tree, and tells that `eval/` is not checked: each is a
---- project of its own, which the tree's own checks read none of, checked beside them as CI does.
+--- Starts the check of `ci/` on the pinned release beside a run over the whole tree, and tells that `eval/` is not
+--- checked: it is a project of its own, which the tree's own checks read none of, checked beside them as CI does.
 local function start_projects(ctx: Fix)
   if not assert(ctx.picked).whole then return end
-  if CiProject.applies(assert(ctx.root)) then
-    ctx.ci = CiProject.start(assert(ctx.root), ctx.checking == true)
+  if PinnedCi.applies(assert(ctx.root)) then
+    ctx.ci = PinnedCi.start(assert(ctx.root))
   end
   log:say("fix: eval/ is a project of its own and is not checked here: run `cosmic fix --check` with eval/ as the " ..
       "working directory (CI does)")
@@ -1977,17 +1980,9 @@ local function named_files_of(root: string, files: {string}): {string: string}
   return out
 end
 
---- Whether `root` is the `ci/` of cosmic's own tree, a project of its own whose plurals that tree's check reads
---- ([`build.tree_checks.ci.ci_sources`]).
-local function ci_tree(root: string): boolean
-  if Fs.basename(root) ~= "ci" then return false end
-  local standing, _ = tree.standing(Fs.dirname(root))
-  return standing ~= nil and standing.own
-end
-
 --- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
 --- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
---- ([`tree_checks.named`]); in its `ci/`, the plurals of the files named. A finding is the tree's, not a file's, so it
+--- ([`tree_checks.named`]). A finding is the tree's, not a file's, so it
 --- is counted apart.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
@@ -2008,14 +2003,10 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
-  elseif ctx.unbuilt == nil and ci_tree(root) then
-    for _, line in ipairs(tree_checks.named_plurals("ci/", named_files_of(root, picked.files))) do
-      findings[#findings + 1] = line
-    end
   end
   local ci = ctx.ci
   if ci ~= nil then
-    local found, passed = CiProject.finish(ci)
+    local found, passed = PinnedCi.finish(ci)
     for _, line in ipairs(found) do findings[#findings + 1] = line end
     if #found == 0 then
       for _, line in ipairs(passed) do log:say(line) end

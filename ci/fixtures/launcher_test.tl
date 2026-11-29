@@ -1,20 +1,20 @@
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local Fixture = require("cosmic_ci.fixture")
-local LauncherFixture = require("cosmic_ci.launcher_fixture")
-local Maps = require("cosmic_ci.maps")
-local Process = require("cosmic_ci.process")
+local Fixture = require("ci.fixture")
+local LauncherFixture = require("ci.launcher_fixture")
+local Maps = require("ci.maps")
+local Process = require("ci.process")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")
 
 -- The launcher contract (o/fixtures/launcher,
--- cosmic_ci/launcher_setup.tl): the launcher and the target's socket
+-- ci/launcher_setup.tl): the launcher and the target's socket
 -- payload, one of each target's there and the others keyed as missing;
 -- and the product's prefix (o/fixtures/product's `prefix`: its
 -- launcher, manifest and cores, what these tests exercise), in every
 -- verdict's key, so no verdict stands for a launcher it was not reached
 -- on; the database the product carries moves no verdict here
--- (cosmic_ci/orchestration.tl's `sandboxed_fixtures`).
+-- (ci/orchestration.tl's `sandboxed_fixtures`).
 -- `system`: the launcher is a /bin/sh script, and the tests start
 -- /bin/sh themselves. launcher_noexec_test.tl separately requests
 -- private noexec scratch on the Linux legs.

@@ -19,6 +19,7 @@ local String = require("cosmic.string")
 local _ = require("build.reads.all")
 local tree_common = require("build.tree_checks.common")
 local build_schema = require("build.schema")
+local identity = require("build.identity")
 local type Build = build_schema.Build
 
 local lookup_in = tree_common.lookup_in
@@ -26,10 +27,16 @@ local lookup_in = tree_common.lookup_in
 local record tree_build
 end
 
+--- Whether `module`, a test module's name, is a fixture of the CI driver ([`identity.is_driver_fixture`]): its policy
+--- is read in the fixture project the driver places it in, never in the tree's own run.
+local function fixture_module(module: string): boolean
+  return identity.is_driver_fixture((module:gsub("%.", "/")))
+end
+
 --- The requirements each test module of the tree declares
 --- ([`Test.policy`]'s `requires`), by the module's path, as the working
 --- database `build` (`build.db`) holds them: the projection has no
---- declarations.
+--- declarations. A fixture of the CI driver is left out.
 --- @param build the working database
 --- @return the names a module declares, for each that declares any
 function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, string
@@ -39,10 +46,12 @@ function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, stri
   if rows == nil then return nil, "reading the declared requirements: " .. tostring(trouble) end
   local out: mut {string:mut {string}} = {}
   for _, row in ipairs(rows) do
-    local names = out[row:text(1)] or {}
-    out[row:text(1)] = names
-    local second = row:text(2)
-    names[#names + 1] = second
+    if not fixture_module(row:text(1)) then
+      local names = out[row:text(1)] or {}
+      out[row:text(1)] = names
+      local second = row:text(2)
+      names[#names + 1] = second
+    end
   end
   return out, ""
 end
@@ -115,7 +124,7 @@ launcher_allowed["build.workflows_test"] = "reads COSMIC_PORTABLE_CACHE in the t
 --- reason in `excused` (by default the tree's own), then each module
 --- `excused` names that does not.
 ---
---- ci/cosmic_ci/orchestration.tl's `suite_verdicts` lets the portable
+--- ci/orchestration.tl's `suite_verdicts` lets the portable
 --- suite stand on the native suite's verdicts, which is sound while the
 --- key of a worker that can see the artifact holds the launcher
 --- ([`build.declared_key`]'s `launcher_identity`) and one that cannot
@@ -147,7 +156,7 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
         break
       end
     end
-    if named and unsealed[row:text(1)] ~= true then
+    if named and unsealed[row:text(1)] ~= true and not fixture_module(row:text(1)) then
       seen[row:text(1)] = true
       if allowed_here[row:text(1)] == nil then
         out[#out + 1] = row:text(1) .. " names the portable launcher's contract, but its worker runs " ..
@@ -168,20 +177,20 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
   return out
 end
 
---- What ci/cosmic_ci/capabilities.json holds.
+--- What ci/capabilities.json holds.
 local record Capabilities
   legs: {string:{string}}
 end
 
 local CAPABILITIES <const>: Shape.Typed<Capabilities> = Shape.record_of("Capabilities")
 
---- The requirements each CI leg promises, as ci/cosmic_ci/capabilities.json
---- under `root` lists them. ci is a tree of its own, whose modules the
---- tree cannot require: the file is JSON, read alone.
+--- The requirements each CI leg promises, as ci/capabilities.json
+--- under `root` lists them. The file is JSON, read alone, so the check
+--- needs no module of `ci/`.
 --- @param root the tree's root
 --- @return the names a leg promises, by the leg's name
 function tree_build.legs(root: string): {string:{string}}?, string
-  local path = root .. "/ci/cosmic_ci/capabilities.json"
+  local path = root .. "/ci/capabilities.json"
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, tostring(read_trouble) end
   local capabilities, shape_trouble = Shape.decode_into(text, CAPABILITIES.spec)
@@ -189,9 +198,9 @@ function tree_build.legs(root: string): {string:{string}}?, string
   return capabilities.legs, ""
 end
 
--- TODO: hold the requirements ci/'s own tests and fixtures declare to the
--- same check: it reads the root tree's declarations alone, and ci/ is a
--- tree of its own whose `fix --check` cannot read the leg list's tree.
+-- TODO: hold the requirements ci/fixtures declare to the same check: it
+-- reads the tree's declarations, which ci/'s own tests are part of, and
+-- the fixtures are projects of their own that the tree does not build.
 --- What the CI legs' promises ([`legs`]) and the tree's declared
 --- requirements ([`requirements`]) say against each other, one line a
 --- finding: a name a leg promises that the table of
@@ -229,7 +238,7 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
       local os_name = spec ~= nil and spec.base == "os"
       if not os_name and not host_names.promised(all, name) then
         out[#out + 1] = string.format("%s requires %s, which no CI leg promises " ..
-            "(ci/cosmic_ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
+            "(ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
             "nowhere, with no held run to fail for it", module, name)
       end
     end

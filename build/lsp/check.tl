@@ -23,7 +23,7 @@
 --- A file a build reads no module from ([`analysis_schema.is_module_file`]:
 --- a `testdata` directory's, a site's static files) publishes nothing,
 --- and an open one is no module a `require` reads; nor does one in a tree
---- of its own inside cosmic's (`ci/`), nor any of a root that is no
+--- of its own inside cosmic's (`eval/`), nor any of a root that is no
 --- project, whose modules no build has found ([`source.outside`]), nor
 --- a document that is no file below the root (another directory's, an
 --- `untitled:` one, `<root>/../x.tl`), which no build at the root reads.

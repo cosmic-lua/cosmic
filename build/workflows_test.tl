@@ -21,7 +21,7 @@ Test.policy{
     { path = ".github/", letters = "r" },
     { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
-    { path = "ci/cosmic_ci", letters = "r" },
+    { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
   },
 }
@@ -969,7 +969,7 @@ local function test_the_verdict_cache_is_named_by_the_host_too()
     if step.id == "driver" then bootstrapped = true end
     if step.id == "host-id" then
       local run = assert(step.run)
-      assert(run:find("cosmic-driver cosmic_ci/driver.tl leg-host-id ", 1, true) == 1, run)
+      assert(run:find("cosmic-ci leg-host-id ", 1, true) == 1, run)
       assert(run:find("host-features", 1, true) == nil, "the features are no argument: " .. run)
       assert(step["working-directory"] == nil, "the driver runs in ci/, the job's own directory")
       assert(bootstrapped, "the host is named before the driver is bootstrapped")
@@ -1016,7 +1016,7 @@ local function cache_names(): Action
   return read_as(ACTION, CACHE_NAMES, (assert(Fs.read(CACHE_NAMES .. "/action.yml"))))
 end
 
---- A job that moves its tree (`driver.tl place-tree`, ci/cosmic_ci/place_tree.tl)
+--- A job that moves its tree (`driver.tl place-tree`, ci/place_tree.tl)
 --- moves it once, after the driver's bootstrap, and puts it back once,
 --- after its last other step that runs the CI driver, only where the
 --- bootstrap succeeded (the move came after it) and before checkout's
@@ -1037,8 +1037,8 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
       for i, step in ipairs(steps) do
         local run = step.run
         if run is string then
-          if run:match("driver%.tl place%-tree%s*$") ~= nil then moves[#moves + 1] = i end
-          if run:find("driver.tl place-tree --restore", 1, true) ~= nil then
+          if run:match("cosmic%-ci place%-tree%s*$") ~= nil then moves[#moves + 1] = i end
+          if run:find("cosmic-ci place-tree --restore", 1, true) ~= nil then
             backs[#backs + 1] = i
           elseif run:find("cosmic-driver ", 1, true) ~= nil then
             last_driver = i
@@ -1317,7 +1317,7 @@ local function test_an_expression_evaluates_as_github_says()
 end
 
 --- Every job that names COSMIC_CI_EVENT gives it `push`, which stands on
---- verdicts (cosmic_ci/orchestration.tl's `stands`), on a push, the daily
+--- verdicts (ci/orchestration.tl's `stands`), on a push, the daily
 --- scheduled run and a manual run, and keeps the run's own event, which
 --- runs every test, on the weekly run and a manual run with `every_test`.
 local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_test()
@@ -1410,8 +1410,8 @@ end
 local function test_the_credential_proof_follows_the_native_database_boundary()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
-  local _, suite = step_running(steps, "driver.tl platform local-suite")
-  local _, boundary = step_running(steps, "driver.tl platform local-boundary")
+  local _, suite = step_running(steps, "cosmic-ci platform local-suite")
+  local _, boundary = step_running(steps, "cosmic-ci platform local-boundary")
   local compile, compiled = step_running(steps, "credentials-build.sh")
   local proof, proved = step_running(steps, "credentials-proof.sh")
   local wrapper = assert(Fs.read(SCRIPTS .. "/credentials-build.sh"))
@@ -1453,7 +1453,7 @@ local function test_the_credential_proof_takes_the_build_steps_directory_and_its
 end
 
 --- Each leg that runs a suite (the platform legs of a light and a full run,
---- and the checked job) has an entry in ci/cosmic_ci/capabilities.json, and
+--- and the checked job) has an entry in ci/capabilities.json, and
 --- each entry is such a leg: a renamed or mistyped leg would promise
 --- nothing, silently.
 local function test_every_leg_has_its_promises_and_no_other_does()
@@ -1461,7 +1461,7 @@ local function test_every_leg_has_its_promises_and_no_other_does()
     legs: {string: {string}}
   end
   local CAPABILITIES <const> = Shape.record_of("Capabilities")
-  local text = assert(Fs.read("ci/cosmic_ci/capabilities.json"))
+  local text = assert(Fs.read("ci/capabilities.json"))
   local loaded, why = CAPABILITIES:decode_into(text)
   assert(loaded ~= nil, why)
   local promised: mut {string: boolean} = {}
@@ -1677,7 +1677,7 @@ local FORMAT_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. FORMAT_PART ..
 local function phases_unless(steps: {Step}, skips: string): string
   local out: mut {string} = {}
   for _, step in ipairs(steps) do
-    local phase = (step.run or ""):match("driver%.tl platform ([%w-]+)")
+    local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
     local condition = step["if"] or ""
     local after_portable = condition:find("steps.portable-suite.outcome != 'skipped'", 1, true) ~= nil
     if phase ~= nil and condition:find(skips, 1, true) == nil and not after_portable then
@@ -1728,7 +1728,7 @@ local function test_the_merge_queue_runs_what_mains_push_runs()
   for name, leg in pairs(platform_legs("queue")) do
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
-      local phase = (step.run or ""):match("driver%.tl platform ([%w-]+)")
+      local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
       local condition = step["if"]
       -- The portable boundary follows the portable suite wherever it ran (always()).
       if phase ~= nil and phase ~= "portable-boundary" then
@@ -1754,67 +1754,29 @@ local function test_the_merge_queue_runs_what_mains_push_runs()
 end
 
 --- Main moves only through the merge queue, so main's push tests the very
---- commit the queue just checked: it repeats neither the format check nor
---- the pinned driver's, which the daily, weekly and a manual run make on
---- every leg. The queue checks the pinned driver in a job of its own
---- (`driver`), which boots nothing, beside its legs' jobs, and on the
---- macOS leg, whose host keeps its programs elsewhere (/sbin), each
---- only where what the commit changed reaches what its tests read (ci/
---- and .github/: changed_paths.tl writes `driver=skip` where it does
---- not), or where the paths changed are not known.
+--- commit the queue just checked: it repeats not the format check. ci/'s
+--- tests are the tree's, run in each leg's suite, so no step or job runs
+--- them apart on the pinned driver.
 local function test_mains_push_repeats_nothing_the_queue_checked()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
-  local macos_queue <const> = "(matrix.leg == 'macos-aarch64' && github.event_name == 'merge_group')"
   local base = step_named(steps, "find the base the markers are held to")
-  assert(base["if"] == "(" .. FORMAT_RUNS .. ") || " .. macos_queue,
-    "the markers' base is found on main's push: " .. tostring(base["if"]))
+  assert(base["if"] == FORMAT_RUNS, "the markers' base is found on main's push: " .. tostring(base["if"]))
   assert(step_named(steps, "name the base the ceilings are held to")["if"] ==
       "matrix.leg == 'linux-x86_64' && steps.ceilings-base.outputs.sha != ''",
     "a leg but linux-x86_64 holds the ceilings to a base")
-  local leg_changed, leg_changed_at = step_with_id(steps, "changed")
-  assert(leg_changed["run"] == "cosmic-driver cosmic_ci/driver.tl changed-paths" and
-      (leg_changed["if"] or ""):find(macos_queue, 1, true) ~= nil,
-    "the macOS leg names no paths changed in the queue: " .. tostring(leg_changed["if"]))
-  local check, leg_check_at = step_running(steps, "cosmic-driver test --check-types cosmic_ci")
-  assert(check["if"] == "!cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || " ..
-      "(github.event_name == 'merge_group' && matrix.leg == 'macos-aarch64' && steps.changed.outputs.driver != 'skip'))" and
-      map_of(check.env)["COSMIC_TEST_SANDBOX"] == "${{ runner.os == 'Linux' && '1' || '0' }}" and
-      map_of(check.env)["COSMIC_SANDBOX"] == "${{ runner.os == 'Linux' && 'must' || '' }}",
-    "the legs check the pinned driver on other runs, sandboxed on Linux, after their suites even where those fail: " .. tostring(check["if"]))
-  assert(leg_changed_at < leg_check_at, "the macOS leg asks of the paths changed after its check")
-  local driver = job_of(jobs, "driver")
-  assert(driver["if"] == QUEUE_REF .. " && (github.event_name == 'merge_group' || github.event_name == 'pull_request') && " ..
-      "!(" .. BATCH_PR .. ")" and
-      table.concat(needs_of(driver), ",") == "queue-ref",
-    "the pinned driver's own job runs on other runs than the queue's and a pull request's, or waits on another job")
-  local own = driver.steps
-  -- Its unprivileged builder cannot write the default ~/.cache, and it
-  -- has no `zig-cache` to name another.
-  local named, named_at = step_named(own, "name the cosmic cache every later step shares")
-  local _, bootstrap_at = step_with_id(own, "driver")
-  assert(named_at < bootstrap_at and (named.run or ""):find("XDG_CACHE_HOME=$RUNNER_TEMP/cache", 1, true) ~= nil,
-    "the driver's job names no cosmic cache its builder can write")
-  for _, s in ipairs(own) do
-    assert((s.run or ""):find("platform boot", 1, true) == nil, "the driver's job boots the tree")
-  end
-  local queued = step_running(own, "cosmic-driver test --check-types cosmic_ci")
-  assert(queued["if"] == "steps.changed.outputs.driver != 'skip'" and map_of(queued.env)["COSMIC_TEST_SANDBOX"] == "1" and
-      map_of(queued.env)["COSMIC_SANDBOX"] == "must",
-    "the queue checks the pinned driver otherwise: " .. tostring(queued["if"]))
-  local _, check_at = step_named(own, "check the pinned CI driver")
-  local _, placed_at = step_named(own, "move the tree to a path of its own")
-  local _, back_at = step_named(own, "move the tree back to where it was checked out")
-  local changed, changed_at = step_with_id(own, "changed")
-  assert(changed_at < placed_at and placed_at < check_at and check_at < back_at,
-    "the driver's job checks the tree where it was checked out")
-  assert(step_with_id(own, "ceilings-base")["continue-on-error"] == true,
-    "the driver's job fails where it finds no base, rather than check every test")
-  assert(changed["run"] == "cosmic-driver cosmic_ci/driver.tl changed-paths" and
-      changed["if"] == "steps.ceilings-base.outputs.sha != ''",
-    "the driver's job names the paths changed otherwise")
-  for _, s in ipairs(own) do
-    assert(s["id"] ~= "reach", "the driver's job asks in a shell whether the change reaches its tests")
+  local leg_changed = step_with_id(steps, "changed")
+  assert(leg_changed["run"] == "cosmic-ci changed-paths" and
+      (leg_changed["if"] or ""):find("macos", 1, true) == nil,
+    "a leg but linux-x86_64 names the paths changed: " .. tostring(leg_changed["if"]))
+  for name, job in pairs(jobs) do
+    assert(name ~= "driver", "a job checks the pinned driver apart from the tree's suite")
+    for _, s in ipairs(job.steps) do
+      local run = s.run or ""
+      assert(run:find("cosmic-driver test cosmic_ci", 1, true) == nil and run:find("cosmic-driver test ci", 1, true) == nil and
+          run:find("--check-types cosmic_ci", 1, true) == nil and run:find("--check-types ci", 1, true) == nil,
+        name .. " runs ci/'s tests on the pinned driver, apart from the tree's suite")
+    end
   end
   for _, s in ipairs(steps) do
     assert((s.run or ""):find("check-islands", 1, true) == nil,
@@ -1853,7 +1815,7 @@ end
 --- Only main's push and the weekly run save a cache (COSMIC_CI_SAVES):
 --- every save ANDs it at the top of its own condition. Two things are
 --- relayed between runs: main's push of a commit takes the verdicts the
---- merge queue's run of the same commit reached (cosmic_ci/queue_verdicts.tl),
+--- merge queue's run of the same commit reached (ci/queue_verdicts.tl),
 --- and the memo of its tree checks (build/check_memo.tl).
 --- No other step downloads another run's artifacts, only the jobs that
 --- relay verdicts read the runs (`actions: read`), and none holds
@@ -1918,7 +1880,7 @@ local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
         env["RUN_ID"] == "${{ github.run_id }}" and env["BASE_SHA"] == "${{ github.event.merge_group.base_sha }}" and
         env["SHA"] == "${{ github.sha }}" and env["GH_TOKEN"] == "${{ github.token }}" and
         (env["PASSED_ARTIFACT"] or "") == passed and
-        (find.run or ""):find("driver.tl queue-tried-run", 1, true) ~= nil,
+        (find.run or ""):find("cosmic-ci queue-tried-run", 1, true) ~= nil,
       "the tried run's lookup")
     -- By the artifact's id, which the lookup checked, not its name: an
     -- attempt again uploads another of the same name.
@@ -1933,7 +1895,7 @@ local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
     assert((trim.run or ""):find("(job.status == 'success' || github.event_name == 'merge_group') && " ..
         "steps.names.outputs.since || 'whole'", 1, true) ~= nil, "a failed try uploads the rows it restored")
     assert(taken["if"] == "steps.tried-download.outcome == 'success'" and taken["continue-on-error"] == true and
-        (taken.run or ""):find("driver.tl verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
+        (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
       "the tried verdicts are taken in otherwise")
     assert(upload["if"] == "always() && github.event_name == 'merge_group' && " .. waits ..
         "steps.verdicts-trim.outputs.digest != ''" and upload["continue-on-error"] == true and
@@ -1962,7 +1924,7 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
   for at, step in ipairs(gate.steps) do
     assert((step.uses or ""):find("actions/cache", 1, true) == nil and (step.uses or ""):find("cosmic-driver", 1, true) == nil,
       "the queue ref's check restores a cache: " .. tostring(step.name))
-    if (step.run or ""):find("driver.tl queue-ref-caches", 1, true) ~= nil then
+    if (step.run or ""):find("cosmic-ci queue-ref-caches", 1, true) ~= nil then
       checked_at = at
       assert(step["if"] == nil and step["continue-on-error"] == nil and map_of(step.env)["GH_TOKEN"] == "${{ github.token }}",
         "the queue ref's check passes a job otherwise")
@@ -1998,7 +1960,7 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
   local action, action_at = step_with_id(ci.steps, "driver")
   assert(recheck["if"] == "github.event_name == 'merge_group'" and recheck["continue-on-error"] == nil and
       map_of(recheck.env)["GH_TOKEN"] == "${{ github.token }}" and
-      (recheck.run or ""):find("driver.tl queue-ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'merge_group'" and
+      (recheck.run or ""):find("cosmic-ci queue-ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'merge_group'" and
       (fetch.run or ""):find("cosmic-driver.sh", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
       passed_at < action_at and (action["if"] or ""):find("github.event_name != 'merge_group'", 1, true) ~= nil,
     "the gate checks the queue ref's caches otherwise")
@@ -2047,7 +2009,7 @@ local function test_the_format_check_takes_the_queues_memo_through_main()
   -- The memo is apart from the compiles, whose save takes their whole directory.
   assert(param(step_named(steps, "save compiles and parses"), "path") == "${{ runner.temp }}/build-cache")
   assert(seal["if"] == "github.event_name == 'merge_group' && steps.format.outcome == 'success'" and
-      seal["continue-on-error"] == true and (seal.run or ""):find("driver.tl checks-seal \"" .. file .. "\" \"${{ steps.names.outputs.since }}\"", 1, true) ~= nil,
+      seal["continue-on-error"] == true and (seal.run or ""):find("cosmic-ci checks-seal \"" .. file .. "\" \"${{ steps.names.outputs.since }}\"", 1, true) ~= nil,
     "the queue seals its memo otherwise: " .. tostring(seal.run))
   assert(restore["if"] == FORMAT_RUNS and param(restore, "path") == file and
       param(restore, "key") == "checks-${{ matrix.leg }}-", "the memo's restore: " .. tostring(restore["if"]))
@@ -2066,7 +2028,7 @@ local function test_the_format_check_takes_the_queues_memo_through_main()
       param(download, "path") == "${{ runner.temp }}/cache/cosmic/build" and
       param(download, "run-id") == "${{ steps.queue-run.outputs.run }}", "the memo's download")
   assert(held["if"] == "steps.queue-checks.outcome == 'success'" and held["continue-on-error"] == true and
-      (held.run or ""):find("driver.tl checks-seal \"" .. file .. "\"", 1, true) ~= nil, "the relay holds the memo otherwise")
+      (held.run or ""):find("cosmic-ci checks-seal \"" .. file .. "\"", 1, true) ~= nil, "the relay holds the memo otherwise")
   assert(save["if"] == "steps.queue-checks-held.outcome == 'success'" and param(save, "path") == file and
       param(save, "key") == "checks-linux-x86_64-${{ github.sha }}" and save["continue-on-error"] == true,
     "the memo's save: " .. tostring(save["if"]))
@@ -2119,7 +2081,7 @@ local function test_mains_push_saves_the_queues_compiles_at_once()
   assert(newest_at < moved_at and moved_at < late_at and moved_at < verdicts_at and
       newest["if"] == "always() && steps.queue-run.outcome != 'skipped' && steps.driver.outcome == 'success'" and
       newest["continue-on-error"] == true and map_of(newest.env)["SHA"] == "${{ github.sha }}" and
-      (newest.run or ""):find("driver.tl main-newest", 1, true) ~= nil, "a push asks otherwise whether main moved")
+      (newest.run or ""):find("cosmic-ci main-newest", 1, true) ~= nil, "a push asks otherwise whether main moved")
   assert((step_named(steps, "save test verdicts")["if"] or ""):find("(matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false')", 1, true) ~= nil,
     "a push main moved past saves its verdicts")
   local relayed = job_of(relay_workflow().jobs, "relay").steps
@@ -2188,13 +2150,13 @@ local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
       merge_at < save_at, "the verdicts are relayed out of order")
   assert(param(download, "name") == "queue-verdicts-${{ matrix.leg }}" and
       param(download, "run-id") == "${{ steps.queue-run.outputs.run }}", "the relay's download of the verdicts")
-  assert((key.run or ""):find("driver.tl verdicts-key \"${{ runner.temp }}/queue-verdicts\" ${{ matrix.leg }}", 1, true) ~= nil,
+  assert((key.run or ""):find("cosmic-ci verdicts-key \"${{ runner.temp }}/queue-verdicts\" ${{ matrix.leg }}", 1, true) ~= nil,
     "the cache's name is read otherwise")
   local named = "${{ steps.verdicts-key.outputs.verdicts }}"
   assert(param(restore, "key") == named and param(restore, "restore-keys") == named .. "\n" and
       param(restore, "path") == "${{ runner.temp }}/verdicts", "the relay restores another cache")
   assert(map_of(merge.env)["COSMIC_VERDICT_CACHE"] == "${{ runner.temp }}/verdicts/verdicts.db" and
-      (merge.run or ""):find("driver.tl verdicts-merge", 1, true) ~= nil, "the verdicts are merged otherwise")
+      (merge.run or ""):find("cosmic-ci verdicts-merge", 1, true) ~= nil, "the verdicts are merged otherwise")
   assert(param(save, "key") == named .. "queue-${{ github.sha }}" and param(save, "path") == "${{ runner.temp }}/verdicts" and
       save["if"] == "steps.verdicts-merged.outcome == 'success'", "the relay saves the verdicts otherwise")
   for _, step in ipairs(steps) do
@@ -2207,7 +2169,7 @@ local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
   local named_step, named_at = step_with_id(platform, "verdicts-named")
   local upload, upload_at = step_named(platform, "upload the merge queue's verdicts")
   assert(named_at < upload_at and map_of(named_step.env)["VERDICTS"] == "${{ steps.host-id.outputs.verdicts }}" and
-      (named_step.run or ""):find("driver.tl verdicts-name \"${{ runner.temp }}/verdicts\"", 1, true) ~= nil and
+      (named_step.run or ""):find("cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"", 1, true) ~= nil and
       named_step["if"] == upload["if"] and named_step["continue-on-error"] == true, "the queue names its cache otherwise")
   assert(param(upload, "path") == "${{ runner.temp }}/verdicts/*.db\n${{ runner.temp }}/verdicts/cache-key",
     "the queue uploads its cache's name otherwise")
@@ -2229,13 +2191,13 @@ local function test_mains_push_takes_the_queues_verdicts_before_its_suites()
   assert(find["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'" and
       map_of(find.env)["SHA"] == "${{ github.sha }}" and
       map_of(find.env)["ARTIFACT"] == "queue-verdicts-${{ matrix.leg }}" and
-      (find.run or ""):find("driver.tl queue-run", 1, true) ~= nil,
+      (find.run or ""):find("cosmic-ci queue-run", 1, true) ~= nil,
     "the queue's run is looked for otherwise: " .. tostring(find["if"]))
   assert(download["if"] == "steps.queue-run.outputs.run != ''" and
       with_of(download)["run-id"] == "${{ steps.queue-run.outputs.run }}" and
       with_of(download)["name"] == "queue-verdicts-${{ matrix.leg }}",
     "the queue's verdicts are downloaded otherwise")
-  assert((merge.run or ""):find("driver.tl verdicts-merge", 1, true) ~= nil and
+  assert((merge.run or ""):find("cosmic-ci verdicts-merge", 1, true) ~= nil and
       merge["if"] == "steps.queue-download.outcome == 'success'", "the queue's verdicts are merged otherwise")
   local upload, upload_at = step_named(steps, "upload the merge queue's verdicts")
   for _, step in ipairs({ find, download, merge, upload }) do
@@ -2332,7 +2294,7 @@ end
 local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local jobs = ci_workflow().jobs
   local gate = job_of(jobs, "ci")
-  assert(table.concat(needs_of(gate), ",") == "queue-ref,platform,checked,narrowing,driver" and
+  assert(table.concat(needs_of(gate), ",") == "queue-ref,platform,checked,narrowing" and
       gate["if"] == "always() && !(cancelled() && github.event_name == 'pull_request')",
     "the gate needs " .. table.concat(needs_of(gate), ","))
   local passed = step_named(gate.steps, "every job passed")
@@ -2340,10 +2302,8 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   assert(env["RESULT"] == "${{ (" .. BATCH_PR .. ") && 'success' || needs.platform.result }}" and
       env["CHECKED"] == "${{ github.event_name == 'pull_request' && 'success' || needs.checked.result }}" and
       env["NARROWING"] == "${{ github.event_name == 'pull_request' && 'success' || needs.narrowing.result }}" and
-      env["DRIVER"] == "${{ (" .. BATCH_PR .. ") && 'success' || " ..
-      "(github.event_name == 'merge_group' || github.event_name == 'pull_request') && needs.driver.result || 'success' }}" and
       env["QUEUE_REF"] == "${{ github.event_name == 'merge_group' && needs.queue-ref.result || 'success' }}" and
-      (passed.run or ""):find("[ \"$DRIVER\" = success ]", 1, true) ~= nil and
+      env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
       (passed.run or ""):find("[ \"$QUEUE_REF\" = success ]", 1, true) ~= nil,
     "the gate reads other results")
   local compare = step_named(gate.steps, "compare the Cosmic bytes executed on every native host")
@@ -2464,24 +2424,23 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   -- fixtures and the artifacts they run, which the steps before them make.
   local gated: mut {string} = {}
   for _, step in ipairs(steps) do
-    local phase = (step.run or ""):match("driver%.tl platform ([%w-]+)")
+    local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
     if step["if"] == PR_FIXTURES or step["if"] == PR_ASSEMBLE then
       gated[#gated + 1] = phase or "?"
     end
   end
   assert(table.concat(gated, " ") == "assemble fixtures", "a pull request gates " .. table.concat(gated, " "))
-  local _, at_changed = step_running(steps, "driver.tl changed-paths")
-  local _, at_assemble = step_running(steps, "driver.tl platform assemble")
+  local _, at_changed = step_running(steps, "cosmic-ci changed-paths")
+  local _, at_assemble = step_running(steps, "cosmic-ci platform assemble")
   assert(at_changed < at_assemble, "the fixtures' gate is read before the step that names the paths changed")
   local changed = step_named(steps, "name the paths the commit changed")
-  assert(changed["if"] == "((matrix.leg == 'linux-x86_64' && " .. FORMAT_PART .. " && (github.event_name == 'merge_group' || " ..
-      "github.event_name == 'pull_request')) || (matrix.leg == 'macos-aarch64' && github.event_name == 'merge_group')) && " ..
-      "steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and
-      (changed.run or ""):find("driver.tl changed-paths", 1, true) ~= nil, "the paths changed are named otherwise")
+  assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. FORMAT_PART .. " && (github.event_name == 'merge_group' || " ..
+      "github.event_name == 'pull_request') && steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and
+      (changed.run or ""):find("cosmic-ci changed-paths", 1, true) ~= nil, "the paths changed are named otherwise")
   assert(map_of(step_named(steps, "check the tree's format").env)["COSMIC_CI_FORMAT_CHANGED"] ==
       "${{ steps.changed.outputs.paths }}", "the check is not given the paths changed")
   local base = step_named(steps, "find the base the markers are held to")
-  assert(base["if"] == "(" .. FORMAT_RUNS .. ") || (matrix.leg == 'macos-aarch64' && github.event_name == 'merge_group')",
+  assert(base["if"] == FORMAT_RUNS,
     "the markers are held to no base on a pull request")
   -- The step fails the job where it finds no base, as the check would minutes later: a failure it tolerated would only
   -- be met there. A pull request for main reads its base from the checkout, so the step is told the branch.
@@ -2489,9 +2448,9 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(map_of(base.env)["PR_BASE_REF"] == "${{ github.base_ref }}", "the base step is not told the branch a pull request is for")
   -- Both fetch from origin with the checkout's credentials, which git finds only at the checkout's own path
   -- (actions/checkout's `includeIf.gitdir`), so they run before the tree moves.
-  local _, moved = step_running(steps, "driver.tl place-tree")
-  local _, based = step_running(steps, "driver.tl ceilings-base")
-  local _, listed = step_running(steps, "driver.tl changed-paths")
+  local _, moved = step_running(steps, "cosmic-ci place-tree")
+  local _, based = step_running(steps, "cosmic-ci ceilings-base")
+  local _, listed = step_running(steps, "cosmic-ci changed-paths")
   assert(based < moved and listed < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
   assert(names_of(platform_legs("pr")) == "linux-x86_64 macos-aarch64", "a pull request's legs")
   -- Marking a pull request ready runs the check again, with macOS's leg (ci/README.md).
@@ -2513,8 +2472,6 @@ local function test_a_batchs_pull_request_skips_its_legs_and_passes()
   local skip = " && !(" .. BATCH_PR .. ")"
   assert(job_of(jobs, "platform")["if"] == QUEUE_REF .. skip,
     "a batch's pull request runs its legs: " .. tostring(job_of(jobs, "platform")["if"]))
-  local driver = job_of(jobs, "driver")["if"] or ""
-  assert(driver:sub(-#skip) == skip, "a batch's pull request runs the driver check: " .. driver)
   assert(BATCH_PR:find("head.repo.full_name == github.repository", 1, true) ~= nil,
     "a fork's pull request named like a batch skips its legs")
   for _, name in ipairs({ "checked", "narrowing" }) do
@@ -2537,5 +2494,5 @@ local function test_the_gate_joins_the_checked_shares_c_functions()
   assert(tostring(download["if"]):find("github.event_name == 'merge_group'", 1, true) ~= nil, tostring(download["if"]))
   assert(with_of(download)["pattern"] == "checked-unentered-*", tostring(with_of(download)["pattern"]))
   local join = step_named(gate, "fail for a C function no checked share entered")
-  assert(tostring(join.run):find("driver.tl unentered-join", 1, true) ~= nil, tostring(join.run))
+  assert(tostring(join.run):find("cosmic-ci unentered-join", 1, true) ~= nil, tostring(join.run))
 end
