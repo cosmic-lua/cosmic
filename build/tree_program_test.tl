@@ -184,23 +184,28 @@ local function test_modules_are_streamed_after_the_modules_among_them_that_they_
     { "cycle/one.tl", "local two = require(\"cycle.two\")\nreturn two\n" },
     { "cycle/two.tl", "local one = require(\"cycle.one\")\nreturn one\n" },
   }, {})
-  local function streamed(modules: {string}): string
+  local function streamed(modules: {string}, passing?: {string}): string
     local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
     build:provide(Driver.files(index))
     local seen: mut {string} = {}
     local refused = TreeProgram.stream(build, index, modules, true, function(module: string)
       local result = build:result(module, false)
-      assert(result == nil or result.lowered ~= nil, module)
+      -- a module still to come is held though a module before it lowered it in passing (the cycle), and not retired
+      assert(if index.by_module[module] ~= nil then result ~= nil and result.lowered ~= nil else result == nil end, module)
       seen[#seen + 1] = module
     end)
     assert(#refused == 0)
     for _, module in ipairs(modules) do
       assert(build:retired(module) or index.by_module[module] == nil, module)
     end
+    -- a module lowered in passing, and not asked for, is retired too: a copy of a fan does not hold the others' syntax
+    for _, module in ipairs(passing or {}) do
+      assert(build:retired(module), module)
+    end
     return table.concat(seen, " ")
   end
   assert(streamed({ "top", "other", "lib.a", "lib.b", "cycle.one", "cycle.two", "absent" }) ==
       "lib.b lib.a top other cycle.two cycle.one absent")
   -- only the modules asked for are in the order, though the others are required
-  assert(streamed({ "top" }) == "top")
+  assert(streamed({ "top" }, { "lib.a", "lib.b" }) == "top")
 end
