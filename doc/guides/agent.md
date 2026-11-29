@@ -77,6 +77,17 @@ model must support tools. `cosmic docs cosmic.agent.openrouter` lists
 what differs: no compaction, no cache warming, and the cost is the one
 OpenRouter reports.
 
+To show the model a picture, pass `--image` (PNG, JPEG, GIF or WebP, up
+to 3.75 MiB; repeat it for more) to `ask`:
+
+```sh
+cosmic agent ask --image shot.png 'what is wrong with this page?'
+```
+
+On OpenRouter the model must take images; where it does not, the error
+says so. A program passes `images` to `agent:prompt` (see
+`cosmic docs cosmic.agent.image`).
+
 ## a first question
 
 Go to the directory to work in, and ask:
