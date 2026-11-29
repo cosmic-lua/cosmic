@@ -662,7 +662,7 @@ local function test_a_tree_of_its_own_inside_cosmics_publishes_nothing()
   assert(Fs.mkdirs(root .. "/build"))
   assert(Fs.write(root .. "/build/importer.tl", EMPTY))
   local bad = 'local n: integer = "no"\nreturn n\n'
-  local ran = served(root, { initialize(root), open(root, "ci/thing.tl", bad), open(root, "cin/thing.tl", bad) }, nil,
+  local ran = served(root, { initialize(root), open(root, "eval/thing.tl", bad), open(root, "evals/thing.tl", bad) }, nil,
     (assert(tree.built_from(root))))
   assert(counts(ran) == "0,1", counts(ran) .. "\n" .. messages_of(nth(ran, 2)))
 end

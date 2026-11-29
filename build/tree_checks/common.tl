@@ -115,8 +115,8 @@ end
 
 --- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
 --- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
---- `o/` (never read) and `ci/` hold none the tree owns: `ci/` is a project of its own, whose modules are named from its own
---- root and checked there (`cosmic fix --check` run in `ci/`, which build/ci_check_test.tl runs). The declarations of the globals ([`lang/prelude.d.tl`],
+--- `o/` (never read) and `eval/` hold none the tree owns: `eval/` is a project of its own, whose modules are named from its
+--- own root and checked there. The declarations of the globals ([`lang/prelude.d.tl`],
 --- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`build.tree_program`]), no module of it.
 function tree_common.sources_of(root: string): {{string}}?, string
   local kept = held[root]

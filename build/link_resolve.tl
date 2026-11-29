@@ -54,6 +54,10 @@ local record link_resolve
     --- Whether the tree ignores the path `relative` to the root, which
     --- `kind` then returns nil for: no fresh checkout has it.
     mut ignored?: function(relative: string): boolean
+    --- The directory, from the root, that the file `relative` to the root
+    --- also runs alone from a copy of, so that a link it gains may name
+    --- only a file under it; nil where it runs only in the tree.
+    mut apart?: function(relative: string): string?
     --- Why what `symbols` and `member` hold is an earlier build's than
     --- the tree's, as a clause (`"the build refused typed.tl"`), so a
     --- module new since then is one they know nothing of; nil where it

@@ -64,7 +64,7 @@ stays in it, so fewer calls and shorter outputs cut cost most.
   check through `tail` only under `set -o pipefail`, or its exit
   status is lost.
 - For a failed CI run, read the check run's annotations first: they
-  hold the failed lines ([`ci/cosmic_ci/failures.tl`]). Fetch a job log
+  hold the failed lines ([`ci/failures.tl`]). Fetch a job log
   only when they do not say enough, and then only its last 60 lines.
 - Read a large file in parts (`grep -n`, then a range), not whole.
 - Make calls that do not depend on each other in one turn. Do not
@@ -140,6 +140,6 @@ is correct. Keep the report under 40 lines.
 
 [`AGENTS.md`]: ../../../AGENTS.md
 [`build/harness_epoch.tl`]: ../../../build/harness_epoch.tl
-[`ci/cosmic_ci/failures.tl`]: ../../../ci/cosmic_ci/failures.tl
+[`ci/failures.tl`]: ../../../ci/failures.tl
 [`doc/contributing.md`]: ../../../doc/contributing.md
 [`doc/testing.md`]: ../../../doc/testing.md

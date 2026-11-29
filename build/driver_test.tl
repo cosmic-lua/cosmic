@@ -48,18 +48,18 @@ local RECORD <const> = "local record Box\n  n: integer\nend\nreturn Box\n"
 
 local function test_a_file_is_the_module_its_path_names_and_answers_to_that_name_alone()
   local index = Driver.index({
-    { "build/a.tl", "return 1\n" }, { "cosmic/http/init.tl", "return 2\n" }, { "ci/cosmic_ci/x.tl", "return 3\n" },
-    { "ci/cosmic_ci/y.d.tl", "global record Y\nend\n" }, { "testdata/t.tl", "return 4\n" },
+    { "build/a.tl", "return 1\n" }, { "cosmic/http/init.tl", "return 2\n" }, { "ci/sub/x.tl", "return 3\n" },
+    { "ci/sub/y.d.tl", "global record Y\nend\n" }, { "testdata/t.tl", "return 4\n" },
   }, function(file: string): boolean
     return file:find("^testdata/") ~= nil
   end)
   assert(#index.sources == 4 and index.by_module["testdata.t"] == nil)
-  local x = assert(index.by_module["ci.cosmic_ci.x"])
-  assert(x.filename == "ci/cosmic_ci/x.tl" and x.dialect == "tl" and x.checked)
-  assert(index.by_module["cosmic_ci.x"] == nil and index.by_module["x"] == nil and #x.aliases == 0)
+  local x = assert(index.by_module["ci.sub.x"])
+  assert(x.filename == "ci/sub/x.tl" and x.dialect == "tl" and x.checked)
+  assert(index.by_module["sub.x"] == nil and index.by_module["x"] == nil and #x.aliases == 0)
   assert(index.by_module["cosmic.http"] ~= nil and index.by_module["http"] == nil)
-  local y = assert(index.by_module["ci.cosmic_ci.y"])
-  assert(y.dialect == "decl" and y.module == "ci.cosmic_ci.y")
+  local y = assert(index.by_module["ci.sub.y"])
+  assert(y.dialect == "decl" and y.module == "ci.sub.y")
   assert(Driver.files(index)("build.a") == index.by_module["build.a"] and Driver.files(index)("nope") == nil)
 end
 

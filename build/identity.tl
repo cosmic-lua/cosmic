@@ -127,15 +127,41 @@ local tool_dirs: {string:boolean} = {
   ["bin"] = true,
 }
 
---- Trees of their own that sit inside cosmic's: `ci/` is the project
---- the pinned CI driver runs from, and `eval/` the evals the pinned
---- release runs, each with its own `o/`, so this tree's build never
---- reads their modules or tests. It walks them, all but that `o/`, only
---- for the TODOs their files hold ([`build.work`]).
+--- Trees of their own that sit inside cosmic's: `eval/` holds the evals
+--- the pinned release runs, with its own `o/`, so this tree's build never
+--- reads its modules or tests. It walks it, all but that `o/`, only
+--- for the TODOs its files hold ([`build.work`]).
 local foreign_trees: {string:boolean} = {
-  ["ci"] = true,
   ["eval"] = true,
 }
+
+--- Directories of cosmic's own tree whose modules the tree builds, checks
+--- and tests but the tool never carries: `ci/`, the CI driver, which runs
+--- on the release ci/cosmic-driver.pin names from a copy of `ci/` alone
+--- (.github/scripts/cosmic-driver.sh), never as part of the tool. So an
+--- edit under `ci/` moves no fingerprint and rebuilds no tool.
+local not_carried: {string:boolean} = {
+  ["ci"] = true,
+}
+
+--- The directory, from the root, that `file`, a path in cosmic's own tree,
+--- runs alone from a copy of (`ci/` for a file under it, a directory
+--- [`not_carried`] names), or nil where it runs as part of the tree. A
+--- link there may name only what that copy holds.
+function identity.runs_apart(file: string): string?
+  local first = identity.first_of(file)
+  if first ~= file and not_carried[first] == true then return first .. "/" end
+  return nil
+end
+
+--- Whether `file`, a path in cosmic's own tree, is a fixture of the CI
+--- driver: a test under `ci/fixtures/`, which the tree builds and checks
+--- as a module of its own but runs only in the fixture project the driver
+--- places it in ([`ci.orchestration.fixture_project`]), where the
+--- variables it reads are set. So `cosmic test` in the tree never runs one.
+function identity.is_driver_fixture(file: string): boolean
+  return file:sub(1, #"ci/fixtures/") == "ci/fixtures/"
+end
 
 --- Whether `name`, a directory at the root of cosmic's own tree, is a
 --- tree of its own (`foreign_trees`).
@@ -203,6 +229,10 @@ function identity.skip_in_own_tree(entry: string, name: string): boolean
   end
   if foreign_trees[first] == true then
     return entry == first .. "/o"
+  end
+  -- A stale ci/o, from when ci/ was a tree of its own, is a build directory, not input.
+  if not_carried[first] == true and entry == first .. "/o" then
+    return true
   end
   if first == "vendor" then
     return not is_vendor_pin(entry)
@@ -312,7 +342,7 @@ function identity.is_tool(file: string, own_tree: boolean): boolean
   if first == "vendor" then
     return file:sub(-4) == "/PIN"
   end
-  if String.ends_with(file, "_test.tl") then
+  if String.ends_with(file, "_test.tl") or not_carried[first] == true then
     return false
   end
   return tool_trees[first] == true or tool_files[file] == true or

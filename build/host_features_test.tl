@@ -1,7 +1,7 @@
 --- [`declared_key.host_kernel`], which a key holds and which names a CI
 --- leg's verdict cache, and [`declared_key.host_cpu`], the processor's
 --- features a key holds for a module that declares `cpu_features`,
---- match what CI's `leg-host-id` (ci/cosmic_ci/host_id.tl) computes of
+--- match what CI's `leg-host-id` (ci/host_id.tl) computes of
 --- the same hosts: the kernel digest it names the cache by, and the
 --- features it logs. The kernel moves with what `host_identity` keys of
 --- it, so a cache named by it holds verdicts whose keys the host reaches;
@@ -16,7 +16,7 @@ local sys = require("cosmic.sys")
 local declared_key = require("build.declared_key")
 local Test = require("cosmic.test")
 
---- The recorded hosts, which ci/cosmic_ci/host_id_test.tl holds the
+--- The recorded hosts, which ci/host_id_test.tl holds the
 --- command to as well; and where a macOS host's system version is read,
 --- which no other host has.
 Test.policy{
@@ -28,7 +28,7 @@ Test.policy{
 
 --- The features `text`, a /proc/cpuinfo, lists ("flags" on x86,
 --- "Features" on arm), split at spaces and tabs alone as CI's
---- cosmic_ci/host_id.tl does, so a trailing carriage return is seen alike.
+--- ci/host_id.tl does, so a trailing carriage return is seen alike.
 local function listed(text: string): mut {string}
   local found: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -199,7 +199,7 @@ local darwin_features: {string:string} = {
 --- aarch64 and a machine no audit has read, every feature a core
 --- chooses code by missing in turn, odd spacing, a missing file, and
 --- macOS's sysctl -- is named by the key as its vector says and as
---- ci/cosmic_ci/host_id.tl does (a verdict cache is renamed by a byte of
+--- ci/host_id.tl does (a verdict cache is renamed by a byte of
 --- it), and its processor's features are the vector's `kept`, which that
 --- module lists, as the key's digest of them is.
 local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)

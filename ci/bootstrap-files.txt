@@ -1,6 +1,6 @@
 # The files of this checkout that run standalone on the release ci/cosmic-driver.pin names, one path a line from the
 # checkout's root, with what a `#` starts and blank lines left out. bin/cosmic-bootstrap refuses `--standalone` on any
-# other file of the checkout, and `cosmic-driver cosmic_ci/driver.tl check-islands` type-checks each of these on that
+# other file of the checkout, and `check-islands` (ci/islands.tl, which `bin/cosmic fix` runs on the release) type-checks each of these on that
 # release (an entry whose file is gone, or that ci/strict-files.txt does not list, fails it). Add a file here when a
 # script is to run on the bootstrap; the wrappers of bin/ and eval/ say which.
 build/patch.tl

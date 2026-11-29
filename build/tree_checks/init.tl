@@ -400,7 +400,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     return projection, shown
   end
   local ran, found = pcall(function(): {string}
-    return tree_checks.run(db, guide, tree_ci.ci_sources(root), carried, help, given.plurals, reopen)
+    return tree_checks.run(db, guide, nil, carried, help, given.plurals, reopen)
   end)
   if carried ~= nil then
     local _, _ = carried:close()
@@ -415,6 +415,9 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   end
   for _, line in ipairs(tree_ci.ci_testdata(root)) do
     findings[#findings + 1] = "ci testdata: " .. line
+  end
+  for _, line in ipairs(tree_ci.ci_requires(root)) do
+    findings[#findings + 1] = "ci requires: " .. line
   end
   for _, line in ipairs(tree_readers.package_readers(root)) do
     findings[#findings + 1] = "package: " .. line

@@ -1,7 +1,5 @@
---- The tests of [`ci/run-local`]. CI does not run this file: its `ci/`
---- step selects `cosmic_ci` alone (.github/workflows/ci.yml), and this file
---- sits beside that directory, not in it. Run it by hand after a change to
---- run_local.tl or to this file: `cd ci && ../bin/cosmic test run_local_test.tl`.
+--- The tests of [`ci/run-local`]. Its git calls go to a stand-in git ([`stand_in_git`]), so they need no git: the
+--- calls the snapshot makes, and the index each is given, are what the tests check.
 --- On a root host the test that hands files to the driver's user for real
 --- runs only unsandboxed (`COSMIC_TEST_SANDBOX=0`): a sandbox maps no other user.
 ---
@@ -10,15 +8,15 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Local = require("run_local")
-local Maps = require("cosmic_ci.maps")
+local Local = require("ci.run_local")
+local Maps = require("ci.maps")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
-Test.policy{ profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, env = { "PATH" } }
 
 --- A number a stand-in keeps.
 local record Count
@@ -30,23 +28,186 @@ local record Text
   mut value: string
 end
 
-local function git(root: string, args: {string}): string
-  local argv = { assert(Proc.find("git")), "-C", root }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
-  local result = assert(Child.run(argv, { stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(10) }))
-  assert(result.code == 0, result.stderr)
-  return ((assert(result.stdout)):gsub("\n$", ""))
+--- A stand-in git: the run's git calls are answered in this process, so the tests need no git.
+---
+--- Its index is a file of tracked paths, one a line, under the header [`INDEX`]; a file without the header is a
+--- corrupt index, which git refuses. A tree and a commit are what the tracked files held when they were
+--- written. A worktree is the files of its commit, and a `.git` file that names the commit, as a real
+--- worktree's `.git` file names its git directory.
+local FAKE_GIT = "/fake/bin/git"
+local INDEX = "fake git index\n"
+
+--- One call the run made of the stand-in git.
+local record GitCall
+  words: {string}
+  --- `GIT_INDEX_FILE` as the call was given it, or "" when it was not.
+  index: string
 end
 
---- A real Git checkout and a phase tool that records its inputs. Tests
+--- The stand-in git's trees and commits, by id, and its calls, in order.
+local record FakeGit
+  mut made: integer
+  trees: mut {string:{string:string}}
+  calls: mut {GitCall}
+end
+
+local fake: FakeGit = { made = 0, trees = {}, calls = {} }
+
+--- Whether `.gitignore`'s lines name `name`: a line names a file of that name, or with a trailing `/` a
+--- directory of it.
+local function ignored(root: string, name: string, is_dir: boolean): boolean
+  local rules = Fs.read(root .. "/.gitignore") or ""
+  for line in rules:gmatch("[^\n]+") do
+    if line == name or (is_dir and line == name .. "/") then return true end
+  end
+  return false
+end
+
+--- The paths under `root` that `git add -A` takes, not counting what the index already holds.
+local function untracked(root: string, under: string, into: mut {string:boolean})
+  local directory = if under == "" then root else root .. "/" .. under:sub(1, -2) end
+  for _, name in ipairs((assert(Fs.list(directory)))) do
+    local path = under .. name
+    local status = assert(Fs.status(root .. "/" .. path))
+    if name ~= ".git" and not ignored(root, name, status.is_dir == true) then
+      if status.is_dir then untracked(root, path .. "/", into) else into[path] = true end
+    end
+  end
+end
+
+local function index_paths(file: string): {string}?, string
+  local text = Fs.read(file)
+  if text == nil then return {}, "" end
+  if text:sub(1, #INDEX) ~= INDEX then return nil, "fatal: index file corrupt" end
+  local paths: mut {string} = {}
+  for line in text:sub(#INDEX + 1):gmatch("[^\n]+") do paths[#paths + 1] = line end
+  return paths, ""
+end
+
+local function write_index(file: string, set: {string:boolean})
+  local paths: mut {string} = {}
+  for path in pairs(set) do paths[#paths + 1] = path end
+  table.sort(paths)
+  assert(Fs.write(file, INDEX .. table.concat(paths, "\n") .. "\n", 0x1a4))
+end
+
+--- `git add -A` on `file`, the index: what it tracks and is still there, and what is there and not ignored.
+local function add_all(root: string, file: string): string
+  local held, corrupt = index_paths(file)
+  if held == nil then return corrupt end
+  local set: mut {string:boolean} = {}
+  for _, path in ipairs(held) do
+    if assert(Fs.status(root .. "/" .. path)).exists then set[path] = true end
+  end
+  untracked(root, "", set)
+  write_index(file, set)
+  return ""
+end
+
+local function answered(code: integer, stdout: string, stderr: string): Child.Result
+  return { code = code, ok = code == 0, timed_out = false, stdout = stdout, stderr = stderr, captured = {},
+    truncated = false }
+end
+
+local function fresh(prefix: string): string
+  fake.made = fake.made + 1
+  return prefix .. tostring(fake.made)
+end
+
+--- What the stand-in git answers `words` (after `git -C <root>`) with.
+local function fake_git(root: string, words: {string}, env: {string:string}, input?: string): Child.Result
+  local index = env["GIT_INDEX_FILE"] or (root .. "/.git/index")
+  local verb = table.concat(words, " ", 1, math.min(#words, 2))
+  if table.concat(words, " ") == "rev-parse --git-path index" then
+    return answered(0, ".git/index\n", "")
+  elseif verb == "add -A" then
+    local trouble = add_all(root, index)
+    if trouble ~= "" then return answered(128, "", trouble .. "\n") end
+    return answered(0, "", "")
+  elseif words[1] == "write-tree" then
+    local paths, trouble = index_paths(index)
+    if paths == nil then return answered(128, "", trouble .. "\n") end
+    local files: mut {string:string} = {}
+    for _, path in ipairs(paths) do files[path] = assert(Fs.read(root .. "/" .. path)) end
+    local id = fresh("tree-")
+    fake.trees[id] = files
+    return answered(0, id .. "\n", "")
+  elseif words[1] == "commit-tree" and #words == 4 and words[3] == "-p" and words[4] == "HEAD" then
+    local files = fake.trees[words[2]]
+    if files == nil or input == nil or input == "" then
+      return answered(128, "", "fatal: no tree or message\n")
+    end
+    local id = fresh("commit-")
+    fake.trees[id] = files
+    return answered(0, id .. "\n", "")
+  elseif verb == "worktree add" and #words == 6 and words[3] == "--quiet" and words[4] == "--detach" then
+    local at, commit = words[5]!, words[6]!
+    local files = fake.trees[commit]
+    if files == nil or assert(Fs.status(at)).exists then
+      return answered(128, "", "fatal: cannot add " .. at .. "\n")
+    end
+    for path, bytes in pairs(files) do
+      assert(Fs.mkdirs(Fs.dirname(at .. "/" .. path)))
+      assert(Fs.write(at .. "/" .. path, bytes, assert(Fs.stat(root .. "/" .. path)).mode & 0x1ff))
+    end
+    assert(Fs.write(at .. "/.git", "fake worktree of " .. commit .. "\n"))
+    return answered(0, "", "")
+  elseif verb == "worktree remove" and #words == 4 and words[3] == "--force" then
+    local at = words[4]!
+    if not assert(Fs.status(at .. "/.git")).exists then
+      return answered(128, "", "fatal: not a worktree\n")
+    end
+    assert(Fs.remove_tree(at))
+    return answered(0, "", "")
+  elseif verb == "worktree prune" and #words == 2 then
+    return answered(0, "", "")
+  end
+  return answered(129, "", "fake git: not stood in for: " .. table.concat(words, " ") .. "\n")
+end
+
+--- Stand the fake git in for the real one in `seams`: its path is found, and a run of it is answered here.
+--- Returns what puts the seams back.
+local function stand_in_git(seams: Local.Calls): function()
+  local find, run = seams.proc_find, seams.child_run
+  seams.proc_find = function(name: string): string?, string
+    if name == "git" then return FAKE_GIT, "" end
+    return find(name)
+  end
+  seams.child_run = function(argv: {string}, options?: Child.Options): Child.Result?, string
+    if argv[1] ~= FAKE_GIT then return run(argv, options) end
+    assert(argv[2] == "-C", "the run named no checkout for git")
+    local words: mut {string} = {}
+    for position = 4, #argv do words[#words + 1] = argv[position] end
+    local env: {string:string} = options and options.env or {}
+    fake.calls[#fake.calls + 1] = { words = words, index = env["GIT_INDEX_FILE"] or "" }
+    local input: string? = nil
+    if options then input = options.input end
+    return fake_git(assert(argv[3]), words, env, input), ""
+  end
+  return function() seams.proc_find, seams.child_run = find, run end
+end
+
+--- The commit a worktree the stand-in git made holds.
+local function head(worktree: string): string
+  return assert((assert(Fs.read(worktree .. "/.git"))):match("^fake worktree of (%S+)\n$"))
+end
+
+--- Add `path` to the checkout's index, as `git add -f` does even for a path `.gitignore` names.
+local function track(root: string, path: string)
+  local paths = assert(index_paths(root .. "/.git/index"))
+  local set: mut {string:boolean} = { [path] = true }
+  for _, held in ipairs(paths) do set[held] = true end
+  write_index(root .. "/.git/index", set)
+end
+
+--- A checkout, every file but the ignored ones in its index, and a phase tool that records its inputs. Tests
 --- of snapshot mechanics use the ordinary path; native CI separately
 --- proves the unmodified root entry changes credentials.
 local function checkout(tmp: string): string, {string:string}
   local root = tmp .. "/source tree"
   assert(Fs.mkdirs(root .. "/o/bin"))
-  assert(Fs.mkdirs(root .. "/ci/cosmic_ci"))
-  assert(Fs.write(root .. "/ci/cosmic_ci/driver.tl", "fixture driver\n"))
+  assert(Fs.mkdirs(root .. "/ci"))
+  assert(Fs.write(root .. "/ci/driver.tl", "fixture driver\n"))
   assert(Fs.mkdirs(root .. "/build"))
   -- The checkout builds in its o/, where the phase tool is; a candidate under the cache its driver is given, as
   -- build/paths.tl names a build directory outside its project.
@@ -80,11 +241,8 @@ if [ "$phase" = fail ]; then
   exit 23
 fi
 ]], 0x1ed))
-  git(root, { "init", "--quiet" })
-  git(root, { "config", "user.name", "runner fixture" })
-  git(root, { "config", "user.email", "fixture@example.invalid" })
-  git(root, { "add", "-A" })
-  git(root, { "commit", "--quiet", "-m", "initial" })
+  assert(Fs.mkdirs(root .. "/.git"))
+  assert(add_all(root, root .. "/.git/index") == "")
   local env = Maps.with(Env.all(), { COSMIC_CI_LOCAL = tmp .. "/private state", COSMIC_ZIG_CACHE = tmp .. "/seed",
     COSMIC_ZIG_GLOBAL_CACHE = tmp .. "/global cache", TRACE = tmp .. "/trace", TMPDIR = tmp })
   return root, env
@@ -93,6 +251,7 @@ end
 local function invoke(root: string, env: {string:string}, phases: {string}, uid?: integer): integer, string
   local seams = Local.calls()
   local all, getuid, put, mkdtemp = seams.env_all, seams.sys_getuid, seams.fs_put, seams.sys_mkdtemp
+  local restore_git = stand_in_git(seams)
   local messages: mut {string} = {}
   seams.env_all = function(): {string:string} return env end
   -- A credentialed run makes its runtime copy under /tmp, which a sandboxed
@@ -119,6 +278,7 @@ local function invoke(root: string, env: {string:string}, phases: {string}, uid?
     status.value = Local.run(phases, root .. "/ci/run_local.tl")
   end)
   seams.env_all, seams.sys_getuid, seams.fs_put, seams.sys_mkdtemp = all, getuid, put, mkdtemp
+  restore_git()
   assert(called, tostring(raised))
   return status.value, table.concat(messages)
 end
@@ -148,13 +308,27 @@ local function test_snapshot_keeps_working_changes_and_the_real_index(tmp: strin
   assert(Fs.write(root .. "/untracked", "new\n"))
   assert(Fs.write(root .. "/ignored", "excluded\n"))
   local index = assert(Fs.read(root .. "/.git/index"))
-  local stash = git(root, { "stash", "list" })
+  local first = #fake.calls + 1
   assert(invoke(root, env, { "build" }) == 0)
   local candidate = assert(Fs.absolute(assert(env["COSMIC_CI_LOCAL"]) .. "/candidate"))
   assert(assert(Fs.read(candidate .. "/tracked")) == "working\n")
   assert(assert(Fs.read(candidate .. "/untracked")) == "new\n")
   assert(assert(Fs.status(candidate .. "/ignored")).exists == false)
-  assert(assert(Fs.read(root .. "/.git/index")) == index and git(root, { "stash", "list" }) == stash)
+  assert(assert(Fs.read(root .. "/.git/index")) == index, "the snapshot changed the actual index")
+  -- The index is staged in a private copy: only `add` and `write-tree` are given it, and never the real one.
+  local made: mut {string} = {}
+  for position = first, #fake.calls do
+    local call = fake.calls[position]!
+    local verb = assert(call.words[1])
+    made[#made + 1] = verb
+    if verb == "add" or verb == "write-tree" then
+      assert(call.index ~= "" and Fs.basename(call.index) == "index" and
+          Fs.basename(Fs.dirname(call.index)):match("^cosmic%-ci%-local%-index%.") ~= nil, verb .. ": " .. call.index)
+    else
+      assert(call.index == "", verb .. " was given the private index")
+    end
+  end
+  assert(table.concat(made, " ") == "rev-parse add write-tree commit-tree worktree", table.concat(made, " "))
   assert(assert(Fs.status(root .. "/ci/o")).exists == false, "source CI database was created")
   local environment = assert(Fs.read(assert(env["TRACE"]) .. ".env"))
   assert(environment:find(candidate, 1, true) and environment:find(assert(env["COSMIC_ZIG_CACHE"]), 1, true) and
@@ -166,7 +340,7 @@ local function test_snapshot_keeps_tracked_and_force_added_ignored_files(tmp: st
   assert(Fs.write(root .. "/tracked", "updated tracked\n"))
   assert(Fs.write(root .. "/.gitignore", "o/\ntracked\nforced\nignored\n"))
   assert(Fs.write(root .. "/forced", "forced staged\n"))
-  git(root, { "add", "-f", "forced" })
+  track(root, "forced")
   local index = assert(Fs.read(root .. "/.git/index"))
   assert(invoke(root, env, { "build" }) == 0)
   local candidate = assert(Fs.absolute(assert(env["COSMIC_CI_LOCAL"]) .. "/candidate"))
@@ -182,15 +356,15 @@ local function test_named_rerun_refreshes_ci_but_keeps_candidate(tmp: string)
   local root, env = checkout(tmp)
   assert(invoke(root, env, { "build" }) == 0)
   local state = env["COSMIC_CI_LOCAL"]
-  assert(Fs.mkdirs(assert(state) .. "/ci/o"))
-  assert(Fs.write(assert(state) .. "/ci/o/sentinel", "stale"))
+  assert(Fs.mkdirs(assert(state) .. "/ci/ci/o"))
+  assert(Fs.write(assert(state) .. "/ci/ci/o/sentinel", "stale"))
   assert(Fs.write(assert(state) .. "/ci/obsolete", "remove"))
-  assert(Fs.write(root .. "/ci/cosmic_ci/driver.tl", "edited fixture\n"))
+  assert(Fs.write(root .. "/ci/driver.tl", "edited fixture\n"))
   assert(Fs.write(root .. "/tracked", "later\n"))
   assert(invoke(root, env, { "fixtures" }) == 0)
   assert(assert(Fs.read(assert(state) .. "/candidate/tracked")) == "old\n")
-  assert(assert(Fs.read(assert(state) .. "/ci/cosmic_ci/driver.tl")) == "edited fixture\n")
-  assert(assert(Fs.status(assert(state) .. "/ci/o")).exists == false)
+  assert(assert(Fs.read(assert(state) .. "/ci/ci/driver.tl")) == "edited fixture\n")
+  assert(assert(Fs.status(assert(state) .. "/ci/ci/o")).exists == false)
   assert(assert(Fs.status(assert(state) .. "/ci/obsolete")).exists == false)
   assert(assert(Fs.read(assert(env["TRACE"]))) == "build\nfixtures\n")
 end
@@ -401,11 +575,10 @@ local function test_snapshot_error_cleans_private_index_and_keeps_old_candidate(
   local root, env = checkout(tmp)
   assert(invoke(root, env, { "build" }) == 0)
   local candidate = assert(Fs.absolute(assert(env["COSMIC_CI_LOCAL"]) .. "/candidate"))
-  local snapshot = git(candidate, { "rev-parse", "HEAD" })
-  assert(Fs.write(root .. "/.git/hooks/pre-commit", "unused"))
+  local snapshot = head(candidate)
   assert(Fs.write(root .. "/.git/index", "corrupt private-index source"))
   assert(invoke(root, env, { "build" }) == 2)
-  assert(git(candidate, { "rev-parse", "HEAD" }) == snapshot)
+  assert(head(candidate) == snapshot)
   for _, entry in ipairs((assert(Fs.list(tmp)))) do
     assert(not entry:match("^cosmic%-ci%-local%-index%."), "private index scratch survived failure")
   end

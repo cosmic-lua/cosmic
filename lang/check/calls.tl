@@ -1887,19 +1887,29 @@ function Calls.row_read(ctx: Ctx, method: string, args: {Ast.Exp}, recv_node: As
     { origin, declared })
 end
 
---- Gives the variable of `for _, row in ipairs(rows)` the result columns of `rows`, where [`Ctx.row_lists`] holds them.
+--- Gives the variable of `for _, row in ipairs(rows)` and of `for row in rows` the result columns of `rows`, where
+--- [`Ctx.row_lists`] holds them.
 function Calls.for_rows(ctx: Ctx, s: Ast.ForIn)
   local first = s.iterators[1]
-  local row = s.vars[2]
   local at = if first ~= nil then peel(first) else nil end
-  if row == nil or at == nil or not (at.kind == "Call") or #s.iterators ~= 1 then
+  if at == nil or #s.iterators ~= 1 then
     return
   end
-  local callee = peel(at.callee)
-  local list = at.args[1]
-  local over = if list ~= nil then peel(list) else nil end
-  local bound = if over ~= nil and (over.kind == "Name") then over.binding else nil end
-  if not (callee.kind == "Name") or callee.binding ~= nil or callee.text ~= "ipairs" or bound == nil then
+  local row = s.vars[2]
+  local bound: integer? = nil
+  if at.kind == "Call" then
+    local callee = peel(at.callee)
+    local list = at.args[1]
+    local over = if list ~= nil then peel(list) else nil end
+    bound = if over ~= nil and (over.kind == "Name") then over.binding else nil end
+    if not (callee.kind == "Name") or callee.binding ~= nil or callee.text ~= "ipairs" then
+      return
+    end
+  elseif at.kind == "Name" and s.vars[2] == nil then
+    row = s.vars[1]
+    bound = at.binding
+  end
+  if row == nil or bound == nil then
     return
   end
   local columns = ctx.row_lists[bound]
