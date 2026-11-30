@@ -1962,7 +1962,10 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
   local aside = out .. ".building"
   local _, _ = Fs.remove(aside)
   local copied, copy_trouble = Fs.write(aside, base.bytes)
-  if not copied then return false, tostring(copy_trouble) end
+  if not copied then
+    local _, _ = Fs.remove(aside)
+    return false, tostring(copy_trouble)
+  end
   local opened, open_trouble = open_filling(aside, { { "closure", store }, { "program", sealing.program } })
   if opened == nil then
     local _, _ = Fs.remove(aside)
@@ -2014,7 +2017,10 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
         local listed = '["' .. table.concat(names, '","') .. '"]'
         local overlap, overlap_trouble = db:rows(
           "SELECT 1 FROM closure.modules WHERE path IN (SELECT value FROM json_each(?1)) LIMIT 1", { { text = listed } })
-        if overlap == nil then return nil, overlap_trouble end
+        if overlap == nil then
+          local _, _ = program:close()
+          return nil, overlap_trouble
+        end
         if #overlap == 0 then known[which] = true end
       end
       local stamps = test_key.sealed_stamps(db, program, stamped, known)
