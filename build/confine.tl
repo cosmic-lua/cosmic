@@ -904,18 +904,16 @@ local function unfit_for(program: string, reads: {string}, writes: {string}): Un
 end
 
 --- Whether exec could run `program`, as a spawn given a sandbox names
---- it -- a relative one from this process's working directory: a file
---- this process may execute (`access`, its X_OK). One that is not fails
---- at exec, sandbox or none.
--- TODO: take a relative program from the directory the child starts in,
--- as exec does for a spawn given no sandbox, once core/spawn.c's
--- spawn makes it absolute from there for a sandboxed one too: today it
--- does from this process's, so `Child.run({ "script" }, { cwd = dir })`
--- runs dir/script unconfined but, confined, this process's ./script.
-local function runnable(program: string): boolean
-  local st, _ = asked.stat(program)
+--- it -- a relative one from the directory the child starts in, `from`
+--- (this process's working directory where none is given): a file this
+--- process may execute (`access`, its X_OK). One that is not fails at
+--- exec, sandbox or none.
+local function runnable(program: string, from: string?): boolean
+  local named = program
+  if from ~= nil and program:sub(1, 1) ~= "/" then named = from .. "/" .. program end
+  local st, _ = asked.stat(named)
   if st == nil or st.kind ~= "file" then return false end
-  local may, _ = asked.access(program, sys.X_OK)
+  local may, _ = asked.access(named, sys.X_OK)
   return may
 end
 
@@ -1095,7 +1093,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     if plain ~= nil and plain.unveil ~= nil and plain.offline == true then
       local pid, trouble, errno, stage = spawn(path, argv, environment, cwd, stdin, stdout,
         stderr, process_group, fds, plain, credentials, terminal)
-      if pid == nil and cannot_confine(errno, stage) and strict ~= nil and runnable(path) then
+      if pid == nil and cannot_confine(errno, stage) and strict ~= nil and runnable(path, cwd) then
         return nil, refuse(strict, path, "its own sandbox's unveil and offline",
           setup_trouble(trouble, stage), errno), errno, stage
       end
@@ -1219,7 +1217,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
           -- Nothing ran, and nothing runs in its place. A program exec
           -- could not have run unconfined either failed there, not in
           -- the sandbox: its failure is its own to report.
-          if not runnable(path) then return pid, trouble, errno, stage end
+          if not runnable(path, start_in) then return pid, trouble, errno, stage end
           return nil, refuse(declared_strict, path, "unveil and offline",
             setup_trouble(trouble, stage), errno), errno, stage
         end
