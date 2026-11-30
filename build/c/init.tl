@@ -47,6 +47,7 @@
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 local gen_syscalls = require("build.gen_syscalls")
 local confine = require("build.confine")
@@ -95,12 +96,14 @@ local record c
   mut analyzed: {string}
 end
 
---- How many compilers run at once.
-local parallel <const> = 8
+--- How many compilers run at once: one for each processor this process may run on, up to 8. A dump is CPU-bound, so
+--- more at once than processors only adds memory: a clang dumping a large file holds 50-90 MB, and this process holds
+--- each dump it captures until it is read. Eight at once on two processors held about 800 MB.
+local parallel <const> = math.min(8, Proc.cpu_count())
 
---- How much of a dump is kept: curl's type-checking macros make
---- core/http.c's more than twice Child's default of 16 MiB, and a dump
---- that lost its beginning would be checked only from where it resumes.
+--- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB (core/http.c's was 41 MB
+--- before its dump left out curl's type-checking macros, see [`command`]), and a dump that lost its beginning would be
+--- checked only from where it resumes.
 local dump_limit <const> = 256 * 1024 * 1024
 
 local crypto_include_dirs: {string} = {
@@ -210,7 +213,11 @@ local function command(root: string, zig: string, file: string, cwd: string, var
       out[#out + 1] = word
     end
   else
-    for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump" }) do
+    -- CURL_DISABLE_TYPECHECK: curl's type-checking macros wrap each curl_easy_setopt and curl_easy_getinfo in a
+    -- statement expression that tests the value against every option's type. They only warn, and only in a build;
+    -- in a dump they made core/http.c's tree 41 MB of text and 120 MB once read, against 4 MB and 5 MB without them.
+    -- What the rules read of the file is the same, but for the references to curl's own warning functions.
+    for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump", "-DCURL_DISABLE_TYPECHECK" }) do
       out[#out + 1] = word
     end
   end
