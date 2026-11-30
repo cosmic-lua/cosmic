@@ -100,16 +100,28 @@ static int meta_row (sqlite3 *db, const char *key, char *out, size_t size,
  * digest of the core running. SQLite reads the descriptor checked here,
  * through core/vfs.c, and never opens the path again, so a path swapped
  * after the check reaches nothing. The descriptor is `*held`, for the
- * caller to close once the database is closed. Nothing falls back: false,
+ * caller to close once the database is closed. A `given` descriptor is the
+ * file a parent opened and checked and handed on: it is read as the
+ * descriptor, and `path` only names it (and must still be the same file).
+ * Nothing falls back: false,
  * with `*why` naming what is wrong with the file, closes both. */
-static bool open_database (const char *path, struct cosmic_artifact *artifact,
+static bool open_database (const char *path, int given,
+                           struct cosmic_artifact *artifact,
                            sqlite3 **out, int *held, const char **why) {
   static char message[256];
   char resolved[COSMIC_ARTIFACT_PATH_CAPACITY];
   /* O_NONBLOCK: opening a FIFO for reading waits for a writer, which a
    * database path must never do. */
-  int file = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  int file = given >= 0 ? given
+                        : open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   struct stat checked;
+  if (given >= 0 && fcntl(file, F_SETFD, FD_CLOEXEC) != 0) {
+    snprintf(message, sizeof message, "descriptor %d: %s", given,
+             strerror(errno));
+    *why = message;
+    close(file);
+    return false;
+  }
   if (file < 0) {
     snprintf(message, sizeof message, "%s", strerror(errno));
     *why = message;
@@ -503,7 +515,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
   int database_fd = -1;
   if (startup->kind == COSMIC_STARTUP_DATABASE) {
     const char *trouble = NULL;
-    if (!open_database(startup->database_path, &artifact, &db, &database_fd,
+    if (!open_database(startup->database_path, startup->database_fd, &artifact, &db, &database_fd,
                        &trouble)) {
       cosmic_surface_close(L);
       cosmic_artifact_close(&artifact);

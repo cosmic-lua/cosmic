@@ -113,6 +113,7 @@ local RELAY_MAIN = Hold.RELAY_MAIN
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
 local beneath = Hold.beneath
 local by_path = Hold.by_path
+local without_database_fd = Hold.without_database_fd
 local database_holds = Hold.database_holds
 local effective_group = Hold.effective_group
 local grants_replaced = Hold.grants_replaced
@@ -2574,7 +2575,7 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
   elseif this_program(argv[1], opts.cwd) == nil then -- checked: index_may_be_nil
     return nil, ""
   end
-  local found, relaunch_trouble = relaunch_of(user, database)
+  local found, relaunch_trouble = relaunch_of(user, database, named_database ~= nil and named_database.sha256 ~= nil)
   if found == nil and relaunch_trouble ~= "" then return nil, "sandbox: " .. relaunch_trouble end
   if found == nil and database ~= nil then -- checked: compare_disjoint
     return nil, "sandbox: database " .. database .. ": this program is a host program, " ..
@@ -2698,7 +2699,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- Under `nest` it is handed none, and its startup opens the artifact by
   -- its path and the core by itself (core/startup.c's [`by_path`]), in the
   -- root, which binds both read-only and locks the binds as a database's.
-  if found ~= nil and nest and next(found.fds) ~= nil then
+  if found ~= nil and nest and found.argv[2] == "--database" then
+    found = without_database_fd(found)
+  elseif found ~= nil and nest and next(found.fds) ~= nil then
     found = by_path(found)
     -- It opens its artifact itself, which the root then must hold. This
     -- comes before the core's grant, which is told apart from the
@@ -3004,11 +3007,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     end
   end
   if relaunch ~= nil and database ~= nil then -- checked: compare_disjoint
-    -- TODO: close the gap between this check and the core's open: the core
-    -- reopens the database by its path after the hash, so a file swapped
-    -- in that instant runs. Hand it the checked descriptor once core/main.c
-    -- opens SQLite on the descriptor it checked (the TODO in open_database).
-    local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch.argv[3]) -- checked: index_may_be_nil
+    -- A start that hands the database as a descriptor hashes that
+    -- descriptor, which the core then reads; a `nest` start, which hands
+    -- none, hashes the path its root binds.
+    local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch)
     if not holds then return nil, "sandbox: " .. held_why end
   end
   -- What spawn is handed, counted once every path the start adds is in:
@@ -3175,7 +3177,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   end
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then
-    local holds, held_why = database_holds(database, relaunch.argv[3]) -- checked: index_may_be_nil
+    local holds, held_why = database_holds(database, relaunch)
     if not holds then return nil, "sandbox: " .. held_why end
   end
   local sandbox: raw_process.Sandbox = {
@@ -3522,7 +3524,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       if slots[number] ~= nil then
         unwire(wiring, false)
         return refuse("start: sandbox: fds[" .. tostring(number) .. "] is a descriptor this program's " ..
-            "relaunch hands it (its artifact or core) on: name another")
+            "relaunch hands it (its artifact, core or database) on: name another")
       end
       extra = extra or {}
       extra[number] = fd -- checked: nil_not_allowed
