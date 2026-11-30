@@ -2,6 +2,7 @@ local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local ArtifactRow = require("ci.artifact_row")
+local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local GithubApi = require("ci.github_api")
 local Hash = require("cosmic.hash")
@@ -1032,7 +1033,8 @@ local function test_publish_needs_a_token(tmp: string)
   end)
 end
 
---- The two commands as prerelease.yml runs them, through driver.tl, from
+--- The two commands as prerelease.yml runs them, through the driver (the
+--- program [`DriverFixture.placed`] builds of it), from
 --- a copy of the namespace in a project of its own (see
 --- orchestration_test.tl): stage, then publish, which fails without a
 --- token before it asks the API anything.
@@ -1042,7 +1044,7 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   -- The tool this test runs on, as the lanes' product: the driver runs what it releases.
   local r = repo(tmp, read(host))
   local project = tmp .. "/driver-project"
-  Fixture.driver_project(project)
+  local program = DriverFixture.placed(project)
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
     PRODUCTS = tmp .. "/staged-products",
     RELEASE = tmp .. "/driver-release",
@@ -1053,7 +1055,7 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
     RUNNER_TEMP = tmp .. "/driver-runner",
   })
   local function driver(command: string): Child.Result
-    return (assert(Child.run({ host, "ci/driver.tl", command }, { timeout_ns = Child.FOREVER, cwd = project,
+    return (assert(Child.run({ program, command }, { timeout_ns = Child.FOREVER, cwd = project,
       env = env, stdout = "capture", stderr = "capture" })))
   end
   local staged_run = driver("prerelease-stage")

@@ -89,6 +89,11 @@ local record test_inputs
     --- declares it reads any text (requires [`build.reads.all`]), which gives it the
     --- store of its closure with its text.
     mut pure?: boolean
+    --- Whether its worker is given the store of its closure without the text-derived rows
+    --- ([`build.closure_store`]'s `write`): the run is sandboxed, the test is not `pure`, it
+    --- declares neither `store` nor `store_text`, and no module of its closure requires
+    --- [`build.reads.all`].
+    mut bare?: boolean
     --- The host caches declared, by name ([`build.caches`]), and where
     --- they are on this host, once the runner resolves them: empty until
     --- then.
@@ -333,13 +338,19 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   }
   local declares = m.inputs
   local pure = is_pure(declares, sandboxed)
-  if pure then
-    -- A module that declares it reads any text ([`build.code_walk`]'s `markers`) in the closure gives the test the full store.
+  -- A module that declares it reads any text ([`build.code_walk`]'s `markers`) in the closure gives the test the full
+  -- store with its text.
+  local reads_all = false
+  if sandboxed == true and not (declares ~= nil and (declares.store or declares.store_text == true)) then
     for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only)) do
-      if CodeWalk.markers[name] == "all" then pure = false end
+      if CodeWalk.markers[name] == "all" then reads_all = true end
     end
   end
+  if reads_all then pure = false end
   out.pure = pure
+  -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
+  out.bare = sandboxed == true and not pure and not reads_all and
+    not (declares ~= nil and (declares.store or declares.store_text == true))
   local files, fuzzes = closure(m, by_path, declarations, type_only, pure)
   for _, file in ipairs(files) do
     out.files[file] = true

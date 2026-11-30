@@ -4,6 +4,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Hash = require("cosmic.hash")
+local Launch = require("ci.launch")
 local Proc = require("cosmic.proc")
 local Project = require("cosmic.project")
 
@@ -21,6 +22,8 @@ local directories: mut {string:string} = {}
 --- A command line of the driver that is already running, past its
 --- launcher where it has one, with `words` after it, and the environment
 --- and descriptors to start it with (`values` added to the launcher's).
+--- A host program of the driver, as a test runs it, has no launcher to
+--- go past: the line starts the cosmic [`Launch.cosmic`] names.
 --- `words` never begin `--standalone`: a file run standalone by the driver's own path is no check
 --- of bin/cosmic-bootstrap's, so the two callers that do it ([`BuildPaths.directory`], and check-islands, which
 --- type-checks what the list names) append it themselves.
@@ -32,8 +35,12 @@ function BuildPaths.driver(words: {string}, values: {string:string}): BuildPaths
   for name, value in pairs(values) do
     env[name] = value
   end
-  local relaunch, _why = Proc.relaunch()
-  if relaunch then
+  local cosmic = Launch.cosmic()
+  local relaunch = if cosmic == nil then (Proc.relaunch()) else nil end
+  if cosmic ~= nil then
+    -- A host program of the driver relaunches itself, not cosmic.
+    argv[#argv + 1] = cosmic
+  elseif relaunch then
     for _, word in ipairs(relaunch.argv) do
       argv[#argv + 1] = word
     end

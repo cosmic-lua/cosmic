@@ -9,6 +9,7 @@ local Failures = require("ci.failures")
 local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Launch = require("ci.launch")
 local LauncherSetup = require("ci.launcher_setup")
 local Maps = require("ci.maps")
 local ProductSetup = require("ci.product_setup")
@@ -1059,7 +1060,7 @@ local function prepare_fixture(c: Context, work: string, spec: FixtureSpec,
   -- No --census: a fixture's run holds too few tests for its key parts
   -- to say much, and an unsandboxed one's are keyed by nothing.
   local env = environment(spec.extra)
-  local command = { assert(Proc.executable()), "test" }
+  local command = { Launch.cosmic() or assert(Proc.executable()), "test" }
   if jobs then
     command[#command + 1] = "--jobs"
     command[#command + 1] = tostring(jobs)
@@ -2490,7 +2491,7 @@ function Orchestration.platform(a: {string}): integer
   local ctx = ContextEnv.read()
   local target = ContextEnv.target()
   local c: Context = { db = ctx.db, worker = ctx.worker, run = ctx.run,
-    attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(arg[0]))),
+    attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(Launch.driver()))),
     phase = phase }
   local p: PlatformContext = { trailing = a[2], operation = c, root = ctx.root,
     target = target, work = ctx.work, product = ctx.work .. "/product",
@@ -2506,7 +2507,7 @@ end
 function Orchestration.provenance(_a: {string}): integer
   local ctx = ContextEnv.read()
   local c: Context = { db = ctx.db, worker = ctx.worker, run = ctx.run,
-    attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(arg[0]))) }
+    attempt = ctx.attempt, root = ctx.root, driver = assert(Fs.absolute(assert(Launch.driver()))) }
   return run_phase(c, "provenance", function(): integer
     local expected = math.tointeger(tonumber(named("COSMIC_CI_PRODUCTS") or ""))
     assert(expected ~= nil and expected > 0, "invalid COSMIC_CI_PRODUCTS")

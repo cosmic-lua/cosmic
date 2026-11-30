@@ -902,8 +902,11 @@ end
 --- with a module's bytecode and what its rows say. A comment, blank line
 --- or moved line moves it only in a module whose stub it keeps, as a
 --- stub keeps each token at its line.
+---
+--- With `bare` and no `own`, the address of the full store without its text ([`closure_store.write`]): the full
+--- address with a line that says so.
 function closure_store.address(basis: closure_store.Basis, names: {string},
-                               salt: string, own?: string): string
+                               salt: string, own?: string, bare?: boolean): string
   if own ~= nil then
     local pure: mut {string} = { basis.shared, salt, "pure " .. own }
     if carries_image(names) then pure[#pure + 1] = "meta " .. gated_meta .. " " .. basis.image end
@@ -925,6 +928,7 @@ function closure_store.address(basis: closure_store.Basis, names: {string},
     return Hash.hex_sha256(table.concat(pure, "\n"))
   end
   local lines: mut {string} = { basis.shared, salt }
+  if bare == true then lines[#lines + 1] = "bare" end
   if carries_image(names) then lines[#lines + 1] = "meta " .. gated_meta .. " " .. basis.image end
   local held: mut {string:boolean} = {}
   for _, name in ipairs(stored(basis, names)) do
@@ -954,7 +958,7 @@ end
 --- (`declared`), the names they bind, their docs and links; and of both,
 --- every edge the checker follows (`decl_imports`), which
 --- [`build.plans`] reads of a standard-library module on a sealed
---- database ([`build.test`]'s `sealed_fill`); and the `meta` rows `closure_meta` keeps, and with `image`
+--- database ([`build.test_key`]'s `closure_fill`); and the `meta` rows `closure_meta` keeps, and with `image`
 --- the `gated_meta` row. The zones, CA
 --- roots, components and notices are left out: the core, [`cosmic.time`]
 --- and [`build.bom`] read those from the tool's own database alone.
@@ -963,8 +967,8 @@ end
 --- (and file) first, then in the projection's order within one, which
 --- the address digests; the projection's order across modules, which
 --- the projection's writer decides and no digest holds, sets no id.
-local function closed(uses_from: string, image: boolean): {string}
-  return {
+local function closed(uses_from: string, image: boolean, bare: boolean): {string}
+  local statements: {string} = {
     meta_statement(image),
     -- Every column but the key, which holds the compiler's identity: no
     -- worker reads a store's keys, and its address holds what the
@@ -1024,6 +1028,17 @@ local function closed(uses_from: string, image: boolean): {string}
       "SELECT kind, module, symbol, message, text, file, line FROM whole.catalog " ..
       "WHERE module IN temp.wanted ORDER BY module, id",
   }
+  if not bare then return statements end
+  -- Without the text-derived rows: the tables [`withheld_tables`] then drops are left empty here.
+  local out: mut {string} = {}
+  for _, statement in ipairs(statements) do
+    local into = statement:match("^INSERT INTO main%.(%a+)[ (]")
+    if not (into == "places" or into == "docs" or into == "uses" or into == "links" or into == "examples" or
+        into == "catalog") then
+      out[#out + 1] = statement
+    end
+  end
+  return out
 end
 
 --- What [`closed`] copies, less everything text-derived: a module's source
@@ -1159,10 +1174,15 @@ local numbered_chunks: mut {string:string} = {}
 --- The stripped bytecode is numbered by instruction ([`lua_tail.numbered`]), a function of the stripped
 --- bytecode the address digests, so the coverage hook still sees each instruction an imported module runs, which
 --- the runner places at the line of the run's own text ([`build.test`]'s `place_hits`).
+---
+--- With `bare` and no `own`, it is the full store without its text: the modules, their source, bytecode and stubs as
+--- the full store has them, and the tables of text-derived rows left out as the pure store leaves them
+--- ([`withheld_tables`]), for a test that starts the program and reads no documentation.
 function closure_store.write(whole: string, out: string, names: {string},
                              basis: closure_store.Basis, extraction?: string,
-                             own?: string): boolean, string
+                             own?: string, bare?: boolean): boolean, string
   local image = carries_image(names)
+  local withheld = own ~= nil or bare == true
   local function fill(db: schema.Build): boolean, string
     local statements: mut {string} = {}
     statements[#statements + 1] = "CREATE TEMP TABLE wanted (path TEXT PRIMARY KEY)"
@@ -1197,7 +1217,7 @@ function closure_store.write(whole: string, out: string, names: {string},
       { text(whole) })
     if not attached then return false, tostring(attach_trouble) end
     local uses_from = "whole.uses"
-    if extraction ~= nil and own == nil then
+    if extraction ~= nil and not withheld then
       local extracted, extract_trouble = db:run("ATTACH DATABASE ?1 AS extracted",
         { text(extraction) })
       if not extracted then
@@ -1209,7 +1229,7 @@ function closure_store.write(whole: string, out: string, names: {string},
     -- Deferred: the writes land in the memory database; an immediate begin would also take the write lock
     -- of the attached `whole` and `extracted` files, which forked copies (build.test_key) share.
     local made, refused = db:transact(function(): (true) | (nil, Failure)
-      for _, statement in ipairs(if own ~= nil then closed_pure(image) else closed(uses_from, image) end) do
+      for _, statement in ipairs(if own ~= nil then closed_pure(image) else closed(uses_from, image, bare == true) end) do
         local ok, failure = db:exec(statement)
         if not ok then return nil, Failure.new(tostring(failure)) end
       end
@@ -1217,13 +1237,15 @@ function closure_store.write(whole: string, out: string, names: {string},
         local ok, failure = db:exec(statement)
         if not ok then return nil, Failure.new(tostring(failure)) end
       end
-      if own ~= nil then
+      if withheld then
         -- The tables of text-derived rows are left out, not left empty: a query of one fails ("no such table")
         -- rather than finds nothing, so a test that reads text it was not given cannot pass on an empty result.
         for _, statement in ipairs(withheld_tables) do
           local ok, failure = db:exec(statement)
           if not ok then return nil, Failure.new(tostring(failure)) end
         end
+      end
+      if own ~= nil then
         local held, held_trouble = db:rows(
           "SELECT path, chunk(bytecode) FROM main.modules WHERE path <> ?1 AND path IN temp.wanted", { text(own) })
         if held == nil then return nil, held_trouble end
@@ -1245,7 +1267,7 @@ function closure_store.write(whole: string, out: string, names: {string},
       return true
     end, "deferred")
     local _, _ = db:exec("DETACH whole")
-    if extraction ~= nil and own == nil then local _, _ = db:exec("DETACH extracted") end
+    if extraction ~= nil and not withheld then local _, _ = db:exec("DETACH extracted") end
     if not made then return false, tostring(refused) end
     -- Written aside under `out`'s one fixed `.building` name, which no
     -- other run writes or sweeps meanwhile: only `cosmic test` writes a

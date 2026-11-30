@@ -17,7 +17,8 @@ local Test = require("cosmic.test")
 local importer = require("build.importer")
 local work = require("build.work")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+-- Its builds word hints of the store's catalog and examples.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, store_text = true }
 
 local DATA <const> = [[
 local html = require("cosmic.html")

@@ -25,7 +25,8 @@
 --- list is in ci/README.md; a new one is the residual): this command ([`Islands.complaint`]), build/zig.tl (its
 --- `standalone(` calls, each counted here and named in the list), [`BuildPaths.directory`] of ci/build_paths.tl,
 --- which runs build/paths.tl that way (checked to be listed), and ci/run_local.tl, which runs only build/paths.tl that
---- way and cannot use ci/'s modules: it runs standalone. [`BuildPaths.driver`] refuses a `--standalone` of its own. A new
+--- way and cannot use ci/'s modules: it runs standalone. A host program of the driver, as a test runs it, runs the cosmic
+--- ci/launch.tl names instead (never under a source run). [`BuildPaths.driver`] refuses a `--standalone` of its own. A new
 --- site in ci/ that relaunches the driver on a file is not caught by anything; code review holds it.
 local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")

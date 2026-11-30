@@ -1,9 +1,10 @@
 --- Where the JSON data files beside the driver's modules are. The driver
---- is run by its script's path (arg[0], ci/driver.tl), so the files are
---- found beside it from any directory; a run with no such script (a
---- test's worker) reads them below the working directory, the project's
---- root.
+--- is run by its own path ([`Launch.driver`]: ci/driver.tl, or a test's
+--- host program of it placed in ci/), so the files are found beside it
+--- from any directory; a run with no such path (a test's worker) reads
+--- them below the working directory, the project's root.
 local Fs = require("cosmic.fs")
+local Launch = require("ci.launch")
 
 local record DataPath
 end
@@ -18,12 +19,9 @@ function DataPath.beside(script: string?, name: string): string
   return "ci/" .. name
 end
 
---- [`DataPath.beside`] the running script.
+--- [`DataPath.beside`] the running driver.
 function DataPath.of(name: string): string
-  -- A test's worker has no `arg` table to index.
-  local indexed, script = pcall(function(): string? return arg[0] end)
-  if indexed and script is string then return DataPath.beside(script, name) end
-  return DataPath.beside(nil, name)
+  return DataPath.beside(Launch.driver(), name)
 end
 
 return DataPath
