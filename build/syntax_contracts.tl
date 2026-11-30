@@ -644,10 +644,11 @@ local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: bo
   local all_values = #returns > 0
   for _, r in ipairs(returns) do
     local exps = r.values
-    -- A stand-in hands a binding's result on as three names it bound.
-    local e1, e2, e3 = exps[1], exps[2], exps[3]
-    local handed_on = stand_in and e1 ~= nil and e2 ~= nil and e3 ~= nil and #exps == 3 and
-      (e1.kind == "Name") and (e2.kind == "Name") and (e3.kind == "Name")
+    -- A stand-in hands a binding's result on as the names it bound: three, or four where the binding
+    -- answers a fourth that only a failure fills (`spawn`'s stage).
+    local e1, e2, e3, e4 = exps[1], exps[2], exps[3], exps[4]
+    local handed_on = stand_in and e1 ~= nil and e2 ~= nil and e3 ~= nil and (#exps == 3 or #exps == 4) and
+      (e1.kind == "Name") and (e2.kind == "Name") and (e3.kind == "Name") and (e4 == nil or e4.kind == "Name")
     if e1 ~= nil and e2 ~= nil and not handed_on and not is_empty_string(e2) and not is_failure(e1, effect) then
       report(run, Report.line(run.subject, Node.base(r).first), string.format(
         "%s: a failure answers %s beside its reason, never a value; a success's reason is \"\"", name,

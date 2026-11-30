@@ -174,11 +174,13 @@ struct spawn_plan {
 #define SPAWN_RLIMIT_MAX 5
 
 #if defined(__linux__)
-/* Where in building a policy's sandbox (`spawn`'s `strict`) a child
- * failed, which its errno alone does not say: the status pipe carries
- * the stage above the errno's bits, and `spawn` reads both back to
- * name the remedy. A child that is not strict reports its errno only,
- * but for STAGE_RELAY and STAGE_TRUNCATION, which any start may meet. */
+/* Where in building a sandbox a child failed, which its errno alone
+ * does not say: the status pipe carries the stage above the errno's
+ * bits, for any start with a sandbox, and `spawn` reads both back: it
+ * names the stage beside the errno, and for a strict start (`spawn`'s
+ * `strict`), and for STAGE_RELAY and STAGE_TRUNCATION, which any start
+ * may meet, the remedy too. A failure of the program's own exec, or of
+ * a path the start opened before it forked, has no stage. */
 enum {
   STAGE_NAMESPACE = 1, /* a user, pid, mount or network namespace, or mapping its ids */
   STAGE_PROC,          /* a procfs of its own */
