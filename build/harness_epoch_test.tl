@@ -330,7 +330,7 @@ local function test_the_guard_holds_the_epoch_to_its_retired_tokens()
 end
 
 --- A require the harness never follows: cosmic's main hands the
---- command line to build.dispatch, which a worker never reaches, since
+--- command line to cmd.cosmic.dispatch, which a worker never reaches, since
 --- main starts a worker ahead of it (cmd/cosmic/main.tl); a worker
 --- requires cosmic.fuzz only for a `fuzz_*` function, whose file made its
 --- target with cosmic.fuzz, so the module is in that test's closure;
@@ -338,7 +338,7 @@ end
 --- to do the work its closure keeps a process before it forks, so the
 --- module is in that test's closure too.
 local unfollowed: {string:{string:boolean}} = {
-  ["cmd.cosmic.main"] = { ["build.dispatch"] = true },
+  ["cmd.cosmic.main"] = { ["cmd.cosmic.dispatch"] = true },
   ["build.test_worker"] = { ["cosmic.fuzz"] = true, ["build.warm"] = true },
 }
 

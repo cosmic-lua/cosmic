@@ -98,14 +98,20 @@ local function is_test_side(m: positions.Module): boolean
   return m.kind == "test" or AnalysisSchema.is_support(m.file)
 end
 
---- Whether a file may import `build.*` in cosmic's own tree: one inside `build/` itself, the binary it implements
---- (a main), a test or test support.
+--- Whether a file may import `build.*` in cosmic's own tree: one inside `build/` itself, a program under `cmd/` (a main
+--- and the modules beside it, as cmd/cosmic/'s verbs are), a test or test support. A module beside a main may only
+--- while no other directory can reach it: its home is a directory under `cmd/` with no `init.tl`, and it does not say
+--- `--- @public`. So `build/` and the standard library never require the tool through it.
 --
 -- TODO: move `build/` under `internal/` at the root and delete this clause, once the layering it keeps (the standard
 -- library and the language must not require the compiler) can be said by the directory rule, which a tree-wide
 -- `internal/` does not: every module is under the root.
-local function may_import_build(m: positions.Module): boolean
-  return m.kind == "main" or is_test_side(m) or Fs.within(m.file, "build")
+local function may_import_build(m: positions.Module, entries: {string: string}): boolean
+  if m.kind == "main" or is_test_side(m) or Fs.within(m.file, "build") then
+    return true
+  end
+  local home = home_of(m.file)
+  return home:sub(1, 4) == "cmd/" and entries[home] == nil and not AnalysisSchema.declares_public(m.source)
 end
 
 --- Whether every require in `modules` respects position, and if not,
@@ -278,9 +284,9 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
         return m.file .. ": " .. name .. " is private to " .. reach.within ..
           "/; only a file inside it may import it (" .. entry .. "), or the module can say `--- @public`"
       end
-      if standing.own and Fs.within(other.file, "build") and not may_import_build(m) then
+      if standing.own and Fs.within(other.file, "build") and not may_import_build(m, entries) then
         return m.file .. ": " .. name .. " is private to build/ in cosmic's own tree; " ..
-          "only build/, a main, a test and test support may import it"
+          "only build/, a program under cmd/, a test and test support may import it"
       end
       if standing.own and is_test_side(other) and not is_test_side(m) then
         return m.file .. ": " .. name .. " is a test or test support; only a test or test " ..

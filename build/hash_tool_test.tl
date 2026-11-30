@@ -75,7 +75,7 @@ local function test_help_names_the_verb_and_its_options(tmp: string)
 end
 
 --- `hash` runs where it is started and writes JSON only with `--json`: a run of it loads neither the module that
---- finds a tree's root ([`build.tree_root`]) nor [`cosmic.json`], which a command line pays for at its start.
+--- finds a tree's root ([`cmd.cosmic.tree_root`]) nor [`cosmic.json`], which a command line pays for at its start.
 local function test_a_hash_loads_no_tree_root_and_no_json(tmp: string)
   local Child = require("cosmic.child")
   local Clock = require("cosmic.clock")
@@ -88,7 +88,7 @@ local function test_a_hash_loads_no_tree_root_and_no_json(tmp: string)
   assert(r.ok and r.stdout == ABC .. "  a\n", tostring(r.stdout) .. tostring(r.stderr))
   local loaded = tool_fixture.loaded(tmp .. "/prof")
   assert(loaded["build.hash"] == true, "the run's profile names no load of build.hash")
-  for _, name in ipairs({ "build.tree_root", "cosmic.json" }) do
+  for _, name in ipairs({ "cmd.cosmic.tree_root", "cosmic.json" }) do
     assert(loaded[name] ~= true, "hash loaded " .. name)
   end
 end

@@ -3174,7 +3174,7 @@ end
 --- program's own file, which only a sandbox hides.
 --- TODO: hand that store on to what the test starts, once a cosmic
 --- run can be told which store to read in place of its tree's
---- projection (a variable build.tree_root reads): today a process
+--- projection (a variable cmd.cosmic.tree_root reads): today a process
 --- the test starts, which a sandbox would give the closure store in
 --- place of the projection, reads the whole projection, which its key holds
 --- only by the closure store's bytes; a Linux leg's sandbox

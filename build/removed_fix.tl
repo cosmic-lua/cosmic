@@ -38,7 +38,7 @@ end
 
 --- [`cosmic.removed`] where the process has loaded it, else nil (a test that does not require it). This reads what
 --- `package.loaded` holds and requires nothing by any name: the catalog decides only what an error says, so it is no part
---- of the compiler's identity. The tool's entry loads it ([`build.dispatch`]); a test that reads what it says requires it.
+--- of the compiler's identity. The tool's entry loads it ([`cmd.cosmic.dispatch`]); a test that reads what it says requires it.
 local function catalog(): Catalog?
   local loaded = package.loaded["cosmic.removed"]
   if not (loaded is {string: any}) then -- checked: is_on_record

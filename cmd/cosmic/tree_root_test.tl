@@ -1,12 +1,12 @@
---- `build.tree_root`: a tree verb started below an established tree's
+--- `cmd.cosmic.tree_root`: a tree verb started below an established tree's
 --- root runs at the root, its paths read from where it was started.
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local sys = require("cosmic.sys")
-local tree_root = require("build.tree_root")
+local tree_root = require("cmd.cosmic.tree_root")
 local build_paths = require("build.paths")
 local support = require("build.test_support_fixture")
 local Test = require("cosmic.test")

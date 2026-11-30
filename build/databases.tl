@@ -403,12 +403,12 @@ local function run(argv: {string}): integer
   return 0
 end
 
---- The `db` verb as [`build/verb_list.tl`] lists it.
+--- The `db` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 databases.spec = {
   name = "db",
   summarizes_failure = true,
   guide = "none: reports on the tree's databases for its maintainers, described by `cosmic help db`",
-  tests = { "build.verbs_store_test" },
+  tests = { "cmd.cosmic.verbs_store_test" },
   run = run,
   bare = false,
   reads = true,

@@ -436,7 +436,7 @@ local function run_uses(argv: {string}): integer
   return 0
 end
 
---- The `docs` verb as [`build/verb_list.tl`] lists it.
+--- The `docs` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 docs.spec = {
   name = "docs",
   summarizes_failure = true,
@@ -448,7 +448,7 @@ docs.spec = {
   takes = "words to search for",
 }
 
---- The `uses` verb as [`build/verb_list.tl`] lists it.
+--- The `uses` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 docs.uses_spec = {
   name = "uses",
   summarizes_failure = true,

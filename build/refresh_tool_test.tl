@@ -2,7 +2,7 @@
 --- its core: a verdict of a test that read a zone does not stand on the
 --- binary it refreshes. It needs `tool`, since it runs this program.
 --- The refreshes of a program `cosmic build` wrote are in
---- build/refresh_store_test.tl, and what needs neither in
+--- cmd/cosmic/refresh_store_test.tl, and what needs neither in
 --- build/refresh_test.tl.
 
 local Child = require("cosmic.child")

@@ -1,12 +1,12 @@
 --- A verb's command line loads that verb's module of [`cosmic.cli`] alone: [`cosmic.cli`] loads every verb's.
 ---
---- The verb runs in this process ([`build.invoke`]), and the modules it loaded are read after it. A child that ran it
---- would name [`build.dispatch`] in the module its chunk requires. The checker types that module from its sources at
+--- The verb runs in this process ([`cmd.cosmic.invoke`]), and the modules it loaded are read after it. A child that ran it
+--- would name [`cmd.cosmic.dispatch`] in the module its chunk requires. The checker types that module from its sources at
 --- every start of the child, which loads the whole compiler's closure and costs seconds of CPU time before the first
 --- line. [`build.dispatch_tool_test`] holds the `-e` path. This module keeps one verb-running test, because
 --- `package.loaded` is shared by the tests of a process.
 
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The

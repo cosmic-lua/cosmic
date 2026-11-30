@@ -95,8 +95,8 @@ local function test_cosmics_own_tree_keeps_build_to_itself()
   local text = 'local importer = require("build.importer")\nreturn importer\n'
   local built = assert(tree.built_from(root))
   local refused = only(nth(served(root, { initialize(root), open(root, "lib/thing.tl", text) }, nil, built), 1))
-  assert(refused.message == "build.importer is private to build/ in cosmic's own tree; only build/, a main, a test " ..
-      "and test support may import it", refused.message)
+  assert(refused.message == "build.importer is private to build/ in cosmic's own tree; only build/, a program under cmd/, " ..
+      "a test and test support may import it", refused.message)
   local test = served(root, { initialize(root), open(root, "lib/thing_test.tl",
     'local importer = require("build.importer")\nlocal function test_it() assert(importer) end\n') }, nil, built)
   assert(counts(test) == "0", messages_of(nth(test, 1)))

@@ -19,7 +19,7 @@ local Tar = require("cosmic.tar")
 local Test = require("cosmic.test")
 local artifact = require("build.artifact")
 local embed = require("build.embed")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local refresh = require("build.refresh")
 local Clock = require("cosmic.clock")
 local support = require("build.test_support_fixture")
@@ -53,7 +53,7 @@ end
 --- A program `cosmic build` wrote under `tmp`, which prints "ok": one of this
 --- host's alone (`cosmic build --host`), which a test runs with nothing of the
 --- system's, or with `portable` a portable one, which only a tool of every
---- core writes ([`build.embed_portable_tool_test`] refreshes one). A refresh
+--- core writes ([`cmd.cosmic.embed_portable_tool_test`] refreshes one). A refresh
 --- reads and writes either layout alike ([`artifact.split`]).
 local function program(tmp: string, portable?: boolean): string
   local tree = tmp .. "/tree"

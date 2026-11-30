@@ -110,7 +110,7 @@ local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
 local verb_spec = require("build.verb_spec")
 
---- The `cosmic release` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic release` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
@@ -776,7 +776,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return bare.ok
 end
 
---- The `release` verb as [`build/verb_list.tl`] lists it. Reads GitHub's
+--- The `release` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads GitHub's
 --- releases, never the tree: never stale-checked (`bare` in
 --- build/verb_spec.tl).
 verb.spec = {

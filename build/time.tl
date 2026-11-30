@@ -14,7 +14,7 @@
 --- reject`), 2 a command line, a time, a duration or a zone it cannot
 --- read. So a local time a zone skipped or repeated that the user typed,
 --- read under `reject`, is bad input (2), while one an `add` lands in is
---- a result that does not exist (1). build/dispatch.tl's `bare` names
+--- a result that does not exist (1). cmd/cosmic/dispatch.tl's `bare` names
 --- the verb.
 ---
 --- Local times a zone skips or repeats: `YYYY-MM-DDTHH:MM[:SS]` read in a
@@ -55,7 +55,7 @@ local Time = require("cosmic.time")
 local bare = require("build.bare")
 local verb_spec = require("build.verb_spec")
 
---- The `cosmic time` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic time` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   spec: verb_spec.Spec
@@ -449,7 +449,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return written(tostring(value) .. "\n")
 end
 
---- The `time` verb as [`build/verb_list.tl`] lists it. Reads the clock and
+--- The `time` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads the clock and
 --- the zones the binary carries, never the tree: never stale-checked.
 verb.spec = {
   name = "time",

@@ -214,7 +214,7 @@ local function test_the_product_answers_help_without_the_reboot_guard(tmp: strin
       tmp .. "/run", diagnostics, { COSMIC_PORTABLE_CACHE = tmp .. "/cache", COSMIC_PROFILE = profile })
     local shown = table.concat(words, " ")
     Fixture.contains(helped.out, if #words == 1 then "cosmic help" else "cosmic hash" end)
-    assert(loaded(profile, "build.dispatch"), shown .. "'s profile names no load of build.dispatch")
+    assert(loaded(profile, "cmd.cosmic.dispatch"), shown .. "'s profile names no load of cmd.cosmic.dispatch")
     for _, name in ipairs({ "build.reboot", "build.writer", "build.test", "build.fix" }) do
       assert(not loaded(profile, name), "the product's " .. shown .. " loaded " .. name)
     end

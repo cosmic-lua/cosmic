@@ -1,11 +1,11 @@
 --- The tables every verb [`cosmic.cli`] names is held to by
---- build/verbs_test.tl and build/verbs_tool_test.tl: the verbs held to no
+--- cmd/cosmic/verbs_test.tl and cmd/cosmic/verbs_tool_test.tl: the verbs held to no
 --- pass, fail and refusal cases, one argument too many for each, and a command
 --- line that passes and one that fails. Test support, kept in one place
 --- so the test that classifies every verb and the tests that run each
 --- one read the same tables.
 
-local verb_list = require("build.verb_list")
+local verb_list = require("cmd.cosmic.verb_list")
 
 local record verb_cases
   --- One command line that passes and one that fails, each run in `tree`
@@ -28,7 +28,7 @@ end
 ---   program's own, so no option or argument is theirs to refuse, and
 ---   whose output is the program's;
 --- - `version`, whose one line is all it prints
----   (build/version_tool_test.tl holds it);
+---   (cmd/cosmic/version_tool_test.tl holds it);
 --- - every listed verb that is `bare` (build/verb_spec.tl). It does
 ---   refuse options and arguments, held to that in its own test, but its
 ---   standard output is the value asked for. Its reason is its spec's

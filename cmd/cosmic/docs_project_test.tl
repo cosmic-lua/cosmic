@@ -1,8 +1,8 @@
 --- `cosmic docs` and `cosmic uses` in a project: they build it first, as
 --- `cosmic test` does, so what they print is the tree as it stands, and
 --- every module they list is found by its own name. Run in this process
---- ([`build.invoke`]), which reads every module's rows; kept apart so the
---- tests of the verbs' contract (build/verbs_store_test.tl) stand while
+--- ([`cmd.cosmic.invoke`]), which reads every module's rows; kept apart so the
+--- tests of the verbs' contract (cmd/cosmic/verbs_store_test.tl) stand while
 --- the build's cache is out of their keys.
 
 local Clock = require("cosmic.clock")
@@ -11,7 +11,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local build_paths = require("build.paths")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
 -- directory of build/ stands for its files, which keeps the count under that as the tree grows.
@@ -158,7 +158,7 @@ local function test_a_lookup_waits_for_no_run_holding_the_database(tmp: string)
     local took = Clock.monotonic_ns() - started
     assert(result.code == 0, result.stdout .. result.stderr)
     assert(took < Clock.seconds(10), table.concat(words, " ") .. " took " .. tostring(took) .. " ns")
-    -- Said once a process, and both run in this one ([`build.invoke`]).
+    -- Said once a process, and both run in this one ([`cmd.cosmic.invoke`]).
     local _, told = result.stderr:gsub("not waiting for it", "")
     assert(told == (if words[1] == "docs" then 1 else 0 end), result.stderr)
     if words[1] == "docs" then

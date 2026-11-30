@@ -4293,7 +4293,7 @@ local function run(argv: {string}): integer
   return report(ctx)
 end
 
---- The `test` verb as [`build/verb_list.tl`] lists it.
+--- The `test` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 test.spec = {
   name = "test",
   guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",

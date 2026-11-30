@@ -254,7 +254,7 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
   local m, by_path = tree(declaring({ lua = true }))
   for _, name in ipairs(test_inputs.lua_loads) do
     by_path[name] = module(name, name:gsub("%.", "/") .. ".tl",
-      if name == "build.dispatch" then { "build.importer", "build.exit_status" } else {} end)
+      if name == "cmd.cosmic.dispatch" then { "build.importer", "build.exit_status" } else {} end)
   end
   by_path["build.importer"] = module("build.importer", "build/importer.tl", {})
   local names = test_inputs.modules(m, by_path, staged)
@@ -268,7 +268,7 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
   assert(held["build.importer"] ~= true, "what dispatch requires lazily is out")
   assert(held["lib.helper"] == true and held["lib.deep"] == true, "the module's own closure is in")
   local effective = test_inputs.effective(m, by_path, staged)
-  assert(effective.lua == true and effective.files["build/dispatch.tl"] == true)
+  assert(effective.lua == true and effective.files["cmd/cosmic/dispatch.tl"] == true)
   assert(effective.files["build/importer.tl"] ~= true)
   -- Without it, none of them.
   local plain, plain_by_path = tree()
@@ -276,7 +276,7 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
     plain_by_path[name] = plain_by_path[name] or one
   end
   local without = table.concat(test_inputs.modules(plain, plain_by_path, staged), " ")
-  assert(not without:find("build.dispatch", 1, true), without)
+  assert(not without:find("cmd.cosmic.dispatch", 1, true), without)
 end
 
 --- A module that declares `lua` holds what the checker `-e` runs loads (`standalone_loads`), as one that requires
@@ -327,7 +327,7 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
 end
 
 --- What `lua` adds to a closure is no reader of the compiler's identity
---- (`compiler_sought`): build.dispatch reaches it only through
+--- (`compiler_sought`): cmd.cosmic.dispatch reaches it only through
 --- build.run_stamp ([`run_stamp.own_tool`]), so an edit to the compiler
 --- runs a module that declares `lua` no more; a reader of its own
 --- closure, build.run_stamp, still keys it, whether it declares `lua` or not.

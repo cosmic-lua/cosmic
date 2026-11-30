@@ -293,7 +293,7 @@ function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {
   local limit = collected_limit()
   -- A module required that is not among them is lowered on its own turn, and retired at once: a build lowers in one go
   -- every module it lacks that the next one requires, and holds their syntax together until the module is lowered (in
-  -- a copy that lacked them, build/agent_test.tl's took 490 MB, and the copy kept the pages to its end).
+  -- a copy that lacked them, cmd/cosmic/agent_test.tl's took 490 MB, and the copy kept the pages to its end).
   for _, module in ipairs(TreeProgram.ordered(index, modules, true)) do
     if pending[module] ~= true then
       build:lower({ module })

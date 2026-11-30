@@ -1,8 +1,8 @@
---- [`build.invoke`]'s runs that read the store beyond this closure
---- (build/invoke_test.tl holds the rest).
+--- [`cmd.cosmic.invoke`]'s runs that read the store beyond this closure
+--- (cmd/cosmic/invoke_test.tl holds the rest).
 
 local Store = require("cosmic.store")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 

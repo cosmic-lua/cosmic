@@ -1,15 +1,15 @@
 --- Every verb [`cosmic.cli`] names, held to the same command-line contract:
 --- an option it does not know and an argument it does not take are
 --- refused with exit 2, and every exit -- a pass, a failure, a refused
---- command line -- says how it went (build/verbs_fixture.tl's `expect`).
+--- command line -- says how it went (cmd/cosmic/verbs_fixture.tl's `expect`).
 --- The verbs come from
 --- [`Cli.order`], so a new verb is held to this the moment it is listed.
 ---
 --- Its cases start this program, so it declares `tool`; those that read
 --- its store beyond their module's closure (help, docs, and the verbs'
---- cases run in this process) are in build/verbs_store_test.tl, and
---- build/verbs_test.tl holds what needs neither, every verb classified
---- among it, over the tables all read ([`build.verb_cases`]). One case
+--- cases run in this process) are in cmd/cosmic/verbs_store_test.tl, and
+--- cmd/cosmic/verbs_test.tl holds what needs neither, every verb classified
+--- among it, over the tables all read ([`cmd.cosmic.verb_cases`]). One case
 --- here starts nothing -- each verb refusing in this process what it
 --- does not take -- but shares its helpers with the started verbs'
 --- case, so it stays with it.
@@ -17,8 +17,8 @@
 local Cli = require("cosmic.cli")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local verb_cases = require("build.verb_cases")
-local verbs_fixture = require("build.verbs_fixture")
+local verb_cases = require("cmd.cosmic.verb_cases")
+local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 
 --- The tool itself, the CA bundle a file run reads, and what bin/zig reads
 --- to find or fetch zig.

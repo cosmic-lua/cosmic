@@ -1,6 +1,6 @@
 --- `cosmic <file.tl> [args]`, run as this program: the file's words
 --- reach its top level in `arg`, as `lua file a b` gives them, beside
---- the function it returns (build/dispatch.tl's `run`).
+--- the function it returns (cmd/cosmic/dispatch.tl's `run`).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

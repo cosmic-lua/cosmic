@@ -1,8 +1,8 @@
 --- The record every verb module's `spec` is, defined once so a verb is
---- registered by one value in its own module (listed in build/verb_list.tl)
+--- registered by one value in its own module (listed in cmd/cosmic/verb_list.tl)
 --- rather than by a line in each place that has to know it: the dispatch
 --- table, the set of verbs that print no summary, the help prose that says
---- what a verb takes and how it exits, and the cases in build/verb_cases.tl.
+--- what a verb takes and how it exits, and the cases in cmd/cosmic/verb_cases.tl.
 --- What a person reads about a verb -- its description and options -- stays
 --- in its module of [`cosmic.cli`] (cosmic/cli/<verb>.tl).
 
@@ -34,13 +34,13 @@ local record verb_spec
     --- that writes waits, as its build would.
     reads?: boolean
     --- False when, after the verb refuses its command line (exit 2),
-    --- [`build/dispatch.tl`] does not ask whether a tool older than the
+    --- [`cmd/cosmic/dispatch.tl`] does not ask whether a tool older than the
     --- tree refused an option the tree added, as it asks of other verbs:
     --- for one that asks before it reads its line (`help`, `todos`), or
     --- that must never stage the tree to ask (`sql`). A bare verb, and a
     --- `fresh` one, which was asked about before it ran, never are.
     recheck_on_refusal?: boolean
-    --- True when the verb's line is its own to read, and [`build/dispatch.tl`] does not have Flags.dispatch
+    --- True when the verb's line is its own to read, and [`cmd/cosmic/dispatch.tl`] does not have Flags.dispatch
     --- refuse it first: a verb that rebuilds a stale tool before it reads its line (`todos`), since a stale
     --- tool would refuse an option the tree added. A `fresh` verb's line is its own too, for the first reason.
     own_line?: boolean
@@ -58,7 +58,7 @@ local record verb_spec
     --- with its name in backticks, on one line: help wraps it. Nil for a
     --- verb that is not bare, which `cosmic help exit` covers.
     exits?: string
-    --- Why build/verb_cases.tl holds the verb to no pass, fail and refusal
+    --- Why cmd/cosmic/verb_cases.tl holds the verb to no pass, fail and refusal
     --- cases, when it has none.
     passthrough?: string
     --- For a verb that runs another program, the slot of that program in

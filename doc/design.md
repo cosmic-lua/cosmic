@@ -1734,8 +1734,8 @@ core/process.h      the same for the raw cosmic.internal.process table
 core/bridge.lua     the boot bridge: its compile of the seed's files and of the build, by hand
 lang/               the Teal checker and compiler: lexer, parser, scopes, types, flow, code generator
 cosmic/             the standard library; entry files are public, siblings not
-cmd/cosmic/         the binary's main
-build/              the importer, checker driver, embed (Teal; private to build/, mains, tests, test/)
+cmd/cosmic/         the binary: its main, dispatch and verbs (closed; may import build/)
+build/              the importer, checker driver, embed (Teal; private to build/, cmd/, tests, test/)
 doc/                prose
 bin/cosmic          the stable way to run the tree's tool, wherever the build directory is
 ```
@@ -1772,9 +1772,11 @@ with none, as `cosmic/` and `build/` are, is a namespace whose every
 file is a flat module of its own.
 
 `build/` is private besides. in cosmic's own tree only `build/`
-itself, the binary under `cmd/`, a test, and test support under
-`test/` may import `build.*`. so the standard library never depends
-on the tool that builds it.
+itself, a program under `cmd/` (its main and the modules beside it),
+a test, and test support under `test/` may import `build.*`. a
+program's directory has no `init.tl`, so it is closed: neither
+`build/` nor the standard library can require it, and the standard
+library never depends on the tool that builds it.
 
 two more rules hold in every project:
 

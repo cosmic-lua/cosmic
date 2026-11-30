@@ -1967,7 +1967,7 @@ local function compile_all(c: Compiling): boolean, string
   end
   -- Run whether or not the prune above dropped anything: a run that
   -- failed between a compile's [`plans.keep_references`] and its `remember`
-  -- commits the uses without the compile (build.dispatch closes the
+  -- commits the uses without the compile (cmd.cosmic.dispatch closes the
   -- handle, keeping what the run did), and only this sweeps them.
   local done, done_why = db:exec(importer.prune_references)
   if not done then return false, tostring(done_why) end

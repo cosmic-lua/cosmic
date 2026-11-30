@@ -125,7 +125,7 @@ local function test_position_closes_an_entry_nested_in_a_closed_directory()
 end
 
 --- In cosmic's own tree `build/` is private to the tool: the standard
---- library and its examples may not import it, while the binary (a main), tests
+--- library and its examples may not import it, while a program under cmd/, tests
 --- and test support may. A project's own `build/` is its own business.
 local function test_position_keeps_build_private_in_cosmics_own_tree()
   local ok, trouble = positioned({
@@ -133,9 +133,21 @@ local function test_position_keeps_build_private_in_cosmics_own_tree()
   }, true)
   assert(not ok and trouble:find("cosmic/time.tl: build.clock is private to build/ in cosmic's own tree", 1, true) ~= nil,
     trouble)
-  -- A file of `cmd/` that is no main is the library's like any other.
+  -- A module beside a main under `cmd/` is the program's, as cmd/cosmic/'s verbs are, and may import build/.
   ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/cosmic/helper.tl", "build.clock" } }, true)
-  assert(not ok and trouble:find("cmd/cosmic/helper.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
+  assert(ok, trouble)
+  -- cmd/cosmic/ has no init.tl, so it is closed: build/ and the library never require the program.
+  ok, trouble = positioned({ { "cmd/cosmic/helper.tl" }, { "build/test.tl", "cmd.cosmic.helper" } }, true)
+  assert(not ok and trouble:find("build/test.tl: cmd.cosmic.helper is private to cmd/cosmic/", 1, true) ~= nil, trouble)
+  -- A module the library could reach may not: one directly in cmd/, and one of a cmd/ directory with an entry.
+  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/helper.tl", "build.clock" } }, true)
+  assert(not ok and trouble:find("cmd/helper.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
+  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/tool/init.tl" }, { "cmd/tool/helper.tl", "build.clock" } },
+    true)
+  assert(not ok and trouble:find("cmd/tool/helper.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
+  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/cosmic/open.tl", "build.clock" } }, true, nil,
+    { ["cmd/cosmic/open.tl"] = "--- An open module.\n--- @public\nreturn {}\n" })
+  assert(not ok and trouble:find("cmd/cosmic/open.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
   ok, trouble = positioned({
     { "build/clock.tl" }, { "cosmic/time_example.tl", "build.clock" },
   }, true)
