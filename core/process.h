@@ -304,6 +304,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@return integer|nil pid the child process id, or nil when setup or exec failed
  * ---@return string error what went wrong, when pid is nil
  * ---@return integer errno the error number, when pid is nil
+ * ---@return string|nil stage where the start failed in building a sandbox (Linux), by name: "namespace" (a user, pid, mount or network namespace, or mapping its ids), "proc" (a procfs of its own), "root" (the root's mounts), "idmap", "kind", "relay" or "truncation"; nil for a failure of anything else -- a path the start opened before it forked, the exec of the program -- and for a start that built no sandbox. A child's errno is the same either way, and a strict start's message names the remedy
  */
 COSMIC_SYSCALL(spawn, 13);
 
