@@ -346,8 +346,8 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   if reads_all then pure = false end
   out.pure = pure
   -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
-  out.bare = sandboxed == true and not pure and not reads_all
-    and not (declares ~= nil and (declares.store or declares.store_text == true))
+  out.bare = sandboxed == true and not pure and not reads_all and
+    not (declares ~= nil and (declares.store or declares.store_text == true))
   local files, fuzzes = closure(m, by_path, declarations, type_only, pure)
   for _, file in ipairs(files) do
     out.files[file] = true
