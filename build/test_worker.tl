@@ -2582,10 +2582,10 @@ function worker.run(argv: {string}): integer
   local loading = confine.call(function(): any -- checked: not_assignable
     return held(function(): any -- checked: not_assignable
       local module = load_module.load(module_path)
-      -- Whether the binary's stamps are of its rows is worked out once a process, from a digest of every module
-      -- of its database: worked out here, ahead of the fork, each copy of a forking worker has it, where each
-      -- would digest the database again. Only where the closure loaded it: a worker requires it of no test.
-      if package.loaded["build.stamp"] ~= nil then local _ = require("build.stamp").carried() end
+      -- What the closure's modules do once a process ([`build.warm`]), done here, ahead of the fork, so each copy
+      -- of a forking worker has it. Only where it forks, since the worker of one test shares it with no copy, and only
+      -- where the closure loaded it: a worker requires it of no test.
+      if forks ~= nil and package.loaded["build.warm"] ~= nil then require("build.warm").run() end
       return module
     end)
   end, nil, own, sandboxed)
