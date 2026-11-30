@@ -56,9 +56,12 @@ local record worker
     mut elapsed_ns: integer
     mut load_hits: Coverage.Hits
     mut test_hits: Coverage.Hits
-    --- The lines of each module of `test_hits` in ascending order, where the report wrote them so: what the
-    --- runner spells the test's row of ([`build.test`]'s `take_hits`). Shared as `test_hits` is, so never changed.
-    mut test_ordered?: mut {string:{integer}}
+    --- The lines of each module of `load_hits` and of `test_hits` as a row of hits writes them, where the report
+    --- wrote them so (ascending, comma-separated, each run of adjacent lines as its first, a `+` and how many follow
+    --- it): what the runner spells the test's row of without listing, sorting and joining them again
+    --- ([`build.test`]'s `take_hits`). Shared as the hits are, so never changed.
+    mut load_runs?: mut {string:string}
+    mut test_runs?: mut {string:string}
     --- The name of every module in the worker's `package.loaded` once
     --- its test has run, sorted: what it ran, which `judge` holds to
     --- what a key holds of it (`loads`).
@@ -328,7 +331,7 @@ worker.profile_place = "/profile"
 worker.go_on = "g"
 worker.stop = "s"
 
-local HEADER <const> = "cosmic-test-report-5"
+local HEADER <const> = "cosmic-test-report-6"
 -- A second in nanoseconds, which a timeout is counted in: cosmic.clock,
 -- whose `seconds` this is, is no module the harness may reach
 -- (build/harness_epoch.tl's `library`).
@@ -1018,7 +1021,8 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
       end
       table.sort(numbers)
     end
-    -- Each run of consecutive lines as its first and last, `first-last`.
+    -- Each run of consecutive lines as its first, a `+` and how many follow it, as the runner's row spells it
+    -- ([`build.test`]'s `runs_of`), so the runner writes the row of the text it was given.
     local text: mut {string} = {}
     local at = 1
     while at <= #numbers do
@@ -1028,7 +1032,7 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
         at = at + 1
         last = last + 1
       end
-      text[#text + 1] = if last > first then tostring(first) .. "-" .. tostring(last) else tostring(first) end
+      text[#text + 1] = if last > first then tostring(first) .. "+" .. tostring(last - first) else tostring(first) end
       at = at + 1
     end
     table.insert(lines, tag .. " " .. hex(path) .. " " .. table.concat(text, ","))
@@ -1123,42 +1127,48 @@ end
 local record DecodedHit
   path: string
   lines: {integer:boolean}
-  --- The same lines in ascending order, as the report wrote them, which the runner spells a row of without sorting
-  --- them again; nil where the text did not write them ascending.
-  ordered?: {integer}
+  --- The text of the lines, where it wrote them as a row of hits writes them: ascending, and no run that could be
+  --- joined to the one before it ([`worker.Report`]'s `test_runs`). Nil where it wrote them otherwise.
+  runs?: string
 end
 local decoded_hits: mut {string:DecodedHit} = {}
 
---- The hits one line of a report spells, `rest` being the line past its tag: a path in hex, then its lines, each
---- a number or a run `first-last`. Nil where it spells none.
+--- The hits one line of a report spells, `rest` being the line past its tag: a path in hex, then its lines,
+--- comma-separated, each a number or a run (its first, a `+` and how many follow it). Nil where it spells none.
 local function decoded_hit(rest: string): DecodedHit?
   local known = decoded_hits[rest]
   if known ~= nil then return known end
-  local path, numbers = rest:match("^([0-9a-f]*) ([0-9,%-]*)$")
+  local path, numbers = rest:match("^([0-9a-f]*) ([0-9,+]*)$")
   local decoded = if path ~= nil then unhex(path) else nil end
-  if decoded == nil or numbers == nil then return nil end
-  -- Every item a line or a run, none empty, and none a run longer than the instructions of a chunk can be.
-  if numbers == "" or numbers:find(",,", 1, true) ~= nil or numbers:sub(1, 1) == "," or
-      numbers:sub(-1) == "," then
-    return nil
-  end
+  if decoded == nil or numbers == nil or numbers == "" then return nil end
   local per_line: mut {integer:boolean} = {}
-  local ordered: mut {integer} = {}
-  local ascending, last = true, math.mininteger
-  for item in numbers:gmatch("[^,]+") do
-    local low, high = item:match("^(%d+)%-(%d+)$")
-    if low == nil then low, high = item:match("^(%d+)$"), nil end
+  -- Whether the text is the row's spelling: ascending, and no run that could be joined to the one before it.
+  local canonical, last = true, math.mininteger
+  local at, size = 1, #numbers
+  while true do
+    -- Every item a line or a run, none empty, and none a run longer than the instructions of a chunk can be.
+    local _, stop, low, plus, more = numbers:find("^(%d+)(%+?)(%d*)", at)
+    if stop == nil or low == nil or more == nil or (plus == "") ~= (more == "") then return nil end
     local from = math.tointeger(tonumber(low))
-    local to = if high ~= nil then math.tointeger(tonumber(high)) else from end
-    if from == nil or to == nil or to < from or to - from >= longest_run then return nil end
-    if from <= last then ascending = false end
+    local count = if more ~= "" then math.tointeger(tonumber(more)) else 0 end
+    if from == nil or count == nil or count >= longest_run or from > math.maxinteger - count then
+      return nil
+    end
+    -- `runs_of` writes no leading zero and no run of one line, and joins a run to a line right after it.
+    if from - 1 <= last or (plus ~= "" and count == 0) or (#low > 1 and low:byte(1) == 48) or
+        (#more > 1 and more:byte(1) == 48) then
+      canonical = false
+    end
+    local to = from + count
     last = to
     for number = from, to do
       per_line[number] = true
-      ordered[#ordered + 1] = number
     end
+    if stop == size then break end
+    if numbers:byte(stop + 1) ~= 44 or stop + 1 == size then return nil end -- 44 is ","
+    at = stop + 2
   end
-  local made: DecodedHit = { path = decoded, lines = per_line, ordered = if ascending then ordered else nil end }
+  local made: DecodedHit = { path = decoded, lines = per_line, runs = if canonical then numbers else nil end }
   decoded_hits[rest] = made
   return made
 end
@@ -1169,6 +1179,7 @@ end
 local record DecodedLoad
   text: string
   hits: Coverage.Hits
+  runs: mut {string:string}
 end
 local decoded_loads: mut {DecodedLoad} = {}
 
@@ -1181,27 +1192,31 @@ local load_hit <const> = "\nload-hit "
 --- The hits `block` spells, lines of `load-hit` each beginning with a newline, as one table: the one returned
 --- for the same text before, while it is remembered. Nil where a line of it is no whole `load-hit`, which the
 --- reader of a report's every line then says of it.
-local function decoded_load(block: string): Coverage.Hits?
+local function decoded_load(block: string): DecodedLoad?
   for _, known in ipairs(decoded_loads) do
-    if known.text == block then return known.hits end
+    if known.text == block then return known end
   end
   local hits: mut {string:{integer:boolean}} = {}
+  local runs: mut {string:string} = {}
   for line in block:gmatch("[^\n]+") do
     if line:sub(1, #load_hit - 1) ~= load_hit:sub(2) then return nil end
     local known = decoded_hit(line:sub(#load_hit))
     if known == nil then return nil end
     hits[known.path] = known.lines
+    local spelled = known.runs
+    if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
   end
+  local made: DecodedLoad = { text = block, hits = hits, runs = runs }
   if #decoded_loads >= loads_kept then table.remove(decoded_loads, 1) end
-  decoded_loads[#decoded_loads + 1] = { text = block, hits = hits }
-  return hits
+  decoded_loads[#decoded_loads + 1] = made
+  return made
 end
 
 --- Reads a report back; nil and why when it is not a whole one. The
---- tables of its `load_hits` and `test_hits` are shared with every other
---- report read, so a caller does not change them: `load_hits` is the one
---- table for every report whose load's lines are the same text
---- ([`decoded_load`]).
+--- tables of its `load_hits` and `test_hits`, and of their runs, are
+--- shared with every other report read, so a caller does not change them:
+--- `load_hits` and `load_runs` are the one table each for every report
+--- whose load's lines are the same text ([`decoded_load`]).
 function worker.decode(text: string): worker.Report?, string
   if text == nil or text == "" then return nil, "no report" end -- checked: compare_disjoint
   local report: worker.Report = {
@@ -1218,9 +1233,9 @@ function worker.decode(text: string): worker.Report?, string
   local ending = text:find("\nend\n", 1, true)
   if from ~= nil and (ending == nil or from < ending) then
     local past = text:find("\n[^l]", from + 1) or #text
-    local hits = decoded_load(text:sub(from, past - 1))
-    if hits ~= nil then
-      report.load_hits, shared = hits, true
+    local block = decoded_load(text:sub(from, past - 1))
+    if block ~= nil then
+      report.load_hits, report.load_runs, shared = block.hits, block.runs, true
       text = text:sub(1, from) .. text:sub(past + 1)
     end
   end
@@ -1251,19 +1266,27 @@ function worker.decode(text: string): worker.Report?, string
           for path, lines in pairs(report.load_hits) do
             own[path] = lines
           end
-          report.load_hits, shared = own, false
+          local own_runs: mut {string:string} = {}
+          for path, runs in pairs(report.load_runs or {}) do
+            own_runs[path] = runs
+          end
+          report.load_hits, report.load_runs, shared = own, own_runs, false
         end
         local into = tag == "load-hit" and report.load_hits or report.test_hits -- checked: and_ternary
         local known = decoded_hit(rest)
         if known == nil then return nil, "a malformed hit: " .. line end
         into[known.path] = known.lines
-        -- A module's order is that of its last line, as its lines are: none where that line wrote none.
-        if tag == "test-hit" then
-          local of_test: mut {string:{integer}} = report.test_ordered or {}
-          report.test_ordered = of_test
-          local ordered = known.ordered
-          if ordered ~= nil then of_test[known.path] = ordered else of_test[known.path] = nil end
+        -- A module's text is that of its last line, as its lines are: none where that line wrote none.
+        local runs: mut {string:string} = {}
+        if tag == "load-hit" then
+          runs = report.load_runs or runs
+          report.load_runs = runs
+        else
+          runs = report.test_runs or runs
+          report.test_runs = runs
         end
+        local spelled = known.runs
+        if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
       elseif tag == "module" then
         local decoded = unhex(rest)
         if decoded == nil or decoded == "" then return nil, "a malformed module: " .. line end
