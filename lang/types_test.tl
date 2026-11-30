@@ -266,12 +266,28 @@ end
 local function test_only_the_fourteen_first_types_of_a_store_are_atoms()
   local w = world()
   local s = w.store
-  local _ = named(w, "Node")
-  local _ = s:array(s.string)
-  assert(#s.types > 14)
-  for i, t in ipairs(s.types) do
-    assert((t.atom == true) == (i <= 14), "type " .. tostring(i) .. " " .. shown(t))
+  local held = { named(w, "Node"), s:array(s.string) }
+  assert(s.count > 14)
+  for i = 1, s.count do
+    local t = s.types[i]
+    if t ~= nil then
+      assert((t.atom == true) == (i <= 14), "type " .. tostring(i) .. " " .. shown(t))
+    end
   end
+  assert(#held == 2)
+end
+
+local function test_a_store_lets_go_of_a_type_nothing_holds()
+  local w = world()
+  local s = w.store
+  local held = s:array(s.string)
+  local id = s:map(s.integer, s.boolean, true).id
+  collectgarbage("collect")
+  assert(s.types[id] == nil, "the map nothing holds is collected")
+  assert(s:array(s.string) == held, "a type something holds is found")
+  local again = s:map(s.integer, s.boolean, true)
+  assert(again.id > id, "a type made again takes a new id, not " .. tostring(again.id))
+  assert(s.types[again.id] == again)
 end
 
 -- interning ----------------------------------------------------------------------

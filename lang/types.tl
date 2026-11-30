@@ -420,8 +420,10 @@ local record Types
     -- The fields down to `depth` are the store's own.
     owner: integer
     mut count: integer
-    --- Every type, by id.
-    types: mut {Type}
+    --- Every type something else still holds, by id. The store holds its types weakly, here and in `interned`: a type
+    --- nothing holds is collected, and one made again is a new type with a new id, so a long build keeps the types of
+    --- the modules it still has, not every type it ever made.
+    types: mut {integer: Type}
     interned: mut {string: Type}
     declared: mut {string: Decl}
     list: mut {Decl}
@@ -483,7 +485,7 @@ local record Types
     find: function(Store, module: string, name: string): Decl?
     --- Every declaration, in the order they were declared.
     declarations: function(Store): {Decl}
-    --- How many types the store holds.
+    --- How many ids the store has given its types, a type it has let go of among them.
     size: function(Store): integer
     --- The type canonical text `text` spells, or nil and why (a message that begins `types:`).
     --- It is in normal form whatever the text was. A refusal leaves the store as it was.
@@ -1451,7 +1453,7 @@ local function intern(store: Store, candidate: Type): Type
   end
   store.count = store.count + 1
   set_id(candidate, store.count)
-  store.types[#store.types + 1] = candidate
+  store.types[store.count] = candidate
   store.interned[key] = candidate
   return candidate
 end
@@ -1737,8 +1739,7 @@ function Types.forget(self: Store, decls: {Decl})
   local forgotten: mut {Type} = {}
   for id = #ATOMS + 1, self.count do
     local t = self.types[id]
-    assert(t ~= nil, "the store holds a type at each id to its count")
-    if t.owner == self.owner then
+    if t ~= nil and t.owner == self.owner then
       local names = t.tag == "named" and dead[t.decl] == true
       if not names then
         for _, part in ipairs(Types.parts(t)) do
@@ -2606,10 +2607,11 @@ local function roll_back(store: Store, mark: Mark)
   end
   for id = store.count, mark.count + 1, -1 do
     local t = store.types[id]
-    assert(t ~= nil)
-    store.interned[render(t, id_text)] = nil
-    set_owner(t, 0)
-    store.types[#store.types] = nil
+    if t ~= nil then
+      store.interned[render(t, id_text)] = nil
+      set_owner(t, 0)
+    end
+    store.types[id] = nil
   end
   store.count = mark.count
   for i = #store.building_order, mark.building + 1, -1 do
@@ -2894,8 +2896,8 @@ end
 function Types.new(loader?: Loader): Store
   counter.stores = counter.stores + 1
   local atoms: mut {string: Type} = {}
-  local interned: mut {string: Type} = {}
-  local types: mut {Type} = {}
+  local interned: mut {string: Type} = setmetatable({}, { __mode = "v" })
+  local types: mut {integer: Type} = setmetatable({}, { __mode = "v" })
   for i, name in ipairs(ATOMS) do
     local made: Atom = {
       tag = name, atom = true, id = i, owner = counter.stores, digest = "", open = 0, has_mut = false,
