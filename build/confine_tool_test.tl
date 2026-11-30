@@ -297,6 +297,14 @@ test_child.register("raw_refusals", function(args: {string}): integer
       confine.confine(nil)
       error("its own failure")
     end, nil, { tmp })))
+    local directory, name = probe:match("^(.*)/([^/]+)$")
+    if directory == nil or name == nil then error("no directory") end
+    print(said("relative", confine.call(function(...: any): any...
+      confine.must_confine({ reads = { probe } })
+      local ran, _ = Child.run({ "./" .. name, "exit", "0" }, { cwd = directory, timeout_ns = Child.FOREVER })
+      confine.confine(nil)
+      assert(ran == nil, "an unconfined process ran in its place")
+    end, nil, { tmp })))
   end)
   local promises: raw_process.Sandbox = { promises = {} }
   print(said("promises_alone", confine.call(function(...: any): any...
@@ -331,13 +339,16 @@ local function test_a_refused_spawn_fails_the_test_whatever_it_made_of_it(tmp: s
   local probe = fixture.probe(tmp)
   local ran = fixture.run_in(tmp, "build.confine_tool_test", "raw_refusals", { probe, tmp })
   assert(ran.code == 0, ran.text)
-  local refused = "must_confine: " .. probe .. " could not start confined: unveil and offline could not be applied: " ..
+  local why = " could not start confined: unveil and offline could not be applied: " ..
     "the sandbox's user, mount, pid or network namespace was refused: Operation not permitted (EPERM)"
+  local refused = "must_confine: " .. probe .. why
   assert(fixture.field(ran, "passed_over") == refused, ran.text)
   assert(fixture.field(ran, "raised_too"):find("^" .. refused:gsub("%p", "%%%0") .. "; and then: .*its own failure$") ~= nil,
     ran.text)
   local own_sandbox = "^must_confine: .*could not start confined: unveil and offline could not be applied: a sandbox " ..
     "of its own that does not unveil and take the network, which must_confine does not add to %(EINVAL%)$"
+  -- A program named relative to the directory the child starts in is found there, and refused as an absolute one is.
+  assert(fixture.field(ran, "relative") == "must_confine: ./build.confine_fake" .. why, ran.text)
   assert(fixture.field(ran, "promises_alone"):find(own_sandbox) ~= nil, ran.text)
   assert(fixture.field(ran, "grants_alone"):find(own_sandbox) ~= nil, ran.text)
   assert(fixture.field(ran, "stale"):find("^must_confine: .*could not start confined: unveil and offline could not be " ..
