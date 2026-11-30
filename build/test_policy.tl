@@ -33,11 +33,13 @@
 ---   its test to (a hold of the store, not of the sandbox) and need no
 ---   field.
 
--- TODO: let a worker hold itself with [`Sandbox.restrict`] to what its
--- module declares, with the runner's own reads (the store, the core, the
--- report) granted only to the start: today the worker is held from its
--- first instruction by the whole policy it is started under, which is all
--- that it and its test may reach.
+---
+--- Once it has attached its store, a worker whose module does not declare
+--- `nests` holds itself, for good, by [`Sandbox.restrict`] to what its
+--- module declares ([`test_policy.own`]): the store, which it reads
+--- through the descriptors its runtime keeps, and the core, which only
+--- a start must run, are the runner's own reads, granted to the start
+--- alone ([`worker.run`]'s `--hold`).
 
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -197,6 +199,42 @@ function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effe
   return policy
 end
 
+--- The words that stand for what a sandboxed worker holds itself to
+--- once it has attached its store ([`worker.run`]'s `--hold`): each path
+--- grant of `policy` at the name the worker has it, as its letters and
+--- its path, but the store's at `store`, which the worker reads through
+--- the descriptors its runtime keeps; "profile" and the name of each
+--- profile; and "calls" and each promise but `nest`, which a process
+--- cannot take for itself. What only a start gives -- `isolate`,
+--- `setup`, `limits`, `loopback`, `env`, a grant's `from` -- the policy
+--- the worker was started under holds already, and a restriction only
+--- takes from that. The worker leaves out the core's `x`, or adds it,
+--- by whether its module declares `tool`, since only it knows the names
+--- it has the core by.
+--- @param policy the policy of a worker ([`test_policy.worker`])
+--- @param store the store the worker attaches, at the name it has it
+--- @return the words, in the policy's order
+function test_policy.own(policy: Sandbox.Policy, store?: string): {string}
+  local words: mut {string} = {}
+  for _, grant in ipairs(policy.grants or {}) do
+    if grant is Sandbox.Path then
+      if grant.path ~= store then
+        words[#words + 1] = grant.letters
+        words[#words + 1] = grant.path
+      end
+    elseif grant is Sandbox.Profile then
+      words[#words + 1] = "profile"
+      words[#words + 1] = grant.profile
+    elseif grant is Sandbox.Calls then
+      if grant.calls ~= "nest" then
+        words[#words + 1] = "calls"
+        words[#words + 1] = grant.calls
+      end
+    end
+  end
+  return words
+end
+
 --- Why a worker started on `policy` would hold more paths than a start
 --- takes, or "". It counts as [`cosmic.child`]'s `unmet` does, the merged
 --- grants, tmp's directory where `isolate` is not "file", and the sandbox's
@@ -221,21 +259,6 @@ function test_policy.held(policy: Sandbox.Policy): string
   return "past the most a start takes: " .. plural.count(held, "path") .. " held, the most is " ..
     tostring(most) .. (if file then " (the sandbox's /proc is one more)" else "" end) ..
     "; grant a directory above them instead"
-end
-
---- The paths `policy` lets a worker run, as its profiles resolve: those of
---- its grants with `x`.
---- @param policy the policy of a worker
---- @return the paths, in the policy's order, nil and why where it does not merge
---- @return why, where it does not
-function test_policy.runs(policy: Sandbox.Policy): {string}?, string
-  local merged, why = Sandbox.union(policy)
-  if merged == nil then return nil, tostring(why) end
-  local out: mut {string} = {}
-  for _, grant in ipairs(Sandbox.paths(merged)) do
-    if grant.letters:find("x", 1, true) then out[#out + 1] = grant.path end
-  end
-  return out, ""
 end
 
 return test_policy

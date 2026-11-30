@@ -130,14 +130,19 @@ local function test_what_every_policy_has_alike_is_text()
       not text:find("nest", 1, true), text)
 end
 
---- The paths a policy lets a worker run are those of its grants with `x`,
---- in the policy's order.
-local function test_the_paths_a_policy_runs_are_its_grants_with_x()
-  local policy: Sandbox.Policy = { grants = {
-    { path = "/tree/a", letters = "r" }, { path = "/tree/b", letters = "rx" },
-    { path = "/tree/c", letters = "rwxc" } } }
-  local runs = assert(test_policy.runs(policy))
-  assert(#runs == 2 and runs[1] == "/tree/b" and runs[2] == "/tree/c", table.concat(runs, " "))
+--- What a worker holds itself to is its policy's path grants by their
+--- letters, at the names it has them, but the store's; its profiles; and
+--- its promises but `nest`: nothing only a start gives (a grant's `from`,
+--- loopback, `setup`, `isolate`, `limits`).
+local function test_a_worker_holds_itself_to_its_grants_but_the_stores()
+  local policy: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true }, limits = { open_files = 4096 },
+    grants = {
+      { profile = "system" }, { calls = "fork" }, { calls = "nest" }, { loopback = "127.0.0.1" },
+      { path = "/tree/a", letters = "r" }, { path = "/tree/b", from = "/host/b", letters = "rx" },
+      { path = "/tree/o/cosmic.db", from = "/host/o/cosmic.db", letters = "r" },
+    } }
+  local words = table.concat(test_policy.own(policy, "/tree/o/cosmic.db"), " ")
+  assert(words == "profile system calls fork r /tree/a rx /tree/b", words)
 end
 
 --- A worker's policy gives it the descriptors the runner may hold, for a

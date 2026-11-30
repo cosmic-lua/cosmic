@@ -9,7 +9,7 @@
 --- the way that runs it.
 ---
 --- The probe of whether a worker can be sandboxed (`cosmic test
---- --sandbox-probe <program>`, started by [`build.test_sandbox_probe`]'s
+--- --sandbox-probe <word>...`, started by [`build.test_sandbox_probe`]'s
 --- `available` once a run) comes here too: every `cosmic test` waits for
 --- it, and it needs [`build.confine`] alone, where dispatch's `-e` would
 --- load the checker to type a chunk.
@@ -25,15 +25,14 @@ local function main(argv: {string}): integer
     return require("build.test_worker").run(argv)
   end
   if argv[1] == "test" and mode == "--sandbox-probe" then
-    local program = argv[3]
     local Fs = require("cosmic.fs")
-    if program == nil or argv[4] ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "usage: cosmic test --sandbox-probe <program>\n")
+    if argv[3] == nil then
+      local _, _ = Fs.put(Fs.stderr, "usage: cosmic test --sandbox-probe <word>...\n")
       return 2
     end
     -- As a worker whose test does not declare `tool` holds itself.
     local confine = require("build.confine")
-    local ok, why = confine.forbid_running(confine.itself(), { program })
+    local ok, why = confine.hold_own(table.move(argv, 3, #argv, 1, {}), false, {})
     if not ok then
       local _, _ = Fs.put(Fs.stderr, why .. "\n")
       return 1

@@ -17,7 +17,7 @@
 --- result fails loudly, never passes:
 ---
 --- - Wrongly found yes, every worker is started under its policy
----   ([`build.test_policy`]) and holds itself by [`confine.forbid_running`].
+---   ([`build.test_policy`]) and holds itself by [`confine.hold_own`].
 ---   Where the host can do neither, the start or the worker fails, and each
 ---   test with it, naming why.
 --- - Wrongly found no, the run is unsandboxed. A run held to the
@@ -149,8 +149,8 @@ end
 
 --- Whether this host can run a worker sandboxed: `argv`, this program
 --- started again with `env` and `fds` at its probe's entry, holds itself
---- to running anything but this program, as a worker whose test does not
---- declare `tool` does ([`confine.forbid_running`]), under the policy of a
+--- to its grants with this program run by none, as a worker whose test
+--- does not declare `tool` does ([`confine.hold_own`]), under the policy of a
 --- worker that declares nothing, in `scratch`. False and why where it
 --- cannot: no worker then runs sandboxed, and no verdict is keyed by its
 --- declared inputs. Its third field, `broken`, is whether the failure is
@@ -171,11 +171,14 @@ function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds:
     command[i] = word
   end
   -- As a worker whose test does not declare `tool` holds itself
-  -- ([`confine.forbid_running`]): where it cannot, no worker is
+  -- ([`confine.hold_own`]): where it cannot, no worker is
   -- sandboxed, since what such a test would run no key holds. The
   -- program's own entry does it (cmd/cosmic/main.tl), not a chunk given
   -- `-e`, which a first run would wait to have checked.
-  for _, word in ipairs({ "test", "--sandbox-probe", program }) do
+  for _, word in ipairs({ "test", "--sandbox-probe" }) do
+    command[#command + 1] = word
+  end
+  for _, word in ipairs(test_policy.own(policy)) do
     command[#command + 1] = word
   end
   return ran_under(command, fds, policy)
