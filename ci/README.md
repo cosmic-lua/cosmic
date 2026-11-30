@@ -121,10 +121,17 @@ residual below:
   binary; it runs the proof's runner through the entry point it is given, so
   that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
-  (`Proc.relaunch()`, and `Proc.executable()` where there is no launcher): it
+  (`Proc.relaunch()`, and `Proc.executable()` where there is no launcher, or
+  the cosmic [`ci/launch.tl`] names for a host program of the driver): it
   starts nothing, and its callers are the ones listed above.
 - `cosmic release get --cache` (`cosmic/cli/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
+- [`ci/launch.tl`], which a host program of the driver (a test's, built
+  from the modules its run compiled) reads the cosmic it runs from: the
+  text beside the program. A source run, as CI runs the driver, never
+  reads it, so this changes nothing the release runs. The text is written
+  by [`ci/driver_fixture.tl`], a module only tests require, as the
+  `Proc.executable()` of the test that places the program.
 - Relaunches that run no file standalone (a project, a verb):
   [`ci/orchestration.tl`] runs `cosmic test`, [`ci/cache_trim.tl`]
   runs `cosmic cache trim`, and [`Islands.project`] runs `fix --check`. The
@@ -804,10 +811,12 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/cache_trim.tl`]: cache_trim.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/driver.tl`]: driver.tl
+[`ci/driver_fixture.tl`]: driver_fixture.tl
 [`ci/failures.tl`]: failures.tl
 [`ci/github_api.tl`]: github_api.tl
 [`ci/github_api_test.tl`]: github_api_test.tl
 [`ci/host_id.tl`]: host_id.tl
+[`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/prerelease_follow_test.tl`]: prerelease_follow_test.tl
 [`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
