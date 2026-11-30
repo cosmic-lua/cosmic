@@ -737,6 +737,9 @@ local function cannot_confine(errno: integer, stage: string?): boolean
   -- EACCES, EINVAL or ENOSPC for that path's own sake: only a refused
   -- mount (EPERM) or a kernel without them (ENOSYS) is the kernel's.
   if stage == "root" then return errno == sys.EPERM or errno == sys.ENOSYS end
+  -- A platform with no sandbox of this kind (macOS) answers ENOSYS before
+  -- any step is named: nothing was built to refuse.
+  if stage == nil then return errno == sys.ENOSYS end
   if stage ~= "namespace" then return false end
   -- EROFS has no name in [`cosmic.sys`].
   return unconfinable[errno] == true or sys.errno_name(errno) == "EROFS"
