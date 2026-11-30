@@ -62,3 +62,11 @@ local function test_a_program_whose_stamps_are_not_of_its_rows_carries_none()
   local got = test_key.sealed_stamps(database("UPDATE modules SET source_hash = x'09' WHERE path = 'build.pipeline'"), moved)
   assert(#got == 0, "a stamp of other rows was carried")
 end
+
+local function test_a_walk_known_to_be_held_alike_carries_its_stamp_without_walking_it_again()
+  local walk = require("build.code_walk").pipeline
+  -- Its reader is gone: walked, it would carry nothing.
+  local sealed = database("DELETE FROM modules WHERE path = 'build.reader'")
+  local got = test_key.sealed_stamps(sealed, program(), nil, { [walk] = true })
+  assert(#got == 1 and got[1].key == "stamp_coded", "a known walk's stamp was not carried")
+end

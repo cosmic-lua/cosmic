@@ -1039,7 +1039,7 @@ function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   local query = "SELECT path, lower(hex(source_hash)), lower(hex(sha256(chunk(bytecode)))), " ..
     "coalesce((SELECT group_concat(requires, ' ' ORDER BY requires) FROM decl_imports d " ..
     "WHERE d.path = modules.path), '')"
-  -- With its stub ([`sealed_fill`] carries it), where the program has
+  -- With its stub ([`base_fill`] carries it), where the program has
   -- them: a program from before `stubs` has no such table to read.
   local rows, _ = db:rows(query ..
       ", coalesce((SELECT lower(hex(sha256(source))) FROM stubs s WHERE s.path = modules.path), '') " ..
@@ -1073,7 +1073,7 @@ end
 --- The digest of the modules of the program's own database that the tree
 --- lacks -- the standard library, in a project's tree -- by the rows
 --- [`test_key.extras_rows`] returns for each, which a sealed database
---- carries whole ([`sealed_fill`]) and so a key of a worker on one holds
+--- carries whole ([`base_fill`]) and so a key of a worker on one holds
 --- ([`declared_of`]). Worked out once a run needs it, from the program's
 --- own database, which sealing nothing reads, or from the rows the build
 --- that wrote it kept ([`build.stamps`]); "unread" where it cannot be.
@@ -1501,24 +1501,23 @@ local sealed_schema <const>: {string} = {
   "CREATE TABLE ca_revoked (kind TEXT NOT NULL, name BLOB NOT NULL, value BLOB NOT NULL)",
 }
 
---- The statements [`write_sealed`] runs to fill a sealed database from
---- `closure` (a worker's closure store), `program` (the program's own
---- database) and `whole` (the projection the store was written from), with
+--- The statements [`write_base`] runs to fill the run's base of every
+--- sealed database from `program` (the program's own database) and
+--- `whole` (the projection the stores were written from), with
 --- `temp.extra` the program's modules that go along: what every worker loads
 --- and every module the tree lacks (the standard library, in a project's
 --- tree), which a worker's key holds by their digest ([`extras_digest`]).
---- The key and the tests of a module are left empty (the compile's, and the
---- tree's own). Each module's and declaration's `decl_imports` rows, which
---- [`build.plans`] reads of a standard-library module a project's
---- compile resolves, come from where its own row does: the closure's,
---- which its store's digest holds, else the program's, which the key holds
---- as it holds the module ([`extras_digest`], or `epoch` for what every
---- worker loads). A standard-library module's stub (build.stub), which
---- a checker the worker runs reads in place of its source, comes from
---- where its row does too, as does a module's `places` (what `cosmic lsp`
---- responds to a go to definition of a standard-library symbol from). The time zones, CA roots and web assets go only
---- where the set holds the module that reads them, as [`Store.seal`] does:
---- they are most of a small database's bytes.
+--- They are the same for every closure of a run, so they are written once
+--- and each sealed database starts as a copy ([`closure_fill`]). The key and
+--- the tests of a module are left empty (the compile's, and the tree's own).
+--- A module's `imports` rows go along whatever they require; each sealed
+--- database keeps those whose module it holds. A standard-library module's
+--- stub (build.stub), which a checker the worker runs reads in place of its
+--- source, and its `places` (what `cosmic lsp` responds to a go to
+--- definition of a standard-library symbol from) go along too. The time
+--- zones, CA roots and web assets go where the base holds the module that
+--- reads them, else where a sealed database's closure does, as
+--- [`Store.seal`] does: they are most of a small database's bytes.
 -- TODO: carry only the standard library a closure requires, in a project's
 -- tree, once the projection's `imports` rows record the requires of its
 -- modules that name no module of the tree (today they are edges within the
@@ -1526,46 +1525,69 @@ local sealed_schema <const>: {string} = {
 -- parsing every module's source): every worker of a project's tree reads
 -- the whole of the program's library through [`Store.bytecode`] and the
 -- rest, as the artifact of a closure it replaced carried it.
-local sealed_fill <const>: {string} = {
+local base_fill <const>: {string} = {
   "INSERT OR IGNORE INTO temp.extra SELECT path FROM program.modules WHERE path NOT IN " ..
     "(SELECT path FROM whole.modules)",
-  "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', source " ..
-    "FROM closure.modules ORDER BY path",
-  "INSERT OR IGNORE INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', " ..
+  "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', " ..
     "source FROM program.modules WHERE path IN temp.extra ORDER BY path",
-  "INSERT INTO main.decls SELECT path, source FROM closure.decls ORDER BY path",
-  "INSERT INTO main.stubs SELECT path, source FROM closure.stubs ORDER BY path",
-  "INSERT OR IGNORE INTO main.stubs SELECT path, source FROM program.stubs " ..
-    "WHERE path IN temp.extra AND path NOT IN (SELECT path FROM closure.modules) ORDER BY path",
-  "INSERT OR IGNORE INTO main.imports SELECT path, requires FROM closure.imports " ..
-    "WHERE path IN (SELECT path FROM main.modules) AND requires IN " ..
-    "(SELECT path FROM main.modules) ORDER BY path, requires",
-  -- A lookup of the module each row requires (`EXISTS`), not `requires IN
-  -- (SELECT path FROM main.modules)`: the program's `imports` has no index
-  -- by `requires`, and the planner may resolve the `IN` by walking the
-  -- table once for each module carried.
-  "INSERT OR IGNORE INTO main.imports SELECT path, requires FROM program.imports i " ..
-    "WHERE path IN temp.extra AND EXISTS (SELECT 1 FROM main.modules m WHERE m.path = i.requires) " ..
-    "ORDER BY path, requires",
-  "INSERT INTO main.decl_imports SELECT path, requires FROM closure.decl_imports " ..
+  "INSERT INTO main.stubs SELECT path, source FROM program.stubs WHERE path IN temp.extra ORDER BY path",
+  "INSERT INTO main.imports SELECT path, requires FROM program.imports WHERE path IN temp.extra " ..
     "ORDER BY path, requires",
   "INSERT INTO main.decl_imports SELECT path, requires FROM program.decl_imports " ..
-    "WHERE path IN temp.extra AND path NOT IN (SELECT path FROM closure.decl_imports) " ..
-    "ORDER BY path, requires",
-  "INSERT INTO main.places SELECT module, ordinal, symbol, kind, line, column, length, plain FROM " ..
+    "WHERE path IN temp.extra ORDER BY path, requires",
+  "INSERT INTO main.places SELECT module, ordinal, symbol, kind, line, column, length, plain " ..
+    "FROM program.places WHERE module IN temp.extra ORDER BY module, ordinal",
+}
+
+--- The statements that copy the program's tables of data into a sealed
+--- database, or its base, that holds the module reading each and none of
+--- its rows yet.
+local data_fill <const>: {string} = {
+  "INSERT INTO main.zoneinfo SELECT name, data FROM program.zoneinfo WHERE NOT EXISTS " ..
+    "(SELECT 1 FROM main.zoneinfo) AND EXISTS (SELECT 1 FROM main.modules WHERE path = 'cosmic.time') " ..
+    "ORDER BY name",
+  "INSERT INTO main.web_assets SELECT name, data, sha256, sha384, version FROM program.web_assets " ..
+    "WHERE NOT EXISTS (SELECT 1 FROM main.web_assets) AND EXISTS (SELECT 1 FROM main.modules " ..
+    "WHERE path = 'cosmic.web.htmx') ORDER BY name",
+  "INSERT INTO main.ca_roots SELECT sha256, label, der, distrust_after FROM program.ca_roots " ..
+    "WHERE NOT EXISTS (SELECT 1 FROM main.ca_roots) AND EXISTS (SELECT 1 FROM main.modules " ..
+    "WHERE path = 'cosmic.http') ORDER BY sha256",
+  "INSERT INTO main.ca_revoked SELECT kind, name, value FROM program.ca_revoked " ..
+    "WHERE NOT EXISTS (SELECT 1 FROM main.ca_revoked) AND EXISTS (SELECT 1 FROM main.modules " ..
+    "WHERE path = 'cosmic.http') ORDER BY rowid",
+}
+
+--- The statements [`write_sealed`] runs on a copy of the run's base
+--- ([`base_fill`]) to make the sealed database of `closure` (a worker's
+--- closure store). A module of the closure takes the place of the base's
+--- row of the same path, with its stub and `places`, and its
+--- `decl_imports` where the closure has some: what a worker loads may be a
+--- module of the tree, in cosmic's own. Each module's and declaration's
+--- `decl_imports` rows, which [`build.plans`] reads of a standard-library
+--- module a project's compile resolves, so come from where its own row
+--- does: the closure's, which its store's digest holds, else the
+--- program's, which the key holds as it holds the module
+--- ([`extras_digest`], or `epoch` for what every worker loads). Last, the
+--- `imports` rows that require no module the database holds are dropped.
+local closure_fill <const>: {string} = {
+  "DELETE FROM main.modules WHERE path IN (SELECT path FROM closure.modules)",
+  "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', source " ..
+    "FROM closure.modules ORDER BY path",
+  "INSERT INTO main.decls SELECT path, source FROM closure.decls ORDER BY path",
+  "DELETE FROM main.stubs WHERE path IN (SELECT path FROM closure.modules)",
+  "INSERT OR REPLACE INTO main.stubs SELECT path, source FROM closure.stubs ORDER BY path",
+  "INSERT OR IGNORE INTO main.imports SELECT path, requires FROM closure.imports " ..
+    "WHERE path IN (SELECT path FROM main.modules) ORDER BY path, requires",
+  -- A lookup of the module each row requires (`EXISTS`), not `requires IN
+  -- (SELECT path FROM main.modules)`: `imports` has no index by `requires`,
+  -- and the planner may resolve the `IN` by walking the table once for each
+  -- module.
+  "DELETE FROM main.imports WHERE NOT EXISTS (SELECT 1 FROM main.modules m WHERE m.path = main.imports.requires)",
+  "DELETE FROM main.decl_imports WHERE path IN (SELECT path FROM closure.decl_imports)",
+  "INSERT INTO main.decl_imports SELECT path, requires FROM closure.decl_imports ORDER BY path, requires",
+  "DELETE FROM main.places WHERE module IN (SELECT path FROM closure.modules)",
+  "INSERT OR REPLACE INTO main.places SELECT module, ordinal, symbol, kind, line, column, length, plain FROM " ..
     "closure.places ORDER BY module, ordinal",
-  "INSERT OR IGNORE INTO main.places SELECT module, ordinal, symbol, kind, line, column, length, plain " ..
-    "FROM program.places WHERE module IN temp.extra AND module NOT IN (SELECT path FROM closure.modules) " ..
-    "ORDER BY module, ordinal",
-  "INSERT INTO main.zoneinfo SELECT name, data FROM program.zoneinfo WHERE EXISTS " ..
-    "(SELECT 1 FROM main.modules WHERE path = 'cosmic.time') ORDER BY name",
-  "INSERT INTO main.web_assets SELECT name, data, sha256, sha384, version FROM " ..
-    "program.web_assets WHERE EXISTS (SELECT 1 FROM main.modules WHERE path = " ..
-    "'cosmic.web.htmx') ORDER BY name",
-  "INSERT INTO main.ca_roots SELECT sha256, label, der, distrust_after FROM program.ca_roots WHERE EXISTS " ..
-    "(SELECT 1 FROM main.modules WHERE path = 'cosmic.http') ORDER BY sha256",
-  "INSERT INTO main.ca_revoked SELECT kind, name, value FROM program.ca_revoked WHERE EXISTS " ..
-    "(SELECT 1 FROM main.modules WHERE path = 'cosmic.http') ORDER BY rowid",
 }
 
 --- The database the artifact at `file` carries, read by its range of the
@@ -1597,6 +1619,11 @@ function test_key.program_database(file: string,
   end
   return carried, ""
 end
+
+--- The base each sealed database of a run starts as ([`base_fill`]), by the path of the program's database it was
+--- written from: its bytes; the projection it was written beside, of which it holds what the tree lacks; and the
+--- modules of each walk of [`walked_stamps`] it holds as the program does ([`walk_alike`]).
+local bases: mut {string:{whole: string, bytes: string, alike: {string:{string}}}} = {}
 
 --- What sealing the databases of this run's workers is made from
 --- ([`Sealing`]), made the first time one is wanted: this program's own
@@ -1692,6 +1719,7 @@ function test_key.drop_sealing(rec: Recording)
   local sealing = rec.sealing
   if sealing == nil then return end
   rec.sealing, rec.sealed = nil, {}
+  bases[sealing.program] = nil
   local gone, trouble = Fs.remove_tree(sealing.directory)
   if not gone then log:complain("test: " .. tostring(trouble)) end
 end
@@ -1746,17 +1774,11 @@ local walked_keys <const>: {string} = (function(): {string}
   return keys
 end)()
 
---- The stamps of [`walked_stamps`] that the sealed database `sealed` carries of the program's database `program`: each
---- that `program` holds of its own rows ([`build.stamp`]'s `read`), where `sealed` holds the code of its walk as `program`
---- does. That is each module the walk reaches, which both reach alike over their `imports`, with its source and by the
---- same hash; and the runtime's basis, which the analyzer's holds too, as [`test_key.sealed_meta`] copies it. So the
---- code a worker carries on `sealed` works out the same, and it reads the stamps rather than lexing each walk again for
---- each test that builds a pipeline. A walk's source is a module's, never a declaration's: no path of the tree is both.
---- Read whatever COSMIC_STAMPS says, as a worker does not see it, so the database is the same either way. `stamped`,
---- where given, is what `program` holds of its stamps, by key, read once for the many sealed databases of a run.
-function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
-                                stamped?: {string:string}): {{key: string, value: string}}
-  local function walk(db: Sqlite.Handle, which: string): {string}?
+--- The modules of the walk `which` ([`build.code_walk`]) that `sealed` holds as `program` does, each with its source and
+--- by the same hash, as both reach them over their `imports`: nil where they differ, or where `sealed` holds no root of
+--- the walk.
+local function walk_alike(sealed: Sqlite.Handle, program: Sqlite.Handle, which: string): {string}?
+  local function walk(db: Sqlite.Handle): {string}?
     local names, _ = CodeWalk.reach(which, function(name: string): {string}?, string
       local rows, trouble = db:rows("SELECT requires FROM imports WHERE path = ?1 ORDER BY requires",
         { { text = name } })
@@ -1775,25 +1797,37 @@ function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
     local row = if rows ~= nil then rows[1] else nil end
     return if row ~= nil then row:text(1) else nil end
   end
-  local function held_alike(which: string): boolean
-    -- Most closures hold no walk at all: their roots say so before either walk is taken.
-    for _, root in ipairs(CodeWalk.roots_of(which)) do
-      if source_hash(sealed, root) == nil then return false end
-    end
-    local held, carried = walk(sealed, which), walk(program, which)
-    if held == nil or carried == nil or #held ~= #carried then return false end
-    for i, name in ipairs(held) do
-      if carried[i] ~= name then return false end
-      local hash = source_hash(sealed, name)
-      if hash == nil or hash ~= source_hash(program, name) then return false end
-    end
-    return true
+  -- Most closures hold no walk at all: their roots say so before either walk is taken.
+  for _, root in ipairs(CodeWalk.roots_of(which)) do
+    if source_hash(sealed, root) == nil then return nil end
   end
+  local held, carried = walk(sealed), walk(program)
+  if held == nil or carried == nil or #held ~= #carried then return nil end
+  for i, name in ipairs(held) do
+    if carried[i] ~= name then return nil end
+    local hash = source_hash(sealed, name)
+    if hash == nil or hash ~= source_hash(program, name) then return nil end
+  end
+  return held
+end
+
+--- The stamps of [`walked_stamps`] that the sealed database `sealed` carries of the program's database `program`: each
+--- that `program` holds of its own rows ([`build.stamp`]'s `read`), where `sealed` holds the code of its walk as `program`
+--- does. That is each module the walk reaches, which both reach alike over their `imports`, with its source and by the
+--- same hash; and the runtime's basis, which the analyzer's holds too, as [`test_key.sealed_meta`] copies it. So the
+--- code a worker carries on `sealed` works out the same, and it reads the stamps rather than lexing each walk again for
+--- each test that builds a pipeline. A walk's source is a module's, never a declaration's: no path of the tree is both.
+--- Read whatever COSMIC_STAMPS says, as a worker does not see it, so the database is the same either way. `stamped`,
+--- where given, is what `program` holds of its stamps, by key, read once for the many sealed databases of a run.
+--- `known`, where given, names each walk already known to be held alike, which is not walked again.
+function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
+                                stamped?: {string:string}, known?: {string:boolean}): {{key: string, value: string}}
   local held: {string:string} = stamped or Stamp.read_all(walked_keys, program)
   local out: mut {{key: string, value: string}} = {}
   for _, walked in ipairs(walked_stamps) do
     local value = held[walked.key]
-    if value ~= nil and held_alike(walked.walk) then
+    local is_known = known ~= nil and known[walked.walk] == true
+    if value ~= nil and (is_known or walk_alike(sealed, program, walked.walk) ~= nil) then
       out[#out + 1] = { key = walked.key, value = value }
     end
   end
@@ -1804,10 +1838,112 @@ end
 --- to its rows digests every module, so they are read once a run rather than for each of its sealed databases.
 local program_stamps: mut {string:{string:string}} = {}
 
+--- Opens `path` to write and attaches each of `attached` (a name and a path) to it. Written aside and moved into place
+--- whole, or not at all: a journal on disk and a sync per commit would only cost time (MEMORY: a defensive handle
+--- refuses OFF). Nil and why where it cannot be opened.
+local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?, string
+  local opened, open_trouble = Sqlite.open(path, { writable = true })
+  if opened == nil then return nil, path .. ": " .. tostring(open_trouble) end
+  local db: Sqlite.Handle = opened
+  local function fail(why: string): nil, string
+    local _, _ = db:close()
+    return nil, why
+  end
+  for _, pragma in ipairs({ "PRAGMA journal_mode = MEMORY", "PRAGMA synchronous = OFF" }) do
+    local ok, why = db:exec(pragma)
+    if not ok then return fail(tostring(why)) end
+  end
+  for _, pair in ipairs(attached) do
+    local ok, why = db:run("ATTACH DATABASE ?1 AS " .. pair[1], -- checked: nil_not_allowed
+      { { text = pair[2] } })
+    if not ok then return fail(tostring(why)) end
+  end
+  return db, ""
+end
+
+--- Runs each of `statements` on `db` that reads no table of the attached program that `absent` names, nor of the
+--- attached closure where `closure_absent` names it.
+local function run_fill(db: Sqlite.Handle, statements: {string}, absent: {string:boolean},
+                        closure_absent?: {string:boolean}): (true) | (nil, Failure)
+  for _, statement in ipairs(statements) do
+    local reads = statement:match("program%.([%w_]+)")
+    local from_closure = statement:match("closure%.([%w_]+)")
+    local skipped = (reads ~= nil and absent[reads] == true) or
+      (from_closure ~= nil and closure_absent ~= nil and closure_absent[from_closure] == true)
+    if not skipped then
+      local done, done_trouble = db:exec(statement)
+      if not done then return nil, Failure.new(tostring(done_trouble)) end
+    end
+  end
+  return true
+end
+
+--- The tables of the program attached to `db` that a program from before them has no such table to carry.
+local function absent_of(db: Sqlite.Handle): {string:boolean}?, Failure
+  local held, held_trouble = db:rows(
+    "SELECT name FROM program.sqlite_master WHERE name IN ('web_assets', 'stubs', 'places')")
+  if held == nil then return nil, held_trouble end
+  local absent: mut {string:boolean} = { web_assets = true, stubs = true, places = true }
+  for _, row in ipairs(held) do
+    absent[row:text(1)] = nil
+  end
+  return absent, Failure.new("")
+end
+
+--- Writes the base of the run's sealed databases ([`base_fill`], [`data_fill`]) from the program's own database
+--- (`sealing`) and the projection `whole`, the modules every worker loads ([`worker.loads`]) going along, in the run's
+--- directory, and returns its bytes and the modules of each walk it holds as the program does. Nil and why where it
+--- cannot be written or read back.
+local function write_base(sealing: Sealing, whole: string): string?, {string:{string}}, string
+  local path = sealing.directory .. "/base.db"
+  local _, _ = Fs.remove(path)
+  local db, open_trouble = open_filling(path, { { "program", sealing.program }, { "whole", whole } })
+  if db == nil then return nil, {}, open_trouble end
+  for _, statement in ipairs(sealed_schema) do
+    local ok, why = db:exec(statement)
+    if not ok then
+      local _, _ = db:close()
+      return nil, {}, tostring(why)
+    end
+  end
+  local filled, fill_trouble = db:transact(function(): (true) | (nil, Failure)
+    local ok, why = db:exec("CREATE TEMP TABLE extra (path TEXT PRIMARY KEY)")
+    if not ok then return nil, Failure.new(tostring(why)) end
+    for _, name in ipairs(worker.loads) do
+      local inserted, insert_trouble = db:run(
+        "INSERT OR IGNORE INTO temp.extra (path) VALUES (?1)", { { text = name } })
+      if not inserted then return nil, insert_trouble end
+    end
+    local absent, absent_trouble = absent_of(db)
+    if absent == nil then return nil, absent_trouble end
+    local based, based_trouble = run_fill(db, base_fill, absent)
+    if not based then return nil, based_trouble end
+    return run_fill(db, data_fill, absent)
+  end)
+  local _, _ = db:exec("DETACH program")
+  local _, _ = db:exec("DETACH whole")
+  local alike: mut {string:{string}} = {}
+  if filled then
+    local program, _ = Sqlite.open(sealing.program)
+    if program ~= nil then
+      for _, walked in ipairs(walked_stamps) do
+        local names = walk_alike(db, program, walked.walk)
+        if names ~= nil then alike[walked.walk] = names end
+      end
+      local _, _ = program:close()
+    end
+  end
+  local _, _ = db:close()
+  if not filled then return nil, {}, tostring(fill_trouble) end
+  local bytes, read_trouble = Fs.read(path)
+  if bytes == nil then return nil, {}, tostring(read_trouble) end
+  return bytes, alike, ""
+end
+
 --- Writes the sealed database of the closure store at `store`, which was
---- written from the projection `whole`, to `out`: [`sealed_fill`]'s
---- statements over them and the program's own database (`sealing`), the
---- modules every worker loads ([`worker.loads`]) going along, the meta
+--- written from the projection `whole`, to `out`: a copy of the run's base
+--- ([`write_base`]), written once a run, with [`closure_fill`]'s and
+--- [`data_fill`]'s statements run over it, the meta
 --- rows the core on a database reads ([`test_key.sealed_meta`]), and the
 --- stamps of the program it holds the code of ([`test_key.sealed_stamps`]),
 --- bound to its rows ([`build.stamp`]'s `of`). Written aside and moved
@@ -1816,59 +1952,37 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
                             with_compiler: boolean, with_image: boolean): boolean, string
   local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
   if meta == nil then return false, meta_trouble end
+  local base = bases[sealing.program]
+  if base == nil or base.whole ~= whole then
+    local bytes, alike, base_trouble = write_base(sealing, whole)
+    if bytes == nil then return false, "its base: " .. base_trouble end
+    base = { whole = whole, bytes = bytes, alike = alike }
+    bases[sealing.program] = base
+  end
   local aside = out .. ".building"
   local _, _ = Fs.remove(aside)
-  local opened, open_trouble = Sqlite.open(aside, { writable = true })
-  if opened == nil then return false, aside .. ": " .. tostring(open_trouble) end
+  local copied, copy_trouble = Fs.write(aside, base.bytes)
+  if not copied then return false, tostring(copy_trouble) end
+  local opened, open_trouble = open_filling(aside, { { "closure", store }, { "program", sealing.program } })
+  if opened == nil then
+    local _, _ = Fs.remove(aside)
+    return false, open_trouble
+  end
   local db: Sqlite.Handle = opened
   local function fill(): boolean, string
-    -- Written aside and moved into place whole, or not at all: a journal
-    -- on disk and a sync per commit would only cost time (MEMORY: a
-    -- defensive handle refuses OFF).
-    for _, pragma in ipairs({ "PRAGMA journal_mode = MEMORY", "PRAGMA synchronous = OFF" }) do
-      local ok, why = db:exec(pragma)
-      if not ok then return false, tostring(why) end
-    end
-    for _, statement in ipairs(sealed_schema) do
-      local ok, why = db:exec(statement)
-      if not ok then return false, tostring(why) end
-    end
-    for _, attached in ipairs({ { "closure", store }, { "program", sealing.program },
-        { "whole", whole } }) do
-      local ok, why = db:run("ATTACH DATABASE ?1 AS " .. attached[1], -- checked: nil_not_allowed
-        { { text = attached[2] } })
-      if not ok then return false, tostring(why) end
-    end
     local filled, fill_trouble = db:transact(function(): (true) | (nil, Failure)
-      local ok, why = db:exec("CREATE TEMP TABLE extra (path TEXT PRIMARY KEY)")
-      if not ok then return nil, Failure.new(tostring(why)) end
-      for _, name in ipairs(worker.loads) do
-        local inserted, insert_trouble = db:run(
-          "INSERT OR IGNORE INTO temp.extra (path) VALUES (?1)", { { text = name } })
-        if not inserted then return nil, insert_trouble end
-      end
-      -- A program from before `web_assets`, `stubs` or `places` has no such table to
-      -- carry.
-      local held, held_trouble = db:rows(
-        "SELECT name FROM program.sqlite_master WHERE name IN ('web_assets', 'stubs', 'places')")
-      if held == nil then return nil, held_trouble end
-      local absent: mut {string:boolean} = { web_assets = true, stubs = true, places = true }
-      for _, row in ipairs(held) do
-        absent[row:text(1)] = nil
-      end
+      local absent, absent_trouble = absent_of(db)
+      if absent == nil then return nil, absent_trouble end
       -- A pure closure store leaves out the tables of text-derived rows ([`build.closure_store`]'s `write`).
       local carried, carried_trouble = db:rows(
         "SELECT name FROM closure.sqlite_master WHERE name = 'places'")
       if carried == nil then return nil, carried_trouble end
       local left_out = #carried == 0
-      for _, statement in ipairs(sealed_fill) do
-        local reads = statement:match("program%.([%w_]+)")
-        local from_closure = statement:match("closure%.([%w_]+)")
-        if (reads == nil or absent[reads] ~= true) and not (left_out and from_closure == "places") then
-          local done, done_trouble = db:exec(statement)
-          if not done then return nil, Failure.new(tostring(done_trouble)) end
-        end
-      end
+      local closed, closed_trouble = run_fill(db, closure_fill, absent,
+        if left_out then { places = true } else nil end)
+      if not closed then return nil, closed_trouble end
+      local data, data_trouble = run_fill(db, data_fill, absent)
+      if not data then return nil, data_trouble end
       if left_out then
         -- A pure worker's database says so and holds no `places`, the closure's rows being withheld: a query of it fails,
         -- as the readers of a missing text table refuse ([`cosmic.internal.symbols`]'s `refuse_withheld`).
@@ -1893,7 +2007,17 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
         stamped = Stamp.read_all(walked_keys, program)
         program_stamps[sealing.program] = stamped
       end
-      local stamps = test_key.sealed_stamps(db, program, stamped)
+      -- A walk the base holds alike is held alike still where the closure holds none of its modules: the closure's
+      -- rows take the place of none of the walk's, nor of their `imports`.
+      local known: mut {string:boolean} = {}
+      for which, names in pairs(base.alike) do
+        local listed = '["' .. table.concat(names, '","') .. '"]'
+        local overlap, overlap_trouble = db:rows(
+          "SELECT 1 FROM closure.modules WHERE path IN (SELECT value FROM json_each(?1)) LIMIT 1", { { text = listed } })
+        if overlap == nil then return nil, overlap_trouble end
+        if #overlap == 0 then known[which] = true end
+      end
+      local stamps = test_key.sealed_stamps(db, program, stamped, known)
       local _, _ = program:close()
       if #stamps > 0 then
         for _, pair in ipairs(stamps) do
@@ -1911,7 +2035,6 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
     end)
     local _, _ = db:exec("DETACH closure")
     local _, _ = db:exec("DETACH program")
-    local _, _ = db:exec("DETACH whole")
     if not filled then return false, tostring(fill_trouble) end
     return true, ""
   end
