@@ -1437,6 +1437,22 @@ COSMIC_SYSCALL(spawn, 13) {
   if (o.unveiling || o.offline || o.credentials || o.granting) return cosmic_fail(L, ENOSYS);
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
+  /* A test worker a Landlock ruleset holds is started with
+   * COSMIC_TEST_HELD naming its module (build/confine.tl's
+   * `held_variable`), and every process it starts inherits the hold. The
+   * kernel refuses such a process every mount, so a root of its own fails
+   * there with EPERM, which a caller takes for a kernel that cannot
+   * confine and passes over. It is refused here instead, naming what lets
+   * the worker nest, with no setup step, so nothing falls back. */
+  const char *held_by = getenv("COSMIC_TEST_HELD");
+  if (o.unveiling && held_by != NULL && held_by[0] != '\0') {
+    lua_pushnil(L);
+    lua_pushfstring(L, "%s cannot start in a root of its own: %s's worker is held by a Landlock ruleset, "
+                       "under which the kernel refuses every mount; declare the grant "
+                       "{ calls = \"nest\" } in its Test.policy", path, held_by);
+    lua_pushinteger(L, EPERM);
+    return 3;
+  }
 #endif
   /* The child maps its own ids, or, giving root up, the user and group
    * it runs as; its namespace is mapped from outside then, with root's

@@ -205,17 +205,14 @@ end
 --- its workers ([`build.test`]) as a spawn here refuses a root of its own
 --- (`enter`), naming `nests`, rather than falling back to confining
 --- nothing.
--- TODO: refuse a root of its own, naming `nests`, to a process a held
--- worker starts that unveils one itself -- a raw spawn in a program it
--- runs, which no stand-in wraps -- once core/process.h's spawn reads
--- this variable (C, and a boot): today such a spawn fails EPERM as the
--- kernel refuses its mounts, which a test that passes over a kernel
--- that cannot confine (test/coverage_children_test.tl's parent, say)
--- takes for one, and counts skipped. So too a `cosmic test` a held worker's process starts
--- with an environment that drops this variable: its probe of the
--- sandbox fails EPERM, and it runs its workers unsandboxed, saying only
--- that the host may be refusing a user namespace or holding it by a
--- ruleset ([`test_sandbox.refusal`]).
+-- The core's spawn (core/spawn.c) reads it too, and refuses a raw start
+-- in a root of its own the same way, where no stand-in wraps the start.
+-- TODO: tell a held process whose environment dropped this variable --
+-- a `cosmic test` a held worker's process starts with one, say -- from
+-- a host that refuses a user namespace. Nothing tells them apart now: its probe of the sandbox fails EPERM, and
+-- it runs its workers unsandboxed, saying only that the host may be
+-- refusing a user namespace or holding it by a ruleset
+-- ([`test_sandbox.refusal`]).
 confine.held_variable = "COSMIC_TEST_HELD"
 
 --- The module whose worker's Landlock ruleset holds this process

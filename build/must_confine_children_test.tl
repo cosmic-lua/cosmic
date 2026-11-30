@@ -68,6 +68,12 @@ test_child.register("held", function(args: {string}): integer
     local ran, _ = Child.run({ probe, "exit", "0" }, { timeout_ns = Child.FOREVER, sandbox = { unveil = { reads = { probe } }, offline = true } })
     assert(ran == nil, "a process started in a root of its own")
   end, nil, { tmp })))
+  -- A raw start, which no stand-in wraps, as a program the worker runs makes one.
+  local process = require("cosmic.internal.process")
+  local pid, trouble, _ = process.spawn(probe, { probe, "exit", "0" }, nil, nil, nil, nil, nil, false, nil,
+    { unveil = { reads = { probe } }, offline = true })
+  if pid ~= nil then local _, _ = process.waitpid(pid, false) end
+  print("raw=" .. (if pid == nil then tostring(trouble) else "ran" end))
   return 0
 end)
 
