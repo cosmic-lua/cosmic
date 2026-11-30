@@ -256,12 +256,16 @@ local function parse_call(name: string, lines: {string}): Call?, string
   end
   call.prose = trimmed(call.prose) -- checked: view_as_mut
   local n = #call.results
-  if n ~= 0 and n ~= 1 and n ~= 3 then
+  if n ~= 0 and n ~= 1 and n ~= 3 and n ~= 4 then
     return nil, name .. ": declares " .. tostring(n) .. " returns; a syscall is " ..
-      "infallible (1), never returns (0), or fallible (exactly 3: " ..
-      "value, string, integer)"
+      "infallible (1), never returns (0), or fallible (3: value, string, " ..
+      "integer, and optionally a fourth that a failure may leave out: T|nil)"
   end
-  if n == 3 then
+  if n == 4 and assert(call.results[4], "four returns were counted").kind:sub(-1) ~= "?" then
+    return nil, name .. ": a fallible syscall's fourth return, which only a failure may " ..
+      "fill, must be T|nil"
+  end
+  if n >= 3 then
     local result_one = assert(call.results[1], "three returns were counted")
     local result_two = assert(call.results[2], "three returns were counted")
     local result_three = assert(call.results[3], "three returns were counted")
