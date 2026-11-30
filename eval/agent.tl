@@ -50,11 +50,11 @@ local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
-local ArtifactRow = require("artifact_row")
-local Causes = require("causes")
-local Report = require("report")
-local ReportData = require("report_data")
-local Runs = require("runs")
+local ArtifactRow = require("eval.artifact_row")
+local Causes = require("eval.causes")
+local Report = require("eval.report")
+local ReportData = require("eval.report_data")
+local Runs = require("eval.runs")
 local Sqlite = require("cosmic.sqlite")
 
 local record Agent
@@ -2096,7 +2096,7 @@ end
 
 --- Copies the binary of `tool` to <out>/<name>/tool/cosmic, where there is no copy yet, and gives the round that copy
 --- to run: a rebuild of the tree it came from, while the round runs, changes no arm. Where the copy is there (the round goes
---- on), it is kept, and `note` says if the tool's path now holds another binary. A script (`bin/cosmic` is one) cannot be
+--- on), it is kept, and `note` says if the tool's path now holds another binary. A script ([`bin/cosmic`] is one) cannot be
 --- copied out of its tree, and runs as it is. The arm names the binary by its sha256.
 function Agent.freeze(tool: Agent.Tool, out: string): (Agent.Frozen) | (nil, string)
   local source = tool.path

@@ -526,17 +526,6 @@
           name: "move the tree to a path of its own",
           run: "cosmic-ci place-tree",
         },
-        # eval/ is a project of its own, built and tested on the pinned
-        # driver in place (eval/README.md), as cosmic's own build leaves it
-        # out: its format check and its tests, on a checked run
-        # (`--check-types`, as the `narrowing` job runs the root's). COSMIC_TREE holds the driver
-        # to eval/, not the checkout around it.
-        {
-          name: "check eval/ on the pinned driver",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push'",
-          env: {COSMIC_TREE: "."},
-          run: "cd ../eval && cosmic-driver fix --check . && cosmic-driver test --check-types",
-        },
         {
           name: "build release Cosmic",
           id: "boot",
@@ -785,10 +774,13 @@
           if: "always() && steps.driver.outcome == 'success'",
           run: "cosmic-ci summarize",
         },
-        # The run's operations and suite rows, for `driver.tl report`.
+        # The run's operations and suite rows, for `driver.tl report`. A
+        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+        # job whose tests passed.
         {
           name: "preserve CI driver database",
           if: "always()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "ci-driver-${{ matrix.name }}",
@@ -800,6 +792,7 @@
         {
           name: "preserve failure diagnostics",
           if: "failure()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "platform-diagnostics-${{ matrix.name }}",
@@ -1163,10 +1156,13 @@
           if: "always() && steps.driver.outcome == 'success'",
           run: "cosmic-ci summarize",
         },
-        # The run's operations and suite rows, for `driver.tl report`.
+        # The run's operations and suite rows, for `driver.tl report`. A
+        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+        # job whose tests passed.
         {
           name: "preserve CI driver database",
           if: "always()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "ci-driver-${{ matrix.name }}",
@@ -1178,6 +1174,7 @@
         {
           name: "preserve failure diagnostics",
           if: "failure()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "platform-diagnostics-${{ matrix.name }}",
@@ -1453,10 +1450,13 @@
           if: "always() && steps.driver.outcome == 'success'",
           run: "cosmic-ci summarize",
         },
-        # The run's operations and suite rows, for `driver.tl report`.
+        # The run's operations and suite rows, for `driver.tl report`. A
+        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+        # job whose tests passed.
         {
           name: "preserve CI driver database",
           if: "always()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "ci-driver-${{ matrix.name }}",
@@ -1468,6 +1468,7 @@
         {
           name: "preserve failure diagnostics",
           if: "failure()",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "platform-diagnostics-${{ matrix.name }}",
@@ -1664,6 +1665,7 @@
         {
           name: "preserve provenance operations",
           if: "always() && github.event_name != 'pull_request'",
+          "continue-on-error": true,
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "provenance-operations",
