@@ -98,6 +98,14 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
       one.store_text = true
     elseif field == "caches" then
       one.caches[#one.caches + 1] = value -- checked: view_written
+    elseif field == "runs" then
+      -- A fresh list each row: a declaration's runs are few.
+      local list: mut {string} = {}
+      for _, path in ipairs(one.runs or {}) do
+        list[#list + 1] = path
+      end
+      list[#list + 1] = value
+      one.runs = list
     elseif field == "parent" then
       local list = one.parent or {}
       one.parent = list

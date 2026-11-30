@@ -275,6 +275,10 @@ The rules:
 - A grant of `"r"` on a path of the tree is a read. On an absolute path
   it is a host file. A grant of an absolute directory is refused: list
   the files. The key holds a file by its contents.
+- A grant of `"rx"` on a path of the tree is a read the tests may run
+  too (`{ path = "testdata/bin", letters = "rx" }`). A sandboxed worker
+  runs no other path of the tree: a script it starts from a path granted
+  `"r"` is refused.
 - `env` passes variables through. A test sees only the variables it
   declares. A sandboxed worker has a PATH only where its module declares
   it, and then the system's directories on every host, whatever the
@@ -308,7 +312,8 @@ The rules:
 - The harness refuses a field it has no key for, and the build fails
   naming it. These fields are refused:
 
-  - a grant to write, run, or connect to (`{ connect = "host:port" }`),
+  - a grant to write, to run a host path, or to connect to
+    (`{ connect = "host:port" }`),
   - `isolate` and `limits`,
   - `setup` and its fields (`set_env`, `set_env_digests`, `tmp`, `user`,
     `group`, `database`): the harness chooses what a worker's start sets

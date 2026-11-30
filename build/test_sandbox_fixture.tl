@@ -136,7 +136,7 @@ local Test = require("cosmic.test")
 Test.policy {
   grants = {
     { path = "suite/data.txt", letters = "r" },
-    { path = "bin/probe", letters = "r" },
+    { path = "bin/probe", letters = "rx" },
   },
   env = { "DECLARED_VAR" },
 }

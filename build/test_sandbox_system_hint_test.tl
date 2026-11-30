@@ -41,7 +41,7 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
-Test.policy { grants = { { path = "suite/run.sh", letters = "r" } } }
+Test.policy { grants = { { path = "suite/run.sh", letters = "rx" } } }
 
 local function test_bare()
   local r, _ = Child.run({ "/bin/sh", "-c", "exit 0" }, { timeout_ns = Child.FOREVER })

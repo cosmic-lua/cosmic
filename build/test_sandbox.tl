@@ -552,13 +552,16 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   local runs: mut {string:boolean} = {}
   -- With `run` where the path is run, as it may be by a worker's test; a
   -- read of a path of the closure is not.
+  -- A path given again is given once, run where either says it is.
   local function give(path: string, inside?: string, run?: boolean)
-    if seen[path] == true then return end
+    if seen[path] == true and run ~= true then return end
     local there, _ = sys.stat(path)
     if there == nil then return end -- a read of it finds nothing, as it would
-    seen[path] = true
-    reads[#reads + 1] = path
-    if inside ~= nil then at[path] = inside end
+    if seen[path] ~= true then
+      seen[path] = true
+      reads[#reads + 1] = path
+      if inside ~= nil then at[path] = inside end
+    end
     -- A file no one may run is no file to grant `x` on: the start refuses
     -- a grant its user could not use by the file's mode.
     if run == true and (there.kind == "dir" or there.mode & 0x49 ~= 0) then
@@ -628,13 +631,15 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   for _, file in ipairs(files) do
     of_tree(file)
   end
-  -- What a module declares it reads of the tree it may run too, as it may
-  -- unsandboxed, whose files are all runnable.
-  -- TODO: run only the paths a test declares it runs, once [`Test.policy`]
-  -- takes a grant of `x` on a path of the tree: today such a grant takes
-  -- only "r", and a path a test starts must be run.
+  -- What a module declares it reads of the tree, run only where it
+  -- declares it runs it too (a grant of "rx"): a sandboxed worker runs no
+  -- other path of the tree.
+  local declared_runs: mut {string:boolean} = {}
+  for _, relative in ipairs(effective.runs or {}) do
+    declared_runs[relative] = true
+  end
   for _, relative in ipairs(effective.reads) do
-    of_tree(relative, true)
+    of_tree(relative, declared_runs[relative])
   end
   -- The tool is in the build directory's bin, `o/bin` as a module
   -- declares it, given as the directory it is in: where

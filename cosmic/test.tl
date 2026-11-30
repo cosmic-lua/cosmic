@@ -79,6 +79,10 @@ local record Test
     --- Paths of the tree, relative to its root, each a file or a
     --- directory and everything beneath it.
     mut reads?: {string}
+    --- The paths of `reads` the tests may run: a sandboxed worker may run
+    --- these, and no other path of the tree, a file beneath a directory
+    --- named here among them. Each is in `reads` too.
+    mut runs?: {string}
     --- Absolute paths outside the tree, each a file of the host's -- or
     --- /proc, or a path beneath it, which every worker is given and no
     --- key could hold by what it holds. A directory is refused: one
@@ -473,7 +477,7 @@ end
 --- `tool`, itself), the system (profile "system") and nesting (the grant
 --- `{ calls = "nest" }`). What it cannot say is refused, naming the field, rather than
 --- accepted as a declaration that moves no key: `isolate`, `limits`, and
---- a grant of more than "r" or from another path. A `connect` grant is
+--- a grant of other letters or from another path. A `connect` grant is
 --- refused outright, since no test reaches a host but loopback, and so is
 --- `setup`: what a worker's start sets up is the harness's to choose.
 --- The calls "fork", "jit" and "fattr" are accepted and change
@@ -497,7 +501,7 @@ function Test.needs_of(given: any): Test.Needs?, string
     return if set then true else nil end
   end
   return {
-    reads = listed(found.reads), host = listed(found.host), env = listed(found.env),
+    reads = listed(found.reads), runs = listed(found.runs), host = listed(found.host), env = listed(found.env),
     network = listed(found.network), requires = listed(found.requires), caches = listed(found.caches),
     parent = listed(found.parent), tool = flag(found.tool), lua = flag(found.lua),
     nests = flag(found.nests), noexec = flag(found.noexec), store = flag(found.store),
@@ -524,7 +528,9 @@ end
 --- network = { "127.0.0.1" } }`. The build reads the call as data: one
 --- table written out as a literal, once, at the top of the module. A
 --- grant with a path of the tree is a read of it, an absolute
---- path a read of that host file; the profile "system" is `system`,
+--- path a read of that host file; a grant of "rx" on a path of the tree
+--- is a read the tests may run too (`runs`), and a sandboxed worker runs
+--- no other path of the tree; the profile "system" is `system`,
 --- "cosmic" is `lua`, "proc" is the host path /proc (the grant
 --- `{ path = "/proc", letters = "r" }`; on macOS, which has no /proc, a host
 --- path not there is given and keyed as none); the grant `{ calls = "nest" }` is `nests`; `loopback` is
@@ -543,8 +549,8 @@ end
 --- a cache, as `lua` is. Each refuses other letters and a `from`.
 --- "/noexec", "/cache/...", "/parent/..." and "o/bin" are paths the test harness
 --- reserves: no other grant is made at them. What
---- has no `needs` to stand for -- any other grant to write, run or
---- connect to, `isolate`, `limits`, `set_env`, `connect` -- fails the
+--- has no `needs` to stand for -- any other grant to write, to run a host
+--- path, or to connect to, `isolate`, `limits`, `set_env`, `connect` -- fails the
 --- build, naming the field. `requires` names what the host must have, which
 --- the runner asks once before any worker starts; the build refuses a name
 --- the table does not have and one written twice,

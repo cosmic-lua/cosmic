@@ -49,6 +49,9 @@ local record test_inputs
     --- Paths of the tree, each a file or a directory and all beneath
     --- it: the fuzz corpora, and what the module declares.
     reads: mut {string}
+    --- The paths of `reads` the module declares its tests run: a sandboxed
+    --- worker may run these, and no other path of the tree.
+    mut runs?: mut {string}
     --- Absolute paths outside the tree, each a file or /proc.
     mut host: mut {string}
     --- Environment variables, pinned or declared, by name.
@@ -355,6 +358,11 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
     for _, path in ipairs(declared.reads) do
       out.reads[#out.reads + 1] = path
     end
+    local runs: mut {string} = {}
+    for _, path in ipairs(declared.runs or {}) do
+      runs[#runs + 1] = path
+    end
+    out.runs = runs
     for _, path in ipairs(declared.host) do
       out.host[#out.host + 1] = path
     end
@@ -506,6 +514,7 @@ function test_inputs.canonical(maybe: PolicyRules.Declared?): string
     end
   end
   list("reads", declared.reads)
+  list("runs", declared.runs or {})
   list("host", declared.host)
   list("env", declared.env)
   list("network", declared.network)
@@ -531,7 +540,7 @@ end
 --- ([`build.policy_rules`]), for `canonical`: nil for none.
 function test_inputs.as_declared(needs: inputs.Needs?): PolicyRules.Declared?
   if needs == nil then return nil end
-  return { line = 0, reads = needs.reads or {}, host = needs.host or {},
+  return { line = 0, reads = needs.reads or {}, runs = needs.runs or {}, host = needs.host or {},
     env = needs.env or {}, network = needs.network or {},
     tool = needs.tool == true, lua = needs.lua == true,
     nests = needs.nests == true,
