@@ -23,8 +23,7 @@ Test.policy{
 local function test_cancellation_cleans_snapshot_before_driver_redelivery(tmp: string)
   local project = tmp .. "/project"
   assert(Fs.mkdirs(project))
-  local here = assert(Fs.absolute("."))
-  assert(assert(Child.run({ "/bin/cp", "-R", here .. "/ci", project }, { timeout_ns = Child.FOREVER })).ok)
+  Fixture.driver_project(project)
   local restored, ready, output = tmp .. "/restored.db", tmp .. "/ready", tmp .. "/output"
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do
     assert(Fs.write(restored .. suffix, "owned"))
@@ -58,8 +57,7 @@ local function test_wrapper_maintenance_does_not_build_a_broken_candidate(tmp: s
   local project, candidate = tmp .. "/driver", tmp .. "/broken-candidate"
   assert(Fs.mkdirs(project))
   assert(Fs.mkdirs(candidate .. "/build"))
-  local here = assert(Fs.absolute("."))
-  assert(assert(Child.run({ "/bin/cp", "-R", here .. "/ci", project }, { timeout_ns = Child.FOREVER })).ok)
+  Fixture.driver_project(project)
   assert(Fs.write(candidate .. "/cosmic.tl", "invalid candidate source"))
   assert(Fs.write(candidate .. "/build/boot.tl", "invalid bootstrap source"))
   local script = ([=[

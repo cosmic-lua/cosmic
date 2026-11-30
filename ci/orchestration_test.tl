@@ -112,11 +112,8 @@ end
 
 local function command(tmp: string): {string}, string
   local host = assert(Proc.executable())
-  local here = assert(Fs.absolute("."))
   local project = tmp .. "/driver-project"
-  assert(Fs.mkdirs(project))
-  assert(assert(Child.run({ "/bin/cp", "-R", here .. "/ci", project }, { timeout_ns = Child.FOREVER })).ok)
-  return { host, project .. "/ci/driver.tl" }, project
+  return { host, Fixture.driver_project(project) }, project
 end
 
 --- Synthetic candidates keep their selected physical output layout. The resolver is a script the pinned release runs

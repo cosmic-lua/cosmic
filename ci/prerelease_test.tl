@@ -1042,8 +1042,7 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   -- The tool this test runs on, as the lanes' product: the driver runs what it releases.
   local r = repo(tmp, read(host))
   local project = tmp .. "/driver-project"
-  assert(Fs.mkdirs(project))
-  assert(Fs.copy_tree(assert(Fs.absolute("ci")), project .. "/ci"))
+  Fixture.driver_project(project)
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
     PRODUCTS = tmp .. "/staged-products",
     RELEASE = tmp .. "/driver-release",
