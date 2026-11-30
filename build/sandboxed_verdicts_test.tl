@@ -420,6 +420,55 @@ local function tool_project(tmp: string): function(string), function(string): st
   return rebuild, function(wanted: string): string return ran(wanted) end
 end
 
+--- A host program is its own core, which a start of it as a cosmic child
+--- grants `rx` to start, as it grants a relaunched core, and which the
+--- layer the child boots under leaves out, unless the policy runs it
+--- again: so a sandboxed worker of a host program whose test does not
+--- declare `tool` reads none of the modules it carries, at its name or
+--- through /proc/self/exe. Asked of the host program itself, which is
+--- what such a start is of; told by [`Child.layers`], since a worker
+--- started here finds the program beneath its scratch directory's name,
+--- which it may read.
+local function test_a_host_program_drops_its_own_file_at_boot(tmp: string)
+  if assert(sys.uname()).sysname == "Darwin" then
+    Test.skip("a Seatbelt profile holds a child on macOS, which has no layers to tell")
+  end
+  local program = tmp .. "/host/cosmic"
+  assert(Fs.mkdirs(tmp .. "/host"))
+  rebuilt(tmp, program, "SELECT 1")
+  local said = tmp .. "/layers.out"
+  local fd = assert(Fs.open_write(said))
+  local result, trouble = Child.run({ program, "-e", [[
+local Child = require("cosmic.child")
+local Proc = require("cosmic.proc")
+local program = Proc.executable()!
+local here = program:match("^(.*)/[^/]*$")!
+for _, dir in ipairs({ "/dev/null", here }) do
+  local letters = if dir == "/dev/null" then "r" else "rx" end
+  local layers = Child.layers({ program, "-e", "" }, { policy = { grants = { { path = dir, letters = letters } } },
+    timeout_ns = Child.FOREVER })!
+  local start, boot: mut {string}, mut {string} = {}, {}
+  for _, grant in ipairs(layers.landlock) do start[#start + 1] = grant.path .. "=" .. grant.letters end
+  for _, grant in ipairs(layers.boot) do boot[#boot + 1] = grant.path .. "=" .. grant.letters end
+  print(if dir == "/dev/null" then "plain" else "reruns" end, "start: " .. table.concat(start, " "), "boot: " .. table.concat(boot, " "))
+end
+]] }, { timeout_ns = Clock.seconds(60), stdout = fd, stderr = fd })
+  assert(Fs.close(fd))
+  local text = assert(Fs.read(said))
+  assert(result ~= nil and result.ok, tostring(trouble) .. text)
+  local real = assert(sys.realpath(program))
+  local plain = assert(text:match("plain[^\n]*"), text)
+  local reruns = assert(text:match("reruns[^\n]*"), text)
+  local given = real .. "=rx"
+  local start, boot = plain:match("start: (.-)%sboot: (.*)$")
+  assert(start ~= nil and boot ~= nil, plain)
+  assert(start:find(given, 1, true), "the start does not run the program: " .. plain)
+  assert(boot ~= "" and not boot:find(real, 1, true), "the boot layer keeps the program: " .. plain)
+  local _, kept = reruns:match("start: (.-)%sboot: (.*)$")
+  assert(kept ~= nil, reruns)
+  assert(kept:find(given, 1, true), "a policy that runs the program again lost it at boot: " .. reruns)
+end
+
 --- A test that declares `tool` stands across a rebuild of the tool that
 --- moved only `boot_hash` and `projected` -- what an edit to nothing a
 --- binary carries moves, as a boot after a comment in a test does; so

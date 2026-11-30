@@ -397,6 +397,16 @@ local function shown_by(path: string, reads: {string}, at: {string:string}): boo
   return false
 end
 
+--- Whether `core` is `program`'s own file, as a host program's core is:
+--- nil where either is not there to say.
+local function own_core(core: string, program: string?): boolean?
+  if program == nil then return nil end
+  local a, _ = sys.stat(core)
+  local b, _ = sys.stat(program)
+  if a == nil or b == nil then return nil end
+  return a.dev == b.dev and a.ino == b.ino
+end
+
 --- The name a sandboxed worker of the tree at `root` has this program
 --- by, where the program is a portable artifact ([`Proc.relaunch`] names
 --- its artifact's path, which the worker's startup takes as it is
@@ -515,7 +525,17 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- The projection the run was made of, which is the build directory's
   -- cosmic.db but for a run that writes its own beside it (`projection`).
   local store = projection or layout.projection
-  local base = confine.worker_unveil(nil, scratch, false, effective.tool and not own_program, store)
+  -- A worker runs the program again where its module declares `tool`,
+  -- or `lua` or `nests`, whose worker runs its core on a sealed database
+  -- or, where the program is a host program and its own core, the
+  -- program whole ([`build.test_key`]'s `tool_use`); and one that cannot
+  -- be held from running it (`forbiddable`), whose key holds the program
+  -- as one that declares `tool`. Any other is held from running it, and
+  -- given no host program to read: its database is what its key does
+  -- not hold.
+  local runs_core = effective.tool or effective.lua == true or effective.nests == true or
+    not test_sandbox.forbiddable(test_sandbox.cache_writes(effective, environment), confine.itself())
+  local base = confine.worker_unveil(nil, scratch, false, effective.tool and not own_program, store, runs_core)
   local reads: mut {string} = {}
   local at: mut {string:string} = {}
   local seen: mut {string:boolean} = {}
@@ -556,7 +576,9 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     if executable ~= nil and effective.tool then runs[executable] = true end
     if launched ~= nil then
       local relaunched = assert(launched.argv[1], "Proc.relaunch's argv leads with the program it starts")
-      runs[relaunched] = true
+      -- A host program is its own core: one withheld (`runs_core`) is
+      -- not run either, which would keep it in the worker's boot layer.
+      if runs_core or own_core(relaunched, executable) == false then runs[relaunched] = true end
     end
   end
   for _, path in ipairs(base.reads) do
