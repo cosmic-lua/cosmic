@@ -428,8 +428,9 @@ local function test_an_unveiled_child_takes_up_to_the_most_paths_and_no_more(tmp
   local function run(reads: {string}, report: integer): integer?, string, integer
     local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
     local last = assert(reads[#reads])
-    return process.spawn(probe, { probe, "first-and-last", many .. "/f1", last },
+    local pid, trouble, errno, _ = process.spawn(probe, { probe, "first-and-last", many .. "/f1", last },
       nil, tmp, nil, report, report, false, nil, sandbox)
+    return pid, trouble, errno
   end
   assert(process.UNVEIL_MAX > 400, "the limit is below the 400 paths this gives")
   for _, count in ipairs({ 400, process.UNVEIL_MAX }) do

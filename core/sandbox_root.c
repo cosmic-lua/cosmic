@@ -292,10 +292,11 @@ struct cosmic_mount_attr {
 #define COSMIC_MOVE_MOUNT_F_EMPTY_PATH 4
 #define COSMIC_MOVE_MOUNT_T_EMPTY_PATH 0x40
 
-/* `number`, an errno, as the failure of `stage` where `strict` asks for
- * stages. A failure already staged stays as it is. */
-static int staged (int strict, int stage, int number) {
-  if (!strict || number == 0 || number >> STAGE_SHIFT != 0) return number;
+/* `number`, an errno, as the failure of `stage`, which the status pipe
+ * carries to `spawn` whether or not the start is strict. A failure
+ * already staged stays as it is. */
+static int staged (int stage, int number) {
+  if (number == 0 || number >> STAGE_SHIFT != 0) return number;
   return (stage << STAGE_SHIFT) | number;
 }
 
@@ -446,7 +447,7 @@ static int relay_listeners (int channel, const int *ports) {
     if (fds[i] >= 0) close(fds[i]);
   }
   close(channel);
-  return staged(1, STAGE_RELAY, number);
+  return staged(STAGE_RELAY, number);
 }
 
 /* Whether this process is in a user namespace other than the host's:
@@ -542,7 +543,7 @@ static int drop_capabilities (void) {
 static int place_proc (const char *target, int *own, int strict) {
   *own = mount("proc", target, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "subset=pid") == 0;
   if (*own) return 0;
-  if (strict) return staged(1, STAGE_PROC, errno);
+  if (strict) return staged(STAGE_PROC, errno);
   if (errno != EPERM && errno != EINVAL) return errno;
   if (mount("/proc", target, NULL, MS_BIND | MS_REC, NULL) != 0) return errno;
   struct cosmic_mount_attr attr = { COSMIC_MOUNT_ATTR_RDONLY, 0, 0, 0 };
@@ -600,7 +601,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
   *own = 0;
   /* A private writable tmpfs needs a mapped owner. Refuse before an
    * unmapped child's root leaves directories on its host backing. */
-  if ((noexec_scratch || strict) && !mapped) return strict ? staged(1, STAGE_ROOT, EPERM) : EPERM;
+  if ((noexec_scratch || strict) && !mapped) return strict ? staged(STAGE_ROOT, EPERM) : EPERM;
   if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return errno;
   /* A tmpfs of this namespace takes no file from a user it does not
    * map: an unmapped one builds on `root` itself, which its parent's
@@ -696,7 +697,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       struct stat shown;
       if (stat(target, &shown) != 0) return errno;
       if (S_ISDIR(shown.st_mode) || (S_ISSOCK(shown.st_mode) && !unix_ok[i]))
-        return staged(1, STAGE_KIND, ESTALE);
+        return staged(STAGE_KIND, ESTALE);
     }
   }
   for (int i = 0; i < count; i++) {
@@ -759,7 +760,7 @@ static int mount_proc_only (int *own) {
  * listeners if it has a channel for them ([`relay_listeners`]); then it
  * gives up every capability they gave it. It keeps the host's pid namespace, as it
  * keeps the host's filesystem and /proc with it. 0, or an errno. */
-static int go_offline (int unmap_root, const char *uid_map, const char *gid_map, int strict,
+static int go_offline (int unmap_root, const char *uid_map, const char *gid_map,
                        int relayed, const int *relay_ports) {
   int number = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNET) == 0 ? 0 : errno;
   int mapped = 1;
@@ -770,11 +771,11 @@ static int go_offline (int unmap_root, const char *uid_map, const char *gid_map,
    * comes of it, is closed here where it is never reached. */
   if (number != 0) {
     if (relayed >= 0) close(relayed);
-    return staged(strict, STAGE_NAMESPACE, number);
+    return staged(STAGE_NAMESPACE, number);
   }
   if (relayed >= 0) number = relay_listeners(relayed, relay_ports);
   if (number == 0) number = drop_capabilities();
-  return staged(strict, STAGE_NAMESPACE, number);
+  return staged(STAGE_NAMESPACE, number);
 }
 #endif
 
@@ -949,7 +950,7 @@ static _Noreturn void run_program (const struct spawn_plan *plan, const int *pin
   /* Without a promises filter, one that holds truncation alone, where the
    * ruleset does not (core/promises.h's `cosmic_truncation_apply`). */
   else if (!failure && confined >= 0 && (plan->held & COSMIC_HELD_TRUNCATE) == 0)
-    failure = staged(1, STAGE_TRUNCATION, cosmic_truncation_apply());
+    failure = staged(STAGE_TRUNCATION, cosmic_truncation_apply());
   if (!failure) execve(plan->path, plan->argv, plan->envp);
   if (!failure) failure = errno;
   report_child_error(status_fd, failure);
@@ -1059,9 +1060,9 @@ static _Noreturn int start_program (void *argument) {
   }
   int own_proc = 0;
   if (!failure && plan->proc_only) {
-    failure = staged(plan->strict, STAGE_ROOT, mount_proc_only(&own_proc));
+    failure = staged(STAGE_ROOT, mount_proc_only(&own_proc));
   } else if (!failure) {
-    failure = staged(plan->strict, STAGE_ROOT,
+    failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
                                 plan->idmap_fds,
@@ -1304,7 +1305,7 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
     failure = idmapped_tree(plan, plan->resolved_paths[i], top, &plan->idmap_fds[i]);
     if (failure) {
       *plan->idmap_failed = i;
-      failure = staged(plan->strict, STAGE_IDMAP, failure);
+      failure = staged(STAGE_IDMAP, failure);
     }
   }
   if (!failure && plan->dropping) {
@@ -1323,7 +1324,7 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
     }
   }
   if (!failure && syscall(SYS_unshare, flags) != 0)
-    failure = staged(plan->strict, STAGE_NAMESPACE, errno);
+    failure = staged(STAGE_NAMESPACE, errno);
   if (helper > 0) {
     char byte = failure ? 0 : 1;
     ssize_t put = write(outside.tell, &byte, 1);
@@ -1334,15 +1335,15 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
     pid_t reaped;
     while ((reaped = waitpid(helper, &ignored, 0)) < 0 && errno == EINTR) {}
     if (reaped < 0 && !failure) failure = errno;
-    if (!failure) failure = outside.error;
+    if (!failure) failure = staged(STAGE_NAMESPACE, outside.error);
   }
   if (outside.proc >= 0) close(outside.proc);
   if (outside.told >= 0) close(outside.told);
   if (outside.tell >= 0) close(outside.tell);
   if (!failure && !plan->dropping)
-    failure = staged(plan->strict, STAGE_NAMESPACE,
+    failure = staged(STAGE_NAMESPACE,
                      map_ids(plan->unmap_root, plan->uid_map, plan->gid_map, &start.mapped));
-  if (!failure && plan->offline) failure = staged(plan->strict, STAGE_NAMESPACE, loopback_up());
+  if (!failure && plan->offline) failure = staged(STAGE_NAMESPACE, loopback_up());
   /* The channel is [`relay_listeners`]'s to close, and closed here where
    * a step before it failed. */
   if (relayed >= 0) {
@@ -1469,7 +1470,7 @@ _Noreturn int spawn_child (void *argument) {
    * and mounting, which Landlock and the promises filter would refuse. */
   if (plan->unveiling) start_unveiled(plan, pinned, confined, relayed, status_fd);
   if (plan->offline && (failure = go_offline(plan->unmap_root, plan->uid_map, plan->gid_map,
-                                              plan->strict, relayed, plan->relay_ports)) != 0) {
+                                              relayed, plan->relay_ports)) != 0) {
     report_child_error(status_fd, failure);
     _exit(127);
   }
