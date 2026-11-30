@@ -77,8 +77,6 @@ local function test_call_with_descriptors_refuses_a_missing_path(tmp: string)
   assert(assert(Fs.status(tmp .. "/logs/missing.out")).exists ~= true, "a child started anyway")
 end
 
---- A child a fixture starts compiles cold, whatever cache the fixture's
---- own run shares, unless the fixture says otherwise.
 --- The driver's project holds its namespace but the namespace's own
 --- tests: the fixtures and testdata beneath are copied whole.
 local function test_a_driver_project_leaves_out_the_namespaces_tests(tmp: string)
@@ -101,6 +99,8 @@ local function test_a_driver_project_leaves_out_the_namespaces_tests(tmp: string
   assert(assert(Fs.status(tmp .. "/project/ci/driver_test.tl")).exists ~= true, "the namespace's test was copied")
 end
 
+--- A child a fixture starts compiles cold, whatever cache the fixture's
+--- own run shares, unless the fixture says otherwise.
 local function test_a_fixtures_children_take_no_shared_compiles()
   assert(Fixture.environment()["COSMIC_BUILD_CACHE"] == "0",
     "a fixture's child takes the fixture's shared compiles")
