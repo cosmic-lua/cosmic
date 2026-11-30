@@ -12,11 +12,12 @@ local record regex
     -- negative counts from the end; 1 by default). Raises on a text of
     -- 2 GiB or more.
     test: function(Program, text: string, init?: integer): boolean
-    -- The first match at or after byte `init`, or nil: the start and
-    -- stop (1-based, inclusive) of the match and of each group, 0 for
-    -- both of a group that took no part. An empty match at the 0-based
-    -- offset `after` is passed over (-1, the default, passes over none).
-    exec: function(Program, text: string, init?: integer, after?: integer): {integer}?
+    -- The first match at or after byte `init`, or nil: its start and
+    -- stop (1-based, inclusive) and, where the pattern has groups, the
+    -- start and stop of each group from group 1, 0 for both of a group
+    -- that took no part. An empty match at the 0-based offset `after` is
+    -- passed over (-1, the default, passes over none).
+    exec: function(Program, text: string, init?: integer, after?: integer): integer?, integer, {integer}?
   end
 
   -- The program of `pattern` under `flags` (any of i, m, s, x), its
