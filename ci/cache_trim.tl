@@ -2,6 +2,7 @@
 --- The driver owns formats; incomplete reports withhold save outputs.
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Launch = require("ci.launch")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
@@ -203,6 +204,11 @@ end
 local function invoke(request: CacheTrim.Request): Invoked
   local start, why = Proc.relaunch()
   if start == nil then return { trouble = tostring(why) } end
+  local cosmic = Launch.cosmic()
+  if cosmic ~= nil then
+    -- A host program of the driver relaunches itself, not cosmic.
+    start = { argv = { cosmic }, env = {}, fds = {}, cwd = start.cwd }
+  end
   local argv: mut {string} = {}
   for _, word in ipairs(start.argv) do
     argv[#argv + 1] = word

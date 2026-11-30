@@ -1,7 +1,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
-local Fixture = require("ci.fixture")
+local DriverFixture = require("ci.driver_fixture")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local Maps = require("ci.maps")
@@ -347,14 +347,15 @@ local function test_execute_reports_a_core_it_cannot_execute(tmp: string)
 end
 
 --- The driver's commands read their context from the environment: the
---- driver runs in a project of its own, as orchestration_test's do.
-local function driver_project(tmp: string): string, string, string
+--- driver runs in a project of its own, as orchestration_test's do, as
+--- the program [`DriverFixture.placed`] builds.
+local function driver_project(tmp: string): string, string
   local project = tmp .. "/driver-project"
-  return assert(Proc.executable()), Fixture.driver_project(project), project
+  return DriverFixture.placed(project), project
 end
 
 local function test_driver_commands_read_the_environment(tmp: string)
-  local executable, script, project = driver_project(tmp)
+  local driver, project = driver_project(tmp)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "1")
   assert(Fs.mkdirs(temp))
@@ -362,14 +363,14 @@ local function test_driver_commands_read_the_environment(tmp: string)
   -- The job's own GITHUB_* and RUNNER_TEMP, under CI, are replaced.
   local env = Maps.with(Env.all(), { GITHUB_WORKSPACE = root, RUNNER_TEMP = temp,
     GITHUB_STEP_SUMMARY = summary, FUZZ_SEED = "11", FUZZ_ITERS = "2" })
-  local fuzz = assert(Child.run({ executable, script, "fuzz" },
+  local fuzz = assert(Child.run({ driver, "fuzz" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "capture", stderr = "capture" }))
   assert(fuzz.code == 1, (fuzz.stdout or "") .. (fuzz.stderr or ""))
   assert((fuzz.stdout or ""):find("env: 11 2 0 1200 ", 1, true), fuzz.stdout)
   local text = read(summary)
   assert(text:sub(1, #Fuzz.header("11", "2")) == Fuzz.header("11", "2"))
   assert(text:find("fuzz-inputs-11 artifact", 1, true), text)
-  local cancelled = assert(Child.run({ executable, script, "fuzz-cancelled" },
+  local cancelled = assert(Child.run({ driver, "fuzz-cancelled" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "capture", stderr = "capture" }))
   assert(cancelled.ok, (cancelled.stdout or "") .. (cancelled.stderr or ""))
   local said = Fuzz.cancelled_summary(Fuzz.tail(temp .. "/fuzz.out"), Fuzz.scan(pieces(read(temp .. "/fuzz.out"), 65536)))
@@ -378,7 +379,7 @@ local function test_driver_commands_read_the_environment(tmp: string)
   -- log says the same.
   assert(cancelled.stdout == said, cancelled.stdout)
   assert(Fs.remove(temp .. "/fuzz.out"))
-  assert(assert(Child.run({ executable, script, "fuzz-cancelled" },
+  assert(assert(Child.run({ driver, "fuzz-cancelled" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "null", stderr = "null" })).ok,
     "fuzz-cancelled refused a run that kept no output")
 end
@@ -399,14 +400,14 @@ end
 --- stdout (the job's log) in `<tmp>/log`.
 local function start_fuzz(tmp: string, body: {string},
                           extra?: {string:string}): Child.Handle, string, string
-  local executable, script, project = driver_project(tmp)
+  local driver, project = driver_project(tmp)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "0", body)
   assert(Fs.mkdirs(temp))
   local env = Maps.with(Maps.with(Env.all(), { GITHUB_WORKSPACE = root, RUNNER_TEMP = temp,
     GITHUB_STEP_SUMMARY = tmp .. "/summary.md" }), extra or {})
   local log_fd = assert(Fs.open_write(tmp .. "/log"))
-  local handle, trouble = Child.start({ executable, script, "fuzz" },
+  local handle, trouble = Child.start({ driver, "fuzz" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = log_fd, stderr = "null" })
   assert(Fs.close(log_fd))
   assert(handle, trouble)

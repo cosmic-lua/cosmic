@@ -7,6 +7,7 @@ local CiWorkflow = require("ci.ci_workflow")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local Capabilities = require("ci.capabilities")
+local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -107,13 +108,13 @@ local function lacks(path: string, text: string)
   assert(said:find(text, 1, true) == nil, path .. ": holds " .. text .. ":\n" .. said)
 end
 
---- `driver.tl` runs on a copy of `ci/` in a project of its own, as CI stages it, never in the tree: the tree's own
---- run holds its build database while tests run.
+--- The driver runs on a copy of `ci/` in a project of its own, as CI stages it, never in the tree: the tree's own
+--- run holds its build database while tests run. It runs as the program [`DriverFixture.placed`] builds of the
+--- modules this test compiled, not compiled again from the copy.
 
 local function command(tmp: string): {string}, string
-  local host = assert(Proc.executable())
   local project = tmp .. "/driver-project"
-  return { host, Fixture.driver_project(project) }, project
+  return { DriverFixture.placed(project) }, project
 end
 
 --- Synthetic candidates keep their selected physical output layout. The resolver is a script the pinned release runs
