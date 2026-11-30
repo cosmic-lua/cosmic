@@ -62,7 +62,7 @@ local Child = require("cosmic.child")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
-Test.policy { grants = { { path = "bin/probe", letters = "r" } } }
+Test.policy { grants = { { path = "bin/probe", letters = "rx" } } }
 
 local held: mut {Child.Handle} = {}
 local function test_hangs()

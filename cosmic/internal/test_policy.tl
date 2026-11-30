@@ -21,7 +21,7 @@ local record test_policy
     --- A host to reach. Refused: no test reaches a host but loopback.
     mut connect?: string
     --- What the test may do there: letters of "rwxcu". Only "r" takes
-    --- effect so far.
+    --- effect so far, and "rx" on a path of the tree: one the tests run.
     mut letters?: string
     --- The host's path where it differs from `path`. Not yet taken.
     mut from?: string
@@ -52,7 +52,8 @@ local record test_policy
     --- kernel's process information, every process's entries).
     mut profiles?: {string}
     --- The paths the tests read: a grant of "r" on a path of the tree is
-    --- a read of it, on an absolute path a host file.
+    --- a read of it, on an absolute path a host file. A grant of "rx" on a
+    --- path of the tree is a read the tests may run too (`runs`).
     mut grants?: {Grant}
     --- How far the worker is isolated. Not yet taken.
     mut isolate?: {string}
@@ -99,6 +100,8 @@ local record test_policy
   --- [`Test.Needs`], a list empty and a flag false where it says none.
   record Declared
     reads: {string}
+    --- The paths of `reads` granted "rx": the ones the tests may run.
+    runs: {string}
     host: {string}
     env: {string}
     network: {string}
@@ -232,12 +235,13 @@ end
 local PROMISES <const>: {string:boolean} = { nest = true, fork = true, jit = true, fattr = true }
 
 --- What `policy` stands for, or nil and why, naming the field: reads of
---- the tree and host files (grants of "r"), the variables, loopback
+--- the tree and host files (grants of "r"), runs of the tree (grants of
+--- "rx" on a path of it), the variables, loopback
 --- addresses, the program (profile "cosmic": `lua`; with the grant of
 --- o/bin, `tool`), the system (profile "system"), /proc (profile
 --- "proc", in `host`) and nesting (the grant `{ calls = "nest" }`). What it cannot say is
 --- refused rather than accepted as a declaration that moves no key:
---- `isolate`, `limits`, and a grant of more than "r" or from another path.
+--- `isolate`, `limits`, and a grant of other letters or from another path.
 --- A `connect` grant is refused outright, and a field of the sandbox's
 --- `setup` is no field here. `cache_fault`, where given,
 --- says why a cache's name is none (the build knows the names; a worker
@@ -249,6 +253,7 @@ local PROMISES <const>: {string:boolean} = { nest = true, fork = true, jit = tru
 function test_policy.declared(policy: test_policy.Policy,
                               cache_fault?: function(name: string): string): test_policy.Declared?, string
   local reads: mut {string} = {}
+  local runs: mut {string} = {}
   local host: mut {string} = {}
   local caches: mut {string} = {}
   local parent: mut {string} = {}
@@ -310,12 +315,17 @@ function test_policy.declared(policy: test_policy.Policy,
       parent[#parent + 1] = above
     else
       if grant.from ~= nil then return nil, at .. ".from " .. NOT_YET end
-      if letters ~= "r" then
+      local absolute = path:sub(1, 1) == "/"
+      if letters == "rx" and absolute then
+        return nil, at .. ".letters \"rx\" is for a path of the tree: a host file the tests " ..
+          "read, \"r\", they may start already"
+      elseif letters ~= "r" and letters ~= "rx" then
         return nil, at .. ".letters \"" .. letters .. "\" " .. NOT_YET ..
-          "; a test reads, with \"r\", what it declares"
+          "; a test reads, with \"r\", what it declares, and runs, with \"rx\", a path of the tree"
       end
-      local list = if path:sub(1, 1) == "/" then host else reads end
+      local list = if absolute then host else reads end
       list[#list + 1] = path
+      if letters == "rx" then runs[#runs + 1] = path end
     end
   end
   if #(policy.isolate or {}) > 0 then return nil, "isolate " .. NOT_YET end
@@ -350,7 +360,7 @@ function test_policy.declared(policy: test_policy.Policy,
   end
   if proc then host[#host + 1] = "/proc" end
   return {
-    reads = reads, host = host, env = policy.env or {}, network = policy.loopback or {}, caches = caches,
+    reads = reads, runs = runs, host = host, env = policy.env or {}, network = policy.loopback or {}, caches = caches,
     parent = parent, requires = policy.requires or {}, tool = cosmic and bin, lua = lua, nests = nests,
     noexec = noexec, store = store, system = system, cpu_features = policy.cpu_features == true,
     store_text = policy.store_text == true, timeout = timeout,

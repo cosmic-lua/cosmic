@@ -203,7 +203,7 @@ Test.policy {
   grants = {
     { path = "suite/data.txt", letters = "r" },
     { path = "suite/later.txt", letters = "r" },
-    { path = "bin/probe", letters = "r" },
+    { path = "bin/probe", letters = "rx" },
     { path = "o/cosmic.db", letters = "r" },
   },
 }
@@ -219,7 +219,7 @@ end
 local Child = require("cosmic.child")
 local Test = require("cosmic.test")
 
-Test.policy { grants = { { path = "bin/probe", letters = "r" } } }
+Test.policy { grants = { { path = "bin/probe", letters = "rx" } } }
 
 local function test_child_reads_the_closure_store()
   assert(assert(Child.run({ "bin/probe", "exit", "0" }, { timeout_ns = Child.FOREVER })).ok)

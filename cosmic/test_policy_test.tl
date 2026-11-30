@@ -59,6 +59,12 @@ local SAME: {Same} = {
     policy = 'Test.policy { grants = { { path = "a", letters = "r" }, ' ..
       '{ path = "/etc/hosts", letters = "r" }, { path = "b", letters = "r" } } }',
   },
+  -- A grant of "rx" on a path of the tree is a read the tests run too.
+  {
+    needs = '{ reads = { "a", "bin/run.sh" }, runs = { "bin/run.sh" } }',
+    policy = 'Test.policy { grants = { { path = "a", letters = "r" }, ' ..
+      '{ path = "bin/run.sh", letters = "rx" } } }',
+  },
   { needs = "{ system = true }", policy = 'Test.policy { profiles = { "system" } }' },
   -- The profile alone is the program held to the module's closure; with the
   -- grant of o/bin, which the program is in, it is the program itself.
@@ -229,8 +235,10 @@ local function test_a_policy_with_no_needs_is_refused()
       says = "test.policy: grants[1].path /cache/nope: no cache nope; the caches are bootstrap, zig" },
     { call = 'Test.policy { grants = { { path = "d", letters = "rwc" } } }',
       says = 'test.policy: grants[1].letters "rwc" is not yet taken' },
-    { call = 'Test.policy { grants = { { path = "d", letters = "rx" } } }',
-      says = 'test.policy: grants[1].letters "rx" is not yet taken' },
+    { call = 'Test.policy { grants = { { path = "/bin/d", letters = "rx" } } }',
+      says = 'test.policy: grants[1].letters "rx" is for a path of the tree' },
+    { call = 'Test.policy { grants = { { path = "d", letters = "rwx" } } }',
+      says = 'test.policy: grants[1].letters "rwx" is not yet taken' },
     { call = 'Test.policy { grants = { { path = "d", letters = "r", from = "/e" } } }',
       says = "test.policy: grants[1].from is not yet taken" },
     { call = 'Test.policy { grants = { { path = "d", letters = "wr" } } }',
