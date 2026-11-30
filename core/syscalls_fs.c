@@ -97,7 +97,7 @@ static void push_field (lua_State *L, const char *name, lua_Integer value) {
   lua_setfield(L, -2, name);
 }
 
-static void push_stat (lua_State *L, const struct stat *st) {
+void cosmic_push_stat (lua_State *L, const struct stat *st) {
   lua_createtable(L, 0, 14);
   push_field(L, "size", (lua_Integer)st->st_size);
   push_field(L, "mode", (lua_Integer)st->st_mode);
@@ -711,7 +711,7 @@ COSMIC_SYSCALL(fstat, 1) {
   if (fstat(fd, &st) != 0) {
     return cosmic_fail(L, errno);
   }
-  push_stat(L, &st);
+  cosmic_push_stat(L, &st);
   return 1;
 }
 
@@ -722,7 +722,7 @@ COSMIC_SYSCALL(stat, 1) {
   if (stat(path, &st) != 0) {
     return cosmic_fail(L, errno);
   }
-  push_stat(L, &st);
+  cosmic_push_stat(L, &st);
   return 1;
 }
 
@@ -733,7 +733,7 @@ COSMIC_SYSCALL(lstat, 1) {
   if (lstat(path, &st) != 0) {
     return cosmic_fail(L, errno);
   }
-  push_stat(L, &st);
+  cosmic_push_stat(L, &st);
   return 1;
 }
 
@@ -924,7 +924,7 @@ COSMIC_SYSCALL(fstatat, 2) {
   if (name == NULL || !one_name(name)) return cosmic_fail(L, EINVAL);
   struct stat st;
   if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return cosmic_fail(L, errno);
-  push_stat(L, &st);
+  cosmic_push_stat(L, &st);
   return 1;
 }
 

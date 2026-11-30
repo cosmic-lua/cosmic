@@ -1189,6 +1189,48 @@ static int store_trusted_database (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* Private capability handed only to the trusted build.artifact and
+ * cosmic.store chunks: the whole file the running program was started
+ * from, read from the retained descriptor -- `size`, `mode`, `dev`, `ino`, `mtime`,
+ * `mtime_ns`, `ctime` and `ctime_ns` from an fstat of it, and its `bytes`
+ * where `bytes` is true. Nil and why where no portable descriptor is
+ * retained (a split start or a native start), which a caller meets by
+ * reading the path it has. */
+static int store_trusted_file (lua_State *L) {
+  const struct cosmic_artifact *artifact = lua_touserdata(L, lua_upvalueindex(1));
+  bool want_bytes = lua_toboolean(L, 1);
+  struct stat st;
+  if (artifact == NULL || artifact->fd < 0 || artifact->split || fstat(artifact->fd, &st) != 0 ||
+      !S_ISREG(st.st_mode)) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "no retained artifact to read the file of");
+    return 2;
+  }
+  if (st.st_size < 0 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "the retained artifact is too large");
+    return 2;
+  }
+  /* As `stat` shows the file, from the descriptor itself, so a file
+   * renamed over the program's path since startup is not what is
+   * described. */
+  cosmic_push_stat(L, &st);
+  if (want_bytes) {
+    luaL_Buffer buffer;
+    char *bytes = luaL_buffinitsize(L, &buffer, (size_t)st.st_size);
+    if (!cosmic_read_at(artifact->fd, bytes, (size_t)st.st_size, 0)) {
+      luaL_pushresultsize(&buffer, 0);
+      lua_pop(L, 2);
+      lua_pushnil(L);
+      lua_pushliteral(L, "the retained artifact cannot be read");
+      return 2;
+    }
+    luaL_pushresultsize(&buffer, (size_t)st.st_size);
+    lua_setfield(L, -2, "bytes");
+  }
+  return cosmic_succeeded(L);
+}
+
 /* The paths of the files the runtime holds open for the store, as a list:
  * each database the store searches, then its write-ahead log and its
  * shared-memory file, which SQLite opens beside it. These are the files
@@ -1253,6 +1295,9 @@ static int open_store_module (lua_State *L,
   lua_pushlightuserdata(L, (void *)artifact);
   lua_pushcclosure(L, store_trusted_database, 1);
   lua_setfield(L, -2, "trusted_database");
+  lua_pushlightuserdata(L, (void *)artifact);
+  lua_pushcclosure(L, store_trusted_file, 1);
+  lua_setfield(L, -2, "trusted_file");
   lua_remove(L, -2);
   return 1;
 }

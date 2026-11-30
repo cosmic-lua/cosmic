@@ -88,6 +88,19 @@ function artifact.trusted_core(): raw_store.Core?, string
   return trusted_store.trusted_core()
 end
 
+--- The file the running program was started from, from the descriptor
+--- startup retained -- never the path again, which a file renamed over it
+--- since would answer for: its identity and times, and its bytes where
+--- `bytes` is true. Nil and why where no portable descriptor is retained
+--- (a split start or a native start), which a caller meets by reading
+--- the path it has.
+function artifact.trusted_file(bytes: boolean): raw_store.ArtifactFile?, string
+  if trusted_store == nil then
+    return nil, "no retained portable artifact capability"
+  end
+  return trusted_store.trusted_file(bytes)
+end
+
 -- What every placeholder core begins with, which [`artifact.host_only`]
 -- looks for: the shebang and a comment no core of C holds.
 local placeholder_head = "#!/bin/sh\n# cosmic-host-only-placeholder-v1\n"
