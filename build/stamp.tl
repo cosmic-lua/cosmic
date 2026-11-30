@@ -47,6 +47,12 @@ local record stamp
   --- is returned under COSMIC_STAMPS=0.
   read: function(key: string, db?: Sqlite.Handle): string?
 
+  --- Each of `keys` that `db` holds of its own rows, by key; one it does
+  --- not hold is left out. Binding the stamps to the rows digests every
+  --- module, so it is done once for all of `keys`, where `read` does it
+  --- for each.
+  read_all: function(keys: {string}, db: Sqlite.Handle): {string:string}
+
   --- Whether the running binary's database carries stamps of its own
   --- rows, whatever COSMIC_STAMPS says: what tells a tool the code it
   --- carries stamped from one a stale tool wrote without
@@ -114,11 +120,19 @@ function stamp.carried(): boolean
   return is_bound
 end
 
+function stamp.read_all(keys: {string}, db: Sqlite.Handle): {string:string}
+  local out: mut {string:string} = {}
+  if not bound(db) then return out end
+  for _, key in ipairs(keys) do
+    local held = meta_of(db, key)
+    if held ~= nil and held ~= "" then out[key] = held end
+  end
+  return out
+end
+
 function stamp.read(key: string, db?: Sqlite.Handle): string?
   if db ~= nil then
-    if not bound(db) then return nil end
-    local held = meta_of(db, key)
-    return if held ~= "" then held else nil end
+    return stamp.read_all({ key }, db)[key]
   end
   if Env.read("COSMIC_STAMPS") == "0" then return nil end
   local read = own.read[key]

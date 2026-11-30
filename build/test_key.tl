@@ -1737,6 +1737,15 @@ end
 local walked_stamps <const>: {{key: string, walk: string}} = { { key = "stamp_coded", walk = CodeWalk.pipeline },
   { key = "stamp_analyzer", walk = CodeWalk.analyzer } }
 
+--- The keys of [`walked_stamps`], read of a program's database at once.
+local walked_keys <const>: {string} = (function(): {string}
+  local keys: mut {string} = {}
+  for _, walked in ipairs(walked_stamps) do
+    keys[#keys + 1] = walked.key
+  end
+  return keys
+end)()
+
 --- The stamps of [`walked_stamps`] that the sealed database `sealed` carries of the program's database `program`: each
 --- that `program` holds of its own rows ([`build.stamp`]'s `read`), where `sealed` holds the code of its walk as `program`
 --- does. That is each module the walk reaches, which both reach alike over their `imports`, with its source and by the
@@ -1780,9 +1789,10 @@ function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
     end
     return true
   end
+  local held: {string:string} = stamped or Stamp.read_all(walked_keys, program)
   local out: mut {{key: string, value: string}} = {}
   for _, walked in ipairs(walked_stamps) do
-    local value = if stamped ~= nil then stamped[walked.key] else Stamp.read(walked.key, program) end
+    local value = held[walked.key]
     if value ~= nil and held_alike(walked.walk) then
       out[#out + 1] = { key = walked.key, value = value }
     end
@@ -1880,13 +1890,8 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       end
       local stamped = program_stamps[sealing.program]
       if stamped == nil then
-        local read: mut {string:string} = {}
-        for _, walked in ipairs(walked_stamps) do
-          local value = Stamp.read(walked.key, program)
-          if value ~= nil then read[walked.key] = value end
-        end
-        program_stamps[sealing.program] = read
-        stamped = read
+        stamped = Stamp.read_all(walked_keys, program)
+        program_stamps[sealing.program] = stamped
       end
       local stamps = test_key.sealed_stamps(db, program, stamped)
       local _, _ = program:close()
