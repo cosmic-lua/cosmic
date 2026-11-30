@@ -350,7 +350,9 @@ local function test_readdir_lists_entries_without_dot_and_dot_dot(tmp: string)
   assert(sys.mkdir(tmp .. "/d/sub"))
   local entries = assert(sys.readdir(tmp .. "/d"))
   local count = 0
-  for _ in pairs(entries) do count = count + 1 end
+  for _ in pairs(entries) do
+    count = count + 1
+  end
   assert(count == 3, "three entries, got " .. tostring(count))
   assert(entries[".hidden"] == "file" and entries["a"] == "file")
   assert(entries["sub"] == "dir", "each entry says what it is")
@@ -619,7 +621,9 @@ local function test_a_child_is_handed_only_the_descriptors_asked_for(tmp: string
   local status = assert(process.waitpid(pid, false))
   assert(status.code == 0, tostring(status.code))
   assert(assert(sys.pread(report, 64, 0)) == "handed\nkept\n")
-  for _, fd in ipairs({ below, handed, kept, above, report }) do sys.close(fd) end
+  for _, fd in ipairs({ below, handed, kept, above, report }) do
+    sys.close(fd)
+  end
 end
 
 --- A program named by a relative path is found from the directory its
@@ -902,6 +906,29 @@ local function test_getuid_owns_what_the_process_creates(tmp: string)
   assert(st.uid == sys.getuid(), tostring(st.uid) .. " " .. tostring(sys.getuid()))
 end
 
+--- The effective user and group are those /proc/self/status lists second
+--- (its Uid and Gid lines), and are the real ones for a program that is not
+--- setuid or setgid; where there is no such file, each is at least an id.
+local function test_geteuid_and_getegid_answer_the_effective_ids()
+  local uid, gid = sys.geteuid(), sys.getegid()
+  assert(math.type(uid) == "integer" and uid >= 0, tostring(uid))
+  assert(math.type(gid) == "integer" and gid >= 0, tostring(gid))
+  local status = read_file("/proc/self/status")
+  if status == "" then Test.skip("this host has no /proc/self/status to read the ids from") end
+  assert(status:match("\nUid:%s+%d+%s+(%d+)") == tostring(uid), status)
+  assert(status:match("\nGid:%s+%d+%s+(%d+)") == tostring(gid), status)
+end
+
+--- The parent is a process other than this one, and is the pid the
+--- kernel lists as PPid where there is a /proc.
+local function test_getppid_names_the_parent_process()
+  local parent = sys.getppid()
+  assert(math.type(parent) == "integer" and parent >= 0 and parent ~= sys.getpid(), tostring(parent))
+  local status = read_file("/proc/self/status")
+  if status == "" then Test.skip("this host has no /proc/self/status to read the parent from") end
+  assert(status:match("\nPPid:%s+(%d+)") == tostring(parent), status)
+end
+
 --- The real group and the supplementary groups are those Linux's
 --- /proc/self/status lists (its Gid line's first, its Groups line, each
 --- in its own order); where there is no such file, each is at least an
@@ -921,7 +948,9 @@ local function test_getgid_and_getgroups_answer_the_groups_the_process_runs_with
     listed[#listed + 1] = group
   end
   local answered: mut {string} = {}
-  for i, group in ipairs(groups) do answered[i] = tostring(group) end
+  for i, group in ipairs(groups) do
+    answered[i] = tostring(group)
+  end
   assert(table.concat(answered, " ") == table.concat(listed, " "),
     table.concat(answered, " ") .. " | " .. table.concat(listed, " "))
 end
@@ -1043,7 +1072,9 @@ end
 local function test_sandbox_inits_lists_the_inits_still_running()
   local before = process.sandbox_inits()
   assert(type(before) == "table")
-  for _, pid in ipairs(before) do assert(math.type(pid) == "integer" and pid > 0) end
+  for _, pid in ipairs(before) do
+    assert(math.type(pid) == "integer" and pid > 0)
+  end
   local names = assert(sys.uname())
   if names.sysname ~= "Linux" then assert(#before == 0) end
 end
@@ -1225,7 +1256,9 @@ local class Restored
   limits: sys.Limits
 
   function __close(self)
-    for _, fd in ipairs(self.fds) do sys.close(fd) end
+    for _, fd in ipairs(self.fds) do
+      sys.close(fd)
+    end
     assert(sys.setrlimit(sys.RLIMIT_NOFILE, self.limits.soft, self.limits.hard))
   end
 end

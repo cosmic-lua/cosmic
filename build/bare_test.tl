@@ -1,9 +1,8 @@
 --- What the bare verbs share (build/bare.tl): the complaint prefix, the
 --- exit codes, a lost write, the escape of a control byte, the redaction
 --- of a URL.
--- TODO: no test gives standard input a terminal, so none sees a verb
--- refuse to read one; a verb's tool test would start it on a pty once
--- cosmic.sys carries openpty.
+-- A verb refusing a terminal on standard input is tested through a pty in
+-- test/terminal/pty.tl.
 
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
