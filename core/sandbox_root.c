@@ -171,16 +171,22 @@ static int open_unlinked_directory (int dir, const char *name) {
  * is refused with ELOOP: a name placed beneath a path bound from the
  * host (`at`) could otherwise lead out through a link there, and make
  * a file where the host has the link's target. `target` is written
- * into and put back. 0, or an errno.
- * TODO: bind through the descriptor of the place made (a mount of
- * /proc/self/fd/<n>) rather than its name again, so a link a host
+ * into and put back. 0, with the place held in an O_PATH descriptor in
+ * *held, which the caller closes, or an errno. A bind goes onto that
+ * descriptor ([`held_name`]), not onto the name again, so a link a host
  * process puts on the way between this walk and the mount is not
- * followed either. */
-static int make_target (char *target, size_t skip, int directory) {
-  char held = target[skip];
+ * followed either.
+ * TODO: set the mount's attributes (read-only, noexec) and judge what it
+ * shows through the descriptor of the mount itself, from an open_tree
+ * clone moved onto `held`, rather than by the name again: a link put on
+ * the way after the bind can only send them to another mount of the
+ * root, which never grants more. */
+static int make_target (char *target, size_t skip, int directory, int *held) {
+  *held = -1;
+  char saved = target[skip];
   target[skip] = '\0';
   int dir = open(target, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  target[skip] = held;
+  target[skip] = saved;
   if (dir < 0) return errno;
   int number = 0;
   char *name = target + skip + 1;
@@ -218,8 +224,22 @@ static int make_target (char *target, size_t skip, int directory) {
       else close(fd);
     }
   }
+  if (number == 0) {
+    /* No link again: a last name is held without following one. */
+    *held = *name == '\0' ? openat(dir, ".", O_PATH | O_DIRECTORY | O_CLOEXEC)
+                          : openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (*held < 0) number = errno;
+  }
   close(dir);
   return number;
+}
+
+/* The /proc name of the descriptor `held` in this process, which a mount
+ * takes for its target: the place [`make_target`] made, whatever now
+ * stands at its name. */
+static int held_name (int held, char *name, size_t room) {
+  int made = snprintf(name, room, "/proc/self/fd/%d", held);
+  return made > 0 && (size_t)made < room ? 0 : ENAMETOOLONG;
 }
 
 /* Makes a link at `path`, under the root being built, to `to`, making its
@@ -270,6 +290,7 @@ struct cosmic_mount_attr {
 #define COSMIC_MOUNT_ATTR_IDMAP 0x00100000
 #define COSMIC_OPEN_TREE_CLONE 1
 #define COSMIC_MOVE_MOUNT_F_EMPTY_PATH 4
+#define COSMIC_MOVE_MOUNT_T_EMPTY_PATH 0x40
 
 /* `number`, an errno, as the failure of `stage` where `strict` asks for
  * stages. A failure already staged stays as it is. */
@@ -638,19 +659,26 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     if (stat(paths[i], &st) != 0) return errno;
     int length = snprintf(target, sizeof target, "%s%s", root, placed);
     if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
-    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode))) != 0) return number;
+    int held;
+    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) return number;
     if (at[i] == NULL && strcmp(paths[i], "/proc") == 0) {
+      close(held);
       number = place_proc(target, &own_proc, strict);
       if (number != 0) return number;
       continue;
     }
+    char held_path[32];
     if (idmapped != NULL && idmapped[i] >= 0) {
-      if (syscall(SYS_move_mount, idmapped[i], "", AT_FDCWD, target,
-                  COSMIC_MOVE_MOUNT_F_EMPTY_PATH) != 0)
-        return errno;
-    } else if (mount(paths[i], target, NULL, MS_BIND | MS_REC, NULL) != 0) {
-      return errno;
+      /* The place made, by its descriptor: the target path is empty. */
+      long moved = syscall(SYS_move_mount, idmapped[i], "", held, "",
+                          COSMIC_MOVE_MOUNT_F_EMPTY_PATH | COSMIC_MOVE_MOUNT_T_EMPTY_PATH);
+      number = moved != 0 ? errno : 0;
+    } else if ((number = held_name(held, held_path, sizeof held_path)) == 0 &&
+               mount(paths[i], held_path, NULL, MS_BIND | MS_REC, NULL) != 0) {
+      number = errno;
     }
+    close(held);
+    if (number != 0) return number;
     /* A path in the host's /proc is its state, read-only whoever asks:
      * /proc itself too, bound at another name (`at`). */
     if (!writable[i] || strncmp(paths[i], "/proc/", 6) == 0 || strcmp(paths[i], "/proc") == 0) {
