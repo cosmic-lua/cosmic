@@ -395,7 +395,7 @@ local function full_spec(hostdir: string): declared_key.Spec
     env = { DECLARED = true }, network = { ["127.0.0.1"] = true },
     tool = true, lua = true, nests = true, noexec = true,
     noexec_ready = true, noexec_trouble = "no reason", store = true, system = true,
-    cpu_features = true, store_text = true, pure = true,
+    cpu_features = true, store_text = true, pure = true, bare = true,
     caches = { "zig" }, cache_paths = { hostdir .. "/cache" }, parent = { "absent.txt" },
     unresolved = "no reason",
   }
@@ -505,6 +505,7 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
         "`closure_store`, and `pure` by `files` and `module_key` (build.test_key's `declared_of`)",
       pure = "which files and store the worker is given, each keyed as it is (`files`, " ..
         "`closure_store`, `module_key`)",
+      bare = "which store the worker is given, keyed by the digest of its bytes (`closure_store`)",
       cpu_features = declaration .. ", and the spec's `cpu`, the features themselves, which a " ..
         "module that declares it alone holds (build.test_key's `declared_of`)",
       env = declaration .. ", and `environment` by what the worker is given",

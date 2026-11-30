@@ -15,7 +15,8 @@ local work = require("build.work")
 local profile_page = require("test.profile_page")
 local sample = require("test.profile_page_sample")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+-- Its builds word hints of the store's catalog and examples.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, store_text = true }
 
 local DATA <const> = [[
 local html = require("cosmic.html")

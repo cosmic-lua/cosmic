@@ -422,6 +422,28 @@ local function test_a_module_declaring_it_reads_all_text_makes_its_importers_not
   assert(test_inputs.effective(plain, plain_by_path, staged, nil, true).pure == true)
 end
 
+--- A test that is not pure is given its closure's store without the text-derived rows (`bare`) unless it declares
+--- `store` or `store_text`, or its closure reads all text; a run that is not sandboxed gives the full store.
+local function test_a_test_that_starts_the_program_is_given_its_store_without_text()
+  local function bare_of(declared: PolicyRules.Declared?, sandboxed: boolean, marker?: string): boolean
+    local m, by_path = tree(declared)
+    if marker ~= nil then
+      local reader = module("lib.reader", "lib/reader.tl", { marker })
+      by_path[reader.path] = reader
+      by_path[marker] = module(marker, "build/reads/x.tl", {})
+      assert(by_path["lib.helper"]).requires = { "lib.deep", "lib.declared", "lib.reader" }
+    end
+    return test_inputs.effective(m, by_path, staged, nil, sandboxed).bare == true
+  end
+  assert(bare_of(declaring({ tool = true }), true), "a tool test is given the text")
+  assert(bare_of(declaring({ lua = true }), true), "a lua test is given the text")
+  assert(not bare_of(nil, true), "a pure test is bare")
+  assert(not bare_of(declaring({ tool = true, store_text = true }), true), "store_text is withheld the text")
+  assert(not bare_of(declaring({ store = true }), true), "store is withheld the text")
+  assert(not bare_of(declaring({ tool = true }), false), "a run that is not sandboxed withholds the text")
+  assert(not bare_of(declaring({ tool = true }), true, "build.reads.all"), "a reader of all text is withheld it")
+end
+
 --- `store_text` is a part of a declaration's canonical text, so a test
 --- that declares it is keyed apart from one that does not.
 local function test_store_text_is_part_of_the_canonical_text()

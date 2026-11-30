@@ -463,3 +463,36 @@ local function test_a_closure_that_declares_no_read_keeps_no_source(tmp: string)
   end
   assert(address(tmp .. "/a", "a", {}) == address(tmp .. "/b", "b", { ["build/pipeline"] = "-- a comment" }))
 end
+
+--- A bare store is the full store without the text-derived rows: the modules keep their source and bytecode as
+--- the full store has them, the tables of text are left out as the pure store leaves them, it says so, and its
+--- address is apart from the full store's.
+local function test_a_bare_store_keeps_the_code_and_leaves_out_the_text(tmp: string)
+  local root = tmp .. "/a"
+  assert(Fs.mkdirs(root))
+  greet(root, "--- Greets.", 'return "hello"')
+  project(root, tmp .. "/whole.db")
+  local basis = assert(closure_store.basis(tmp .. "/whole.db", true))
+  assert(closure_store.write(tmp .. "/whole.db", tmp .. "/bare.db", names, basis, nil, nil, true))
+  assert(closure_store.write(tmp .. "/whole.db", tmp .. "/full.db", names, basis))
+  assert(closure_store.address(basis, names, "salt", nil, true) ~= closure_store.address(basis, names, "salt"),
+    "a bare store has the full store's address")
+  local function count(db: Sqlite.Handle, query: string): integer
+    return support.nth(assert(db:rows(query)), 1):integer(1)
+  end
+  local full = assert(Sqlite.open(tmp .. "/full.db"))
+  local bare = assert(Sqlite.open(tmp .. "/bare.db"))
+  assert(count(full, "SELECT count(*) FROM docs") ~= 0, "the full store has no docs, so this shows nothing")
+  for _, table_name in ipairs({ "docs", "uses", "links", "examples", "catalog", "places", "docs_fts" }) do
+    local rows, why = bare:rows("SELECT count(*) FROM " .. table_name)
+    assert(rows == nil and tostring(why):find("no such table", 1, true) ~= nil, table_name .. " is in the bare store")
+  end
+  assert(count(bare, "SELECT count(*) FROM meta WHERE key = 'pure_store'") == 1, "the store does not say it lacks text")
+  local same = "SELECT group_concat(path || ':' || hex(bytecode) || ':' || hex(source), ',') FROM " ..
+    "(SELECT * FROM modules ORDER BY path)"
+  local full_rows = support.nth(assert(full:rows(same)), 1):text(1)
+  assert(support.nth(assert(bare:rows(same)), 1):text(1) == full_rows, "the bare store's modules differ from the full one's")
+  assert(count(bare, "SELECT count(*) FROM stubs") == count(full, "SELECT count(*) FROM stubs"))
+  assert(full:close())
+  assert(bare:close())
+end
