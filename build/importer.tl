@@ -31,6 +31,10 @@ local identities = require("build.identity")
 -- The pipeline is required where a build in the new grammar asks for it: `cosmic boot` compiles what the tool requires at load
 -- with the bootstrap release, whose checker reads the new checker's closure otherwise than the tree's does.
 local type Pipeline = require("build.pipeline")
+local Warm = require("build.warm")
+-- A test worker loads it ahead of its fork all the same ([`build.warm`]): each copy whose test compiles from source
+-- would load it again, and parse what the pipeline names to do once a process.
+Warm.add(function() local _ = require("build.pipeline") end)
 -- Required where a parse runs, for the same reason: it is a root of the analyzer's identity ([`CodeWalk.analyzer_roots`]),
 -- which is walked from the roots and not from this module.
 local type ParseDerive = require("build.parse_derive")

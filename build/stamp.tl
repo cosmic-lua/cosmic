@@ -28,6 +28,7 @@
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local Warm = require("build.warm")
 
 local record stamp
   --- The row that binds a database's stamps to its rows (`content`).
@@ -119,6 +120,10 @@ function stamp.carried(): boolean
   end
   return is_bound
 end
+
+-- Whether the stamps are of the rows digests every module of the database: a forking test worker works it out once,
+-- for each of its copies.
+Warm.add(function() local _ = stamp.carried() end)
 
 function stamp.read_all(keys: {string}, db: Sqlite.Handle): {string:string}
   local out: mut {string:string} = {}
