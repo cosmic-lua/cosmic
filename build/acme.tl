@@ -117,22 +117,13 @@ end
 --- Why a key file is not written: one is there.
 local THERE_ALREADY <const> = ": there already; a key written over is lost, so name a new file"
 
---- Writes `data` to the new file `path` with `mode`: created with
---- O_EXCL, so a file made there since it was looked for, a link
---- included, is never written through. A write that fails takes the
---- file away again.
+--- Writes `data` to the new file `path` with `mode`, through a temporary
+--- file and a link, so a file made there since it was looked for, a link
+--- included, is never written through and a crash leaves no cut key.
 local function create(path: string, data: string, mode: integer): boolean, string
-  -- TODO: write to a temporary file and link(2) it to `path`, so a crash
-  -- mid-write leaves no cut key there, once cosmic.sys carries link.
-  local fd, trouble, number = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode)
-  if fd == nil then
-    return false, path .. (if number == sys.EEXIST then THERE_ALREADY else ": " .. trouble end)
-  end
-  local wrote, why = Fs.put(fd, data)
-  local closed, unclosed = Fs.close(fd)
-  if not wrote or not closed then
-    local _, _ = Fs.remove(path)
-    return false, path .. ": " .. tostring(if wrote then unclosed else why end)
+  local wrote, why = Fs.write_new(path, data, mode)
+  if wrote == nil then
+    return false, path .. (if why.errno == sys.EEXIST then THERE_ALREADY else ": " .. tostring(why) end)
   end
   return true, ""
 end

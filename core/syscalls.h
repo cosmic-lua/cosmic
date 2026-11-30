@@ -837,13 +837,14 @@ COSMIC_SYSCALL(tcsetattr, 2);
 COSMIC_SYSCALL(tcraw, 1);
 
 /*
- * --- Discards pending terminal input and output.
+ * --- Discards pending terminal data: both queues, or one.
  * ---@param fd integer the terminal descriptor
+ * ---@param queue? string "input" (typed, not yet read), "output" (written, not yet sent) or "both", default "both"
  * ---@return boolean ok false on failure
  * ---@return string error what went wrong, when ok is false
  * ---@return integer errno the error number, when ok is false
  */
-COSMIC_SYSCALL(tcflush, 1);
+COSMIC_SYSCALL(tcflush, 2);
 
 /*
  * --- A terminal's dimensions, measured in character cells.
@@ -895,6 +896,27 @@ COSMIC_SYSCALL(controlling_terminal, 1);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(symlink, 2);
+
+/*
+ * --- Makes `path` another name for the file `existing` names: a hard link, which shares its inode and its bytes. A link at the last part of `existing` is itself linked, not followed. A different file system is EXDEV; a name already there is EEXIST.
+ * ---@param existing string the file to give another name
+ * ---@param path string the new name
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(link, 2);
+
+/*
+ * --- Sets the owner and group of the link at `path` itself, as `chown` does the file a path leads to; a link at the last part is not followed.
+ * ---@param path string the path to change
+ * ---@param uid integer the user to own it, or -1 to leave its owner
+ * ---@param gid integer the group to own it, or -1 to leave its group
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(lchown, 3);
 
 /*
  * --- Reads a symbolic link's target.

@@ -1147,6 +1147,30 @@ COSMIC_SYSCALL(symlink, 2) {
   return cosmic_ok(L);
 }
 
+COSMIC_SYSCALL(link, 2) {
+  const char *existing = cosmic_path(L, 1);
+  if (existing == NULL) return cosmic_fail_effect(L, EINVAL);
+  const char *path = cosmic_path(L, 2);
+  if (path == NULL) return cosmic_fail_effect(L, EINVAL);
+  /* linkat with no flag links a link itself, as Linux's link(2) does and
+   * macOS's follows; one spelling gives both hosts the same call. */
+  if (linkat(AT_FDCWD, existing, AT_FDCWD, path, 0) != 0) {
+    return cosmic_fail_effect(L, errno);
+  }
+  return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(lchown, 3) {
+  const char *path = cosmic_path(L, 1);
+  if (path == NULL) return cosmic_fail_effect(L, EINVAL);
+  uid_t user = (uid_t)owner_id(L, 2);
+  gid_t group = (gid_t)owner_id(L, 3);
+  /* The link's own owner: a link met on the path is never followed, so the
+   * program's file named through /proc/self/fd/<n> is not reached. */
+  if (lchown(path, user, group) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(readlink, 1) {
   const char *path = cosmic_path(L, 1);
   if (path == NULL) return cosmic_fail(L, EINVAL);

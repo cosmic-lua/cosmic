@@ -328,6 +328,46 @@ local function test_chown(tmp: string)
   raises(sys.chown, tmp .. "/a", own.uid, 4294967295)
 end
 
+--- link gives a file a second name that shares its inode and bytes; a name
+--- already there is EEXIST, a missing source ENOENT. A link at the source is
+--- itself linked, not followed.
+local function test_link_names_a_file_twice(tmp: string)
+  local fd = assert(create(tmp .. "/a"))
+  assert(sys.write(fd, "bytes"))
+  sys.close(fd)
+  assert(sys.link(tmp .. "/a", tmp .. "/b"))
+  local first, second = assert(sys.stat(tmp .. "/a")), assert(sys.stat(tmp .. "/b"))
+  assert(first.ino == second.ino and first.dev == second.dev and first.nlink == 2, tostring(first.nlink))
+  failed_with(sys.EEXIST, sys.link(tmp .. "/a", tmp .. "/b"))
+  failed_with(sys.ENOENT, sys.link(tmp .. "/missing", tmp .. "/c"))
+  assert(sys.symlink("a", tmp .. "/ln"))
+  assert(sys.link(tmp .. "/ln", tmp .. "/ln2"))
+  assert(assert(sys.lstat(tmp .. "/ln2")).kind == "link")
+end
+
+--- lchown acts on a link itself, to what its owner is, or leaves either at
+--- -1; an id past a 32-bit one's range raises.
+local function test_lchown_changes_the_link_not_its_target(tmp: string)
+  sys.close(create(tmp .. "/a"))
+  assert(sys.symlink("a", tmp .. "/ln"))
+  local own = assert(sys.lstat(tmp .. "/ln"))
+  assert(sys.lchown(tmp .. "/ln", own.uid, own.gid))
+  assert(sys.lchown(tmp .. "/ln", -1, -1))
+  local after = assert(sys.lstat(tmp .. "/ln"))
+  assert(after.uid == own.uid and after.gid == own.gid)
+  failed_with(sys.ENOENT, sys.lchown(tmp .. "/missing", own.uid, own.gid))
+  raises(sys.lchown, tmp .. "/ln", -2, own.gid)
+  -- As root the link takes another owner while its target keeps its own: a
+  -- call that followed the link would change the target instead.
+  if sys.getuid() == 0 then
+    assert(sys.lchown(tmp .. "/ln", 12345, 12345))
+    local link = assert(sys.lstat(tmp .. "/ln"))
+    local target = assert(sys.stat(tmp .. "/a"))
+    assert(link.uid == 12345 and link.gid == 12345)
+    assert(target.uid == own.uid and target.gid == own.gid)
+  end
+end
+
 --- dumpable returns whether this process may be dumped, 0, 1 or 2,
 --- and sets it to 0 or 1 first where asked; any other value raises. Off
 --- Linux it is ENOSYS.
