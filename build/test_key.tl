@@ -1370,6 +1370,10 @@ local function address_stores(rec: Recording, modules: {Module},
         local address = closure_store.address(basis, names, salt, m.path)
         rec.stores[m.path] = address
         rec.store_owns[address] = m.path
+      elseif effective ~= nil and effective.bare == true then
+        local address = closure_store.address(basis, names, salt, nil, true)
+        rec.stores[m.path] = address
+        rec.store_bare[address] = true
       else
         rec.stores[m.path] = closure_store.address(basis, names, salt)
       end
@@ -1435,6 +1439,7 @@ end
 --- module ([`base_name`]), which the counts of stores written leave out.
 local function store_at(rec: Recording, address: string, names: {string},
                         base?: boolean, own?: string): string?, string
+  local bare = rec.store_bare[address] == true
   local path = rec.built[address]
   if path ~= nil then return path, "" end
   local directory = stores_directory(rec.root)
@@ -1447,7 +1452,7 @@ local function store_at(rec: Recording, address: string, names: {string},
     local extraction, extraction_trouble = extraction_for(rec)
     if extraction == nil then return nil, extraction_trouble end
     local written, write_trouble = closure_store.write(projection_of(rec), path, names, assert(rec.basis),
-      extraction, own)
+      extraction, own, bare)
     if not written then return nil, "the store of its closure: " .. write_trouble end
     if base ~= true then
       rec.writing_ns = rec.writing_ns + (Clock.monotonic_ns() - started)
@@ -2116,7 +2121,7 @@ local function verify_sample(rec: Recording)
       written, trouble = false, extraction_trouble
     else
       written, trouble = closure_store.write(projection_of(rec), path, rec.store_names[address], -- checked: index_may_be_nil, nil_not_allowed
-        assert(rec.basis), extraction, rec.store_owns[assert(address)])
+        assert(rec.basis), extraction, rec.store_owns[assert(address)], rec.store_bare[assert(address)])
     end
   end
   if not written then
@@ -2200,7 +2205,7 @@ function test_key.write_stores(rec: Recording, modules: {Module})
       local address = assert(due[index], "an index within the list is a store")
       if failing then error("closure store " .. address .. ": COSMIC_TEST_STORE_COPIES_FAIL") end
       local written, trouble = closure_store.write(projection, directory .. "/" .. address .. ".db",
-        assert(names_of[address]), basis, extraction, rec.store_owns[address])
+        assert(names_of[address]), basis, extraction, rec.store_owns[address], rec.store_bare[address])
       if not written then
         error("closure store " .. address .. ": " .. trouble)
       end

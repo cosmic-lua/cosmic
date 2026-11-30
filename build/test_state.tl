@@ -467,6 +467,8 @@ local record test_state
     --- The test module a pure store at an address is for ([`build.closure_store`]'s
     --- `write` takes it as `own`), by address; none for a store that is not pure.
     store_owns: mut {string:string}
+    --- The addresses of full stores written without their text ([`closure_store.write`]'s `bare`).
+    store_bare: mut {string:boolean}
     store_mismatched: mut {string:boolean}
     --- How many of them this run wrote, their bytes, and the time taken.
     mut written: integer
