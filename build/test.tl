@@ -1253,22 +1253,25 @@ end
 
 --- A module's hit lines as a row of `hits_by_test` holds them
 --- ([`row_line`]), kept in `spelled` by the table
---- [`worker.decode`] shares among the reports that held them.
+--- [`worker.decode`] shares among the reports that held them. Where the
+--- report wrote the lines as the row does (`runs`, [`worker.Report`]'s),
+--- the row is that text; else the lines are listed and sorted, and the
+--- row is remembered by its numbers for the settle to pack.
 local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- declared: key_type
-                     per_line: {integer:boolean}, named: string, ordered?: {integer}): string
+                     per_line: {integer:boolean}, named: string, runs?: string): string
   local row = spelled[per_line]
   if row == nil then
-    local lines = ordered
-    if lines == nil then
+    if runs ~= nil then
+      row = path .. " " .. named .. "\t" .. runs .. "\n"
+    else
       local listed: mut {integer} = {}
       for line in pairs(per_line) do
         listed[#listed + 1] = line
       end
       table.sort(listed)
-      lines = listed
+      row = row_line(named, path, listed)
+      shared_verdicts.remember(row, path .. " " .. named, listed)
     end
-    row = row_line(named, path, lines)
-    shared_verdicts.remember(row, path .. " " .. named, lines)
     spelled[per_line] = row
   end
   return row
@@ -1293,16 +1296,16 @@ end
 --- folded once and spelled once, whatever the number of tests: the work
 --- of one test is its own few lines. `folded` and `spelled` remember
 --- which tables have been, and are one run's, since a table folded into
---- another run's `hits` is not in this one's. `test_ordered` holds the
---- lines of a module of `test_hits` in ascending order, as the report wrote
---- them ([`worker.Report`]'s), which its row is spelled of without sorting.
+--- another run's `hits` is not in this one's. `load_runs` and `test_runs`
+--- hold the lines of a module of each as the report wrote them
+--- ([`worker.Report`]'s), which its row is spelled of.
 function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
                         folded: mut {{integer:boolean}:boolean}, -- declared: key_type
                         spelled: {{integer:boolean}:string}, -- declared: key_type
                         load_hits: Coverage.Hits, test_hits: Coverage.Hits,
                         identities: {string:string}, load_placed?: Coverage.Hits,
                         test_placed?: Coverage.Hits, codes?: {string:string},
-                        test_ordered?: {string:{integer}}): string
+                        load_runs?: {string:string}, test_runs?: {string:string}): string
   local out: mut {string} = {}
   for index, taken in ipairs({ load_hits, test_hits }) do
     local placed = (if index == 1 then load_placed else test_placed end) or taken
@@ -1324,12 +1327,13 @@ function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
         end
       end
       local code = if codes ~= nil then codes[path] else nil end
-      -- The reported lines come in order from the report where it wrote them so; placed ones are sorted.
-      local ordered = if index == 2 and test_ordered ~= nil then test_ordered[path] else nil end
+      -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
+      local given = if index == 1 then load_runs else test_runs end
+      local runs = if given ~= nil then given[path] else nil end
       if lines ~= per_line and code ~= nil then
-        out[#out + 1] = spell(spelled, path, per_line, code, ordered)
+        out[#out + 1] = spell(spelled, path, per_line, code, runs)
       elseif lines == per_line then
-        out[#out + 1] = spell(spelled, path, lines, identities[path] or "-", ordered)
+        out[#out + 1] = spell(spelled, path, lines, identities[path] or "-", runs)
       else
         out[#out + 1] = spell(spelled, path, lines, identities[path] or "-")
       end
@@ -1736,7 +1740,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
       taken = { from = reported.load_hits, whole = placing.whole,
         row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, {},
-          rec.identities, placing.hits, nil, codes_of(rec)) }
+          rec.identities, placing.hits, nil, codes_of(rec), reported.load_runs) }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
@@ -1745,7 +1749,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     end
     local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
     rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, {},
-      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), reported.test_ordered)
+      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), nil, reported.test_runs)
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
     if not (taken.whole and tested.whole) then
