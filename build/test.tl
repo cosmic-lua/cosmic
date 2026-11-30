@@ -2092,12 +2092,17 @@ local function deadline_of(batch: Batch): integer
   return if flying ~= nil then assert(flying.deadline_ns) else batch.idle_deadline_ns end
 end
 
---- Reads what `batch`'s worker has written and acts on each whole record. False once the batch is over.
-local function follow(run: JobRun, batch: Batch): boolean
+--- Reads what `batch`'s worker has written, where `ready` (its reader polled readable, hung up or failed), and acts
+--- on each whole record. False once the batch is over.
+local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
   local chunks: mut {string} = { batch.buffer }
   local ended = false
-  while true do
+  -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
+  -- batch, which was most of the time the runner spent following them. One at its deadline is read all the same, so
+  -- a record written after the poll is not lost to the timeout.
+  if not ready and Clock.monotonic_ns() >= deadline_of(batch) then ready = true end
+  while ready do
     local data, _ = sys.read(batch.reader, 1 << 20)
     if data == nil then break end
     if data == "" then
@@ -2228,6 +2233,8 @@ local function serve(run: JobRun)
   local done: Child.Handle? = nil
   -- Why the wait failed, other than its time running out; "" for none.
   local trouble = ""
+  -- The events of each reader, in the order of `run.batches`; nil where none were polled.
+  local polled: {integer}? = nil
   if #handles > 0 then
     -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no
     -- length does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond
@@ -2237,7 +2244,13 @@ local function serve(run: JobRun)
     if why ~= nil and why.kind ~= "timeout" then trouble = why.message end
   else
     -- A forking worker's record wakes the wait.
-    local _, _ = sys.poll(readers, wanted, (left_ns + 999999) // 1000000)
+    local revents, _ = sys.poll(readers, wanted, (left_ns + 999999) // 1000000)
+    polled = revents
+  end
+  if #readers > 0 and polled == nil then
+    -- Which readers to read once the wait is over: a poll that fails leaves every one to be read.
+    local revents, _ = sys.poll(readers, wanted, 0)
+    polled = revents
   end
   local still: mut {Job} = {}
   for _, job in ipairs(run.running) do
@@ -2306,8 +2319,10 @@ local function serve(run: JobRun)
   end
   run.running = still
   local following: mut {Batch} = {}
-  for _, batch in ipairs(run.batches) do
-    if follow(run, batch) then following[#following + 1] = batch end
+  for i, batch in ipairs(run.batches) do
+    if follow(run, batch, polled == nil or polled[i] ~= 0) then
+      following[#following + 1] = batch
+    end
   end
   run.batches = following
 end

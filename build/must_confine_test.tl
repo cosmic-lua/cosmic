@@ -56,6 +56,10 @@ local function test_a_worker_held_by_landlock_is_refused_a_root_of_its_own(tmp: 
     "ruleset, under which the kernel refuses every mount; declare the grant { calls = \"nest\" } in its Test.policy"
   assert(fixture.field(said, "confined") == refused, said.text)
   assert(fixture.field(said, "own_sandbox") == refused, said.text)
+  -- The core refuses a raw start so too, where it builds a root at all.
+  if assert(sys.uname()).sysname == "Linux" then
+    assert(fixture.field(said, "raw") == refused, said.text)
+  end
 end
 
 --- A `cosmic test` started in a worker held by a ruleset, asked to sandbox its workers, refuses to.
