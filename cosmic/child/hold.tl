@@ -476,26 +476,16 @@ local PID_SPREAD <const> = 2481
 local sandbox_serial: integer = 0
 
 --- The user this process runs as, which a program of a policy is not to
---- be where it is root. Where /proc/self/status is not there (macOS) it is
---- the real user.
---- TODO: return the effective user on macOS, once cosmic.sys carries
---- geteuid: a setuid program's real and effective users differ there.
+--- be where it is root: the effective user.
 local function effective_user(): integer
-  local status, _ = Fs.read("/proc/self/status")
-  local effective = if status ~= nil then status:match("\nUid:%s+%d+%s+(%d+)") else nil end
-  local number = if effective ~= nil then math.tointeger(tonumber(effective)) else nil end
-  return number or sys.getuid()
+  return sys.geteuid()
 end
 
 --- The group this process runs as, which a caller that is not root may
 --- name as its program's, and which a root caller's namespace maps beside
---- its program's. Where /proc/self/status is not there (macOS) it is the
---- real group, until cosmic.sys carries getegid (the TODO of [`effective_user`]).
+--- its program's: the effective group.
 function Hold.effective_group(): integer
-  local status, _ = Fs.read("/proc/self/status")
-  local effective = if status ~= nil then status:match("\nGid:%s+%d+%s+(%d+)") else nil end
-  local number = if effective ~= nil then math.tointeger(tonumber(effective)) else nil end
-  return number or sys.getgid()
+  return sys.getegid()
 end
 local effective_group = Hold.effective_group
 

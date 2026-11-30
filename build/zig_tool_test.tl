@@ -102,23 +102,15 @@ end
 
 --- Runs [`build/zig.tl`] from `script` as bin/zig, building with the
 --- fake `tmp/zig-for-test`, and returns how it ended. Once it has
---- started, `tmp/zig-pid` holds its pid -- negated, naming its process
---- group, which it leads, when `group` -- for the fake to wait for
---- and signal, as a shell's `$PPID` or `0` would name it.
--- TODO: have the fake signal its parent, or its own process group,
--- itself, as a shell's `kill $PPID` and `kill 0` would, rather than wait
--- for the pid in a file, once cosmic.sys carries getppid and a kill of
--- pid 0 (its binding refuses 0 as out of range): today a program has
--- neither, and /proc/self/stat, which names both, is Linux's alone.
-local function build_with_fake(tmp: string, script: string, group: boolean): Child.Result
+--- started, `tmp/zig-pid` exists, for the fake to wait for before it
+--- signals its parent or its process group (which [`bin/zig`] leads; the fake is a member).
+local function build_with_fake(tmp: string, script: string): Child.Result
   local started = Test.cosmic({ "--standalone", script, "build" }, { timeout_ns = Child.FOREVER,
     env = { COSMIC_ZIG = "zig-for-test", PATH = tmp, XDG_CACHE_HOME = tmp .. "/cache" },
     stdout = "capture", stderr = "capture",
   })
   local h = assert(Child.start(started.argv, started.options))
-  -- Written whole under another name, so the fake never reads half.
-  assert(Fs.write(tmp .. "/zig-pid.writing", (if group then "-" else "" end) .. tostring(h.pid)))
-  assert(Fs.rename(tmp .. "/zig-pid.writing", tmp .. "/zig-pid"))
+  assert(Fs.write(tmp .. "/zig-pid", tostring(h.pid)))
   return (assert(h:wait(Clock.seconds(30))))
 end
 
@@ -133,8 +125,8 @@ local function test_run_answers_a_caught_ctrl_c_by_the_childs_status(tmp: string
   -- Child.start starts bin/zig in a group of its own, so the SIGINT to
   -- that group stays inside it.
   assert(Fake.place(probe, tmp .. "/zig-for-test", assert(Json.encode_any({ trap = 0,
-    wait_for = tmp .. "/zig-pid", signal = "INT", pid_file = tmp .. "/zig-pid" }))))
-  local result = build_with_fake(tmp, script, true)
+    wait_for = tmp .. "/zig-pid", signal = "INT", to = "group" }))))
+  local result = build_with_fake(tmp, script)
   assert(result.signal == nil and result.code == 0,
     tostring(result.code) .. " " .. tostring(result.signal) .. ": " .. tostring(result.stderr))
 end
@@ -146,8 +138,8 @@ local function test_run_reraises_a_signal_its_child_never_got(tmp: string)
   local script = bare_root(tmp)
   local probe = assert(Fake.build(tmp .. "/fake", "build.tool_fake"))
   assert(Fake.place(probe, tmp .. "/zig-for-test", assert(Json.encode_any({
-    wait_for = tmp .. "/zig-pid", signal = "TERM", pid_file = tmp .. "/zig-pid" }))))
-  local result = build_with_fake(tmp, script, false)
+    wait_for = tmp .. "/zig-pid", signal = "TERM", to = "parent" }))))
+  local result = build_with_fake(tmp, script)
   assert(result.signal == sys.SIGTERM,
     tostring(result.code) .. " " .. tostring(result.signal) .. ": " .. tostring(result.stderr))
 end

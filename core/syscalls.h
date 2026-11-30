@@ -477,6 +477,36 @@ COSMIC_SYSCALL(getpgid, 1);
 COSMIC_SYSCALL(getuid, 0);
 
 /*
+ * --- Returns the effective user identifier the process runs as: the real
+ * --- one, unless the program is setuid.
+ * ---@return integer uid the effective user identifier
+ */
+COSMIC_SYSCALL(geteuid, 0);
+
+/*
+ * --- Returns the effective group identifier the process runs as: the real
+ * --- one, unless the program is setgid.
+ * ---@return integer gid the effective group identifier
+ */
+COSMIC_SYSCALL(getegid, 0);
+
+/*
+ * --- Returns the process identifier of this process's parent.
+ * ---@return integer pid the parent's process identifier
+ */
+COSMIC_SYSCALL(getppid, 0);
+
+/*
+ * --- Starts a session with this process as its leader, and a process group
+ * --- of its own, with no controlling terminal. It fails with EPERM where
+ * --- the process already leads a process group.
+ * ---@return integer|nil sid the new session's identifier (the process's own), or nil on failure
+ * ---@return string error what went wrong, when sid is nil
+ * ---@return integer errno the error number, when sid is nil
+ */
+COSMIC_SYSCALL(setsid, 0);
+
+/*
  * --- Returns the real group identifier the process runs as.
  * ---@return integer gid the group identifier
  */

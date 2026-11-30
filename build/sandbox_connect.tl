@@ -45,6 +45,8 @@ local plural = require("build.plural")
 
 --- The pieces of the process the client uses: what a test stands in for.
 local record sandbox_connect
+  --- The process's own standard input and output as [`Io`], given the descriptors.
+  standard_io: function(input: integer, output: integer): sandbox_connect.Io
   --- Where the client reads, writes and complains.
   record Io
     --- A variable of the environment, or nil.
@@ -59,6 +61,9 @@ local record sandbox_connect
     write: function(data: string): boolean, string
     --- Closes that standard output, which its reader hears as the end.
     finish: function(): boolean, string
+    --- Puts the standard output's mode back as it was found, once, wherever
+    --- the run ended; the process's own has one.
+    restore?: function()
     --- How long the relay has to reply to the greeting and the request,
     --- each, in nanoseconds: 30 seconds when nil.
     answer_ns?: integer
@@ -114,12 +119,9 @@ end
 local function write_all(fd: integer, data: string): boolean, string
   local at = 1
   while at <= #data do
-    -- The descriptor is the caller's own and may block: the wait for room is
-    -- ours, and a write is no more than a pipe takes at once.
-    -- TODO: make standard output non-blocking for the run and put its mode
-    -- back, once cosmic.sys can read a descriptor's O_NONBLOCK (fd_flags
-    -- returns FD_CLOEXEC alone): until then a full socket (not a pipe) can
-    -- hold the whole run for one write.
+    -- The descriptor is the caller's own: [`standard_io`] made it
+    -- non-blocking where it could, so the wait for room is ours, and a write takes what
+    -- there is room for at once, a socket's as a pipe's.
     local ready, ready_why = Poll.writable(fd)
     if not ready then return false, ready_why.message end
     local count, why, errno = sys.write(fd, data:sub(at, at + CHUNK - 1))
@@ -134,8 +136,29 @@ end
 
 --- The standard input and output of this process, as descriptors: a read
 --- waits for the descriptor in the run, so that the other tasks go on.
+--- The output is made non-blocking, so that a full socket (not a pipe) does
+--- not hold the whole run for one write; it belongs to an open file shared
+--- with the caller's shell, so `restore` puts its mode back as found (once,
+--- where the run returns or raises; a signal that kills the process skips it).
+--- TODO: standard error shares that open file where both are one terminal or
+--- `2>&1`, so a complaint written while it is full is lost, as [`bare.err`]
+--- does not retry; a write that makes the mode non-blocking only around each
+--- write would avoid it.
 local function standard_io(input: integer, output: integer): sandbox_connect.Io
+  local made = false
+  local status, _ = sys.fd_status(output)
+  if status ~= nil and status & sys.O_NONBLOCK == 0 then
+    local set, _ = sys.set_nonblocking(output, true)
+    made = set == true
+  end
+  local function restore()
+    if made then
+      made = false
+      local _, _ = sys.set_nonblocking(output, false)
+    end
+  end
   return {
+    restore = restore,
     getenv = sys.getenv, err = bare.err,
     read = function(): string?, string
       while true do
@@ -150,6 +173,7 @@ local function standard_io(input: integer, output: integer): sandbox_connect.Io
       return write_all(output, data)
     end,
     finish = function(): boolean, string
+      restore()
       local closed, why = sys.close(output)
       if not closed then return false, why end
       return true, ""
@@ -389,10 +413,14 @@ function sandbox_connect.run(args: {string}, io?: sandbox_connect.Io): integer
   local here = io or standard_io(0, 1)
   local exit_status: integer = bare.failed
   -- A caller that is a task of a run already (a test) has the run it needs.
-  Poll.within(function()
+  local ok, raised = pcall(Poll.within, function()
     exit_status = run_in(args, here)
   end)
+  if here.restore ~= nil then here.restore() end
+  if not ok then error(raised, 0) end
   return exit_status
 end
+
+sandbox_connect.standard_io = standard_io
 
 return sandbox_connect
