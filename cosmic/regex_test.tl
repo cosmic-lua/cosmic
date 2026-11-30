@@ -41,6 +41,11 @@ local function test_a_match_has_its_place_and_groups()
   Test.raises(function() m:group(3) end, "no group 3")
   Test.raises(function() m:group("name") end, "no group name")
   assert(re("x"):find("abc") == nil)
+  -- A pattern with no groups has group 0 and no other.
+  local plain = re("b+"):find("abbc")!
+  assert(plain:group(0) == "bb" and plain:span(0)!.start == 2 and plain:span(0)!.stop == 3)
+  Test.raises(function() plain:group(1) end, "no group 1")
+  assert(re("b+"):replace("abbc", "<$0>") == "a<bb>c")
 end
 
 local function test_named_groups_are_found_by_name_and_number()
@@ -340,6 +345,47 @@ local function test_find_from_the_middle_of_a_character_starts_after_it()
   assert(re("."):find("\u{e9}a", 2)!.start == 2)
   assert(re("a"):find("\u{e9}a", 2)!.start == 3)
   assert(re("\u{e9}"):find("\u{e9}a", 2) == nil)
+end
+
+local function test_a_search_passes_over_text_that_cannot_start_a_match()
+  -- A literal start: a near miss, then the match; one at the very end.
+  assert(re("zebra"):find("zebr zebrzebra!")!.start == 10)
+  assert(re("ra"):find("xxxra")!.start == 4)
+  assert(re("ra"):find("xxxr") == nil)
+  -- One first byte: found after other characters, and after UTF-8.
+  assert(re("q+"):find("\u{e9}\u{e9}aqq")!.text == "qq")
+  -- A class whose characters reach past ASCII starts at them, and at
+  -- a byte that is not UTF-8, which reads as U+FFFD.
+  assert(re("[\u{e9}x]"):find("ab\u{e9}")!.start == 3)
+  assert(re("\u{fffd}"):find("ab\xffc")!.start == 3)
+  assert(re("[^a]"):find("aa\u{e9}")!.text == "\u{e9}")
+  -- A pattern that may match empty matches at the start, even of "".
+  assert(re("x*"):find("abc")!.start == 1 and re("x*"):test(""))
+  -- A start at \A is only at the text's start; ^ under m is at any line.
+  assert(re("\\Aab"):find("xab") == nil and re("^ab"):find("ab")!.start == 1)
+  assert(re("^ab"):find("xab", 2) == nil and re("^ab", "m"):find("x\nab")!.start == 3)
+  -- An alternative and a group in front still find every start.
+  assert(re("(?:cat|dog)s"):find("a dogs life")!.start == 3)
+  assert(re("(ab)c"):find("ababc")!.start == 3)
+  assert(re("\\bword"):find("sword word")!.start == 7)
+  -- A long text is searched 32 bytes a step: a start past the first
+  -- steps, in the last bytes that are fewer than a step, at each end of
+  -- a run of start bytes, and with more runs than a step tests.
+  local pad = string.rep(".", 100)
+  for _, at in ipairs({ 1, 31, 32, 33, 64, 99, 100, 101 }) do
+    local text = pad:sub(1, at - 1) .. "q" .. pad:sub(at)
+    assert(re("[0-9q]+"):find(text)!.start == at)
+    assert(re("q"):find(text)!.start == at and re("q!?"):find(text)!.start == at)
+  end
+  assert(re("[0-9]"):find(pad .. "0")!.start == 101 and re("[0-9]"):find(pad .. "9")!.start == 101)
+  assert(re("[0-9]"):find(pad .. "/:") == nil)
+  assert(re("[acegikm]"):find(pad .. "bdm")!.start == 103)
+  assert(re("[a-c]|\u{e9}"):find(pad .. "\u{e9}")!.start == 101)
+  assert(re("\\w+"):find(pad .. "_")!.text == "_")
+  -- A class of no character matches nowhere, and an alternative to it
+  -- still matches.
+  local none = "[^\\x00-\\x{10FFFF}]"
+  assert(not re(none):test(pad) and re(none .. "|a"):find(pad .. "a")!.start == 101)
 end
 
 local function test_patterns_that_backtrack_badly_run_in_linear_time()
