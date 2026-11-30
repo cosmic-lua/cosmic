@@ -189,6 +189,38 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
   return true, ""
 end
 
+--- The modules each file requires, with the text they were read from. [`TreeProgram.ordered`] is asked for the same
+--- tree's order again after each pass of a fix --check: a parse of every module only to read its requires took 6 s
+--- of each pass on 2 CPUs. The entries stay warm in the process that forks, so its later passes and their copies
+--- read only the files that changed. One entry per file, replaced when its text changes.
+local record Required
+  text: string
+  names: {string}
+end
+local known_requires: mut {string: Required} = {}
+
+--- The modules `source` requires by a literal name, from the parser's reading of its text, or a pattern's where the text
+--- does not parse.
+local function required_by(source: Driver.Source): {string}
+  local kept = known_requires[source.filename]
+  if kept ~= nil and kept.text == source.text then
+    return kept.names
+  end
+  local chunk, _ = SyntaxNode.parse(source.text, source.filename)
+  local names: mut {string} = {}
+  if chunk ~= nil then
+    for _, name in ipairs(SyntaxNode.requires(chunk)) do
+      names[#names + 1] = name
+    end
+  else
+    for _, name in source.text:gmatch("require%s*[%(,]?%s*([\"'])([%w_%.%-]+)%1") do
+      names[#names + 1] = name
+    end
+  end
+  known_requires[source.filename] = { text = source.text, names = names }
+  return names
+end
+
 --- `modules` in an order in which each comes after the modules among them that its text requires by a literal name (as
 --- `require("m")` or `pcall(require, "m")`), and
 --- otherwise as they stand. A module the index lacks keeps its place, and a cycle of requires is broken where it is met. The
@@ -209,18 +241,7 @@ function TreeProgram.ordered(index: Driver.Index, modules: {string}): {string}
     state[module] = true
     local source = index.by_module[module]
     if source ~= nil then
-      local chunk, _ = SyntaxNode.parse(source.text, source.filename)
-      local names: mut {string} = {}
-      if chunk ~= nil then
-        for _, name in ipairs(SyntaxNode.requires(chunk)) do
-          names[#names + 1] = name
-        end
-      else
-        for _, name in source.text:gmatch("require%s*[%(,]?%s*([\"'])([%w_%.%-]+)%1") do
-          names[#names + 1] = name
-        end
-      end
-      for _, name in ipairs(names) do
+      for _, name in ipairs(required_by(source)) do
         local required = index.by_module[name]
         if required ~= nil then
           visit(required.module)
