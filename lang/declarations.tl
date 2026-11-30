@@ -284,6 +284,8 @@ local record Declarations
     --- The names of the type parameters of the generic functions it declares, by the id of each one's type, so an
     --- error shows a function with the names its author wrote ([`Types.kept_names`]).
     mut fn_names?: mut {integer: {string}}
+    --- The types `fn_names` names, held so that the store, which holds its types weakly, keeps each with its id.
+    mut fn_named?: mut {Type}
   end
 
   --- A check that waits for the declarations it reads: it returns whether it ran.
@@ -1497,6 +1499,11 @@ local function name_parameters(ctx: Ctx, typeparams: {Ast.TypeParam}, made: Type
   local names: mut {string} = {}
   for i, p in ipairs(typeparams) do
     names[i] = p.name.name
+  end
+  if held[made.id] == nil then
+    local named = ctx.info.fn_named or {}
+    ctx.info.fn_named = named
+    named[#named + 1] = made
   end
   held[made.id] = Types.kept_names(held[made.id], names)
 end

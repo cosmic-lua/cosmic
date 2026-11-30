@@ -337,19 +337,39 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
   -- and every test and example once the tool's carried database drops
   -- them -- no analyzer module requires, so the walk from the analyzer
   -- never reaches them.
+  -- One query reads every edge, the first time a walk asks: a walk asks
+  -- of each module it reaches, and a query a module costs the walk as
+  -- many reads of `inputs` as it reaches modules.
+  local edges: {string: {string}}? = nil
   local function requires(name: string): {string}?, string
-    local rows, rows_trouble = db:rows(
-      "SELECT DISTINCT r.name FROM inputs i " ..
-        "JOIN requires r ON r.source_hash = i.source_hash WHERE i.path = ?1 " ..
-        "AND ?1 IN (SELECT path FROM inputs WHERE " .. analysis_schema.not_declaration("kind") .. ") " ..
-        "AND r.name IN (SELECT path FROM inputs WHERE " .. analysis_schema.not_declaration("kind") .. ") " ..
-        "ORDER BY r.name", { text(name) })
-    if rows == nil then
-      return nil, tostring(rows_trouble)
+    if edges == nil then
+      local planned = "SELECT path FROM inputs WHERE " .. analysis_schema.not_declaration("kind")
+      local rows, rows_trouble = db:rows(
+        "SELECT DISTINCT i.path, r.name FROM inputs i " ..
+          "JOIN requires r ON r.source_hash = i.source_hash " ..
+          "WHERE i.path IN (" .. planned .. ") AND r.name IN (" .. planned .. ") " ..
+          "ORDER BY i.path, r.name", {})
+      if rows == nil then
+        return nil, tostring(rows_trouble)
+      end
+      local read: mut {string: mut {string}} = {}
+      for _, row in ipairs(rows) do
+        local path = row:text(1)
+        local required = row:text(2)
+        local known = read[path]
+        if known == nil then
+          read[path] = { required }
+        else
+          known[#known + 1] = required
+        end
+      end
+      edges = read
     end
     local names: mut {string} = {}
-    for _, row in ipairs(rows) do
-      names[#names + 1] = row:text(1)
+    local read = edges
+    if read == nil then return names, "" end
+    for _, required in ipairs(read[name] or names) do
+      names[#names + 1] = required
     end
     return names, ""
   end

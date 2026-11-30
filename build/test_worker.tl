@@ -970,8 +970,24 @@ end
 --- core loads holds this many instructions, nor a source this many lines.
 local longest_run <const> = 1 << 24
 
+--- The `load-hit` lines of a forking worker's load, spelled once before its copies fork: every copy reports the same
+--- load, and spelling it again in each made each test pay for its module's whole load. Nil where none is spelled, or
+--- where a copy folded what its processes ran into the load's table ([`child_hits`]), which changes them.
+local record LoadLines
+  hits: Coverage.Hits
+  lines: {string}
+end
+local load_lines: LoadLines? = nil
+
 local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits)
   if hits == nil then return end -- checked: compare_disjoint
+  local spelled = load_lines
+  if tag == "load-hit" and spelled ~= nil and spelled.hits == hits then
+    for _, line in ipairs(spelled.lines) do
+      lines[#lines + 1] = line
+    end
+    return
+  end
   local paths: mut {string} = {}
   for path in pairs(hits) do
     paths[#paths + 1] = path
@@ -1024,6 +1040,8 @@ end
 --- then the directory. A file cut short by a process killed mid-write
 --- yields the whole lines it holds.
 local function child_hits(directory: string, into: Coverage.Hits)
+  local spelled = load_lines
+  if spelled ~= nil and spelled.hits == into then load_lines = nil end
   local names, _ = Fs.list(directory)
   if names ~= nil then
     for _, name in ipairs(names) do
@@ -2656,6 +2674,9 @@ function worker.run(argv: {string}): integer
       local _, _ = put(worker.report_fd, "unforkable " .. hex("its module did not load") .. "\n")
       return 0
     end
+    local spelled: mut {string} = {}
+    encode_hits(spelled, "load-hit", report.load_hits)
+    load_lines = { hits = report.load_hits, lines = spelled }
     local status = fork_tests(forks, tested, children, before, preface, writes, not own_scratch)
     if status ~= nil then return status end
     return 0
