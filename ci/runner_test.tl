@@ -1,9 +1,11 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Runner = require("ci.runner")
 local Seams = require("ci.seams")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 --- The tests start /bin/sh and the programs it runs.
@@ -35,7 +37,7 @@ local function test_runner_records_without_aliasing_subject(tmp: string)
   assert(execute("success", { "/bin/sh", "-c", "exit 0" }).code == 0)
   assert(execute("exit", { "/bin/sh", "-c", "exit 23" }).code == 23)
   assert(execute("start", { "/missing/command" }).status == "start-error")
-  assert(execute("delayed-success", { "/bin/sh", "-c", "sleep 0.05" }).code == 0)
+  assert(execute("success", { "/bin/sh", "-c", "exit 0" }).code == 0)
   local timed = execute("timeout", { "/bin/sh", "-c", "sleep 30" }, Clock.ms(20))
   assert(timed.code == 124 and timed.elapsed_ns >= Clock.ms(10) and
       timed.elapsed_ns < Clock.seconds(5), "timeout did not preserve its nanosecond duration")
@@ -289,9 +291,29 @@ local function completes(database: string): Sqlite.Rows
   return rows
 end
 
+--- A shell command that ends only once the test releases it: it reads the named pipe `path` until a writer
+--- closes it, then runs `after`. An order of ends then needs no sleep.
+local function held(path: string, after: string): {string}
+  assert(sys.mkfifo(path, 384))
+  return { "/bin/sh", "-c", "cat \"$0\" > /dev/null; " .. after, path }
+end
+
+--- Lets the command `held` made for `path` go on: the open fails until the command reads the pipe, so it is tried
+--- again up to the guard.
+local function release(path: string)
+  local deadline = Clock.monotonic_ns() + hang_guard
+  local writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
+  while writer == nil and Clock.monotonic_ns() < deadline do
+    assert(Clock.sleep(Clock.ms(2)))
+    writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
+  end
+  assert(writer ~= nil, "the held command never read " .. path)
+  sys.close(writer)
+end
+
 local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_they_end(tmp: string)
   local c = spawn_context(tmp)
-  local slow = Runner.spawn(c, "slow", { argv = { "/bin/sh", "-c", "sleep 0.4; exit 5" },
+  local slow = Runner.spawn(c, "slow", { argv = held(tmp .. "/slow.go", "exit 5"),
     cwd = c.candidate, output = tmp .. "/slow.out", timeout_ns = hang_guard })
   local quick = Runner.spawn(c, "quick", { argv = { "/bin/sh", "-c", "printf quick" },
     cwd = c.candidate, output = tmp .. "/quick.out", timeout_ns = hang_guard })
@@ -303,6 +325,7 @@ local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_the
   assert(assert(Fs.read(tmp .. "/quick.out")) == "quick")
   -- A command is reaped once: a second reap returns the same outcome.
   assert(Runner.reap(first) == outcome)
+  release(tmp .. "/slow.go")
   local second = Runner.wait_any({ slow })
   assert(second == slow)
   local late = Runner.reap(slow)
@@ -319,8 +342,8 @@ end
 local function test_a_spawned_command_keeps_its_own_timeout(tmp: string)
   local c = spawn_context(tmp)
   local hung = Runner.spawn(c, "hung", { argv = { "/bin/sh", "-c", "sleep 30" },
-    cwd = c.candidate, timeout_ns = Clock.ms(200) })
-  local fine = Runner.spawn(c, "fine", { argv = { "/bin/sh", "-c", "sleep 0.5" },
+    cwd = c.candidate, timeout_ns = Clock.ms(50) })
+  local fine = Runner.spawn(c, "fine", { argv = held(tmp .. "/fine.go", "exit 0"),
     cwd = c.candidate, timeout_ns = hang_guard })
   local started = Clock.monotonic_ns()
   local done = Runner.wait_any({ hung, fine })
@@ -330,6 +353,7 @@ local function test_a_spawned_command_keeps_its_own_timeout(tmp: string)
       Clock.monotonic_ns() - started < Clock.seconds(5), "a hang did not meet its own timeout")
   -- The other keeps running, to its own end rather than the hang's.
   assert(fine.handle ~= nil and not fine.reaped)
+  release(tmp .. "/fine.go")
   assert(Runner.reap(fine).code == 0)
 end
 
@@ -338,11 +362,7 @@ local function test_stopping_a_command_ends_its_process_group_and_records_it(tmp
   local running = Runner.spawn(c, "stuck", { argv = { "/bin/sh", "-c",
     "echo $$ > " .. tmp .. "/pid; (sleep 30; echo late > " .. tmp .. "/late) & wait" },
     cwd = c.candidate, timeout_ns = hang_guard })
-  local waited = Clock.monotonic_ns()
-  while not assert(Fs.status(tmp .. "/pid")).exists and Clock.monotonic_ns() - waited < hang_guard do
-    assert(Clock.sleep(Clock.ms(10)))
-  end
-  assert(assert(Fs.status(tmp .. "/pid")).exists, "the command never started")
+  assert(Fixture.appears(tmp .. "/pid", hang_guard), "the command never started")
   local started = Clock.monotonic_ns()
   local outcome = Runner.stop(running)
   assert(outcome.status == "cancelled" and outcome.code == 130 and
@@ -352,6 +372,8 @@ local function test_stopping_a_command_ends_its_process_group_and_records_it(tmp
   local rows = completes(c.database)
   assert(#rows == 1 and assert(rows[1]):text(1) == "stuck" and assert(rows[1]):text(2) == "cancelled",
     "a stopped command was not recorded")
+  -- The group's end has no descriptor to wait on here (a pipe poll hung on macOS), so this waits out the time
+  -- the late write would take; it only has to outlast the kill.
   assert(Clock.sleep(Clock.ms(200)))
   assert(not assert(Fs.status(tmp .. "/late")).exists, "a stop left the command's group running")
 end
