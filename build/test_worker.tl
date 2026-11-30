@@ -2580,7 +2580,14 @@ function worker.run(argv: {string}): integer
   local kept_output: Kept? = nil
   if forks ~= nil then kept_output = keep_output(Fs.dirname(tmp)) end
   local loading = confine.call(function(): any -- checked: not_assignable
-    return held(function(): any return load_module.load(module_path) end) -- checked: not_assignable
+    return held(function(): any -- checked: not_assignable
+      local module = load_module.load(module_path)
+      -- Whether the binary's stamps are of its rows is worked out once a process, from a digest of every module
+      -- of its database: worked out here, ahead of the fork, each copy of a forking worker has it, where each
+      -- would digest the database again. Only where the closure loaded it: a worker requires it of no test.
+      if package.loaded["build.stamp"] ~= nil then local _ = require("build.stamp").carried() end
+      return module
+    end)
   end, nil, own, sandboxed)
   local preface = if kept_output ~= nil then put_back(kept_output) else nil end
   local loaded, produced = loading.ok, loading.produced
