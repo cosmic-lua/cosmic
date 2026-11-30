@@ -82,6 +82,7 @@ static void compiled_startup (struct cosmic_startup *startup,
     .artifact_path = artifact_path,
     .artifact_fd = -1,
     .core_fd = -1,
+    .database_fd = -1,
   };
 }
 
@@ -109,9 +110,17 @@ void cosmic_startup_host (struct cosmic_startup *startup, int fd,
 
 void cosmic_startup_database (struct cosmic_startup *startup,
                               const char *path) {
+  /* Read before the native start clears every COSMIC_PORTABLE_ name. */
+  const char *named = getenv(COSMIC_PORTABLE_ENV_DATABASE_FD);
+  uint64_t handed = 0;
+  bool invalid = named != NULL && (!decimal(named, INT_MAX, &handed) || handed < 3);
   cosmic_startup_native(startup);
   startup->kind = COSMIC_STARTUP_DATABASE;
   startup->database_path = path;
+  if (invalid && startup->contract_error == NULL)
+    startup->contract_error = "database descriptor field is invalid";
+  else if (named != NULL && !invalid)
+    startup->database_fd = (int)handed;
 }
 
 bool cosmic_artifact_core_matches (struct cosmic_artifact *artifact) {

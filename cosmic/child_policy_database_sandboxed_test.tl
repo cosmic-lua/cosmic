@@ -11,6 +11,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Sandbox = require("cosmic.sandbox")
 local PolicyJson = require("cosmic.policy")
 local Proc = require("cosmic.proc")
@@ -75,6 +76,34 @@ local function test_a_policy_runs_a_sealed_database_under_a_sandbox(tmp: string)
   assert(out["own_file"] == "false", "the child read this program's own file")
   local real = assert(out["relaunch"]):match("^[^|]+|%-%-database|(.*)$")
   assert(real ~= nil and real:sub(-#"/sealed.db") == "/sealed.db", tostring(out["relaunch"]))
+end
+
+--- A policy that names the database's SHA-256 holds the start to it: the
+--- digest is of the descriptor the core is handed and reads, so the right
+--- one runs it and any other is refused before anything starts.
+local function test_a_policy_holds_the_database_to_its_digest(tmp: string)
+  if fixture.core_path() == nil then
+    Test.skip("there is no core of this program to give a database")
+    return
+  end
+  local path = tmp .. "/sealed.db"
+  fixture.seal(tmp, path)
+  local executable = assert(Proc.executable())
+  local digest = Hash.hex_sha256((assert(Fs.read(path))))
+  local ran, why = Child.run({ executable, executable },
+    { policy = { setup = { database = { path = path, sha256 = digest } } },
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  if ran == nil then
+    assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+    Test.skip(tostring(why))
+    return
+  end
+  assert(ran.ok, "exit " .. tostring(ran.code) .. ": " .. tostring(ran.stderr))
+  local other, other_why = Child.run({ executable, executable },
+    { policy = { setup = { database = { path = path, sha256 = ("0"):rep(64) } } },
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  assert(other == nil, "a database of another digest ran")
+  assert(tostring(other_why):find("not the one its policy names", 1, true) ~= nil, tostring(other_why))
 end
 
 --- Only this program runs on a database: another one is refused before

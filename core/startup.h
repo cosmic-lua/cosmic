@@ -26,6 +26,8 @@
  */
 #define COSMIC_PORTABLE_ENV_ARTIFACT_FD "COSMIC_PORTABLE_ARTIFACT_FD"
 #define COSMIC_PORTABLE_ENV_CORE_FD "COSMIC_PORTABLE_CORE_FD"
+/* A `--database` start's database, already open and checked by its parent. */
+#define COSMIC_PORTABLE_ENV_DATABASE_FD "COSMIC_PORTABLE_DATABASE_FD"
 #define COSMIC_PORTABLE_ENV_TARGET_ID "COSMIC_PORTABLE_TARGET_ID"
 #define COSMIC_PORTABLE_ENV_CONFIGURATION_ID "COSMIC_PORTABLE_CONFIGURATION_ID"
 #define COSMIC_PORTABLE_ENV_CORE_OFFSET "COSMIC_PORTABLE_CORE_OFFSET"
@@ -62,6 +64,9 @@ struct cosmic_startup {
   const char *artifact_path;
   /* The database a COSMIC_STARTUP_DATABASE start runs against, as named. */
   const char *database_path;
+  /* The descriptor of the database a parent handed on, or -1: the start
+   * opens `database_path` itself. */
+  int database_fd;
   /* Whether artifact_path must name the file artifact_fd holds: set for
    * the joined `--artifact=<path>`, which a `#!` line carries and the
    * kernel may have cut short. */

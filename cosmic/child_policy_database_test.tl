@@ -6,7 +6,9 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local fixture = require("build.child_policy_database_fixture")
 
@@ -71,4 +73,62 @@ local function test_a_database_sealed_for_another_core_does_not_start(tmp: strin
   local r = assert(Child.run({ core, "--database", path }, { env = env,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
   assert(not r.ok and tostring(r.stderr):find("core_sha256", 1, true) ~= nil, tostring(r.stderr))
+end
+
+--- The core started on `path` with `slot` of the child naming `held`, the
+--- descriptor that a parent opened on the database and handed on.
+local function run_handed(core: string, path: string, held: integer, named: string): Child.Result
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    if name ~= "COSMIC_PORTABLE_STARTUP_TEST_READY" and name ~= "COSMIC_PORTABLE_STARTUP_TEST_GO" then
+      env[name] = value
+    end
+  end
+  env["COSMIC_PORTABLE_DATABASE_FD"] = named
+  return assert(Child.run({ core, "--database", path, "/nowhere" }, { env = env, fds = { [200] = held },
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+end
+
+--- A parent that opened and checked the database hands the descriptor, and
+--- the core reads that file: it starts on it as on the path. Another file
+--- at the path, even with the same bytes, is not the one handed, and
+--- refused, so a path swapped after the parent's check reaches nothing.
+local function test_a_database_handed_as_a_descriptor_is_the_one_the_core_reads(tmp: string)
+  local core = fixture.core_path()
+  if core == nil then
+    Test.skip("there is no core of this program to give a database")
+    return
+  end
+  local path = tmp .. "/sealed.db"
+  fixture.seal(tmp, path)
+  local held = assert(sys.open(path, sys.O_RDONLY))
+  local same = run_handed(core, path, held, "200")
+  assert(same.ok, "exit " .. tostring(same.code) .. ": " .. tostring(same.stderr))
+  assert(tostring(same.stdout):find("fixture.main", 1, true) ~= nil, tostring(same.stdout))
+  -- The same bytes in another file, made as the path now names.
+  local bytes = assert(Fs.read(path))
+  assert(Fs.write(tmp .. "/swap.db", bytes))
+  assert(Fs.rename(tmp .. "/swap.db", path))
+  local swapped = run_handed(core, path, held, "200")
+  assert(not swapped.ok and tostring(swapped.stderr):find("changed while it was being opened", 1, true) ~= nil,
+    tostring(swapped.stderr))
+  assert(sys.close(held))
+end
+
+--- A descriptor field that is not a descriptor number refuses the start.
+local function test_a_malformed_database_descriptor_field_refuses_the_start(tmp: string)
+  local core = fixture.core_path()
+  if core == nil then
+    Test.skip("there is no core of this program to give a database")
+    return
+  end
+  local path = tmp .. "/sealed.db"
+  fixture.seal(tmp, path)
+  local held = assert(sys.open(path, sys.O_RDONLY))
+  for _, named in ipairs({ "x", "2", "-1", "" }) do
+    local r = run_handed(core, path, held, named)
+    assert(not r.ok and tostring(r.stderr):find("database descriptor field is invalid", 1, true) ~= nil,
+      named .. ": " .. tostring(r.stderr))
+  end
+  assert(sys.close(held))
 end
