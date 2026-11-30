@@ -42,6 +42,7 @@ local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local Vendor = require("build.vendor")
 local artifact = require("build.artifact")
+local type raw_store = require("cosmic.internal.store")
 local bind = require("build.bind")
 local clock = require("build.clock")
 local onecrl = require("build.onecrl")
@@ -585,8 +586,11 @@ end
 --- -- one built before cosmic carried it, whose core reads none -- is
 --- passed over, saying so; else that refuses the refresh.
 function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
-                        sources: {string:string}, every?: boolean): {string}?, string
-  local bytes, trouble = Fs.read(binary)
+                        sources: {string:string}, every?: boolean,
+                        held?: raw_store.ArtifactFile): {string}?, string
+  local bytes: string? = nil
+  local trouble: Failure? = nil
+  if held ~= nil then bytes = held.bytes else bytes, trouble = Fs.read(binary) end
   if bytes == nil then
     return nil, tostring(trouble)
   end
@@ -596,9 +600,13 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
   end
   local parts: artifact.Split = split
   local mode = 0x1ed
-  local st, _ = Fs.stat(binary)
-  if st ~= nil then
-    mode = st.mode & 0x1ff
+  if held ~= nil then
+    mode = held.mode & 0x1ff
+  else
+    local st, _ = Fs.stat(binary)
+    if st ~= nil then
+      mode = st.mode & 0x1ff
+    end
   end
   local made_scratch, scratch_trouble = Fs.mkdtemp("cosmic-refresh-")
   if made_scratch == nil then
@@ -804,11 +812,11 @@ local function run(argv: {string}): integer
     end
     binary = spool_path
   end
-  -- TODO: read the running binary from the descriptor startup retained
-  -- rather than opening its path again, once the store offers the whole
-  -- file as it offers its core (trusted_core): a binary renamed over
-  -- this one after launch -- a package upgrade -- is refreshed in its
-  -- place. `cosmic --version` has the same gap (build/dispatch.tl).
+  -- The running binary is the file startup retained a descriptor on,
+  -- where one is: a binary renamed over this one after launch -- a package
+  -- upgrade -- is not refreshed in its place. Where none is retained, it
+  -- is the file its path names.
+  local held: raw_store.ArtifactFile? = nil
   if binary == nil then
     local running, trouble = Proc.executable()
     if running == nil then
@@ -816,12 +824,14 @@ local function run(argv: {string}): integer
       return 1
     end
     binary = running
+    local file, _ = artifact.trusted_file(true)
+    held = file
   end
   if same_file(binary, out) then
     log:complain("refresh: " .. out .. " is the binary it refreshes, which is never written")
     return 1
   end
-  local lines, trouble = refresh.binary(binary, out, chosen, sources, next(wanted) == nil)
+  local lines, trouble = refresh.binary(binary, out, chosen, sources, next(wanted) == nil, held)
   if lines == nil then
     log:complain("refresh: " .. trouble)
     return 1

@@ -12,6 +12,8 @@
 
 #include <stdbool.h>
 
+#include <sys/stat.h>
+
 #include "lua.h"
 #include "sqlite3.h"
 
@@ -65,5 +67,9 @@ const struct cosmic_artifact *cosmic_store_artifact (lua_State *L);
  * does (a shared-memory file, which SQLite opens for writing, excepted). For a caller that must tell the
  * descriptors a program opened from the runtime's own. */
 bool cosmic_store_holds_descriptor (lua_State *L, int fd);
+
+/* Pushes the table `stat` answers for `st`: size, mode, the times and
+ * their nanoseconds, ino, dev, nlink, uid, gid and kind (core/syscalls_fs.c). */
+void cosmic_push_stat (lua_State *L, const struct stat *st);
 
 #endif

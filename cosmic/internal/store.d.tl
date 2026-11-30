@@ -17,6 +17,26 @@ local record store
     digest: string
   end
 
+  --- The file the running artifact was started from, as trusted_file
+  --- hands it over.
+  record ArtifactFile
+    --- Its size in bytes.
+    size: integer
+    --- Its mode.
+    mode: integer
+    --- Its device and inode.
+    dev: integer
+    ino: integer
+    --- Its modification and change times: seconds, and the nanoseconds
+    --- beyond them.
+    mtime: integer
+    mtime_ns: integer
+    ctime: integer
+    ctime_ns: integer
+    --- Its bytes, where they were asked for.
+    bytes: string
+  end
+
   --- The paths of the files the runtime holds open for the store: each
   --- database `require` searches, then its `-wal` and `-shm` siblings.
   paths: function(): {string}
@@ -72,6 +92,11 @@ local record store
   --- host program's or a portable one's. Nil and why for a bare core
   --- started on a database.
   trusted_database: function(): string?, string
+
+  --- Private: the file the running artifact was started from, from its
+  --- retained descriptor: its identity and times, and its bytes where
+  --- `bytes` is true. Nil and why where none is retained (a split or native start).
+  trusted_file: function(bytes: boolean): ArtifactFile?, string
 end
 
 return store
