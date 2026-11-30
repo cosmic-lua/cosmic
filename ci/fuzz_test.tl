@@ -1,6 +1,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local Maps = require("ci.maps")
@@ -348,11 +349,8 @@ end
 --- The driver's commands read their context from the environment: the
 --- driver runs in a project of its own, as orchestration_test's do.
 local function driver_project(tmp: string): string, string, string
-  local here = assert(Fs.absolute("."))
   local project = tmp .. "/driver-project"
-  assert(Fs.mkdirs(project))
-  assert(assert(Child.run({ "/bin/cp", "-R", here .. "/ci", project }, { timeout_ns = Child.FOREVER })).ok)
-  return assert(Proc.executable()), project .. "/ci/driver.tl", project
+  return assert(Proc.executable()), Fixture.driver_project(project), project
 end
 
 local function test_driver_commands_read_the_environment(tmp: string)

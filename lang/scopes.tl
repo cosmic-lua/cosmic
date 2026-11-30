@@ -1658,7 +1658,15 @@ function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.
   return answer
 end
 
+-- What a chunk declares, by the chunk: a parse that many builds share (the library's, one per process) is scoped once,
+-- not once a build. A chunk's syntax is read and not written, so what it declares stays what it was.
+local declared_of: mut {Ast.Chunk: {string: Scopes.Global}} = setmetatable({}, { __mode = "k" })
+
 function Scopes.declared(chunk: Ast.Chunk): {string: Scopes.Global}
+  local known = declared_of[chunk]
+  if known ~= nil then
+    return known
+  end
   local scoped = Scopes.build(chunk, "", {})
   local out: mut {string: Scopes.Global} = {}
   for _, v in ipairs(scoped.list) do
@@ -1666,6 +1674,7 @@ function Scopes.declared(chunk: Ast.Chunk): {string: Scopes.Global}
       out[v.name] = { space = v.space, const = v.attr == "const" }
     end
   end
+  declared_of[chunk] = out
   return out
 end
 

@@ -183,9 +183,7 @@ end
 --- does for the same reason.
 local function driver_project(tmp: string): string
   local project = tmp .. "/project"
-  assert(Fs.mkdirs(project))
-  assert(assert(Child.run({ "/bin/cp", "-R",
-    assert(Fs.absolute(".")) .. "/ci", project }, { timeout_ns = Child.FOREVER })).ok)
+  Fixture.driver_project(project)
   return project
 end
 

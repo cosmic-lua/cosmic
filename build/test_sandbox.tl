@@ -376,23 +376,33 @@ local function beneath(path: string, dir: string): string?
   return nil
 end
 
---- Whether a bind of another path of `reads` shows `path` already,
+--- Whether a bind of another path `given` shows `path` already,
 --- as its own bind would: each given where `at` places it, or at its
 --- own name, with `path` beneath the other on the host, beneath its
 --- place in the sandbox by the same rest, and resolving beneath where
 --- the other resolves by that rest too -- no link on the way between
 --- them, which the bind of the other would leave a link, to be followed
---- in the sandbox, where the bind of `path` resolves it.
-local function shown_by(path: string, reads: {string}, at: {string:string}): boolean
+--- in the sandbox, where the bind of `path` resolves it. Only the paths
+--- `path` lies beneath are looked up in `given`: "/", and each part of
+--- `path` before a "/" (the first of them "" for an absolute path).
+local function shown_by(path: string, given: {string:boolean}, at: {string:string}): boolean
   local placed = at[path] or path
-  for _, other in ipairs(reads) do
-    local rest = if other ~= path then beneath(path, other) else nil end
+  local function shows(other: string): boolean
+    if other == path or given[other] ~= true then return false end
+    local rest = beneath(path, other)
     if rest ~= nil and rest ~= "" and beneath(placed, at[other] or other) == rest then
       local real, other_real = confine.resolution(path), confine.resolution(other)
       if real ~= "" and other_real ~= "" and beneath(real, other_real) == rest then
         return true
       end
     end
+    return false
+  end
+  if shows("/") then return true end
+  local slash = path:find("/", 1, true)
+  while slash ~= nil do
+    if shows(path:sub(1, slash - 1)) then return true end
+    slash = path:find("/", slash + 1, true)
   end
   return false
 end
@@ -719,8 +729,12 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     if not held_by_cache then given_reads[#given_reads + 1] = path end
   end
   reads = {}
+  local given: mut {string:boolean} = {}
   for _, path in ipairs(given_reads) do
-    if runs[path] ~= true and shown_by(path, given_reads, at) then
+    given[path] = true
+  end
+  for _, path in ipairs(given_reads) do
+    if runs[path] ~= true and shown_by(path, given, at) then
       at[path] = nil
     else
       reads[#reads + 1] = path
