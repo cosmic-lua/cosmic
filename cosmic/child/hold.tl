@@ -872,7 +872,9 @@ end
 --- hands no descriptor, and its root binds the database read-only).
 function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch
   local env: mut {string:string} = {}
-  for name, value in pairs(found.env) do env[name] = value end
+  for name, value in pairs(found.env) do
+    env[name] = value
+  end
   env[DATABASE_FD_NAME] = nil
   local fds: mut {integer:integer} = {}
   for number, fd in pairs(found.fds) do
