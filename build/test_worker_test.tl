@@ -26,7 +26,7 @@ local function test_a_report_carries_what_its_worker_loaded()
   local back = assert(worker.decode(worker.encode(passing({ "build.a", "cosmic.fs", "string" }))))
   assert(#back.modules == 3 and back.modules[1] == "build.a" and back.modules[3] == "string")
   -- A report of another shape, an older worker's, is none.
-  local older = worker.encode(passing({})):gsub("^cosmic%-test%-report%-5", "cosmic-test-report-4")
+  local older = worker.encode(passing({})):gsub("^cosmic%-test%-report%-6", "cosmic-test-report-5")
   assert(worker.decode(older) == nil)
 end
 
@@ -53,30 +53,51 @@ local function test_a_line_of_hits_read_twice_is_one_table()
   assert(worker.decode(malformed) == nil)
 end
 
---- A report's test hits come back with each module's lines in ascending order, as its text wrote them, which the
---- runner spells a row of without sorting; a text that wrote them out of order gives the lines but no order.
-local function test_a_reports_test_lines_come_back_in_order()
+--- A report's hits come back with each module's lines as a row spells them, the text the report wrote, which the
+--- runner spells a row of without listing and sorting them; a text that wrote them out of order, or a run that
+--- could be joined to the one before it, gives the lines but no such text.
+local function test_a_reports_lines_come_back_as_a_row_spells_them()
   local report = passing({})
   report.test_hits = { ["build.a"] = { [2] = true, [9] = true, [3] = true, [4] = true } }
+  report.load_hits = { ["build.a"] = { [7] = true } }
   local back = assert(worker.decode(worker.encode(report)))
-  local back_ordered = assert(back.test_ordered, "the report has its lines in order")
-  local ordered = assert(back_ordered["build.a"], "the lines of build.a come in order")
-  assert(table.concat(ordered, ",") == "2,3,4,9", table.concat(ordered, ","))
+  local test_runs = assert(back.test_runs, "the test's lines come with their text")
+  local load_runs = assert(back.load_runs, "the load's lines come with their text")
+  assert(test_runs["build.a"] == "2+2,9", test_runs["build.a"])
+  assert(load_runs["build.a"] == "7", load_runs["build.a"])
   local hex = "6275696c642e62" -- "build.b"
-  local unordered = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 9,3-4\nend\n")
-  local read = assert(worker.decode(unordered))
-  local lines = assert(read.test_hits["build.b"], "the lines of build.b are read")
-  assert(lines[9] == true and lines[3] == true and lines[4] == true)
-  local read_ordered = read.test_ordered
-  assert(read_ordered == nil or read_ordered["build.b"] == nil)
-  -- A module written twice has the lines of its last line, and that line's order: none, where it wrote none.
-  local twice = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 1-3\ntest-hit " .. hex ..
+  for _, spelled in ipairs({ "9,3+1", "3,4", "3+0", "3+1,5", "3+1,6", "03+1", "3+01", "3,3+1" }) do
+    local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
+    local read = assert(worker.decode(text), spelled)
+    local lines = assert(read.test_hits["build.b"], "the lines of build.b are read")
+    assert(lines[3] == true and (lines[4] == true) == (spelled ~= "3+0"), spelled)
+    local runs = assert(read.test_runs, spelled)["build.b"]
+    assert(runs == (if spelled == "3+1,6" then spelled else nil end), spelled)
+  end
+  -- A line past the largest integer is no report, nor is one whose run would go past it.
+  for _, spelled in ipairs({ "9223372036854775807+1", "9223372036854775808" }) do
+    local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
+    assert(worker.decode(text) == nil, spelled)
+  end
+  local largest = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 9223372036854775807,1\nend\n")
+  assert(assert(assert(worker.decode(largest)).test_runs)["build.b"] == nil, "a descending text is a row's")
+  -- A load that writes a module twice has the lines and text of its last line.
+  local loaded = worker.encode(passing({})):gsub("\nend\n$", "\nload-hit " .. hex .. " 1+1\nload-hit " .. hex ..
+      " 5,3\nend\n")
+  local load_back = assert(worker.decode(loaded))
+  assert(assert(load_back.load_hits["build.b"])[1] == nil and assert(load_back.load_runs)["build.b"] == nil)
+  -- A malformed item is no report.
+  for _, spelled in ipairs({ "3-4", "3+", "+3", "3,,4", "3,", ",3", "3++1", "3+1+1", "" }) do
+    local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
+    assert(worker.decode(text) == nil, spelled)
+  end
+  -- A module written twice has the lines of its last line, and that line's text: none, where it wrote none so.
+  local twice = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 1+2\ntest-hit " .. hex ..
       " 9,5\nend\n")
   local last = assert(worker.decode(twice))
   local last_lines = assert(last.test_hits["build.b"], "the last line of build.b is read")
   assert(last_lines[9] == true and last_lines[1] == nil)
-  local last_ordered = last.test_ordered
-  assert(last_ordered == nil or last_ordered["build.b"] == nil)
+  assert(assert(last.test_runs)["build.b"] == nil)
 end
 
 --- The hits of a load reported again, the same lines of the same modules, are the one table the first report had
@@ -140,8 +161,8 @@ local function test_hits_are_written_as_runs_of_lines_and_read_back_whole()
   local sparse: {integer:boolean} = { [1] = true, [2] = true, [900] = true, [40000] = true }
   report.load_hits = { ["build.a"] = dense, ["build.b"] = sparse }
   local text = worker.encode(report)
-  assert(text:find(" 16777217%-16777249,16777251%-16777300\n") ~= nil, text)
-  assert(text:find(" 1%-2,900,40000\n") ~= nil, text)
+  assert(text:find(" 16777217%+32,16777251%+49\n") ~= nil, text)
+  assert(text:find(" 1%+1,900,40000\n") ~= nil, text)
   local back = assert(worker.decode(text))
   local a = assert(back.load_hits["build.a"])
   local b = assert(back.load_hits["build.b"])
@@ -152,8 +173,8 @@ local function test_hits_are_written_as_runs_of_lines_and_read_back_whole()
   end
   assert(count == 83 and a[16777250] == nil, "the dense lines were not read back whole")
   assert(b[1] == true and b[2] == true and b[900] == true and b[40000] == true and b[3] == nil)
-  for _, bad in ipairs({ "2-1", "1,,2", ",1", "1,", "", "1-16777217", "1-99999999999" }) do
-    local malformed = text:gsub(" 1%-2,900,40000\n", " " .. bad .. "\n")
+  for _, bad in ipairs({ "2-1", "1,,2", ",1", "1,", "", "1+16777216", "1+99999999999" }) do
+    local malformed = text:gsub(" 1%+1,900,40000\n", " " .. bad .. "\n")
     assert(worker.decode(malformed) == nil, "a malformed list of lines was read: " .. bad)
   end
   -- A module none of whose lines was hit is not written, so what is written is never an empty list.
