@@ -2150,6 +2150,11 @@ local store_copy_bytes <const> = 256 * 1024 * 1024
 --- The fewest stores a copy is forked for ([`fanout.copies`]): a store costs about 50 ms to write.
 local stores_per_copy <const> = 8
 
+--- How many copies [`test_key.write_stores`] forks to write `count` stores on this host: 0 where it writes none.
+function test_key.store_copies(count: integer): integer
+  return fanout.copies(count, Proc.cpu_count(), store_copy_bytes, nil, stores_per_copy)
+end
+
 --- Writes, in copies of this process ([`build.compile_fanout`]), the stores that keying `modules` would write one
 --- after another, so that a cold run does not key on one core of several. A store is a function of its address alone
 --- ([`address_digest`]), and a copy writes it aside and moves it into place as [`store_at`] does, so the keying that
@@ -2174,7 +2179,7 @@ function test_key.write_stores(rec: Recording, modules: {Module})
       end
     end
   end
-  local copies = fanout.copies(#due, Proc.cpu_count(), store_copy_bytes, nil, stores_per_copy)
+  local copies = test_key.store_copies(#due)
   if copies == 0 then return end
   local made, _ = Fs.mkdirs(directory)
   if not made then return end
@@ -2182,9 +2187,13 @@ function test_key.write_stores(rec: Recording, modules: {Module})
   if extraction == nil then return end
   local started = Clock.monotonic_ns()
   local projection, basis = projection_of(rec), assert(rec.basis)
+  -- COSMIC_TEST_STORE_COPIES_FAIL stands in for a copy that fails before it writes, for a test
+  -- (build/store_copies_test.tl): each store is then keying's to write.
+  local failing = Env.read("COSMIC_TEST_STORE_COPIES_FAIL") == "1"
   local _ = fanout.run(copies, function(copy: integer)
     for index = copy, #due, copies do
       local address = assert(due[index], "an index within the list is a store")
+      if failing then error("closure store " .. address .. ": COSMIC_TEST_STORE_COPIES_FAIL") end
       local written, trouble = closure_store.write(projection, directory .. "/" .. address .. ".db",
         assert(names_of[address]), basis, extraction, rec.store_owns[address])
       if not written then
