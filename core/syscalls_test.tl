@@ -58,7 +58,7 @@ local function failed(value: any, message: any, number: any)
 end
 
 --- `failed`, and the errno is `errno` in particular.
-local function failed_with(errno: integer, value: any, message: any, number: any)
+local function failed_with(errno: integer, value: any, message: any, number: any, _stage?: any)
   failed(value, message, number)
   assert(number == errno, "expected errno " .. tostring(errno) .. ", got " .. tostring(number))
 end

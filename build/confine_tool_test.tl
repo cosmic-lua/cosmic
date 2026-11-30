@@ -197,10 +197,10 @@ local function refusing_sandboxes(fn: function()): integer
                            stderr: integer?, process_group: boolean,
                            fds?: {integer:integer}, sandbox?: raw_process.Sandbox,
                            credentials?: raw_process.Credentials):
-      integer?, string, integer
+      integer?, string, integer, string?
     if sandbox ~= nil then
       refused = refused + 1
-      return nil, "Operation not permitted", sys.EPERM
+      return nil, "Operation not permitted", sys.EPERM, "namespace"
     end
     return spawn(path, argv, environment, cwd, stdin, stdout, stderr, process_group, fds, sandbox, credentials)
   end
@@ -332,7 +332,7 @@ local function test_a_refused_spawn_fails_the_test_whatever_it_made_of_it(tmp: s
   local ran = fixture.run_in(tmp, "build.confine_tool_test", "raw_refusals", { probe, tmp })
   assert(ran.code == 0, ran.text)
   local refused = "must_confine: " .. probe .. " could not start confined: unveil and offline could not be applied: " ..
-    "Operation not permitted (EPERM)"
+    "the sandbox's user, mount, pid or network namespace was refused: Operation not permitted (EPERM)"
   assert(fixture.field(ran, "passed_over") == refused, ran.text)
   assert(fixture.field(ran, "raised_too"):find("^" .. refused:gsub("%p", "%%%0") .. "; and then: .*its own failure$") ~= nil,
     ran.text)
