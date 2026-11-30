@@ -72,18 +72,6 @@ Driver.lowering({ lower = TemplateLower.lower, takers = TemplateLower.takers })
 
 -- Each build reads the globals of the declarations the binary carries, a parse kept for the process
 -- ([`build.source_parse`]'s `remembered`): a forking test worker parses them once, for each of its copies.
--- A parse and a compile switch the collector to its generational mode, and the switch collects the whole heap
--- ([`Pipeline.generate`], [`build.parse_derive`]'s `derive`): done once ahead of the fork, it is no switch in a copy
--- (unless the copy's collector fell back to major collections), which would otherwise collect what the worker loaded
--- at each. Done after the parse, so the parse is old at the fork: a copy's minor collections leave it, and its pages,
--- alone.
-Warm.add(function()
-  local carried, _ = CheckerDeclarations.carried()
-  if carried ~= nil then
-    local _ = TreeProgram.library_modules(TreeProgram.globals(carried.prelude, carried.stdlib))
-  end
-  collectgarbage("generational")
-end)
 
 local record Pipeline
   --- Whether [`Pipeline.build`] refused the tree for what it holds, rather than for a trouble reading it.
@@ -1301,5 +1289,22 @@ function Pipeline.lone(file: string, text: string, options: Pipeline.Options, te
   end
   return made.code, ""
 end
+
+-- A parse and a compile switch the collector to its generational mode, and the switch collects the whole heap
+-- ([`Pipeline.generate`], [`build.parse_derive`]'s `derive`): done once ahead of the fork, it is no switch in a copy
+-- (unless the copy's collector fell back to major collections), which would otherwise collect what the worker loaded
+-- at each. Done after the parse, so the parse is old at the fork: a copy's minor collections leave it, and its pages,
+-- alone.
+Warm.add(function()
+  local carried, _ = CheckerDeclarations.carried()
+  if carried ~= nil then
+    local globals = TreeProgram.globals(carried.prelude, carried.stdlib)
+    local _ = TreeProgram.library_modules(globals)
+    -- A build of no module lowers the globals once, as every build in a copy would ([`build.driver`]'s bases).
+    local index: Driver.Index = { sources = {}, by_module = {} }
+    local _ = TreeProgram.build(index, globals, false, nil, Pipeline.carried()):provides("")
+  end
+  collectgarbage("generational")
+end)
 
 return Pipeline

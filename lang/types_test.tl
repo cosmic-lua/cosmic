@@ -1354,3 +1354,25 @@ local function test_the_parameter_names_of_a_field_are_kept_and_shown_but_are_no
   local is_text = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = false } } } })
   same(Types.display(is_text, nil, nil, { "v" }), "function(v: any): v is string")
 end
+
+local function test_a_layered_store_finds_the_base_types_and_keeps_its_own_from_the_base()
+  local base = Types.new()
+  local strings = base:array(base.string)
+  local decl = base:declare("record", "m", { "R" }, 0)
+  local r = base:named(decl)
+  local child = Types.layer(base)
+  -- A type the base made is the one the layered store makes, with the same id.
+  local again = child:array(child.string)
+  assert(again == strings)
+  assert(child:find("m", "R") == decl)
+  assert(child:named(decl) == r)
+  -- A type the layered store makes is its own: the base neither finds it nor takes it.
+  local numbers = child:array(child.number)
+  assert(numbers.owner == child.owner and numbers.id > strings.id)
+  assert(base:array(base.number) ~= numbers)
+  -- Two stores layered on one base do not share what each makes.
+  local other = Types.layer(base)
+  assert(other:array(other.number) ~= numbers)
+  -- A store layered on another is not layered on in turn.
+  Test.raises(function() local _ = Types.layer(child) end, "not layered on in turn")
+end
