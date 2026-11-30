@@ -2580,7 +2580,14 @@ function worker.run(argv: {string}): integer
   local kept_output: Kept? = nil
   if forks ~= nil then kept_output = keep_output(Fs.dirname(tmp)) end
   local loading = confine.call(function(): any -- checked: not_assignable
-    return held(function(): any return load_module.load(module_path) end) -- checked: not_assignable
+    return held(function(): any -- checked: not_assignable
+      local module = load_module.load(module_path)
+      -- What the closure's modules do once a process ([`build.warm`]), done here, ahead of the fork, so each copy
+      -- of a forking worker has it. Only where it forks, since the worker of one test shares it with no copy, and only
+      -- where the closure loaded it: a worker requires it of no test.
+      if forks ~= nil and package.loaded["build.warm"] ~= nil then require("build.warm").run() end
+      return module
+    end)
   end, nil, own, sandboxed)
   local preface = if kept_output ~= nil then put_back(kept_output) else nil end
   local loaded, produced = loading.ok, loading.produced

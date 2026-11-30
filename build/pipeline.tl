@@ -54,6 +54,7 @@ local String = require("cosmic.string")
 local SyntaxContracts = require("build.syntax_contracts")
 local TreeProgram = require("build.tree_program")
 local TemplateLower = require("build.template_lower")
+local Warm = require("build.warm")
 local standard_text = require("build.standard_text")
 local StandardMeant = require("build.standard_meant")
 local type Plans = require("build.plans")
@@ -68,6 +69,21 @@ local type Module = Plans.Module
 
 -- A build lowers each [`Template.text`] of a literal before it checks the module ([`build.template_lower`]).
 Driver.lowering({ lower = TemplateLower.lower, takers = TemplateLower.takers })
+
+-- Each build reads the globals of the declarations the binary carries, a parse kept for the process
+-- ([`build.source_parse`]'s `remembered`): a forking test worker parses them once, for each of its copies.
+-- A parse and a compile switch the collector to its generational mode, and the switch collects the whole heap
+-- ([`Pipeline.generate`], [`build.parse_derive`]'s `derive`): done once ahead of the fork, it is no switch in a copy
+-- (unless the copy's collector fell back to major collections), which would otherwise collect what the worker loaded
+-- at each. Done after the parse, so the parse is old at the fork: a copy's minor collections leave it, and its pages,
+-- alone.
+Warm.add(function()
+  local carried, _ = CheckerDeclarations.carried()
+  if carried ~= nil then
+    local _ = TreeProgram.library_modules(TreeProgram.globals(carried.prelude, carried.stdlib))
+  end
+  collectgarbage("generational")
+end)
 
 local record Pipeline
   --- Whether [`Pipeline.build`] refused the tree for what it holds, rather than for a trouble reading it.
