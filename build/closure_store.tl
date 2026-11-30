@@ -954,7 +954,7 @@ end
 --- (`declared`), the names they bind, their docs and links; and of both,
 --- every edge the checker follows (`decl_imports`), which
 --- [`build.plans`] reads of a standard-library module on a sealed
---- database ([`build.test`]'s `sealed_fill`); and the `meta` rows `closure_meta` keeps, and with `image`
+--- database ([`build.test_key`]'s `closure_fill`); and the `meta` rows `closure_meta` keeps, and with `image`
 --- the `gated_meta` row. The zones, CA
 --- roots, components and notices are left out: the core, [`cosmic.time`]
 --- and [`build.bom`] read those from the tool's own database alone.

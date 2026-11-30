@@ -143,7 +143,7 @@ end
 --- `decl_imports` rows of the binary's own database, where
 --- [`Store.source`] reads it. Nil and why when that database has no row
 --- of it: every database the program runs on carries each module's, a
---- sealed one too (build/test_key.tl's `sealed_fill`, [`Store.seal`]).
+--- sealed one too (build/test_key.tl's `base_fill` and `closure_fill`, [`Store.seal`]).
 local function embedded_edges(name: string): mut {string}?, string
   local databases = Store.databases()
   local own = databases[#databases]
