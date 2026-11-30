@@ -419,6 +419,12 @@ local record Types
   interface Store
     -- The fields down to `depth` are the store's own.
     owner: integer
+    --- The owner of the store this one is layered on ([`Types.layer`]), whose types and declarations it holds as its
+    --- own; 0 where it is layered on none.
+    base: integer
+    --- The store this one is layered on, whose `interned` and `declared` a lookup here falls through to; nil where it
+    --- is layered on none.
+    under: Store?
     mut count: integer
     --- Every type something else still holds, by id. The store holds its types weakly, here and in `interned`: a type
     --- nothing holds is collected, and one made again is a new type with a new id, so a long build keeps the types of
@@ -499,6 +505,13 @@ local record Types
   --- The store of a check. `loader` is asked for a declaration that decoding meets and the
   --- store lacks.
   new: function(loader?: Loader): Store
+  --- A store layered on `base`: it holds the types and declarations of `base` as its own, and makes the new ones
+  --- itself, so `base` is not written again. `base` takes no new type after it is layered on, and is layered on no
+  --- other store itself: lowered once, the declarations of the globals serve every build that layers a store on them.
+  layer: function(base: Store): Store
+  --- Whether a store whose owner is `owner` holds what `held`, the owner of a type or declaration, names: its own, or
+  --- that of the store it is layered on.
+  holds: function(owner: integer, held: integer): boolean
 
   --- How deeply a type may nest in a store and in text being decoded: the innermost type counts
   --- as one. A constructor raises for a type that would nest deeper.
@@ -675,6 +688,12 @@ local PRIMITIVE_NAMES <const>: {string: boolean} = {
 local DIGEST_LENGTH <const> = 32
 
 local counter = { stores = 0 }
+--- The owner of the store each layered store is layered on, by the layered store's owner ([`Types.layer`]).
+local bases: mut {integer: integer} = {}
+
+function Types.holds(owner: integer, held: integer): boolean
+  return held == owner or (held ~= 0 and bases[owner] == held)
+end
 
 -- Text -----------------------------------------------------------------------
 
@@ -1409,7 +1428,7 @@ end
 -- The store -------------------------------------------------------------------
 
 local function owned(store: Store, t: Type)
-  if t.owner ~= store.owner then
+  if t.owner ~= store.owner and (t.owner == 0 or t.owner ~= store.base) then
     error("types: a type of another store, or one that a refused decode took back", 3)
   end
 end
@@ -1445,6 +1464,13 @@ local function intern(store: Store, candidate: Type): Type
   local found = store.interned[key]
   if found ~= nil then
     return found
+  end
+  local under = store.under
+  if under ~= nil then
+    local held = under.interned[key]
+    if held ~= nil then
+      return held
+    end
   end
   measure(candidate)
   if candidate.height > MAX_DEPTH then
@@ -1681,6 +1707,10 @@ local function set_arity(store: Store, decl: Decl, arity: integer)
   end
   if held ~= nil then
     error("types: " .. decl.name .. " takes " .. tostring(held) .. " type arguments, not " .. tostring(arity), 3)
+  end
+  if decl.owner ~= store.owner then
+    -- A declaration of the store this one is layered on is shared with every other store layered on it.
+    error("types: " .. decl.name .. " is declared in the store this one is layered on, and is not changed here", 3)
   end
   for _, use in ipairs(store.pending[path_key(decl.module, decl.name)] or {}) do
     if #use.args ~= arity then
@@ -2714,7 +2744,7 @@ local class Made is Types.Store
   end
 
   function named(self, decl: Decl, args?: {Type}, value?: boolean): Type
-    if decl.owner ~= self.owner then
+    if decl.owner ~= self.owner and (decl.owner == 0 or decl.owner ~= self.base) then
       error("types: a declaration of another store", 2)
     end
     local copied: mut {Type} = {}
@@ -2818,7 +2848,8 @@ local class Made is Types.Store
     end
     local name = declaration_name(module, names)
     local key = path_key(module, name)
-    local found = self.declared[key]
+    local under = self.under
+    local found = self.declared[key] or (if under ~= nil then under.declared[key] else nil end)
     if found ~= nil then
       if found.kind ~= kind then
         error("types: " .. module .. " " .. name .. " is declared as a " .. found.kind .. ", not a " .. kind, 2)
@@ -2842,7 +2873,9 @@ local class Made is Types.Store
   end
 
   function find(self, module: string, name: string): Decl?
-    return self.declared[path_key(module, name)]
+    local key = path_key(module, name)
+    local under = self.under
+    return self.declared[key] or (if under ~= nil then under.declared[key] else nil end)
   end
 
   function declarations(self): {Decl}
@@ -2908,12 +2941,36 @@ function Types.new(loader?: Loader): Store
     types[i] = made
   end
   local store: Made = {
-    owner = counter.stores, count = #ATOMS, types = types, interned = interned, declared = {}, list = {},
+    owner = counter.stores, base = 0, under = nil, count = #ATOMS, types = types, interned = interned, declared = {}, list = {},
     atoms = atoms, loader = loader, pending = {}, journal = {}, building = {}, building_order = {}, depth = 0,
     transactions = 0, dead = 0,
     integer = assert(atoms["integer"]), number = assert(atoms["number"]), string = assert(atoms["string"]),
     boolean = assert(atoms["boolean"]),
     never = assert(atoms["never"]), any = assert(atoms["any"]), invalid = assert(atoms["invalid"]),
+  }
+  return store
+end
+
+function Types.layer(base: Store): Store
+  if base.base ~= 0 then
+    error("types: a store layered on another is not layered on in turn", 2)
+  end
+  if base.transactions > 0 or next(base.pending) ~= nil then
+    error("types: a store with a decode open or a use waiting is not layered on", 2)
+  end
+  counter.stores = counter.stores + 1
+  bases[counter.stores] = base.owner
+  -- Read through to the base, written here: a type or declaration the base holds is found in it, and one made here
+  -- stays here.
+  local interned: mut {string: Type} = setmetatable({}, { __mode = "v" })
+  local types: mut {integer: Type} = setmetatable({}, { __mode = "v" })
+  local declared: mut {string: Decl} = {}
+  local store: Made = {
+    owner = counter.stores, base = base.owner, under = base, count = base.count, types = types, interned = interned,
+    declared = declared, list = {}, atoms = base.atoms, loader = base.loader, pending = {}, journal = {}, building = {},
+    building_order = {}, depth = 0, transactions = 0, dead = 0,
+    integer = base.integer, number = base.number, string = base.string, boolean = base.boolean, never = base.never,
+    any = base.any, invalid = base.invalid,
   }
   return store
 end

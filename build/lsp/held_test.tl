@@ -87,7 +87,8 @@ local function test_an_edit_lowers_the_document_again_and_not_the_standard_libra
   assert(#check.diagnose(checker, main, "utf-16") == 0)
   local program = assert(checker.program)
   local lowered = program.build.timing.lowerings
-  assert(lowered > 2, "the first check lowers the library, the helper and the document")
+  -- The library is lowered once for the process ([`build.driver`]'s bases), which an earlier build may have done.
+  assert(lowered >= 2, "the first check lowers the helper and the document")
   for n = 1, 3 do
     check.set_text(main, MAIN .. "-- " .. tostring(n) .. "\n")
     assert(#check.diagnose(checker, main, "utf-16") == 0)

@@ -1915,7 +1915,7 @@ local function owned(j: Relation.Judge, t: Type)
   if j.store.transactions > 0 then
     error("relation: a decode is open", 3)
   end
-  if t.owner ~= j.store.owner then
+  if not Types.holds(j.store.owner, t.owner) then
     error("relation: a type of another store", 3)
   end
 end
@@ -1968,11 +1968,11 @@ end
 
 function Relation.instantiate(store: Store, t: Type, args: {Type}): Type?
   for _, a in ipairs(args) do
-    if a.owner ~= store.owner then
+    if not Types.holds(store.owner, a.owner) then
       error("relation: a type of another store", 2)
     end
   end
-  if t.owner ~= store.owner then
+  if not Types.holds(store.owner, t.owner) then
     error("relation: a type of another store", 2)
   end
   return instantiate_within(store, t, args)
@@ -1980,7 +1980,7 @@ end
 
 function Relation.specialize(store: Store, f: Fn, args: {Type}): Fn?
   for _, a in ipairs(args) do
-    if a.owner ~= store.owner then
+    if not Types.holds(store.owner, a.owner) then
       error("relation: a type of another store", 2)
     end
   end
@@ -1995,7 +1995,7 @@ function Relation.binder(decl: Types.Decl): {Types.TParam}
   end
   for i, tp in ipairs(body.tparams) do
     for _, bound in ipairs(tp.bounds or {}) do
-      if bound.owner ~= decl.owner then
+      if not Types.holds(decl.owner, bound.owner) then
         error("relation: a type of another store", 2)
       end
     end

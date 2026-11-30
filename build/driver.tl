@@ -482,6 +482,59 @@ local function program_of(external: {string}, library: {string: boolean}?): Decl
   return program
 end
 
+--- The globals lowered once, for every build of a process that reads the same global sources against the same globals
+--- ([`Declarations.layer`]): the program that lowered them, and the entry of each source, in order. Lowering
+--- lang/stdlib.d.tl took 12 ms of each build, and a test run makes thousands of builds.
+local record Base
+  program: Declarations.Program
+  entries: {Entry}
+end
+
+--- The bases by what a build lowers its globals from ([`base_key`]); false where lowering them asked for a module, which
+--- a base cannot hold, so each build lowers its own.
+local bases: mut {string: Base | boolean} = {}
+local record Count
+  mut n: integer
+end
+--- How many keys `bases` holds: past a few, it starts again, since only a process that keeps changing what its builds
+--- read meets more.
+local base_count: Count = { n = 0 }
+
+--- The number each global syntax is known by in a base's key: a read of the same text shares the syntax of the
+--- first ([`SourceParse.remembered`]), though each read is a table of its own. Weak, so a syntax no read holds goes.
+local chunk_ids: mut {Ast.Chunk: integer} = setmetatable({}, { __mode = "k" })
+local next_chunk: Count = { n = 0 }
+
+--- What the globals of a build are lowered from: each read, the globals after `adjust`, the bindings of C and the
+--- language's own modules, as a key.
+local function base_key(reads: {Read}, globals: {string: Scopes.Global}, external: {string},
+                        library: {string: boolean}?): string
+  local parts: mut {string} = {}
+  for _, read in ipairs(reads) do
+    local id = chunk_ids[read.chunk]
+    if id == nil then
+      next_chunk.n = next_chunk.n + 1
+      id = next_chunk.n
+      chunk_ids[read.chunk] = id
+    end
+    parts[#parts + 1] = tostring(id) .. " " .. read.source.module .. " " .. table.concat(read.source.aliases, " ")
+  end
+  local names: mut {string} = {}
+  for name, g in pairs(globals) do
+    names[#names + 1] = name .. " " .. g.space .. (if g.const then " const" else "" end)
+  end
+  table.sort(names)
+  parts[#parts + 1] = table.concat(names, ",")
+  parts[#parts + 1] = table.concat(external, ",")
+  local own: mut {string} = {}
+  for name in pairs(library or {}) do
+    own[#own + 1] = name
+  end
+  table.sort(own)
+  parts[#parts + 1] = table.concat(own, ",")
+  return table.concat(parts, "\n")
+end
+
 function Driver.new(options: Driver.Options): Driver.Build
   local build: Driver.Build = {
     program = program_of(options.external, options.library), problems = {}, timing = { prepare = 0, lower = 0, check = 0, lowerings = 0 },
@@ -696,6 +749,48 @@ function Driver.new(options: Driver.Options): Driver.Build
     alias_all(entry)
   end
 
+  --- Makes `program` provide the modules a `require` names from the entries.
+  local function attach()
+    build.program.provider = function(self: Declarations.Program, module: string): boolean -- checked: field_fixed
+      local entry = later.prepare(module)
+      if entry == nil then
+        return false
+      end
+      self:declare(entry.input)
+      alias_all(entry)
+      return true
+    end
+  end
+
+  --- The globals of `reads` lowered in a program of their own, for every build that lowers the same ([`Base`]); false
+  --- where one has an error, which a module only a build's own providers have may be the cause of: the program has no
+  --- provider, so a type of a module it does not know is an error.
+  local function base_of(reads: {Read}): Base | boolean
+    local program = program_of(options.external, options.library)
+    local made: mut {Entry} = {}
+    for _, read in ipairs(reads) do
+      local entry = entry_of(read)
+      local started = Clock.monotonic_ns()
+      entry.result.lowered = program:lower(entry.input)
+      timing.lower = timing.lower + Clock.monotonic_ns() - started
+      timing.lowerings = timing.lowerings + 1
+      entry.lowered = true
+      for _, name in ipairs(read.source.aliases) do
+        program:alias(name, read.source.module)
+      end
+      made[#made + 1] = entry
+    end
+    if #program.waiting > 0 or next(program.store.pending) ~= nil then
+      return false
+    end
+    for _, read in ipairs(reads) do
+      if #program:errors(read.source.module) > 0 then
+        return false
+      end
+    end
+    return { program = program, entries = made }
+  end
+
   --- Reads the global sources and lowers them, once: the globals are what every module is scoped against.
   local function start()
     if started_up.done then
@@ -714,6 +809,39 @@ function Driver.new(options: Driver.Options): Driver.Build
     local adjust = options.adjust
     if adjust ~= nil then
       adjust(globals)
+    end
+    local key = base_key(reads, globals, options.external, options.library)
+    local held = bases[key]
+    if held == nil then
+      held = base_of(reads)
+      if base_count.n >= 8 then
+        bases = {}
+        base_count.n = 0
+      end
+      bases[key] = held
+      base_count.n = base_count.n + 1
+    end
+    if held is Base then
+      build.program = Declarations.layer(held.program)
+      attach()
+      for _, base_entry in ipairs(held.entries) do
+        local entry = unlowered(base_entry)
+        entry.result.lowered = base_entry.result.lowered
+        entry.lowered = true
+        local module = entry.result.module
+        local required: mut {string} = {}
+        for _, r in ipairs(entry.result.chunk.requires) do
+          required[#required + 1] = r.module
+        end
+        needs[module] = required
+        entries[module] = entry
+        for _, name in ipairs(entry.result.source.aliases) do
+          entries[name] = entry
+        end
+        global_entries[#global_entries + 1] = entry
+      end
+      timing.prepare = timing.prepare + Clock.monotonic_ns() - started
+      return
     end
     for _, read in ipairs(reads) do
       local entry = entry_of(read)
@@ -760,18 +888,6 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
   later.prepare = prepare
 
-  --- Makes `program` provide the modules a `require` names from the entries.
-  local function attach()
-    build.program.provider = function(self: Declarations.Program, module: string): boolean -- checked: field_fixed
-      local entry = prepare(module)
-      if entry == nil then
-        return false
-      end
-      self:declare(entry.input)
-      alias_all(entry)
-      return true
-    end
-  end
   attach()
 
   --- Forgets `entry`, under every name it goes by. The program keeps what it lowered of it.
