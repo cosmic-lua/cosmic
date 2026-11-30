@@ -72,7 +72,11 @@ Driver.lowering({ lower = TemplateLower.lower, takers = TemplateLower.takers })
 
 -- Each build reads the globals of the declarations the binary carries, a parse kept for the process
 -- ([`build.source_parse`]'s `remembered`): a forking test worker parses them once, for each of its copies.
+-- A parse and a compile switch the collector to its generational mode, and the switch collects the whole heap
+-- ([`Pipeline.generate`], [`build.parse_derive`]'s `derive`): done once ahead of the fork, it is no switch in a copy,
+-- which would otherwise collect what the worker loaded at each.
 Warm.add(function()
+  collectgarbage("generational")
   local carried, _ = CheckerDeclarations.carried()
   if carried == nil then return end
   local _ = TreeProgram.library_modules(TreeProgram.globals(carried.prelude, carried.stdlib))
