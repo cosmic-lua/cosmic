@@ -13,7 +13,7 @@ local c = require("build.c")
 Test.policy{
   profiles = { "system" },
   grants = {
-    { path = "bin/cosmic-bootstrap", letters = "r" },
+    { path = "bin/cosmic-bootstrap", letters = "rx" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci/bootstrap-files.txt", letters = "r" },
     { path = "/cache/bootstrap", letters = "rwxc" },

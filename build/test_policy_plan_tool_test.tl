@@ -70,6 +70,34 @@ local function test_a_plan_for_the_policy_leaves_the_system_and_proc_to_the_poli
   assert(policy.runs[support.build_dir(root) .. "/bin"] == true)
 end
 
+--- A path of the tree the module declares it reads is run only where it
+--- declares it runs it too (a grant of "rx"): the plan runs a declared
+--- run, a file of the closure among them, and reads every other path.
+local function test_a_plan_runs_only_the_paths_of_the_tree_declared_run(tmp: string)
+  local root, scratch = tmp .. "/root", scratch_in(tmp)
+  assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
+  assert(Fs.write(support.build_dir(root) .. "/cosmic.db", "x"))
+  assert(Fs.mkdirs(root .. "/data"))
+  assert(Fs.mkdirs(root .. "/bin"))
+  for _, file in ipairs({ "data/tool.sh", "bin/run.sh", "a.sh" }) do
+    assert(Fs.write(root .. "/" .. file, "#!/bin/sh\n"))
+    assert(Fs.chmod(root .. "/" .. file, 0x1ed))
+  end
+  local inputs = TestInputsFixture.effective({ "a.sh" })
+  for _, path in ipairs({ "data", "bin/run.sh", "a.sh" }) do
+    inputs.reads[#inputs.reads + 1] = path
+  end
+  inputs.runs = { "bin/run.sh", "a.sh" }
+  local plan = test_sandbox.plan(root, scratch, inputs, {})
+  assert(plan.trouble == "", plan.trouble)
+  local reads = assert(plan.sandbox.unveil).reads
+  assert(support.holds(reads, root .. "/data") and support.holds(reads, root .. "/bin/run.sh"),
+    table.concat(reads, " "))
+  assert(plan.runs[root .. "/data"] ~= true, "a declared read is not run")
+  assert(plan.runs[root .. "/bin/run.sh"] == true, "a declared run is run")
+  assert(plan.runs[root .. "/a.sh"] == true, "a file of the closure declared run is run")
+end
+
 --- The plan of one module made once a run is rebound to the scratch
 --- directory of each later worker ([`test_sandbox.rebind`]): the plan made
 --- afresh for that directory, whatever the scratch directory is the

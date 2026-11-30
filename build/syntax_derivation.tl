@@ -183,6 +183,7 @@ local function insert_test_inputs(db: Sqlite.Handle, source_hash: string, declar
   if declared ~= nil then
     table.insert(rows, { field = "line", value = tostring(declared.line) })
     each("reads", declared.reads)
+    each("runs", declared.runs or {})
     each("host", declared.host)
     each("env", declared.env)
     each("network", declared.network)

@@ -26,6 +26,9 @@ local record policy_rules
     --- The line the declaration starts on.
     mut line: integer
     reads: {string}
+    --- The paths of `reads` its tests may run ([`Test.policy`]'s grants of
+    --- "rx" on a path of the tree); nil or empty for none.
+    mut runs?: {string}
     host: {string}
     mut env: {string}
     mut network: {string}
@@ -155,7 +158,7 @@ function policy_rules.declared(data: policy_rules.PolicyData, line: integer): po
   local fine, why = host_names.check(found.requires, { system = found.system, host = found.host, env = found.env })
   if not fine then return nil, why end
   return {
-    line = line, reads = found.reads, host = found.host, env = found.env, network = found.network,
+    line = line, reads = found.reads, runs = found.runs, host = found.host, env = found.env, network = found.network,
     tool = found.tool, lua = found.lua, nests = found.nests, noexec = found.noexec, store = found.store,
     system = found.system, cpu_features = found.cpu_features, store_text = found.store_text,
     caches = found.caches, parent = found.parent, requires = found.requires, timeout = found.timeout,

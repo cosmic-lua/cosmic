@@ -391,7 +391,7 @@ local function full_spec(hostdir: string): declared_key.Spec
   assert(Fs.write(hostdir .. "/host.txt", "h\n"))
   local effective: test_inputs.Effective = {
     files = { ["suite/t_test.tl"] = true, ["suite/lib.tl"] = true },
-    reads = { "suite/data/" }, host = { hostdir .. "/host.txt" },
+    reads = { "suite/data/" }, runs = { "suite/data/" }, host = { hostdir .. "/host.txt" },
     env = { DECLARED = true }, network = { ["127.0.0.1"] = true },
     tool = true, lua = true, nests = true, noexec = true,
     noexec_ready = true, noexec_trouble = "no reason", store = true, system = true,
@@ -509,6 +509,8 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
       cpu_features = declaration .. ", and the spec's `cpu`, the features themselves, which a " ..
         "module that declares it alone holds (build.test_key's `declared_of`)",
       env = declaration .. ", and `environment` by what the worker is given",
+      runs = declaration .. ": the paths of `reads` granted \"rx\", each keyed by its " ..
+        "contents as a read",
       network = declaration .. ": loopback addresses alone (`cosmic.test`), which an " ..
         "offline worker's own loopback answers",
       lua = declaration .. ", and what it adds to the closure (`lua_loads`) by `files` " ..
