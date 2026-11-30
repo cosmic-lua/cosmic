@@ -214,6 +214,30 @@ function Fixture.copy_tree(label: string, from: string, to: string)
   assert(copied, label .. ": " .. tostring(trouble))
 end
 
+--- Copies the driver's namespace, `source` or else the `ci/` of the
+--- working directory, into `project`, made where it is missing, as a
+--- project of its own for a test to run the driver in; returns the
+--- path of the copy's driver.tl. A test never runs the driver with the
+--- tree's own `ci/` as its project: the tree's run holds its build
+--- database while tests run. The copy leaves out the namespace's own
+--- tests (its `*_test.tl` files), which the driver never requires: a
+--- run of the script builds every module of its project, cold in each
+--- test, and those tests are about half of that build. The fixtures
+--- and testdata beneath are copied whole: the driver copies and runs
+--- them.
+function Fixture.driver_project(project: string, source?: string): string
+  source = source or (assert(Fs.absolute("ci")))
+  local namespace = project .. "/ci"
+  assert(Fs.mkdirs(namespace))
+  for _, name in ipairs((assert(Fs.list(source)))) do
+    local path = source .. "/" .. name
+    if name:match("_test%.tl$") == nil or assert(Fs.stat(path)).kind ~= "file" then
+      Fixture.copy_tree("driver project", path, namespace .. "/" .. name)
+    end
+  end
+  return namespace .. "/driver.tl"
+end
+
 --- The prefix length the runtime fixture in `fixture_dir` recorded. It
 --- rejects the whole value if it is anything but digits (and trailing
 --- newlines): a loose `%d+` search would silently accept and truncate a

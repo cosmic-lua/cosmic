@@ -77,6 +77,28 @@ local function test_call_with_descriptors_refuses_a_missing_path(tmp: string)
   assert(assert(Fs.status(tmp .. "/logs/missing.out")).exists ~= true, "a child started anyway")
 end
 
+--- The driver's project holds its namespace but the namespace's own
+--- tests: the fixtures and testdata beneath are copied whole.
+local function test_a_driver_project_leaves_out_the_namespaces_tests(tmp: string)
+  local source = tmp .. "/ci"
+  Fixture.mkdir(source .. "/fixtures")
+  Fixture.mkdir(source .. "/testdata/sub")
+  Fixture.write(source .. "/driver.tl", "return 0\n")
+  Fixture.write(source .. "/driver_test.tl", "\n")
+  Fixture.write(source .. "/data.json", "{}\n")
+  Fixture.write(source .. "/run-local", "#!/bin/sh\n", 0x1ed)
+  Fixture.write(source .. "/fixtures/product_test.tl", "\n")
+  Fixture.write(source .. "/testdata/sub/case_test.tl", "\n")
+  local script = Fixture.driver_project(tmp .. "/project", source)
+  assert(script == tmp .. "/project/ci/driver.tl", script)
+  for _, kept in ipairs({ "driver.tl", "data.json", "run-local", "fixtures/product_test.tl",
+      "testdata/sub/case_test.tl" }) do
+    assert(assert(Fs.status(tmp .. "/project/ci/" .. kept)).exists, kept .. " was not copied")
+  end
+  assert(assert(Fs.stat(tmp .. "/project/ci/run-local")).mode & 0x40 ~= 0, "run-local lost its mode")
+  assert(assert(Fs.status(tmp .. "/project/ci/driver_test.tl")).exists ~= true, "the namespace's test was copied")
+end
+
 --- A child a fixture starts compiles cold, whatever cache the fixture's
 --- own run shares, unless the fixture says otherwise.
 local function test_a_fixtures_children_take_no_shared_compiles()
