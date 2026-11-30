@@ -333,10 +333,13 @@ end
 --- command line to build.dispatch, which a worker never reaches, since
 --- main starts a worker ahead of it (cmd/cosmic/main.tl); a worker
 --- requires cosmic.fuzz only for a `fuzz_*` function, whose file made its
---- target with cosmic.fuzz, so the module is in that test's closure.
+--- target with cosmic.fuzz, so the module is in that test's closure;
+--- and it requires build.stamp only where the test's module loaded it,
+--- to work out the binary's stamp binding before it forks, so the
+--- module is in that test's closure too.
 local unfollowed: {string:{string:boolean}} = {
   ["cmd.cosmic.main"] = { ["build.dispatch"] = true },
-  ["build.test_worker"] = { ["cosmic.fuzz"] = true },
+  ["build.test_worker"] = { ["cosmic.fuzz"] = true, ["build.stamp"] = true },
 }
 
 --- Every module of the tree a module the harness runs requires by value
