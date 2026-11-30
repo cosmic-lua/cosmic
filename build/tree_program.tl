@@ -95,15 +95,17 @@ local record TreeProgram
 
   --- Hands each of `modules` to `each`, in the order they require one another, once it is lowered after
   --- the modules it requires, and retires it when `each` is done with it ([`Driver.Build.retire`]), with every module the
-  --- build lowered in passing that is not among those still to come: a build then holds the syntax of one module at a
-  --- time, and not of the tree, though `modules` are only some of it (a copy's share of a fan). With `spliced` the calls the
+  --- build lowered in passing that is not among those still to come. A module they require that is not among them (one
+  --- another copy of a fan has) is lowered on its own turn, before them, and retired at once: a build then holds the syntax
+  --- of one module at a time, and not of the tree, though `modules` are only some of it (a copy's share of a fan). With `spliced` the calls the
   --- build completes in each module are resolved before it is lowered ([`TreeProgram.splice`]); the lines that say why one
   --- could not are returned, and are among the build's problems too. The collector is generational while it runs, and
   --- collects in full when the heap grows half again past what was live.
   stream: function(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
     each: function(module: string)): {string}
-  --- `modules` in the order [`TreeProgram.stream`] takes them.
-  ordered: function(index: Driver.Index, modules: {string}): {string}
+  --- `modules` in the order [`TreeProgram.stream`] takes them; `through`, the modules of the index they require, through
+  --- others as well, among them.
+  ordered: function(index: Driver.Index, modules: {string}, through?: boolean): {string}
 end
 
 -- Which files are sources, and under what names, decides what a parse stores: a parse and a compile share one result.
@@ -226,8 +228,9 @@ end
 --- otherwise as they stand. A module the index lacks keeps its place, and a cycle of requires is broken where it is met. The
 --- requires are the parser's reading of the text; a text that does not parse is read by a pattern, so one in a comment or
 --- a string counts too: that costs a module being retired later than it could be, and never a verdict. Only the modules asked for are ordered, so a chain through a module
---- left out ([`Driver.Build.lower`] lowers it as it is needed) is not followed.
-function TreeProgram.ordered(index: Driver.Index, modules: {string}): {string}
+--- left out ([`Driver.Build.lower`] lowers it as it is needed) is not followed, unless `through` asks for the modules of
+--- the index they require as well.
+function TreeProgram.ordered(index: Driver.Index, modules: {string}, through?: boolean): {string}
   local wanted: mut {string: boolean} = {}
   for _, module in ipairs(modules) do
     wanted[module] = true
@@ -235,7 +238,7 @@ function TreeProgram.ordered(index: Driver.Index, modules: {string}): {string}
   local out: mut {string} = {}
   local state: mut {string: boolean} = {}
   local function visit(module: string)
-    if state[module] == true or wanted[module] ~= true then
+    if state[module] == true or (wanted[module] ~= true and through ~= true) then
       return
     end
     state[module] = true
@@ -268,11 +271,10 @@ function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {
   -- The garbage of a module is freed as the next is read, and not when the heap has doubled: the memory the default
   -- collector waits to free is the resident set the process keeps. A collector already in this mode is left in it.
   local previous = collectgarbage("generational")
-  local order = TreeProgram.ordered(index, modules)
   -- The modules still to come, by name: a module lowered in passing that is not among them (one another copy of a fan
   -- streams, or one no caller asked for) is retired with the module that read it, and not held to the end.
   local pending: mut {string: boolean} = {}
-  for _, module in ipairs(order) do
+  for _, module in ipairs(modules) do
     pending[module] = true
   end
   local function kept(outcome: Driver.Outcome): boolean
@@ -287,7 +289,19 @@ function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {
     return false
   end
   local limit = collected_limit()
-  for _, module in ipairs(order) do
+  -- A module required that is not among them is lowered on its own turn, and retired at once: a build lowers in one go
+  -- every module it lacks that the next one requires, and holds their syntax together until the module is lowered (in
+  -- a copy that lacked them, build/agent_test.tl's took 490 MB, and the copy kept the pages to its end).
+  for _, module in ipairs(TreeProgram.ordered(index, modules, true)) do
+    if pending[module] ~= true then
+      build:lower({ module })
+      build:retire_all(kept)
+      if collectgarbage("count") > limit then
+        collectgarbage("collect")
+        limit = collected_limit()
+      end
+      continue
+    end
     if spliced then
       local read = build:parsed(module)
       if read ~= nil then
