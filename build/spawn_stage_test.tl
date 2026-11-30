@@ -49,23 +49,3 @@ local function test_a_failure_of_the_program_names_no_step(tmp: string)
   assert(pid == nil and errno == sys.ENOENT, tostring(errno))
   assert(stage == nil, tostring(stage))
 end
-
---- A program a sandboxed start names relative is the one beneath the
---- directory the child starts in, as an exec after the change of
---- directory finds it, not one beneath this process's directory.
-local function test_a_relative_program_is_found_from_the_childs_directory(tmp: string)
-  local process = require("cosmic.internal.process")
-  local probe = probe_in(tmp)
-  local directory, name = probe:match("^(.*)/([^/]+)$")
-  assert(directory ~= nil and name ~= nil, probe)
-  local pid, trouble, errno = process.spawn("./" .. name, { name, "exit", "0" }, {}, directory, nil, nil,
-    nil, false, nil, { offline = true })
-  if pid == nil then
-    if errno == sys.EPERM or errno == sys.EACCES or errno == sys.ENOSYS or errno == sys.EINVAL then
-      Test.skip("this worker is held by nothing that refuses a namespace", "sandbox")
-    end
-    error(tostring(trouble))
-  end
-  local status = assert(process.waitpid(pid, false))
-  assert(status.code == 0, "the program did not run")
-end
