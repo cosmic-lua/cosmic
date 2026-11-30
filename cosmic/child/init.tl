@@ -2616,6 +2616,16 @@ function Child.core(): string?
   return real
 end
 
+--- Grants `policy` `rx` on `core`, a cosmic child's core, as a grant of
+--- its own table: the one its boot layer leaves out but where another
+--- grant runs it again (`reruns` in [`held_to`]).
+local function granting_core(policy: Rules.Policy, core: string): Rules.Path?
+  local granted = assert(policy.grants)
+  granted[#granted + 1] = { path = core, letters = "rx" } -- checked: view_written
+  local last = granted[#granted]
+  return if last is Rules.Path then last else nil end
+end
+
 --- Makes a policy's start: merges it, refuses what is not yet available
 --- and a program its grants do not let start, then builds the
 --- environment, the limits, what isolates it and, for `tmp`, the
@@ -2728,10 +2738,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local core_grant: Rules.Path?
   if found ~= nil then
     relaunch = found
+    core_grant = granting_core(merged, found.argv[1]) -- checked: index_may_be_nil
     local granted = assert(merged.grants)
-    granted[#granted + 1] = { path = found.argv[1], letters = "rx" } -- checked: index_may_be_nil, view_written
-    local last = granted[#granted]
-    core_grant = if last is Rules.Path then last else nil end
     -- A core on a database reads it, on its own start and on every
     -- relaunch of its own; the grant is what a start that stays on it
     -- needs, whether the database is the policy's or this process's.
@@ -2775,6 +2783,22 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- (`ld.so /usr/bin/cat`), so no `x` stops a program started by its
   -- path, not code the program can read. A relaunched core is granted above, beside a database
   -- it runs on, whose read-only grant a merge would join with the policy's.
+  -- A host program is its own core (core/main.c starts on the database
+  -- its file carries), so it is granted as a relaunched core is: to start,
+  -- whatever the policy says of its file, and kept out of the layer it
+  -- boots under but where the policy runs it again (`reruns`). Its core
+  -- has taken the database by descriptor by then, so a policy that grants
+  -- its file nothing gives it none of the modules it carries. As for a
+  -- relaunched core, `startable` is not asked: a policy that writes the
+  -- program's directory may still start it, and the boot layer leaves it
+  -- that write but not the run.
+  local named_program: string? = argv[1]
+  local own_program: string? = nil
+  if relaunch == nil and named_program ~= nil then
+    own_program = this_program(named_program, opts.cwd)
+  end
+  if own_program ~= nil and files[1] ~= own_program then own_program = nil end
+  if own_program ~= nil then core_grant = granting_core(merged, own_program) end
   if relaunch == nil then
     -- Only a file no grant gives already, so a policy at the most a start
     -- takes is not pushed past it by a grant of what it names.
@@ -3020,8 +3044,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- spawn ("too many grants", "too many unveiled paths").
   local made_tmp = if setup_of(merged).tmp == true and not file then 1 else 0 end
   local handed = (if nest then 0 else #grants end) + made_tmp
-  -- The boot ruleset counts only where it is sent: a cosmic child, not under `nest`.
-  local laid = if relaunch ~= nil and not nest then #layer + made_tmp else 0 end
+  -- The boot ruleset counts only where it is sent: a cosmic child (a relaunched core, or this
+  -- program where it is a host program, its own core), not under `nest`.
+  local boots = (relaunch ~= nil or own_program ~= nil) and not nest
+  local laid = if boots then #layer + made_tmp else 0 end
   -- A root's reads, writes and binds are one list of spawn's (core/spawn.c `read_unveil`).
   local unveiled = 0
   if root ~= nil then unveiled = #root.reads + #(root.writes or {}) + #(root.binds or {}) end
@@ -3033,7 +3059,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       "; grant a directory above them instead"
   end
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp == true and not file, -- checked: nil_not_allowed
-    layer = if relaunch ~= nil and not nest then layer else nil end,
+    layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
     relay = if relayed then Rules.connects(merged) else nil end }, ""

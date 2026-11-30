@@ -493,8 +493,9 @@ end
 --- reads: to read, `runtime_paths` (/proc and /dev/null among them),
 --- and with `with_system`, for a module that declares `system`,
 --- `system_paths` too, each where this host has it; the core and the
---- stamp that spares hashing it again (`itself`), and with
---- `with_program`, for a module that declares `tool`, the program
+--- stamp that spares hashing it again (`itself`) -- a host program, its
+--- own core, only with `runs_core`, for a worker that runs it again --
+--- and with `with_program`, for a module that declares `tool`, the program
 --- itself -- the artifact, which carries every module of the tool, so a
 --- worker whose test does not declare `tool` has no name to read it by
 --- (its relaunch hands it the artifact as a descriptor, which the core
@@ -509,7 +510,7 @@ end
 --- module reads.
 function confine.worker_unveil(cwd: string?, scratch: string,
                                with_system?: boolean, with_program?: boolean,
-                               projection?: string): raw_process.Unveil
+                               projection?: string, runs_core?: boolean): raw_process.Unveil
   local reads: mut {string} = {}
   local seen: mut {string:boolean} = {}
   local stat = asked.stat
@@ -528,18 +529,14 @@ function confine.worker_unveil(cwd: string?, scratch: string,
   for _, path in ipairs(runtime_paths) do
     add(path)
   end
-  -- The program is withheld only where it is not also what runs: a
-  -- host program (its core with the database appended, which the
-  -- kernel runs itself) is its own core, which every worker needs.
-  -- TODO: keep a worker whose test does not declare `tool` from reading
-  -- a host program's carried database by its name too. Its core is
-  -- that same file, which the worker must run, and Landlock checks an
-  -- exec when it opens the file, execveat's AT_EMPTY_PATH included; so
-  -- the fix takes the worker exec'd before its ruleset holds it, and
-  -- host startup taking an inherited descriptor on itself rather than
-  -- opening /proc/self/exe again (core/executable.c's
-  -- `cosmic_executable_fd`). Today such a worker, as in
-  -- build/sandboxed_verdicts_test.tl's tool project, reads the program.
+  -- The program is withheld but where it is also what runs and the
+  -- worker runs it again (`runs_core`): a host program (its core with
+  -- the database appended, which the kernel runs itself) is its own
+  -- core. A worker that does not run it again needs it only to start,
+  -- which cosmic.child's start grants it alone, and which its boot layer
+  -- drops ([`Child.start`]): its core has taken the database it carries
+  -- by descriptor by then (core/main.c), so after it the worker reads
+  -- the program neither at its name nor through /proc/self/exe.
   local program = confine.executable()
   local withheld = ""
   if with_program ~= true and program ~= nil then
@@ -547,7 +544,9 @@ function confine.worker_unveil(cwd: string?, scratch: string,
     local core = (if launched ~= nil then launched.argv[1] else nil end) or program
     local a, _ = asked.stat(program)
     local b, _ = asked.stat(core)
-    if a == nil or b == nil or a.dev ~= b.dev or a.ino ~= b.ino then withheld = program end
+    if a == nil or b == nil or a.dev ~= b.dev or a.ino ~= b.ino or runs_core ~= true then
+      withheld = program
+    end
   end
   for _, path in ipairs(confine.itself()) do
     if path ~= withheld then add(path) end
