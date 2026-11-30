@@ -174,6 +174,20 @@ function Fixture.mkdir(path: string)
   assert(Fs.mkdirs(path))
 end
 
+--- Waits until the file at `path` holds something, for `within` nanoseconds at most, and says whether it does. A
+--- child writes such a file to say it has started; the wait is one short poll with a bound, in place of a guess at
+--- how long the child takes.
+function Fixture.appears(path: string, within: integer): boolean
+  local deadline = Clock.monotonic_ns() + within
+  while true do
+    local text, _ = Fs.read(path)
+    if text ~= nil and text ~= "" then break end
+    if Clock.monotonic_ns() >= deadline then return false end
+    assert(Clock.sleep(Clock.ms(2)))
+  end
+  return true
+end
+
 function Fixture.read(path: string): string
   return (assert(Fs.read(path)))
 end

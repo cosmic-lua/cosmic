@@ -1,6 +1,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Maps = require("ci.maps")
@@ -689,11 +690,7 @@ local function test_driver_records_success_failures_timeout_and_interruption(tmp
   local fd = assert(Fs.open_write(tmp .. "/interrupted.out"))
   local child = assert(Child.start(command, { timeout_ns = Child.FOREVER, cwd = project, env = environment(ctx_env),
     stdout = fd, stderr = fd, process_group = true }))
-  for _ = 1, driver_timeout // Clock.ms(20) do
-    if assert(Fs.status(ready)).exists then break end
-    assert(Clock.sleep(10 * 1000 * 1000))
-  end
-  assert(assert(Fs.status(ready)).exists, "interrupted operation never started")
+  assert(Fixture.appears(ready, driver_timeout // 2), "interrupted operation never started")
   assert(child:stop())
   local stopped = assert(child:wait(child_timeout))
   assert(Fs.close(fd))
