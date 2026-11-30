@@ -15,6 +15,7 @@ local exit_status = require("build.exit_status")
 local help_source = require("build.help_source")
 local logger = require("build.logger")
 local type Failure = require("cosmic.failure")
+local type raw_store = require("cosmic.internal.store")
 local type verb_spec = require("build.verb_spec")
 local type flags = require("cosmic.flags")
 local type standalone_type = require("build.standalone")
@@ -782,6 +783,17 @@ local function say_if_stale()
   if note ~= nil then log:complain(note) end
 end
 
+--- The file the program was started from, as the descriptor startup
+--- retained shows it (`bytes` asks for its contents too), or nil and why
+--- where none is retained. Standalone (`COSMIC_STANDALONE=1`) finds no
+--- build.* module: it has none to ask, and the caller keeps the path.
+local function retained_file(bytes: boolean): raw_store.ArtifactFile?, string
+  if require("cosmic.env").get("COSMIC_STANDALONE") == "1" then
+    return nil, "standalone"
+  end
+  return require("build.artifact").trusted_file(bytes)
+end
+
 --- The SHA-256 of the file at `path`, hashed once per file: the digest is
 --- kept in `Fs.cache_dir("version")`, named by the file's device, inode,
 --- size, mtime and ctime, so a later run of the same file reads it there
@@ -795,7 +807,9 @@ local function file_digest(path: string): (string) | (nil, Failure)
   -- The file the program was started from, from the descriptor startup
   -- retained: a file renamed over `path` since, or unlinked, is not what
   -- is described or hashed. Where none is retained, `path` is.
-  local retained, _ = require("build.artifact").trusted_file(false)
+  -- Standalone (`COSMIC_STANDALONE=1`) finds no build.* module: it has
+  -- none to ask, and keeps the path.
+  local retained, _ = retained_file(false)
   local key, entry = "", ""
   local settled = false
   if retained ~= nil then
@@ -823,8 +837,10 @@ local function file_digest(path: string): (string) | (nil, Failure)
   end
   local digest: string
   if retained ~= nil then
-    local whole, why = require("build.artifact").trusted_file(true)
-    if whole == nil then return nil, require("cosmic.failure").new(why, path) end
+    local whole, why = retained_file(true)
+    if whole == nil then
+      return nil, require("cosmic.failure").new(why, path)
+    end
     digest = Hash.hex_sha256(whole.bytes)
   else
     local hashed, trouble = Hash.hex_file("sha256", path)

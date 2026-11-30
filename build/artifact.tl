@@ -92,7 +92,7 @@ end
 --- startup retained -- never the path again, which a file renamed over it
 --- since would answer for: its identity and times, and its bytes where
 --- `bytes` is true. Nil and why where no portable descriptor is retained
---- (a host program or a native start), which a caller meets by reading
+--- (a split start or a native start), which a caller meets by reading
 --- the path it has.
 function artifact.trusted_file(bytes: boolean): raw_store.ArtifactFile?, string
   if trusted_store == nil then

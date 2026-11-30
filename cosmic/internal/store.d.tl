@@ -95,7 +95,7 @@ local record store
 
   --- Private: the file the running artifact was started from, from its
   --- retained descriptor: its identity and times, and its bytes where
-  --- `bytes` is true. Nil and why where none is retained.
+  --- `bytes` is true. Nil and why where none is retained (a split or native start).
   trusted_file: function(bytes: boolean): ArtifactFile?, string
 end
 

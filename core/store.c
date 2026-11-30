@@ -1192,7 +1192,7 @@ static int store_trusted_database (lua_State *L) {
  * from, read from the retained descriptor -- `size`, `mode`, `dev`, `ino`, `mtime`,
  * `mtime_ns`, `ctime` and `ctime_ns` from an fstat of it, and its `bytes`
  * where `bytes` is true. Nil and why where no portable descriptor is
- * retained (a host program or a native start), which a caller meets by
+ * retained (a split start or a native start), which a caller meets by
  * reading the path it has. */
 static int store_trusted_file (lua_State *L) {
   const struct cosmic_artifact *artifact = lua_touserdata(L, lua_upvalueindex(1));
