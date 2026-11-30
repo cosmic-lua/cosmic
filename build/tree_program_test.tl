@@ -237,3 +237,40 @@ local function test_modules_are_streamed_after_the_modules_among_them_that_they_
   -- only the modules asked for are in the order, though the others are required
   assert(streamed({ "top" }, { "lib.a", "lib.b" }) == "top")
 end
+
+local function test_a_module_required_and_not_streamed_is_lowered_on_its_own_turn_and_retired_before_the_next()
+  local index = TreeProgram.index({
+    { "top.tl", "local a = require(\"lib.a\")\nreturn a\n" },
+    { "lib/a.tl", "local b = require(\"lib.b\")\nreturn b\n" },
+    { "lib/b.tl", "return 1\n" },
+  }, {})
+  -- ordered through the index, the modules required come first, though they are not asked for
+  assert(table.concat(TreeProgram.ordered(index, { "top" }, true), " ") == "lib.b lib.a top")
+  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  build:provide(Driver.files(index))
+  local seen: mut {string} = {}
+  local refused = TreeProgram.stream(build, index, { "top" }, true, function(module: string)
+    -- the modules it requires were lowered and retired before its turn: their syntax is not held with its own
+    assert(build:retired("lib.a") and build:retired("lib.b"), module)
+    seen[#seen + 1] = module
+  end)
+  assert(#refused == 0)
+  assert(table.concat(seen, " ") == "top")
+  assert(build:retired("top"))
+end
+
+local function test_the_order_follows_a_file_whose_requires_changed_since_the_last_order()
+  local function order_of(top: string): string
+    local index = TreeProgram.index({
+      { "order_top.tl", top }, { "order/a.tl", "return 1\n" }, { "order/b.tl", "return 2\n" },
+    }, {})
+    return table.concat(TreeProgram.ordered(index, { "order_top", "order.a", "order.b" }), " ")
+  end
+  local first = order_of("local a = require(\"order.a\")\nreturn a\n")
+  assert(first == "order.a order_top order.b", first)
+  -- the same file again, with the same text: the order is the same
+  assert(order_of("local a = require(\"order.a\")\nreturn a\n") == first)
+  -- the same file, now requiring another module: read again, not kept from the last order
+  local changed = order_of("local b = require(\"order.b\")\nreturn b\n")
+  assert(changed == "order.b order_top order.a", changed)
+end
