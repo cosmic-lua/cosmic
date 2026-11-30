@@ -296,9 +296,21 @@ local function fuzz_making_a_type_again_finds_it_and_adds_none(): Fuzz.Target
     check = function(input: string): boolean, string
       local draws = Programs.numbers(input)
       local w = world()
-      local first = Programs.generate(w.store, w.fixture, draws)
-      local size = w.store:size()
-      local again = Programs.generate(w.store, w.fixture, draws)
+      -- The store holds its types weakly: with the collector stopped, the parts the first making left behind are
+      -- there still for the second to find.
+      local running = collectgarbage("isrunning")
+      collectgarbage("stop")
+      local made, first, size, again = pcall(function(): Types.Type, integer, Types.Type
+        local one = Programs.generate(w.store, w.fixture, draws)
+        local counted = w.store:size()
+        return one, counted, Programs.generate(w.store, w.fixture, draws)
+      end)
+      if running then
+        collectgarbage("restart")
+      end
+      if not made then
+        error(first, 0)
+      end
       if again ~= first then
         return false, "made again, " .. Types.display(first) .. " is another type"
       end

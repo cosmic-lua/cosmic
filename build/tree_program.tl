@@ -103,6 +103,9 @@ local record TreeProgram
   --- collects in full when the heap grows half again past what was live.
   stream: function(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
     each: function(module: string)): {string}
+  --- The size of the Lua heap, in KB, past which a build that holds the types of many modules collects in full: half again
+  --- what is live now, and 64 MB more, so a small heap is not collected after every module.
+  collected_limit: function(): number
   --- `modules` in the order [`TreeProgram.stream`] takes them; `through`, the modules of the index they require, through
   --- others as well, among them.
   ordered: function(index: Driver.Index, modules: {string}, through?: boolean): {string}
@@ -259,11 +262,10 @@ function TreeProgram.ordered(index: Driver.Index, modules: {string}, through?: b
   return out
 end
 
---- The size of the Lua heap, in KB, past which [`TreeProgram.stream`] collects in full: half again what is live now, and
---- 64 MB more, so a small heap is not collected after every module.
-local function collected_limit(): number
+function TreeProgram.collected_limit(): number
   return collectgarbage("count") * 3 / 2 + 64 * 1024
 end
+local collected_limit = TreeProgram.collected_limit
 
 function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
                             each: function(module: string)): {string}

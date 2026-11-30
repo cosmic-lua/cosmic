@@ -861,12 +861,27 @@ function Pipeline.took(m: Module, built: Pipeline.Built)
   built.build:retire(m.path)
 end
 
+local record Paced
+  mut limit?: number
+end
+local paced: Paced = {}
+
 --- Retires every module `built` holds but those `rest` names: what a copy of the process that compiles some of the
 --- tree's modules calls after each, having lowered modules it will never write.
 function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
   built.build:retire_all(function(held: Driver.Outcome): boolean
     return rest[held.module] == true
   end)
+  -- The types of a module retired here are held weakly ([`Types.Store.types`]), and the generational collector reaches
+  -- them only in a major collection, which waits on the heap to double: a copy collects in full as
+  -- [`TreeProgram.stream`] does, once the heap grows half again past what was live.
+  local limit = paced.limit
+  if limit == nil then
+    paced.limit = TreeProgram.collected_limit()
+  elseif collectgarbage("count") > limit then
+    collectgarbage("collect")
+    paced.limit = TreeProgram.collected_limit()
+  end
 end
 
 function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): Plans.Generated?, string
