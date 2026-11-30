@@ -226,10 +226,11 @@ local class Restoring
       local _, _ = sys.set_nonblocking(fd, false)
     end
     local _, _ = sys.close(self.master)
-    -- TODO: discard the caller's typed-ahead input here, once
-    -- cosmic.sys.tcflush can name the input queue alone: the call it has
-    -- discards the output queue too, which can still hold the program's
-    -- last bytes on a slow terminal, so none is made.
+    -- The caller's typed-ahead input is discarded, not its output queue,
+    -- which can still hold the program's last bytes on a slow terminal.
+    if saved ~= nil then
+      local _, _ = sys.tcflush(self.input, "input")
+    end
   end
 end
 

@@ -1096,10 +1096,11 @@ end
 --- where there is none.
 local function account_key(path: string): (Key.Secret) | (nil, Failure)
   local key = Key.generate("p256")
-  -- Created exclusively, with no look first: a key there, made by another
-  -- process however lately, is an account, read and never written over.
-  local fd, refused, number = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, OWNER_FILE)
-  if fd == nil and number == sys.EEXIST then
+  -- Written to a temporary neighbor and linked, with no look first: a key there,
+  -- made by another process however lately, is an account, read and never
+  -- written over, and a crash mid-write leaves no cut key at `path`.
+  local wrote, refused = Fs.write_new(path, key:pem(), OWNER_FILE)
+  if wrote == nil and refused.errno == sys.EEXIST then
     local text, unread = Fs.read(path)
     if text == nil then return nil, Failure.new("acme: " .. tostring(unread)) end
     local kept, bad = Key.read(text)
@@ -1109,17 +1110,7 @@ local function account_key(path: string): (Key.Secret) | (nil, Failure)
     end
     return kept
   end
-  -- TODO: write the key to a temporary file and link(2) it to `path`, so
-  -- a crash mid-write leaves no cut key there, once cosmic.sys carries
-  -- link (build/acme.tl's create waits on the same).
-  if fd == nil then return nil, Failure.new("acme: " .. path .. ": " .. refused) end
-  local wrote, unwritten = Fs.put(fd, key:pem())
-  local closed, unclosed = Fs.close(fd)
-  if not wrote or not closed then
-    local _, _ = Fs.remove(path)
-    local cause = assert(if wrote then unclosed else unwritten end, "a failed write or close says why")
-    return nil, Failure.new("acme: " .. path .. ": " .. tostring(cause))
-  end
+  if wrote == nil then return nil, Failure.new("acme: " .. path .. ": " .. tostring(refused)) end
   return key
 end
 

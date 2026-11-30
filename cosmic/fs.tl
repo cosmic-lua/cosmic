@@ -588,6 +588,58 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
   return file:close()
 end
 
+--- Makes `path` with an exclusive create and writes `data` to it, for a file
+--- system with no hard link; the name is removed if the write fails.
+local function exclusive_write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  local fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 420)
+  if fd == nil then return nil, failure_of(errno, why, path) end
+  local wrote, write_why, write_errno = write_all(fd, data, "")
+  local closed, close_why, close_errno = sys.close(fd)
+  if not wrote or not closed then
+    local _, _ = sys.unlink(path)
+    if not wrote then return nil, failure_of(write_errno, write_why, path) end
+    return nil, failure_of(close_errno, close_why, path)
+  end
+  return true
+end
+
+--- Writes `data` to a new file at `path` through a temporary neighbor and a
+--- link, so a crash mid-write leaves no cut file at `path` and a name
+--- there already, a link included, is never replaced or written through:
+--- the failure is EEXIST (`why.errno == sys.EEXIST`) and the temporary file
+--- is gone. The file gets `mode` (default 0644, less the umask). Nothing is
+--- synced. Where a file system takes no hard link (EPERM, EOPNOTSUPP,
+--- EXDEV), the file is made in place with an exclusive create instead, and
+--- removed again if its write fails. Returns true, or nil and a
+--- [`Failure`] that names `path` and the errno.
+function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  local file, trouble = staged_file(path, mode)
+  if file == nil then return nil, trouble end
+  local temporary = file.temporary
+  local wrote, write_why, write_errno = write_all(temporary.fd, data, "")
+  local closed, close_why, close_errno = sys.close(temporary.fd)
+  file.closed = true
+  local why, errno = "", 0
+  if not wrote then
+    why, errno = write_why, write_errno
+  elseif not closed then
+    why, errno = close_why, close_errno
+  else
+    local linked, link_why, link_errno = sys.link(temporary.path, path)
+    if linked then
+      local _, _ = sys.unlink(temporary.path)
+      return true
+    end
+    why, errno = link_why, link_errno
+    if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
+      local _, _ = sys.unlink(temporary.path)
+      return exclusive_write(path, data, mode)
+    end
+  end
+  local _, _ = sys.unlink(temporary.path)
+  return nil, failure_of(errno, why, path)
+end
+
 --- What [`Fs.output`] returns for a path written in place (a device, a
 --- FIFO, `/dev/stdout`): the calls of [`Fs.Staged`] over a descriptor,
 --- with no temporary file, so `abort` only closes it.
