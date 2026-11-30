@@ -198,16 +198,19 @@ static bool reaches_descriptor_name (const char *path, bool follow,
  * the walk ends on is the file the names it held lead to, whatever a
  * process swaps in on the path meanwhile. A descriptor link -- a link
  * of /proc/<pid>/..., anywhere but /proc's own root, where "self" and
- * the like are plain links -- is not followed but refused, EACCES: the
- * kernel follows one to the file its descriptor holds, which is what
- * [`artifact_through_descriptor`] keeps a call from. ELOOP past the 40
- * links the kernel follows.
+ * the like are plain links -- cannot be read: the walk jumps it, as the
+ * kernel does, by one openat on the descriptor it holds, which lands on
+ * the file the link's descriptor holds, and sets *through. The caller
+ * judges that file, which is the one it then acts on, so the kernel's
+ * resolution and the judgment are one. ELOOP past the 40 links the
+ * kernel follows.
  *
  * This stands in for openat2's RESOLVE_NO_MAGICLINKS, which cannot be had
  * under a promises filter: classic BPF cannot read openat2's `struct
  * open_how`, so core/promises.c fails it with ENOSYS. */
-static int walk_without_descriptor_links (const char *path, bool follow, int *found) {
+static int walk_once (const char *path, bool follow, int *found, bool *through) {
   char rest[PATH_MAX], target[PATH_MAX];
+  *through = false;
   if (snprintf(rest, sizeof rest, "%s", path) >= (int)sizeof rest) return ENAMETOOLONG;
   if (rest[0] == '\0') return ENOENT;
   int at = open(rest[0] == '/' ? "/" : ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -250,12 +253,24 @@ static int walk_without_descriptor_links (const char *path, bool follow, int *fo
     struct stat parent;
     int number = 0;
     ssize_t size = 0;
+    bool jump = false;
     if (fstatfs(next, &fs) != 0 || fstat(at, &parent) != 0) number = errno;
     else if ((uint64_t)fs.f_type == COSMIC_PROC_SUPER_MAGIC &&
-             (uint64_t)parent.st_ino != COSMIC_PROC_ROOT_INO) number = EACCES;
+             (uint64_t)parent.st_ino != COSMIC_PROC_ROOT_INO) jump = true;
     else if (++links > 40) number = ELOOP;
     else if ((size = readlinkat(next, "", target, sizeof target - 1)) < 0) number = errno;
     else if (size == 0) number = ENOENT;
+    if (jump) {
+      /* The kernel follows the descriptor link from `at` itself. */
+      int jumped = ++links > 40 ? -1 : openat(at, part, O_PATH | O_CLOEXEC);
+      number = jumped < 0 ? (links > 40 ? ELOOP : errno) : 0;
+      close(next);
+      close(at);
+      if (jumped < 0) return number;
+      *through = true;
+      at = jumped;
+      continue;
+    }
     close(next);
     if (number != 0) {
       close(at);
@@ -279,6 +294,30 @@ static int walk_without_descriptor_links (const char *path, bool follow, int *fo
   *found = at;
   return 0;
 }
+
+/* [`walk_once`] for a file the call may act on: 0 with the descriptor in
+ * *found, which the caller closes, or why not. A walk that reached
+ * `artifact` through a descriptor link is refused, EACCES, and so is one
+ * that failed with ELOOP; else the walk's own errno. */
+static int walk_judged (const char *path, bool follow,
+                        const struct cosmic_artifact *artifact, int *found) {
+  bool through;
+  int number = walk_once(path, follow, found, &through);
+  if (number == ELOOP) return EACCES;
+  if (number != 0) return number;
+  struct stat st;
+  if (fstat(*found, &st) != 0) {
+    number = errno;
+    close(*found);
+    return number;
+  }
+  if (through && (uint64_t)st.st_dev == artifact->device &&
+      (uint64_t)st.st_ino == artifact->inode) {
+    close(*found);
+    return EACCES;
+  }
+  return 0;
+}
 #endif
 
 /* Why a call may not act on `path` (EACCES), or 0 where it may: whether
@@ -295,8 +334,8 @@ static int walk_without_descriptor_links (const char *path, bool follow, int *fo
  *
  * On Linux every such name stats as the file it reaches, so a path whose
  * stat is not the artifact's costs that stat alone. One that is is
- * walked again, refusing every descriptor link
- * ([`walk_without_descriptor_links`]), and reaches the artifact only by
+ * walked again, refusing the artifact reached through a descriptor link
+ * ([`walk_judged`]), and reaches the artifact only by
  * a name, where it could be reached as well -- and where it could, the
  * name gives it anyway, so a link swapped on the path between the call
  * and this walk gains nothing; with `reached`, a walk that fails, or
@@ -329,13 +368,7 @@ static int artifact_through_descriptor (const char *path, bool follow,
 #if defined(__linux__)
   if (!named) return 0;
   int walked;
-  int number = walk_without_descriptor_links(path, follow, &walked);
-  /* TODO: this judges the walk by plain names, not how the kernel's own
-   * resolution reached the file the call holds. A link flipped between
-   * /proc/self/fd/<artifact> and a link to the artifact's real path
-   * passes: the walk now reaches the artifact by plain names. openat2
-   * had the same gap. Resolve once, with the walk, and act on its O_PATH
-   * descriptor, reopening through /proc/self/fd/N for `open`. */
+  int number = walk_judged(path, follow, artifact, &walked);
   if (number == 0) {
     struct stat again;
     bool same = fstat(walked, &again) == 0 && again.st_dev == st.st_dev &&
@@ -343,7 +376,7 @@ static int artifact_through_descriptor (const char *path, bool follow,
     close(walked);
     return same ? 0 : EACCES;
   }
-  if (number == EACCES || number == ELOOP) return EACCES;
+  if (number == EACCES) return EACCES;
   return reached != NULL ? EACCES : number;
 #else
   if (reaches_descriptor_name(path, follow, artifact)) return EACCES;
@@ -359,7 +392,7 @@ static int artifact_through_descriptor (const char *path, bool follow,
 #if defined(__linux__)
 /* The file `path` names -- through a link at its last part where
  * `follow` says -- held by an O_PATH descriptor in *probe, which the
- * caller closes, once [`artifact_through_descriptor`] lets a call act on
+ * caller closes, once [`walk_judged`] lets a call act on
  * it: 0, else why not, or the errno the walk met, which the call would
  * have. The call then acts on the descriptor, never on the name again,
  * so a link a process swaps in on the path after the check moves
@@ -368,14 +401,26 @@ static int probe_file (const char *path, bool follow, const struct cosmic_artifa
                        int *probe) {
   *probe = open(path, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
   if (*probe < 0) return errno;
+  if (artifact == NULL) return 0;
   struct stat st;
-  int refused = fstat(*probe, &st) != 0 ? errno
-                                         : artifact_through_descriptor(path, follow, artifact, &st);
-  if (refused != 0) {
+  if (fstat(*probe, &st) != 0) {
+    int number = errno;
     close(*probe);
     *probe = -1;
+    return number;
   }
-  return refused;
+  if ((uint64_t)st.st_dev != artifact->device || (uint64_t)st.st_ino != artifact->inode) {
+    return 0;
+  }
+  /* The artifact: resolve once more, by the walk, and act on what it
+   * holds, so the file judged is the file changed. */
+  close(*probe);
+  int refused = walk_judged(path, follow, artifact, probe);
+  if (refused != 0) {
+    *probe = -1;
+    return refused == ENOENT || refused == ENOTDIR ? EACCES : refused;
+  }
+  return 0;
 }
 
 /* `probe`'s own name in this process's /proc, where a call that takes
@@ -403,6 +448,65 @@ static int truncate_opened (int fd, int flags) {
 }
 #endif
 
+#if defined(__linux__)
+/* `open` where an artifact is retained and /proc is mounted: the path is
+ * resolved by the kernel once, and only a file that is not the artifact
+ * is handed back from that open. The artifact is closed again and the
+ * path walked ([`walk_judged`], which refuses it reached through a
+ * descriptor link); the file the walk holds is opened through its own
+ * /proc/self/fd name, so the file judged is the file opened, whatever a
+ * process swaps in on the path. O_TRUNC waits for the judgment; O_CREAT,
+ * O_EXCL and O_NOFOLLOW, which the walk has settled, do not apply to
+ * the reopen. */
+static int open_resolved_once (lua_State *L, const char *path, int flags, int mode, bool follow,
+                               const struct cosmic_artifact *artifact) {
+  int truncating = flags & O_TRUNC;
+  int fd;
+  do {
+    fd = open(path, (flags & ~truncating) | O_CLOEXEC, (mode_t)mode);
+  } while (fd < 0 && errno == EINTR);
+  if (fd < 0) return cosmic_fail(L, errno);
+  struct stat st;
+  if (fstat(fd, &st) != 0) {
+    int number = errno;
+    close(fd);
+    return cosmic_fail(L, number);
+  }
+  if ((uint64_t)st.st_dev != artifact->device || (uint64_t)st.st_ino != artifact->inode) {
+    int refused = truncating ? truncate_opened(fd, flags) : 0;
+    if (refused != 0) {
+      close(fd);
+      return cosmic_fail(L, refused);
+    }
+    lua_pushinteger(L, fd);
+    return 1;
+  }
+  close(fd);
+  int held;
+  int refused = walk_judged(path, follow, artifact, &held);
+  if (refused != 0) return cosmic_fail(L, refused == ENOENT || refused == ENOTDIR ? EACCES : refused);
+  char name[32];
+  if (!probe_name(held, name, sizeof name)) {
+    close(held);
+    return cosmic_fail(L, ENAMETOOLONG);
+  }
+  int reopen = flags & ~(O_CREAT | O_EXCL | O_NOFOLLOW | O_TRUNC);
+  do {
+    fd = open(name, reopen | O_CLOEXEC);
+  } while (fd < 0 && errno == EINTR);
+  int number = errno;
+  close(held);
+  if (fd < 0) return cosmic_fail(L, number);
+  refused = truncating ? truncate_opened(fd, flags) : 0;
+  if (refused != 0) {
+    close(fd);
+    return cosmic_fail(L, refused);
+  }
+  lua_pushinteger(L, fd);
+  return 1;
+}
+#endif
+
 COSMIC_SYSCALL(open, 3) {
   const char *path = cosmic_path(L, 1);
   if (path == NULL) return cosmic_fail(L, EINVAL);
@@ -410,13 +514,18 @@ COSMIC_SYSCALL(open, 3) {
   int mode = cosmic_optint(L, 3, 0644);
   const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
   bool follow = (flags & O_NOFOLLOW) == 0;
+#if defined(__linux__)
+  if (artifact != NULL && access("/proc/self/fd", F_OK) == 0) {
+    return open_resolved_once(L, path, flags, mode, follow, artifact);
+  }
+#endif
   int refused = artifact_through_descriptor(path, follow, artifact, NULL);
   if (refused != 0) return cosmic_fail(L, refused);
   /* The file opened is judged again, once it is open: a link swapped on
    * the path since the check could have led the open to the artifact.
    * So where there is one, a truncation waits for that judgment -- on
-   * Linux; elsewhere a process runs unsandboxed, and has the program by
-   * its name anyway. */
+   * Linux without /proc; elsewhere a process runs unsandboxed, and has
+   * the program by its name anyway. */
   int truncating = 0;
 #if defined(__linux__)
   if (artifact != NULL) truncating = flags & O_TRUNC;
