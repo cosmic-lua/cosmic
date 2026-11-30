@@ -2,6 +2,7 @@
 --- `Sandbox` option): what a start may run and reach, the user it runs as, the cores it shares, the relay it holds,
 --- and the scratch directory it is given. Use [`cosmic.child`]. Apart from it only to keep that module smaller.
 
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
@@ -734,17 +735,71 @@ end
 --- only the descriptors it names.
 local shared_fds: mut {string:integer} = {}
 
+--- The child descriptor a database start is handed its database as, and
+--- the variable that names it (core/startup.h).
+local DATABASE_SLOT <const>: integer = 253
+local DATABASE_FD_NAME <const>: string = "COSMIC_PORTABLE_DATABASE_FD"
+
+--- The database files this process holds open for the starts it hands them
+--- to, by real path: one descriptor each, which a start copies when it is
+--- made. It is opened again where its path now names another file.
+local database_fds: mut {string:integer} = {}
+
+--- A descriptor open on the file at `real`, the real path of a policy's
+--- database, for [`Hold.relaunch_of`] to hand the child that runs on it.
+--- The child reads this descriptor and never opens the path, so the file
+--- [`Hold.database_holds`] hashed through it is the file that runs. Nil and
+--- why where the file cannot be opened.
+function Hold.database_fd(real: string): integer?, string
+  local fd = database_fds[real]
+  if fd ~= nil then
+    local held, _ = sys.fstat(fd)
+    local named_now, _ = sys.lstat(real)
+    if held == nil or named_now == nil or held.ino ~= named_now.ino or held.dev ~= named_now.dev then
+      local _, _ = sys.close(fd)
+      database_fds[real] = nil
+      fd = nil
+    end
+  end
+  if fd == nil then
+    -- O_NONBLOCK: a FIFO opens without waiting for a writer, and is refused.
+    local handle, trouble = sys.open(real, sys.O_RDONLY | sys.O_NONBLOCK)
+    if handle == nil then return nil, trouble end
+    local looked, _ = sys.fstat(handle)
+    if looked == nil or looked.kind ~= "file" then
+      local _, _ = sys.close(handle)
+      return nil, "it is not a regular file"
+    end
+    -- The most held at once: one more evicts another, whose start has
+    -- long since copied it.
+    local count = 0
+    for other, other_fd in pairs(database_fds) do
+      count = count + 1
+      if count >= 16 then
+        local _, _ = sys.close(other_fd)
+        database_fds[other] = nil
+        count = count - 1
+      end
+    end
+    fd = handle
+    database_fds[real] = fd
+  end
+  return fd, ""
+end
+
 --- How a policy's program that is this program starts: by a relaunch of
 --- its core ([`Proc.relaunch`]), past the launcher, which would fork and
 --- unpack a core into a cache the policy does not give it. `user` is the
 --- user a root caller's program runs as, which runs a copy of the core it
 --- may run ([`shared_core`]); nil for this process's own. With a
 --- `database`, the result is the split shape, the core on that file
---- (`core --database <real path>`), whatever this process runs on, with
---- no descriptor to hand on; a core already run against a database
+--- (`core --database <real path>`), whatever this process runs on, handed
+--- (where `hand` is true: the policy names the database's digest) the
+--- database as an open descriptor ([`Hold.database_fd`]) that its
+--- start reads in place of opening the path again; a core already run against a database
 --- relaunches so too, on its own. Nil and "" where this program has no
 --- core to start past its own start (a host program), or nil and why.
-function Hold.relaunch_of(user: MappedUser?, database?: string): Proc.Relaunch?, string
+function Hold.relaunch_of(user: MappedUser?, database?: string, hand?: boolean): Proc.Relaunch?, string
   local launched, _ = Proc.relaunch()
   if launched == nil then return nil, "" end
   local portable = launched.env["COSMIC_PORTABLE_CORE_FD"] ~= nil
@@ -752,8 +807,16 @@ function Hold.relaunch_of(user: MappedUser?, database?: string): Proc.Relaunch?,
   if database ~= nil then
     local real, real_trouble = sys.realpath(database)
     if real == nil then return nil, "database " .. database .. ": " .. real_trouble end
-    launched = { argv = { launched.argv[1], "--database", real }, env = {}, fds = {}, -- checked: index_may_be_nil
-      cwd = launched.cwd }
+    local env: mut {string:string} = {}
+    local fds: mut {integer:integer} = {}
+    if hand == true then
+      local held, held_trouble = Hold.database_fd(real)
+      if held == nil then return nil, "database " .. database .. ": " .. held_trouble end
+      env[DATABASE_FD_NAME] = tostring(DATABASE_SLOT)
+      fds[DATABASE_SLOT] = held
+    end
+    launched = { argv = { launched.argv[1], "--database", real }, -- checked: index_may_be_nil
+      env = env, fds = fds, cwd = launched.cwd }
     portable = false
   end
   if user == nil then return launched, "" end
@@ -804,15 +867,61 @@ function Hold.by_path(found: Proc.Relaunch): Proc.Relaunch
   return { argv = found.argv, env = env, fds = {}, cwd = found.cwd }
 end
 
---- Whether the file at `path`, the database a policy's program runs on,
---- is the one `database` names: true where it hashes to the policy's
---- `sha256`, or where the policy holds none; otherwise false and why.
-function Hold.database_holds(database: Rules.Database, path: string): boolean, string
+--- `found`, a database start, without the descriptor it hands the
+--- database: the start opens the path itself, as a `nest` start must (it
+--- hands no descriptor, and its root binds the database read-only).
+function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch
+  local env: mut {string:string} = {}
+  for name, value in pairs(found.env) do env[name] = value end
+  env[DATABASE_FD_NAME] = nil
+  local fds: mut {integer:integer} = {}
+  for number, fd in pairs(found.fds) do
+    if number ~= DATABASE_SLOT then fds[number] = fd end
+  end
+  return { argv = found.argv, env = env, fds = fds, cwd = found.cwd }
+end
+
+--- The hexadecimal SHA-256 of what the descriptor `fd` holds, read from
+--- offset 0 a chunk at a time, or nil and why.
+local function hex_of_descriptor(fd: integer): string?, string
+  local made, failure = Hash.hasher("sha256")
+  if made == nil then return nil, tostring(failure) end
+  local hasher <close> = made
+  local offset = 0
+  while true do
+    local piece, trouble = sys.pread(fd, 1 << 20, offset)
+    if piece == nil then return nil, trouble end
+    if piece == "" then break end
+    hasher:update(piece)
+    offset = offset + #piece
+  end
+  local digest, digest_trouble = hasher:digest()
+  if digest == nil then return nil, digest_trouble end
+  return Codec.hex(digest), ""
+end
+
+--- Whether the database a policy's program runs on, a `found` database
+--- start ([`Hold.relaunch_of`]), is the one `database` names: true where it
+--- hashes to the policy's `sha256`, or where the policy holds none;
+--- otherwise false and why. Where `found` hands the database as a
+--- descriptor the hash is of what that descriptor holds, which the start
+--- reads and never opens by path again; else of the file at its path.
+function Hold.database_holds(database: Rules.Database, found: Proc.Relaunch): boolean, string
   local digest = database.sha256
   if digest == nil then return true, "" end
-  local bytes, why = Fs.read(path)
-  if bytes == nil then return false, "database " .. tostring(why) end
-  if Hash.hex_sha256(bytes) ~= digest then
+  local path = found.argv[3] or ""
+  local fd = found.fds[DATABASE_SLOT]
+  local seen: string?
+  local why = ""
+  if fd ~= nil then
+    seen, why = hex_of_descriptor(fd)
+  else
+    local bytes, read_why = Fs.read(path)
+    if bytes == nil then return false, "database " .. tostring(read_why) end
+    seen = Hash.hex_sha256(bytes)
+  end
+  if seen == nil then return false, "database " .. path .. ": " .. why end
+  if seen ~= digest then
     return false, "database " .. path .. " is not the one its policy names: " ..
       "its SHA-256 has changed since"
   end
