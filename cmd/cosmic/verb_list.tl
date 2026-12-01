@@ -42,7 +42,7 @@ verb_list.tree_paths = {
 }
 
 verb_list.loads = {
-  test = function(): verb_spec.Spec return require("build.test").spec end,
+  test = function(): verb_spec.Spec return require("cmd.cosmic.test").spec end,
   fix = function(): verb_spec.Spec return require("cmd.cosmic.fix").spec end,
   build = function(): verb_spec.Spec return require("cmd.cosmic.build").spec end,
   db = function(): verb_spec.Spec return require("cmd.cosmic.databases").spec end,

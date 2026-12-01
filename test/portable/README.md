@@ -131,7 +131,7 @@ core input edit ([`core/startup.h`]) is refused, under `COSMIC_AUTO_BOOT=0`,
 with the named `bin/zig build boot` remedy and touches neither the artifact
 nor the cache. Three further cases -- an edited [`vendor/lua/PIN`], an
 edited [`lang/check/init.tl`] and an edited [`build/launcher.tl`] -- are refused
-outright, before `test.run` or the artifact is ever reached. A last,
+outright, before [`test.run`] or the artifact is ever reached. A last,
 dependency-free case exercises the prefix comparison itself: an exact match, a
 too-short program, and a single mutated byte.
 
@@ -153,4 +153,5 @@ command contracts are documented in `ci`.
 [`lang/check/init.tl`]: ../../lang/check/init.tl
 [`RuntimeSetup.build`]: ../../ci/runtime_setup.tl
 [`test.portable`]: init.tl
+[`test.run`]: ../../build/test.tl
 [`vendor/lua/PIN`]: ../../vendor/lua/PIN
