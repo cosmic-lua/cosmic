@@ -486,18 +486,12 @@ end
 --- told with the errors the rewrites leave, so that the next snippet need not put right what they did. A rewrite adds no
 --- line, so a line of what is left is the line of the snippet as written.
 local function checked_fixed(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone, {string}
-  local first = snippet_check(kept, code, cosmic)
-  local edits = first.edits
-  if first.code ~= nil or edits == nil or #edits == 0 then return first, {} end
-  local made = first
-  -- The text `made` is of.
-  local checked = code
-  local rewritten = Rewrite.rounds(code, function(text: string): {Rewrite.Edit}
-    if text ~= checked then made, checked = snippet_check(kept, text, cosmic), text end
-    return if made.code ~= nil then {} else made.edits or {} end
+  local rewritten = Rewrite.fixed(code, function(text: string): Pipeline.Alone
+    return snippet_check(kept, text, cosmic)
+  end, function(checked: Pipeline.Alone): {Rewrite.Edit}
+    return if checked.code ~= nil then {} else checked.edits or {} end
   end, ROUNDS)
-  if rewritten.text ~= checked then made = snippet_check(kept, rewritten.text, cosmic) end
-  return made, Rewrite.told(SNIPPET, rewritten.made)
+  return rewritten.checked, Rewrite.told(SNIPPET, rewritten.made)
 end
 
 --- Whether `line` is a reply to a call, not a request: an object with a `call_id` and no `code` at its top. A reply

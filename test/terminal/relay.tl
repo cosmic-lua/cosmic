@@ -1,5 +1,5 @@
 --- Runs `cosmic sandbox` on a terminal, as a user would, and checks what
---- its pty relay does with it (build/term_relay.tl), for each way the
+--- its pty relay does with it (cosmic/sandbox/term_relay.tl), for each way the
 --- caller's standard streams can be terminals:
 ---   all three: the program runs on a terminal of its own, what it writes
 ---   reaches the caller's terminal through the filter (an allowed
