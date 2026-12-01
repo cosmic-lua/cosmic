@@ -32,7 +32,7 @@ local verbs <const>: {string} = {
   "build.test", "build.fix", "build.embed", "build.databases", "build.lsp", "build.sql",
   "build.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
   "cmd.cosmic.rand", "build.compile", "build.docs", "build.todos", "build.bom", "build.refresh", "build.release",
-  "build.sandbox", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
+  "cmd.cosmic.sandbox", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
 }
 
 --- `-e` loads no verb and no help: it loads the checker and what the logger reads, and the module that
@@ -232,7 +232,7 @@ end
 
 --- A test's child runs from a closure store, which records no boot hash: no build names the sources it checks the chunk
 --- against, so a kept compile would outlive an edit of them. It keeps none, and checks the chunk on every run. (A
---- binary that records one keeps it: build/standalone_cache_tool_test.tl.)
+--- binary that records one keeps it: cmd/cosmic/standalone_cache_tool_test.tl.)
 local function test_e_keeps_no_compile_where_the_program_records_no_boot_hash(tmp: string)
   local Store = require("cosmic.store")
   assert(Store.meta("boot_hash") == nil, "a test's closure store records a boot hash")

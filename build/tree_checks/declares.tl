@@ -110,14 +110,14 @@ local requirers: {string: Restriction} = {
       "literal name, `require(\"cosmic.fs\")`, or picks from a table of such requires",
   },
   ["cosmic.internal.compiled"] = {
-    files = { "build.lua_tail", "build.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
+    files = { "build.lua_tail", "cmd.cosmic.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
       "core.class_form_test", "lang.check_programs", "lang.codegen_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
       "answers a metatable whatever `__metatable` says: any other module loads text with `load`, which refuses them",
   },
   ["cosmic.internal.globals"] = {
     files = { "cosmic.fuzz", "build.load_module",
-      "build.sandbox", "build.sealed_worker_test", "build.standalone",
+      "cmd.cosmic.sandbox", "build.sealed_worker_test", "build.standalone",
       "build.test_closure_diagnostic_test", "build.test_closure_test", "build.test_worker_test", "build.type_watch", "core.load_env_test", "core.surface_test",
       "cosmic.coverage_test", "cosmic.flags_test", "test.coverage_cache_test" },
     why = "only the modules that run a program or a hook as a chunk of Lua text take the globals whole, as its " ..

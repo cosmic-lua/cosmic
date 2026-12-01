@@ -1,6 +1,6 @@
 --- `cosmic --standalone`, run as this program: a file's path and
 --- arguments and its exit status (the compile cache it keeps is in
---- `standalone_cache_tool_test.tl`). These start this program, its core and retained descriptor, only to run a
+--- [`cmd/cosmic/standalone_cache_tool_test.tl`]). These start this program, its core and retained descriptor, only to run a
 --- file standalone, so they declare `lua`; the in-process compiles are in `standalone_test.tl`.
 
 local Child = require("cosmic.child")
@@ -221,7 +221,7 @@ end
 
 --- A test's child runs from its closure store, which records no boot hash: no build names the sources it checks a
 --- file against, so it keeps no compile, and a file run there is checked afresh each time. (One that records one keeps
---- it: `standalone_cache_tool_test.tl`.)
+--- it: [`cmd/cosmic/standalone_cache_tool_test.tl`].)
 local function test_a_run_with_no_boot_hash_keeps_no_compile(tmp: string)
   assert(require("cosmic.store").meta("boot_hash") == nil, "a test's closure store records a boot hash")
   local script = tmp .. "/script.tl"

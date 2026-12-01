@@ -7,7 +7,7 @@
 --- decision line on the verb's standard error, and a caller's `https_proxy`
 --- as the relay's upstream. The verb starts a relay, which makes namespaces
 --- ("nest"); where the host gives no sandbox the tests skip (Test.skip).
---- The rest of the verb is in build/sandbox_tool_test.tl.
+--- The rest of the verb is in cmd/cosmic/sandbox_tool_test.tl.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
