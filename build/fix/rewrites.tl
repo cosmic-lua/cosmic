@@ -10,7 +10,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("build.paths")
 
---- The most rounds of rewrites a file is given, as a snippet is ([`Rewrite.rounds`]).
+--- The most rounds of rewrites a file is given, as a snippet is ([`Rewrite.fixed`]).
 local ROUNDS <const> = 4
 
 local record FixRewrites
@@ -83,9 +83,10 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
       elseif text ~= source.text then
         notes[#notes + 1] = "no rewrites of " .. file .. ": the build read another text of it"
       else
-        -- In rounds, as cosmic agent's run makes them ([`Rewrite.rounds`]).
-        local applied = Rewrite.rounds(text, function(now: string): {Rewrite.Edit}
-          local result = checked(source.module, file, now, now == text)
+        -- In rounds, as cosmic agent's run makes them ([`Rewrite.fixed`]).
+        local applied = Rewrite.fixed(text, function(now: string): Driver.Outcome?
+          return checked(source.module, file, now, now == text)
+        end, function(result: Driver.Outcome?): {Rewrite.Edit}
           return if result ~= nil then Pipeline.edits(result) else {} end
         end, ROUNDS)
         for _, line in ipairs(Rewrite.told(file, applied.made)) do

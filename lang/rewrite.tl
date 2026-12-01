@@ -32,6 +32,14 @@ local record Rewrite
     text: string
     made: {Made}
   end
+
+  --- What [`Rewrite.fixed`] made of a text: the text left once its rewrites are made, what each made, and what the
+  --- check made of the text left.
+  record Fixed<R>
+    text: string
+    made: {Made}
+    checked: R
+  end
 end
 
 --- The edit that makes the rewrite `r` of an error `code` at the place `y`, `x`, `offset`, `length`: at the place the
@@ -80,23 +88,29 @@ function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   return { text = table.concat(parts), made = made }
 end
 
---- `text` with the rewrites `edits_of` finds in it made, round after round, until it finds none or `most` rounds are
---- made: a checker tells one error of an expression at a time (the right operand of `a > b` once the left is put
---- right), so the text a round makes is checked again. What each round made is in the order of the rounds.
-function Rewrite.rounds(text: string, edits_of: function(text: string): {Rewrite.Edit}, most: integer): Rewrite.Applied
+--- `text` with the rewrites its checks find made, round after round, and what `check` made of the text that is left:
+--- a checker tells one error of an expression at a time (the right operand of `a > b` once the left is put right), so
+--- the text each round makes is checked again, until `edits_of` finds no rewrite in what `check` made of it or `most`
+--- rounds are made. `check` runs once for each text, the first `text` itself, so `checked` is of the text left,
+--- whatever round it ended on. What each round made is in the order of the rounds. `cosmic fix` writes a file so, and
+--- the agent's worker checks a snippet so before it runs it.
+function Rewrite.fixed<R>(text: string, check: function(text: string): R, edits_of: function(result: R): {Rewrite.Edit},
+                          most: integer): Rewrite.Fixed<R>
   local made: mut {Rewrite.Made} = {}
   local now = text
+  local result = check(now)
   for _ = 1, most do
-    local edits = edits_of(now)
-    if #edits == 0 then break end
+    local edits = edits_of(result)
+    if #edits == 0 then return { text = now, made = made, checked = result } end
     local applied = Rewrite.apply(now, edits)
-    if applied.text == now then break end
+    if applied.text == now then return { text = now, made = made, checked = result } end
     for _, m in ipairs(applied.made) do
       made[#made + 1] = m
     end
     now = applied.text
+    result = check(now)
   end
-  return { text = now, made = made }
+  return { text = now, made = made, checked = result }
 end
 
 --- What `made` changed in the file `file`, a line for each: `file:y:x: code: `was` -> `now``.
