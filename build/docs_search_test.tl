@@ -82,7 +82,9 @@ end
 --- else: a module of the library any module may require, a declaration of
 --- it that is no module ([`cosmic.sys`]), and no internal module, no test,
 --- and no module a closed directory keeps to itself (`cosmic.web.router`,
---- where `cosmic.web.input` says `--- @public`). A public source covers
+--- where `cosmic.web.input` says `--- @public`). Beside the library, the
+--- `cosmic` verbs' help pages under cmd/cosmic/help/ are public, so
+--- `cosmic help <verb>` reads one outside the tree. A public source covers
 --- exactly these.
 local function test_the_tool_records_the_public_library()
   local databases: {Sqlite.Handle} = Store.databases()
@@ -91,17 +93,19 @@ local function test_the_tool_records_the_public_library()
     "SELECT (SELECT count(*) FROM public_modules WHERE path IN ('cosmic.fs', 'cosmic.sys', 'cosmic.web', " ..
       "'cosmic.web.input', 'cosmic.http.server')), " ..
       "(SELECT count(*) FROM public_modules WHERE path LIKE 'cosmic.internal.%' OR path LIKE '%\\_test' ESCAPE '\\' " ..
-      "OR path NOT LIKE 'cosmic.%'), " ..
+      "OR (path NOT LIKE 'cosmic.%' AND path NOT LIKE 'cmd.cosmic.help.%')), " ..
       "(SELECT count(*) FROM public_modules WHERE path IN ('cosmic.web.router', 'cosmic.template.lex')), " ..
       "(SELECT count(*) FROM modules WHERE path LIKE 'cosmic.%' AND path NOT LIKE 'cosmic.internal.%' " ..
       "AND file NOT GLOB 'cosmic/*/*' AND path NOT IN (SELECT path FROM public_modules)), " ..
       "(SELECT group_concat(path, ' ' ORDER BY path) FROM modules WHERE kind = 'module' AND path LIKE 'cosmic.%' " ..
-      "AND path NOT LIKE 'cosmic.internal.%' AND path NOT IN (SELECT path FROM public_modules))"))
+      "AND path NOT LIKE 'cosmic.internal.%' AND path NOT IN (SELECT path FROM public_modules)), " ..
+      "(SELECT count(*) FROM public_modules WHERE path IN ('cmd.cosmic.help.hash', 'cmd.cosmic.help.test'))"))
   local row = assert(rows[1])
   assert(row:integer(1) == 5, "a module any module may require is public, a declaration among them: " .. tostring(row:integer(1)))
   assert(row:integer(2) == 0, "an internal module, a test or a module outside the library is recorded: " .. tostring(row:integer(2)))
   assert(row:integer(3) == 0, "a module a closed directory keeps to itself is recorded: " .. tostring(row:integer(3)))
   assert(row:integer(4) == 0, "a module directly under cosmic/ is not recorded: " .. tostring(row:integer(4)))
+  assert(row:integer(6) == 2, "a verb's help page is public: " .. tostring(row:integer(6)))
   -- Every module of the library a closed directory keeps. One more here is a module whose docs a project has lost:
   -- say `--- @public` in it, or name it here on purpose.
   local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data cosmic.agent.where_text cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages cosmic.doc.resolve cosmic.doc.search cosmic.doc.usage cosmic.http.wire cosmic.mcp.wire cosmic.sandbox.policy cosmic.template.codegen cosmic.template.context " ..

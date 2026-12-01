@@ -38,7 +38,7 @@ local record Members
 end
 
 --- What a dotted query names through a type alias, else as a module's
---- member written in full ([`cosmic.fs.read`], [`cosmic.cli.order`]),
+--- member written in full ([`cosmic.fs.read`], [`cosmic.flags.help`]),
 --- as a link names one.
 function Members.in_full(view: View, query: string): {Entry}?, string
   local through, through_trouble = Members.through_alias(view, query)
@@ -123,7 +123,7 @@ local function member_uses(db: Sqlite.Handle, public: boolean, module: string, s
   local rows, trouble = db:rows(
     "SELECT from_module, from_file, line FROM uses WHERE module = ?1 AND symbol = ?2 AND " ..
       symbols.public_only("module", public) .. " AND " ..
-      symbols.public_only("from_module", public), { text(module), text(used) })
+      symbols.public_callers("from_module", public), { text(module), text(used) })
   if rows == nil then
     return nil, tostring(trouble)
   end
@@ -141,7 +141,7 @@ local function member_uses(db: Sqlite.Handle, public: boolean, module: string, s
   local links, links_trouble = db:rows(
     "SELECT from_module, from_file, line FROM links WHERE kind = 'symbol' AND module = ?1 " ..
       "AND symbol = ?2 AND " .. symbols.public_only("module", public) .. " AND " ..
-      symbols.public_only("from_module", public) .. " ORDER BY from_file, line, column",
+      symbols.public_callers("from_module", public) .. " ORDER BY from_file, line, column",
     { text(module), text(symbol) })
   if links == nil then
     return nil, tostring(links_trouble)
@@ -285,7 +285,7 @@ end
 --- reads (`read`, [`Writer.write`]) or as the source spells it
 --- ([`Fs.read`]), a method's `:` read as `.`; else the exported member
 --- `name` of the record the module's value is typed as (`Module.order`
---- of cosmic.cli, whose value is `local module: Module`); else, as
+--- of cmd.cosmic.cli, whose value is `local module: Module`); else, as
 --- [`Doc.exact`] does, the member of a type an alias of the module
 --- stands for (`Handle.close` of [`cosmic.sqlite`]). None when the view
 --- holds no such module. The database that owns the module is read.

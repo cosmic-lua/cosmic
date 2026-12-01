@@ -100,7 +100,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
     "SELECT module, symbol, from_module, from_file, line FROM uses u WHERE " ..
       symbols.used_where("u") .. " AND " ..
       symbols.public_only("module", public) .. " AND " ..
-      symbols.public_only("from_module", public) ..
+      symbols.public_callers("from_module", public) ..
       " ORDER BY module, symbol, from_file, line", { text(query) })
   if rows == nil then
     return nil, tostring(trouble)
@@ -130,7 +130,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
       "l.module = ?1) OR (?5 = 1 AND " .. symbols.module_ending_where("l") .. ")) AND " ..
       symbols.public_only("l.module", public) .. ") OR " ..
       "(kind <> 'symbol' AND ?4 = 0 AND l.path = ?2 AND (?3 = '' OR lower(l.anchor) = ?3))) AND " ..
-      symbols.public_only("l.from_module", public) ..
+      symbols.public_callers("l.from_module", public) ..
       " ORDER BY module, symbol, path, anchor, from_file, line, column",
     { text(query), text(path), text(anchor or ""),
       { integer = if public then 1 else 0 end },
@@ -267,7 +267,7 @@ end
 local value_record = Usage.value_record
 
 --- The name `entry` is used by, as a use of it is recorded, when that
---- differs from its symbol: `order` for cosmic.cli's `Module.order`,
+--- differs from its symbol: `order` for cmd.cosmic.cli's `Module.order`,
 --- a member of the record the module's value is typed as. Nil when the
 --- two are one, or nil and why when the owning database cannot be read.
 function Usage.used_as(view: View, entry: Entry): string?, string
@@ -298,7 +298,8 @@ end
 
 --- How many places refer to `module`/`symbol`, across `view.databases`.
 --- A use counts only if the database is not a public source or both ends are
---- public modules, and only when that database owns the calling module; see
+--- public modules, the caller no `cosmic` verb's help page (as
+--- [`symbols.public_callers`] leaves them out), and only when that database owns the calling module; see
 --- `across`. Each pair is computed once and cached on `view`, since both a
 --- module listing and symbol rendering can request it in one command.
 local function count_uses(view: View, module: string,
@@ -326,7 +327,7 @@ local function count_uses(view: View, module: string,
       for _, row in ipairs(rows) do
         local from_module = row:text(1)
         local counted = view.public[index] ~= true or
-          (is_public(view, module) and is_public(view, from_module))
+          (is_public(view, module) and is_public(view, from_module) and not symbols.is_tool_page(from_module))
         if counted and view.owners[from_module] == index then
           local position = module .. "\n" .. symbol .. "\n" .. from_module ..
             "\n" .. row:text(2) .. "\n" .. tostring(row:integer(3))
@@ -370,7 +371,7 @@ local function count_links(view: View, module: string,
       for _, row in ipairs(rows) do
         local from_module = row:text(1)
         local counted = view.public[index] ~= true or
-          (is_public(view, module) and is_public(view, from_module))
+          (is_public(view, module) and is_public(view, from_module) and not symbols.is_tool_page(from_module))
         -- One place per line, as [`Doc.uses`] lists them.
         local position = row:text(2) .. "\n" .. tostring(row:integer(3))
         if counted and answers_for(view, index, from_module) and seen[position] ~= true then

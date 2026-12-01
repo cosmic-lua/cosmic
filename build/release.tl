@@ -93,7 +93,7 @@
 --- not the ones the pin and bin/cosmic-bootstrap name.
 
 local bare = require("build.bare")
-local Verb = require("cosmic.cli.release")
+local Verb = require("cmd.cosmic.help.release")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")

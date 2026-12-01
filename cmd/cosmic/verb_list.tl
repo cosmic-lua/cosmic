@@ -7,8 +7,8 @@
 --- [`cmd.cosmic.tree_root`].
 ---
 --- Adding a verb takes a module with a `spec`, a line in `loads` and in
---- `commands`, a module cosmic/cli/<verb>.tl whose overview is its prose,
---- and in [`cosmic.cli`] its `verbs` entry and its place in a group,
+--- `commands`, a module cmd/cosmic/help/<verb>.tl whose overview is its prose,
+--- and in [`cmd.cosmic.cli`] its `verbs` entry and its place in a group,
 --- which sets its order in help (cmd/cosmic/verb_list_test.tl holds the
 --- verbs here to be those groups name). The spec also names a `guide`
 --- and `tests` (build/tree_checks/docs.tl's `verbs` holds them to the
@@ -24,8 +24,8 @@ local record verb_list
   --- How to load each verb's spec, by its name.
   loads: {string: Load}
 
-  --- How to load each verb's command ([`cosmic.cli.verbs`]), by its name: every verb, those with no spec too.
-  --- Each loads that verb's module of [`cosmic.cli`] alone, where [`cosmic.cli`] loads them all.
+  --- How to load each verb's command ([`cmd.cosmic.cli.verbs`]), by its name: every verb, those with no spec too.
+  --- Each loads that verb's module of [`cmd.cosmic.cli`] alone, where [`cmd.cosmic.cli`] loads them all.
   commands: {string: function(): Flags.Command}
 
   --- The verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]), each by which of its
@@ -73,44 +73,44 @@ verb_list.loads = {
 }
 
 verb_list.commands = {
-  run = function(): Flags.Command return require("cosmic.cli.run") end,
-  standalone = function(): Flags.Command return require("cosmic.cli.standalone") end,
-  eval = function(): Flags.Command return require("cosmic.cli.eval") end,
-  version = function(): Flags.Command return require("cosmic.cli.version") end,
-  sandbox = function(): Flags.Command return require("cosmic.cli.sandbox") end,
-  agent = function(): Flags.Command return require("cosmic.cli.agent") end,
-  test = function(): Flags.Command return require("cosmic.cli.test") end,
-  fix = function(): Flags.Command return require("cosmic.cli.fix") end,
-  build = function(): Flags.Command return require("cosmic.cli.build") end,
-  db = function(): Flags.Command return require("cosmic.cli.db") end,
-  lsp = function(): Flags.Command return require("cosmic.cli.lsp") end,
-  sql = function(): Flags.Command return require("cosmic.cli.sql") end,
-  cache = function(): Flags.Command return require("cosmic.cli.cache") end,
-  json = function(): Flags.Command return require("cosmic.cli.json") end,
-  hash = function(): Flags.Command return require("cosmic.cli.hash") end,
-  codec = function(): Flags.Command return require("cosmic.cli.codec") end,
-  archive = function(): Flags.Command return require("cosmic.cli.archive") end,
-  fetch = function(): Flags.Command return require("cosmic.cli.fetch") end,
-  time = function(): Flags.Command return require("cosmic.cli.time") end,
-  rand = function(): Flags.Command return require("cosmic.cli.rand") end,
-  qr = function(): Flags.Command return require("cosmic.cli.qr") end,
-  profile = function(): Flags.Command return require("cosmic.cli.profile") end,
-  acme = function(): Flags.Command return require("cosmic.cli.acme") end,
-  tailscale = function(): Flags.Command return require("cosmic.cli.tailscale") end,
-  mcp = function(): Flags.Command return require("cosmic.cli.mcp") end,
-  compile = function(): Flags.Command return require("cosmic.cli.compile") end,
-  docs = function(): Flags.Command return require("cosmic.cli.docs") end,
-  uses = function(): Flags.Command return require("cosmic.cli.uses") end,
-  todos = function(): Flags.Command return require("cosmic.cli.todos") end,
-  help = function(): Flags.Command return require("cosmic.cli.help") end,
-  bom = function(): Flags.Command return require("cosmic.cli.bom") end,
-  refresh = function(): Flags.Command return require("cosmic.cli.refresh") end,
-  release = function(): Flags.Command return require("cosmic.cli.release") end,
+  run = function(): Flags.Command return require("cmd.cosmic.help.run") end,
+  standalone = function(): Flags.Command return require("cmd.cosmic.help.standalone") end,
+  eval = function(): Flags.Command return require("cmd.cosmic.help.eval") end,
+  version = function(): Flags.Command return require("cmd.cosmic.help.version") end,
+  sandbox = function(): Flags.Command return require("cmd.cosmic.help.sandbox") end,
+  agent = function(): Flags.Command return require("cmd.cosmic.help.agent") end,
+  test = function(): Flags.Command return require("cmd.cosmic.help.test") end,
+  fix = function(): Flags.Command return require("cmd.cosmic.help.fix") end,
+  build = function(): Flags.Command return require("cmd.cosmic.help.build") end,
+  db = function(): Flags.Command return require("cmd.cosmic.help.db") end,
+  lsp = function(): Flags.Command return require("cmd.cosmic.help.lsp") end,
+  sql = function(): Flags.Command return require("cmd.cosmic.help.sql") end,
+  cache = function(): Flags.Command return require("cmd.cosmic.help.cache") end,
+  json = function(): Flags.Command return require("cmd.cosmic.help.json") end,
+  hash = function(): Flags.Command return require("cmd.cosmic.help.hash") end,
+  codec = function(): Flags.Command return require("cmd.cosmic.help.codec") end,
+  archive = function(): Flags.Command return require("cmd.cosmic.help.archive") end,
+  fetch = function(): Flags.Command return require("cmd.cosmic.help.fetch") end,
+  time = function(): Flags.Command return require("cmd.cosmic.help.time") end,
+  rand = function(): Flags.Command return require("cmd.cosmic.help.rand") end,
+  qr = function(): Flags.Command return require("cmd.cosmic.help.qr") end,
+  profile = function(): Flags.Command return require("cmd.cosmic.help.profile") end,
+  acme = function(): Flags.Command return require("cmd.cosmic.help.acme") end,
+  tailscale = function(): Flags.Command return require("cmd.cosmic.help.tailscale") end,
+  mcp = function(): Flags.Command return require("cmd.cosmic.help.mcp") end,
+  compile = function(): Flags.Command return require("cmd.cosmic.help.compile") end,
+  docs = function(): Flags.Command return require("cmd.cosmic.help.docs") end,
+  uses = function(): Flags.Command return require("cmd.cosmic.help.uses") end,
+  todos = function(): Flags.Command return require("cmd.cosmic.help.todos") end,
+  help = function(): Flags.Command return require("cmd.cosmic.help.help") end,
+  bom = function(): Flags.Command return require("cmd.cosmic.help.bom") end,
+  refresh = function(): Flags.Command return require("cmd.cosmic.help.refresh") end,
+  release = function(): Flags.Command return require("cmd.cosmic.help.release") end,
 }
 
---- Every verb's spec, in help's order ([`cosmic.cli.order`]).
+--- Every verb's spec, in help's order ([`cmd.cosmic.cli.order`]).
 function verb_list.specs(): mut {verb_spec.Spec}
-  local Cli = require("cosmic.cli")
+  local Cli = require("cmd.cosmic.cli")
   local specs: mut {verb_spec.Spec} = {}
   for _, name in ipairs(Cli.order) do
     local loader = verb_list.loads[name]

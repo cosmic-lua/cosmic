@@ -124,7 +124,7 @@ residual below:
   (`Proc.relaunch()`, and `Proc.executable()` where there is no launcher, or
   the cosmic [`ci/launch.tl`] names for a host program of the driver): it
   starts nothing, and its callers are the ones listed above.
-- `cosmic release get --cache` (`cosmic/cli/release.tl`), which writes the verified binary
+- `cosmic release get --cache` (`cmd/cosmic/help/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
 - [`ci/launch.tl`], which a host program of the driver (a test's, built
   from the modules its run compiled) reads the cosmic it runs from: the

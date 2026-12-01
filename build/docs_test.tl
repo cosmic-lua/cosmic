@@ -12,6 +12,17 @@ local fixture = require("build.docs_fixture")
 local schema = require("build.schema")
 local symbols = require("cosmic.internal.symbols")
 local support = require("build.test_support_fixture")
+local help_source = require("build.help_source")
+
+-- The verbs these fixtures name, as [`cmd.cosmic.dispatch`] provides the tool's: no test of build/ loads it.
+help_source.provide_verbs(function(): help_source.Verbs
+  local names <const> = { "archive", "codec", "docs", "hash", "json", "rand", "sandbox", "sql", "test", "time" }
+  local commands: mut {Doc.Command} = {}
+  for _, verb in ipairs(names) do
+    commands[#commands + 1] = { name = verb, module = "cmd.cosmic.help." .. verb, symbol = "" }
+  end
+  return { order = names, commands = commands }
+end)
 
 --- Whether the tree is cosmic's own. No test here reads the binary's
 --- own databases, or the tree's o/cosmic.db, whole: [`docs.databases`]
@@ -620,7 +631,7 @@ end
 
 --- A bare name that is a module and a verb finds the module, and the
 --- verb is a see-also line after it: `docs test` shows [`cosmic.test`], then
---- points to [`cosmic.cli.test`].
+--- points to [`cmd.cosmic.help.test`].
 local function test_a_short_module_name_leads_and_its_verb_is_a_see_also(dir: string)
   local db = built(dir, {
     ["cosmic/test.tl"] = source(
@@ -630,7 +641,7 @@ local function test_a_short_module_name_leads_and_its_verb_is_a_see_also(dir: st
       "end",
       "",
       "return Test"),
-    ["cosmic/cli/test.tl"] = source(
+    ["cmd/cosmic/help/test.tl"] = source(
       "--- Runs tests.",
       "--- @public",
       "",
@@ -642,13 +653,13 @@ local function test_a_short_module_name_leads_and_its_verb_is_a_see_also(dir: st
   assert(found.exact and #found == 1, tostring(#found))
   local first, verb = assert(found[1]), assert(found.verb)
   assert(first.module == "cosmic.test" and first.kind == "module", first.module)
-  assert(verb.module == "cosmic.cli.test" and verb.symbol == "", verb.module)
+  assert(verb.module == "cmd.cosmic.help.test" and verb.symbol == "", verb.module)
   local answer = assert(Doc.answer(view({ db }), { "test" }))
   local text = table.concat(answer.lines, "\n")
   local module_at = assert(text:find("cosmic.test (", 1, true))
   local also_at = assert(text:find("See also: the command `cosmic test`", 1, true), text)
   assert(module_at < also_at and not text:find("Runs tests.", 1, true), text)
-  assert(text:find("`cosmic docs cosmic.cli.test`", 1, true) and text:find("`cosmic help test`", 1, true), text)
+  assert(text:find("`cosmic docs cmd.cosmic.help.test`", 1, true) and text:find("`cosmic help test`", 1, true), text)
   assert(answer.said == "1 named", answer.said)
 end
 
@@ -658,11 +669,11 @@ end
 local function test_a_non_library_module_of_a_verbs_name_keeps_the_verb_first(dir: string)
   local db = built(dir, {
     ["build/sql.tl"] = source("--- The tool.", "", "local record Sql", "end", "", "return Sql"),
-    ["cosmic/cli/sql.tl"] = source("--- Runs SQL.", "--- @public", "", "local command = { about = \"x\" }", "", "return command"),
+    ["cmd/cosmic/help/sql.tl"] = source("--- Runs SQL.", "--- @public", "", "local command = { about = \"x\" }", "", "return command"),
   })
   local found = assert(Doc.lookup(view({ db }), "sql"))
   local verb, tool = assert(found[1]), assert(found[2])
-  assert(#found == 2 and verb.module == "cosmic.cli.sql" and tool.module == "build.sql", tostring(#found))
+  assert(#found == 2 and verb.module == "cmd.cosmic.help.sql" and tool.module == "build.sql", tostring(#found))
   assert(found.verb == nil)
   local text = table.concat(assert(Doc.answer(view({ db }), { "sql" })).lines, "\n")
   assert(not text:find("See also", 1, true), text)
@@ -675,7 +686,7 @@ local function test_every_shared_verb_and_module_name_leads_with_the_module(dir:
   for _, name in ipairs({ "archive", "codec", "hash", "json", "rand", "sandbox", "test", "time" }) do
     local db = built(dir, {
       ["cosmic/" .. name .. ".tl"] = source("--- The module.", "", "local record M", "end", "", "return M"),
-      ["cosmic/cli/" .. name .. ".tl"] = source("--- The verb.", "--- @public", "", "local command = { about = \"x\" }", "",
+      ["cmd/cosmic/help/" .. name .. ".tl"] = source("--- The verb.", "--- @public", "", "local command = { about = \"x\" }", "",
         "return command"),
     })
     local found = assert(Doc.lookup(view({ db }), name))
@@ -2651,7 +2662,7 @@ local function test_a_project_s_public_module_is_not_the_library_s(dir: string)
     { "app.sql", "", "module", "", "The project's queries.", "app/sql.tl", "1" },
   }, {}, nil, { "app.sql" })
   local binary = built(dir, {
-    ["cosmic/cli/sql.tl"] = source("--- Runs SQL.", "--- @public", "", "local command = { about = \"x\" }", "", "return command"),
+    ["cmd/cosmic/help/sql.tl"] = source("--- Runs SQL.", "--- @public", "", "local command = { about = \"x\" }", "", "return command"),
     ["cosmic/fs.tl"] = source("--- Files.", "", "local record Fs", "end", "", "return Fs"),
   })
   local seen = assert(docs.view({ project, binary }, { false, true }))
@@ -2660,11 +2671,11 @@ local function test_a_project_s_public_module_is_not_the_library_s(dir: string)
   for _, entry in ipairs(found) do
     got[#got + 1] = entry.module .. "|" .. entry.symbol .. "|" .. entry.source_symbol
   end
-  assert(support.nth(found, 1).module == "cosmic.cli.sql", "the verb comes first: " .. table.concat(got, ", "))
+  assert(support.nth(found, 1).module == "cmd.cosmic.help.sql", "the verb comes first: " .. table.concat(got, ", "))
   assert(found.verb == nil, "a project's module of a verb's name stands in for the verb")
   local library = assert(Doc.answer(seen, { "cosmic" }))
   local text = table.concat(library.lines, "\n")
-  assert(library.said == "2 modules", library.said)
+  assert(library.said == "1 module", library.said)
   assert(text:find("cosmic.fs", 1, true) ~= nil and text:find("The project's queries", 1, true) == nil, text)
 end
 

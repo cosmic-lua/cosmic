@@ -1088,7 +1088,7 @@ end
 
 --- A module whose value is typed by a record of another name hands out
 --- that record's fields as its own members: `Cli.order` through the
---- required alias, and [`cosmic.cli.order`] in full; another record it
+--- required alias, and `cosmic.cli.order` in full; another record it
 --- exports (`Result`) is no member's.
 local function test_a_module_typed_by_another_record_answers_its_fields(dir: string)
   local db = fixture.database(dir, {

@@ -26,7 +26,7 @@
 --- at a time, so a file of any size is still one pass. build/hash_test.tl
 --- holds it to [`Hash.hmac`].
 
-local Verb = require("cosmic.cli.hash")
+local Verb = require("cmd.cosmic.help.hash")
 local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")

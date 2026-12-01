@@ -4,7 +4,7 @@
 --- and the searches of this program's docs, are in
 --- `refresh_tool_test.tl`.
 
-local Verb = require("cosmic.cli.refresh")
+local Verb = require("cmd.cosmic.help.refresh")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local Vendor = require("build.vendor")

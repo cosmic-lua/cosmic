@@ -10,7 +10,7 @@ local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Time = require("cosmic.time")
 local time_verb = require("build.time")
-local Verb = require("cosmic.cli.time")
+local Verb = require("cmd.cosmic.help.time")
 
 local NS <const> = 1000000000
 

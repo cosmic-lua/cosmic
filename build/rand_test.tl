@@ -5,7 +5,7 @@
 --- a process alone shows.
 
 local Failure = require("cosmic.failure")
-local Cli = require("cosmic.cli")
+local RandCommand = require("cmd.cosmic.help.rand")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
@@ -57,9 +57,9 @@ local function lines(text: string): {string}
   return out
 end
 
---- The bounds `rand` holds `-n` and `--bytes` to are the ones its options in [`cosmic.cli`] say.
+--- The bounds `rand` holds `-n` and `--bytes` to are the ones its options in [`cmd.cosmic.help.rand`] say.
 local function test_the_bounds_are_the_specs()
-  local described = assert(Cli.verbs["rand"])
+  local described = RandCommand
   local none: {string:Flags.Command} = {}
   local bounds: {string:integer} = { ["-n"] = rand.MAX_COUNT, ["--bytes"] = rand.MAX_BYTES }
   for name, command in pairs(described.subcommands or none) do

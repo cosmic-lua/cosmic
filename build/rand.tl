@@ -56,7 +56,7 @@
 --- each line with "\n".
 
 local Codec = require("cosmic.codec")
-local Verb = require("cosmic.cli.rand")
+local Verb = require("cmd.cosmic.help.rand")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
@@ -94,7 +94,7 @@ end
 verb.MAX_BYTES = 1048576
 verb.MAX_COUNT = 10000000
 
---- The subcommands, each with the options it takes, as [`cosmic.cli.rand`] describes them.
+--- The subcommands, each with the options it takes, as [`cmd.cosmic.help.rand`] describes them.
 local subcommands = Verb.subcommands or {}
 
 --- What a run wants of one draw of numbers: `int(lo, hi)` uniform over

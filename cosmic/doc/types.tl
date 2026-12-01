@@ -7,7 +7,7 @@ local alias_members = require("cosmic.internal.alias_members")
 
 local record Types
   --- A command of the view's program, which a row of `docs` describes: `cosmic test`, documented by the
-  --- overview of [`cosmic.cli.test`]. A lookup of `name` that also names a module points to the command,
+  --- overview of [`cmd.cosmic.help.test`]. A lookup of `name` that also names a module points to the command,
   --- its row's page shows its `usage`, `about`, `options` and `examples` under it, and a search reads them with
   --- the row's own text.
   record Command

@@ -36,7 +36,7 @@
 --- list to check against; [`build/bom_test.tl`] only holds it to the
 --- `SPDX-License-Identifier` tags its tree's own files carry.
 
-local Verb = require("cosmic.cli.bom")
+local Verb = require("cmd.cosmic.help.bom")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")

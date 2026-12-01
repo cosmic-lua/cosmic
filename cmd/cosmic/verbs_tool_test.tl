@@ -1,4 +1,4 @@
---- Every verb [`cosmic.cli`] names, held to the same command-line contract:
+--- Every verb [`cmd.cosmic.cli`] names, held to the same command-line contract:
 --- an option it does not know and an argument it does not take are
 --- refused with exit 2, and every exit -- a pass, a failure, a refused
 --- command line -- says how it went (cmd/cosmic/verbs_fixture.tl's `expect`).
@@ -14,7 +14,7 @@
 --- does not take -- but shares its helpers with the started verbs'
 --- case, so it stays with it.
 
-local Cli = require("cosmic.cli")
+local Cli = require("cmd.cosmic.cli")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local verb_cases = require("cmd.cosmic.verb_cases")

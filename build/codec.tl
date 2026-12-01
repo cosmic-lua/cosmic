@@ -43,7 +43,7 @@
 --- of its bytes before it refuses. An invalid character is refused as
 --- soon as its chunk is read.
 
-local Verb = require("cosmic.cli.codec")
+local Verb = require("cmd.cosmic.help.codec")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")

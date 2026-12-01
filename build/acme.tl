@@ -48,7 +48,7 @@
 local Failure = require("cosmic.failure")
 local Acme = require("cosmic.acme")
 local Child = require("cosmic.child")
-local Verb = require("cosmic.cli.acme")
+local Verb = require("cmd.cosmic.help.acme")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -90,7 +90,7 @@ local record verb
   end
 end
 
---- The subcommands, each with the options it takes, as [`cosmic.cli.acme`] describes them.
+--- The subcommands, each with the options it takes, as [`cmd.cosmic.help.acme`] describes them.
 local subcommands = Verb.subcommands or {}
 
 --- The usage line of the subcommand `sub`, which a refusal ends with; the verb's own where it names none.
