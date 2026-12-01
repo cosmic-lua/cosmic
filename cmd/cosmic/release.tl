@@ -782,13 +782,13 @@ end
 verb.spec = {
   name = "release",
   guide = "none: finds and fetches cosmic's own releases, described by `cosmic help release`",
-  tests = { "build.release_test", "build.pinned_launcher_test" },
+  tests = { "cmd.cosmic.release_test", "build.pinned_launcher_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "the criteria a release must meet",
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..
     "did what was asked, 1 when it could not, 2 for a command line it refused, 5 when its output could not be written.",
-  passthrough = "every case reaches GitHub's API, so build/release_test.tl holds it over a scripted transport",
+  passthrough = "every case reaches GitHub's API, so cmd/cosmic/release_test.tl holds it over a scripted transport",
 }
 
 return verb

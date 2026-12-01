@@ -612,7 +612,7 @@ record. A build refuses a `foo.d.tl` beside a `foo.tl`, naming both
 files. The declaration remains in `decls`.
 
 `ca_roots`, `ca_revoked` and `zoneinfo` go stale on upstream's
-schedule, not the code's. so `cosmic refresh` ([`build/refresh.tl`])
+schedule, not the code's. so `cosmic refresh` ([`cmd/cosmic/refresh.tl`])
 writes a copy of a binary, the tool or any executable `cosmic build`
 wrote, with any of them replaced from a newer release. the release is
 fetched from NSS (Mozilla's root store), OneCRL or PyPI, or read from
@@ -1887,7 +1887,7 @@ in [roadmap.md](roadmap.md).
 [`build/patch.tl`]: ../build/patch.tl
 [`build/pipeline.tl`]: ../build/pipeline.tl
 [`build/rebuild_lock.tl`]: ../build/rebuild_lock.tl
-[`build/refresh.tl`]: ../build/refresh.tl
+[`cmd/cosmic/refresh.tl`]: ../cmd/cosmic/refresh.tl
 [`build/removed_fix.tl`]: ../build/removed_fix.tl
 [`build/seed.txt`]: ../build/seed.txt
 [`build/shared_compiles.tl`]: ../build/shared_compiles.tl

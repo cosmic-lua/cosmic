@@ -493,7 +493,7 @@ local function carried_digest(database: string, kept: string): string?, string
   -- TODO: read the database in place, through a VFS over a range of a
   -- file other than the running artifact's, once cosmic.sqlite opens
   -- one (core/vfs.c opens the running artifact's alone): today it is
-  -- copied out to a scratch file, as build.refresh does.
+  -- copied out to a scratch file, as cmd.cosmic.refresh does.
   local scratch, scratch_trouble = Fs.mkdtemp("cosmic-program-")
   if scratch == nil then return nil, tostring(scratch_trouble) end
   local path = scratch .. "/carried.db"

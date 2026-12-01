@@ -29,9 +29,9 @@ end)
 --- The modules of the verbs ([`cmd.cosmic.verb_list`]) and what only they read: `-e` loads the checker it
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
-  "build.test", "build.fix", "cmd.cosmic.fix", "build.lsp", "build.embed", "cmd.cosmic.databases", "cmd.cosmic.lsp", "cmd.cosmic.sql",
+  "build.test", "build.fix", "cmd.cosmic.fix", "build.lsp", "build.embed", "cmd.cosmic.build", "cmd.cosmic.databases", "cmd.cosmic.lsp", "cmd.cosmic.sql",
   "cmd.cosmic.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
-  "cmd.cosmic.rand", "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.todos", "cmd.cosmic.bom", "build.refresh", "build.release",
+  "cmd.cosmic.rand", "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.todos", "cmd.cosmic.bom", "cmd.cosmic.refresh", "cmd.cosmic.release",
   "cmd.cosmic.sandbox", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
 }
 
