@@ -286,13 +286,19 @@ local insert_places =
 --- The `members` ([`build.syntax_members`]) of each planned `cosmic.*` module's source, with the text of the doc comment of
 --- the same symbol (`docs`' `source_symbol`, the longest if two) in `doc`, as the working database reads them for a
 --- text ([`build.lsp.source`]'s `read_members`). A module generated from another file (`mapped`) has none.
+--- The longest doc of each symbol is found once, by a grouping (SQLite takes the row of the `max`), and joined: a
+--- subquery per member scanned its module's docs for each, some 0.35 s a build.
 local insert_members =
+  "WITH best AS MATERIALIZED (SELECT d.source_hash, d.source_symbol, d.text, max(length(d.text)) AS n FROM main.docs d " ..
+  "WHERE d.source_hash IN (SELECT i.source_hash FROM plan p JOIN inputs i ON i.path = p.path AND i.kind = 'module' " ..
+  "WHERE p.path GLOB 'cosmic.*') GROUP BY d.source_hash, d.source_symbol) " ..
   "INSERT INTO out.members (module, ordinal, owner, name, kind, scope, type, doc) " ..
-  "SELECT p.path, l.ordinal, l.owner, l.name, l.kind, l.scope, l.type, coalesce((SELECT d.text FROM main.docs d " ..
-  "WHERE d.source_hash = l.source_hash AND d.source_symbol IN (l.owner || '.' || l.name, l.owner || ':' || l.name) " ..
-  "ORDER BY length(d.text) DESC LIMIT 1), '') FROM plan p " ..
+  "SELECT p.path, l.ordinal, l.owner, l.name, l.kind, l.scope, l.type, " ..
+  "coalesce(CASE WHEN coalesce(a.n, -1) >= coalesce(b.n, -1) THEN a.text ELSE b.text END, '') FROM plan p " ..
   "JOIN inputs i ON i.path = p.path AND i.kind = 'module' " ..
   "JOIN main.members l ON l.source_hash = i.source_hash " ..
+  "LEFT JOIN best a ON a.source_hash = l.source_hash AND a.source_symbol = l.owner || '.' || l.name " ..
+  "LEFT JOIN best b ON b.source_hash = l.source_hash AND b.source_symbol = l.owner || ':' || l.name " ..
   "WHERE p.path GLOB 'cosmic.*' ORDER BY p.path, l.ordinal"
 
 --- The places of each `cosmic.*` module generated from a header (`origin` `syscalls`: [`cosmic.sys`] and the raw process
