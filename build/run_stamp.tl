@@ -25,6 +25,7 @@ local Fs = require("cosmic.fs")
 local GrammarMode = require("build.grammar_mode")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
+local Stamp = require("build.stamp")
 local Store = require("cosmic.store")
 
 local record run_stamp
@@ -55,13 +56,11 @@ end
 --- name and digest. Its `meta` is left out: the identities a write keeps there are the running binary's, which the
 --- key holds as the binary carries them, and a build writes them after the stage.
 local inputs_sql <const> = "SELECT lower(hex(sha256(" ..
-  "coalesce((SELECT group_concat(path || ' ' || sha256, char(10) ORDER BY path) FROM files), '') || char(10) || " ..
-  "coalesce((SELECT group_concat(path || ' ' || kind || ' ' || sha256, char(10) ORDER BY path) FROM linked), " ..
-  "'') || char(10) || " ..
-  "coalesce((SELECT group_concat(path || ' ' || sha256, char(10) ORDER BY path) FROM tool), '') || char(10) || " ..
-  "coalesce((SELECT group_concat(name || ' ' || lower(hex(sha256(data))), char(10) ORDER BY name) " ..
-  "FROM zoneinfo), '') || char(10) || " ..
-  "coalesce((SELECT group_concat(name || ' ' || sha256, char(10) ORDER BY name) FROM web_assets), ''))))"
+  Stamp.joined("path || ' ' || sha256", "files", "path") .. " || char(10) || " ..
+  Stamp.joined("path || ' ' || kind || ' ' || sha256", "linked", "path") .. " || char(10) || " ..
+  Stamp.joined("path || ' ' || sha256", "tool", "path") .. " || char(10) || " ..
+  Stamp.joined("name || ' ' || lower(hex(sha256(data)))", "zoneinfo", "name") .. " || char(10) || " ..
+  Stamp.joined("name || ' ' || sha256", "web_assets", "name") .. ")))"
 
 --- The file of `dir` that keeps the last good run of `target`.
 local function file_of(dir: string, target: string): string
