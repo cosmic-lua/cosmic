@@ -117,7 +117,7 @@ local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local Url = require("cosmic.url")
-local TermRelay = require("build.term_relay")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local bare = require("build.bare")
 local verb_spec = require("build.verb_spec")
 
@@ -1437,7 +1437,7 @@ end
 --- session's own policy: its exit code, or nil where the session runs
 --- here (held already, or on macOS, which has no nest). A terminal among
 --- the standard streams is relayed through a pty of the child's own
---- ([`build.term_relay`]), which passes SIGINT and SIGTERM on; else this
+--- ([`cosmic.sandbox.term_relay`]), which passes SIGINT and SIGTERM on; else this
 --- passes them on itself. Where the session cannot be held it runs
 --- unheld for --sandbox off and an MCP server that runs unsandboxed
 --- (saying why for the server), and is refused otherwise.

@@ -1,4 +1,4 @@
-local TermFilter = require("build.term_filter")
+local TermFilter = require("cosmic.sandbox.term_filter")
 
 --- What a filter passes for `input` fed whole, and the replies to its
 --- queries.

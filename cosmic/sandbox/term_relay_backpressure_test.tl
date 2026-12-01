@@ -1,4 +1,4 @@
---- The pty relay (build/term_relay.tl) while the caller's terminal takes no
+--- The pty relay (cosmic/sandbox/term_relay.tl) while the caller's terminal takes no
 --- output: a caller pty whose master nobody reads fills, and the relay
 --- must go on serving signals and the program's exit, put the termios and
 --- the terminal's blocking mode back, and end. The relay runs in this
@@ -9,7 +9,7 @@ local Signal = require("cosmic.signal")
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
-local TermRelay = require("build.term_relay")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
 
 --- The system's own paths, which the program's shell is run from.
