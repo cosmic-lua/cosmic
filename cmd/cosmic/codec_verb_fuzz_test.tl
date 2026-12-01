@@ -1,4 +1,4 @@
---- Fuzz properties for `cosmic codec`'s decoding (build/codec.tl), which
+--- Fuzz properties for `cosmic codec`'s decoding (cmd/cosmic/codec.tl), which
 --- reads more than [`cosmic.codec`] does: it strips whitespace and
 --- handles padding and `--lenient`. Every encoding decodes what it
 --- wrote, wrapped or not and with whitespace strewn through it; every
@@ -8,8 +8,8 @@
 --- inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
-local Sources = require("build.codec_fuzz_sources")
-local codec = require("build.codec")
+local Sources = require("cmd.cosmic.codec_fuzz_sources")
+local codec = require("cmd.cosmic.codec")
 local support = require("build.test_support_fixture")
 
 local NAMES <const>: {codec.Name} = { "hex", "base64", "base64url" }

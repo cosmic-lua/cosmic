@@ -1,7 +1,7 @@
---- `cosmic rand` (build/rand.tl), run in this process with its input,
+--- `cosmic rand` (cmd/cosmic/rand.tl), run in this process with its input,
 --- output, clock and entropy stood in for: UUID layout and bits, v7
 --- ordering, tokens, integer bounds and fairness, and pick and shuffle,
---- seeded and not. build/rand_tool_test.tl starts the program for what
+--- seeded and not. cmd/cosmic/rand_tool_test.tl starts the program for what
 --- a process alone shows.
 
 local Failure = require("cosmic.failure")
@@ -9,7 +9,7 @@ local RandCommand = require("cmd.cosmic.help.rand")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
-local rand = require("build.rand")
+local rand = require("cmd.cosmic.rand")
 local support = require("build.test_support_fixture")
 
 local record Ran

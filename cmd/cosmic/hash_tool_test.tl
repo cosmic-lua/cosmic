@@ -87,7 +87,7 @@ local function test_a_hash_loads_no_tree_root_and_no_json(tmp: string)
   local r = assert(Child.run(started.argv, started.options))
   assert(r.ok and r.stdout == ABC .. "  a\n", tostring(r.stdout) .. tostring(r.stderr))
   local loaded = tool_fixture.loaded(tmp .. "/prof")
-  assert(loaded["build.hash"] == true, "the run's profile names no load of build.hash")
+  assert(loaded["cmd.cosmic.hash"] == true, "the run's profile names no load of cmd.cosmic.hash")
   for _, name in ipairs({ "cmd.cosmic.tree_root", "cosmic.json" }) do
     assert(loaded[name] ~= true, "hash loaded " .. name)
   end

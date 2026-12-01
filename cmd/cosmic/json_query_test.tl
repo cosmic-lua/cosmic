@@ -5,7 +5,7 @@
 local Array = require("cosmic.array")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
-local json_query = require("build.json_query")
+local json_query = require("cmd.cosmic.json_query")
 
 --- The value `text` decodes to, or a failed assertion naming why.
 local function decoded(text: string, opts?: Json.DecodeOptions): Json.Value?

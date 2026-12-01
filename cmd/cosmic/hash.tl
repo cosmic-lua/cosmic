@@ -23,7 +23,7 @@
 ---
 --- An HMAC is made here rather than by [`Hash.hmac`], which takes the whole
 --- message: [`Stream.hashing`] given a key feeds [`Hash.hmac_hasher`] a chunk
---- at a time, so a file of any size is still one pass. build/hash_test.tl
+--- at a time, so a file of any size is still one pass. cmd/cosmic/hash_test.tl
 --- holds it to [`Hash.hmac`].
 
 local Verb = require("cmd.cosmic.help.hash")
@@ -468,12 +468,12 @@ end
 verb.spec = {
   name = "hash",
   guide = "hashing bytes",
-  tests = { "build.hash_test", "build.hash_tool_test" },
+  tests = { "cmd.cosmic.hash_test", "cmd.cosmic.hash_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "the files to digest",
   exits = "`hash` prints digests, and exits 1 when a `check` fails, 2 for a command line it refused, 5 for a file or sums file it could not read, or a write that failed.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/hash_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/hash_test.tl)",
 }
 
 return verb

@@ -191,11 +191,11 @@ promises lean on come first:
     `ci/orchestration_test.tl`: a record per job, step and matrix
     entry would restate GitHub's schema for the few keys a test reads.
   - readers that are lenient on purpose ([`eval/summarize.tl`] reads a
-    transcript as Python's `json` does) or hold no record ([`build/json.tl`],
+    transcript as Python's `json` does) or hold no record ([`cmd/cosmic/json.tl`],
     [`build/dataset.tl`], [`build/flow.tl`]).
   The call shapes: `record_of(...):decode_into(text)` needs no annotation. A
   top-level array of records does, `Shape.list(ROW.spec)` with `local rows,
-  why: {Row} | nil, string` ([`build/archive_test.tl`] and [`build/hash_test.tl`]
+  why: {Row} | nil, string` ([`cmd/cosmic/archive_test.tl`] and [`cmd/cosmic/hash_test.tl`]
   each write a four-line `rows_of`); a `Typed` method for it waits for a
   caller outside a test. `ci/` runs on the release [`ci/cosmic-driver.pin`]
   names, whose [`cosmic.shape`] names a place as `$.a[1].b`, not as a JSON
@@ -294,7 +294,7 @@ promises lean on come first:
   `compress` writes zstd and gzip at their defaults.
 - an `Archive.add_tree(writer, dir, opts?)` that walks a directory into an
   [`Archive.create`] writer, once a caller needs one. `cosmic archive
-  create` ([`build/archive.tl`]) is the only walk today, and it gathers and
+  create` ([`cmd/cosmic/archive.tl`]) is the only walk today, and it gathers and
   checks every path (a FIFO refused by name, the output skipped) before
   creating the archive and prints each name it packs, which a plain walk
   would not do for it.
@@ -530,13 +530,9 @@ four-producer provenance join.
 [`Archive.create`]: ../cosmic/archive.tl
 [`bin/vendor`]: ../bin/vendor
 [`bin/zig`]: ../bin/zig
-[`build/archive.tl`]: ../build/archive.tl
-[`build/archive_test.tl`]: ../build/archive_test.tl
 [`build/c/tree.tl`]: ../build/c/tree.tl
 [`build/dataset.tl`]: ../build/dataset.tl
 [`build/flow.tl`]: ../build/flow.tl
-[`build/hash_test.tl`]: ../build/hash_test.tl
-[`build/json.tl`]: ../build/json.tl
 [`build/locator_fuzz_test.tl`]: ../build/locator_fuzz_test.tl
 [`build/lsp/session.tl`]: ../build/lsp/session.tl
 [`build/lsp/source.tl`]: ../build/lsp/source.tl
@@ -546,6 +542,10 @@ four-producer provenance join.
 [`Child.end_strays`]: ../cosmic/child/init.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/prerelease.tl`]: ../ci/prerelease.tl
+[`cmd/cosmic/archive.tl`]: ../cmd/cosmic/archive.tl
+[`cmd/cosmic/archive_test.tl`]: ../cmd/cosmic/archive_test.tl
+[`cmd/cosmic/hash_test.tl`]: ../cmd/cosmic/hash_test.tl
+[`cmd/cosmic/json.tl`]: ../cmd/cosmic/json.tl
 [`core/coverage.c`]: ../core/coverage.c
 [`core/json.c`]: ../core/json.c
 [`cosmic.cipher`]: ../cosmic/cipher.tl

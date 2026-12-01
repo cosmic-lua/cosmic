@@ -371,12 +371,12 @@ end
 verb.spec = {
   name = "acme",
   guide = "more quick tools",
-  tests = { "build.acme_test" },
+  tests = { "cmd.cosmic.acme_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "key or issue, its options and the names",
   exits = "`acme` prints a key or a chain when no file is named, and nothing after; it exits 1 when the server or a challenge refused an issue or a request failed, 2 when it refuses its command line or a key file, 5 when a write failed.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/acme_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/acme_test.tl)",
 }
 
 return verb
