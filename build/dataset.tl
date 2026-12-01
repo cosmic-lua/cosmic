@@ -1,5 +1,5 @@
 --- Data files as SQLite tables: the loader behind `cosmic sql --from`
---- ([`build/sql.tl`]).
+--- ([`cmd/cosmic/sql.tl`]).
 ---
 --- A format is a reader that turns a file's text into rows, and `load`
 --- builds one table from any rows, so a question about a data file -- sum

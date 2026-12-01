@@ -1,7 +1,7 @@
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
-local sql = require("build.sql")
+local sql = require("cmd.cosmic.sql")
 local support = require("build.test_support_fixture")
 
 local function argv_of(words: {string}): {string}

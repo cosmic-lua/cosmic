@@ -1,6 +1,6 @@
 --- `cosmic profile` run as this program on the profile of a real run: it names the chunk's own function and the C
 --- function it called, prints no summary, and reads standard input for `-`. What each list adds up is in
---- build/profile_test.tl.
+--- cmd/cosmic/profile_test.tl.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

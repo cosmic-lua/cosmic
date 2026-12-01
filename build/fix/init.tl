@@ -93,7 +93,6 @@ local Sqlite = require("cosmic.sqlite")
 
 local logger = require("build.logger")
 local log = logger.log
-local verb_spec = require("build.verb_spec")
 local plural = require("build.plural")
 
 --- The notices told so far. `line` is [`ignored.of`]'s and names the root, so a repository is told once, whichever layer
@@ -108,11 +107,11 @@ local function ignored_notice(line: string)
 end
 
 local record fix
+  --- Runs `cosmic fix` on its arguments and returns its exit status ([`cmd/cosmic/fix.tl`] registers it).
+  run: function(argv: {string}): integer
   --- [`build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `build/fix/`, such as the language server's
   --- formatting ([`build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
-  --- The verb's registration: see build/verb_spec.tl.
-  spec: verb_spec.Spec
   --- The files one invocation covers, and the named paths it will not
   --- take: one that is not there, and one that is not a source the verb
   --- handles. A refused path is carried here rather than ending the verb,
@@ -2530,7 +2529,7 @@ end
 --- ([`links.Facts`]) from its parse to the end, and rebuilds its tree
 --- meanwhile: the incremental collector traverses all of it again at
 --- each cycle, which costs a whole run more than the rest of the links.
-local function run(argv: {string}): integer
+function fix.run(argv: {string}): integer
   collectgarbage("generational")
   local code = fix_verb(argv)
   collectgarbage("incremental")
@@ -2541,16 +2540,5 @@ end
 function fix.format_text(source: string, name: string): Format.Result
   return Format.format(source, name)
 end
-
---- The `fix` verb as [`cmd/cosmic/verb_list.tl`] lists it.
-fix.spec = {
-  name = "fix",
-  summarizes_failure = true,
-  guide = "none: a tree-maintenance verb, described by `cosmic help fix`; the quickstart does not cover checking a tree",
-  tests = { "build.fix.fix_test" },
-  run = function(argv: {string}): integer return run(argv) end,
-  bare = false,
-  takes = "the files or directories to act on",
-}
 
 return fix
