@@ -188,7 +188,8 @@ local function test_cosmic_under_a_policy_leaves_the_relaunch_to_the_start()
 end
 
 --- `environment` passes on each of `runtime_environment` this process
---- has, and no other, with TMPDIR the running test's own directory.
+--- has, and no other but COSMIC_TEST_LAUNCHER (which no key holds), with
+--- TMPDIR the running test's own directory.
 local function test_environment_names_the_test_s_own_directory(tmp: string)
   local env = Test.environment()
   assert(env["TMPDIR"] == tmp, tostring(env["TMPDIR"]) .. " is not " .. tmp)
@@ -196,6 +197,7 @@ local function test_environment_names_the_test_s_own_directory(tmp: string)
   for _, name in ipairs(Test.runtime_environment) do
     kept[name] = true
   end
+  kept["COSMIC_TEST_LAUNCHER"] = true
   for name, _ in pairs(env) do
     assert(kept[name] == true, name .. " is no runtime variable")
   end

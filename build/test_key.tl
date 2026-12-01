@@ -286,7 +286,9 @@ end
 
 --- The environment every worker this process starts has
 --- ([`test_key.worker_environment`]), which is what a test's read of a
---- variable gives and so what its key holds: defined beside it.
+--- variable gives and so what its key holds (all but COSMIC_TEST_LAUNCHER,
+--- which a test may read but which only names the program a key already
+--- holds): defined beside it.
 local worker_view: function(): {string:string}
 
 --- What a lookup made inside [`Store.alone`], which hands nothing back,
@@ -1254,6 +1256,9 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   out["COSMIC_TEST_BENCH"] = nil
   out.COSMIC_TEST_NOEXEC = nil -- checked: map_field
   out.COSMIC_TEST_PARENT = nil -- checked: map_field
+  -- Nor how this run's own starter keyed the program, which names a file by what `lstat` says of it on this
+  -- host: a worker that may run the program is given this run's (launcher_env), held by no key.
+  out["COSMIC_TEST_LAUNCHER"] = nil
   -- Nor a rebuild lock handed to this run (build.rebuild_lock): what a
   -- test starts holds none of this run's.
   return rebuild_lock.unhanded(out)
@@ -2559,7 +2564,11 @@ function test_key.gather(rec: Recording, from: Gather): string?
   for _, row in ipairs(remembered) do
     earlier[#earlier + 1] = row:texts()
   end
-  rec.digests = declared_key.digests(from.root, earlier)
+  local digests = declared_key.digests(from.root, earlier)
+  rec.digests = digests
+  -- What the run that started this one keyed the program as, which a run in a tree of its own would read whole.
+  local seed = Env.read("COSMIC_TEST_LAUNCHER")
+  if seed ~= nil then declared_key.seed_launcher(digests, seed) end
   -- A core that carries debug information, as the checked core does,
   -- is keyed by its image (build.core_image): its DWARF names the
   -- directory musl was first built in, which moves between CI runs,
@@ -2615,6 +2624,7 @@ function test_key.gather(rec: Recording, from: Gather): string?
   local executable, _ = Proc.executable()
   if Store.meta("runtime_context") == "portable-v1" and executable ~= nil then
     rec.launcher = declared_key.launcher_identity(digests_of(rec), executable)
+    rec.launcher_seed = declared_key.launcher_seed(digests_of(rec), executable)
   end
   -- Every test is keyed before any starts: one look at each input
   -- serves them all.
@@ -3245,6 +3255,25 @@ local function police(s: Starting): Prepared?
   return nil
 end
 
+--- The environment `s` starts its worker with, with this run's
+--- [`State.Recording`]'s `launcher_seed` as COSMIC_TEST_LAUNCHER where
+--- the worker may run this program whole ([`tool_use`]), so a `cosmic
+--- test` it starts takes it rather than read and hash the program again.
+--- No key holds it ([`test_key.worker_environment`]): it says only what
+--- the key's own `launcher` already says, by what `lstat` said of the file,
+--- which a run that finds the file otherwise reads.
+local function launcher_env(s: Starting): {string:string}
+  local seed = s.rec.launcher_seed
+  local use = tool_use(s.rec, s.job.m)
+  if seed == nil or (use ~= "declared" and use ~= "allowed") then return s.env end
+  local given: mut {string:string} = {}
+  for name, value in pairs(s.env) do
+    given[name] = value
+  end
+  given["COSMIC_TEST_LAUNCHER"] = seed
+  return given
+end
+
 --- How a worker on a sealed database is started: as the core on it, with no
 --- launcher, artifact or descriptor of the program's: a sandboxed one by
 --- this program's name, which its policy's `database` makes the core
@@ -3343,6 +3372,7 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
     if failed ~= nil then return failed end
   end
   local plan, relay = job.plan, s.relay
+  s.env = launcher_env(s)
   local command = worker.invocation({
     forks = if relay ~= nil then forks else nil end,
     report = if relay ~= nil then relay.writer else nil end,
