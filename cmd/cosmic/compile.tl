@@ -374,12 +374,12 @@ end
 verb.spec = {
   name = "compile",
   guide = "more quick tools",
-  tests = { "build.compile_test", "build.compile_grammar_test", "build.compile_tool_test" },
+  tests = { "cmd.cosmic.compile_test", "cmd.cosmic.compile_grammar_test", "cmd.cosmic.compile_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "the .tl files to compile",
   exits = "`compile` prints the Lua of one file, or writes one .lua per file under `-o`, and exits 4 for a syntax error, 2 for a command line it refused, 5 for a file it could not read or write.",
-  passthrough = "its output is the Lua asked for, so its exit status is the verdict (build/compile_test.tl)",
+  passthrough = "its output is the Lua asked for, so its exit status is the verdict (cmd/cosmic/compile_test.tl)",
 }
 
 return verb

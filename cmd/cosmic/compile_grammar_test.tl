@@ -1,11 +1,11 @@
---- `cosmic compile` (build/compile.tl, build/compile_grammar.tl): files in the new checker's
+--- `cosmic compile` (cmd/cosmic/compile.tl, build/compile_grammar.tl): files in the new checker's
 --- grammar are lexed, parsed, scoped, lowered, checked and written as Lua, and the Lua is written despite type
 --- errors, as for Teal. The grammar is named, never guessed.
 
 local Driver = require("build.driver")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local compile = require("build.compile")
+local compile = require("cmd.cosmic.compile")
 local Grammar = require("build.compile_grammar")
 
 Test.policy{ profiles = { "cosmic" } }
