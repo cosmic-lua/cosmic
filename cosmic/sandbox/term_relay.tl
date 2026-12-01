@@ -10,7 +10,7 @@
 --- The caller's keys, where its stdin is a terminal, go to the pty's
 --- master as they are: they are the user's own input, and the pty is then
 --- the program's stdin and its controlling terminal. What the program
---- writes to a terminal stream goes through a [`build.term_filter`] on its
+--- writes to a terminal stream goes through a filter (cosmic/sandbox/term_filter.tl) on its
 --- way to the caller's terminal -- its stdout's, else its stderr's, else,
 --- where only stdin is a terminal and the pty carries nothing but the
 --- echo of what is typed, its stdin's -- so it reaches the terminal as
@@ -71,11 +71,12 @@
 --- After the program has ended, what is queued is written
 --- for as long as the terminal makes progress, `STALL_MS` at most, and
 --- dropped past that or on a signal.
+--- @public
 
 local Child = require("cosmic.child")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
-local TermFilter = require("build.term_filter")
+local TermFilter = require("cosmic.sandbox.term_filter")
 
 --- How long a wait for a descriptor may last before the loop looks at
 --- what none announces.
@@ -122,20 +123,7 @@ end
 local record TermRelay
   --- The caller's standard streams.
   type Terminal = Terminal
-  --- Runs `argv` as [`Child.start_on_pty`] starts it, with `opts`, on a
-  --- pty for each of `terminal`'s streams (this process's own when nil)
-  --- that is a terminal, and returns its [`Child.Result`] once it has
-  --- ended, as [`Child.run`] does; nil and why where the relay cannot be
-  --- set up (none of the streams a terminal, no pty, or the start failed). Raises as
-  --- [`Child.start_on_pty`] does for `opts`.
   run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
-  --- The text to write to the caller's terminal for the bytes `data` of a
-  --- notes pipe that follow `held` (what an earlier call kept), and what to
-  --- keep: the whole lines among them, each ending in CR LF, and the rest.
-  --- Every byte but a newline that a terminal could act on, and every byte
-  --- from 0x7f up, is shown as "?": the pipe carries the relay's whole
-  --- standard error, which is not all lines it chose. A tail that grows
-  --- past a line a screen holds is written as a line of its own.
   note_lines: function(held: string, data: string): TermRelay.Notes
   --- What [`note_lines`] returns.
   record Notes
@@ -149,6 +137,13 @@ end
 --- The longest line kept waiting for its newline.
 local MOST_NOTE <const> = 8192
 
+--- The text to write to the caller's terminal for the bytes `data` of a
+--- notes pipe that follow `held` (what an earlier call kept), and what to
+--- keep: the whole lines among them, each ending in CR LF, and the rest.
+--- Every byte but a newline that a terminal could act on, and every byte
+--- from 0x7f up, is shown as "?": the pipe carries the relay's whole
+--- standard error, which is not all lines it chose. A tail that grows
+--- past a line a screen holds is written as a line of its own.
 function TermRelay.note_lines(held: string, data: string): TermRelay.Notes
   local text = held .. data
   local last = text:match(".*()\n")
@@ -241,6 +236,12 @@ local function window(fd: integer): integer, integer
   return size.rows, size.columns
 end
 
+--- Runs `argv` as [`Child.start_on_pty`] starts it, with `opts`, on a
+--- pty for each of `terminal`'s streams (this process's own when nil)
+--- that is a terminal, and returns its [`Child.Result`] once it has
+--- ended, as [`Child.run`] does; nil and why where the relay cannot be
+--- set up (none of the streams a terminal, no pty, or the start failed). Raises as
+--- [`Child.start_on_pty`] does for `opts`.
 function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
   local input = if terminal ~= nil then terminal.input else 0 end
   local output = if terminal ~= nil then terminal.output else 1 end

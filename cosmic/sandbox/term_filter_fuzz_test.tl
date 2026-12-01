@@ -1,4 +1,4 @@
---- Fuzz properties for [`build.term_filter`], which reads what a sandboxed
+--- Fuzz properties for [`cosmic.sandbox.term_filter`], which reads what a sandboxed
 --- program wrote to its terminal: it never raises for any bytes, what it
 --- passes is text and the listed sequences and nothing else -- no ESC but
 --- at the start of one, no control, no C1 control in either form, valid
@@ -9,7 +9,7 @@
 
 local Fuzz = require("cosmic.fuzz")
 local String = require("cosmic.string")
-local TermFilter = require("build.term_filter")
+local TermFilter = require("cosmic.sandbox.term_filter")
 
 --- Pieces that reach each part of the filter: the introducers, the
 --- parameters and finals of every class, the controls, and bytes of

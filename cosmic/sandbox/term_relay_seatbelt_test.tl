@@ -1,4 +1,4 @@
---- The pty relay (build/term_relay.tl) on macOS, where it runs a policy's
+--- The pty relay (cosmic/sandbox/term_relay.tl) on macOS, where it runs a policy's
 --- child held by Seatbelt on a pty of its own: what the child writes last
 --- before it exits must reach the caller's terminal, though Darwin drops
 --- what the master has not read when the last slave descriptor closes.
@@ -8,7 +8,7 @@
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
-local TermRelay = require("build.term_relay")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("build.seatbelt_fixture")
 

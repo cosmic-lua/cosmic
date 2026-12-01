@@ -6,9 +6,8 @@ local Test = require("cosmic.test")
 
 Test.policy{}
 
---- The edits the checker's errors of `source` hold, and how many errors it has.
-local function edits_of(source: string): {Rewrite.Edit}, integer
-  local r = Programs.run(source)
+--- The edits the checker's errors in `r` hold.
+local function edits_in(r: Programs.Run): {Rewrite.Edit}
   local out: mut {Rewrite.Edit} = {}
   for _, e in ipairs(r.errors) do
     local w = e.rewrite
@@ -16,7 +15,13 @@ local function edits_of(source: string): {Rewrite.Edit}, integer
       out[#out + 1] = Rewrite.edit(tostring(e.code), e.y, e.x, e.offset, e.length, w)
     end
   end
-  return out, #r.errors
+  return out
+end
+
+--- The edits the checker's errors of `source` hold, and how many errors it has.
+local function edits_of(source: string): {Rewrite.Edit}, integer
+  local r = Programs.run(source)
+  return edits_in(r), #r.errors
 end
 
 --- `source` with every error rewritten: it must have errors, each with a rewrite, and the text made must check with
@@ -25,14 +30,16 @@ local function rewritten(source: string): string, {string}
   local edits, errors = edits_of(source)
   assert(errors > 0 and #edits == errors, source .. ": " .. tostring(#edits) .. " rewrites of " .. tostring(errors) ..
       " errors")
-  -- In rounds, as the agent's worker and `cosmic fix` make them: each round's text is checked again.
-  local applied = Rewrite.rounds(source, function(text: string): {Rewrite.Edit}
-    local found, count = edits_of(text)
-    assert(#found == count, text .. ": " .. tostring(#found) .. " rewrites of " .. tostring(count) .. " errors")
+  -- In rounds, as the agent's worker and `cosmic fix` make them: each round's text is checked again, and the check
+  -- returned is of the text returned.
+  local applied = Rewrite.fixed(source, function(t: string): Programs.Run
+    return Programs.run(t)
+  end, function(r: Programs.Run): {Rewrite.Edit}
+    local found = edits_in(r)
+    assert(#found == #r.errors, tostring(#found) .. " rewrites of " .. tostring(#r.errors) .. " errors")
     return found
   end, 4)
-  local text = applied.text
-  local again = Programs.run(text)
+  local text, again = applied.text, applied.checked
   assert(#again.errors == 0 and #again.before == 0, text .. ": " .. Programs.codes(again) .. " " ..
       table.concat(again.before, " "))
   return text, Rewrite.told("a.tl", applied.made)

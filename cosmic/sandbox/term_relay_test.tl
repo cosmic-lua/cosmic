@@ -1,5 +1,5 @@
 local Child = require("cosmic.child")
-local TermRelay = require("build.term_relay")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
 
 --- A caller none of whose standard streams is a terminal is refused before

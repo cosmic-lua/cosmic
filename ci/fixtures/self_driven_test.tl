@@ -129,7 +129,7 @@ local function test_the_product_prepares_and_restores_terminals(tmp: string)
 end
 
 --- `cosmic sandbox` on a terminal runs its program through the pty relay
---- (build/term_relay.tl): the real candidate core, driven from this
+--- (cosmic/sandbox/term_relay.tl): the real candidate core, driven from this
 --- unsandboxed fixture as a user's terminal would, since no worker holds a
 --- pty and the sandbox's own start. test/terminal/relay.tl checks that an
 --- allowed sequence passes, OSC 52 does not, the window size and the keys

@@ -38,8 +38,8 @@
 ---
 --- A TERMINAL: for each of this process's standard streams that is one,
 --- the program's runs on a pty of its own, relayed by [`TermRelay.run`]
---- (build/term_relay.tl): what it writes passes the filter of
---- [`build.term_filter`] (build/term_filter.tl) on its way to the caller's
+--- (cosmic/sandbox/term_relay.tl): what it writes passes the filter of
+--- cosmic/sandbox/term_filter.tl on its way to the caller's
 --- terminal, and where stdin is the terminal it is held raw for the run
 --- and put back as it was. A stream that is a pipe or a file is the
 --- program's own, unfiltered. On macOS the program's Seatbelt profile
@@ -86,7 +86,7 @@ local bare = require("build.bare")
 local connect_client = require("build.sandbox_connect")
 local plural = require("build.plural")
 local standalone = require("build.standalone")
-local TermRelay = require("build.term_relay")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local verb_spec = require("build.verb_spec")
 
 --- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
