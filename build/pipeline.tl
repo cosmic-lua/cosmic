@@ -127,6 +127,10 @@ local record Pipeline
     --- The stub of each standard-library module of the tree that a project's checker would read in its place, as a source that
     --- stands for the module and its aliases, made when the first is judged.
     mut stubs: {string: Driver.Source}?
+    --- The stubs the stage derived of each standard-library module ([`build.syntax_derivation`]'s `stubs`), by module,
+    --- from what the working database keeps by source: what [`stubs_of`] would make of each, without parsing the library
+    --- again. Empty where none were read; a module missing here is parsed.
+    stored: mut {string: Stub.Made}
     --- The build that reads those stubs where it reads their sources, made when the first stub is judged.
     mut stubbed: Driver.Build?
     --- Whether the declarations of a module stand, by path, for each module [`Pipeline.generate`] refused and each
@@ -422,7 +426,7 @@ function Pipeline.over(entries: {{string}}, kinds: {string: string}, options: Pi
   return {
     build = TreeProgram.build(index, options.globals, options.types, nil, standard,
       StandardMeant.wrap(TreeProgram.meant(index, options.project ~= true))), index = index,
-    globals = options.globals, standard = standard, types = options.types, given = stubs or {}, stubs = nil, stubbed = nil,
+    globals = options.globals, standard = standard, types = options.types, given = stubs or {}, stubs = nil, stubbed = nil, stored = {},
     project = options.project, standing = {},
   }
 end
@@ -442,7 +446,17 @@ function Pipeline.build(db: Sqlite.Handle, options: Pipeline.Options, refusal?: 
       return nil, reserved
     end
   end
-  return Pipeline.over(entries, kinds, options), ""
+  local built = Pipeline.over(entries, kinds, options)
+  -- Cosmic's own build judges each standard-library module's stub against a build of every other one's stub: the
+  -- stage keeps each by source already, so the first module compiled does not parse the whole library again.
+  if options.project ~= true then
+    local rows, _ = db:rows("SELECT i.path, s.text, s.pruned FROM inputs i JOIN stubs s ON s.source_hash = i.source_hash " ..
+        "WHERE i.path GLOB 'cosmic.*' AND i.kind = 'module'")
+    for _, row in ipairs(rows or {}) do
+      built.stored[row:text(1)] = { text = row:text(2), pruned = row:integer(3) == 1 }
+    end
+  end
+  return built, ""
 end
 
 --- The stub of each standard-library module of the tree that has a declaration-only one, as the source a build reads in place of
@@ -459,12 +473,17 @@ local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   if next(built.given) == nil then
     for _, source in ipairs(built.index.sources) do
       if built.index.by_module[source.module] == source and judges_stub(source.filename, source.module) then
-        -- Read apart from the build, so that the tokens of the whole library are not held while a stub is made of each.
-        local read = Driver.parse(source)
-        if #read.syntax == 0 then
-          local made = Stub.made(read.chunk)
-          if made.pruned then
-            texts[source.module] = made.text
+        local kept = built.stored[source.module]
+        if kept ~= nil then
+          if kept.pruned then texts[source.module] = kept.text end
+        else
+          -- Read apart from the build, so that the tokens of the whole library are not held while a stub is made of each.
+          local read = Driver.parse(source)
+          if #read.syntax == 0 then
+            local made = Stub.made(read.chunk)
+            if made.pruned then
+              texts[source.module] = made.text
+            end
           end
         end
       end
