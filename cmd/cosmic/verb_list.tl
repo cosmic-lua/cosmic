@@ -68,7 +68,7 @@ verb_list.loads = {
   bom = function(): verb_spec.Spec return require("build.bom").spec end,
   refresh = function(): verb_spec.Spec return require("build.refresh").spec end,
   release = function(): verb_spec.Spec return require("build.release").spec end,
-  sandbox = function(): verb_spec.Spec return require("build.sandbox").spec end,
+  sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("build.agent").spec end,
 }
 

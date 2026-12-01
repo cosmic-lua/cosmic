@@ -143,7 +143,7 @@ The sandbox's own next steps, none of which a caller needs yet:
 - read a policy from a file. A file is input from elsewhere, so it may
   only narrow what the command line grants, and is judged on the policy
   after its profiles and paths resolve, not on the names it writes.
-  `cosmic sandbox` takes none until then (build/sandbox.tl).
+  `cosmic sandbox` takes none until then (cmd/cosmic/sandbox.tl).
 - carry UDP to the hosts `connect` grants. The relay takes only TCP: it
   refuses SOCKS5's UDP ASSOCIATE, so a program held to `connect` reaches no
   host over UDP.
