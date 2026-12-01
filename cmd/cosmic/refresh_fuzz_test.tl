@@ -11,7 +11,7 @@ local Fuzz = require("cosmic.fuzz")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
-local refresh = require("build.refresh")
+local refresh = require("cmd.cosmic.refresh")
 local roots = require("build.roots")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The

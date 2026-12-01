@@ -54,13 +54,12 @@ local writer = require("build.writer")
 local logger = require("build.logger")
 local log = logger.log
 local bind = require("build.bind")
-local verb_spec = require("build.verb_spec")
 -- Declares what text this module reads ([`build.code_walk`]'s `markers`): all.
 local _ = require("build.reads.all")
 
 local record embed
-  --- The verb's registration: see build/verb_spec.tl.
-  mut spec: verb_spec.Spec
+  --- Runs `cosmic build` on its arguments and returns its exit status ([`cmd/cosmic/build.tl`] registers it).
+  run: function(argv: {string}, at?: string, carried?: string): integer
 
   --- What [`embed.tree`] tells of a build beyond the programs it wrote.
   record Report
@@ -1407,7 +1406,7 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
       (if out ~= nil then " and " .. out .. "/" .. name else "" end)
   end
   if refused then
-    -- A failed run has no `build: ` summary ([`verb_spec.Spec`]'s `summarizes_failure`); it says what it wrote.
+    -- A failed run has no `build: ` summary ([`build.verb_spec.Spec`]'s `summarizes_failure`); it says what it wrote.
     log:complain("build: not every file compiled: wrote " .. (if #outputs > 0 then table.concat(outputs, ", ") else "no executable" end) ..
         (if #report.unbuilt > 0 then ", and held out " .. tostring(#report.unbuilt) .. " program(s)" else "" end) ..
         ", " .. clock.took(started))
@@ -1418,15 +1417,5 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   local _, _ = logger.summary("build", wrote .. ", " .. clock.took(started))
   return 0
 end
-
---- The `build` verb as [`cmd/cosmic/verb_list.tl`] lists it.
-embed.spec = {
-  name = "build",
-  guide = "none: builds a program for shipping, which doc/guides/internal/portable-runtime.md covers; the quickstart does not",
-  tests = { "build.embed_test", "cmd.cosmic.embed_tool_test", "cmd.cosmic.embed_portable_tool_test" },
-  run = function(argv: {string}): integer return embed.run(argv) end,
-  bare = false,
-  takes = "the files or directories to act on",
-}
 
 return embed

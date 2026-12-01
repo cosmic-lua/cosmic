@@ -3,7 +3,7 @@
 --- binary it refreshes. It needs `tool`, since it runs this program.
 --- The refreshes of a program `cosmic build` wrote are in
 --- cmd/cosmic/refresh_store_test.tl, and what needs neither in
---- build/refresh_test.tl.
+--- cmd/cosmic/refresh_test.tl.
 
 local Child = require("cosmic.child")
 local Compress = require("cosmic.compress")
@@ -13,7 +13,7 @@ local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
 local Test = require("cosmic.test")
 local artifact = require("build.artifact")
-local refresh = require("build.refresh")
+local refresh = require("cmd.cosmic.refresh")
 local Clock = require("cosmic.clock")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The

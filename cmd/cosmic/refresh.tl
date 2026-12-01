@@ -221,7 +221,7 @@ function refresh.tzdata_release(text: string): refresh.Source?, string
 end
 
 --- What [`vendor/tzdata/PIN`] keeps of the sdist, less its version:
---- `strip` holds a `%s` for it. [`build/refresh_test.tl`] holds these to
+--- `strip` holds a `%s` for it. [`cmd/cosmic/refresh_test.tl`] holds these to
 --- the PIN, so a boot and a refresh keep the same files.
 refresh.tzdata_rules = {
   strip = "tzdata-%s/src/tzdata/",
@@ -848,7 +848,7 @@ end
 refresh.spec = {
   name = "refresh",
   guide = "none: refreshes the vendored CA bundle for the tree's maintainers, described by `cosmic help refresh`",
-  tests = { "build.refresh_test", "build.refresh_tool_test", "cmd.cosmic.refresh_store_test" },
+  tests = { "cmd.cosmic.refresh_test", "cmd.cosmic.refresh_tool_test", "cmd.cosmic.refresh_store_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   takes = "the datasets to fetch",
