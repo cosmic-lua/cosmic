@@ -1,4 +1,4 @@
---- The new checker's grammar for `cosmic compile` ([`build/compile.tl`]): files written
+--- The new checker's grammar for `cosmic compile` ([`cmd/cosmic/compile.tl`]): files written
 --- in it, lexed ([`lang.lexer`]), parsed ([`lang.parser`]), scoped ([`lang.scopes`]), lowered
 --- ([`lang.declarations`]), checked ([`lang.check`]) and written as Lua ([`lang.codegen`]), the way
 --- [`build.tree_checks`] and [`lang.check_programs`] drive them, but for the files a command line
@@ -291,7 +291,7 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
   local names: mut {string} = {}
   local by_module: mut {string: Driver.Source} = {}
   local provided: mut {string: boolean} = {}
-  -- A declaration beside a source of its module is refused by the caller that reads the command line ([`build.compile`]); one
+  -- A declaration beside a source of its module is refused by the caller that reads the command line ([`cmd/cosmic/compile.tl`]); one
   -- given here is a mistake of the caller, which would otherwise have the later file silently stand for both.
   local entries: mut {{string}} = {}
   for _, source in ipairs(sources) do

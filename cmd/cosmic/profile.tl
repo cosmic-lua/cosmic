@@ -703,12 +703,12 @@ end
 verb.spec = {
   name = "profile",
   guide = "more quick tools",
-  tests = { "build.profile_test", "build.profile_tool_test" },
+  tests = { "cmd.cosmic.profile_test", "cmd.cosmic.profile_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "options and the profile directories or files",
   exits = "`profile` prints its report and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a file is not a profile, or a write fails.",
-  passthrough = "it reads profiles a profiled run wrote, so its exit status is the verdict (build/profile_test.tl)",
+  passthrough = "it reads profiles a profiled run wrote, so its exit status is the verdict (cmd/cosmic/profile_test.tl)",
 }
 
 return verb

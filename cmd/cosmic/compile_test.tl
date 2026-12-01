@@ -1,12 +1,12 @@
---- `cosmic compile` (build/compile.tl), run in this process: a type error is reported and its Lua written anyway, a syntax
+--- `cosmic compile` (cmd/cosmic/compile.tl), run in this process: a type error is reported and its Lua written anyway, a syntax
 --- error is refused naming file and line and writes nothing, a well-typed file's Lua is what the generator writes, and each
---- file of several gets its own output. build/compile_tool_test.tl starts the program for what a process alone shows, and
---- build/compile_grammar_test.tl holds the pipeline it runs.
+--- file of several gets its own output. cmd/cosmic/compile_tool_test.tl starts the program for what a process alone shows, and
+--- cmd/cosmic/compile_grammar_test.tl holds the pipeline it runs.
 
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local compile = require("build.compile")
+local compile = require("cmd.cosmic.compile")
 local Grammar = require("build.compile_grammar")
 
 -- With no declaration file named the files are typed against the declarations the tool carries, which only a worker that holds

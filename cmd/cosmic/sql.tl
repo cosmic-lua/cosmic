@@ -1197,7 +1197,7 @@ end
 sql.spec = {
   name = "sql",
   guide = "questions about a data file",
-  tests = { "build.sql_test", "build.sql_tool_test", "build.sql_store_test" },
+  tests = { "cmd.cosmic.sql_test", "cmd.cosmic.sql_tool_test", "cmd.cosmic.sql_store_test" },
   run = function(argv: {string}): integer return sql.run(argv) end,
   bare = false,
   reads = true,

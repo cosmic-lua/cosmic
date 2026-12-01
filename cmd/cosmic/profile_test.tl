@@ -1,8 +1,8 @@
---- `cosmic profile` (build/profile.tl), run in this process on profiles held in memory: what each list adds up, the
---- spans' tree, folded stacks, and what it refuses. build/profile_tool_test.tl profiles a real run and reads it.
+--- `cosmic profile` (cmd/cosmic/profile.tl), run in this process on profiles held in memory: what each list adds up, the
+--- spans' tree, folded stacks, and what it refuses. cmd/cosmic/profile_tool_test.tl profiles a real run and reads it.
 
 local lua_tail = require("build.lua_tail")
-local profile = require("build.profile")
+local profile = require("cmd.cosmic.profile")
 
 --- A profile of process `pid` (parent 1) with these span and sample lines.
 local function file(pid: integer, lines: {string}): string

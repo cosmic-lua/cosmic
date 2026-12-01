@@ -583,7 +583,7 @@ local function apply_fix_marker_edit(tree: string)
   local path = tree .. "/build/fix/init.tl"
   local lines = split_lines(Fixture.read(path))
   lines = insert_after(lines,
-    "local function run(argv: {string}): integer",
+    "function fix.run(argv: {string}): integer",
     { "  local _, _ = Fs.put(Fs.stdout, \"step8-fix-marker\\n\")" })
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end

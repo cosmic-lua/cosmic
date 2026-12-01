@@ -102,9 +102,9 @@ verb.spec = {
   name = "cache", run = verb.run, bare = true,
   takes = "trim, compiles or verdicts, and explicit absolute cache paths",
   exits = "`cache` prints maintenance results, or one JSON report, and exits 0 when complete, 1 when incomplete, and 2 for an invalid command line.",
-  passthrough = "its report is data for CI; exit status says whether maintenance completed (build/cache_test.tl)",
+  passthrough = "its report is data for CI; exit status says whether maintenance completed (cmd/cosmic/cache_test.tl)",
   guide = "none: shared-cache maintenance for CI, independent of a candidate project",
-  tests = { "build.cache_test", "build.cache_tool_test" },
+  tests = { "cmd.cosmic.cache_test", "cmd.cosmic.cache_tool_test" },
 }
 
 return verb

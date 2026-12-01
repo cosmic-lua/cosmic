@@ -1,12 +1,12 @@
 --- `cosmic sql` over the running program's own database: the source it
 --- picks by default, and what that database allows and refuses
---- (build/sql_test.tl holds the rest).
+--- (cmd/cosmic/sql_test.tl holds the rest).
 
 local Array = require("cosmic.array")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local sql = require("build.sql")
+local sql = require("cmd.cosmic.sql")
 local support = require("build.test_support_fixture")
 
 --- The program's own database is read through a handle
