@@ -4,7 +4,7 @@
 --- The build follows a `require` by a literal name alone and refuses one by a computed name (`computed_require`), so a
 --- module loaded here is no edge: it is not carried into a built program, held in a test's closure or covered by a key.
 --- The caller makes it available by another route (the store the tool runs on, the closure a worker is given). The tree
---- check `requirers` refuses a `require` of this module from any module but the tool's entry ([`build.dispatch`]) and
+--- check `requirers` refuses a `require` of this module from any module but the tool's entry ([`cmd.cosmic.dispatch`]) and
 --- the test worker ([`build.test_worker`]), so no alias of it elsewhere matters; any other module requires what it needs
 --- by a literal name, or picks from a table of such requires.
 local Globals = require("cosmic.internal.globals")

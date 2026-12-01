@@ -1,14 +1,14 @@
 --- `cosmic fix`, `uses` and `docs`, started in a subdirectory of a
---- built project, run on the project ([`build.tree_root`]): a link is
+--- built project, run on the project ([`cmd.cosmic.tree_root`]): a link is
 --- resolved against its root and its databases, not the subdirectory's.
---- Run in this process ([`build.invoke`]), which reads every module's
+--- Run in this process ([`cmd.cosmic.invoke`]), which reads every module's
 --- rows.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local build_paths = require("build.paths")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 
 -- `store`: the verbs, run in this process, read every module's docs.
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The

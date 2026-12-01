@@ -1,5 +1,5 @@
 --- What `-e` loads and runs: the child most tests start is this program running a chunk, so every module
---- [`build.dispatch`] requires ahead of it is paid by each of them, and a chunk is checked Teal, refused as a file is.
+--- [`cmd.cosmic.dispatch`] requires ahead of it is paid by each of them, and a chunk is checked Teal, refused as a file is.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -26,13 +26,13 @@ test_child.register("loaded", function(_args: {string}): integer
   return 0
 end)
 
---- The modules of the verbs ([`build.verb_list`]) and what only they read: `-e` loads the checker it
+--- The modules of the verbs ([`cmd.cosmic.verb_list`]) and what only they read: `-e` loads the checker it
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
   "build.test", "build.fix", "build.embed", "build.databases", "build.lsp", "build.sql",
   "build.cache", "build.json", "build.hash", "build.codec", "build.archive", "build.fetch", "build.time",
   "build.rand", "build.compile", "build.docs", "build.todos", "build.bom", "build.refresh", "build.release",
-  "build.sandbox", "build.verb_list", "cosmic.cli", "cosmic.flags",
+  "build.sandbox", "cmd.cosmic.verb_list", "cosmic.cli", "cosmic.flags",
 }
 
 --- `-e` loads no verb and no help: it loads the checker and what the logger reads, and the module that
@@ -44,7 +44,7 @@ local function test_e_loads_none_of_the_verbs(tmp: string)
   local r = assert(Child.run(started.argv, started.options))
   assert(r.ok, ended(r))
   local loaded = " " .. (r.stdout or "") .. " "
-  for _, name in ipairs({ "build.dispatch", "build.exit_status", "build.standalone" }) do
+  for _, name in ipairs({ "cmd.cosmic.dispatch", "build.exit_status", "build.standalone" }) do
     assert(loaded:find(" " .. name .. " ", 1, true), name .. " is not among " .. loaded)
   end
   for _, name in ipairs(verbs) do

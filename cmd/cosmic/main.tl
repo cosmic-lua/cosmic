@@ -1,4 +1,4 @@
---- The binary's main: [`build.dispatch`] runs the command line, but for
+--- The binary's main: [`cmd.cosmic.dispatch`] runs the command line, but for
 --- one test's worker (`cosmic test --worker`, `--worker-no-tool` or
 --- `--worker-held`),
 --- which [`build.test`] starts and [`build.test_worker`] runs. A worker
@@ -40,7 +40,7 @@ local function main(argv: {string}): integer
     end
     return 0
   end
-  return require("build.dispatch").main(argv)
+  return require("cmd.cosmic.dispatch").main(argv)
 end
 
 return main

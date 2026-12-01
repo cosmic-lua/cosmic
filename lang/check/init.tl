@@ -1582,7 +1582,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   local frame = ctx.frames[#ctx.frames]
   if frame.chunk then -- checked: nil_not_allowed
     -- Reports the value `node`, of type `got`, that an entry point returns ([`Declarations.Input.entry`]), where the run
-    -- would refuse it: build/dispatch.tl's `run` calls a function, or a record's `main`, with the command line's words,
+    -- would refuse it: cmd/cosmic/dispatch.tl's `run` calls a function, or a record's `main`, with the command line's words,
     -- `{string}`, and reads what it returns as the exit code (build/exit_status.tl: nil, a whole number or text naming
     -- one); a built program's main module must be a function (core/main.c). Here, not at the top, where the main
     -- chunk holds as many locals as it may.

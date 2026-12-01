@@ -341,8 +341,8 @@ local SECOND_NS <const> = 1000 * 1000 * 1000
 --- closure, which is the code a worker runs of the tree but its test's:
 ---
 --- - cosmic's own main (cmd/cosmic/main.tl), which every process runs
----   first and which starts this ahead of build.dispatch. A worker never
----   loads build.dispatch, nor what only it requires;
+---   first and which starts this ahead of cmd.cosmic.dispatch. A worker never
+---   loads cmd.cosmic.dispatch, nor what only it requires;
 --- - this module and what it requires, directly or not, at its top level
 ---   or on the way its `run` takes.
 ---

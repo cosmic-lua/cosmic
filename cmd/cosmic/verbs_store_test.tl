@@ -1,7 +1,7 @@
---- The cases of the verbs' command-line contract (build/verbs_tool_test.tl)
+--- The cases of the verbs' command-line contract (cmd/cosmic/verbs_tool_test.tl)
 --- that read this program's store beyond their module's closure: help
 --- and docs, which read every module's docs, and the verbs run in this
---- process ([`build.invoke`]), which read every module's rows.
+--- process ([`cmd.cosmic.invoke`]), which read every module's rows.
 
 local Child = require("cosmic.child")
 local Cli = require("cosmic.cli")
@@ -12,16 +12,16 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local verb_cases = require("build.verb_cases")
-local verb_list = require("build.verb_list")
-local verbs_fixture = require("build.verbs_fixture")
+local verb_cases = require("cmd.cosmic.verb_cases")
+local verb_list = require("cmd.cosmic.verb_list")
+local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 local String = require("cosmic.string")
 local support = require("build.test_support_fixture")
 local tool_fixture = require("build.tool_fixture")
 
 --- The tool itself, whose core a program `build` writes runs on, the CA
 --- bundle `refresh` reads, and what bin/zig reads to find or fetch zig.
---- `store`: the verbs it runs in this process ([`build.invoke`]) read
+--- `store`: the verbs it runs in this process ([`cmd.cosmic.invoke`]) read
 --- every module's rows. The worker starts with every module of the tree
 --- it loads, one grant each, and a start takes 512 at most: the
 --- directory of build/ stands for its files, which keeps the count under
@@ -335,7 +335,7 @@ local function write_programs(tmp: string): string
 end
 
 --- `build` narrowed by paths, writing host programs: the portable ones need a
---- tool of every core ([`build.embed_portable_tool_test`] runs them).
+--- tool of every core ([`cmd.cosmic.embed_portable_tool_test`] runs them).
 local function test_build_takes_paths_to_narrow_it(tmp: string)
   local tree = write_programs(tmp)
   local one = verbs_fixture.expect(tree, "build", { "build", "--host", "./cmd/hi/" }, 0).stdout

@@ -1,7 +1,7 @@
 --- A project written in the new grammar (`mut`, a class, function fields called as `queue:push(word)`, `T?`) with a template
 --- and an example, as the tool runs it: the project of testdata/projects/new_grammar. It is tested, its coverage is counted
 --- from the syntax tree, a planted error is refused with the checker's fix, and the words speak of no pin: a project has no
---- ceilings to raise. `cosmic build` of the same project is in build/embed_tool_test.tl.
+--- ceilings to raise. `cosmic build` of the same project is in cmd/cosmic/embed_tool_test.tl.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")

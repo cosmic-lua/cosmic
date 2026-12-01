@@ -3,7 +3,7 @@
 --- says so, and a parameter a caller may leave out is optional. Each test drives the
 --- paths where a value may be nil and asks a checked run
 --- (`cosmic test --check-types`) whether a value crossed a typed boundary
---- under build/ as a kind its type does not admit; in any other run the
+--- under build/ or cmd/cosmic/ as a kind its type does not admit; in any other run the
 --- tests skip. The C rules, the importer and the spawn stand-in are in
 --- build/c/declared_types_test.tl, build/importer_declared_types_test.tl
 --- and build/confine_declared_types_test.tl, which declare what they read.
@@ -19,7 +19,7 @@ local Analyzer = require("build.syntax_analyzer")
 local fetch = require("build.fetch")
 local flow = require("build.flow")
 local formats = require("build.cache_formats")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local maintenance = require("build.cache_maintenance")
 local test = require("build.test")
 local todo_scan = require("build.todo_scan")
@@ -29,9 +29,18 @@ local TypeWatch = require("build.type_watch")
 -- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "build", letters = "r" } } }
 
---- Fails, listing what `during` met under build/, unless it met nothing.
+--- Fails, listing what `during` met under build/ or cmd/cosmic/ (the program's own modules), unless it met nothing.
 local function honest(what: string, fn: function())
-  local found = TypeWatch.during(fn, "build/")
+  local program: {string} = {}
+  local tool = TypeWatch.during(function()
+    program = TypeWatch.during(fn, "cmd/cosmic/")
+  end, "build/")
+  local found: mut {string} = {}
+  for _, list in ipairs({ tool, program }) do
+    for _, each in ipairs(list) do
+      found[#found + 1] = each
+    end
+  end
   assert(#found == 0, what .. ": " .. tostring(#found) .. " violations:\n" .. table.concat(found, "\n"))
 end
 
@@ -64,7 +73,7 @@ end
 --- A run of the binary's verb in this process: its descriptors are held
 --- and put back.
 local function test_a_run_in_process_holds_what_it_opens(tmp: string)
-  honest("build.invoke", function()
+  honest("cmd.cosmic.invoke", function()
     local result = invoke.run({ "-e", "print('out') return 3" }, { cwd = tmp })
     assert(result.code == 3 and result.stdout == "out\n")
   end)

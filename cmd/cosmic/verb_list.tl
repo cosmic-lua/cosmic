@@ -2,14 +2,14 @@
 --- to load its `spec` (build/verb_spec.tl), loaded only when asked, so a
 --- command line loads the one verb it runs. The verbs that name a file
 --- to run (`run`, `standalone`, `eval`, `version`) have none, and `help`
---- is build/dispatch.tl's own. It also names the verbs that run at the
+--- is cmd/cosmic/dispatch.tl's own. It also names the verbs that run at the
 --- root of their tree (`tree_paths`), so a verb not among them loads no
---- [`build.tree_root`].
+--- [`cmd.cosmic.tree_root`].
 ---
 --- Adding a verb takes a module with a `spec`, a line in `loads` and in
 --- `commands`, a module cosmic/cli/<verb>.tl whose overview is its prose,
 --- and in [`cosmic.cli`] its `verbs` entry and its place in a group,
---- which sets its order in help (build/verb_list_test.tl holds the
+--- which sets its order in help (cmd/cosmic/verb_list_test.tl holds the
 --- verbs here to be those groups name). The spec also names a `guide`
 --- and `tests` (build/tree_checks/docs.tl's `verbs` holds them to the
 --- quickstart and the tree's tests).
@@ -28,11 +28,11 @@ local record verb_list
   --- Each loads that verb's module of [`cosmic.cli`] alone, where [`cosmic.cli`] loads them all.
   commands: {string: function(): Flags.Command}
 
-  --- The verbs that run at the root of the tree they are started in ([`build.tree_root`]), each by which of its
+  --- The verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]), each by which of its
   --- words are paths to read from where it was started: all of them ("all"), all but the first ("rest"), only those
   --- naming something that exists ("named"), or none that matter ("none": `docs`). `sql` looks in the working
   --- directory only, by its documentation. Kept here, which every verb's command line loads, so a verb not among them
-  --- loads no [`build.tree_root`].
+  --- loads no [`cmd.cosmic.tree_root`].
   tree_paths: {string: string}
 end
 

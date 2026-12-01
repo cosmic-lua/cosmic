@@ -96,7 +96,7 @@ local Stream = require("cosmic.stream")
 local verb_spec = require("build.verb_spec")
 local String = require("cosmic.string")
 
---- The `cosmic fetch` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic fetch` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
@@ -521,7 +521,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
 end
 
---- The `fetch` verb as [`build/verb_list.tl`] lists it. Reads a URL it is
+--- The `fetch` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads a URL it is
 --- given, never the tree: never stale-checked (`bare` in
 --- build/verb_spec.tl).
 verb.spec = {

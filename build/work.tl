@@ -1658,7 +1658,7 @@ end
 --- The working database of `root`, opened read-only and holding no lock, where a stage would write nothing in it: no
 --- file moved, came or went since the last stage, the code that staged it and found its links is this process's, and
 --- every file it holds has had its links read ([`staging`]'s dry run). What a file run reads where another run holds
---- the write lock ([`build.dispatch`]): what that run last committed, where it stands as the tree does, is what a
+--- the write lock ([`cmd.cosmic.dispatch`]): what that run last committed, where it stands as the tree does, is what a
 --- stage of its own would leave, so the run need not wait for the lock to know whether its projection holds. The
 --- database is opened as [`work.tool_read_unwritten`] opens it. Nil and why where it is missing, of another
 --- schema, or a stage would write any row; the caller closes the database.

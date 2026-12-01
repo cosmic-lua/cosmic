@@ -19,13 +19,13 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("build.artifact")
 local embed = require("build.embed")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
 local source_run = require("cosmic.internal.source_run")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local support = require("build.test_support_fixture")
-local verbs_fixture = require("build.verbs_fixture")
+local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 
 --- This program's database, which every executable's is joined from.
 --- The programs these tests run are built `--host`, so no launcher --
@@ -1511,7 +1511,7 @@ local function test_a_build_that_does_not_compile_boots_no_core(tmp: string)
   assert(built.code == 4 and boot["asked"] == nil, tostring(built.code) .. tostring(boot["asked"]) .. built.stderr)
 end
 
--- TODO: cover `--out` of a portable program, as [`build/embed_portable_tool_test.tl`] covers `bin/`, once a run of
+-- TODO: cover `--out` of a portable program, as [`cmd/cosmic/embed_portable_tool_test.tl`] covers `bin/`, once a run of
 -- the suite carries every core (`bin/zig build boot -Dboot-cores=all`): a host-only tool makes only `--host` programs.
 
 --- A module that breaks a position rule holds out every module resting on it, and the program at the end of the chain

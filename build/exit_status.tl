@@ -1,7 +1,7 @@
 --- The exit code a program's return value asks for, as the core decides
 --- it for a built program (`cosmic_tostatus`, build/exit_status_test.tl),
 --- for the runs that return from Teal rather than through the core: a
---- file run and `-e` (build/dispatch.tl) and `--standalone`
+--- file run and `-e` (cmd/cosmic/dispatch.tl) and `--standalone`
 --- (build/standalone.tl). `-e` prints a returned table or [`Json.null`] as
 --- JSON before it asks here.
 

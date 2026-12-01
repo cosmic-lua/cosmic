@@ -842,13 +842,13 @@ local function run(argv: {string}): integer
   return passed("wrote " .. out)
 end
 
---- The `refresh` verb as [`build/verb_list.tl`] lists it. What it copies is
+--- The `refresh` verb as [`cmd/cosmic/verb_list.tl`] lists it. What it copies is
 --- a binary, not the tree, but its own code is the tree's: a stale tool
 --- rebuilds first, as `bom` does.
 refresh.spec = {
   name = "refresh",
   guide = "none: refreshes the vendored CA bundle for the tree's maintainers, described by `cosmic help refresh`",
-  tests = { "build.refresh_test", "build.refresh_tool_test", "build.refresh_store_test" },
+  tests = { "build.refresh_test", "build.refresh_tool_test", "cmd.cosmic.refresh_store_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   takes = "the datasets to fetch",

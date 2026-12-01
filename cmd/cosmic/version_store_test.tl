@@ -1,9 +1,9 @@
---- The case of build/version_test.tl that reads the store beyond this
+--- The case of cmd/cosmic/version_test.tl that reads the store beyond this
 --- module's closure: `cosmic help` describes `cosmic --version` from
---- the docs (build/version_tool_test.tl reads the program's file).
+--- the docs (cmd/cosmic/version_tool_test.tl reads the program's file).
 
 local Test = require("cosmic.test")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
 -- directory of build/ stands for its files, which keeps the count under that as the tree grows.

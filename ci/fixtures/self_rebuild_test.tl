@@ -634,7 +634,7 @@ local function test_self_rebuild_by_concurrent_runs(tmp: string)
   supervised(function(active: Process.Fleet)
     for n = 1, 3 do
       Process.adopt(active, start("concurrent-" .. tostring(n),
-        { program, "test", "build/version_test.tl" }, tree, values, diagnostics))
+        { program, "test", "cmd/cosmic/version_test.tl" }, tree, values, diagnostics))
     end
     local rebuilt = 0
     for _, child in ipairs(active.children) do
