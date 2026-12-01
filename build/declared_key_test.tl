@@ -1142,6 +1142,49 @@ local function test_an_artifacts_launcher_moves_every_key(tmp: string)
       "missing")
 end
 
+--- A run seeded with how the run that started it keyed the launcher
+--- (`launcher_seed`) keys it so again reading none of it, at any path
+--- `lstat` says the same of, as a sandboxed worker reaches it; one
+--- rewritten since is read again, and a seed of any other shape is ignored.
+local function test_a_seeded_run_keys_the_launcher_reading_none_of_it(tmp: string)
+  tree(tmp)
+  local root = assert(Fs.absolute(tmp))
+  local path = root .. "/cosmic-portable"
+  local meta: {string:string} = { writer = "w", compiler = "c" }
+  program_at(path, "launcher and core one", meta, "bytecode one")
+  local parent = declared_key.digests(root)
+  assert(declared_key.launcher_seed(parent, path) == nil, "a seed of a launcher not yet keyed")
+  local one = declared_key.launcher_identity(parent, path)
+  local seed = assert(declared_key.launcher_seed(parent, path))
+  local child = declared_key.digests(root)
+  declared_key.seed_launcher(child, seed)
+  assert(declared_key.launcher_identity(child, path) == one, "the seed gave another identity")
+  assert(child.read == 0, "a seeded run read the launcher")
+  local linked = root .. "/linked-portable"
+  assert(Fs.symlink(path, linked))
+  assert(declared_key.launcher_identity(child, linked) == one and child.read == 0,
+    "a seeded run read the launcher at another path")
+  assert(child.used["launcher-v2\0" .. path] == true, "a seeded run kept no row of the launcher")
+  local copy = root .. "/copied-portable"
+  program_at(copy, "launcher and core one", meta, "bytecode one")
+  local elsewhere = declared_key.digests(root)
+  declared_key.seed_launcher(elsewhere, seed)
+  assert(declared_key.launcher_identity(elsewhere, copy) == one and elsewhere.read == 1,
+    "a seed was taken for another file of the same size")
+  for _, bad in ipairs({ "", "junk", seed .. " /a/path", (seed:gsub("^%d+", "x")), seed:sub(1, -2),
+      seed .. "0" }) do
+    local other = declared_key.digests(root)
+    declared_key.seed_launcher(other, bad)
+    assert(declared_key.launcher_identity(other, path) == one)
+    assert(other.read == 1, "a malformed seed was taken: " .. bad)
+  end
+  program_at(path, "launcher and a core of another size", meta, "bytecode one")
+  local rewritten = declared_key.digests(root)
+  declared_key.seed_launcher(rewritten, seed)
+  local two = declared_key.launcher_identity(rewritten, path)
+  assert(two ~= one and rewritten.read == 1, "a seed outlived a rewrite of its launcher")
+end
+
 --- A core that carries DWARF, as the checked core does, is keyed by its
 --- image wherever a key holds it -- the launcher an artifact runs, the
 --- program a test runs, the core that program extracts -- so a rebuild

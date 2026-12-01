@@ -357,6 +357,9 @@ local record test_state
     --- ([`declared_key.launcher_identity`]), which every key holds; nil
     --- where a host program does.
     mut launcher?: string
+    --- How this run keyed `launcher` ([`declared_key.launcher_seed`]), which a worker that may run this program
+    --- is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the program to key it again.
+    mut launcher_seed?: string
     unkeyed: mut {string:string}
     --- Whether each module's workers can be kept from running this
     --- program (`can_forbid`), by module path.

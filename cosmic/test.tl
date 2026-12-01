@@ -263,7 +263,8 @@ local record Test
   --- which a test module writes in place of [`Needs`].
   type Policy = TestPolicy.Policy
 
-  --- The variables [`Test.environment`] passes on: those a process of
+  --- The variables [`Test.environment`] passes on (besides
+  --- COSMIC_TEST_LAUNCHER, which no key holds): those a process of
   --- this very program reads to run at all (caches, temporary directory,
   --- PATH, whether it may boot) and those that decide whether a `cosmic
   --- test` it runs sandboxes its workers. Every test's key pins them,
@@ -751,6 +752,10 @@ function Test.environment(): mut {string:string}
       if value ~= nil then out[name] = value end
     end
   end
+  -- How the runner keyed this program (build.declared_key's `launcher_seed`), which a `cosmic test` started
+  -- with this takes rather than read the whole program again: no key holds it, so it is not pinned.
+  local launcher = sys.getenv("COSMIC_TEST_LAUNCHER")
+  if launcher ~= nil then out["COSMIC_TEST_LAUNCHER"] = launcher end
   return out
 end
 

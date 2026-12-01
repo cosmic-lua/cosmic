@@ -215,6 +215,10 @@ local record declared_key
     --- Each program's key (`program`) too fresh to keep in `hashed`, as
     --- `hashed` holds it, for this run alone.
     this_run: mut {string:string}
+    --- What the run that started this one keyed its program as
+    --- ([`seed_launcher`]): what `lstat` said of it .. "\0" .. its launcher
+    --- identity, at whatever path this run finds it; nil for none.
+    mut seeded?: string
     --- While set, each result by what asked for it: the whole
     --- selection of a run keys its tests before any of them starts, so
     --- one result serves them all. Nil after, when each asks again.
@@ -716,12 +720,45 @@ end
 function declared_key.launcher_identity(digests: declared_key.Digests, path: string): string
   local st, _ = sys.stat(path)
   if st == nil or st.kind ~= "file" then return "missing" end
+  local seeded = digests.seeded
+  local said = signature(st)
+  if seeded ~= nil and seeded:sub(1, #said + 1) == said .. "\0" then
+    digests.this_run["launcher-v2\0" .. path] = seeded
+    digests.used["launcher-v2\0" .. path] = true
+    return seeded:sub(#said + 2)
+  end
   return remembered(digests, "launcher-v2\0" .. path, st, function(data: string): string
     local split, _ = artifact.split(data)
     if split == nil then return hex_sha256("file\n" .. data) end
     return hex_sha256("head\n" .. tostring(split.host) .. "\n" ..
         artifact.keyed_head(split.head))
   end)
+end
+
+--- What a `cosmic test` a worker starts is to take as the launcher
+--- identity of the program at `path` ([`launcher_identity`]), as
+--- [`seed_launcher`] reads it: what `lstat` said of the file when this run
+--- keyed it and the identity, one line; nil where this run has not keyed
+--- it. Such a run keys the same program, whose 30 MB it would read and
+--- hash again in a tree of its own (~9 s of a whole run's CPU, 2026-12).
+--- No path: a sandboxed worker reaches the program at a path of its own.
+function declared_key.launcher_seed(digests: declared_key.Digests, path: string): string?
+  local name = "launcher-v2\0" .. path
+  local was = digests.this_run[name] or digests.hashed[name]
+  if was == nil then return nil end
+  local said, identity = was:match("^([^\0]*)\0(%x+)$")
+  if said == nil or identity == nil then return nil end
+  return said .. " " .. identity
+end
+
+--- Takes `seed`, what a run that started this one keyed its program as
+--- ([`launcher_seed`]), into `digests` for this run alone: the launcher
+--- of any path `lstat` says the same of -- size, times, inode and device,
+--- the same file -- is taken to have that identity, as one remembered
+--- from an earlier run is. A seed of any other shape is ignored.
+function declared_key.seed_launcher(digests: declared_key.Digests, seed: string)
+  local said, identity = seed:match("^(%d+ %d+ %d+ %d+ %d+) (" .. ("%x"):rep(64) .. ")$")
+  if said ~= nil and identity ~= nil then digests.seeded = said .. "\0" .. identity end
 end
 
 --- The digest of the bytes of the closure store at `path`
