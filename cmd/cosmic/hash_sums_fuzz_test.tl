@@ -7,7 +7,7 @@
 
 local Codec = require("cosmic.codec")
 local Fuzz = require("cosmic.fuzz")
-local hash = require("build.hash")
+local hash = require("cmd.cosmic.hash")
 
 --- Names that need care, drawn more often than chance would.
 local NAMES <const> = { "a", "dir/file.txt", "a b", " lead", "trail ", "*star", "a*b", "\\", "\\n", "a\\b",

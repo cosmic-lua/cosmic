@@ -303,13 +303,13 @@ end
 verb.spec = {
   name = "mcp",
   guide = "more quick tools",
-  tests = { "build.mcp_test", "build.mcp_tool_test" },
+  tests = { "cmd.cosmic.mcp_test", "cmd.cosmic.mcp_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   program_slot = verb.program_slot,
   takes = "an action and its words, then the server",
   exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 1 when the server failed or refused, or a tool's result is an error, 2 when it refuses its command line, 5 when a write fails.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/mcp_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/mcp_test.tl)",
 }
 
 return verb

@@ -1,4 +1,4 @@
---- Inputs for the fuzz properties of `cosmic codec` (build/codec.tl): text a decoder has to judge, and the cuttings that
+--- Inputs for the fuzz properties of `cosmic codec` (cmd/cosmic/codec.tl): text a decoder has to judge, and the cuttings that
 --- the streaming coders are fed it in. Both codec fuzz tests draw from here.
 local Fuzz = require("cosmic.fuzz")
 

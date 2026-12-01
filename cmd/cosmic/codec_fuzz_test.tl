@@ -1,4 +1,4 @@
---- Fuzz properties for `cosmic codec`'s streaming coders (build/codec.tl):
+--- Fuzz properties for `cosmic codec`'s streaming coders (cmd/cosmic/codec.tl):
 --- each behaves as [`cosmic.codec`]'s whole-string functions do, the same
 --- text or bytes or the same reason, however the input is cut into
 --- chunks. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
@@ -6,8 +6,8 @@
 
 local Codec = require("cosmic.codec")
 local Fuzz = require("cosmic.fuzz")
-local Sources = require("build.codec_fuzz_sources")
-local codec = require("build.codec")
+local Sources = require("cmd.cosmic.codec_fuzz_sources")
+local codec = require("cmd.cosmic.codec")
 local type Failure = require("cosmic.failure")
 local support = require("build.test_support_fixture")
 

@@ -1,6 +1,6 @@
 --- `cosmic qr` run as this program: real standard input and output, no
 --- summary, and the exit status. These start this program, so they need
---- `tool`; what each option draws is in build/qr_test.tl.
+--- `tool`; what each option draws is in cmd/cosmic/qr_test.tl.
 
 local Fs = require("cosmic.fs")
 local Qr = require("cosmic.qr")

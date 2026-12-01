@@ -8,7 +8,7 @@ local Mcp = require("cosmic.mcp")
 local McpServer = require("cosmic.mcp.server")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local verb = require("build.mcp")
+local verb = require("cmd.cosmic.mcp")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 

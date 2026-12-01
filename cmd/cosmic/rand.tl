@@ -480,12 +480,12 @@ end
 verb.spec = {
   name = "rand",
   guide = "more quick tools",
-  tests = { "build.rand_test", "build.rand_tool_test" },
+  tests = { "cmd.cosmic.rand_test", "cmd.cosmic.rand_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "a subcommand and its words",
   exits = "`rand` prints what it draws and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a write fails or the entropy source failed.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/rand_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/rand_test.tl)",
 }
 
 return verb

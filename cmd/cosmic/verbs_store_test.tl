@@ -577,8 +577,8 @@ local function test_one_verbs_help_loads_no_other_verb(tmp: string)
     local r = assert(Child.run(started.argv, started.options))
     assert(r.ok and (r.stdout or ""):find("cosmic hash", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
     local loaded = tool_fixture.loaded(dir)
-    assert(loaded["build.hash"] == true, "the profile names no load of build.hash")
-    local absent: mut {string} = { "build.test", "build.fix", "build.lsp", "build.sql", "build.archive" }
+    assert(loaded["cmd.cosmic.hash"] == true, "the profile names no load of cmd.cosmic.hash")
+    local absent: mut {string} = { "build.test", "build.fix", "build.lsp", "build.sql", "cmd.cosmic.archive" }
     if not own then
       for _, name in ipairs({ "build.reboot", "build.rebuild", "build.work", "build.writer" }) do
         absent[#absent + 1] = name

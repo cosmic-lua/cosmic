@@ -1091,7 +1091,7 @@ help_spec = {
 --- The spec of the verb a command line's first word names, loading the
 --- module of that verb alone, or nil for a word that names none. A bare
 --- verb ([`Spec.bare`]) prints no summary, its output being data:
---- build/json.tl says why.
+--- cmd/cosmic/json.tl says why.
 local function spec_of(word: string): verb_spec.Spec?
   local verb_list = require("cmd.cosmic.verb_list")
   if word == "help" then

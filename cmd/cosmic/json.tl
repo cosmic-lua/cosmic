@@ -29,7 +29,7 @@ local Verb = require("cmd.cosmic.help.json")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local json_query = require("build.json_query")
+local json_query = require("cmd.cosmic.json_query")
 local bare = require("build.bare")
 local verb_spec = require("build.verb_spec")
 local plural = require("build.plural")
@@ -504,12 +504,12 @@ end
 verb.spec = {
   name = "json",
   guide = "a quick question about a JSON file",
-  tests = { "build.json_test", "build.json_tool_test", "build.json_query_test" },
+  tests = { "cmd.cosmic.json_test", "cmd.cosmic.json_tool_test", "cmd.cosmic.json_query_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "a path and a file",
   exits = "`json` prints its value and nothing after, for a pipe, and exits 0 when it found the path, 1 when the path is not there, 2 for a command line it refused, 5 for a file or a text it could not read, or a write that failed.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/json_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/json_test.tl)",
 }
 
 return verb

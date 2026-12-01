@@ -9,7 +9,7 @@
 local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
-local json_query = require("build.json_query")
+local json_query = require("cmd.cosmic.json_query")
 
 --- One value of a small drawn document, as JSON text: keys from a few
 --- names, among them ones a path must quote, and arrays and objects

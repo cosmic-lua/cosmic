@@ -16,7 +16,7 @@ local Test = require("cosmic.test")
 local Fuzz = require("cosmic.fuzz")
 local alias_members = require("cosmic.internal.alias_members")
 local Analyzer = require("build.syntax_analyzer")
-local fetch = require("build.fetch")
+local fetch = require("cmd.cosmic.fetch")
 local flow = require("build.flow")
 local formats = require("build.cache_formats")
 local invoke = require("cmd.cosmic.invoke")
@@ -111,7 +111,7 @@ end
 --- A fragment that reads as a checksum with no `=` in it, and one that
 --- checks.
 local function test_a_fetch_checksum_fragment_is_as_declared()
-  honest("build.fetch", function()
+  honest("cmd.cosmic.fetch", function()
     local url = "http://cosmic.test/data"
     local hex = string.rep("0", 64)
     local function run(words: {string}, script: {string}): integer

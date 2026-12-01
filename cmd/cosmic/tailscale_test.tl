@@ -1,4 +1,4 @@
---- `cosmic tailscale` (build/tailscale.tl), run in this process against a
+--- `cosmic tailscale` (cmd/cosmic/tailscale.tl), run in this process against a
 --- stand-in tailscaled: a [`Server.serve`] on a socket of the test's own
 --- that responds to the LocalAPI paths with the JSON the daemon writes.
 --- The verb runs in a task of the stand-in's own run, as a call of
@@ -12,7 +12,7 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
-local tailscale = require("build.tailscale")
+local tailscale = require("cmd.cosmic.tailscale")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 

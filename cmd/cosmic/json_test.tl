@@ -1,9 +1,9 @@
---- `cosmic json` (build/json.tl), run in this process with its input and
---- output stood in for. build/json_tool_test.tl starts the program for
+--- `cosmic json` (cmd/cosmic/json.tl), run in this process with its input and
+--- output stood in for. cmd/cosmic/json_tool_test.tl starts the program for
 --- what a process alone shows: real standard input, and no summary.
 
 local Fs = require("cosmic.fs")
-local json = require("build.json")
+local json = require("cmd.cosmic.json")
 local support = require("build.test_support_fixture")
 
 local DOC <const> = [[
