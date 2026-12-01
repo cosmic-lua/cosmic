@@ -268,11 +268,11 @@ local function apply_step8_edit(tree: string)
     "local function test_selected()\n  assert(true)\nend\n")
 end
 
--- Marks `build/docs.tl`'s verdict with an extra line, distinguishable from
+-- Marks `cmd/cosmic/docs.tl`'s verdict with an extra line, distinguishable from
 -- the runtime's own stale embedded copy -- so a self-rebuilt `docs` verb's
 -- output can be told apart from a docs table it merely read unchanged.
 local function apply_docs_marker_edit(tree: string)
-  local path = tree .. "/build/docs.tl"
+  local path = tree .. "/cmd/cosmic/docs.tl"
   local lines = split_lines(Fixture.read(path))
   lines = insert_after(lines,
     "local function run(argv: {string}): integer",

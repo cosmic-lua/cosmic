@@ -564,7 +564,7 @@ local function checkouts_own_tool(tmp: string): boolean
 end
 
 --- `help <verb>` and `<verb> --help` read that verb's spec alone: the modules of the other verbs are not loaded.
---- On a tool that is no checkout's own, nor are build.reboot and the build modules build/docs.tl requires only
+--- On a tool that is no checkout's own, nor are build.reboot and the build modules cmd/cosmic/docs.tl requires only
 --- where it reads a projection or checks the tool is fresh.
 local function test_one_verbs_help_loads_no_other_verb(tmp: string)
   local own = checkouts_own_tool(tmp)

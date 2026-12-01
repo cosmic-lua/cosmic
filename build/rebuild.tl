@@ -255,7 +255,7 @@ local function project(root: string, verb: string, start: boolean, carried?: str
     if #own > 0 then
       named = own[1] .. (if #own > 1 then " and " .. tostring(#own - 1) .. " more" else "" end)
     end
-    -- Short, for a lookup puts it in its summary ([`build.docs`]'s `stale_note`).
+    -- Short, for a lookup puts it in its summary ([`cmd/cosmic/docs.tl`]'s `stale_note`).
     return false, "the tree does not build: " .. named .. " refused; `cosmic test` shows why"
   end
   -- A lookup's build leaves the projection as it is where another run
