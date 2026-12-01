@@ -369,7 +369,7 @@ end
 --- The first module `file` requires by a literal name that is no `cosmic.*` module but a file of the project the file sits
 --- in: found as `<name>.tl`, `<name>/init.tl` or `<name>.tmpl` (the name's dots as slashes) beside the file or in a directory
 --- above it, as far up as the root `cosmic <file>` would build as the project: the working directory when the file sits
---- under it, the file's own directory otherwise (`root_of` in [`build.dispatch`]). nil where there is none, or the file does
+--- under it, the file's own directory otherwise (`root_of` in [`cmd.cosmic.dispatch`]). nil where there is none, or the file does
 --- not parse.
 local function project_module(file: string, source: string): string?
   local required, _ = standalone.requires(file, source)

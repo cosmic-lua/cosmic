@@ -534,7 +534,7 @@ end
 
 --- `cosmic bom [list | licenses | cyclonedx [-o <path>]]`: what the running binary's
 --- own database says it is made of. Nothing is built or staged here:
---- [`build/dispatch.tl`] has a tool older than cosmic's own tree rebuild
+--- [`cmd/cosmic/dispatch.tl`] has a tool older than cosmic's own tree rebuild
 --- itself first, since [`build.reboot`] requires this module through
 --- [`build.writer`].
 local function run(argv: {string}): integer
@@ -624,13 +624,13 @@ local function run(argv: {string}): integer
   return passed(plural.count(#rows, "component"))
 end
 
---- The `bom` verb as [`build/verb_list.tl`] lists it. The rows are the
+--- The `bom` verb as [`cmd/cosmic/verb_list.tl`] lists it. The rows are the
 --- running binary's, so in cosmic's own tree a tool older than the tree
 --- rebuilds first, as `docs` does.
 bom.spec = {
   name = "bom",
   guide = "none: lists the components a binary carries, described by `cosmic help bom`; the quickstart does not cover it",
-  tests = { "build.bom_test", "build.bom_verb_test" },
+  tests = { "build.bom_test", "cmd.cosmic.bom_verb_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   takes = "a subcommand, `list` (the default), `licenses` or `cyclonedx [-o <path>]`",

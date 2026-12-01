@@ -1,10 +1,10 @@
 --- `cosmic fix --rename Old=new` in a project ([`build.fix.rename`]): it renames a member or a field where it is
 --- declared, at each place `cosmic uses` finds and at each key or write the checker then refuses, and the run builds
---- the tree after. Run in this process ([`build.invoke`]), as build/docs_project_test.tl runs its lookups.
+--- the tree after. Run in this process ([`cmd.cosmic.invoke`]), as cmd/cosmic/docs_project_test.tl runs its lookups.
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
 -- directory of build/ stands for its files, which keeps the count under that as the tree grows.

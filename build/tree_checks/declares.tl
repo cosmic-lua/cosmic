@@ -104,7 +104,7 @@ end
 --- calls it, is what is kept, so an alias of it in another module matters nothing.
 local requirers: {string: Restriction} = {
   ["build.load_module"] = {
-    files = { "build.dispatch", "build.test_worker", "build.load_module_test" },
+    files = { "cmd.cosmic.dispatch", "build.test_worker", "build.load_module_test" },
     why = "only the tool's entry and the test worker load a module by a name they get at run " ..
       "time, which is no edge of the build: any other module requires what it needs by a " ..
       "literal name, `require(\"cosmic.fs\")`, or picks from a table of such requires",

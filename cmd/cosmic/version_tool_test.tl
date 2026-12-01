@@ -1,14 +1,14 @@
---- The case of build/version_test.tl that reads this program: `cosmic
+--- The case of cmd/cosmic/version_test.tl that reads this program: `cosmic
 --- --version` names the build by the digest its release records, the
 --- SHA-256 of the file the binary runs from. It declares `tool` because
 --- it reads this program's file. `cosmic help`'s description of it,
---- which reads the store, is in build/version_store_test.tl.
+--- which reads the store, is in cmd/cosmic/version_store_test.tl.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
 -- directory of build/ stands for its files, which keeps the count under that as the tree grows.
@@ -25,7 +25,7 @@ local function test_version_is_the_digest_of_the_binarys_own_file(tmp: string)
 end
 
 --- The key `--version` keeps a digest under: the file's device, inode,
---- size, mtime and ctime, as build/dispatch.tl's `file_digest` writes it.
+--- size, mtime and ctime, as cmd/cosmic/dispatch.tl's `file_digest` writes it.
 local function key_of(path: string): string
   local st = assert(Fs.stat(path))
   return ("%d %d %d %d.%09d %d.%09d"):format(st.dev, st.ino, st.size,

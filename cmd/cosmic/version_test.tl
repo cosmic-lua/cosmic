@@ -1,8 +1,8 @@
 --- `cosmic --version`'s command line, run in this process
---- ([`build.invoke`]): it takes nothing after it. build/version_tool_test.tl
+--- ([`cmd.cosmic.invoke`]): it takes nothing after it. cmd/cosmic/version_tool_test.tl
 --- holds what it prints, the digest of this program's own file.
 
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The

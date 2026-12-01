@@ -1,6 +1,6 @@
 --- What the binary's main does with its command line, as a module
 --- rather than the main itself, so a test can run a verb in-process
---- ([`build.invoke`]): [`cmd/cosmic/main.tl`] hands [`Dispatch.main`] every
+--- ([`cmd.cosmic.invoke`]): [`cmd/cosmic/main.tl`] hands [`Dispatch.main`] every
 --- command line but a test's worker's (`cosmic test --worker`) and the
 --- sandbox probe's (`cosmic test --sandbox-probe`), which it runs itself,
 --- so neither loads anything of this module's. So `cosmic test --worker`
@@ -254,7 +254,7 @@ local help_spec: verb_spec.Spec?
 --- paying for every verb's requires.
 local function spec_for(verb: string): verb_spec.Spec?
   if verb == "help" then return help_spec end
-  return require("build.verb_list").find(verb)
+  return require("cmd.cosmic.verb_list").find(verb)
 end
 
 --- The text of `cosmic help <verb>`: the verb's docs, its options, then
@@ -960,7 +960,7 @@ local help_usage <const> = "; usage: cosmic help [verb | exit | <verb> <subcomma
 --- @param asked_subs the words of the verb's subcommand `cosmic <verb> <sub>... --help` asked about, if any
 local function help(argv: {string}, asked: string?, asked_subs?: {string}): integer
   local Cli = require("cosmic.cli")
-  local verb_list = require("build.verb_list")
+  local verb_list = require("cmd.cosmic.verb_list")
   -- Cache maintenance must remain usable when this directory's candidate
   -- cannot build. Its help comes from this binary too, without opening a
   -- candidate database or passing through the stale-tool guard.
@@ -1073,7 +1073,7 @@ end
 help_spec = {
   name = "help",
   guide = "none: the verb that describes the others, itself described by `cosmic help help`",
-  tests = { "build.verbs_store_test" },
+  tests = { "cmd.cosmic.verbs_store_test" },
   run = function(argv: {string}): integer
     return help(argv, nil)
   end,
@@ -1092,7 +1092,7 @@ help_spec = {
 --- verb ([`Spec.bare`]) prints no summary, its output being data:
 --- build/json.tl says why.
 local function spec_of(word: string): verb_spec.Spec?
-  local verb_list = require("build.verb_list")
+  local verb_list = require("cmd.cosmic.verb_list")
   if word == "help" then
     return help_spec
   end
@@ -1131,7 +1131,7 @@ end
 --- so a check reads what a user reads.
 local function help_texts(): {string: string}
   local Cli = require("cosmic.cli")
-  local verb_list = require("build.verb_list")
+  local verb_list = require("cmd.cosmic.verb_list")
   local specs = verb_list.specs()
   local own_help = assert(help_spec, "help's spec is set before a verb is dispatched")
   specs[#specs + 1] = own_help
@@ -1332,7 +1332,7 @@ function Dispatch.main(argv: {string}): integer
   -- nor cosmic.cli (build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
   -- The verb's own module of cosmic.cli alone: [`cosmic.cli`] loads every verb's.
-  local load_command = require("build.verb_list").commands[verb]
+  local load_command = require("cmd.cosmic.verb_list").commands[verb]
   local command = if chosen ~= nil and load_command ~= nil then load_command() else nil end
   local options = if chosen ~= nil and command ~= nil then command.spec or {} else {} end -- checked: literal_needs_type
   -- A subcommand typed by no word (`fetch`'s `get`) runs for a line that names none, so its options are the verb's.
@@ -1397,10 +1397,10 @@ function Dispatch.main(argv: {string}): integer
       tests = own_spec.tests,
     }
   end
-  if chosen ~= nil and verb ~= "help" and require("build.verb_list").tree_paths[verb] ~= nil then
+  if chosen ~= nil and verb ~= "help" and require("cmd.cosmic.verb_list").tree_paths[verb] ~= nil then
     -- A tree verb started below an established tree's root runs at the
-    -- root ([`build.tree_root`]), its paths still read from here.
-    local tree_root = require("build.tree_root")
+    -- root ([`cmd.cosmic.tree_root`]), its paths still read from here.
+    local tree_root = require("cmd.cosmic.tree_root")
     local answer = tree_root.move(argv, options, Env.read("HOME"), Env.read("COSMIC_TREE"))
     local moved, refused, note = answer.move, answer.refused, answer.note
     if refused ~= "" then

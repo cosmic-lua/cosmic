@@ -57,7 +57,7 @@ local sys = require("cosmic.sys")
 local bare = require("build.bare")
 local verb_spec = require("build.verb_spec")
 
---- The `cosmic acme` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic acme` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
@@ -366,7 +366,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return issue(to, complain, parsed)
 end
 
---- The `acme` verb as [`build/verb_list.tl`] lists it. It reads no tree,
+--- The `acme` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree,
 --- so it is never stale-checked.
 verb.spec = {
   name = "acme",

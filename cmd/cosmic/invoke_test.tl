@@ -1,11 +1,11 @@
---- `build.invoke`: a command line run in this process as the binary
+--- `cmd.cosmic.invoke`: a command line run in this process as the binary
 --- would run it. A run that reads the store beyond this closure -- a
 --- verb over every module's docs, the databases it searches -- is
---- build/invoke_store_test.tl's.
+--- cmd/cosmic/invoke_store_test.tl's.
 
 local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 local sys = require("cosmic.sys")
 -- The `-e` chunks below require it, which the checker types from its text: named here, the pure store keeps it.
 local type _proc = require("cosmic.proc")

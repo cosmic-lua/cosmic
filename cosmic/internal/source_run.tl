@@ -1,4 +1,4 @@
---- The file a source run (`cosmic <file.tl>`) runs, which build/dispatch.tl's `run` sets before it loads the file and
+--- The file a source run (`cosmic <file.tl>`) runs, which cmd/cosmic/dispatch.tl's `run` sets before it loads the file and
 --- [`Proc.relaunch`] returns as its `script`, and the module it is, by which [`cosmic.web.assets`] knows the program a
 --- `cmd/<name>/main.tl` run from its source is. It is kept here, not in cosmic.proc's record, so the tool's write stays
 --- out of the public module's surface.

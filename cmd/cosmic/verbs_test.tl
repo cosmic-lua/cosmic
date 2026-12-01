@@ -1,14 +1,14 @@
 --- Command lines that dispatch refuses or runs in this process
---- ([`build.invoke`]), starting nothing and reading nothing of this
+--- ([`cmd.cosmic.invoke`]), starting nothing and reading nothing of this
 --- program beyond their module's closure: a mistyped verb, a worker's
 --- mode, which is main's and not dispatch's, and `-e`'s chunk; and every
 --- verb [`cosmic.cli`] names classified in the tables
---- build/verbs_tool_test.tl holds each one to ([`build.verb_cases`]).
+--- cmd/cosmic/verbs_tool_test.tl holds each one to ([`cmd.cosmic.verb_cases`]).
 
 local Cli = require("cosmic.cli")
 local Fs = require("cosmic.fs")
-local invoke = require("build.invoke")
-local verb_cases = require("build.verb_cases")
+local invoke = require("cmd.cosmic.invoke")
+local verb_cases = require("cmd.cosmic.verb_cases")
 local Test = require("cosmic.test")
 
 -- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
@@ -22,7 +22,7 @@ local surplus = verb_cases.surplus
 local cases = verb_cases.cases("vendor/cacert/certdata.txt")
 
 --- Runs `cosmic <args>` in `dir`, in this process, as
---- build/verbs_tool_test.tl's `cosmic` runs every command line that
+--- cmd/cosmic/verbs_tool_test.tl's `cosmic` runs every command line that
 --- needs no process of its own.
 local function cosmic(dir: string, args: {string}): invoke.Result
   return invoke.run(args, { cwd = dir })
@@ -47,8 +47,8 @@ local function test_a_mistyped_verb_is_named(tmp: string)
 end
 
 --- A test's worker is cosmic's main's to start (cmd/cosmic/main.tl),
---- ahead of build.dispatch, so a worker loads none of it: run
---- in-process ([`build.invoke`]), which is dispatch alone, `test
+--- ahead of cmd.cosmic.dispatch, so a worker loads none of it: run
+--- in-process ([`cmd.cosmic.invoke`]), which is dispatch alone, `test
 --- --worker` is `test` refusing an option it does not know. So is the
 --- probe of the sandbox, `test --sandbox-probe`.
 local function test_dispatch_starts_no_worker(tmp: string)

@@ -16,7 +16,7 @@ local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Worker = require("cosmic.agent.worker")
 --- What the `cosmic agent worker` run's calls start loads, which the store of this module's run must hold.
-local type _ = require("build.verb_list")
+local type _ = require("cmd.cosmic.verb_list")
 local sys = require("cosmic.sys")
 
 -- No test here starts a host program: run's worker is cosmic itself.

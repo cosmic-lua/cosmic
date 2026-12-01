@@ -23,7 +23,7 @@
 --- is taken as that path, read from where the verb was started, and not
 --- as a module name or search words.
 ---
---- `cosmic <file.tl>` (build.dispatch's `run`) does not choose this way:
+--- `cosmic <file.tl>` (cmd.cosmic.dispatch's `run`) does not choose this way:
 --- run in a subdirectory it builds that directory as a project, which
 --- then makes it a root of its own.
 
@@ -32,7 +32,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local narrow = require("build.narrow")
-local verb_list = require("build.verb_list")
+local verb_list = require("cmd.cosmic.verb_list")
 
 local record tree_root
   --- Where a verb was started and the tree it runs in instead.

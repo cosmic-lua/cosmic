@@ -1,7 +1,7 @@
---- Where [`build.dispatch`] leaves what makes the texts `cosmic help`
+--- Where [`cmd.cosmic.dispatch`] leaves what makes the texts `cosmic help`
 --- prints, for the `fix` verb's checks of what those texts refer to
 --- ([`build.docs_checks`]' `references`). Dispatch sets it as it loads:
---- it reaches `fix` through [`build.verb_list`], so `fix` requiring
+--- it reaches `fix` through [`cmd.cosmic.verb_list`], so `fix` requiring
 --- dispatch would close a cycle of imports. A module of its own, requiring
 --- nothing, so dispatch's own load -- which every `cosmic -e` and
 --- `--standalone` run pays -- loads none of the checks to set it.
@@ -23,12 +23,12 @@ end
 
 --- What `cosmic help` prints, by what asks for it: `""` the index,
 --- `exit`, and each verb's own; the input `references` reads help from.
---- Nil and why until [`build.dispatch`] has loaded and called
+--- Nil and why until [`cmd.cosmic.dispatch`] has loaded and called
 --- [`provide`].
 function HelpSource.texts(): {string: string}?, string
   local source = provided.source
   if source == nil then
-    return nil, "build.dispatch has not provided the texts of `cosmic help`"
+    return nil, "cmd.cosmic.dispatch has not provided the texts of `cosmic help`"
   end
   return source(), ""
 end

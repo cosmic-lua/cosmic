@@ -4,7 +4,7 @@
 --- the caller's test. Either form can stand on its declared inputs
 --- ([`build.test`]); a process is needed where the isolation below demands it.
 ---
---- The run is the binary's own: [`build.dispatch`]'s `main`, given the
+--- The run is the binary's own: [`cmd.cosmic.dispatch`]'s `main`, given the
 --- command line, in the directory asked for, with descriptors 1 and 2
 --- pointed at files for the length of it -- so what C writes, `print`
 --- included, is captured too -- and only the binary's own database
@@ -32,7 +32,7 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
-local dispatch = require("build.dispatch")
+local dispatch = require("cmd.cosmic.dispatch")
 local exit_status = require("build.exit_status")
 local sys = require("cosmic.sys")
 local logger = require("build.logger")
@@ -60,7 +60,7 @@ local record invoke
   end
 end
 
---- Whether the first word runs a file, as [`build.dispatch`] decides it.
+--- Whether the first word runs a file, as [`cmd.cosmic.dispatch`] decides it.
 local function runs_a_file(first: string?): boolean
   if first == nil then return false end
   if first == "--standalone" then return true end

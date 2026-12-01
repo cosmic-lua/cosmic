@@ -27,7 +27,7 @@ local verb_spec = require("build.verb_spec")
 local plural = require("build.plural")
 local String = require("cosmic.string")
 
---- The `cosmic archive` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic archive` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
@@ -969,7 +969,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return outcome.code
 end
 
---- The `archive` verb as [`build/verb_list.tl`] lists it. Reads an archive
+--- The `archive` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads an archive
 --- it is given, never the tree: not stale-checked.
 verb.spec = {
   name = "archive",

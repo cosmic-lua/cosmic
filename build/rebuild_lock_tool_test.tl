@@ -236,7 +236,7 @@ end
 --- A write of a checkout's projection, cosmic.db, waits while another
 --- run holds the checkout's lock, saying so, and lands once it lets go:
 --- here a file run, which builds its tree and writes the projection
---- (build/dispatch.tl), while this test holds the lock as `cosmic test`
+--- (cmd/cosmic/dispatch.tl), while this test holds the lock as `cosmic test`
 --- does.
 local function test_a_write_of_the_projection_waits_for_the_lock(tmp: string)
   local root = tmp .. "/project"
@@ -289,7 +289,7 @@ local function build_verdicts(path: string): string
 end
 
 --- A build that holds no rebuild lock, here a file run
---- (build/dispatch.tl), commits its row in `builds` with its compile,
+--- (cmd/cosmic/dispatch.tl), commits its row in `builds` with its compile,
 --- before it waits for the lock to publish the projection: read from
 --- another connection while it waits, the row is there, and once the
 --- build lands it is the run's one row, a pass. A row written after the

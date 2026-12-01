@@ -317,7 +317,7 @@ local function test_a_module_requiring_the_loader_outside_the_entry_and_the_work
       "--- Loads a module by a name got at run time.",
       "function loader.load(name: string): any return name end",
       "return loader"),
-    ["build/dispatch.tl"] = source(
+    ["cmd/cosmic/dispatch.tl"] = source(
       'local loader = require("build.load_module")',
       "local record dispatch",
       "end",
@@ -346,7 +346,7 @@ local function test_a_module_requiring_the_loader_outside_the_entry_and_the_work
   local found = tree_declares.requirers(db)
   assert(#found == 3, table.concat(found, "\n"))
   local line = assert(found[1])
-  assert(line:find("^build%.aliased: requires build%.load_module, which only build%.dispatch, build%.test_worker, " ..
+  assert(line:find("^build%.aliased: requires build%.load_module, which only cmd%.cosmic%.dispatch, build%.test_worker, " ..
       "build%.load_module_test may require: ") ~= nil, line)
   assert(line:find("require(\"cosmic.fs\")", 1, true) ~= nil, line)
   local all = table.concat(found, "\n")
@@ -701,7 +701,7 @@ local function test_a_verb_is_held_to_its_registration(dir: string)
   local quickstart = "# quickstart\n\n## a thing\n\n`cosmic thing` does it.\n\n## a stray\n\nnothing\n\n```\n## in a fence\n```\n"
   local function found_with(thing: string, extra?: {string:string}): {string}
     local files: mut {string:string} = {
-      ["build/verb_list.tl"] = source("local thing = require(\"build.thing\")", "return {}"),
+      ["cmd/cosmic/verb_list.tl"] = source("local thing = require(\"build.thing\")", "return {}"),
       ["build/thing.tl"] = thing,
       ["build/thing_test.tl"] = source("return {}"),
     }
@@ -718,7 +718,7 @@ local function test_a_verb_is_held_to_its_registration(dir: string)
 
   found = found_with(verb("thing", "a thing", ok), { ["build/spare.tl"] = verb("spare", "none: a spare", ok) })
   assert(#found == 1 and found[1]:find("^`spare` %(build%.spare%) assigns a `spec` but " ..
-      "build/verb_list%.tl does not list its module") ~= nil, table.concat(found, "\n"))
+      "cmd/cosmic/verb_list%.tl does not list its module") ~= nil, table.concat(found, "\n"))
   found = found_with(verb("thing", "a missing heading", ok))
   assert(#found == 1 and found[1]:find("^`thing`'s guide is \"a missing heading\", which is no `## ` heading") ~=
       nil, table.concat(found, "\n"))
@@ -747,7 +747,7 @@ local function test_a_spec_is_read_in_any_layout_of_literals(dir: string)
   local quickstart = "## a thing\n\n`cosmic thing` does it.\n"
   local function found_with(thing: string, extra?: {string:string}): {string}
     local files: mut {string:string} = {
-      ["build/verb_list.tl"] = source(
+      ["cmd/cosmic/verb_list.tl"] = source(
         "local record list end",
         "local x = { load = function() return require(\"build.thing\").spec end }",
         "return {}"),
@@ -807,7 +807,7 @@ local function test_a_spec_is_read_in_any_layout_of_literals(dir: string)
 
   -- Its guide is not held to a quickstart that could not be read.
   local files = {
-    ["build/verb_list.tl"] = source("return { require(\"build.thing\").spec }"),
+    ["cmd/cosmic/verb_list.tl"] = source("return { require(\"build.thing\").spec }"),
     ["build/thing.tl"] = spec("  name = \"thing\",", "  guide = \"a missing heading\",",
       "  tests = { \"build.thing_test\" },"),
     ["build/thing_test.tl"] = source("return {}"),

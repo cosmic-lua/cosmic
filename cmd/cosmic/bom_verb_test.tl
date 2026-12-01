@@ -4,7 +4,7 @@
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
-local invoke = require("build.invoke")
+local invoke = require("cmd.cosmic.invoke")
 
 --- The part of the `--json` document that this test reads.
 local record Component

@@ -1,5 +1,5 @@
 --- The flags of earlier releases, refused at the top level of the command line with the command that replaced each
---- (build/dispatch.tl). It declares `tool` because it starts this program.
+--- (cmd/cosmic/dispatch.tl). It declares `tool` because it starts this program.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

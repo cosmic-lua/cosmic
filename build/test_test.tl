@@ -742,7 +742,7 @@ end
 --- shares with the key's code (build.test_state), nor one to
 --- cosmic.removed, which a test is keyed by
 --- only where its closure holds it, nor one to
---- build.dispatch, or to what only it requires, since cosmic's main
+--- cmd.cosmic.dispatch, or to what only it requires, since cosmic's main
 --- starts a worker ahead of it (cmd/cosmic/main.tl), nor one to the
 --- projection's writer, whose edits reach a store only through the rows
 --- and orderings its address digests (build/closure_store_test.tl holds
@@ -841,7 +841,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
       "build.test_state" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
   end
-  for _, name in ipairs({ "build.dispatch", "build.clock", "build.exit_status", "cosmic.cli",
+  for _, name in ipairs({ "cmd.cosmic.dispatch", "build.clock", "build.exit_status", "cosmic.cli",
       "cosmic.flags" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
   end

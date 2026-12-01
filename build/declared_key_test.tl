@@ -211,7 +211,7 @@ local function test_a_chunk_module_is_keyed_with_what_dash_e_loads(tmp: string)
   assert(key_declaring(false) ~= chunk, "a standalone runner edit left a chunk module's key")
   assert(key_declaring(true) ~= both, "a standalone runner edit left a standalone module's key")
   local chunk_after, both_after = key_declaring(false), key_declaring(true)
-  assert(Fs.write(tmp .. "/build/dispatch.tl", "return {} -- dispatch, edited\n"))
+  assert(Fs.write(tmp .. "/cmd/cosmic/dispatch.tl", "return {} -- dispatch, edited\n"))
   assert(key_declaring(false) ~= chunk_after and key_declaring(true) ~= both_after)
 end
 
