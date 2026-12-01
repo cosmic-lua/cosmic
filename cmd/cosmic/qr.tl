@@ -21,18 +21,18 @@
 --- of the allowed versions at the level or a drawing that holds no code
 --- it can read, 2 a command line it refuses, 5 an input it cannot read or a
 --- write that failed. Complaints go to standard error as
---- `cosmic: qr: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- `cosmic: qr: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.qr")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Qr = require("cosmic.qr")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic qr` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io

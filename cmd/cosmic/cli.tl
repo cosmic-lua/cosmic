@@ -36,64 +36,21 @@ local record Module
   order: {string}
 end
 
-local GROUPS <const>: {{string}} = {
-  { "Running code", "run", "standalone", "eval", "version", "sandbox", "agent" },
-  { "Project", "test", "fix", "build", "db", "lsp" },
-  { "Quick tools", "sql", "cache", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "mcp", "compile" },
-  { "Lookup", "docs", "uses", "todos", "help" },
-  { "This binary", "bom", "refresh", "release" },
-}
+local verb_list = require("cmd.cosmic.verb_list")
 
---- The verbs of `groups` in turn: slot 1 of a group is its title, and
---- its verbs follow.
-local function order_of(groups: {{string}}): {string}
-  local out: mut {string} = {}
-  for _, group in ipairs(groups) do
-    for slot = 2, #group do
-      out[#out + 1] = group[slot]
-    end
+--- Every verb's command, each loaded from [`verb_list.verbs`].
+local function commands(): {string: Flags.Command}
+  local out: mut {string: Flags.Command} = {}
+  for name, entry in pairs(verb_list.verbs) do
+    out[name] = entry.command()
   end
   return out
 end
 
 local module: Module = {
-  verbs = {
-    run = require("cmd.cosmic.help.run"),
-    standalone = require("cmd.cosmic.help.standalone"),
-    eval = require("cmd.cosmic.help.eval"),
-    version = require("cmd.cosmic.help.version"),
-    test = require("cmd.cosmic.help.test"),
-    fix = require("cmd.cosmic.help.fix"),
-    build = require("cmd.cosmic.help.build"),
-    db = require("cmd.cosmic.help.db"),
-    lsp = require("cmd.cosmic.help.lsp"),
-    sql = require("cmd.cosmic.help.sql"),
-    cache = require("cmd.cosmic.help.cache"),
-    json = require("cmd.cosmic.help.json"),
-    hash = require("cmd.cosmic.help.hash"),
-    codec = require("cmd.cosmic.help.codec"),
-    archive = require("cmd.cosmic.help.archive"),
-    fetch = require("cmd.cosmic.help.fetch"),
-    time = require("cmd.cosmic.help.time"),
-    rand = require("cmd.cosmic.help.rand"),
-    qr = require("cmd.cosmic.help.qr"),
-    profile = require("cmd.cosmic.help.profile"),
-    acme = require("cmd.cosmic.help.acme"),
-    tailscale = require("cmd.cosmic.help.tailscale"),
-    mcp = require("cmd.cosmic.help.mcp"),
-    docs = require("cmd.cosmic.help.docs"),
-    uses = require("cmd.cosmic.help.uses"),
-    todos = require("cmd.cosmic.help.todos"),
-    bom = require("cmd.cosmic.help.bom"),
-    refresh = require("cmd.cosmic.help.refresh"),
-    release = require("cmd.cosmic.help.release"),
-    agent = require("cmd.cosmic.help.agent"),
-    sandbox = require("cmd.cosmic.help.sandbox"),
-    compile = require("cmd.cosmic.help.compile"),
-    help = require("cmd.cosmic.help.help"),
-  },
-  groups = GROUPS,
-  order = order_of(GROUPS),
+  verbs = commands(),
+  groups = verb_list.groups,
+  order = verb_list.order,
 }
 
 return module

@@ -1406,7 +1406,7 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
       (if out ~= nil then " and " .. out .. "/" .. name else "" end)
   end
   if refused then
-    -- A failed run has no `build: ` summary ([`build.verb_spec.Spec`]'s `summarizes_failure`); it says what it wrote.
+    -- A failed run has no `build: ` summary ([`cmd/cosmic/verb_spec.tl`]'s `Spec`'s `summarizes_failure`); it says what it wrote.
     log:complain("build: not every file compiled: wrote " .. (if #outputs > 0 then table.concat(outputs, ", ") else "no executable" end) ..
         (if #report.unbuilt > 0 then ", and held out " .. tostring(#report.unbuilt) .. " program(s)" else "" end) ..
         ", " .. clock.took(started))

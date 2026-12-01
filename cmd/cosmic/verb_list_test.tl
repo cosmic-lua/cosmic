@@ -1,20 +1,24 @@
---- The verb registry (cmd/cosmic/verb_list.tl): each listed module carries a
---- `spec` that says what it is, and the verbs listed are those
---- [`cmd.cosmic.cli`]'s groups name (the prose of every verb is held in
---- cmd/cosmic/verbs_store_test.tl, which reads each one's help). A module's `spec`
---- missing from the list, and a verb's guide and tests, are held over the
---- whole tree by build/tree_checks/docs.tl's `verbs`.
+--- The verb registry (cmd/cosmic/verb_list.tl): each verb with a module
+--- carries a `spec` that says what it is, its guide is a section of
+--- doc/guides/quickstart.md, its tests are tests of the tree, and the verbs
+--- listed are those its groups name (the prose of every verb is held in
+--- cmd/cosmic/verbs_store_test.tl, which reads each one's help).
 
 local Cli = require("cmd.cosmic.cli")
+local Fs = require("cosmic.fs")
 local verb_list = require("cmd.cosmic.verb_list")
 local Test = require("cosmic.test")
 
 --- The worker starts with every module of the tree it loads, one grant each,
 --- and a start takes 512 at most: the directory of cosmic/agent stands for
---- its files, which keeps the count under that as the agent grows.
+--- its files, which keeps the count under that as the agent grows. The
+--- quickstart, cmd/cosmic and build are read for each verb's guide and tests.
 Test.policy{
   grants = {
     { path = "cosmic/agent", letters = "r" },
+    { path = "doc/guides/quickstart.md", letters = "r" },
+    { path = "cmd/cosmic", letters = "r" },
+    { path = "build", letters = "r" },
   },
 }
 
@@ -25,15 +29,18 @@ local before <const> = { "run", "standalone", "eval", "version" }
 local after <const> = { "help" }
 
 local function test_every_listed_module_has_its_spec()
-  for name, loader in pairs(verb_list.loads) do
-    local spec = loader()
-    assert(spec.name == name, name .. ": its spec names " .. tostring(spec.name))
-    local run: any = spec.run -- checked: any_use
-    local bare: any = spec.bare -- checked: any_use
-    assert(type(run) == "function", name .. ": no run")
-    local takes: any = spec.takes -- checked: any_use
-    assert(type(takes) == "string", name .. ": say what it takes")
-    assert(type(bare) == "boolean", name .. ": say whether it is bare")
+  for name, entry in pairs(verb_list.verbs) do
+    local loader = entry.spec
+    if loader ~= nil then
+      local spec = loader()
+      assert(spec.name == name, name .. ": its spec names " .. tostring(spec.name))
+      local run: any = spec.run -- checked: any_use
+      local bare: any = spec.bare -- checked: any_use
+      assert(type(run) == "function", name .. ": no run")
+      local takes: any = spec.takes -- checked: any_use
+      assert(type(takes) == "string", name .. ": say what it takes")
+      assert(type(bare) == "boolean", name .. ": say whether it is bare")
+    end
   end
 end
 
@@ -65,7 +72,7 @@ local function test_a_bare_verb_says_how_it_exits_and_why_it_is_uncased()
   end
 end
 
-local function test_the_list_holds_the_grouped_verbs_that_are_not_code_or_help()
+local function test_the_verbs_with_a_spec_are_the_grouped_ones_not_code_or_help()
   local own: mut {string:boolean} = {}
   for _, name in ipairs(before) do
     own[name] = true
@@ -73,21 +80,11 @@ local function test_the_list_holds_the_grouped_verbs_that_are_not_code_or_help()
   for _, name in ipairs(after) do
     own[name] = true
   end
-  local listed = 0
-  for _, name in ipairs(Cli.order) do
-    if own[name] ~= true then
-      assert(verb_list.loads[name] ~= nil, name .. " is in Cli.groups but not in verb_list")
-      listed = listed + 1
-    end
-  end
-  local loads = 0
-  for name in pairs(verb_list.loads) do
-    loads = loads + 1
-    assert(Cli.verbs[name] ~= nil, name .. " is in verb_list but not in Cli.verbs")
-  end
-  assert(loads == listed, "verb_list has " .. tostring(loads) .. " verbs, Cli.groups " .. tostring(listed))
   local want: mut {string} = {}
-  for _, name in ipairs(Cli.order) do
+  for _, name in ipairs(verb_list.order) do
+    local entry = assert(verb_list.verbs[name], name .. " is in verb_list.groups but not in verb_list.verbs")
+    assert((entry.spec == nil) == (own[name] == true),
+      name .. (if own[name] == true then ": runs code or is help, so has no spec" else ": has no spec" end))
     if own[name] ~= true then want[#want + 1] = name end
   end
   local got: mut {string} = {}
@@ -95,34 +92,24 @@ local function test_the_list_holds_the_grouped_verbs_that_are_not_code_or_help()
     got[#got + 1] = spec.name
   end
   assert(table.concat(got, " ") == table.concat(want, " "),
-    "specs answers the listed verbs in Cli.order's order:\n  " .. table.concat(got, " ") .. "\n  " ..
+    "specs answers the listed verbs in verb_list.order's order:\n  " .. table.concat(got, " ") .. "\n  " ..
       table.concat(want, " "))
-end
-
---- `commands` loads every verb's command and no other: what dispatch reads a verb's line with is the one help
---- shows.
-local function test_commands_loads_each_verb_s_own_command()
-  local count = 0
-  for name, loader in pairs(verb_list.commands) do
-    count = count + 1
-    assert(loader() == Cli.verbs[name], name .. ": `commands` loads another command than Cli.verbs holds")
-  end
-  assert(count == #Cli.order, "commands has " .. tostring(count) .. " verbs, Cli.order " .. tostring(#Cli.order))
 end
 
 local function test_the_groups_name_every_verb_once_and_nothing_else()
   local seen: mut {string:integer} = {}
-  for _, group in ipairs(Cli.groups) do
+  for _, group in ipairs(verb_list.groups) do
     for slot = 2, #group do
       seen[group[slot]] = (seen[group[slot]] or 0) + 1
     end
   end
-  for name in pairs(Cli.verbs) do
-    assert(seen[name] == 1, name .. " is in " .. tostring((seen[name] or 0)) .. " groups of Cli.groups")
+  for name in pairs(verb_list.verbs) do
+    assert(seen[name] == 1, name .. " is in " .. tostring((seen[name] or 0)) .. " groups of verb_list.groups")
   end
   for name in pairs(seen) do
-    assert(Cli.verbs[name] ~= nil, "Cli.groups names " .. name .. ", which Cli.verbs lacks")
+    assert(verb_list.verbs[name] ~= nil, "verb_list.groups names " .. name .. ", which verb_list.verbs lacks")
   end
+  assert(#Cli.order == #verb_list.order, "Cli.order is verb_list.order")
 end
 
 --- `cosmic help exit` gathers each bare verb's clause with the others', in the
@@ -186,7 +173,73 @@ end
 --- was started.
 local function test_every_tree_verb_is_listed()
   for name, kind in pairs(verb_list.tree_paths) do
-    assert(verb_list.loads[name] ~= nil, name .. " runs at its tree's root but is no listed verb")
+    local entry = verb_list.verbs[name]
+    assert(entry ~= nil and entry.spec ~= nil, name .. " runs at its tree's root but is no listed verb")
     assert(kind == "all" or kind == "rest" or kind == "named" or kind == "none", name .. ": " .. kind)
+  end
+end
+
+--- Each verb's `guide` names a `## ` heading of doc/guides/quickstart.md,
+--- outside a fenced block, whose section mentions `cosmic <name>`, or says
+--- why the quickstart has none ("none: <why>").
+local function test_each_verb_s_guide_is_a_quickstart_section_that_names_it()
+  local quickstart = assert(Fs.read("doc/guides/quickstart.md"))
+  local sections: mut {string:string} = {}
+  local current: string? = nil
+  local fenced = false
+  for line in (quickstart .. "\n"):gmatch("([^\n]*)\n") do
+    if line:match("^```") then fenced = not fenced end
+    local heading = if not fenced then line:match("^## (.+)$") else nil end
+    if heading ~= nil then
+      current = heading
+      sections[heading] = sections[heading] or ""
+    elseif current ~= nil then
+      sections[current] = (sections[current] or "") .. line .. "\n"
+    end
+  end
+  for _, spec in ipairs(verb_list.specs()) do
+    local guide = spec.guide
+    if guide:sub(1, 5) == "none:" then
+      assert(not guide:sub(6):match("^%s*$"), spec.name .. ": no guide, and no reason after \"none:\"")
+    else
+      local section = sections[guide]
+      assert(section ~= nil, spec.name .. ": its guide \"" .. guide ..
+          "\" is no `## ` heading of doc/guides/quickstart.md; name one, or \"none: <why>\"")
+      assert(section:find("cosmic " .. spec.name, 1, true) ~= nil, spec.name .. ": the section \"" .. guide ..
+          "\" never mentions `cosmic " .. spec.name .. "`; name the section that does, or \"none: <why>\"")
+    end
+  end
+end
+
+--- Each verb names at least one test module in `tests`, and each is a test
+--- module of the tree, so a verb is never listed with nothing to hold it.
+local function test_each_verb_s_tests_are_tests_of_the_tree()
+  for _, spec in ipairs(verb_list.specs()) do
+    assert(#spec.tests > 0, spec.name .. ": names no test module in `tests`")
+    for _, test in ipairs(spec.tests) do
+      local path = test:gsub("%.", "/") .. ".tl"
+      assert(test:match("_test$") ~= nil and Fs.stat(path) ~= nil,
+        spec.name .. ": its tests name " .. test .. ", which is no test module of the tree")
+    end
+  end
+end
+
+--- Each module of cmd/cosmic that assigns a spec (`<x>.spec = {` or
+--- `<x>.<y>_spec = {` at the start of a line) is one cmd/cosmic/verb_list.tl
+--- loads, so no verb is written and left with nothing to dispatch to it.
+local function test_every_module_with_a_spec_is_listed()
+  local listing = assert(Fs.read("cmd/cosmic/verb_list.tl"))
+  for _, file in ipairs(assert(Fs.list("cmd/cosmic"))) do
+    if file:match("%.tl$") ~= nil and file:match("_test%.tl$") == nil and file ~= "verb_list.tl" then
+      local text = assert(Fs.read("cmd/cosmic/" .. file))
+      local module = "cmd.cosmic." .. file:sub(1, -4)
+      for field in text:gmatch("\n[%w_]+%.([%w_]*spec) = {") do
+        if field == "spec" or field:match("_spec$") ~= nil then
+          assert(listing:find("require(\"" .. module .. "\")." .. field, 1, true) ~= nil,
+            module .. " assigns `" .. field .. "`, but cmd/cosmic/verb_list.tl does not load it, " ..
+              "so no verb dispatches to it: list it there")
+        end
+      end
+    end
   end
 end

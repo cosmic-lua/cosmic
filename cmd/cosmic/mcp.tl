@@ -16,7 +16,7 @@
 ---
 --- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a server that failed or refused, or a tool's result
 --- that is an error, 2 a command line it refuses, 5 a write that failed. Complaints go to standard error as
---- `cosmic: mcp: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- `cosmic: mcp: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.mcp")
 local Clock = require("cosmic.clock")
@@ -31,11 +31,11 @@ local Proc = require("cosmic.proc")
 local Url = require("cosmic.url")
 local String = require("cosmic.string")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic mcp` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io

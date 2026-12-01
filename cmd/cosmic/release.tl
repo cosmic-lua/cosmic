@@ -108,11 +108,11 @@ local Shape = require("cosmic.shape")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic release` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io
@@ -778,7 +778,7 @@ end
 
 --- The `release` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads GitHub's
 --- releases, never the tree: never stale-checked (`bare` in
---- build/verb_spec.tl).
+--- cmd/cosmic/verb_spec.tl).
 verb.spec = {
   name = "release",
   guide = "none: finds and fetches cosmic's own releases, described by `cosmic help release`",

@@ -53,11 +53,11 @@ local Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic time` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
   --- A moment the verb read: its epoch and the zone the text named, none for
   --- an epoch or a date, which name an instant and no zone.

@@ -1159,7 +1159,7 @@ end
 --- The staleness guard for a verb that runs `build.*` Teal this binary
 --- embedded at its own boot before, or without, compiling the tree
 --- itself -- `docs`, `uses`, `db`, `help`, `todos`, `fix`, and the
---- `fresh` ones, `lsp` among them ([`verb_spec.Spec`]). `fix` compiles
+--- `fresh` ones, `lsp` among them ([`cmd/cosmic/verb_spec.tl`]). `fix` compiles
 --- the tree after this check, with the code the check holds to it. Inside
 --- cosmic's own tree, an edit to that Teal is otherwise invisible
 --- until `bin/zig build boot`, where `AGENTS.md` (step 3) promises an
@@ -1177,7 +1177,7 @@ end
 --- for), does this fall back to [`work.stage`]'s directory walk and
 --- [`reboot.guard`] -- the same path `cosmic test` always takes.
 ---
---- A verb that only reads (`reads`: [`verb_spec.Spec`]'s `reads`) never
+--- A verb that only reads (`reads` in [`cmd/cosmic/verb_spec.tl`]) never
 --- waits here for another run that holds the working database's write
 --- lock, whatever that run is: a build or a test run, which checks the
 --- tool against the tree as it goes; a lookup's own build or `cosmic

@@ -14,7 +14,7 @@
 --- verb runs git. With no git, or outside a repository, TODOs are still
 --- listed, with no commit.
 ---
---- It only reads ([`build.verb_spec.Spec`]'s `reads`, set in [`cmd/cosmic/todos.tl`]): it waits for no other
+--- It only reads ([`cmd/cosmic/verb_spec.tl`]'s `Spec`'s `reads`, set in [`cmd/cosmic/todos.tl`]): it waits for no other
 --- run. Where one holds `build.db`'s write lock, or the check of the
 --- tool before it went on without holding the tool to the tree
 --- ([`reboot.unchecked`]), it stages and blames nothing and lists what

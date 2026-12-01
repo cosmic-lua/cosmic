@@ -1,10 +1,10 @@
 --- The `lsp` verb's registration: the server is [`build.lsp`], whose `run` reads the command line.
 
 local lsp = require("build.lsp")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
 end
 

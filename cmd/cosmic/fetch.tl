@@ -29,7 +29,7 @@
 --- does not match, 2 a command line or a URL it refused, 5 the fetch could
 --- not be done (no connection, a body that broke off, an `-o` write or a
 --- write to standard output that failed). Its `spec`
---- (build/verb_spec.tl) is `bare`.
+--- (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
 --- Three decisions, each a plain comment and not a TODO, since each
 --- stays:
@@ -93,12 +93,12 @@ local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local String = require("cosmic.string")
 
 --- The `cosmic fetch` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` writes: what a test stands in for.
   record Io
@@ -523,7 +523,7 @@ end
 
 --- The `fetch` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads a URL it is
 --- given, never the tree: never stale-checked (`bare` in
---- build/verb_spec.tl).
+--- cmd/cosmic/verb_spec.tl).
 verb.spec = {
   name = "fetch",
   guide = "questions about a data file",

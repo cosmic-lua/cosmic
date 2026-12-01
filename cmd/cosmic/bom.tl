@@ -11,11 +11,11 @@ local build_schema = require("build.schema")
 local clock = require("build.clock")
 local logger = require("build.logger")
 local plural = require("build.plural")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
 end
 

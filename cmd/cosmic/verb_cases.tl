@@ -29,7 +29,7 @@ end
 ---   whose output is the program's;
 --- - `version`, whose one line is all it prints
 ---   (cmd/cosmic/version_tool_test.tl holds it);
---- - every listed verb that is `bare` (build/verb_spec.tl). It does
+--- - every listed verb that is `bare` (cmd/cosmic/verb_spec.tl). It does
 ---   refuse options and arguments, held to that in its own test, but its
 ---   standard output is the value asked for. Its reason is its spec's
 ---   `passthrough`.

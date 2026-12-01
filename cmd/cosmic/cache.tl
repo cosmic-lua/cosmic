@@ -5,7 +5,7 @@ local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 local bare = require("build.bare")
 local maintenance = require("build.cache_maintenance")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
   mut spec: verb_spec.Spec
