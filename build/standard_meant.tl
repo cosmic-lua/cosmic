@@ -25,7 +25,7 @@ end
 
 -- The modules that are the tools' own, never a program's guess: those [`Host.modules`] leaves out too.
 local TOOLING <const>: {string: boolean} = {
-  ["cosmic.agent"] = true, ["cosmic.cli"] = true, ["cosmic.coverage"] = true, ["cosmic.doc"] = true,
+  ["cosmic.agent"] = true, ["cosmic.coverage"] = true, ["cosmic.doc"] = true,
   ["cosmic.entrypoint"] = true, ["cosmic.layout"] = true, ["cosmic.project"] = true, ["cosmic.removed"] = true,
   ["cosmic.store"] = true, ["cosmic.test"] = true,
 }

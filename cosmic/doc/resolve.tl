@@ -67,7 +67,7 @@ local function tokens_of(written: string): string
 end
 
 --- The commands whose symbol, prose and help together carry every word of `query`, as the entries that document
---- them (`cosmic.cli.<verb>` for the tool's): the search reads doc comments, and what a command's help says -- its
+--- them (`cmd.cosmic.help.<verb>` for the tool's): the search reads doc comments, and what a command's help says -- its
 --- `about`, `usage`, `options` and `examples` ([`Command`]) -- is data, so it is matched here instead, as the
 --- documented binary has it and `render` shows it. Each word is a phrase, as [`fts_query`] quotes it:
 --- `COSMIC_TEST_TIMEOUT` must be those three tokens in a row. They come after what the index found, as the lesser
@@ -313,7 +313,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     local answers: mut {Entry} = {}
     local rest: mut {Entry} = {}
     local verb: Entry? = nil
-    -- A command a module documents (`cosmic.cli.json` for `cosmic json`) is the verb, not one of the modules.
+    -- A command a module documents (`cmd.cosmic.help.json` for `cosmic json`) is the verb, not one of the modules.
     local named_modules: mut {Entry} = {}
     local commands: mut {Entry} = {}
     for _, entry in ipairs(modules) do

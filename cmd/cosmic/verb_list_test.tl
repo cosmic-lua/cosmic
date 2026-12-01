@@ -1,11 +1,11 @@
 --- The verb registry (cmd/cosmic/verb_list.tl): each listed module carries a
 --- `spec` that says what it is, and the verbs listed are those
---- [`cosmic.cli`]'s groups name (the prose of every verb is held in
+--- [`cmd.cosmic.cli`]'s groups name (the prose of every verb is held in
 --- cmd/cosmic/verbs_store_test.tl, which reads each one's help). A module's `spec`
 --- missing from the list, and a verb's guide and tests, are held over the
 --- whole tree by build/tree_checks/docs.tl's `verbs`.
 
-local Cli = require("cosmic.cli")
+local Cli = require("cmd.cosmic.cli")
 local verb_list = require("cmd.cosmic.verb_list")
 local Test = require("cosmic.test")
 

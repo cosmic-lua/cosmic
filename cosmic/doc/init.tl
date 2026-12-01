@@ -324,7 +324,7 @@ local function program_text(databases: {Sqlite.Handle}, program: string, command
   for module, owner in pairs(view.owners) do
     local guide = module:sub(1, 11) == "doc.guides."
     local tools = guide and of_library[owner] == true and (own_guides[owner] or {})[module] ~= true
-    if not symbols.is_library_module(module) and not tools then
+    if not symbols.is_library_module(module) and not symbols.is_tool_page(module) and not tools then
       owners[module] = owner
     end
   end
@@ -538,8 +538,8 @@ end
 
 --- Every place across `databases` that refers to what `query` names,
 --- in file and line order: one per line for each thing it names there.
---- A module's member, written in full ([`cosmic.cli.order`]) or from the
---- module's last name (`Cli.order`), is found as [`Doc.lookup`] finds
+--- A module's member, written in full ([`cosmic.fs.read`]) or from the
+--- module's last name ([`Fs.read`]), is found as [`Doc.lookup`] finds
 --- it, and its uses and links are those of that module's member alone.
 function Doc.uses(view: Doc.View, query: string): ({Doc.Use}) | (nil, Failure)
   local value, why = uses_text(view, query)

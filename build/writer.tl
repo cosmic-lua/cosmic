@@ -801,7 +801,8 @@ end
 --- support; a test, an example and a program are no module of that kind,
 --- whatever requires one. In cosmic's own tree the modules are the
 --- standard library's ([`symbols.library_modules`]), a declaration and an
---- example among them, since a project requires nothing else of it.
+--- example among them, since a project requires nothing else of it, and the
+--- pages of the tool's verbs ([`symbols.tool_pages`]), which help shows.
 local function fill_public(db: Sqlite.Handle, own: boolean): boolean, string
   local rows, trouble = db:rows("SELECT path, file, kind FROM out.modules ORDER BY path")
   if rows == nil then
@@ -841,7 +842,8 @@ local function fill_public(db: Sqlite.Handle, own: boolean): boolean, string
   end
   if own then
     local answered, answer_why = db:run("INSERT INTO out.public_modules (path) SELECT path FROM (SELECT path FROM out.modules " ..
-        "UNION SELECT path FROM out.decls) WHERE " .. symbols.library_modules("path") ..
+        "UNION SELECT path FROM out.decls) WHERE (" .. symbols.library_modules("path") .. " OR " ..
+        symbols.tool_pages("path") .. ")" ..
         " AND path NOT IN carray(?1) ORDER BY path", { { texts = closed } })
     if not answered then return false, tostring(answer_why) end
     return answered, ""

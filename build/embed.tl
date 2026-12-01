@@ -26,7 +26,7 @@
 --- ([`embed.tree_tool`]).
 
 local build_paths = require("build.paths")
-local Verb = require("cosmic.cli.build")
+local Verb = require("cmd.cosmic.help.build")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Flags = require("cosmic.flags")

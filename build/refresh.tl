@@ -28,7 +28,7 @@
 --- were, and the table comes out as it was.
 
 local Archive = require("cosmic.archive")
-local Verb = require("cosmic.cli.refresh")
+local Verb = require("cmd.cosmic.help.refresh")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Defer = require("cosmic.defer")
@@ -720,7 +720,7 @@ end
 --- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
 local usage <const> = Flags.usage(Verb, "cosmic refresh")
 
---- `cosmic refresh`'s command line: see [`cosmic.cli.refresh`].
+--- `cosmic refresh`'s command line: see [`cmd.cosmic.help.refresh`].
 local function run(argv: {string}): integer
   local started = Clock.monotonic_ns()
   -- A failure's complaint says why; only a run that passed is summarized.

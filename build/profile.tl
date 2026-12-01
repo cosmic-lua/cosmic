@@ -9,7 +9,7 @@
 --- refuses, 5 a file it cannot read, one that is not a profile, or a write that failed. Complaints go to standard
 --- error as `cosmic: profile: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.profile")
+local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("build.bare")

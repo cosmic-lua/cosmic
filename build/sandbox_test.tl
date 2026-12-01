@@ -5,7 +5,7 @@
 --- build/sandbox_tool_test.tl starts programs in a sandbox.
 
 local Child = require("cosmic.child")
-local Verb = require("cosmic.cli.sandbox")
+local Verb = require("cmd.cosmic.help.sandbox")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
@@ -539,7 +539,7 @@ local function test_every_policy_field_has_a_flag()
     if exempt[name] == nil and name ~= "limits" and name ~= "setup" then
       local words = samples[name]
       assert(words ~= nil, "Policy." .. name .. " has no flag: add one to cosmic sandbox and to " ..
-          "cosmic.cli.sandbox's spec, and a sample here")
+          "cmd.cosmic.help.sandbox's spec, and a sample here")
       assert(assert(Verb.spec)[support.nth(words, 1)] ~= nil, support.nth(words, 1) .. " is not in the spec")
       seen[support.nth(words, 1)] = true
       assert(holds(policy_after(words)[name]), support.nth(words, 1) .. " does not set Policy." .. name)
@@ -550,7 +550,7 @@ local function test_every_policy_field_has_a_flag()
   for name in pairs(assert(limits.fields)) do
     local words = samples[name]
     assert(words ~= nil, "Policy.limits." .. name .. " has no flag: add one to cosmic sandbox " ..
-        "and to cosmic.cli.sandbox's spec, and a sample here")
+        "and to cmd.cosmic.help.sandbox's spec, and a sample here")
     seen[support.nth(words, 1)] = true
     local set = (policy_after(words)["limits"] as {string:any}) -- checked: cast_refused
     assert(set ~= nil and set[name] == 5, support.nth(words, 1) .. " does not set Policy.limits." .. name)
@@ -561,7 +561,7 @@ local function test_every_policy_field_has_a_flag()
     if exempt[name] == nil then
       local words = samples[name]
       assert(words ~= nil, "Policy.setup." .. name .. " has no flag: add one to cosmic sandbox " ..
-          "and to cosmic.cli.sandbox's spec, and a sample here")
+          "and to cmd.cosmic.help.sandbox's spec, and a sample here")
       seen[support.nth(words, 1)] = true
       assert(setup_holds(words, name), support.nth(words, 1) .. " does not set Policy.setup." .. name)
     end

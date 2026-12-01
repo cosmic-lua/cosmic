@@ -841,7 +841,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
       "build.test_state" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
   end
-  for _, name in ipairs({ "cmd.cosmic.dispatch", "build.clock", "build.exit_status", "cosmic.cli",
+  for _, name in ipairs({ "cmd.cosmic.dispatch", "build.clock", "build.exit_status", "cmd.cosmic.cli",
       "cosmic.flags" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
   end

@@ -16,7 +16,7 @@
 
 local Archive = require("cosmic.archive")
 local type Failure = require("cosmic.failure")
-local Verb = require("cosmic.cli.archive")
+local Verb = require("cmd.cosmic.help.archive")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -45,7 +45,7 @@ local record verb
   end
 end
 
---- The subcommands, each with the options it takes, as [`cosmic.cli.archive`] describes them.
+--- The subcommands, each with the options it takes, as [`cmd.cosmic.help.archive`] describes them.
 local subcommands = Verb.subcommands or {}
 
 --- What a run ends with: an exit code and the complaint that goes
