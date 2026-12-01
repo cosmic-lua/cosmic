@@ -32,7 +32,7 @@ local verbs <const>: {string} = {
   "build.test", "build.fix", "build.embed", "build.databases", "build.lsp", "build.sql",
   "build.cache", "build.json", "build.hash", "build.codec", "build.archive", "build.fetch", "build.time",
   "build.rand", "build.compile", "build.docs", "build.todos", "build.bom", "build.refresh", "build.release",
-  "build.sandbox", "cmd.cosmic.verb_list", "cosmic.cli", "cosmic.flags",
+  "build.sandbox", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
 }
 
 --- `-e` loads no verb and no help: it loads the checker and what the logger reads, and the module that

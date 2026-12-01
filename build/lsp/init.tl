@@ -30,7 +30,7 @@
 --- listener holds nothing to the tree after it started. Complaints go to
 --- standard error as `cosmic: lsp: ...`.
 
-local Verb = require("cosmic.cli.lsp")
+local Verb = require("cmd.cosmic.help.lsp")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Env = require("cosmic.env")

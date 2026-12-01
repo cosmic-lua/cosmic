@@ -61,7 +61,7 @@
 --- line it refuses, 5 a write that failed. Complaints go to standard error as
 --- `cosmic: tailscale: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.tailscale")
+local Verb = require("cmd.cosmic.help.tailscale")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -111,7 +111,7 @@ local record verb
   end
 end
 
---- The subcommands, each with the options it takes, as [`cosmic.cli.tailscale`] describes them.
+--- The subcommands, each with the options it takes, as [`cmd.cosmic.help.tailscale`] describes them.
 local subcommands = Verb.subcommands or {}
 
 --- The usage line of the subcommand the words name, outermost first, which a refusal ends with.

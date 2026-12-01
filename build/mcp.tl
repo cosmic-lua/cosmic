@@ -18,7 +18,7 @@
 --- that is an error, 2 a command line it refuses, 5 a write that failed. Complaints go to standard error as
 --- `cosmic: mcp: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.mcp")
+local Verb = require("cmd.cosmic.help.mcp")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")

@@ -23,7 +23,7 @@
 --- write that failed. Complaints go to standard error as
 --- `cosmic: qr: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.qr")
+local Verb = require("cmd.cosmic.help.qr")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Qr = require("cosmic.qr")

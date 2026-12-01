@@ -7,7 +7,7 @@
 --- first, or a member of a type an alias stands for
 --- ([`Sqlite.Handle.exec`]) -- and, for a module's member written in full,
 --- [`cosmic.doc`]' `member_of`'s ([`cosmic.fs.read`],
---- [`cosmic.cli.order`]). A name alone never comes here:
+--- [`cosmic.flags.help`]). A name alone never comes here:
 --- it names a declaration of its own file ([`build.link_resolve`]).
 
 local Sqlite = require("cosmic.sqlite")

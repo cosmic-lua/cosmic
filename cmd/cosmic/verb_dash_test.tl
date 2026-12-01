@@ -1,9 +1,9 @@
---- The "-" convention over every verb ([`cosmic.cli`]): an option whose value is a file or a path takes "-" for
+--- The "-" convention over every verb ([`cmd.cosmic.cli`]): an option whose value is a file or a path takes "-" for
 --- standard input or output ([`Flags.Option`]'s `dash`), and a usage that names a file word says `|-` beside it,
 --- unless the tables below say why it cannot. A new option or word that reads or writes a file meets the
 --- convention, or gives its reason here.
 
-local Cli = require("cosmic.cli")
+local Cli = require("cmd.cosmic.cli")
 local Flags = require("cosmic.flags")
 
 --- Each option that names a file or a path and takes no "-", as "<verb> [<subcommand>...] <option>", with why.

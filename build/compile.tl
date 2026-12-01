@@ -31,7 +31,7 @@
 --- after a refusal, or a write that failed, the directory of `-o` must not be used, for an earlier run's files may be in it.
 --- Complaints go to standard error as `cosmic: compile: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.compile")
+local Verb = require("cmd.cosmic.help.compile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("build.bare")

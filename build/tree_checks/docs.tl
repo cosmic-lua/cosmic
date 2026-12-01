@@ -608,7 +608,7 @@ end
 --- module's own doc), and why each stays.
 local doc_exempt: mut {string: string} = {}
 
-doc_exempt["cosmic.cli.todos (module) todo"] = "`cosmic todos` lists the tree's " ..
+doc_exempt["cmd.cosmic.help.todos (module) todo"] = "`cosmic todos` lists the tree's " ..
   "`TODO:` comments: the marker is the verb's subject"
 
 --- The rules a public doc is held to: a name, the Lua pattern that

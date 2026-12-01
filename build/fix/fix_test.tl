@@ -155,7 +155,7 @@ local function program_modules(): Sqlite.Handle
   assert(db:run("CREATE TABLE imports (path TEXT, requires TEXT)"))
   for _, module in ipairs({ "build.syntax_node", "build.syntax_links", "build.syntax_analyzer",
       "build.flow", "build.c", "build.fix.near", "build.fix.laid", "build.logger", "build.tree", "cosmic.flags",
-      "cosmic.cli", "cosmic.template",
+      "cmd.cosmic.help.fix", "cosmic.template",
       "cosmic.string", "cosmic.child", "cosmic.net", "cosmic.internal.connection", "cosmic.sandbox", "cosmic.fs",
       "build.c_rules" }) do
     assert(db:run("INSERT INTO modules VALUES (?1, ?2)",

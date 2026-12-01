@@ -4,11 +4,12 @@
 --- the tool's verbs as the commands a page shows the options of, and who may require a module of the tree.
 
 local build_paths = require("build.paths")
-local Cli = require("cosmic.cli")
 local Clock = require("cosmic.clock")
+local DocsCommand = require("cmd.cosmic.help.docs")
 local Doc = require("cosmic.doc")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local help_source = require("build.help_source")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -20,6 +21,7 @@ local narrow = require("build.narrow")
 local positions = require("build.positions")
 local symbols = require("cosmic.internal.symbols")
 local tree = require("build.tree")
+local UsesCommand = require("cmd.cosmic.help.uses")
 
 local logger = require("build.logger")
 local log = logger.log
@@ -221,24 +223,6 @@ local function closed_in(db: Sqlite.Handle): {string: string}
   return out
 end
 
---- The tool's verbs as the commands of a view: each is documented by its module's overview ([`cosmic.cli.test`]),
---- and its options are data (a `spec` of [`Cli.verbs`]), shown and searched as the binary doing the lookup has them.
-local function verbs(): {Doc.Command}
-  local names: mut {string} = {}
-  for verb in pairs(Cli.verbs) do
-    names[#names + 1] = verb
-  end
-  table.sort(names)
-  local out: mut {Doc.Command} = {}
-  for _, verb in ipairs(names) do
-    local command = assert(Cli.verbs[verb])
-    local spec = command.spec
-    local options = if spec ~= nil then Flags.options(spec) else nil end
-    out[#out + 1] = { name = verb, module = "cosmic.cli." .. verb, symbol = "", options = options }
-  end
-  return out
-end
-
 --- [`Doc.view`] over `databases` as the tool asks it: with the tool's verbs for its commands and the modules of
 --- a tree marked by who may require them ([`closed_in`]).
 --- @param public which databases, by index, are public sources
@@ -247,7 +231,7 @@ function docs.view(databases: {Sqlite.Handle}, public?: {boolean}): Doc.View?, s
   if view == nil then
     return nil, tostring(trouble)
   end
-  view.commands = verbs()
+  view.commands = help_source.verbs().commands
   view.marks = closed_in
   return view, ""
 end
@@ -278,7 +262,7 @@ end
 --- words, then its summary on stderr; fails when a word finds nothing.
 --- With `--json` it prints [`Doc.records`] instead.
 local function run(argv: {string}): integer
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(assert(Cli.verbs["docs"]).spec))
+  local parsed, parse_trouble = Flags.parse(argv, 2, assert(DocsCommand.spec))
   if parsed == nil then
     log:complain("docs: " .. parse_trouble)
     return 2
@@ -370,7 +354,7 @@ end
 --- marked `link`; the symbol may be a file instead, which only links
 --- name ([`doc/writing.md`], `doc/writing.md#every-example-runs`).
 local function run_uses(argv: {string}): integer
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(assert(Cli.verbs["uses"]).spec))
+  local parsed, parse_trouble = Flags.parse(argv, 2, assert(UsesCommand.spec))
   if parsed == nil then
     log:complain("uses: " .. parse_trouble)
     return 2

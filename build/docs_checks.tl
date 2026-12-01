@@ -8,7 +8,7 @@
 --- project sees of the binary it builds with, so a page here is the
 --- page a user gets, made by the code that makes it.
 
-local Cli = require("cosmic.cli")
+local help_source = require("build.help_source")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local build_schema = require("build.schema")
@@ -445,7 +445,7 @@ end
 --- @param help what `cosmic help` prints, by what asks for it (see
 ---   [`build.help_source`]' `texts`); none by default
 --- @param verbs the words `cosmic help <verb>` takes; defaults to the
----   tree's own
+---   verbs dispatch provides ([`build.help_source`]' `verbs`)
 --- @param allowed the references left dangling on purpose, by the text
 ---   between the backticks, with the reason; defaults to the tree's own,
 ---   and one that now resolves is reported as stale
@@ -459,7 +459,7 @@ function docs_checks.references(db: Build, help?: {string: string},
   local dangling = allowed or unresolved
   local danglers: mut {string: boolean} = {}
   local known: mut {string: boolean} = { exit = true }
-  for _, verb in ipairs(verbs or Cli.order) do
+  for _, verb in ipairs(verbs or help_source.verbs().order) do
     known[verb] = true
   end
   local read_view, view_trouble = docs.view({ db }, { true })

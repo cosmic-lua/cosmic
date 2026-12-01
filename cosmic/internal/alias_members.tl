@@ -62,7 +62,7 @@ end
 --- the module's own row, which [`build.syntax_analyzer`] writes as the value's
 --- declaration (`local module: Module`) when the module returns a name
 --- other than that record; nil for any other signature. The value's
---- members are that record's: `order` of cosmic.cli is the row
+--- members are that record's: `order` of cmd.cosmic.cli is the row
 --- `Module.order`.
 function alias_members.value_record(signature: string): string?
   return signature:match("^local [%a_][%w_]*: ([%a_][%w_]*)$")

@@ -43,6 +43,20 @@ function symbols.library_modules(column: string): string
     " NOT LIKE 'cosmic.internal.%' AND substr(" .. column .. ", -5) <> '_test')"
 end
 
+--- Whether a module is a page of one of the `cosmic` tool's verbs
+--- (cmd/cosmic/help/<verb>.tl): no module of the standard library, yet
+--- what `cosmic help <verb>` and `cosmic docs` show of the verb wherever
+--- the binary runs, so cosmic's own tree records it as public.
+function symbols.is_tool_page(module: string): boolean
+  return module:sub(1, 16) == "cmd.cosmic.help." and module:sub(-5) ~= "_test"
+end
+
+--- The condition under which the SQL `column` names a page of the
+--- tool's verbs ([`symbols.is_tool_page`]).
+function symbols.tool_pages(column: string): string
+  return "(" .. column .. " LIKE 'cmd.cosmic.help.%' AND substr(" .. column .. ", -5) <> '_test')"
+end
+
 --- The modules `db` records as public ([`public_modules`]), each set: what
 --- a public source covers. Nil and why when they cannot be read.
 function symbols.public_modules(db: Sqlite.Handle): {string: boolean}?, string
@@ -66,6 +80,17 @@ function symbols.public_only(column: string, public: boolean): string
     return "1"
   end
   return "(" .. column .. " IN (SELECT path FROM public_modules))"
+end
+
+--- The SQL condition that `column` names a module whose uses and links a
+--- public source shows: a public module ([`public_only`]) but none of the
+--- `cosmic` verbs' help pages ([`tool_pages`]). Their files are under
+--- cmd/cosmic/help/, a path a project's own `cmd/` may hold, so `cosmic
+--- uses <symbol> cmd` in a project would name them. Any module, when not
+--- `public`.
+function symbols.public_callers(column: string, public: boolean): string
+  if not public then return "1" end
+  return "(" .. symbols.public_only(column, public) .. " AND NOT " .. symbols.tool_pages(column) .. ")"
 end
 
 --- Whether a module is a user guide a public source covers: the

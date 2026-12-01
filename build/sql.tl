@@ -37,7 +37,7 @@
 --- is built from the data alone, so no build directory is read.
 
 local build_paths = require("build.paths")
-local Verb = require("cosmic.cli.sql")
+local Verb = require("cmd.cosmic.help.sql")
 local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
 local Flags = require("cosmic.flags")

@@ -83,7 +83,7 @@
 
 local bare = require("build.bare")
 local Signal = require("cosmic.signal")
-local Verb = require("cosmic.cli.fetch")
+local Verb = require("cmd.cosmic.help.fetch")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Flags = require("cosmic.flags")

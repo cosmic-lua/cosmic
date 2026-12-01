@@ -46,7 +46,7 @@
 --- 1mo) is refused, [`cosmic.time`]'s rule; `--clamp` takes the month's last
 --- day instead (February 28 or 29).
 
-local Verb = require("cosmic.cli.time")
+local Verb = require("cmd.cosmic.help.time")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
@@ -81,7 +81,7 @@ end
 
 local NS <const> = 1000000000
 
---- The subcommands, each with the options it takes, as [`cosmic.cli.time`] describes them.
+--- The subcommands, each with the options it takes, as [`cmd.cosmic.help.time`] describes them.
 local subcommands = Verb.subcommands or {}
 
 --- How many words each subcommand takes after its name.
@@ -294,7 +294,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local got, trouble = Flags.parse(argv, 3, described.spec or none)
   if got == nil then return refuse(sub .. ": " .. trouble) end
   local parsed: Flags.Parsed = got
-  local words_taken = assert(arity[sub], "arity names every subcommand of cosmic.cli.time")
+  local words_taken = assert(arity[sub], "arity names every subcommand of cmd.cosmic.help.time")
   if #parsed.words ~= words_taken then
     return refuse(("%s takes %d word%s, not %d"):format(sub, words_taken,
       if words_taken == 1 then "" else "s" end, #parsed.words))

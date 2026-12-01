@@ -2,10 +2,10 @@
 --- ([`cmd.cosmic.invoke`]), starting nothing and reading nothing of this
 --- program beyond their module's closure: a mistyped verb, a worker's
 --- mode, which is main's and not dispatch's, and `-e`'s chunk; and every
---- verb [`cosmic.cli`] names classified in the tables
+--- verb [`cmd.cosmic.cli`] names classified in the tables
 --- cmd/cosmic/verbs_tool_test.tl holds each one to ([`cmd.cosmic.verb_cases`]).
 
-local Cli = require("cosmic.cli")
+local Cli = require("cmd.cosmic.cli")
 local Fs = require("cosmic.fs")
 local invoke = require("cmd.cosmic.invoke")
 local verb_cases = require("cmd.cosmic.verb_cases")

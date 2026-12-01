@@ -1,6 +1,6 @@
 --- The running tool's shared-cache maintenance, independent of any project.
 
-local Verb = require("cosmic.cli.cache")
+local Verb = require("cmd.cosmic.help.cache")
 local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 local bare = require("build.bare")

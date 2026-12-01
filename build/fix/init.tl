@@ -48,7 +48,7 @@
 
 local build_paths = require("build.paths")
 local check_memo = require("build.check_memo")
-local Verb = require("cosmic.cli.fix")
+local Verb = require("cmd.cosmic.help.fix")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -621,7 +621,7 @@ end
 --- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
 --- them: such a run makes those checks over the whole tree anyway.
 local file_checks: {string} = { "build.syntax_node", "build.syntax_links", "build.syntax_analyzer", "build.flow", "build.c",
-  "build.fix.near", "build.fix.laid", "build.logger", "build.tree", "cosmic.flags", "cosmic.cli", "cosmic.template" }
+  "build.fix.near", "build.fix.laid", "build.logger", "build.tree", "cosmic.flags", "cmd.cosmic.help.fix", "cosmic.template" }
 
 --- `file_checks` but the C rules ([`build.c`]): what a module must be reached from, beside them, to check a file
 --- other than a C file. A change to one only the C rules reach holds every C file to them and lays out no other

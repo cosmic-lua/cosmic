@@ -196,8 +196,8 @@ local record Flags
     --- of its own, and holds one at least, or [`Flags.dispatch`] raises; nil for a command that has none.
     subcommands?: {string:Command}
     --- Runs the command with what its line held, and returns its exit
-    --- status. None for a command only described, as [`cosmic.cli`]'s
-    --- verbs are, which [`Flags.dispatch`] refuses to run.
+    --- status. None for a command only described, as the `cosmic`
+    --- verbs in cmd/cosmic/cli.tl are, which [`Flags.dispatch`] refuses to run.
     run?: function(Parsed): integer
   end
 

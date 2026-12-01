@@ -1,4 +1,4 @@
---- The tables every verb [`cosmic.cli`] names is held to by
+--- The tables every verb [`cmd.cosmic.cli`] names is held to by
 --- cmd/cosmic/verbs_test.tl and cmd/cosmic/verbs_tool_test.tl: the verbs held to no
 --- pass, fail and refusal cases, one argument too many for each, and a command
 --- line that passes and one that fails. Test support, kept in one place

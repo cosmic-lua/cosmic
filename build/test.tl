@@ -115,7 +115,7 @@
 local Child = require("cosmic.child")
 local type Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
-local Verb = require("cosmic.cli.test")
+local Verb = require("cmd.cosmic.help.test")
 local Clock = require("cosmic.clock")
 local Coverage = require("cosmic.coverage")
 local Env = require("cosmic.env")
