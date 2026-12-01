@@ -835,7 +835,7 @@ end
 --- which bin/vendor-libs.pin is moved to (build/vendor_libs.tl's `pin`).
 --- It is a prerelease, so it is never the repository's latest release,
 --- and its tag is no `<YYYYMMDD>-<commit>`, so the prereleases' readers
---- (build/release.tl, seeded boot) pass over it. A release of the key
+--- (cmd/cosmic/release.tl, seeded boot) pass over it. A release of the key
 --- already published is left as it is: where this run's pin differs,
 --- its bundles were not the same bytes, which a warning annotation says.
 --- A draft left by an interrupted run of the key is resumed by

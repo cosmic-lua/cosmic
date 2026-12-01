@@ -5,8 +5,8 @@
 --- the verb. These need `store`: building that program copies every
 --- `cosmic.*` module's rows from this program's own database
 --- ([`embed.database`] reads [`Store.databases()`]), and `docs` searches
---- them. Refreshing this program itself is in build/refresh_tool_test.tl,
---- and what needs neither in build/refresh_test.tl.
+--- them. Refreshing this program itself is in cmd/cosmic/refresh_tool_test.tl,
+--- and what needs neither in cmd/cosmic/refresh_test.tl.
 
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
@@ -20,7 +20,7 @@ local Test = require("cosmic.test")
 local artifact = require("build.artifact")
 local embed = require("build.embed")
 local invoke = require("cmd.cosmic.invoke")
-local refresh = require("build.refresh")
+local refresh = require("cmd.cosmic.refresh")
 local Clock = require("cosmic.clock")
 local support = require("build.test_support_fixture")
 

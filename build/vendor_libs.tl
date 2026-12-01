@@ -28,7 +28,7 @@
 --- `<out>/vendor-libs.pin`, and prints that pin. The base defaults to the
 --- release a full CI run publishes them as, `vendor-libs-<key>`
 --- (ci/prerelease.tl): a release of its own, which the
---- prereleases' readers ([`build/release.tl`]) pass over, made once for
+--- prereleases' readers ([`cmd/cosmic/release.tl`]) pass over, made once for
 --- each key.
 ---
 --- `pin` writes bin/vendor-libs.pin from the release of this tree's key:

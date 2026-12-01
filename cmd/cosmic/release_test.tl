@@ -1,6 +1,6 @@
 --- `cosmic release` in process, over [`cosmic.http`]'s scripted
---- transport ([`build.release.Io.script`]: a canned reply per request, in
---- order, so no test reaches the network; [`build.release.Io.api`] points
+--- transport ([`cmd.cosmic.release.Io.script`]: a canned reply per request, in
+--- order, so no test reaches the network; [`cmd.cosmic.release.Io.api`] points
 --- it at http, since a canned reply cannot speak TLS). A run asks the
 --- API for the release tags (`YYYYMMDD-<commit>` and the earlier `next-<commit>`), main's history and the release of each
 --- tagged commit in it until enough are found -- or, for a `--commit`
@@ -14,7 +14,7 @@ local Shape = require("cosmic.shape")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local pinned_launcher = require("build.pinned_launcher")
-local release = require("build.release")
+local release = require("cmd.cosmic.release")
 local sys = require("cosmic.sys")
 
 --- `store`: a root the binary carries is read through
