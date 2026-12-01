@@ -31,7 +31,7 @@ end)
 local verbs <const>: {string} = {
   "build.test", "build.fix", "build.embed", "build.databases", "build.lsp", "build.sql",
   "build.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
-  "cmd.cosmic.rand", "build.compile", "build.docs", "build.todos", "build.bom", "build.refresh", "build.release",
+  "cmd.cosmic.rand", "build.compile", "cmd.cosmic.docs", "cmd.cosmic.todos", "cmd.cosmic.bom", "build.refresh", "build.release",
   "cmd.cosmic.sandbox", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
 }
 

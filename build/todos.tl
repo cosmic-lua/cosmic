@@ -14,7 +14,7 @@
 --- verb runs git. With no git, or outside a repository, TODOs are still
 --- listed, with no commit.
 ---
---- It only reads ([`verb_spec.Spec`]'s `reads`): it waits for no other
+--- It only reads ([`build.verb_spec.Spec`]'s `reads`, set in [`cmd/cosmic/todos.tl`]): it waits for no other
 --- run. Where one holds `build.db`'s write lock, or the check of the
 --- tool before it went on without holding the tool to the tree
 --- ([`reboot.unchecked`]), it stages and blames nothing and lists what
@@ -44,7 +44,6 @@ local work = require("build.work")
 
 local logger = require("build.logger")
 local log = logger.log
-local verb_spec = require("build.verb_spec")
 
 --- One comment `db` holds that opens with a near miss of the indexed
 --- spelling ([`build.todo_scan.misses`]): where, and the opening as written.
@@ -55,8 +54,6 @@ local record Miss
 end
 
 local record todos
-  --- The verb's registration: see build/verb_spec.tl.
-  mut spec: verb_spec.Spec
   run: function(argv: {string}, at?: string, seen?: reboot.Seen): integer
   --- What blame says about one line.
   record Blame
@@ -1175,41 +1172,5 @@ function todos.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   return 0
 end
-
---- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
---- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
---- [`build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which the verb's help
---- describes, and for a line that names no command.
---- @param argv the command line, the verb first
-local function command_slot(argv: {string}): integer?
-  local slot = 2
-  while argv[slot] ~= nil do
-    local word = argv[slot]
-    if word == "--overlay" then
-      slot = slot + 2
-    elseif word:sub(1, 10) == "--overlay=" then
-      slot = slot + 1
-    else
-      if word == "list" or word:sub(1, 1) == "-" then return nil end
-      return slot
-    end
-  end
-  return nil
-end
-
---- The `todos` verb as [`cmd/cosmic/verb_list.tl`] lists it.
-todos.spec = {
-  name = "todos",
-  summarizes_failure = true,
-  guide = "none: lists the tree's TODO comments for its maintainers, described by `cosmic help todos`",
-  tests = { "cmd.cosmic.todos_test", "build.todos_git_test" },
-  run = function(argv: {string}): integer return todos.run(argv) end,
-  program_slot = command_slot,
-  bare = false,
-  reads = true,
-  recheck_on_refusal = false,
-  own_line = true,
-  takes = "the files or directories to act on",
-}
 
 return todos
