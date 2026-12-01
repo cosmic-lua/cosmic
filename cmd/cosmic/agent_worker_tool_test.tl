@@ -14,7 +14,7 @@ local Worker = require("cosmic.agent.worker")
 local _ = require("build.standalone")
 --- What `cosmic agent worker` loads, which the store of this module's run must hold: the tests start that verb of
 --- this program. cmd.cosmic.verb_list names every verb's module, so an edit to any of them reruns these tests.
-local type _ = require("build.agent")
+local type _ = require("cmd.cosmic.agent")
 local type _ = require("cmd.cosmic.verb_list")
 --- What the MCP server script requires, as its standalone run loads it.
 local type _ = require("cosmic.mcp.server")

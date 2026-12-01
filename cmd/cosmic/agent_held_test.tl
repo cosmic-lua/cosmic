@@ -1,4 +1,4 @@
---- `cosmic agent`'s session runs held (build/agent.tl's `held`): run
+--- `cosmic agent`'s session runs held (cmd/cosmic/agent.tl's `held`): run
 --- as this program, ask, chat, resume and rpc start themselves again in a
 --- child held to the session's own policy ([`Policy.session`]), which
 --- says why it cannot go on where nothing is wrong but the run; one that

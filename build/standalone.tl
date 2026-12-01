@@ -172,7 +172,7 @@ end
 
 --- `code`, Lua the checker wrote of `file`, loaded as `file`'s chunk, with a `require` that resolves each of
 --- `modules` by its name, as a module the binary does not hold: the module of an MCP server a snippet of cosmic agent
---- requires ([`build.agent_worker`]). Each of `nearby`, the Lua of a module of the working directory's tree by its
+--- requires ([`cmd/cosmic/agent_worker.tl`]). Each of `nearby`, the Lua of a module of the working directory's tree by its
 --- name, with its file ([`Pipeline.Alone.nearby`]), runs at its first `require`, in the same globals, as a tree runs it.
 --- With `allowed`, the chunk is held to the code it says: a `require` of any other name raises, and `load`, `loadfile`
 --- and `dofile` raise too, so the chunk loads no code but what it may require.

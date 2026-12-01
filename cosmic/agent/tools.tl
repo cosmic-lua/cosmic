@@ -788,7 +788,7 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
     modules = context.modules,
     seconds = seconds or RUN_SECONDS, stopped = context.stopped, serve = served(context) })
   if answer == nil then return fail(tostring(run_why)) end
-  -- The checker's rewrites of the snippet's errors ([`build.agent_worker`]): the model is told what they changed.
+  -- The checker's rewrites of the snippet's errors ([`cmd/cosmic/agent_worker.tl`]): the model is told what they changed.
   local fixed, _ = Json.to_array(answer["fixed"])
   local rewrites: mut {string} = {}
   for _, line in ipairs(fixed or {}) do

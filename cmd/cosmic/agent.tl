@@ -3,7 +3,7 @@
 --- the cosmic environment: they read, write and edit files, run programs
 --- where --commands lets them, and query what it has kept, held to a
 --- sandbox. `cosmic agent worker` is the process that runs the snippets
---- ([`build.agent_worker`]); the agent starts it. [`cosmic.agent`] runs the loop; this reads the
+--- ([`cmd.cosmic.agent_worker`]); the agent starts it. [`cosmic.agent`] runs the loop; this reads the
 --- command line, opens the sessions database and writes what the model
 --- says.
 ---
@@ -1214,7 +1214,7 @@ local function policy(r: Run, got: Flags.Parsed): integer
   return bare.ok
 end
 
---- `cosmic agent worker`: the process the `run` tool sends its snippets to ([`build.agent_worker`]), required here
+--- `cosmic agent worker`: the process the `run` tool sends its snippets to ([`cmd.cosmic.agent_worker`]), required here
 --- alone, since it brings the checker.
 local function worker(r: Run, got: Flags.Parsed): integer
   local modules, why = modules_of(got)
@@ -1222,7 +1222,7 @@ local function worker(r: Run, got: Flags.Parsed): integer
     r.complain("worker: " .. why)
     return bare.refused
   end
-  return require("build.agent_worker").main(modules)
+  return require("cmd.cosmic.agent_worker").main(modules)
 end
 
 --- The subcommands that run a session, which run held ([`held`]).
@@ -1512,7 +1512,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   return code
 end
 
---- `serve`: the page of one rpc session ([`build.agent_serve`]). The session is
+--- `serve`: the page of one rpc session ([`cmd.cosmic.agent_serve`]). The session is
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
@@ -1537,7 +1537,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       command[#command + 1] = word
     end
   end
-  return require("build.agent_serve").main(command, port, r.complain)
+  return require("cmd.cosmic.agent_serve").main(command, port, r.complain)
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
@@ -1585,7 +1585,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "build.agent_held_test", "build.agent_serve_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
