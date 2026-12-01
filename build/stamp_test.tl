@@ -73,3 +73,58 @@ local function test_a_row_no_stamp_is_made_of_leaves_the_stamps()
   assert(db:exec("INSERT INTO zoneinfo (name, data) VALUES ('UTC', x'00')"))
   assert(Stamp.read("stamp_coded", db) == "the code")
 end
+
+--- The digest of a database's rows as a `group_concat` ordered by its own `ORDER BY` reads them, which the stamps of
+--- a tool written before `content` ordered its rows in a subquery ([`Stamp.joined`]) are bound by.
+local ordered_sql <const> = "SELECT lower(hex(sha256(" ..
+  "coalesce((SELECT group_concat(key || '=' || value, char(10) ORDER BY key) FROM meta " ..
+  "WHERE key IN ('compiled_by', 'runtime_basis')), '') || char(10, 10) || " ..
+  "coalesce((SELECT group_concat(path || ' ' || kind || ' ' || hex(source_hash), char(10) ORDER BY path) " ..
+  "FROM modules), '') || char(10, 10) || " ..
+  "coalesce((SELECT group_concat(path || ' ' || requires, char(10) ORDER BY path, requires) " ..
+  "FROM imports), '') || char(10, 10) || " ..
+  "coalesce((SELECT group_concat(path || ' ' || requires, char(10) ORDER BY path, requires) " ..
+  "FROM decl_imports), '') || char(10, 10) || " ..
+  "coalesce((SELECT group_concat(path || ' ' || hex(sha256(inflate(source))), char(10) ORDER BY path) " ..
+  "FROM decls), ''))))"
+
+--- `content` is the digest the aggregate's own `ORDER BY` gives, of no rows and of rows written out of order: a tool's
+--- stamps stay bound across the change to how it is taken. Of these tables only `modules` keeps its rows in the order
+--- they were written; the others keep them by their primary key.
+local function test_the_content_is_of_the_rows_in_order_however_they_were_written()
+  local db = assert(schema.hold(assert(Sqlite.memory())))
+  local function same()
+    local row = assert(db:one(ordered_sql))
+    assert(Stamp.content(db) == row:text(1))
+  end
+  same()
+  assert(db:exec("INSERT INTO modules (path, file, kind, source_hash, key, bytecode, tests, source) VALUES " ..
+      "('c', 'c.tl', 'module', x'03', x'', x'', '', x''), ('a', 'a.tl', 'main', x'01', x'', x'', '', x''), " ..
+      "('b', 'b.tl', 'module', x'02', x'', x'', '', x'')"))
+  assert(db:exec("INSERT INTO imports (path, requires) VALUES ('b', 'c'), ('a', 'c'), ('a', 'b')"))
+  assert(db:exec("INSERT INTO decl_imports (path, requires) VALUES ('c.d', 'a'), ('a.d', 'c'), ('a.d', 'b')"))
+  assert(db:exec("INSERT INTO decls (path, source) VALUES ('c.d', deflate('three')), ('a.d', deflate('one'))"))
+  assert(db:exec("INSERT INTO meta (key, value) VALUES ('runtime_basis', 'a basis'), ('compiled_by', 'a compiler')"))
+  same()
+end
+
+--- `joined` gives the text the aggregate's own `ORDER BY` gives, over a table that keeps its rows in the order they were
+--- written (a rowid table, as a working database's `zoneinfo` is), with its condition and without.
+local function test_joined_rows_come_in_order_however_they_were_written()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE TABLE zones (name TEXT PRIMARY KEY, data BLOB NOT NULL)"))
+  assert(db:exec("INSERT INTO zones (name, data) VALUES ('m', x'02'), ('z', x'03'), ('a', x'01'), ('b', x'04')"))
+  local cases: {{string}} = {
+    { Stamp.joined("name || ' ' || hex(data)", "zones", "name"),
+      "coalesce((SELECT group_concat(name || ' ' || hex(data), char(10) ORDER BY name) FROM zones), '')" },
+    { Stamp.joined("name", "zones", "name", "name <> 'm'"),
+      "coalesce((SELECT group_concat(name, char(10) ORDER BY name) FROM zones WHERE name <> 'm'), '')" },
+    { Stamp.joined("name", "zones", "name", "name = 'none'"), "''" },
+  }
+  for _, case in ipairs(cases) do
+    local got = assert(db:one("SELECT " .. case[1]!))
+    local want = assert(db:one("SELECT " .. case[2]!))
+    assert(got:text(1) == want:text(1), case[1])
+  end
+  assert((assert(db:one("SELECT " .. Stamp.joined("name", "zones", "name")))):text(1) == "a\nb\nm\nz")
+end
