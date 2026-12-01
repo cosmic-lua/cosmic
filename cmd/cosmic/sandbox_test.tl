@@ -1,8 +1,8 @@
---- `cosmic sandbox` (build/sandbox.tl), run in this process with the start
+--- `cosmic sandbox` (cmd/cosmic/sandbox.tl), run in this process with the start
 --- stood in for: what its command line asks of [`Child.run`], what it
 --- refuses before starting anything, how it reports the program's end,
 --- and that every field of a policy has a flag.
---- build/sandbox_tool_test.tl starts programs in a sandbox.
+--- cmd/cosmic/sandbox_tool_test.tl starts programs in a sandbox.
 
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
@@ -11,7 +11,7 @@ local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
 local sys = require("cosmic.sys")
-local sandbox = require("build.sandbox")
+local sandbox = require("cmd.cosmic.sandbox")
 local support = require("build.test_support_fixture")
 
 --- The node a record's spec describes.
