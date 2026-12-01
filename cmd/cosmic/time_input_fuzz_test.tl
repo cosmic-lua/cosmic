@@ -1,4 +1,4 @@
---- Fuzz properties for the text `cosmic time` reads (build/time.tl's
+--- Fuzz properties for the text `cosmic time` reads (cmd/cosmic/time.tl's
 --- `parse_input`): it is total -- any bytes, and any mutation of a
 --- well-formed time, give a moment or a failure and never raise, over
 --- every form it reads, with a moment it accepts inside the range -- and a
@@ -8,7 +8,7 @@
 local Fuzz = require("cosmic.fuzz")
 local Array = require("cosmic.array")
 local Time = require("cosmic.time")
-local time_verb = require("build.time")
+local time_verb = require("cmd.cosmic.time")
 
 local NS <const> = 1000000000
 

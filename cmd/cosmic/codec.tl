@@ -774,12 +774,12 @@ end
 verb.spec = {
   name = "codec",
   guide = "more quick tools",
-  tests = { "build.codec_test", "build.codec_tool_test" },
+  tests = { "cmd.cosmic.codec_test", "cmd.cosmic.codec_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "an encoding and a file",
   exits = "`codec` prints its text or bytes and nothing after, and exits 0 when it wrote them, 2 for a command line it refused, 5 for an input it could not read or decode, or a write that failed.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/codec_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/codec_test.tl)",
 }
 
 return verb

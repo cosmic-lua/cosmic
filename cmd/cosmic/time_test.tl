@@ -1,15 +1,15 @@
---- `cosmic time` (build/time.tl), run in this process with its clock,
+--- `cosmic time` (cmd/cosmic/time.tl), run in this process with its clock,
 --- host zone and output stood in for: each subcommand, zone conversion
 --- across daylight saving time, how a local time in a gap or an overlap is
 --- resolved, epoch input, month-end addition, and what a bad zone, time or
---- duration does. build/time_tool_test.tl starts the program for what a
+--- duration does. cmd/cosmic/time_tool_test.tl starts the program for what a
 --- process alone shows.
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Time = require("cosmic.time")
-local time_verb = require("build.time")
+local time_verb = require("cmd.cosmic.time")
 local Verb = require("cmd.cosmic.help.time")
 
 local NS <const> = 1000000000

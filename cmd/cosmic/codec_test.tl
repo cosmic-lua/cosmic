@@ -1,17 +1,17 @@
---- `cosmic codec` (build/codec.tl), run in this process with its input and
+--- `cosmic codec` (cmd/cosmic/codec.tl), run in this process with its input and
 --- output stood in for: RFC 4648's test vectors in both directions for
 --- each encoding, binary bytes, whitespace, wrapping, refusals with their
 --- offsets, `--lenient`, standard input and a failed write, and the
 --- streaming coders under it: each behaves as [`cosmic.codec`]'s
 --- whole-string functions do, however its input is cut.
---- build/codec_tool_test.tl starts the program for what a process alone
+--- cmd/cosmic/codec_tool_test.tl starts the program for what a process alone
 --- shows.
 
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local Codec = require("cosmic.codec")
 local Test = require("cosmic.test")
-local codec = require("build.codec")
+local codec = require("cmd.cosmic.codec")
 local String = require("cosmic.string")
 local type Failure = require("cosmic.failure")
 

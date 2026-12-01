@@ -1,18 +1,18 @@
---- `cosmic hash` (build/hash.tl), run in this process with its standard
+--- `cosmic hash` (cmd/cosmic/hash.tl), run in this process with its standard
 --- input and output stood in for: each algorithm's digest, standard input,
 --- several files, names that need escaping, `check` and `--quiet`,
 --- HMAC (RFC 4231 for SHA-256, and every algorithm against [`Hash.hmac`]),
 --- `--json`, a lost write, and a large input in bounded memory.
---- build/hash_tool_test.tl starts the program for what a process alone
+--- cmd/cosmic/hash_tool_test.tl starts the program for what a process alone
 --- shows. The sums-file parser's fuzz properties are in
---- build/hash_sums_fuzz_test.tl.
+--- cmd/cosmic/hash_sums_fuzz_test.tl.
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
-local hash = require("build.hash")
+local hash = require("cmd.cosmic.hash")
 local support = require("build.test_support_fixture")
 local Test = require("cosmic.test")
 local type Failure = require("cosmic.failure")

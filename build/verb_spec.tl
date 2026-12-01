@@ -72,7 +72,7 @@ local record verb_spec
     --- why the quickstart has none. [`build.tree_checks.docs`]' `verbs` holds it to
     --- a heading the guide has.
     guide: string
-    --- The test modules of the verb ("build.json_test"), at least one, each a
+    --- The test modules of the verb ("cmd.cosmic.json_test"), at least one, each a
     --- test of the tree, so a verb is never listed with nothing to hold it.
     tests: {string}
   end

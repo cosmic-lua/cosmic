@@ -454,12 +454,12 @@ end
 verb.spec = {
   name = "time",
   guide = "more quick tools",
-  tests = { "build.time_test", "build.time_tool_test" },
+  tests = { "cmd.cosmic.time_test", "cmd.cosmic.time_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "a subcommand and its times",
   exits = "`time` prints its answer and nothing after, exiting 1 when an `add` has none.",
-  passthrough = "its output is data for a pipe, so its exit status is the verdict (build/time_test.tl)",
+  passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/time_test.tl)",
 }
 
 return verb

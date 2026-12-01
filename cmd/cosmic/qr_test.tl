@@ -1,10 +1,10 @@
---- `cosmic qr` (build/qr.tl), run in this process with its input and
+--- `cosmic qr` (cmd/cosmic/qr.tl), run in this process with its input and
 --- output stood in for: the text from words or standard input, what each
---- option draws, and what it refuses. build/qr_tool_test.tl starts the
+--- option draws, and what it refuses. cmd/cosmic/qr_tool_test.tl starts the
 --- program for what a process alone shows.
 
 local Qr = require("cosmic.qr")
-local qr = require("build.qr")
+local qr = require("cmd.cosmic.qr")
 
 local record Ran
   mut code: integer

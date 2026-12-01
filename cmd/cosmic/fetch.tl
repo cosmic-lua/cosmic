@@ -527,12 +527,12 @@ end
 verb.spec = {
   name = "fetch",
   guide = "questions about a data file",
-  tests = { "build.fetch_test", "build.fetch_tool_test" },
+  tests = { "cmd.cosmic.fetch_test", "cmd.cosmic.fetch_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "a URL",
   exits = "`fetch` prints the body and nothing after, and exits 0 when it was delivered, 1 when the server answered outside 2xx or a digest did not match, 2 for a command line or URL it refused, 5 when the fetch could not be done (no connection, a body cut off, a write that failed).",
-  passthrough = "its output is the body for a pipe, so its exit status is the verdict (build/fetch_test.tl)",
+  passthrough = "its output is the body for a pipe, so its exit status is the verdict (cmd/cosmic/fetch_test.tl)",
 }
 
 return verb

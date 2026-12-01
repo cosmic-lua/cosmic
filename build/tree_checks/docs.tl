@@ -778,7 +778,7 @@ plural_exempt["build/vendor.tl:files"] = "runs on the bootstrap release " ..
   "(bin/vendor), which cannot require build.plural"
 plural_exempt["build/confine.tl:paths"] = "a count above the unveil limit, so never 1; " ..
   "every worker loads build.confine, and none loads build.plural"
-plural_exempt["build/fetch.tl:digests"] = "\"name different sha256 digests\": two differ, so never 1"
+plural_exempt["cmd/cosmic/fetch.tl:digests"] = "\"name different sha256 digests\": two differ, so never 1"
 plural_exempt["build/test.tl:seconds"] = "the limit is math.maxinteger // 1000, never 1"
 plural_exempt["build/test_key.tl:tables"] = "a label before its value (\"tables <digest>\"), not a count"
 plural_exempt["cosmic/net.tl:bytes"] = "SOCKET_NAME_MAX is the platform's sun_path size, never 1"

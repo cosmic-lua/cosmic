@@ -1,10 +1,10 @@
---- `cosmic archive` (build/archive.tl), run in this process with its
+--- `cosmic archive` (cmd/cosmic/archive.tl), run in this process with its
 --- input and output stood in for: list (text and `--json`, each
 --- format, standard input), extract (members, `-C`, `--force`, and the
 --- refusals of a path that escapes), create and its round trip. Its
 --- archives are built here with the modules' own writers. The exit
 --- statuses and the absence of a summary, which only a process of
---- its own shows, are in build/archive_tool_test.tl.
+--- its own shows, are in cmd/cosmic/archive_tool_test.tl.
 
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -15,7 +15,7 @@ local Tar = require("cosmic.tar")
 local Test = require("cosmic.test")
 local Zip = require("cosmic.zip")
 local sys = require("cosmic.sys")
-local archive = require("build.archive")
+local archive = require("cmd.cosmic.archive")
 local support = require("build.test_support_fixture")
 
 local record Ran

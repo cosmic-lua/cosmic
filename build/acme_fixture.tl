@@ -1,5 +1,5 @@
 --- The fake ACME server the tests of [`cosmic.acme`] and of `cosmic
---- acme` run against (cosmic/acme_test.tl, build/acme_test.tl): every
+--- acme` run against (cosmic/acme_test.tl, cmd/cosmic/acme_test.tl): every
 --- request it takes is a JWS whose signature, nonce and URL it checks,
 --- and a certificate signing request it finalizes with is read back and
 --- its signature checked. Test support.

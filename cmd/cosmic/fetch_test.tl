@@ -1,8 +1,8 @@
 --- `cosmic fetch` in process, over [`cosmic.http`]'s scripted transport
---- ([`build.fetch.Io.script`]: a canned reply per connection, so no test reaches the
+--- ([`cmd.cosmic.fetch.Io.script`]: a canned reply per connection, so no test reaches the
 --- network), and refusals on a local port closed for them. Like
 --- cosmic/http_test.tl it declares only loopback, so it is keyed and
---- runs offline. The program run as a process is build/fetch_tool_test.tl's.
+--- runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
@@ -13,7 +13,7 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
-local fetch = require("build.fetch")
+local fetch = require("cmd.cosmic.fetch")
 local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
