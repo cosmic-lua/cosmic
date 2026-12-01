@@ -865,7 +865,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
 end
 
 --- Runs the command line `argv`, the verb at slot 1, and returns the
---- exit status ([`build/sandbox.tl`]'s head says what each means).
+--- exit status ([`cmd/cosmic/sandbox.tl`]'s head says what each means).
 --- @param argv the command line
 --- @param io where it complains and starts, or the process's own
 --- @return the exit status
@@ -883,15 +883,15 @@ end
 verb.spec = {
   name = "sandbox",
   guide = "a program held to what you grant it",
-  tests = { "build.sandbox_test", "build.sandbox_tool_test", "build.sandbox_connect_test",
-    "build.sandbox_connect_tool_test", "build.sandbox_seal_tool_test",
-    "build.sandbox_closure_tool_test", "build.sandbox_refusal_tool_test" },
+  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_tool_test", "build.sandbox_connect_test",
+    "build.sandbox_connect_tool_test", "cmd.cosmic.sandbox_seal_tool_test",
+    "cmd.cosmic.sandbox_closure_tool_test", "cmd.cosmic.sandbox_refusal_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   program_slot = verb.program_slot,
   takes = "options, then a program and its arguments",
   exits = "`sandbox` prints nothing of its own when the program starts (`--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
-  passthrough = "its output and exit status are the program's (build/sandbox_test.tl)",
+  passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 
 return verb

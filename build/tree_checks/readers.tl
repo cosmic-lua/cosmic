@@ -284,7 +284,7 @@ end
 local packagers: {string: string} = {
   ["build/link_resolve.tl"] = "refuses a step into `package.loaded` or `package.preload` when it resolves a name",
   ["build/removed_fix.tl"] = "reads the catalog from `package.loaded`",
-  ["build/sandbox.tl"] = "asks whether the core preloads a module",
+  ["cmd/cosmic/sandbox.tl"] = "asks whether the core preloads a module",
   ["build/test_child.tl"] = "names the modules a test's child has loaded, for the test that asks what a child loaded",
   ["build/test_worker.tl"] = "holds `require` to a test's closure through the searchers and `package.loaded`",
   ["cosmic/store.tl"] = "reads the store's searcher",
@@ -335,7 +335,7 @@ local loaders: {string: string} = {
   ["cosmic/fuzz.tl"] = "the constant chunk `return __cosmic_tc`, the hook a checked run defines",
   ["build/load_module.tl"] = "the named loader: the constant chunk `return require((...))`",
   ["build/lua_tail.tl"] = "the Lua the compiler wrote, loaded in an environment of its own to dump its bytecode or to probe its locals",
-  ["build/sandbox.tl"] = "the script the checker compiled ([`build.standalone`]'s `code`), as the main of a sealed program",
+  ["cmd/cosmic/sandbox.tl"] = "the script the checker compiled ([`build.standalone`]'s `code`), as the main of a sealed program",
   ["build/standalone.tl"] = "the Lua the checker compiled from a file or a `-e` chunk, or kept from such a compile",
   ["build/test_worker.tl"] = "the constant chunk that reads a value's metatable in the form the compiler writes",
   ["build/type_watch.tl"] = "the constant chunk `return __cosmic_tc`, the hook a checked run defines",
