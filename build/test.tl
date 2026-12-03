@@ -169,7 +169,6 @@ local type State = require("build.test_state")
 local logger = require("build.logger")
 local log = logger.log
 local bind = require("build.bind")
-local verb_spec = require("build.verb_spec")
 
 -- A checkout's id and the census's digests are hashed through build.digest,
 -- as build.declared_key's key material is.
@@ -182,8 +181,9 @@ local type Job = State.Job
 local type Unmet = State.Unmet
 
 local record test
-  --- The verb's registration: see build/verb_spec.tl.
-  mut spec: verb_spec.Spec
+  --- Runs `cosmic test` on its arguments, lets the rebuild lock go, and returns its exit status
+  --- ([`cmd/cosmic/test.tl`] registers it).
+  run: function(argv: {string}): integer
   --- How many tests this run ran, and how many it settled from a
   --- verdict that still stood ([`build.test_state`]'s [`Tally`]).
   type Tally = State.Tally
@@ -4293,18 +4293,10 @@ local function run(argv: {string}): integer
   return report(ctx)
 end
 
---- The `test` verb as [`cmd/cosmic/verb_list.tl`] lists it.
-test.spec = {
-  name = "test",
-  guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",
-  tests = { "build.test_test", "build.test_selection_test" },
-  run = function(argv: {string}): integer
-    local code = run(argv)
-    rebuild_lock.release()
-    return code
-  end,
-  bare = false,
-  takes = "exact module names, source paths and directories",
-}
+function test.run(argv: {string}): integer
+  local code = run(argv)
+  rebuild_lock.release()
+  return code
+end
 
 return test
