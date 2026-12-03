@@ -59,6 +59,15 @@
 --- capabilities, as on the loopback. Any process that can connect to it
 --- can send them: keep it where only the daemon and the program's own
 --- user reach it.
+--- A request that has an identity is also made to a host name of the tailnet
+--- (an address, "localhost", one label, a `.ts.net` name, or one of
+--- `hosts`; see [`Web.tailnet`]'s options), or it is 403: a page of another
+--- site cannot use the visitor's identity through a name it controls that
+--- the browser resolves to this node (DNS rebinding). An unsafe request
+--- of such a request must come from this origin, by the `Origin`, `Referer`
+--- and `Sec-Fetch-Site` headers, as [`cosmic.web.csrf`]'s Origin layer says
+--- (`same-site` counts as cross-site: the nodes of a tailnet share a
+--- site); no token is needed, since the identity is not a cookie.
 --- A request whose `X-Forwarded-For` (the last entry, which the daemon
 --- sets) is this node's own address has no identity, as a connection
 --- from it has none: the daemon names the node's owner then, though any
@@ -75,6 +84,7 @@
 local Json = require("cosmic.json")
 local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
+local Csrf = require("cosmic.web.csrf")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Identities = require("cosmic.web.identity")
@@ -133,6 +143,11 @@ local record Tailnet
     --- How long a reply of the daemon is kept for its address, in
     --- nanoseconds (60 seconds); 0 keeps none. A failure is never kept.
     cache_ns?: integer
+    --- Host names besides an address, "localhost", a name of one label (a
+    --- MagicDNS short name) and a `.ts.net` name that a request with an
+    --- identity may be made to, in lowercase; any other 403s. Ignored where
+    --- the app sets `trusted_hosts`, which is checked first.
+    hosts?: {string}
   end
 end
 
@@ -282,6 +297,26 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   end
   -- Peers and strangers apart, so that addresses off the tailnet,
   -- which anyone has many of, never push a peer's reply out.
+  local names: mut {string:boolean} = {}
+  for _, each in ipairs(o.hosts or {}) do
+    if type(each) ~= "string" or each == "" then
+      error("web: tailnet: hosts holds host names", 2)
+    end
+    names[each:lower()] = true
+  end
+  -- Whether the Host a request with an identity was made to is a name of
+  -- this node: DNS rebinding makes a name of another site reach it.
+  local function host_ok(req: Types.Request): boolean
+    if req.app.spec.trusted_hosts ~= nil then return true end
+    local sent = req.host
+    if sent == nil then return false end
+    local parsed = Request.parse_host(sent)
+    if parsed == nil then return false end
+    local host = parsed.host
+    if host:sub(1, 1) == "[" or host:find("^%d+%.%d+%.%d+%.%d+$") ~= nil then return true end
+    return host == "localhost" or names[host] == true or host:find(".", 1, true) == nil or
+      host:find("%.ts%.net$") ~= nil
+  end
   local peers: Cache = { entries = {}, held = 0 }
   local strangers: Cache = { entries = {}, held = 0 }
   local function asked(host: string): (Tailscale.WhoIs | false) | (nil, Failure)
@@ -337,7 +372,8 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     if who == false or who.own then return nil, nil end
     return identity, nil
   end
-  return function(inner: Types.Handler): Types.Handler
+  return function(plain: Types.Handler): Types.Handler
+    local inner = Csrf.middleware{ token = false, strict_same_site = true }(plain)
     return function(req: Types.Request): Types.Response
       local peer = req.raw.peer
       local identity: Tailnet.Identity? = nil
@@ -379,11 +415,15 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       end
       if funneled then req:set(FUNNEL, true) end
       if identity ~= nil then
+        if not host_ok(req) then
+          return Response.problem(403, "this host name is not one of this node's")
+        end
         req:set(IDENTITY, identity)
+        return inner(req)
       elseif required then
         return Response.problem(403, "this is served to the tailnet alone")
       end
-      return inner(req)
+      return plain(req)
     end
   end
 end

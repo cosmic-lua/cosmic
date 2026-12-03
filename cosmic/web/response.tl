@@ -282,32 +282,51 @@ local function absolute_url(target: string): boolean, string
   return true, ""
 end
 
---- A redirect to `location`, 303 See Other by default, which a browser
---- follows with a GET after a POST; `opts.status` may be 301, 302, 303,
---- 307 or 308. The location must be a local path ([`Web.local_path`]) or an
---- absolute http or https URL, or this raises. An absolute URL passes, to
---- any host: a program redirects to one it chose, and takes a target a
---- client sent through [`Web.safe_next`], which accepts a local path alone
---- and is the guard against an open redirect (`next=//evil.com`,
---- `next=https://evil.com`); this raising is only a check of the
---- program's own targets.
---- @param location string Where to
+--- Builds a redirect to `location` after the caller checked it.
+local function redirect_to(name: string, location: string, opts?: Types.ResponseOptions): Types.Response
+  if type(location) ~= "string" then error("web: " .. name .. " takes a string location", 3) end
+  local status = opts and opts.status or 303
+  if REDIRECTS[status] ~= true then
+    error("web: a redirect's status must be 301, 302, 303, 307 or 308, not " .. tostring(status), 3)
+  end
+  return finish({ status = status, headers = { Location = location } }, opts)
+end
+
+--- A redirect to the local path `location` ([`Web.local_path`]), 303 See
+--- Other by default, which a browser follows with a GET after a POST;
+--- `opts.status` may be 301, 302, 303, 307 or 308. Any other target
+--- raises, an absolute URL too: so a client-sent `next` (`next=//evil.com`,
+--- `next=https://evil.com`) cannot make an open redirect through this
+--- function. A target to another origin goes through
+--- [`Web.redirect_external`]; a target a client sent goes through
+--- [`Web.safe_next`] first.
+--- @param location string Where to, a local path
 --- @param opts ResponseOptions | nil Status 303 unless it says
 --- @return Types.Response The response
 function Response.redirect(location: string, opts?: Types.ResponseOptions): Types.Response
   if type(location) ~= "string" then error("web: redirect takes a string location", 2) end
-  local status = opts and opts.status or 303
-  if REDIRECTS[status] ~= true then
-    error("web: a redirect's status must be 301, 302, 303, 307 or 308, not " .. tostring(status), 2)
-  end
   if not Response.local_path(location) then
-    local absolute, why = absolute_url(location)
-    if not absolute then
-      error(("web: redirect to %q: not a local path or an http(s) URL%s"):format(location,
-        if why ~= "" then " (" .. why .. ")" else "" end), 2)
-    end
+    error(("web: redirect to %q: not a local path (use redirect_external for an http(s) URL)")
+        :format(location), 2)
   end
-  return finish({ status = status, headers = { Location = location } }, opts)
+  return redirect_to("redirect", location, opts)
+end
+
+--- A redirect to an absolute http or https URL, to any host: for a target
+--- the program chose, such as an identity provider. Never pass it a
+--- target a client sent: that is an open redirect. Any other target
+--- raises. Status as in [`Web.redirect`].
+--- @param location string Where to, an absolute http(s) URL
+--- @param opts ResponseOptions | nil Status 303 unless it says
+--- @return Types.Response The response
+function Response.redirect_external(location: string, opts?: Types.ResponseOptions): Types.Response
+  if type(location) ~= "string" then error("web: redirect_external takes a string location", 2) end
+  local absolute, why = absolute_url(location)
+  if not absolute then
+    error(("web: redirect_external to %q: not an http(s) URL%s"):format(location,
+      if why ~= "" then " (" .. why .. ")" else "" end), 2)
+  end
+  return redirect_to("redirect_external", location, opts)
 end
 
 --- `input` where it is a local path, else `default`: for a redirect target

@@ -52,6 +52,10 @@
             "app-id": "${{ secrets.APP_ID }}",
             "private-key": "${{ secrets.APP_KEY }}",
             repositories: "cosmic",
+            # The agent runs unsandboxed over text it did not write: it gets
+            # the push and pull request access its job needs and no more.
+            "permission-contents": "write",
+            "permission-pull-requests": "write",
           },
         },
 
