@@ -65,11 +65,12 @@ local function test_options_replace_the_status_and_headers_in_any_case()
   sendable(res)
 end
 
-local function test_redirect_is_a_see_other_to_a_local_path_or_an_http_url()
+local function test_redirect_is_a_see_other_to_a_local_path()
   local res = Response.redirect("/items/7?x=1")
   assert(res.status == 303 and Response.header(res, "Location") == "/items/7?x=1")
   assert(Response.redirect("/a", { status = 308 }).status == 308)
-  assert(Response.redirect("https://example.com/a").status == 303)
+  assert(Response.redirect_external("https://example.com/a").status == 303)
+  assert(Response.redirect_external("http://example.com/a", { status = 307 }).status == 307)
   assert(Response.redirect("/").status == 303)
   sendable(res)
   assert(Test.raises(function() Response.redirect("/a", { status = 200 }) end):find("status", 1, true))
@@ -81,6 +82,19 @@ local function test_redirect_refuses_a_target_that_leaves_the_origin()
       "/a\tb", "https://exam ple.com/" }) do
     local message = Test.raises(function() Response.redirect(bad) end)
     assert(message:find("web: redirect", 1, true), bad .. ": " .. message)
+  end
+end
+
+local function test_redirect_refuses_an_absolute_url_that_redirect_external_takes()
+  for _, url in ipairs({ "https://evil.example/", "http://evil.example/x?y=1", "HTTPS://evil.example/" }) do
+    local message = Test.raises(function() Response.redirect(url) end)
+    assert(message:find("web: redirect", 1, true), url .. ": " .. message)
+    assert(Response.redirect_external(url).headers!["Location"] == url)
+  end
+  for _, bad in ipairs({ "/local", "//evil.com", "javascript:alert(1)", "ftp://example.com/", "",
+      "https://exam ple.com/", "https://a/\r\nSet-Cookie: x=1" }) do
+    local message = Test.raises(function() Response.redirect_external(bad) end)
+    assert(message:find("web: redirect_external", 1, true), bad .. ": " .. message)
   end
 end
 

@@ -592,7 +592,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     for _, name in ipairs(extra) do
       params[#params + 1] = { name = name, value = assert((opts.params or {})[name]) }
     end
-    return Response.redirect(with_query(p.authorization_endpoint, params), { status = 302 })
+    return Response.redirect_external(with_query(p.authorization_endpoint, params), { status = 302 })
   end
 
   --- Trades `code`, of the login under way `entry`, for tokens at `p`:
@@ -733,7 +733,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     -- post_logout_redirect_uri, once a session store keeps what a signed
     -- cookie has no room for.
     if ending ~= nil then
-      return Response.redirect(with_query(ending, {
+      return Response.redirect_external(with_query(ending, {
         { name = "client_id", value = opts.client_id },
         { name = "post_logout_redirect_uri", value = provider_logout },
       }))

@@ -289,6 +289,21 @@ local function sent_bytes(reply: wire.Reply): string
   return sink:result()
 end
 
+--- A head of 64 KiB or more writes the body once, whole, under its
+--- Content-Length: no body byte repeats past it.
+local function test_a_head_over_a_chunk_leaves_the_body_whole()
+  for _, extra in ipairs({ 65000, 65536, 70000, 200000 }) do
+    for _, size in ipairs({ 0, 1, 100000 }) do
+      local body = string.rep("B", size)
+      local text = sent_bytes({ date = DATE, status = 200, headers = { ["X-Big"] = string.rep("h", extra) },
+        body = body })
+      local split = assert(text:find("\r\n\r\n", 1, true))
+      assert(#text - (split + 3) == size, tostring(extra) .. "/" .. tostring(size))
+      assert(text:sub(split + 4) == body)
+    end
+  end
+end
+
 --- A list value is one line per element, in order, under the name as
 --- given; an empty list is none.
 local function test_a_list_header_is_written_one_line_per_element()

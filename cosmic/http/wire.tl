@@ -1065,7 +1065,7 @@ function wire.send(w: Stream.Writer, reply: wire.Reply): wire.Sent
     -- the whole write, and a large body over a slow link would pass it.
     -- The head goes with the body's first slice, in one write.
     local text = if body is string then body else "" end
-    local first = CHUNK - #head
+    local first = math.max(CHUNK - #head, 0)
     local ok, why = w:write(if #text <= first then head .. text else head .. text:sub(1, first) end)
     if not ok then write_why = tostring(why) end
     local from = first + 1

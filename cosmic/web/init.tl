@@ -157,10 +157,13 @@ local record Web
   json: function(value: Json.Value, opts?: Types.ResponseOptions): Types.Response
   --- Makes `body` a plain-text body: see [`Response.text`].
   text: function(body: string, opts?: Types.ResponseOptions): Types.Response
-  --- Redirects, 303 unless told, to a local path or an http(s) URL; any other
-  --- target raises, which keeps a client-sent `next` from an open redirect:
-  --- see [`Response.redirect`].
+  --- Redirects, 303 unless told, to a local path; any other target, an
+  --- absolute URL too, raises, which keeps a client-sent `next` from an open
+  --- redirect: see [`Response.redirect`].
   redirect: function(location: string, opts?: Types.ResponseOptions): Types.Response
+  --- Redirects, 303 unless told, to an absolute http(s) URL the program chose
+  --- (never a client-sent one): see [`Response.redirect_external`].
+  redirect_external: function(location: string, opts?: Types.ResponseOptions): Types.Response
   --- Takes a redirect target a client sent where it is a local path, else a default: see [`Response.safe_next`].
   safe_next: function(input: string?, default: string): string
   --- Whether a text is a path on this origin: see [`Response.local_path`].
@@ -299,6 +302,7 @@ Web.html = Response.html
 Web.json = Response.json
 Web.text = Response.text
 Web.redirect = Response.redirect
+Web.redirect_external = Response.redirect_external
 Web.safe_next = Response.safe_next
 Web.local_path = Response.local_path
 Web.empty = Response.empty
