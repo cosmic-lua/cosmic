@@ -59,7 +59,7 @@
 --- could not be asked or refused, a node that is not running, or an
 --- address or name no node has, 2 a command
 --- line it refuses, 5 a write that failed. Complaints go to standard error as
---- `cosmic: tailscale: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
 local Clock = require("cosmic.clock")
@@ -71,11 +71,11 @@ local Tailscale = require("cosmic.tailscale")
 local Time = require("cosmic.time")
 local bare = require("build.bare")
 local plural = require("build.plural")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic tailscale` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- A file `open` returns: its bytes as they are read, and how many.
   record Opened

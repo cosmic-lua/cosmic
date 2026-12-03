@@ -29,21 +29,21 @@
 --- exit status says how it went: 0 for Lua written (type errors or none), 2 for a command line it refuses, 4 for a syntax
 --- error or a `.d.tl` whose text a build refuses, and 5 for a file it cannot read or write;
 --- after a refusal, or a write that failed, the directory of `-o` must not be used, for an earlier run's files may be in it.
---- Complaints go to standard error as `cosmic: compile: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- Complaints go to standard error as `cosmic: compile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.compile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("build.bare")
 local exit_status = require("build.exit_status")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local type Grammar = require("build.compile_grammar")
 local type Ast = require("lang.ast")
 local type Scopes = require("lang.scopes")
 
 --- The `cosmic compile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` writes: what a test stands in for.
   record Io

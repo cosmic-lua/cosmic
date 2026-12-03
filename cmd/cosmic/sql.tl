@@ -49,7 +49,7 @@ local bare = require("build.bare")
 local clock = require("build.clock")
 local dataset = require("build.dataset")
 local logger = require("build.logger")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local work = require("build.work")
 -- Declares what text this module reads ([`build.code_walk`]'s `markers`): all.
 local _ = require("build.reads.all")
@@ -60,7 +60,7 @@ local log = logger.log
 --- `source`, `open` and `query` are its steps, each testable on its
 --- own.
 local record sql
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where a statement runs.
   record Source

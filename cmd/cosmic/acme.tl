@@ -42,7 +42,7 @@
 --- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 an issue the
 --- server or a challenge refused, or a request that failed, 2 a command
 --- line or a key file it refuses, 5 a write that failed. Complaints go to standard
---- error as `cosmic: acme: ...`. Its `spec` (build/verb_spec.tl) is
+--- error as `cosmic: acme: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is
 --- `bare`.
 
 local Failure = require("cosmic.failure")
@@ -55,11 +55,11 @@ local Http = require("cosmic.http")
 local Key = require("cosmic.key")
 local sys = require("cosmic.sys")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic acme` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes and what it sends: what a test stands
   --- in for.

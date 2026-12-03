@@ -51,11 +51,11 @@ local work = require("build.work")
 
 local logger = require("build.logger")
 local log = logger.log
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("build.plural")
 
 local record refresh
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
 
   --- A release of a dataset, as a file on disk.

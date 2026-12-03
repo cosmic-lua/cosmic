@@ -927,7 +927,7 @@ where the two lock kinds are independent. the SQLite half excludes
 older tools that take only that lock, including a checkout visited
 during a bisect. a child boot proceeds under its parent's handed lock
 only when the handoff names the same device and inode. a verb that
-only reads (`reads` in [`build/verb_spec.tl`]) never waits on either
+only reads (`reads` in [`cmd/cosmic/verb_spec.tl`]) never waits on either
 lock. where another run holds one, the verb rebuilds no tool and
 writes no projection, and reads what is there.
 
@@ -1747,6 +1747,13 @@ cosmic.db, carried.db, build.db, stores/, bin/, core/ and the rebuild
 lock. nothing falls back to a checkout's `o/`, which the build never
 reads.
 
+every verb of `cosmic` is one entry of one table, [`cmd/cosmic/verb_list.tl`]:
+how to load its help (cmd/cosmic/help/<verb>.tl) and its spec
+([`cmd/cosmic/verb_spec.tl`]), with its place in `cosmic help`. a verb's
+code is cmd/cosmic/<verb>.tl. a library the tool also uses, such as
+build/test.tl or build/embed.tl, stays in build/ and gives the verb a
+`run`; the verb's spec alone is in cmd/cosmic/.
+
 a module path is singular: [`cosmic.doc`], not `cosmic.docs`. a module
 that grows past one file becomes a directory of the same name, so the
 rule reaches those directories too. a CLI verb is an exception, as in
@@ -1896,7 +1903,8 @@ in [roadmap.md](roadmap.md).
 [`build/test_key.tl`]: ../build/test_key.tl
 [`build/test_worker.tl`]: ../build/test_worker.tl
 [`build/vendor.tl`]: ../build/vendor.tl
-[`build/verb_spec.tl`]: ../build/verb_spec.tl
+[`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
+[`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
 [`build/zig.tl`]: ../build/zig.tl
 [`build/zig_fetch.tl`]: ../build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin

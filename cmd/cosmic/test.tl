@@ -2,10 +2,10 @@
 --- store, coverage and the doctests share.
 
 local test = require("build.test")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
 end
 

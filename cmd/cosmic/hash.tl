@@ -10,7 +10,7 @@
 --- the verdict: 0 all well, 1 a check failed or a listed file could not
 --- be read, 2 a command line it refused, 5 a file to hash or a sums file it
 --- cannot use, or a failed write to standard output. Complaints go to standard
---- error as `cosmic: hash: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- error as `cosmic: hash: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
 --- `check` differs from GNU's in three ways. A line it cannot read (a
 --- BSD `SHA256 (file) = hex` line, a one-space separator, a bad escape)
@@ -34,11 +34,11 @@ local Hash = require("cosmic.hash")
 local Stream = require("cosmic.stream")
 local bare = require("build.bare")
 local plural = require("build.plural")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic hash` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io

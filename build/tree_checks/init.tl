@@ -93,7 +93,6 @@ end
 
 --- What [`tree_checks.run`] passes each check besides the databases.
 local record Given
-  quickstart: string?
   extra: {{string}}?
   help: {string: string}?
   read: {string: tree_checks.Plurals}?
@@ -134,9 +133,6 @@ local checks: {Check} = {
   { name = "unnamed types", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.unnamed_types(on)
   end },
-  { name = "verbs", run = function(on: Build, _s: Build, g: Given): {string}
-    return tree_docs.verbs(on, g.quickstart)
-  end },
   { name = "docs queries", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.queries(on)
   end },
@@ -154,7 +150,7 @@ local checks: {Check} = {
 --- The names of [`checks`] in the order their lines are printed, whichever process ran each.
 local printed <const>: {string} = { "text readers", "image_hash readers", "unnamed types", "doc anchors",
   "compiler readers", "build directory", "stand-ins", "docs queries", "quieted", "restricted", "declarations",
-  "verbs", "rendered docs", "doc references", "public docs", "plurals" }
+  "rendered docs", "doc references", "public docs", "plurals" }
 
 --- What one copy of [`run`]'s fan holds beyond the process it was forked from, as [`fanout.copies`] counts it: its own
 --- connections to the projection and what its checks read of it.
@@ -172,10 +168,10 @@ local run_copy_bytes <const> = 256 * 1024 * 1024
 --- @param reopen where given, opens `db` and `carried` again for a copy of the process ([`build.compile_fanout`]), which
 ---   cannot use the process's own connections: the checks then run in copies, each its share, and a copy that does not
 ---   end well leaves its checks to the process. The lines are the same either way.
-function tree_checks.run(db: Build, quickstart: string?, extra?: {{string}}, carried?: Build,
+function tree_checks.run(db: Build, extra?: {{string}}, carried?: Build,
                          help?: {string: string}, read?: {string: tree_checks.Plurals},
                          reopen?: function(): Build?, Build?): {string}
-  local given: Given = { quickstart = quickstart, extra = extra, help = help, read = read }
+  local given: Given = { extra = extra, help = help, read = read }
   local by_name: mut {string: Check} = {}
   for _, check in ipairs(checks) do
     by_name[check.name] = check
@@ -380,11 +376,6 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     findings[#findings + 1] = "tree checks: " .. projection_trouble
     return { lines = findings, sink = sink }
   end
-  local guide, guide_trouble = Fs.read(root .. "/doc/guides/quickstart.md")
-  if guide == nil then
-    local said = "tree checks: " .. tostring(guide_trouble)
-    findings[#findings + 1] = said
-  end
   local paths = build_paths.resolve(root)
   -- Kept on disk while the checks run, for the copies that run them to open too.
   local carried, carried_trouble = docs_checks.carried(paths.projection, paths.docs_check, true)
@@ -406,7 +397,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     return projection, shown
   end
   local ran, found = pcall(function(): {string}
-    return tree_checks.run(db, guide, nil, carried, help, given.plurals, reopen)
+    return tree_checks.run(db, nil, carried, help, given.plurals, reopen)
   end)
   if carried ~= nil then
     local _, _ = carried:close()

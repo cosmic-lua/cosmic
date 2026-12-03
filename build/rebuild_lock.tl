@@ -18,7 +18,7 @@
 --- fixed `.building` name ([`writer.write_result`], [`writer.carried`]),
 --- which the other removes and writes into under it.
 ---
---- A verb that only reads ([`verb_spec.Spec`]'s `reads`: `docs`, `uses`,
+--- A verb that only reads ([`cmd/cosmic/verb_spec.tl`]'s `reads`: `docs`, `uses`,
 --- `db`, `todos`, `bom`, `help`, `cosmic lsp`) never waits for it. Where
 --- another run holds it, such a verb rebuilds no stale tool and writes
 --- no projection ([`rebuild_lock.try_hold`]): it says so once and goes on
@@ -499,7 +499,7 @@ end
 
 --- Holds the rebuild lock of `root` as `role` as [`rebuild_lock.hold`]
 --- does, but waits for no other run: what a verb that only reads
---- ([`verb_spec.Spec`]'s `reads`) asks before a write its lookup would
+--- ([`cmd/cosmic/verb_spec.tl`]'s `reads`) asks before a write its lookup would
 --- make under the lock, which it leaves unmade rather than wait. Returns
 --- as `hold` does where this process holds the lock, and nil and ""
 --- where another run holds it, having said so for `what`
