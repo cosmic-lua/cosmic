@@ -69,7 +69,7 @@ verb_list.loads = {
   refresh = function(): verb_spec.Spec return require("cmd.cosmic.refresh").spec end,
   release = function(): verb_spec.Spec return require("cmd.cosmic.release").spec end,
   sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
-  agent = function(): verb_spec.Spec return require("build.agent").spec end,
+  agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,
 }
 
 verb_list.commands = {

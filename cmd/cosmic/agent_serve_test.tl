@@ -1,8 +1,8 @@
---- The page of `cosmic agent serve` ([`build.agent_serve`]): who may open it,
+--- The page of `cosmic agent serve` ([`cmd.cosmic.agent_serve`]): who may open it,
 --- what a command must come with, and what a page that loads late is given.
 
 local Json = require("cosmic.json")
-local Serve = require("build.agent_serve")
+local Serve = require("cmd.cosmic.agent_serve")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
 
