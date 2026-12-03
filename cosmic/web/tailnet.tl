@@ -85,6 +85,7 @@ local Json = require("cosmic.json")
 local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
 local Csrf = require("cosmic.web.csrf")
+local Origin = require("cosmic.web.origin")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Identities = require("cosmic.web.identity")
@@ -373,7 +374,19 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     return identity, nil
   end
   return function(plain: Types.Handler): Types.Handler
-    local inner = Csrf.middleware{ token = false, strict_same_site = true }(plain)
+    -- Through Serve the app sees http where the browser used https, so a
+    -- browser's own Origin is taken by its host, whatever the scheme; the
+    -- Sec-Fetch-Site of such a request still must not be another site.
+    local function same_host(req: Types.Request): boolean
+      local from = req.headers["origin"]
+      local site = req.headers["sec-fetch-site"]
+      if from == nil or (site ~= nil and site:lower() ~= "same-origin") then return false end
+      local normal = Origin.normalize(from)
+      local here = Origin.of_request(req)
+      if normal == nil or here == nil then return false end
+      return normal:gsub("^https?://", "") == here:gsub("^https?://", "")
+    end
+    local inner = Csrf.middleware{ token = false, strict_same_site = true, exempt = same_host }(plain)
     return function(req: Types.Request): Types.Response
       local peer = req.raw.peer
       local identity: Tailnet.Identity? = nil
