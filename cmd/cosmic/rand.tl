@@ -33,7 +33,7 @@
 --- data for a pipe. Exit 0 is ok, 2 a command line it refuses, 5 a file it
 --- cannot read, a request it cannot meet, a failed write to standard
 --- output or the operating system's entropy source failing. Complaints go to standard
---- error as `cosmic: rand: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- error as `cosmic: rand: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
 --- UUIDs. Version 4 is 122 bits of entropy. Version 7 (RFC 9562) is the
 --- Unix time in milliseconds from [`cosmic.clock`], then the rest from
@@ -63,12 +63,12 @@ local Rand = require("cosmic.rand")
 local type Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("build.plural")
 
 --- The `cosmic rand` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads, writes and draws: what a test stands in for.
   record Io

@@ -49,7 +49,7 @@ local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Stream = require("cosmic.stream")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("build.plural")
 
 --- The `cosmic codec` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -77,7 +77,7 @@ local record verb
   interface Coder is Stream.Transform
   end
 
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io

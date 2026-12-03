@@ -23,13 +23,13 @@ local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("build.plural")
 local String = require("cosmic.string")
 
 --- The `cosmic archive` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io

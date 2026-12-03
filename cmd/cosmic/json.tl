@@ -19,7 +19,7 @@
 --- there, 2 a command line, 5 a file or a text it cannot read. Complaints
 --- go to standard error, as every verb's do, a missing place named by
 --- its JSON Pointer as [`Json.get`] names it. Its `spec`
---- (build/verb_spec.tl) is `bare`.
+--- (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
 --- A JSON `null` is a value here, not an absence: `--exists` is true of a
 --- key whose value is `null`, and a path through one fails for what it
@@ -31,12 +31,12 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local json_query = require("cmd.cosmic.json_query")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("build.plural")
 
 --- The `cosmic json` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io

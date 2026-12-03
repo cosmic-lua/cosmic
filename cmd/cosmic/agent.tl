@@ -83,7 +83,7 @@
 --- failed turn, and say why on standard error or in its end event), 2 a command line it refuses or a session
 --- it cannot start (no credential, no such session). Complaints go to
 --- standard error as `cosmic: agent: ...`. Its `spec`
---- (build/verb_spec.tl) is `bare`.
+--- (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
@@ -119,11 +119,11 @@ local Sqlite = require("cosmic.sqlite")
 local Url = require("cosmic.url")
 local TermRelay = require("cosmic.sandbox.term_relay")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
 
   --- A hold of the signals over one turn.

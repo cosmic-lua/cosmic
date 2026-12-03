@@ -7,17 +7,17 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the report. Exit 0 is ok, 2 a command line it
 --- refuses, 5 a file it cannot read, one that is not a profile, or a write that failed. Complaints go to standard
---- error as `cosmic: profile: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
+--- error as `cosmic: profile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("build.bare")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic profile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
 
   --- One `sample` line: the frames from the outermost (the spans open first, each `[name]`), the innermost Lua

@@ -87,11 +87,11 @@ local connect_client = require("build.sandbox_connect")
 local plural = require("build.plural")
 local standalone = require("build.standalone")
 local TermRelay = require("cosmic.sandbox.term_relay")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
   --- Where `run` complains and starts: what a test stands in for.
   record Io

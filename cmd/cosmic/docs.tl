@@ -11,11 +11,11 @@ local clock = require("build.clock")
 local docs = require("build.docs")
 local logger = require("build.logger")
 local narrow = require("build.narrow")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
 local record docs_verb
-  --- The verbs' registrations: see build/verb_spec.tl.
+  --- The verbs' registrations: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
   uses_spec: verb_spec.Spec
 end

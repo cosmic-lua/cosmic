@@ -426,7 +426,7 @@ local function thing(word: string): string
     "--- Reads.\nfunction thing.read(): string\n  local text, why = Fs.read(\"x\") if text == nil then return tostring(why) end return text\nend\n\nreturn thing\n"
 end
 
---- A verb that only reads ([`verb_spec.Spec`]'s `reads`) finishes while
+--- A verb that only reads ([`cmd/cosmic/verb_spec.tl`]'s `reads`) finishes while
 --- another run holds the checkout's rebuild lock, as `cosmic test` does
 --- for its whole run, and while that run holds the working database's
 --- write lock too, as its build does: it waits for neither, and reads

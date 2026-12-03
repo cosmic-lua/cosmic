@@ -17,7 +17,7 @@ local logger = require("build.logger")
 local type Doc = require("cosmic.doc")
 local type Failure = require("cosmic.failure")
 local type raw_store = require("cosmic.internal.store")
-local type verb_spec = require("build.verb_spec")
+local type verb_spec = require("cmd.cosmic.verb_spec")
 local type flags = require("cosmic.flags")
 local type standalone_type = require("build.standalone")
 local type tree_type = require("build.tree")
@@ -191,7 +191,7 @@ those up is the author's judgement, not the tool's.]]
 
 --- What each verb's own text says of its command line, after its
 --- options: what it takes and how it ends, from the verb's spec
---- (build/verb_spec.tl) and wrapped here.
+--- (cmd/cosmic/verb_spec.tl) and wrapped here.
 --- @param verb the verb's name
 --- @param spec the verb's spec, or nil for a verb that has none (a file
 ---   run, `--standalone`, `-e`, `--version`)
@@ -1355,8 +1355,8 @@ function Dispatch.main(argv: {string}): integer
   -- nor cmd.cosmic.cli (build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
   -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
-  local load_command = require("cmd.cosmic.verb_list").commands[verb]
-  local command = if chosen ~= nil and load_command ~= nil then load_command() else nil end
+  local entry = require("cmd.cosmic.verb_list").verbs[verb]
+  local command = if chosen ~= nil and entry ~= nil then entry.command() else nil end
   local options = if chosen ~= nil and command ~= nil then command.spec or {} else {} end -- checked: literal_needs_type
   -- A subcommand typed by no word (`fetch`'s `get`) runs for a line that names none, so its options are the verb's.
   local default_sub: string? = nil

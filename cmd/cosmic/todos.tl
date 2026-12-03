@@ -1,10 +1,10 @@
 --- The `todos` verb's registration: the command line and listing are [`build.todos`]'s `run`, which its tests call.
 
 local todos = require("build.todos")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
 end
 

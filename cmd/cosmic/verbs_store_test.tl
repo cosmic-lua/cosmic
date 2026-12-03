@@ -298,7 +298,7 @@ local function test_help_of_test_leads_with_writing_one(tmp: string)
   assert(caching < assert(out:find("COSMIC_TREE", 1, true), out), out)
 end
 
---- What each verb's spec says of it (build/verb_spec.tl) is what `cosmic
+--- What each verb's spec says of it (cmd/cosmic/verb_spec.tl) is what `cosmic
 --- help <verb>` prints: what it takes, and how a bare verb exits.
 local function test_help_prints_what_each_spec_says(tmp: string)
   for _, spec in ipairs(verb_list.specs()) do
