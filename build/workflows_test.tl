@@ -152,6 +152,26 @@ local function action_paths(): {string}
   return paths
 end
 
+--- An App token a job mints names its permissions: with none, it carries
+--- every one the installation has, in the hands of whatever the job runs.
+local function test_an_app_token_names_its_permissions()
+  local seen = 0
+  for path, text in pairs(flow_workflows()) do
+    local from = 1
+    while true do
+      local at = text:find("create-github-app-token@", from, true)
+      if at == nil then break end
+      local block = text:match("^[^\n]*\n%s*with:%s*(%b{})", at)
+      assert(block ~= nil, path .. ": a create-github-app-token step with no `with` block")
+      assert(block:find('"permission-', 1, true) ~= nil,
+        path .. ": a create-github-app-token step names no permission-* input")
+      seen = seen + 1
+      from = at + 1
+    end
+  end
+  assert(seen > 0, "no create-github-app-token step found")
+end
+
 local function test_flow_workflows_keep_to_the_shared_subset()
   local count = 0
   for path, text in pairs(flow_workflows()) do

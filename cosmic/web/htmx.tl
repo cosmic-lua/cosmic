@@ -435,7 +435,8 @@ function Htmx.redirect_to(req: Types.Request, url: string | Html.SafeUrl): (Type
   if seen.active and not seen.boosted then
     return Htmx.apply(Response.empty(200), { redirect = Html.trust_url(target) })
   end
-  match pcall(Response.redirect, target) do
+  local redirect = if Response.local_path(target) then Response.redirect else Response.redirect_external end
+  match pcall(redirect, target) do
   | (true, made) then return made
   | (false, _) then return nil, Failure.new("htmx: redirect is not a path or an http(s) URL")
   end

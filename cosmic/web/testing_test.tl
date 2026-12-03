@@ -118,7 +118,7 @@ local function test_redirects_are_followed_when_asked_with_the_methods_rule()
     end),
     Web.get("/loop", function(_req: Web.Request): Web.Response return Web.redirect("/loop") end),
     Web.get("/abs", function(_req: Web.Request): Web.Response
-      return Web.redirect("https://example.com/done?x=1")
+      return Web.redirect_external("https://example.com/done?x=1")
     end),
   } }
   local client = Web.test_client(app)

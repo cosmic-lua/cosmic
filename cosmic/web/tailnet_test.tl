@@ -67,6 +67,9 @@ local function app_of(seen: Seen, opts: Web.TailnetOptions): Web.App
         return Web.text(who.login_name .. " " .. who.display_name .. " " .. who.source .. " " ..
             (if node ~= nil then node.name else "-" end) .. " tagged=" .. tostring(who.tagged))
       end),
+      Web.post("/act", function(_: Web.Request): Web.Response
+        return Web.text("done")
+      end),
       Web.get("/admin", function(_: Web.Request): Web.Response
         return Web.text("the switches")
       end, { middleware = { Web.require_cap("example.com/cap/admin") } }),
@@ -95,6 +98,49 @@ local function test_a_peer_is_its_user_and_a_capability_opens_what_needs_it()
   local refused = client:get("/admin", { peer = db })
   assert(refused.status == 403, tostring(refused.status))
   assert(refused.body:find("example.com/cap/admin", 1, true) ~= nil, refused.body)
+end
+
+--- A name of another site that the browser resolves to this node (DNS
+--- rebinding) does not borrow the visitor's identity; the node's own names do.
+local function test_a_host_of_another_site_is_refused_for_an_identified_peer()
+  local seen = new_seen()
+  local client = Web.test_client(app_of(seen, { whois = stand_in(seen), hosts = { "wiki.example.com" } }))
+  local will = Net.tcp("100.64.0.2", 50123)
+  for _, host in ipairs({ "evil.example", "evil.example:8080", "laptop.tail1234.ts.net.evil.example",
+      "100.64.0.2.evil.example" }) do
+    assert(client:get("/", { peer = will, headers = { host = host } }).status == 403, host)
+  end
+  for _, host in ipairs({ "laptop", "laptop.tail1234.ts.net", "LAPTOP.tail1234.ts.net:8080",
+      "100.64.0.1:8080", "[fd7a::1]:8080", "localhost", "wiki.example.com" }) do
+    assert(client:get("/", { peer = will, headers = { host = host } }).status == 200, host)
+  end
+  local strict = Web.test_client(app_of(seen, { whois = stand_in(seen) }))
+  assert(strict:get("/", { peer = will, headers = { host = "wiki.example.com" } }).status == 403)
+end
+
+--- An unsafe request an identified peer's browser sends from another
+--- origin or site is refused; one from this origin, or from no browser, goes on.
+local function test_a_cross_site_post_does_not_borrow_the_identity()
+  local seen = new_seen()
+  local client = Web.test_client(app_of(seen, { whois = stand_in(seen) }))
+  local will = Net.tcp("100.64.0.2", 50123)
+  local function post(headers: {string:string}): integer
+    return client:post("/act", { peer = will, headers = headers }).status
+  end
+  assert(post({}) == 200)
+  assert(post({ origin = "http://testserver" }) == 200)
+  assert(post({ ["sec-fetch-site"] = "same-origin" }) == 200)
+  assert(post({ origin = "https://testserver", ["sec-fetch-site"] = "same-origin" }) == 200, "Serve's https")
+  assert(post({ origin = "https://testserver" }) == 200)
+  assert(post({ origin = "https://testserver:8443" }) == 403)
+  assert(post({ origin = "https://evil.example" }) == 403)
+  assert(post({ origin = "null" }) == 403)
+  assert(post({ ["sec-fetch-site"] = "cross-site" }) == 403)
+  assert(post({ ["sec-fetch-site"] = "same-site" }) == 403)
+  assert(client:get("/", { peer = will, headers = { origin = "https://evil.example" } }).status == 200)
+  local open = Web.test_client(app_of(seen, { whois = stand_in(seen), required = false }))
+  assert(open:post("/act", { peer = Net.tcp("192.0.2.7", 1),
+    headers = { origin = "https://evil.example" } }).status == 200, "no identity, nothing to borrow")
 end
 
 --- An address that is no peer's is refused, unless `required` is false;
