@@ -433,9 +433,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
   }
 
   sqlite3_initialize();
-  if (cosmic_crypto_init() != 0) {
-    return complain("the crypto library would not start", NULL);
-  }
+  cosmic_crypto_init();
 
   struct cosmic_artifact artifact;
   const char *adoption_error = NULL;

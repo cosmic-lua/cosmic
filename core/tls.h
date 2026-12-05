@@ -1,4 +1,4 @@
-/* TLS for [`cosmic.net`], over mbedtls: a server's configuration of
+/* TLS for [`cosmic.net`], over AWS-LC's libssl: a server's configuration of
  * certificates and keys, under its TLS listeners; a client's of the
  * roots it verifies a server against, under [`Net.connect`]'s `tls`;
  * and a session of either over one socket. */

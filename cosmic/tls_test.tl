@@ -52,6 +52,8 @@ local function test_a_load_refuses_what_cannot_be_served_and_keeps_what_it_had()
     { ["no pair"] = {} },
     { ["is not the certificate's"] = { { cert = fixture("a.pem"), key = fixture("b.key") } } },
     { ["pair 1's key"] = { { cert = fixture("a.pem"), key = "not a key" } } },
+    -- Refused, not asked a password for.
+    { ["pair 1's key"] = { { cert = fixture("a.pem"), key = fixture("a-encrypted.key") } } },
     { ["tls: pair 2: tls: the certificate"] = { a, { cert = "not a certificate", key = fixture("a.key") } } },
     { ["has expired"] = { { cert = fixture("c.pem"), key = fixture("a.key") } } },
     { ["is not valid yet"] = { { cert = fixture("e.pem"), key = fixture("a.key") } } },
@@ -171,9 +173,8 @@ end
 
 --- A client's session to an IP address, that trusts the self-issued `d.pem`
 --- (for `localhost` alone) as a root, is refused the server's `d.pem`: it
---- names no address. mbedtls calls the session's verify callback for a
---- certificate it finds among the roots too, which refuses it, whether a
---- read, a write or the handshake drives the handshake. The two ends talk over a socket pair in this one
+--- names no address, whether a read, a write or the handshake drives
+--- the handshake. The two ends talk over a socket pair in this one
 --- thread, each a step at a time.
 local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_read_too()
   local raw = require("cosmic.internal.tls")
@@ -203,7 +204,7 @@ local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_rea
       end
       if stop == raw.FAILED then break end
     end
-    assert(stop == raw.FAILED and why:find("does not match with the expected CN", 1, true) ~= nil, first .. ": " .. why)
+    assert(stop == raw.FAILED and why:find("does not match the address asked for", 1, true) ~= nil, first .. ": " .. why)
     assert(sys.close(near) and sys.close(far))
   end
 end

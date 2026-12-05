@@ -20,7 +20,8 @@
  * needs -- ECDHE key agreement, ECDSA and RSA (PKCS#1 v1.5 and PSS)
  * signature verification, AES-GCM and ChaCha20-Poly1305 record
  * protection, the TLS 1.2 PRF and TLS 1.3 HKDF key schedules -- with
- * randomness from the OS (crypto.c's mbedtls_psa_external_get_random)
+ * randomness from an external generator (which the core no longer
+ * defines: nothing in the core links Mbed TLS any more)
  * rather than the library's own entropy and DRBG modules. cosmic.key
  * (core/sign.c) also generates P-256 keys and signs with them by
  * deterministic ECDSA, from the same ECC and ECDSA flags, and generates
