@@ -538,7 +538,21 @@ static CURLcode use_roots (CURL *easy, void *ssl_ctx, void *data) {
 static const char *http_ready (lua_State *L) {
   if (shared_multi != NULL) return NULL;
   if (!curl_ready) {
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+    /* curl's TLS backend opens the file named by SSLKEYLOGFILE, in its
+     * global init and nowhere else, and logs every session secret to
+     * it. A program that inherits the variable must not leak its
+     * connections that way, so curl starts without it and the variable
+     * is put back for the children this program starts; where there is
+     * no memory to keep a copy, it stays unset. */
+    const char *keylog = getenv("SSLKEYLOGFILE");
+    char *kept = keylog != NULL ? strdup(keylog) : NULL;
+    if (keylog != NULL) unsetenv("SSLKEYLOGFILE");
+    CURLcode started = curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (kept != NULL) {
+      setenv("SSLKEYLOGFILE", kept, 1);
+      free(kept);
+    }
+    if (started != CURLE_OK) {
       return "curl_global_init failed";
     }
     curl_ready = 1;
