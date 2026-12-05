@@ -37,6 +37,8 @@
 #include <sys/socket.h>
 #include <string.h>
 
+#include <openssl/rand.h>
+
 #include "check.h"
 #include "fault.h"
 #include "fail.h"
@@ -144,6 +146,62 @@ void cosmic_free (void *block) {
   free(h);
 }
 
+/* ---- AWS-LC's heap (vendor/aws-lc/crypto/mem.c) --------------------- */
+
+/* AWS-LC allocates through OPENSSL_malloc and its kin, which call these
+ * four where they are defined (the library declares them weak) in place
+ * of libc. Defined here, in this core alone, they put every block the
+ * library allocates on the counted heap: a walk of `fail_allocations`
+ * refuses the library's allocations too, and c_heap counts them. The
+ * library's contract: the free zeroes the block, it is never given
+ * NULL, and none of the four calls back into the library. A realloc
+ * moves a block by allocating, copying and freeing, so the old block is
+ * zeroed too. */
+
+static void zero (void *block, size_t size) {
+  volatile unsigned char *byte = block;
+  while (size-- > 0) *byte++ = 0;
+}
+
+/* AWS-LC allocates a thread's generator state on its first draw and
+ * keeps it until the thread ends, and it aborts when that allocation is
+ * refused. A draw before a count is armed or a heap is read makes the
+ * state first, so no walk refuses it and no count sees it come. */
+static void settle_library (void) {
+  static int settled;
+  if (settled) return;
+  uint8_t byte;
+  RAND_bytes(&byte, 1);
+  settled = 1;
+}
+void *OPENSSL_memory_alloc (size_t size);
+void OPENSSL_memory_free (void *block);
+size_t OPENSSL_memory_get_size (void *block);
+void *OPENSSL_memory_realloc (void *block, size_t size);
+
+void *OPENSSL_memory_alloc (size_t size) {
+  return cosmic_malloc(size);
+}
+
+size_t OPENSSL_memory_get_size (void *block) {
+  return ((block_header *)block - 1)->size;
+}
+
+void OPENSSL_memory_free (void *block) {
+  zero(block, OPENSSL_memory_get_size(block));
+  cosmic_free(block);
+}
+
+void *OPENSSL_memory_realloc (void *block, size_t size) {
+  if (block == NULL) return cosmic_malloc(size);
+  void *moved = cosmic_malloc(size);
+  if (moved == NULL) return NULL;
+  size_t old = OPENSSL_memory_get_size(block);
+  memcpy(moved, block, old < size ? old : size);
+  OPENSSL_memory_free(block);
+  return moved;
+}
+
 /* ---- fault points (core/fault.h) ----------------------------------- */
 
 static struct {
@@ -171,6 +229,7 @@ bool cosmic_fault (const char *point) {
 static int testing_fail_allocations (lua_State *L) {
   lua_Integer after = luaL_checkinteger(L, 1);
   luaL_argcheck(L, after >= 0, 1, "a count of allocations is not negative");
+  settle_library();
   if (!allocator.installed) {
     allocator.real = lua_getallocf(L, &allocator.real_ud);
     allocator.installed = 1;
@@ -303,6 +362,7 @@ static int testing_open_statements (lua_State *L) {
 
 /* c_heap(): the bytes, then the blocks, live on the core's own C heap. */
 static int testing_c_heap (lua_State *L) {
+  settle_library();
   lua_pushinteger(L, (lua_Integer)c_heap.bytes);
   lua_pushinteger(L, (lua_Integer)c_heap.blocks);
   return 2;

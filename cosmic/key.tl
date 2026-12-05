@@ -200,9 +200,10 @@ local class Secret
   --- section 3.4; a DER signature, as X.509 takes one, is the same two
   --- integers in an ASN.1 SEQUENCE); for RSA, the RSASSA-PKCS1-v1_5
   --- signature of its SHA-256 (RFC 8017 section 8.2), as many bytes as
-  --- the modulus. Raises for an X25519 key, which signs nothing, and when
-  --- the system's entropy source fails: AWS-LC draws each P-256 nonce
-  --- and blinds its work on an RSA secret with random values.
+  --- the modulus. Raises for an X25519 key, which signs nothing. AWS-LC
+  --- draws each P-256 nonce and blinds its work on an RSA secret with
+  --- random values, and ends the process when the system's entropy source
+  --- fails.
   ---
   ---     local signature = key:sign("message")
   function sign(self, message: string): string
@@ -311,7 +312,8 @@ end
 --- A new key of `alg`, drawn from the system's entropy. An RSA key is
 --- of `opts.bits`, and drawing one takes a while, up to seconds for 4096
 --- bits. Raises on an algorithm or bits not listed, and when the entropy
---- source fails.
+--- source fails for an Ed25519 or X25519 key; for a P-256 or RSA key,
+--- AWS-LC ends the process instead.
 ---
 ---     local key = Key.generate("ed25519")
 ---     local big = Key.generate("rsa", { bits = 4096 })

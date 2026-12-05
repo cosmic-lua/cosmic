@@ -1,5 +1,5 @@
 /* Authenticated encryption of whole strings and X25519 key agreement,
- * over the vendored mbedtls through its PSA API. */
+ * over the vendored AWS-LC. */
 
 #ifndef COSMIC_CIPHER_H
 #define COSMIC_CIPHER_H

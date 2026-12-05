@@ -191,46 +191,6 @@ const own_warnings = [_][]const u8{
 const debug_dir = "-fdebug-compilation-dir=.";
 const own_c = [_][]const u8{ "-std=c11", debug_dir } ++ own_warnings;
 
-/// mbedtls's compile-time configuration, which is
-/// [`core/mbedtls_cosmic_config.h`] and nothing else: that header is named
-/// as both configuration files the library reads (tf-psa-crypto's and
-/// mbedtls's own), and no `MBEDTLS_` or `PSA_WANT_` macro is passed on a
-/// command line. Every file that includes the library's headers -- the
-/// crypto subtree, the TLS and X.509 layer, curl's mbedtls backend and
-/// the core's own C -- is compiled with exactly these flags, so none of
-/// them can see a struct laid out differently from the one the library
-/// was built with. Its directory is named by its contents, so an edit to
-/// it compiles again every file given that directory: mbedtls, curl and
-/// the core's own C ([`vendorLibraries`], [`core`]).
-const mbedtls_config = [_][]const u8{
-    "-DTF_PSA_CRYPTO_CONFIG_FILE=\"mbedtls_cosmic_config.h\"",
-    "-DMBEDTLS_CONFIG_FILE=\"mbedtls_cosmic_config.h\"",
-};
-
-/// The TLS 1.2/1.3 client and server and X.509 chain sources under
-/// mbedtls's own `library/`. The server sources serve [`cosmic.net`]'s TLS
-/// listeners (core/tls.c). Session-cache/ticket/cookie, DTLS, CRL and
-/// certificate-writing sources are left out: nothing here resumes from a
-/// ticket or writes a certificate.
-/// `ssl_msg.c`, which reads <arm_neon.h> where the rest do not, is listed
-/// beside them in [`vendorLibraries`].
-const mbedtls_tls_sources = [_][]const u8{
-    "ssl_tls.c",
-    "ssl_ciphersuites.c",
-    "ssl_client.c",
-    "ssl_tls12_client.c",
-    "ssl_tls13_client.c",
-    "ssl_tls12_server.c",
-    "ssl_tls13_server.c",
-    "ssl_tls13_generic.c",
-    "ssl_tls13_keys.c",
-    "error.c",
-    "version.c",
-    "x509.c",
-    "x509_crt.c",
-    "x509_oid.c",
-};
-
 /// c-ares's sources that hold code on at least one target here. Its own
 /// thread support (CARES_THREADS) is never built -- the core drives one
 /// poll loop itself -- so the event-thread backends under event/ (epoll,
@@ -460,31 +420,6 @@ const curl_sources = [_][]const u8{
     "vtls/x509asn1.c",
     "ws.c",
 };
-
-/// Where the crypto library's headers are, under its `tf-psa-crypto`.
-const crypto_include_dirs = [_][]const u8{
-    "include",             "core",     "drivers/builtin/include",
-    "drivers/builtin/src", "dispatch", "utilities",
-    "platform",            "extras",
-};
-
-/// Those of [`crypto_include_dirs`] that hold the crypto library's public
-/// headers, all that curl reads of it.
-const crypto_public_dirs = [_][]const u8{ "include", "drivers/builtin/include" };
-
-/// What the core's own C reads of the crypto library: its public headers.
-const crypto_core_dirs = crypto_public_dirs;
-
-/// `names`, directories under `crypto`, the library's `tf-psa-crypto`.
-fn cryptoIncludes(
-    b: *std.Build,
-    crypto: std.Build.LazyPath,
-    comptime names: []const []const u8,
-) [names.len]std.Build.LazyPath {
-    var dirs: [names.len]std.Build.LazyPath = undefined;
-    for (&dirs, names) |*dir, name| dir.* = crypto.path(b, name);
-    return dirs;
-}
 
 const core_sources = [_][]const u8{
     "assertions.c",
@@ -774,7 +709,6 @@ pub fn build(b: *std.Build) void {
     const miniz = patched(b, trees, "miniz");
     const monocypher = patched(b, trees, "monocypher");
     const nanopb = patched(b, trees, "nanopb");
-    const mbedtls = patched(b, trees, "mbedtls");
     const bzip2 = patched(b, trees, "bzip2");
     const xz = patched(b, trees, "xz");
     const zstd = patched(b, trees, "zstd");
@@ -790,18 +724,14 @@ pub fn build(b: *std.Build) void {
     // The patched copies land in the build directory's vendor/.
     const vendored = b.step("vendor", "write the patched vendor trees");
     for ([_]struct { []const u8, std.Build.LazyPath }{
-        .{ "lua", lua },       .{ "sqlite", sqlite },
-        .{ "miniz", miniz },   .{ "mbedtls", mbedtls },
-        .{ "bzip2", bzip2 },   .{ "xz", xz },
-        .{ "cares", cares },   .{ "curl", curl },
-        .{ "yyjson", yyjson }, .{ "sqlite-ext", sqlite_ext },
-        .{ "zstd", zstd },
-        .{ "expat", expat },
-        .{ "monocypher", monocypher },
-        .{ "nanopb", nanopb },
-        .{ "simdutf", simdutf },
-        .{ "sha1dc", sha1dc },
-        .{ "mimalloc", mimalloc },
+        .{ "lua", lua },               .{ "sqlite", sqlite },
+        .{ "miniz", miniz },           .{ "bzip2", bzip2 },
+        .{ "xz", xz },                 .{ "cares", cares },
+        .{ "curl", curl },             .{ "yyjson", yyjson },
+        .{ "sqlite-ext", sqlite_ext }, .{ "zstd", zstd },
+        .{ "expat", expat },           .{ "monocypher", monocypher },
+        .{ "nanopb", nanopb },         .{ "simdutf", simdutf },
+        .{ "sha1dc", sha1dc },         .{ "mimalloc", mimalloc },
         .{ "aws-lc", aws_lc },
     }) |pair| {
         const install = b.addInstallDirectory(.{
@@ -981,7 +911,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .debug,
         }),
     });
-    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .mbedtls = mbedtls, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .aws_lc = aws_lc, .config = config };
+    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .aws_lc = aws_lc, .config = config };
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
@@ -1202,10 +1132,10 @@ fn unzstdStub(
             "decompress/zstd_decompress_block.c",
         },
         .flags = &.{
-            "-std=c11",                 debug_dir,
-            "-DZSTD_DISABLE_ASM",       "-DDYNAMIC_BMI2=0",
-            "-DZSTD_LEGACY_SUPPORT=0",  "-DZSTD_TRACE=0",
-            "-DXXH_NAMESPACE=ZSTD_",    "-DHUF_FORCE_DECOMPRESS_X1",
+            "-std=c11",                debug_dir,
+            "-DZSTD_DISABLE_ASM",      "-DDYNAMIC_BMI2=0",
+            "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_TRACE=0",
+            "-DXXH_NAMESPACE=ZSTD_",   "-DHUF_FORCE_DECOMPRESS_X1",
         },
     });
     const exe = b.addExecutable(.{
@@ -1240,7 +1170,7 @@ const seed_refused =
 /// is an input too, by its contents.
 fn seedCompiler(b: *std.Build) std.Build.LazyPath {
     const compile = b.addSystemCommand(&.{
-        "sh", "-c",
+        "sh",         "-c",
         // Quiet unless it fails: a compile of the seed says, on every
         // run, that it has type errors, which it is meant to (it is given
         // no declarations). Only a refusal gets the hint: status 2 is
@@ -1469,7 +1399,6 @@ fn addSyntaxFlags(b: *std.Build, run: *std.Build.Step.Run, sources: Sources) voi
     run.addArgs(&own_c);
     // `zig cc` passes options the analyzer has no use for.
     run.addArg("-Wno-unused-command-line-argument");
-    run.addArgs(&mbedtls_config);
     run.addArgs(&.{
         "-DLUA_USE_POSIX",
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
@@ -1480,19 +1409,18 @@ fn addSyntaxFlags(b: *std.Build, run: *std.Build.Step.Run, sources: Sources) voi
         b.fmt("-DCOSMIC_PORTABLE_REQUIRED_TARGET_MASK=UINT64_C({d})", .{requiredTargetMask()}),
         b.fmt("-DCOSMIC_PORTABLE_RELEASE_CONFIGURATION_ID={d}", .{release_configuration.id}),
     });
-    run.addDirectoryArg2(sources.config.mbedtls, .{ .prefix = "-I" });
     for (libraryIncludes(b, sources)) |dir| run.addDirectoryArg2(dir, .{ .prefix = "-I" });
 }
 
 /// Every C file of the tree a core, a check or a helper is built from.
 const closure_checked = [_][]const u8{
-    "core/entry.c",                       "core/startup_hook.c",
-    "core/testing.c",                     "core/testing_checked.c",
-    "core/coverage_map_empty.c",          "core/strnlen_test.c",
-    "core/environment_test.c",            "test/portable/format_test.c",
-    "core/cache_owner_test.c",
-    "test/portable/startup_hook.c",       "test/portable/launcher_payload.c",
-    "test/portable/launcher_socket_fd.c", "core/unzstd.c",
+    "core/entry.c",                     "core/startup_hook.c",
+    "core/testing.c",                   "core/testing_checked.c",
+    "core/coverage_map_empty.c",        "core/strnlen_test.c",
+    "core/environment_test.c",          "test/portable/format_test.c",
+    "core/cache_owner_test.c",          "test/portable/startup_hook.c",
+    "test/portable/launcher_payload.c", "test/portable/launcher_socket_fd.c",
+    "core/unzstd.c",
 };
 
 /// What a copy of a C file holds ([`Own`]) against what the compiler
@@ -1554,7 +1482,6 @@ fn closureChecks(b: *std.Build, step: *std.Build.Step, sources: Sources) void {
 const ConfigHeaders = struct {
     ares: std.Build.LazyPath,
     curl: std.Build.LazyPath,
-    mbedtls: std.Build.LazyPath,
     xz: std.Build.LazyPath,
     expat: std.Build.LazyPath,
     darwin_compat: std.Build.LazyPath,
@@ -1564,7 +1491,6 @@ fn configHeaders(b: *std.Build) ConfigHeaders {
     return .{
         .ares = configFile(b, "core/ares_config.h"),
         .curl = configFile(b, "core/curl_config.h"),
-        .mbedtls = configFile(b, "core/mbedtls_cosmic_config.h"),
         .xz = configFile(b, "core/xz_config/config.h"),
         .expat = configFile(b, "core/expat_config.h"),
         .darwin_compat = darwinCompat(b).path(b, "darwin-compat"),
@@ -1595,7 +1521,6 @@ const Sources = struct {
     miniz: std.Build.LazyPath,
     monocypher: std.Build.LazyPath,
     nanopb: std.Build.LazyPath,
-    mbedtls: std.Build.LazyPath,
     bzip2: std.Build.LazyPath,
     xz: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
@@ -1608,8 +1533,8 @@ const Sources = struct {
     sha1dc: std.Build.LazyPath,
     /// mimalloc, the Linux cores' malloc ([`vendorLibraries`]).
     mimalloc: std.Build.LazyPath,
-    /// AWS-LC, the TLS library with post-quantum key exchange that is to
-    /// take mbedtls's place ([`vendorLibraries`]).
+    /// AWS-LC: TLS with post-quantum key exchange, and the core's
+    /// hashes, ciphers, signatures and big integers ([`vendorLibraries`]).
     aws_lc: std.Build.LazyPath,
     /// The configuration headers the libraries read from core/, copied
     /// into the zig cache (see the head of `build`).
@@ -1697,8 +1622,7 @@ fn vendorPart(
 /// own C does (a first link), so no core's build compiles them again.
 /// Each is a library of its own ([`vendorPart`]), with the include
 /// directories it reads: an edit to core/curl_config.h compiles curl
-/// again, to core/ares_config.h c-ares, and to
-/// core/mbedtls_cosmic_config.h mbedtls.
+/// again, and to core/ares_config.h c-ares.
 fn vendorLibraries(
     b: *std.Build,
     target_record: Target,
@@ -1714,7 +1638,6 @@ fn vendorLibraries(
     const miniz = sources.miniz;
     const monocypher = sources.monocypher;
     const nanopb = sources.nanopb;
-    const mbedtls = sources.mbedtls;
     const bzip2 = sources.bzip2;
     const xz = sources.xz;
     const zstd = sources.zstd;
@@ -1724,7 +1647,6 @@ fn vendorLibraries(
     const simdutf = sources.simdutf;
     const expat = sources.expat;
     const sha1dc = sources.sha1dc;
-    const crypto = mbedtls.path(b, "tf-psa-crypto");
 
     // The libraries' compiles run beside one another; the longest are
     // added first, so they are not the last to start: SQLite's
@@ -1817,8 +1739,8 @@ fn vendorLibraries(
     vendorPart(b, &libraries, configuration, target, "sqlite-ext", &.{ sqlite, sqlite_ext.path(b, "src"), miniz }).addCSourceFiles(.{
         .root = sqlite_ext_misc,
         .files = &.{
-            "basexx.c", "compress.c", "csv.c",    "decimal.c", "ieee754.c",
-            "series.c", "sha1.c",     "shathree.c", "totype.c", "uint.c",
+            "basexx.c", "compress.c", "csv.c",      "decimal.c", "ieee754.c",
+            "series.c", "sha1.c",     "shathree.c", "totype.c",  "uint.c",
             "uuid.c",
         },
         .flags = &(sqlite_flags ++ [_][]const u8{
@@ -1956,8 +1878,8 @@ fn vendorLibraries(
         .flags = &.{ "-std=c11", debug_dir },
     });
 
-    // Monocypher signs and checks Ed25519 for cosmic.sign, which mbedtls
-    // does not: monocypher.c is the curve, and the optional file beside
+    // Monocypher signs and checks Ed25519 for cosmic.sign:
+    // monocypher.c is the curve, and the optional file beside
     // it RFC 8032's SHA-512 over it.
     // nanopb reads the Protocol Buffers wire format for cosmic.protobuf:
     // its stream functions, without the generated structures it is
@@ -2103,119 +2025,11 @@ fn vendorLibraries(
             "decompress/zstd_decompress_block.c",
         },
         .flags = &.{
-            "-std=c11",                 debug_dir,
-            "-DZSTD_DISABLE_ASM",       "-DDYNAMIC_BMI2=0",
-            "-DZSTD_LEGACY_SUPPORT=0",  "-DZSTD_TRACE=0",
+            "-std=c11",                debug_dir,
+            "-DZSTD_DISABLE_ASM",      "-DDYNAMIC_BMI2=0",
+            "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_TRACE=0",
             "-DXXH_NAMESPACE=ZSTD_",
         },
-    });
-
-    // mbedtls: the PSA crypto subtree, then the TLS 1.2/1.3 client and
-    // X.509 layer above it, all under the one configuration header (see
-    // [`mbedtls_config`]). The crypto files below are the ones that hold
-    // code under that configuration; every other one compiles to nothing.
-    const mbedtls_flags = [_][]const u8{ "-std=c11", debug_dir } ++ mbedtls_config;
-    // <arm_neon.h> is slow to parse, and on aarch64 nearly every file
-    // reads it. Only the files compiled with `mbedtls_flags` below use
-    // it; the rest leave it out (patch/mbedtls) and make the same
-    // objects. A call to mbedtls_xor() in one of them is a compile error,
-    // but NEON code behind MBEDTLS_HAVE_NEON_INTRINSICS would compile to
-    // its scalar path unnoticed.
-    // TODO: hold the list below to what the objects say, with a check
-    // that compiles each file without the header for both aarch64
-    // targets and refuses one whose object differs, run where the
-    // cores are built.
-    const mbedtls_flags_no_neon = mbedtls_flags ++ [_][]const u8{"-DCOSMIC_NO_NEON_HEADER"};
-    const mbedtls_part = vendorPart(b, &libraries, configuration, target, "mbedtls", &(cryptoIncludes(b, crypto, &crypto_include_dirs) ++ [_]std.Build.LazyPath{
-        mbedtls.path(b, "include"),
-        mbedtls.path(b, "library"),
-        config.mbedtls,
-    }));
-    mbedtls_part.addCSourceFiles(.{
-        .root = crypto,
-        .files = &.{
-            "core/psa_crypto.c",
-            "core/psa_crypto_client.c",
-            "core/psa_crypto_driver_wrappers_no_static.c",
-            "core/psa_crypto_slot_management.c",
-            "core/psa_util.c",
-            "platform/platform_util.c",
-            "utilities/constant_time.c",
-            // Digests, MACs, and the PSA cipher and AEAD drivers.
-            "drivers/builtin/src/md5.c",
-            "drivers/builtin/src/sha1.c",
-            "drivers/builtin/src/sha3.c",
-            "drivers/builtin/src/psa_crypto_aead.c",
-            "drivers/builtin/src/psa_crypto_cipher.c",
-            "drivers/builtin/src/psa_crypto_ecp.c",
-            "drivers/builtin/src/psa_crypto_hash.c",
-            "drivers/builtin/src/psa_crypto_mac.c",
-            "drivers/builtin/src/psa_crypto_rsa.c",
-            "drivers/builtin/src/psa_util_internal.c",
-            "drivers/builtin/src/block_cipher.c",
-            // Big-number and elliptic-curve arithmetic for ECDH, ECDSA
-            // and RSA, and HMAC-DRBG (deterministic ECDSA's nonce
-            // generator -- the only DRBG built). Nothing in the core
-            // links Mbed TLS any more, and its external generator hook
-            // is defined nowhere, until Mbed TLS itself goes.
-            "drivers/builtin/src/bignum.c",
-            "drivers/builtin/src/bignum_core.c",
-            "drivers/builtin/src/ecp.c",
-            "drivers/builtin/src/ecp_curves.c",
-            "drivers/builtin/src/ecdsa.c",
-            "drivers/builtin/src/rsa.c",
-            "drivers/builtin/src/rsa_alt_helpers.c",
-            "drivers/builtin/src/hmac_drbg.c",
-            // Record protection. aesni.c holds the x86_64 AES-NI path
-            // and aesce.c the Armv8 one; each is empty on the other
-            // architecture. On aarch64, chacha20_neon.c holds the
-            // NEON-multiblock update() and is empty elsewhere. Those two,
-            // aes.c, gcm.c and chacha20.c are in the NEON list below.
-            "drivers/builtin/src/aesni.c",
-            "drivers/builtin/src/chachapoly.c",
-            "drivers/builtin/src/poly1305.c",
-            // Certificate public keys and the encodings under them.
-            "extras/pk.c",
-            "extras/pkparse.c",
-            "extras/pk_wrap.c",
-            "extras/pkwrite.c",
-            "extras/pk_ecc.c",
-            "extras/pk_rsa.c",
-            "utilities/asn1parse.c",
-            "utilities/asn1write.c",
-            "utilities/base64.c",
-            "utilities/pem.c",
-            "utilities/oid.c",
-        },
-        .flags = &mbedtls_flags_no_neon,
-    });
-    // The files that read <arm_neon.h>: the NEON and Armv8 crypto
-    // intrinsics (aesce.c and chacha20_neon.c, and the Armv8 SHA paths
-    // of sha256.c and sha512.c), aes.c, which calls aesce.c's, and
-    // the callers of mbedtls_xor(), whose NEON path is the fast one.
-    mbedtls_part.addCSourceFiles(.{
-        .root = crypto,
-        .files = &.{
-            "drivers/builtin/src/aes.c",
-            "drivers/builtin/src/aesce.c",
-            "drivers/builtin/src/chacha20.c",
-            "drivers/builtin/src/chacha20_neon.c",
-            "drivers/builtin/src/gcm.c",
-            "drivers/builtin/src/sha256.c",
-            "drivers/builtin/src/sha512.c",
-            "extras/md.c",
-        },
-        .flags = &mbedtls_flags,
-    });
-    mbedtls_part.addCSourceFiles(.{
-        .root = mbedtls.path(b, "library"),
-        .files = &mbedtls_tls_sources,
-        .flags = &mbedtls_flags_no_neon,
-    });
-    mbedtls_part.addCSourceFiles(.{
-        .root = mbedtls.path(b, "library"),
-        .files = &.{"ssl_msg.c"},
-        .flags = &mbedtls_flags,
     });
 
     // c-ares: DNS resolution for [`cosmic.http`], on every target --
@@ -2383,9 +2197,9 @@ fn vendorLibraries(
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (build/vendor_libs.tl).
 const vendor_library_names = [_][]const u8{
-    "sqlite",     "sqlite-ext",    "yyjson",   "simdutf", "expat", "lua",     "miniz", "sha1dc",
-    "nanopb",     "monocypher",    "bzip2",    "xz",      "zstd",  "mbedtls", "cares", "curl",
-    "aws-lc-ssl", "aws-lc-crypto", "mimalloc",
+    "sqlite",        "sqlite-ext", "yyjson", "simdutf", "expat", "lua",   "miniz", "sha1dc",
+    "nanopb",        "monocypher", "bzip2",  "xz",      "zstd",  "cares", "curl",  "aws-lc-ssl",
+    "aws-lc-crypto", "mimalloc",
 };
 
 /// The archive of each library of `compiles`, in order.
@@ -2410,8 +2224,8 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
-/// up. mbedtls's configuration header is not among them ([`core`]).
-fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 18]std.Build.LazyPath {
+/// up.
+fn libraryIncludes(b: *std.Build, sources: Sources) [17]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         sources.lua.path(b, "src"),
         sources.sqlite,
@@ -2426,8 +2240,6 @@ fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 18]s
         sources.zstd.path(b, "lib"),
         sources.sha1dc,
         sources.mimalloc.path(b, "include"),
-    } ++ cryptoIncludes(b, sources.mbedtls.path(b, "tf-psa-crypto"), &crypto_core_dirs) ++ [_]std.Build.LazyPath{
-        sources.mbedtls.path(b, "include"),
         sources.aws_lc.path(b, "include"),
         // [`core/bigint.c`] includes one header of AWS-LC's sources,
         // `crypto/fipsmodule/bn/internal.h`, for the arithmetic that is
@@ -2550,22 +2362,10 @@ fn core(
         mod.addImport("debug_info", empty_map);
     }
     for (libraryIncludes(b, sources)) |dir| mod.addIncludePath(dir);
-    // mbedtls's headers name the library's configuration header, which is
-    // not beside them. Only it: an edit to any other header of core/ is no
-    // flag of this module, and moves no object it does not include.
-    // TODO: give the header's directory only to the files that include
-    // mbedtls's headers, in a module of their own, once zig keys a
-    // compilation by the include directories of a C-only module it imports
-    // (zig 0.17 keys only the root module's; see [`vendorPart`]): an edit
-    // to the header compiles every file of the core again, where only
-    // those read it.
-    mod.addIncludePath(sources.config.mbedtls);
     // As archives, not `linkLibrary`, which would add each library's (empty)
     // tree of installed headers to the include path of every file here.
     for (vendor) |library| mod.addObjectFile(library);
 
-    // The core sees the library through the same configuration it was
-    // built with, or the headers would describe another library.
     // `-fno-lto`: a native object LTO cannot see into. The coverage check
     // compares a core's two links block by block, and LTO inlines the core's
     // own C differently when the map beside it changes; the vendored
@@ -2573,7 +2373,7 @@ fn core(
     const core_flags = own_c ++ [_][]const u8{
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
         "-fno-lto",
-    } ++ mbedtls_config;
+    };
     // Only the core's own C is instrumented: the vendored libraries have
     // their own tests, and their blocks would outnumber the core's.
     const observed = [_][]const u8{
@@ -2628,7 +2428,7 @@ fn core(
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one
     // function something calls: the parts of bzip2, curl,
-    // mbedtls and SQLite this core never reaches. Mach-O links get the
+    // AWS-LC and SQLite this core never reaches. Mach-O links get the
     // same effect from subsections-via-symbols already.
     exe.link_function_sections = true;
     exe.link_data_sections = true;

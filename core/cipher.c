@@ -7,6 +7,7 @@
 #include "lauxlib.h"
 #include <openssl/aead.h>
 #include <openssl/curve25519.h>
+#include <openssl/err.h>
 #include <openssl/mem.h>
 
 /* The tag every algorithm here appends to its ciphertext, in bytes. */
@@ -71,10 +72,13 @@ static int start_aead (const struct aead *aead, EVP_AEAD_CTX *ctx,
 }
 
 /* Ends `ctx`. The library's cleanup does not wipe a ChaCha20 key held in
- * the context, so the whole context is wiped here. */
+ * the context, so the whole context is wiped here. What a failure put on
+ * the library's error queue is cleared too, so that no later caller
+ * reads it as its own. */
 static void end_aead (EVP_AEAD_CTX *ctx) {
   EVP_AEAD_CTX_cleanup(ctx);
   OPENSSL_cleanse(ctx, sizeof *ctx);
+  ERR_clear_error();
 }
 
 /* A key lives in a context on the C stack for exactly one computation:
