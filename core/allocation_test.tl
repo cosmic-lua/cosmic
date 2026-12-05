@@ -899,16 +899,15 @@ local function test_rsa_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "RSA signing under refusal")
 end
 
---- Each call holds its numbers in one block of the core's own, under a
+--- Each call holds its numbers under one block of the core's own and a
 --- guard: a refusal of the block, of the guard or of the returned string
---- leaves none. The limbs of the functions that take a time depending on
---- values are mbedtls's own allocations, which the walk neither refuses
---- nor counts; those of the functions for secrets are the block.
+--- leaves none. The numbers themselves, their scratch and the Montgomery
+--- context are AWS-LC's own allocations, which the walk neither refuses
+--- nor counts.
 
--- TODO: refuse and count mbedtls's allocations too, once
--- core/mbedtls_cosmic_config.h routes them through core/memory.h
--- (MBEDTLS_PLATFORM_MEMORY): a limb's refusal, which core/bigint.c
--- raises as "not enough memory", is a path no test walks.
+-- TODO: refuse and count AWS-LC's allocations too, once they go through
+-- core/memory.h: a number's refusal, which core/bigint.c raises as "not
+-- enough memory", is a path no test walks.
 local function test_bigint_leaves_nothing_whenever_an_allocation_fails()
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
@@ -924,8 +923,8 @@ local function test_bigint_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "a call's numbers are an allocation")
   assert_c_heap(bytes, blocks, "big integers under refusal")
-  -- The functions for secrets hold their limbs in one block of the
-  -- core's own each, under a guard of its own.
+  -- The functions for secrets hold theirs the same way, under a guard
+  -- of their own.
   ended = AllocationFixture.under_every_failure(function()
     local product = Bigint.reveal(Bigint.secret_mulmod("\5", "\200\200", prime))
     assert(Bigint.reveal(Bigint.secret_powmod("\5", "\200\200", prime)) == assert(Bigint.pad(Bigint.powmod("\5", "\200\200", prime), #prime)))
