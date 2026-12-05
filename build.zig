@@ -470,12 +470,8 @@ const crypto_include_dirs = [_][]const u8{
 /// headers, all that curl reads of it.
 const crypto_public_dirs = [_][]const u8{ "include", "drivers/builtin/include" };
 
-/// What the core's own C reads of the crypto library: its public headers,
-/// and the directories `bignum_core.h` and the headers it includes are in.
-/// [`core/bigint.c`] includes that one header of the library's sources, for
-/// the arithmetic that is constant in time, which no public header
-/// declares. No header of these directories has the name of one of core/.
-const crypto_core_dirs = crypto_public_dirs ++ [_][]const u8{ "core", "drivers/builtin/src", "utilities" };
+/// What the core's own C reads of the crypto library: its public headers.
+const crypto_core_dirs = crypto_public_dirs;
 
 /// `names`, directories under `crypto`, the library's `tf-psa-crypto`.
 fn cryptoIncludes(
@@ -2433,7 +2429,7 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up. mbedtls's configuration header is not among them ([`core`]).
-fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 17]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 18]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         sources.lua.path(b, "src"),
         sources.sqlite,
@@ -2451,6 +2447,11 @@ fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 17]s
     } ++ cryptoIncludes(b, sources.mbedtls.path(b, "tf-psa-crypto"), &crypto_core_dirs) ++ [_]std.Build.LazyPath{
         sources.mbedtls.path(b, "include"),
         sources.aws_lc.path(b, "include"),
+        // [`core/bigint.c`] includes one header of AWS-LC's sources,
+        // `crypto/fipsmodule/bn/internal.h`, for the arithmetic that is
+        // constant in time, which no public header declares. The tree's
+        // root holds only directories, so no header of a core/ name.
+        sources.aws_lc,
         sources.cares.path(b, "include"),
         sources.curl.path(b, "include"),
     };

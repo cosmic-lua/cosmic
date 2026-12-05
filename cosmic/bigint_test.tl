@@ -6,7 +6,7 @@
 --- The functions for secrets are proved to compute the right numbers at
 --- the right widths, and nothing here times them: a test must not depend
 --- on the host's speed. That their time is fixed by lengths rests on the
---- guarantees mbedtls documents for the functions core/bigint.c calls,
+--- guarantees AWS-LC documents for the functions core/bigint.c calls,
 --- and on reading that file, not on a measurement.
 
 local Bigint = require("cosmic.bigint")
