@@ -14,7 +14,8 @@
 #include <sys/random.h>
 #endif
 
-#include "mbedtls/platform_util.h"
+#include <openssl/crypto.h>
+
 #include "psa/crypto.h"
 
 int cosmic_entropy (void *out, size_t len) {
@@ -34,9 +35,10 @@ int cosmic_entropy (void *out, size_t len) {
   return 0;
 }
 
-/* The library is built with an external random generator, which keeps
- * its entropy and DRBG modules out of the core; it draws from the same
- * source [`sys.entropy`] does. */
+/* mbedtls is built with an external random generator, which keeps its
+ * entropy and DRBG modules out of the core; it draws from the same
+ * source [`sys.entropy`] does. TODO: goes with mbedtls, once bigint,
+ * sign, curl and tls move to AWS-LC. */
 psa_status_t mbedtls_psa_external_get_random (
     mbedtls_psa_external_random_context_t *context, uint8_t *output,
     size_t output_size, size_t *output_length) {
@@ -48,40 +50,47 @@ psa_status_t mbedtls_psa_external_get_random (
   return PSA_SUCCESS;
 }
 
-struct algorithm {
+static const struct algorithm {
   const char *name;
-  psa_algorithm_t alg;
+  const EVP_MD *(*md) (void);
+} algorithms[] = {
+  {"md5", EVP_md5},           {"sha1", EVP_sha1},
+  {"sha224", EVP_sha224},     {"sha256", EVP_sha256},
+  {"sha384", EVP_sha384},     {"sha512", EVP_sha512},
+  {"sha3-224", EVP_sha3_224}, {"sha3-256", EVP_sha3_256},
+  {"sha3-384", EVP_sha3_384}, {"sha3-512", EVP_sha3_512},
 };
 
-static const struct algorithm algorithms[] = {
-  {"md5", PSA_ALG_MD5},         {"sha1", PSA_ALG_SHA_1},
-  {"sha224", PSA_ALG_SHA_224},  {"sha256", PSA_ALG_SHA_256},
-  {"sha384", PSA_ALG_SHA_384},  {"sha512", PSA_ALG_SHA_512},
-  {"sha3-224", PSA_ALG_SHA3_224}, {"sha3-256", PSA_ALG_SHA3_256},
-  {"sha3-384", PSA_ALG_SHA3_384}, {"sha3-512", PSA_ALG_SHA3_512},
-};
-
-psa_algorithm_t cosmic_hash_algorithm (const char *name) {
+const EVP_MD *cosmic_hash_algorithm (const char *name) {
   for (size_t i = 0; i < sizeof algorithms / sizeof *algorithms; i++) {
     if (strcmp(algorithms[i].name, name) == 0) {
-      return algorithms[i].alg;
+      return algorithms[i].md();
     }
   }
-  return PSA_ALG_NONE;
+  return NULL;
 }
 
 int cosmic_crypto_init (void) {
+  /* AWS-LC seeds its generator from the operating system on first use;
+   * this only runs its one-time setup now rather than in a first call.
+   * TODO: PSA still serves bigint, sign, curl and tls: drop it with
+   * Mbed TLS. */
+  CRYPTO_library_init();
   return (int)psa_crypto_init();
 }
 
 int cosmic_digest (const char *name, const void *data, size_t len,
                    unsigned char out[COSMIC_DIGEST_MAX], size_t *out_len) {
-  psa_algorithm_t alg = cosmic_hash_algorithm(name);
-  if (alg == PSA_ALG_NONE) {
+  const EVP_MD *md = cosmic_hash_algorithm(name);
+  if (md == NULL) {
     return -1;
   }
-  return (int)psa_hash_compute(alg, data, len, out, COSMIC_DIGEST_MAX,
-                               out_len);
+  unsigned int got = 0;
+  if (EVP_Digest(data, len, out, &got, md, NULL) != 1) {
+    return 1;
+  }
+  *out_len = got;
+  return 0;
 }
 
 /* Streaming digest of exactly `length` bytes from a positioned descriptor.
@@ -89,16 +98,17 @@ int cosmic_digest (const char *name, const void *data, size_t len,
 static int digest_fd (const char *name, int fd, uint64_t offset,
                       uint64_t length, unsigned char out[COSMIC_DIGEST_MAX],
                       size_t *out_len) {
-  psa_algorithm_t alg = cosmic_hash_algorithm(name);
-  if (alg == PSA_ALG_NONE) return -1;
+  const EVP_MD *md = cosmic_hash_algorithm(name);
+  if (md == NULL) return -1;
   if (offset > (uint64_t)INT64_MAX || length > (uint64_t)INT64_MAX - offset)
-    return PSA_ERROR_INVALID_ARGUMENT;
+    return 1;
 
-  psa_hash_operation_t operation = PSA_HASH_OPERATION_INIT;
-  psa_status_t status = psa_hash_setup(&operation, alg);
+  EVP_MD_CTX context;
+  EVP_MD_CTX_init(&context);
+  int ok = EVP_DigestInit_ex(&context, md, NULL);
   unsigned char bytes[64 * 1024];
   uint64_t consumed = 0;
-  while (status == PSA_SUCCESS && consumed < length) {
+  while (ok && consumed < length) {
     size_t take = length - consumed < sizeof bytes
                       ? (size_t)(length - consumed)
                       : sizeof bytes;
@@ -107,83 +117,46 @@ static int digest_fd (const char *name, int fd, uint64_t offset,
       got = pread(fd, bytes, take, (off_t)(offset + consumed));
     } while (got < 0 && errno == EINTR);
     if (got <= 0) {
-      status = PSA_ERROR_DATA_CORRUPT;
+      ok = 0;
       break;
     }
-    status = psa_hash_update(&operation, bytes, (size_t)got);
+    ok = EVP_DigestUpdate(&context, bytes, (size_t)got);
     consumed += (uint64_t)got;
   }
-  if (status == PSA_SUCCESS)
-    status = psa_hash_finish(&operation, out, COSMIC_DIGEST_MAX, out_len);
-  else
-    psa_hash_abort(&operation);
-  return (int)status;
+  unsigned int finished = 0;
+  if (ok) ok = EVP_DigestFinal_ex(&context, out, &finished);
+  EVP_MD_CTX_cleanup(&context);
+  if (!ok) return 1;
+  *out_len = finished;
+  return 0;
 }
 
-/* Imports `key` as an HMAC key for `alg` into `*id`. HMAC takes a key of
- * any length (RFC 2104), and the library's import takes neither an empty
- * key nor one of 8 KiB or more. The two are the same MAC as keys it does
- * take: a key is zero-padded to the block, so an empty one is a single
- * zero byte; and a key longer than the block is its own digest. The
- * caller destroys the key once its operation is set up or computed. */
-static psa_status_t import_hmac_key (psa_algorithm_t alg, const void *key,
-                                     size_t key_len, psa_key_id_t *id) {
-  static const unsigned char zero = 0;
-  /* A digest of the key is as good as the key: wiped before every return. */
-  unsigned char digested[COSMIC_DIGEST_MAX];
-  psa_status_t status = PSA_SUCCESS;
-  if (key_len == 0) {
-    key = &zero;
-    key_len = 1;
-  } else if (key_len > PSA_HASH_BLOCK_LENGTH(alg)) {
-    status = psa_hash_compute(alg, key, key_len, digested, sizeof digested,
-                              &key_len);
-    key = digested;
-  }
-  if (status == PSA_SUCCESS) {
-    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-    psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
-    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
-    psa_set_key_algorithm(&attributes, PSA_ALG_HMAC(alg));
-    status = psa_import_key(&attributes, key, key_len, id);
-  }
-  mbedtls_platform_zeroize(digested, sizeof digested);
-  return status;
-}
+/* HMAC takes a key of any length (RFC 2104); the library takes an empty
+ * one only through a non-NULL pointer, so one is given. */
+static const unsigned char no_key = 0;
 
 int cosmic_hmac (const char *name, const void *key, size_t key_len,
                  const void *data, size_t len,
                  unsigned char out[COSMIC_DIGEST_MAX], size_t *out_len) {
-  psa_algorithm_t alg = cosmic_hash_algorithm(name);
-  if (alg == PSA_ALG_NONE) {
+  const EVP_MD *md = cosmic_hash_algorithm(name);
+  if (md == NULL) {
     return -1;
   }
-  /* A key lives in the library's own slot for exactly one computation:
-   * imported, used, destroyed. */
-  psa_key_id_t id = 0;
-  psa_status_t status = import_hmac_key(alg, key, key_len, &id);
-  if (status != PSA_SUCCESS) {
-    return (int)status;
+  unsigned int got = 0;
+  if (HMAC(md, key_len == 0 ? &no_key : key, key_len, data, len, out,
+           &got) == NULL) {
+    return 1;
   }
-  status = psa_mac_compute(id, PSA_ALG_HMAC(alg), data, len, out,
-                           COSMIC_DIGEST_MAX, out_len);
-  psa_destroy_key(id);
-  return (int)status;
+  *out_len = got;
+  return 0;
 }
 
-psa_status_t cosmic_hmac_setup (psa_mac_operation_t *operation,
-                                psa_algorithm_t alg, const void *key,
-                                size_t key_len) {
-  psa_key_id_t id = 0;
-  psa_status_t status = import_hmac_key(alg, key, key_len, &id);
-  if (status != PSA_SUCCESS) {
-    return status;
-  }
-  /* The operation takes its own copy of the key, so the slot goes now
-   * rather than living as long as the operation. */
-  status = psa_mac_sign_setup(operation, id, PSA_ALG_HMAC(alg));
-  psa_destroy_key(id);
-  return status;
+int cosmic_hmac_setup (HMAC_CTX *ctx, const EVP_MD *md, const void *key,
+                       size_t key_len) {
+  return HMAC_Init_ex(ctx, key_len == 0 ? &no_key : key, key_len, md,
+                      NULL) == 1
+             ? 0
+             : 1;
 }
 
 bool cosmic_sha256_range_matches (int fd, uint64_t offset, uint64_t length,

@@ -30,6 +30,7 @@ Test.policy{
     { path = "build.zig", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "patch/", letters = "r" },
+    { path = "vendor/aws-lc/", letters = "r" },
     { path = "vendor/bzip2/", letters = "r" },
     { path = "vendor/cares/", letters = "r" },
     { path = "vendor/curl/", letters = "r" },
@@ -51,7 +52,7 @@ Test.policy{
 }
 
 --- The vendored libraries build.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz",
+local LIBRARIES <const> = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz",
   "monocypher", "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
@@ -63,7 +64,7 @@ local NOT_C <const>: {string:boolean} = { tl = true }
 --- `unlinked_vendor_libraries` must all name: their code runs in no core,
 --- so the features it asks for choose nothing a test runs. Once one of
 --- them is linked, its tree is walked here like the rest.
-local UNLINKED <const>: {string:{string}} = { ["aws-lc"] = { "aws-lc-ssl", "aws-lc-crypto" } }
+local UNLINKED <const>: {string:{string}} = {}
 
 --- What code that asks what the processor can do calls or spells: the
 --- cpuid instruction and its wrappers, the compilers' own dispatch and
@@ -269,7 +270,7 @@ local function test_every_library_build_zig_compiles_is_walked()
         "file of it that asks what the processor can do in build/dispatch_sites.tl; a tree a core now links " ..
         "leaves UNLINKED here and unlinked_vendor_libraries in build.zig")
   end
-  assert(count >= #LIBRARIES + 1, "build.zig names " .. tostring(count) .. " patched trees")
+  assert(count >= #LIBRARIES, "build.zig names " .. tostring(count) .. " patched trees")
 end
 
 local function test_every_site_that_asks_the_processor_is_named()
