@@ -265,11 +265,14 @@ local function test_the_tree_s_records_match_what_they_describe()
   assert(notice:match("SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE%.\n$"), notice)
 end
 
---- The words of an SPDX expression that name a license.
+--- The words of an SPDX expression that name a license. An operator
+--- is matched in either case, as SPDX allows: s2n-bignum tags its
+--- LICENSE "Apache-2.0 OR ISC or MIT-0".
 local function ids_of(expression: string): {string:boolean}
   local ids: mut {string:boolean} = {}
   for word in expression:gmatch("[^%s()]+") do
-    if word ~= "AND" and word ~= "OR" and word ~= "WITH" then
+    local upper = word:upper()
+    if upper ~= "AND" and upper ~= "OR" and upper ~= "WITH" then
       ids[word] = true
     end
   end

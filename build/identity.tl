@@ -413,7 +413,7 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
   end
   local image, image_trouble = identity.hash_over(db,
     "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl') OR " ..
-      "path IN ('build.zig', 'build.zig.zon', " ..
+      "path IN ('build.zig', 'build/aws_lc.zig', 'build.zig.zon', " ..
       "'bin/zig', 'bin/zig.pin', 'build/artifact.tl', 'build/launcher.tl', " ..
       "'build/patch.tl', 'build/tree.tl', 'build/seed.txt') OR " ..
       "path GLOB 'vendor/*/PIN' OR " ..
