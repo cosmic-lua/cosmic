@@ -22,8 +22,10 @@ local CHALLENGE <const> = "a challenge of the fuzz properties"
 local ID <const> = "credential-id-16"
 local EXPECTED: Webauthn.Expected = { challenge = CHALLENGE, origin = ORIGIN, rp_id = RP }
 
--- A fixed key, as P-256 signing here is deterministic: the same seed
--- then reaches the same inputs, and a kept login replays.
+-- A fixed key, so that a kept login replays. P-256 signing draws a new
+-- nonce each time, so the login's signature is fixed below as well: the
+-- same seed then reaches the same inputs, except for the bytes of a
+-- signature that a property makes anew, which differ but verify alike.
 local secret <const> = Hash.sha256("cosmic.webauthn_fuzz_test key")
 
 --- The bytes base64url `text` spells, or "" where it spells none.
@@ -40,11 +42,16 @@ local function der_int(b: string): string
   return "\2" .. string.char(#trimmed) .. trimmed
 end
 
---- `message` signed by the stand-in key, as WebAuthn spells ES256.
-local function signed(message: string): string
-  local raw = Sign.p256(secret, message)
+--- The DER ECDSA-Sig-Value of the 64-byte `raw`, R then S, as WebAuthn
+--- spells ES256.
+local function der_of(raw: string): string
   local body = der_int(raw:sub(1, 32)) .. der_int(raw:sub(33, 64))
   return "\x30" .. string.char(#body) .. body
+end
+
+--- `message` signed by the stand-in key, as WebAuthn spells ES256.
+local function signed(message: string): string
+  return der_of(Sign.p256(secret, message))
 end
 
 local function cose(): string
@@ -93,7 +100,13 @@ end
 
 local login_client <const> = client_data("webauthn.get")
 local login_data <const> = head(0x05 | 0x08)
-local login_signature <const> = signed(login_data .. Hash.sha256(login_client))
+--- One ES256 signature of the login, as `signed` made it once, R then S.
+local login_raw <const> = assert(Codec.unhex(
+  "ff60a644a6f1bbafff01dd780e1db17cecae4777f4ebe627afeae5bf745dae05" ..
+    "c64895cb5b771036010c863556a6dd7f123b9b0c31d207245483ef202876a26f"))
+assert(Sign.p256_verify(Sign.p256_public(secret), login_data .. Hash.sha256(login_client), login_raw),
+  "the fixed login signature is not one of the login")
+local login_signature <const> = der_of(login_raw)
 
 local function login(client: string, data: string, signature: string, user: string): {string: Json.Value}
   return {

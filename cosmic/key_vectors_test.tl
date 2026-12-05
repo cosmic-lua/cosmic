@@ -3,6 +3,7 @@
 --- bit, or malformed, is refused with false rather than a raise.
 
 local Codec = require("cosmic.codec")
+local Der = require("cosmic.internal.der")
 local Key = require("cosmic.key")
 
 --- The operations of each signing algorithm on bytes, through
@@ -301,7 +302,8 @@ local p256_public <const> = "04" ..
   "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6" ..
   "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
 
---- RFC 6979 section A.2.5: deterministic signatures under SHA-256, R then S.
+--- RFC 6979 section A.2.5: deterministic signatures under SHA-256, R then
+--- S. cosmic signs with random nonces, so these check verifying only.
 local record P256Vector
   message: string
   signature: string
@@ -327,11 +329,20 @@ local function test_the_p256_public_point_matches_rfc_6979()
   assert(Codec.hex(Sign.p256_public(bytes(p256_secret))) == p256_public)
 end
 
-local function test_p256_signatures_match_rfc_6979()
+local function test_the_rfc_6979_p256_signatures_verify()
   for _, v in ipairs(p256_vectors) do
-    local signature = Sign.p256(bytes(p256_secret), v.message)
-    assert(Codec.hex(signature) == v.signature, v.message .. ": " .. Codec.hex(signature))
-    assert(Sign.p256_verify(bytes(p256_public), v.message, signature), v.message)
+    assert(Sign.p256_verify(bytes(p256_public), v.message, bytes(v.signature)), v.message)
+  end
+end
+
+local function test_p256_signing_draws_a_new_nonce_each_time()
+  for _, v in ipairs(p256_vectors) do
+    local first = Sign.p256(bytes(p256_secret), v.message)
+    local second = Sign.p256(bytes(p256_secret), v.message)
+    assert(first ~= second, v.message .. ": two signatures are the same")
+    assert(Codec.hex(first) ~= v.signature, v.message .. ": the RFC 6979 signature")
+    assert(Sign.p256_verify(bytes(p256_public), v.message, first), v.message)
+    assert(Sign.p256_verify(bytes(p256_public), v.message, second), v.message)
   end
 end
 
@@ -603,9 +614,21 @@ local function test_an_rsa_key_or_signature_of_the_wrong_shape_answers_false()
   assert(not Sign.rsa_verify(bytes(rsa_1024_public), "sample", bytes(rsa_1024_signature)))
 end
 
+--- The DER RSAPrivateKey of `rsa_secret` with n and d alone, every
+--- other value zero: the "stripped" form some Java keys take, which
+--- signs with no blinding where a library takes it.
+local function stripped_rsa_secret(): string
+  local parts = assert(Der.sequence_of(bytes(rsa_secret)))
+  local zero_integer = Der.element(0x02, "\0")
+  local n = Der.element(0x02, parts[2]!.content)
+  local d = Der.element(0x02, parts[4]!.content)
+  return Der.sequence(zero_integer, n, zero_integer, d, zero_integer, zero_integer, zero_integer,
+    zero_integer, zero_integer)
+end
+
 local function test_an_rsa_secret_that_is_none_or_of_too_few_bits_raises()
   for _, secret in ipairs({ "", "not a key", bytes(rsa_public), bytes(rsa_secret):sub(1, 600),
-      bytes(rsa_secret) .. "\0" }) do
+      bytes(rsa_secret) .. "\0", stripped_rsa_secret() }) do
     local derived, why = pcall(Sign.rsa_public, secret)
     assert(not derived and tostring(why):find("key: not an RSA secret", 1, true) ~= nil, tostring(why))
     local signed, trouble = pcall(Sign.rsa, secret, "message")

@@ -4,11 +4,21 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <openssl/bn.h>
+#include <openssl/ec.h>
+#include <openssl/ec_key.h>
+#include <openssl/ecdsa.h>
+#include <openssl/err.h>
+#include <openssl/mem.h>
+#include <openssl/nid.h>
+#include <openssl/rsa.h>
+#include <openssl/sha.h>
+#include <stdlib.h>
+
+#include "check.h"
 #include "lauxlib.h"
-#include "mbedtls/platform_util.h"
 #include "monocypher-ed25519.h"
 #include "monocypher.h"
-#include "psa/crypto.h"
 
 enum { seed_size = 32, public_size = 32, secret_size = 64, signature_size = 64 };
 
@@ -109,102 +119,134 @@ enum {
   p256_secret_size = 32,
   p256_public_size = 65,
   p256_signature_size = 64,
+  p256_scalar_size = 32,
 };
 
-/* The attributes of a P-256 key pair that signs SHA-256 digests by
- * deterministic ECDSA (RFC 6979): the signature is a function of the
- * key and the message, though mbedtls still draws entropy to blind the
- * computation. `usage` adds to signing, as PSA_KEY_USAGE_EXPORT does
- * for a new key that is exported. */
-static psa_key_attributes_t p256_attributes (psa_key_usage_t usage) {
-  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-  psa_set_key_type(&attributes,
-                   PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
-  psa_set_key_bits(&attributes, 256);
-  psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE | usage);
-  psa_set_key_algorithm(&attributes,
-                        PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_SHA_256));
-  return attributes;
+/* Fails a call with `message`, after the library's error queue is
+ * cleared, so that its entries do not reach a later caller. */
+_Noreturn static void raise_cleared (lua_State *L, const char *message) {
+  ERR_clear_error();
+  luaL_error(L, "%s", message);
+  abort(); /* unreachable: luaL_error does not return */
 }
 
-/* Imports the 32-byte secret at argument 1 as a volatile key. Raises on
- * a secret of another length, or one that is not a scalar from 1 to the
- * group order less 1, and on any other failure of the library, with its
- * status. The caller destroys the key before any Lua call that can
+/* A new P-256 key with no secret or public point, or NULL when memory
+ * runs out. */
+static EC_KEY *p256_new (void) {
+  return EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+}
+
+/* Reads the 32-byte secret at argument 1 into a new key, without its
+ * public point. Raises on a secret of another length, or one that is not
+ * a scalar from 1 to the group order less 1, and on any other failure of
+ * the library. The caller frees the key before any Lua call that can
  * raise. */
-static psa_key_id_t p256_import (lua_State *L) {
+static EC_KEY *p256_import (lua_State *L) {
   size_t size;
   const char *secret = luaL_checklstring(L, 1, &size);
   if (size != p256_secret_size) {
     luaL_error(L, "sign: a P-256 secret is 32 bytes");
   }
-  psa_key_attributes_t attributes = p256_attributes(0);
-  psa_key_id_t key = PSA_KEY_ID_NULL;
-  psa_status_t status = psa_import_key(&attributes, (const uint8_t *)secret,
-                                       size, &key);
-  if (status == PSA_ERROR_INVALID_ARGUMENT) {
-    luaL_error(L, "sign: not a P-256 secret: no scalar from 1 to n - 1");
+  EC_KEY *key = p256_new();
+  BIGNUM *scalar = BN_bin2bn((const uint8_t *)secret, size, NULL);
+  if (key == NULL || scalar == NULL) {
+    EC_KEY_free(key);
+    BN_clear_free(scalar);
+    raise_cleared(L, "sign: importing a P-256 secret failed");
   }
-  if (status != PSA_SUCCESS) {
-    luaL_error(L, "sign: importing a P-256 secret failed (%d)", (int)status);
+  int ok = EC_KEY_set_private_key(key, scalar);
+  BN_clear_free(scalar);
+  if (!ok) {
+    EC_KEY_free(key);
+    raise_cleared(L, "sign: not a P-256 secret: no scalar from 1 to n - 1");
   }
   return key;
 }
 
 static int sign_p256_secret (lua_State *L) {
-  psa_key_attributes_t attributes = p256_attributes(PSA_KEY_USAGE_EXPORT);
-  psa_key_id_t key = PSA_KEY_ID_NULL;
-  psa_status_t status = psa_generate_key(&attributes, &key);
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "sign: generating a P-256 key failed (%d)",
-                      (int)status);
-  }
+  EC_KEY *key = p256_new();
   uint8_t secret[p256_secret_size];
-  size_t length = 0;
-  status = psa_export_key(key, secret, sizeof secret, &length);
-  psa_destroy_key(key);
-  if (status != PSA_SUCCESS || length != sizeof secret) {
-    mbedtls_platform_zeroize(secret, sizeof secret);
-    return luaL_error(L, "sign: exporting a P-256 key failed (%d)",
-                      (int)status);
+  int ok = key != NULL && EC_KEY_generate_key(key) &&
+           BN_bn2bin_padded(secret, sizeof secret,
+                            EC_KEY_get0_private_key(key));
+  EC_KEY_free(key);
+  if (!ok) {
+    OPENSSL_cleanse(secret, sizeof secret);
+    raise_cleared(L, "sign: generating a P-256 key failed");
   }
   /* A refused push raises past the wipe, leaving this frame's copy on
-   * the stack; the key itself is already destroyed. */
+   * the stack; the key itself is already freed, which wipes it. */
   lua_pushlstring(L, (const char *)secret, sizeof secret);
-  mbedtls_platform_zeroize(secret, sizeof secret);
+  OPENSSL_cleanse(secret, sizeof secret);
   return 1;
 }
 
 static int sign_p256_public (lua_State *L) {
-  psa_key_id_t key = p256_import(L);
+  EC_KEY *key = p256_import(L);
+  const EC_GROUP *group = EC_KEY_get0_group(key);
+  EC_POINT *point = EC_POINT_new(group);
   uint8_t public[p256_public_size];
-  size_t length = 0;
-  psa_status_t status = psa_export_public_key(key, public, sizeof public,
-                                              &length);
-  psa_destroy_key(key);
-  if (status != PSA_SUCCESS || length != sizeof public) {
-    return luaL_error(L, "sign: exporting a P-256 public key failed (%d)",
-                      (int)status);
+  int ok = point != NULL &&
+           EC_POINT_mul(group, point, EC_KEY_get0_private_key(key), NULL,
+                        NULL, NULL) &&
+           EC_POINT_point2oct(group, point, POINT_CONVERSION_UNCOMPRESSED,
+                              public, sizeof public,
+                              NULL) == sizeof public;
+  EC_POINT_free(point);
+  EC_KEY_free(key);
+  if (!ok) {
+    raise_cleared(L, "sign: computing a P-256 public key failed");
   }
   lua_pushlstring(L, (const char *)public, sizeof public);
   return 1;
 }
 
+/* Signs by ECDSA with the library's nonce, which mixes the secret, the
+ * digest and fresh random bytes: two signatures of one message differ,
+ * and a weak random source alone does not reveal the secret. */
 static int sign_p256 (lua_State *L) {
   size_t size;
   const char *message = luaL_checklstring(L, 2, &size);
-  psa_key_id_t key = p256_import(L);
+  EC_KEY *key = p256_import(L);
+  uint8_t digest[SHA256_DIGEST_LENGTH];
+  SHA256((const uint8_t *)message, size, digest);
+  ECDSA_SIG *sig = ECDSA_do_sign(digest, sizeof digest, key);
+  EC_KEY_free(key);
   uint8_t signature[p256_signature_size];
-  size_t length = 0;
-  psa_status_t status = psa_sign_message(
-      key, PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_SHA_256),
-      (const uint8_t *)message, size, signature, sizeof signature, &length);
-  psa_destroy_key(key);
-  if (status != PSA_SUCCESS || length != sizeof signature) {
-    return luaL_error(L, "sign: P-256 signing failed (%d)", (int)status);
+  int ok = sig != NULL &&
+           BN_bn2bin_padded(signature, p256_scalar_size, sig->r) &&
+           BN_bn2bin_padded(signature + p256_scalar_size, p256_scalar_size,
+                            sig->s);
+  ECDSA_SIG_free(sig);
+  if (!ok) {
+    raise_cleared(L, "sign: P-256 signing failed");
   }
   lua_pushlstring(L, (const char *)signature, sizeof signature);
   return 1;
+}
+
+/* Whether `signature` (R, S) is one of the SHA-256 `digest` under the
+ * uncompressed point `public`. Decoding refuses a point that is not on
+ * the curve, and verifying refuses an R or S outside 1 to n - 1. */
+static bool p256_verified (const uint8_t public[p256_public_size],
+                           const uint8_t digest[SHA256_DIGEST_LENGTH],
+                           const uint8_t signature[p256_signature_size]) {
+  EC_KEY *key = p256_new();
+  EC_POINT *point = key == NULL ? NULL : EC_POINT_new(EC_KEY_get0_group(key));
+  ECDSA_SIG *sig = ECDSA_SIG_new();
+  bool verified =
+      point != NULL && sig != NULL && public[0] == 0x04 &&
+      EC_POINT_oct2point(EC_KEY_get0_group(key), point, public,
+                         p256_public_size, NULL) &&
+      EC_KEY_set_public_key(key, point) &&
+      BN_bin2bn(signature, p256_scalar_size, sig->r) != NULL &&
+      BN_bin2bn(signature + p256_scalar_size, p256_scalar_size, sig->s) !=
+          NULL &&
+      ECDSA_do_verify(digest, SHA256_DIGEST_LENGTH, sig, key) == 1;
+  ECDSA_SIG_free(sig);
+  EC_POINT_free(point);
+  EC_KEY_free(key);
+  return verified;
 }
 
 static int sign_p256_verify (lua_State *L) {
@@ -215,27 +257,15 @@ static int sign_p256_verify (lua_State *L) {
   const char *message = luaL_checklstring(L, 2, &message_length);
   const char *signature = luaL_checklstring(L, 3, &signature_length);
   bool verified = false;
+  /* Any failure, the library's own included, makes verify return false:
+   * the contract is that verify never raises. */
   if (public_length == p256_public_size &&
       signature_length == p256_signature_size) {
-    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-    psa_set_key_type(&attributes,
-                     PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
-    psa_set_key_bits(&attributes, 256);
-    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_VERIFY_MESSAGE);
-    psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
-    psa_key_id_t key = PSA_KEY_ID_NULL;
-    /* An import refuses a point that is not on the curve. Any failure,
-     * the library's own included, makes verify return false: the
-     * contract is that verify never raises. */
-    if (psa_import_key(&attributes, (const uint8_t *)public, public_length,
-                       &key) == PSA_SUCCESS) {
-      verified = psa_verify_message(
-                     key, PSA_ALG_ECDSA(PSA_ALG_SHA_256),
-                     (const uint8_t *)message, message_length,
-                     (const uint8_t *)signature, signature_length) ==
-                 PSA_SUCCESS;
-      psa_destroy_key(key);
-    }
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+    SHA256((const uint8_t *)message, message_length, digest);
+    verified = p256_verified((const uint8_t *)public, digest,
+                             (const uint8_t *)signature);
+    ERR_clear_error();
   }
   lua_pushboolean(L, verified);
   return 1;
@@ -245,115 +275,106 @@ enum {
   rsa_bits_min = 2048,
   rsa_bits_max = 4096,
   rsa_bits_default = 2048,
-  rsa_secret_max = PSA_KEY_EXPORT_RSA_KEY_PAIR_MAX_SIZE(rsa_bits_max),
-  rsa_public_max = PSA_KEY_EXPORT_RSA_PUBLIC_KEY_MAX_SIZE(rsa_bits_max),
-  rsa_signature_max = PSA_BITS_TO_BYTES(rsa_bits_max),
+  /* A bound on a DER RSAPrivateKey of rsa_bits_max: n and d at 513
+   * bytes, the five half-size values at 257, e, and the tags and lengths
+   * of each. */
+  rsa_secret_max = 5 * (rsa_bits_max / 8),
+  /* A bound on a DER RSAPublicKey of rsa_bits_max: n at 513 bytes, an e
+   * of at most 33 bits (the most AWS-LC takes), and their tags and
+   * lengths. */
+  rsa_public_max = rsa_bits_max / 8 + 32,
+  rsa_signature_max = rsa_bits_max / 8,
 };
 
-/* The attributes of an RSA key of `type` and `bits` (0: any, as an
- * import reads them from the key) that signs or checks SHA-256 digests
- * by PKCS #1 v1.5, which JOSE calls RS256 and X.509
- * sha256WithRSAEncryption. */
-static psa_key_attributes_t rsa_attributes (psa_key_type_t type, size_t bits,
-                                            psa_key_usage_t usage) {
-  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-  psa_set_key_type(&attributes, type);
-  psa_set_key_bits(&attributes, bits);
-  psa_set_key_usage_flags(&attributes, usage);
-  psa_set_key_algorithm(&attributes,
-                        PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256));
-  return attributes;
+/* Whether `rsa` is a key that signing and verifying take: from 2048 to
+ * 4096 bits, its modulus a whole number of bytes. */
+static bool rsa_sized (const RSA *rsa) {
+  unsigned bits = RSA_bits(rsa);
+  return bits >= rsa_bits_min && bits <= rsa_bits_max && bits % 8 == 0;
 }
 
-/* The bits of `key`, or 0 when the library cannot say. */
-static size_t rsa_bits (psa_key_id_t key) {
-  psa_key_attributes_t got = PSA_KEY_ATTRIBUTES_INIT;
-  size_t bits = 0;
-  if (psa_get_key_attributes(key, &got) == PSA_SUCCESS) {
-    bits = psa_get_key_bits(&got);
-  }
-  psa_reset_key_attributes(&got);
-  return bits;
-}
-
-/* Imports the DER RSAPrivateKey at argument 1 as a volatile key. Raises
- * on bytes the library cannot read as one, on a key of fewer than 2048
- * bits or more than 4096 or whose modulus is not a whole number of
- * bytes, and on any other failure of the library, with
- * its status. The caller destroys the key before any Lua call that can
- * raise. */
-static psa_key_id_t rsa_import (lua_State *L) {
+/* Reads the DER RSAPrivateKey at argument 1 into a new key. Raises on
+ * bytes the library cannot read as one or whose values are not a
+ * consistent key, its public exponent of more than 33 bits included, on
+ * a key of fewer than 2048 bits or more than 4096 or whose modulus is
+ * not a whole number of bytes. The caller frees the key
+ * before any Lua call that can raise. */
+static RSA *rsa_import (lua_State *L) {
   size_t size;
   const char *secret = luaL_checklstring(L, 1, &size);
-  psa_key_attributes_t attributes = rsa_attributes(
-      PSA_KEY_TYPE_RSA_KEY_PAIR, 0, PSA_KEY_USAGE_SIGN_MESSAGE);
-  psa_key_id_t key = PSA_KEY_ID_NULL;
-  psa_status_t status = psa_import_key(&attributes, (const uint8_t *)secret,
-                                       size, &key);
-  /* The library refuses a key of more than 4096 bits, or of a modulus
-   * that is not a whole number of bytes, as not supported. */
-  if (status == PSA_ERROR_NOT_SUPPORTED) {
-    luaL_error(L,
-               "sign: an RSA key is from 2048 to 4096 bits, in whole bytes");
+  RSA *rsa = RSA_private_key_from_bytes((const uint8_t *)secret, size);
+  /* The library also reads a key whose e, primes and CRT values are all
+   * zero, with n and d alone; it would sign under one unblinded. Such a
+   * key is refused here, as Mbed TLS refused it. */
+  if (rsa != NULL && RSA_get0_e(rsa) == NULL) {
+    RSA_free(rsa);
+    rsa = NULL;
   }
-  /* The library returns a generic error for bytes after the key's
-   * SEQUENCE, or a component of zero. */
-  if (status == PSA_ERROR_INVALID_ARGUMENT ||
-      status == PSA_ERROR_GENERIC_ERROR) {
-    luaL_error(L, "sign: not an RSA secret: no DER RSAPrivateKey");
+  if (rsa == NULL) {
+    raise_cleared(L, "sign: not an RSA secret: no DER RSAPrivateKey");
   }
-  if (status != PSA_SUCCESS) {
-    luaL_error(L, "sign: importing an RSA secret failed (%d)", (int)status);
+  if (!rsa_sized(rsa)) {
+    RSA_free(rsa);
+    raise_cleared(L, "sign: an RSA key is from 2048 to 4096 bits, in whole bytes");
   }
-  size_t bits = rsa_bits(key);
-  if (bits < rsa_bits_min || bits > rsa_bits_max) {
-    psa_destroy_key(key);
-    luaL_error(L,
-               "sign: an RSA key is from 2048 to 4096 bits, in whole bytes");
-  }
-  return key;
+  return rsa;
 }
 
 static int sign_rsa_secret (lua_State *L) {
-  lua_Integer bits = luaL_optinteger(L, 1, rsa_bits_default);
+  int bits = cosmic_optint(L, 1, rsa_bits_default);
   if (bits != 2048 && bits != 3072 && bits != 4096) {
     return luaL_error(L, "sign: a new RSA key is 2048, 3072 or 4096 bits");
   }
-  psa_key_attributes_t attributes =
-      rsa_attributes(PSA_KEY_TYPE_RSA_KEY_PAIR, (size_t)bits,
-                     PSA_KEY_USAGE_SIGN_MESSAGE | PSA_KEY_USAGE_EXPORT);
-  psa_key_id_t key = PSA_KEY_ID_NULL;
-  psa_status_t status = psa_generate_key(&attributes, &key);
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "sign: generating an RSA key failed (%d)",
-                      (int)status);
-  }
+  RSA *rsa = RSA_new();
+  BIGNUM *e = BN_new();
+  int ok = rsa != NULL && e != NULL && BN_set_word(e, RSA_F4) &&
+           RSA_generate_key_ex(rsa, bits, e, NULL);
+  BN_free(e);
   uint8_t secret[rsa_secret_max];
   size_t length = 0;
-  status = psa_export_key(key, secret, sizeof secret, &length);
-  psa_destroy_key(key);
-  if (status != PSA_SUCCESS) {
-    mbedtls_platform_zeroize(secret, sizeof secret);
-    return luaL_error(L, "sign: exporting an RSA key failed (%d)",
-                      (int)status);
+  if (ok) {
+    uint8_t *der = NULL;
+    ok = RSA_private_key_to_bytes(&der, &length, rsa) &&
+         length <= sizeof secret;
+    if (ok) {
+      memcpy(secret, der, length);
+    }
+    if (der != NULL) {
+      OPENSSL_cleanse(der, length);
+      OPENSSL_free(der);
+    }
+  }
+  RSA_free(rsa);
+  if (!ok) {
+    OPENSSL_cleanse(secret, sizeof secret);
+    raise_cleared(L, "sign: generating an RSA key failed");
   }
   /* A refused push raises past the wipe, leaving this frame's copy on
-   * the stack; the key itself is already destroyed. */
+   * the stack; the key itself is already freed, which wipes it. */
   lua_pushlstring(L, (const char *)secret, length);
-  mbedtls_platform_zeroize(secret, sizeof secret);
+  OPENSSL_cleanse(secret, sizeof secret);
   return 1;
 }
 
 static int sign_rsa_public (lua_State *L) {
-  psa_key_id_t key = rsa_import(L);
-  uint8_t public[rsa_public_max];
+  RSA *rsa = rsa_import(L);
+  uint8_t *der = NULL;
   size_t length = 0;
-  psa_status_t status = psa_export_public_key(key, public, sizeof public,
-                                              &length);
-  psa_destroy_key(key);
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "sign: exporting an RSA public key failed (%d)",
-                      (int)status);
+  int ok = RSA_public_key_to_bytes(&der, &length, rsa);
+  RSA_free(rsa);
+  if (!ok) {
+    raise_cleared(L, "sign: exporting an RSA public key failed");
+  }
+  /* The public key is no secret, and a raising push leaks only memory;
+   * a copy to the stack first keeps even that from happening. */
+  uint8_t public[rsa_public_max];
+  bool fits = length <= sizeof public;
+  if (fits) {
+    memcpy(public, der, length);
+  }
+  OPENSSL_free(der);
+  if (!fits) {
+    raise_cleared(L, "sign: exporting an RSA public key failed");
   }
   lua_pushlstring(L, (const char *)public, length);
   return 1;
@@ -362,15 +383,17 @@ static int sign_rsa_public (lua_State *L) {
 static int sign_rsa (lua_State *L) {
   size_t size;
   const char *message = luaL_checklstring(L, 2, &size);
-  psa_key_id_t key = rsa_import(L);
+  RSA *rsa = rsa_import(L);
+  uint8_t digest[SHA256_DIGEST_LENGTH];
+  SHA256((const uint8_t *)message, size, digest);
   uint8_t signature[rsa_signature_max];
-  size_t length = 0;
-  psa_status_t status = psa_sign_message(
-      key, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256),
-      (const uint8_t *)message, size, signature, sizeof signature, &length);
-  psa_destroy_key(key);
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "sign: RSA signing failed (%d)", (int)status);
+  unsigned length = 0;
+  int ok = RSA_size(rsa) <= sizeof signature &&
+           RSA_sign(NID_sha256, digest, sizeof digest, signature, &length,
+                    rsa);
+  RSA_free(rsa);
+  if (!ok) {
+    raise_cleared(L, "sign: RSA signing failed");
   }
   lua_pushlstring(L, (const char *)signature, length);
   return 1;
@@ -383,28 +406,23 @@ static int sign_rsa_verify (lua_State *L) {
   const char *public = luaL_checklstring(L, 1, &public_length);
   const char *message = luaL_checklstring(L, 2, &message_length);
   const char *signature = luaL_checklstring(L, 3, &signature_length);
+  /* Any failure, the library's own included, makes verify return false:
+   * the contract is that verify never raises. A key outside 2048 to 4096
+   * bits makes it return false too, as signing refuses one. */
   bool verified = false;
-  if (public_length <= rsa_public_max &&
-      signature_length <= rsa_signature_max) {
-    psa_key_attributes_t attributes = rsa_attributes(
-        PSA_KEY_TYPE_RSA_PUBLIC_KEY, 0, PSA_KEY_USAGE_VERIFY_MESSAGE);
-    psa_key_id_t key = PSA_KEY_ID_NULL;
-    /* Any failure, the library's own included, makes verify return
-     * false: the contract is that verify never raises. A key outside 2048
-     * to 4096 bits makes it return false too, as signing refuses one. */
-    if (psa_import_key(&attributes, (const uint8_t *)public, public_length,
-                       &key) == PSA_SUCCESS) {
-      size_t bits = rsa_bits(key);
-      verified = bits >= rsa_bits_min && bits <= rsa_bits_max &&
-                 signature_length == PSA_BITS_TO_BYTES(bits) &&
-                 psa_verify_message(
-                     key, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256),
-                     (const uint8_t *)message, message_length,
-                     (const uint8_t *)signature, signature_length) ==
-                     PSA_SUCCESS;
-      psa_destroy_key(key);
-    }
+  RSA *rsa = public_length > rsa_public_max
+                 ? NULL
+                 : RSA_public_key_from_bytes((const uint8_t *)public,
+                                             public_length);
+  if (rsa != NULL && rsa_sized(rsa) && signature_length == RSA_size(rsa)) {
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+    SHA256((const uint8_t *)message, message_length, digest);
+    verified = RSA_verify(NID_sha256, digest, sizeof digest,
+                          (const uint8_t *)signature, signature_length,
+                          rsa) == 1;
   }
+  RSA_free(rsa);
+  ERR_clear_error();
   lua_pushboolean(L, verified);
   return 1;
 }
