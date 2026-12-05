@@ -29,7 +29,8 @@ end
 --- loopback alone reaches: the worker runs offline, and is keyed. And
 --- the program itself, which its tests start only to run a script
 --- standalone (`lua`, [`build.standalone`]).
-Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" },
+  grants = { { path = "testdata/tls", letters = "r" } } }
 
 --- What a fresh process, $SSL_CERT_FILE naming `cert_file`, is told
 --- when it opens a closed local port: the roots, that file's included,
@@ -306,4 +307,62 @@ end
   -- An alert record: type 21, a 2-byte body, level fatal (2), decode_error (50).
   assert(answer:byte(1) == 0x15 and answer:sub(4, 5) == "\0\2" and answer:byte(6) == 2 and answer:byte(7) == 50,
     "answered " .. shown .. "; the client said: " .. tostring(result.stdout))
+end
+
+--- $SSLKEYLOGFILE in the environment logs no session secret: curl's TLS
+--- backend would write every connection's keys to the file it names, so
+--- a program that inherits it would leak its traffic. A fresh process,
+--- since curl reads it once, in the global init of its first request; a full handshake
+--- with a server of the same process, since keys are logged only once
+--- the handshake makes them.
+local function test_sslkeylogfile_logs_no_secrets(tmp: string)
+  for _, name in ipairs({ "b.pem", "b.key", "ca.pem" }) do
+    assert(Fs.write(tmp .. "/" .. name, (assert(Fs.read("testdata/tls/" .. name)))))
+  end
+  local script = tmp .. "/keylog.tl"
+  assert(Fs.write(script, [[
+local Array = require("cosmic.array")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
+local Net = require("cosmic.net")
+local Tls = require("cosmic.tls")
+
+return function(argv: {string}): integer
+  local dir = argv[1] or ""
+  local function read(name: string): string return (assert(Fs.read(dir .. "/" .. name))) end
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ { cert = read("b.pem"), key = read("b.key") } })),
+    on_error = function(_: string) end,
+    serve = function(conn: Net.Conn)
+      if not conn:handshake() then return end
+      local seen = ""
+      while not seen:find("\r\n\r\n", 1, true) do
+        local chunk, _ = conn:read()
+        if chunk == nil or chunk == false then return end
+        seen = seen .. chunk
+      end
+      local _, _ = conn:write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local port = assert(Array.at(addresses, 1).port)
+      local got, why = Http.get("https://127.0.0.1:" .. tostring(port) .. "/",
+        { timeout_ns = Clock.seconds(20), roots = "none", ca = read("ca.pem") })
+      server:stop()
+      local _, _ = Fs.put(Fs.stdout, if got ~= nil then tostring(got.status) else tostring(why) end)
+    end,
+  })
+  return 0
+end
+]]))
+  local keylog = tmp .. "/keys.log"
+  local started = Test.cosmic({ "--standalone", script, tmp },
+    { env = { SSLKEYLOGFILE = keylog, XDG_CACHE_HOME = tmp .. "/cache" },
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stderr))
+  assert(result.stdout == "200", "the request: " .. tostring(result.stdout) .. " " .. tostring(result.stderr))
+  local logged = Fs.read(keylog)
+  assert(logged == nil, "secrets were logged to $SSLKEYLOGFILE: " .. tostring(logged and #logged) .. " bytes")
 end
