@@ -421,7 +421,12 @@ local function latest_build(fixture: Fixture): {string}
   return cells
 end
 
-local function fixture(binary: string, root: string): Fixture
+--- Writes the sources of a new fixture at `root`, run by `binary`, and
+--- returns it with the clock reading after which its sources are settled
+--- ([`settled_fixture`] waits for it and builds). The four fixtures of a run
+--- are written first and then built, so the run waits for settled sources
+--- once, not once per fixture.
+local function fixture_sources(binary: string, root: string): Fixture, integer
   assert(Fs.mkdirs(root .. "/cmd/noop"))
   local env: mut {string: string} = {}
   for name, value in pairs(Env.all()) do
@@ -491,7 +496,13 @@ end
   -- These writes and timestamp updates have all finished: their change
   -- times are no later than this clock reading. Stage trusts metadata only
   -- after both times are two seconds old; wait outside every timed command.
-  local deadline = Clock.now_ns() + Clock.seconds(2)
+  return f, Clock.now_ns() + Clock.seconds(2)
+end
+
+--- Waits until `deadline`, when the sources [`fixture_sources`] wrote for
+--- `f` are settled, then builds and tests `f` and records what it is.
+local function settled_fixture(f: Fixture, deadline: integer)
+  local binary = f.binary
   while true do
     local remaining = deadline - Clock.now_ns() + 1
     if remaining <= 0 then break end
@@ -539,7 +550,6 @@ print('{"sqlite":' .. version .. ',"core_sha256":' .. digest .. ',"target":' .. 
   local plans = command({ binary, "sql", "--store",
     "EXPLAIN QUERY PLAN SELECT path FROM imports WHERE requires='cosmic.sqlite'" }, f)
   assert(Fs.write(f.logs .. "/query-plan.txt", (plans.stdout or "") .. (plans.stderr or "")))
-  return f
 end
 
 local function workloads(): {Workload}
@@ -762,10 +772,16 @@ local function experiment(argv: {string}, count: integer, probes: integer, progr
     counter_columns = { "compiled", "cached", "read", "verdict", "run", "builds" } }
   save(output .. "/metadata.json", metadata)
   local fixtures: mut {Fixture} = {}
+  local settled_at: mut {integer} = {}
   for _, entry in ipairs(manifest) do
     local binary = binaries[entry.artifact_index]
     assert(binary ~= nil, "the manifest names an artifact that was not retained")
-    fixtures[#fixtures + 1] = fixture(binary, entry.root)
+    local f, at = fixture_sources(binary, entry.root)
+    fixtures[#fixtures + 1] = f
+    settled_at[#settled_at + 1] = at
+  end
+  for i, f in ipairs(fixtures) do
+    settled_fixture(f, (assert(settled_at[i])))
   end
   local a, aa, parent, b = fixtures[1], fixtures[2], fixtures[3], fixtures[4]
   assert(a ~= nil and aa ~= nil and parent ~= nil and b ~= nil, "the manifest names four fixtures")

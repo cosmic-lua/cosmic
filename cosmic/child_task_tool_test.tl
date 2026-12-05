@@ -653,10 +653,9 @@ end
 --- exited, ESRCH), until /proc shows it a zombie, where there is a /proc.
 local function exited_unreaped(h: Child.Handle)
   if h._exit_fd >= 0 then
-    -- TODO: on Darwin the watch may be readable a moment before waitpid
-    -- can reap the child (core/spawn.c's `exit_watch` TODO), and a
-    -- `try_wait` then finds it running; once that is settled, this wait
-    -- is exact there too.
+    -- On Darwin the watch can be readable a moment before waitpid can
+    -- reap the child; a `try_wait` that finds it so waits out the exit
+    -- (cosmic/child/init.tl's `exited`), so this wait is exact there too.
     assert(Poll.readable(h._exit_fd, Clock.seconds(8)))
     return
   end

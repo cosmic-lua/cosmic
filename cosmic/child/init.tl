@@ -906,6 +906,11 @@ end
 --- every look at a child goes through.
 local relay_lost: function(Handle)
 
+--- [`sys.poll`] as this module loaded it: the look at an exit watch in
+--- [`exited`] is no wait of a pump's, and a test that stands in for
+--- [`sys.poll`] to fail a pump does not fail the reap that ends a child.
+local look_now <const> = sys.poll
+
 --- This handle's child's exit status, once it has one. With `block`,
 --- waits for it.
 local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, string -- checked: not_assigned
@@ -915,6 +920,19 @@ local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, 
   collect()
   if reaped[self.pid] then return claim(self, reaped[self.pid]), "" end -- checked: index_may_be_nil
   local status, trouble = raw.waitpid(self.pid, block ~= true)
+  if status ~= nil and status.pid == 0 and self._exit_fd >= 0 then
+    -- A readable watch says the exit is underway. On Linux a pidfd is
+    -- readable only once the child is a zombie, so the look above found
+    -- it. XNU's source posts NOTE_EXIT in proc_exit before it marks the
+    -- process a zombie, so on Darwin the watch can be readable a moment
+    -- before waitpid can reap it. Waiting for it then blocks only for the
+    -- rest of that exit, where looking again would spin through the
+    -- wait, so a [`try_wait`] made after the watch fired reports the exit.
+    local polled, _ = look_now({ self._exit_fd }, { sys.POLLIN }, 0)
+    if polled ~= nil and (polled[1] or 0) & sys.POLLIN ~= 0 then
+      status, trouble = raw.waitpid(self.pid, false)
+    end
+  end
   if not status then
     -- A pid that cannot be waited for (ECHILD: reaped past this module)
     -- has a watch readable for good, which would end every wait at once.

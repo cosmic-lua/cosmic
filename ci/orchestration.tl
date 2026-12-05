@@ -741,7 +741,7 @@ local identity_test_timeout_ns <const> = Clock.seconds(120)
 local identity_per_test_timeout_s <const> = "60"
 -- Each performance lifecycle case starts four fixtures and a few checked pairs
 -- per phase. CI's ordinary 10 s deadline cut these off on Linux and macOS.
--- Their child is bounded at 45 s, including eight seconds of real source
+-- Their child is bounded at 45 s, including two seconds of real source
 -- timestamp settlement; allow setup and result inspection
 -- around it, and two serial tests plus runner setup in the whole-file bound.
 local performance_per_test_timeout_s <const> = "60"

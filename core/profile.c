@@ -141,7 +141,9 @@ static size_t child_entry_count;
  * through the same handler writes nothing, rather than a copy of it. */
 static pid_t profiled;
 static pthread_t owner;
-static lua_State *main_state;
+/* The state ticks sample, NULL once it is closing ([`cosmic_profile_release`]):
+ * a tick, a signal on the same thread, reads it at any instruction. */
+static lua_State *volatile main_state;
 static int64_t started_wall_ns;
 static int64_t started_cpu_ns;
 
@@ -408,7 +410,9 @@ static void record (lua_State *L, unsigned long us, const void *c) {
 }
 
 void cosmic_profile_sample (lua_State *L) {
-  if (stacks == NULL) return;
+  /* A tick may have armed the hook before the state was released:
+   * nothing that runs while it closes is sampled. */
+  if (stacks == NULL || main_state == NULL) return;
   long c = take(&ticks_c);
   const void *in_c = ticked_c;
   ticked_c = NULL;
@@ -543,6 +547,13 @@ static void on_tick (int signal_number) {
     return;
   }
   lua_State *L = luaD_running != NULL ? luaD_running : main_state;
+  if (L == NULL) {
+    /* The state is closing or closed: its memory is no longer the
+     * profile's to read, so the tick is counted, as one off the state. */
+    __atomic_add_fetch(&ticks_other, elapsed_us(), __ATOMIC_SEQ_CST);
+    errno = saved;
+    return;
+  }
   const void *c = running_c(L);
   long us = elapsed_us();
   if (c != NULL) {
@@ -750,6 +761,11 @@ void cosmic_profile_install (lua_State *L) {
   timer_which = which;
   timer_signal = signal_number;
   start_timer();
+}
+
+void cosmic_profile_release (lua_State *L) {
+  if (main_state != L) return;
+  main_state = NULL;
 }
 
 void cosmic_profile_forked (pid_t pid) {
