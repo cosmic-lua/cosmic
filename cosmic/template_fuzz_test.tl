@@ -385,7 +385,10 @@ local function fuzz_modes_agree_on_syntax_and_text_takes_what_html_does(): Fuzz.
         end
       elseif as_text ~= nil then
         Fuzz.label("html refuses")
+        -- A slot that must be the whole value (a JSON slot, a <script src>) is
+        -- refused for text after it as `text after ...: ... is the whole value`.
         if not tostring(html_why):find(": a slot ", 1, true) and not tostring(html_why):find(" end in different places", 1, true) and
+            not tostring(html_why):find(" is the whole value", 1, true) and
             not tostring(html_why):find(" ends where it did not", 1, true) and
             not tostring(html_why):find(" reads differently after each", 1, true) and
             not tostring(html_why):find("could complete a scheme", 1, true) and
@@ -407,7 +410,8 @@ end
 --- Self-contained fragments, each with the kinds its slots must be judged
 --- as, in order: `t` text, `r` RCDATA text, `f` text inside `<svg>`,
 --- `<math>` or `<select>`, `a` attribute, `u` URL, `p` a piece of a URL
---- after text that fixes it, and
+--- after text that fixes it, `k` the whole `src` of a `<script>` or `href`
+--- of a `<link>` (a SafeResourceUrl), and
 --- `x` for one the compiler must refuse. Each leaves the markup in text,
 --- so the kinds of a template are those of its fragments, whatever order
 --- they come in. What each says about markup is written down here, apart
@@ -516,8 +520,13 @@ local UNITS <const>: {{string}} = {
   { "<p onclick=\"{{.a}}\">", "x" },
   { "<p style=\"{{.a}}\">", "x" },
   { "<script>{{.a}}</script>", "x" },
-  { "<script src=\"{{.a}}\"></script>", "x" },
-  { "<link href=\"{{.a}}\">", "x" },
+  { "<script src=\"{{.a}}\"></script>", "k" },
+  { "<script src='{{.a}}' defer></script>", "k" },
+  { "<link rel=\"stylesheet\" href=\"{{.a}}\">", "k" },
+  { "<script src=\"/s/{{.a}}\"></script>", "x" },
+  { "<script src=\"{{.a}}.js\"></script>", "x" },
+  { "<script src={{.a}}></script>", "x" },
+  { "<link href=\"/c/{{.a}}\">", "x" },
   { "<!-- {{.a}} -->", "x" },
   { "<meta http-equiv=\"refresh\" content=\"{{.a}}\">", "x" },
   { "<meta content=\"{{.a}}\" http-equiv=\"refresh\">", "x" },
@@ -542,7 +551,7 @@ local UNITS <const>: {{string}} = {
 local function gen_sound(src: Fuzz.Source): string
   local body: mut {string} = {}
   local kinds: mut {string} = {}
-  local want = Fuzz.pick(src, { "t", "r", "f", "a", "u", "p", "x" })
+  local want = Fuzz.pick(src, { "t", "r", "f", "a", "u", "p", "k", "x" })
   local drawn = 0
   -- Only a template drawn to be refused holds a fragment that is, so the kinds
   -- that compile are not starved by one stray refusal in five.
@@ -595,7 +604,8 @@ local function gen_sound(src: Fuzz.Source): string
     table.concat(kinds), table.concat(body) })
 end
 
-local HELPER_KIND <const>: {string: string} = { _text = "t", _rtext = "r", _ftext = "f", _attr = "a", _url = "u", _part = "p" }
+local HELPER_KIND <const>: {string: string} = { _text = "t", _rtext = "r", _ftext = "f", _attr = "a", _url = "u", _part = "p",
+  _turl = "k" }
 
 local function esc(s: any): string
   if not s is string then
@@ -642,6 +652,7 @@ local record Fake
   raw: function(v: any): string
   raw_attr: function(v: any): string
   raw_url: function(v: any): string
+  raw_resource_url: function(v: any): string
   filled: function(v: any): boolean
 end
 
@@ -702,6 +713,13 @@ local STAND_IN <const>: Fake = {
       error("raw_url: a made value is expected, got " .. type(v), 2)
     end
     return v.s -- checked: map_field
+  end,
+  -- Only `trust_resource_url` makes the value a `<script src>` slot takes,
+  -- a check the type checker makes, not the render; here the payload
+  -- stands in for what was trusted, to be attribute-escaped.
+  raw_resource_url = function(v: any): string
+    if not v is string then error("raw_resource_url: a string stands in, got " .. type(v), 2) end
+    return v
   end,
 }
 
@@ -791,8 +809,8 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
   return Fuzz.target({
     name = "template sound",
     gen = gen_sound,
-    requires = { "refused", "text", "rtext", "ftext", "attr", "url", "part", "assembled part", "part after url", "block", "assembled url", "root", "range binding" },
-    shares = { refused = 0.01, text = 0.05, rtext = 0.01, ftext = 0.01, attr = 0.01, url = 0.01, part = 0.01 },
+    requires = { "refused", "text", "rtext", "ftext", "attr", "url", "part", "resource url", "assembled part", "part after url", "block", "assembled url", "root", "range binding" },
+    shares = { refused = 0.01, text = 0.05, rtext = 0.01, ftext = 0.01, attr = 0.01, url = 0.01, part = 0.01, ["resource url"] = 0.01 },
     check = function(input: string): boolean, string
       local fields = Fuzz.unpack(input)
       local payload = fields[1] or ""
@@ -818,6 +836,7 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
       end
       if kinds:find("r", 1, true) then Fuzz.label("rtext") end
       if kinds:find("f", 1, true) then Fuzz.label("ftext") end
+      if kinds:find("k", 1, true) then Fuzz.label("resource url") end
       local env: {string: any} = {
         require = function(name: string): any -- checked: any_use
           if name == "cosmic.html" then

@@ -2,6 +2,7 @@
 --- each lexical form, its place, and each form the grammar refuses with its
 --- code and the fix it gives. Every source here is also held to
 --- [`lang.lexer_cover`], which asks that its tokens and comments tile it.
+local Array = require("cosmic.array")
 local Lexer = require("lang.lexer")
 local Speed = require("lang.speed")
 local Cover = require("lang.lexer_cover")
@@ -465,6 +466,23 @@ local function test_bang_says_what_to_write()
   assert(only_error("a != b").fix == "write `~=` for \"not equal\"")
   assert(only_error("f() != b").fix == "write `~=` for \"not equal\"")
   assert(only_error("!a").fix == "write `not` for negation; the `!` of `e!` follows its value")
+  assert(only_error("a ! = b").fix == "write `~=` for \"not equal\"")
+  assert(only_error("1 !\t= b").fix == "write `~=` for \"not equal\"")
+end
+
+--- How a line spaces a `!` does not change how it lexes: `x!=` and `x ! =` are both a `!=`, and `x!==` and
+--- `x ! ==` both the "must" of `x` compared.
+local function test_a_bang_lexes_alike_however_it_is_spaced()
+  for _, pair in ipairs({ { "locallocal!=", "locallocal ! =" }, { "x!==y", "x ! == y" }, { "f()!= y", "f() !\t=y" } }) do
+    local tight, spaced = Array.at(pair, 1), Array.at(pair, 2)
+    local a, b = lex(tight), lex(spaced)
+    assert(Lexer.count(a.tokens) == Lexer.count(b.tokens), tight)
+    for i = 1, Lexer.count(a.tokens) do
+      assert(Lexer.kind(a.tokens, i) == Lexer.kind(b.tokens, i), tight .. " token " .. tostring(i))
+    end
+  end
+  assert(Lexer.kind(lex("x!==y").tokens, 2) == "op")
+  assert(Lexer.kind(lex("x ! = y").tokens, 2) == "$ERR$")
 end
 
 --- A `!` written on a name, a call or an index is a token: the "must" of `e!`.

@@ -621,6 +621,13 @@ end
 local malformed_fix <const> = "write decimal digits with an optional fraction and exponent (`12`, `1.5`, `2e10`) " ..
   "or `0x` and hexadecimal digits (`0xFF`), and put a space between a number and the name or operator after it"
 
+--- Whether the `!` at `pos` is followed on its line, past spaces and tabs, by a lone `=`: a `!=` as C writes
+--- "not equal", however it is spaced. A `!` before `==` is the "must" of what it follows.
+local function not_equal_at(source: string, pos: integer): boolean
+  local at = run_end(source, "^[ \t]*", pos + 1) + 1
+  return sub(source, at, at) == "=" and sub(source, at + 1, at + 1) ~= "="
+end
+
 --- Records where the last byte of token `n` is, when that is not where its
 --- line and length put it: a token that spans lines, or ends in a line break.
 local function mark_end(tokens: Tokens, n: integer, y: integer, x: integer, length: integer,
@@ -901,10 +908,11 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
         mark_end(tokens, n + 1, line, x, last - pos + 1, end_y, end_x)
         line, line_start = yend, yend_start
       end
-    elseif b == 33 and sub(source, pos + 1, pos + 1) ~= "=" and ys[n] == line and
+    elseif b == 33 and not not_equal_at(source, pos) and ys[n] == line and
         (kinds[n] == "identifier" or kinds[n] == ")" or kinds[n] == "]") then
       -- A `!` after a name, a call or an index on its line is the "must" of the value: `Fs.read(p)!`. What it
-      -- follows is the token before it, not the space between, so the tokens lex alike however a line spaces them.
+      -- follows is the token before it, not the space between, and what comes after it is the next token, so
+      -- the tokens lex alike however a line spaces them.
       kind = "op"
       text = "!"
     else
@@ -917,7 +925,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       local x = pos - line_start + 1
       local fix = "delete it; a character outside Lua's syntax can stand only inside a string or a comment"
       if b == 33 then
-        fix = if byte(source, pos + 1) == 61 then "write `~=` for \"not equal\"" else "write `not` for negation; the `!` of `e!` follows its value" end -- untyped: call
+        fix = if not_equal_at(source, pos) then "write `~=` for \"not equal\"" else "write `not` for negation; the `!` of `e!` follows its value" end
       elseif b >= 128 then
         if text == "\239\187\191" then
           fix = if pos == 1 then "delete the byte order mark at the start of the file" else
