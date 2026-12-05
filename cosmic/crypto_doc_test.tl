@@ -1,7 +1,7 @@
 --- doc/crypto.md lists every algorithm the crypto modules take: each
 --- value of [`Key.Alg`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and
---- [`Jose.Alg`], read from the modules' own source, is in the doc in
---- backticks. An algorithm added to one of the enums fails here until
+--- [`Jose.Alg`], read from the modules' own source, is named in
+--- backticks on the first line of a list entry of the doc. An algorithm added to one of the enums fails here until
 --- the doc has an entry for it.
 local Ast = require("lang.ast")
 local Fs = require("cosmic.fs")
@@ -44,7 +44,11 @@ local function enum_values(path: string, name: string): {string}
 end
 
 local function test_the_doc_lists_every_algorithm_the_crypto_modules_take()
-  local doc = assert(Fs.read("doc/crypto.md"))
+  local entries: mut {string} = {}
+  for line in (assert(Fs.read("doc/crypto.md")) .. "\n"):gmatch("([^\n]*)\n") do
+    if line:sub(1, 2) == "- " then entries[#entries + 1] = line end
+  end
+  local entry_text = table.concat(entries, "\n")
   local record Enum
     path: string
     name: string
@@ -58,7 +62,7 @@ local function test_the_doc_lists_every_algorithm_the_crypto_modules_take()
   local missing: mut {string} = {}
   for _, e in ipairs(enums) do
     for _, value in ipairs(enum_values(e.path, e.name)) do
-      if not doc:find("`" .. value .. "`", 1, true) then
+      if not entry_text:find("`" .. value .. "`", 1, true) then
         missing[#missing + 1] = e.path .. " " .. e.name .. " " .. value
       end
     end

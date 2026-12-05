@@ -79,8 +79,8 @@ end
 
 --- The version and key exchange group the handshake settled and the
 --- name the client asked for, as a handler sees them. The group shows
---- that cosmic.http's client offers X25519MLKEM768 first, as the
---- server does, so the two agree on post-quantum key exchange.
+--- that cosmic.http's client and the server agree on X25519MLKEM768,
+--- AWS-LC's first default group: post-quantum key exchange.
 local function settled(req: Server.Request): Server.Reply
   local tls = req.tls
   if tls == nil then return { status = 500, body = "in the clear" } end
