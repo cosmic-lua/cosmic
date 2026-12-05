@@ -18,17 +18,6 @@
  * name. */
 int cosmic_open_tls (lua_State *L);
 
-/* Empties AWS-LC's error queue, the one place cosmic's C drains it:
- * the last error it held, 0 for none. Sets `*no_memory`, where not
- * NULL, to whether any of them said an allocation failed. */
-uint32_t cosmic_tls_drain (bool *no_memory);
-
-/* Writes the reason of AWS-LC's error `code` into `words`, of `size`
- * bytes, lowercase and spaced ("certificate verify failed"), or
- * `otherwise` where the library names none (`code` 0 among them). */
-void cosmic_tls_reason (uint32_t code, char *words, size_t size,
-                        const char *otherwise);
-
 /* Writes the distinguished name `dn` into `out`, of `room` bytes, as
  * "CN=example.com, O=Example": in the certificate's order, each
  * attribute by its short name or its OID, a multi-valued one joined by
