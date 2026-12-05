@@ -847,9 +847,13 @@ local function test_publish_deletes_and_uploads_again_a_half_uploaded_asset(tmp:
   local half = assert(rel.assets[2])
   assert(half.name == "SHA256SUMS")
   half.state = "starter"
+  r.assets = r.assets + 1
+  table.insert(rel.assets, { name = "source.json", id = r.assets, data = "", state = "open" })
   assert(publish(r) == "prerelease published and verified: " .. tag, logged(r))
+  assert(count(r, "DELETE repos/owner/repo/releases/assets/") == 2, logged(r))
   assert(count(r, "DELETE repos/owner/repo/releases/assets/" .. tostring(half.id)) == 1, logged(r))
-  assert(count(r, "UPLOAD SHA256SUMS") == 1 and count(r, "UPLOAD cosmic") == 0, logged(r))
+  assert(count(r, "UPLOAD SHA256SUMS") == 1 and count(r, "UPLOAD source.json") == 1 and
+    count(r, "UPLOAD cosmic") == 0, logged(r))
   assert(not rel.draft and #rel.assets == 3, logged(r))
 end
 

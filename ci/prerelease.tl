@@ -657,19 +657,26 @@ local function assets_of(release: ReleaseView): {string}, {string:integer}
   return names, ids
 end
 
---- The draft `release`, rid first of each asset whose `state` is not
---- "uploaded": what a run that died mid-upload leaves, listed as an asset
---- whose bytes cannot be downloaded or compared. Each one is deleted, to be
---- uploaded again. A run uploading that asset to the same draft at the
---- same time fails, and its re-run resumes the draft.
+--- The draft `release`, rid first of each asset whose `state` is a
+--- string other than "uploaded": what a run that died mid-upload leaves
+--- ("starter" or "open"; not verified against a live release), listed as
+--- an asset whose bytes cannot be downloaded or compared. Each one is
+--- deleted, to be uploaded again; an asset with no `state` is kept. Another
+--- run resuming the same draft at the same time may delete it first (a 404
+--- here is taken as done), or have its own upload deleted: that run fails,
+--- and its re-run resumes the draft.
 local function resumed(p: Prerelease.Publish, release: integer): ReleaseView
   local state = view(p, release)
+  assert(state.draft == true, "release " .. tostring(release) .. " is no longer a draft")
   local deleted = 0
   for _, asset in ipairs(state.assets or {}) do
-    local id = asset.id
-    if asset.state ~= "uploaded" and id is integer then
-      local done, why = GithubApi.delete(p.client, "repos/" .. p.repository .. "/releases/assets/" .. tostring(id))
-      assert(done, why)
+    local id, at = asset.id, asset.state
+    if at is string and at ~= "uploaded" and id is integer then
+      local path = "repos/" .. p.repository .. "/releases/assets/" .. tostring(id)
+      local reply, why = GithubApi.request(p.client, "DELETE", path)
+      assert(reply ~= nil, "DELETE " .. path .. ": " .. why)
+      assert(reply.status // 100 == 2 or reply.status == 404,
+        "DELETE " .. path .. " failed (HTTP status " .. tostring(reply.status) .. ")")
       deleted = deleted + 1
     end
   end
