@@ -526,11 +526,12 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
   local deadline = Clock.monotonic_ns() + 30000000000
   local found = ""
   local ended = false
-  -- The runner makes and removes its workers' directories under TMPDIR as this looks, so a look that fails says
-  -- nothing (nil), and the directory is passed over this time: a stat there failed once with EINVAL on macOS (run
-  -- 46188127064), likeliest as one was made or removed.
+  -- A look that fails says nothing (nil), and the directory is passed over this time: a stat there failed once with
+  -- EINVAL on macOS (run 46188127064), cause unknown. The last such failure goes in the message if none is found.
+  local failed = ""
   local function there(path: string): boolean?
-    local status, _ = Fs.status(path)
+    local status, err = Fs.status(path)
+    if status == nil then failed = path .. ": " .. tostring(err) end
     return if status == nil then nil else status.exists end
   end
   while found == "" and not ended and Clock.monotonic_ns() < deadline do
@@ -547,7 +548,7 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
     end
     if found == "" then assert(Clock.sleep(20000000)) end
   end
-  assert(found ~= "" or ended, "the test never started")
+  assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end))
   if found ~= "" then then_do(found) end
   local result = assert(handle:wait(Clock.seconds(60)))
   assert(Fs.close(fd))
