@@ -20,6 +20,7 @@
 #include <openssl/x509.h>
 
 #include "check.h"
+#include "crypto.h"
 #include "errnos.h"
 #include "guard.h"
 #include "http.h"
@@ -90,37 +91,11 @@ struct session {
   struct cosmic_distrust_note note;
 };
 
-uint32_t cosmic_tls_drain (bool *no_memory) {
-  uint32_t last = 0;
-  uint32_t e;
-  bool out = false;
-  while ((e = ERR_get_error()) != 0) {
-    if (ERR_GET_REASON(e) == ERR_R_MALLOC_FAILURE) out = true;
-    last = e;
-  }
-  if (no_memory != NULL) *no_memory = out;
-  return last;
-}
-
-void cosmic_tls_reason (uint32_t code, char *words, size_t size,
-                        const char *otherwise) {
-  const char *reason = code != 0 ? ERR_reason_error_string(code) : NULL;
-  if (reason == NULL) reason = otherwise;
-  size_t i = 0;
-  for (; reason[i] != '\0' && i + 1 < size; i++) {
-    char c = reason[i];
-    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-    if (c == '_') c = ' ';
-    words[i] = c;
-  }
-  words[i] = '\0';
-}
-
 /* Pushes the library's last error, as "tls: <what>: <words>", and
  * forgets it and those before it. */
 static void push_error (lua_State *L, const char *what) {
   char words[160];
-  cosmic_tls_reason(cosmic_tls_drain(NULL), words, sizeof words,
+  cosmic_aws_reason(cosmic_aws_drain(NULL), words, sizeof words,
                     "an error the library does not name");
   lua_pushfstring(L, "tls: %s: %s", what, words);
 }

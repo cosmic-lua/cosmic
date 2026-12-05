@@ -55,6 +55,7 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
+#include "crypto.h"
 #include "fail.h"
 #include "fault.h"
 #include "guard.h"
@@ -221,7 +222,7 @@ static int carried_roots;
  * allocation failed. Empties the queue. */
 static bool ran_out_of_memory (void) {
   bool out;
-  (void)cosmic_tls_drain(&out);
+  (void)cosmic_aws_drain(&out);
   return out;
 }
 
@@ -2088,10 +2089,10 @@ static int http_check_certificate (lua_State *L) {
     return cosmic_done(L);
   }
   bool no_memory;
-  uint32_t last = cosmic_tls_drain(&no_memory);
+  uint32_t last = cosmic_aws_drain(&no_memory);
   if (no_memory) return luaL_error(L, "http: no memory to read a certificate");
   char reason[96];
-  cosmic_tls_reason(last, reason, sizeof reason,
+  cosmic_aws_reason(last, reason, sizeof reason,
                     "bytes after it, or an extension it cannot decode");
   char why[160];
   snprintf(why, sizeof why, "not an X.509 certificate AWS-LC can read (%s)", reason);

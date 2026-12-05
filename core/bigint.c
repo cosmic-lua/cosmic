@@ -36,7 +36,7 @@
 #include <openssl/bn.h>
 #include <openssl/err.h>
 
-#include "tls.h"
+#include "crypto.h"
 
 /* The header is one of the library's sources, held to the library's
  * warnings and not the core's. */
@@ -113,7 +113,7 @@ static struct numbers *push_numbers (lua_State *L) {
 static void succeed (lua_State *L, int ok) {
   if (ok) return;
   bool no_memory;
-  uint32_t error = cosmic_tls_drain(&no_memory);
+  uint32_t error = cosmic_aws_drain(&no_memory);
   if (no_memory) luaL_error(L, "not enough memory");
   char text[160];
   ERR_error_string_n(error, text, sizeof text);

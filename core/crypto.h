@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <openssl/digest.h>
+#include <openssl/err.h>
 #include <openssl/hmac.h>
 
 /* A sha256 digest's length, in bytes. */
@@ -62,6 +63,38 @@ static inline void cosmic_hex (char *out, const unsigned char *bytes,
     out[2 * i + 1] = digits[bytes[i] & 15];
   }
   out[2 * length] = '\0';
+}
+
+/* Empties AWS-LC's error queue and answers the last error it held, 0
+ * for none. Sets `*no_memory`, where not NULL, to whether any of them
+ * said an allocation failed. */
+static inline uint32_t cosmic_aws_drain (bool *no_memory) {
+  uint32_t last = 0;
+  uint32_t e;
+  bool out = false;
+  while ((e = ERR_get_error()) != 0) {
+    if (ERR_GET_REASON(e) == ERR_R_MALLOC_FAILURE) out = true;
+    last = e;
+  }
+  if (no_memory != NULL) *no_memory = out;
+  return last;
+}
+
+/* Writes the reason of AWS-LC's error `code` into `words`, of `size`
+ * bytes, lowercase and spaced ("certificate verify failed"), or
+ * `otherwise` where the library names none (`code` 0 among them). */
+static inline void cosmic_aws_reason (uint32_t code, char *words,
+                                      size_t size, const char *otherwise) {
+  const char *reason = code != 0 ? ERR_reason_error_string(code) : NULL;
+  if (reason == NULL) reason = otherwise;
+  size_t i = 0;
+  for (; reason[i] != '\0' && i + 1 < size; i++) {
+    char c = reason[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    if (c == '_') c = ' ';
+    words[i] = c;
+  }
+  words[i] = '\0';
 }
 
 #endif
