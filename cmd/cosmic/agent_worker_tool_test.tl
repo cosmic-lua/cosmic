@@ -856,31 +856,26 @@ end
   local context: Tools.Context = { cwd = dir, worker = w, mcp = set }
   local code = [[
 local Host = require("cosmic.agent.host")
-local Json = require("cosmic.json")
-local server = assert(Host.servers()[1])
-print(server["name"], server["reached"], server["description"])
 local tool = assert(Host.tools("adder")[1])
 print(tool["name"], tool["description"])
-local said = Host.mcp("adder", "twice", { n = 21 })
-local content = assert(Json.to_array(said["content"]))
-print(assert(Json.to_object(content[1]))["text"])
-local failed = Host.mcp("adder", "twice", { n = "x" })
-print(failed["isError"])
-local _, missing = pcall(Host.mcp, "nope", "twice", {})
+print(Host.tool("adder", "twice", { n = 21 }).text)
+local ok, failed = pcall(Host.tool, "adder", "twice", { n = "x" })
+print(ok, tostring(failed))
+local _, missing = pcall(Host.tool, "nope", "twice", {})
 print(tostring(missing))
 ]]
   local ran = tools_run("run", { code = code }, context)
   assert(not ran.is_error, ran.text)
-  assert(ran.text:find("adder\tunsandboxed\tadds\ntwice\ttwice n\n42\n", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("\n42\ntrue\n", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("twice\ttwice n\n42\nfalse\t", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("/n: \"x\" is not integer", 1, true) ~= nil, ran.text)
   assert(ran.text:find("no MCP server \"nope\" (the servers: adder)", 1, true) ~= nil, ran.text)
   assert(set.handles["adder"] ~= nil, "the server runs until the session ends")
   AgentMcp.close(set)
   assert(set.handles["adder"] == nil)
   local none = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
-      "local _, why = pcall(Host.tools, \"adder\")\nreturn tostring(#Host.servers()) .. \" \" .. tostring(why)\n" },
+      "local _, why = pcall(Host.tools, \"adder\")\nreturn tostring(why)\n" },
     { cwd = dir, worker = w })
-  assert(none.text:find("0 host: mcp.tools: no MCP server is configured", 1, true) ~= nil, none.text)
+  assert(none.text:find("host: mcp.tools: no MCP server is configured", 1, true) ~= nil, none.text)
   worker_close(w)
 end
 

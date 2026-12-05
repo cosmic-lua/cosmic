@@ -9,6 +9,8 @@ local record RunTextData
     kb: integer
     --- What sessions.db holds, for Host.history.
     tables: string
+    --- Whether a snippet may run programs (--commands): only then is Host.bash named.
+    commands: boolean
   end
 end
 

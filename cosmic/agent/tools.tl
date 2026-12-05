@@ -911,18 +911,28 @@ function Tools.without_bullets(text: string, spec: string): Tools.Dropped
   return { text = table.concat(kept, "\n"), lost = lost }
 end
 
---- The description of the run tool: its template, less the bullets COSMIC_RUN_TEXT_DROP names, which only the evals
---- set (a prefix that starts no bullet is said on standard error, so a typo is not read as an ablation).
-local function run_description(): string
-  local text = RunText.render({ kb = RUN_BYTES // 1024, tables = KEPT_TABLES })
+--- The description of the run tool, with or without `commands`: its template, less the bullets COSMIC_RUN_TEXT_DROP
+--- names, which only the evals set (a prefix that starts no bullet is said on standard error, so a typo is not read
+--- as an ablation).
+local function run_description(commands: boolean): string
+  local text = RunText.render({ kb = RUN_BYTES // 1024, tables = KEPT_TABLES, commands = commands })
   local spec = Env.get("COSMIC_RUN_TEXT_DROP")
   if spec == nil or spec == "" then return text end
   local dropped = Tools.without_bullets(text, spec)
+  -- Said once, against the full text: the text without commands lacks Host.bash, which a spec may name.
+  if not commands then return dropped.text end
   for _, prefix in ipairs(dropped.lost) do
     local _, _ = Fs.put(Fs.stderr, "COSMIC_RUN_TEXT_DROP: no bullet of the run text starts with " .. prefix .. "\n")
   end
   return dropped.text
 end
+
+--- The run text where a snippet runs no program: it names no Host.bash. [`Tools.definitions`] shows it in place of
+--- the full text, which [`Tools.all`] gives, where the session has no commands.
+local RUN_WITHOUT_COMMANDS <const> = run_description(false)
+
+--- The run text where a snippet may run programs (--commands), as run's description.
+local RUN_TEXT <const> = run_description(true)
 
 --- Every tool, in the order the system prompt lists them.
 local ALL <const>: {Tools.Tool} = {
@@ -932,7 +942,7 @@ local ALL <const>: {Tools.Tool} = {
     guidelines = { "Each tool's output is kept in sessions.db: read a cut one with Host.output(id), " ..
         "or find what was seen before with Host.history, rather than running a command or fetching again." },
     -- The words are the text template run_text.tmpl (cosmic.template).
-    description = run_description(),
+    description = RUN_TEXT,
     schema = schema({
       code = string_field("The cosmic program, as the body of a file"),
       timeout = integer_field("Seconds, " .. tostring(RUN_SECONDS) .. " by default, 0 for none; past it the " ..
@@ -998,8 +1008,8 @@ function Tools.definitions(tools: {Tools.Tool}, commands?: boolean): Json.Value
   for _, t in ipairs(tools) do
     if Tools.for_model(t) then
       -- Without commands a snippet runs no program, so run's description names no Host.bash.
-      local description = if t.name == "run" and commands ~= true then
-        (t.description:gsub("Host%.bash%(command%) %-> {output, ok, code}; ", "")) else t.description end
+      local description = if t.description == RUN_TEXT and commands ~= true then
+        RUN_WITHOUT_COMMANDS else t.description end
       local def: mut {string: Json.Value} = { name = t.name, description = description, input_schema = t.schema }
       out[#out + 1] = def
       last = def
