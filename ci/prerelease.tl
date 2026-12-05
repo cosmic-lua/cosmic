@@ -793,13 +793,24 @@ end
 --- (build/vendor_libs.tl's `pack`).
 local vendor_pin <const> = "vendor-libs.pin"
 
+--- The commit a full run packed its vendor library bundles at
+--- (ci/orchestration.tl's phase_vendor_libs): kept beside them, and never
+--- published.
+local vendor_source <const> = "vendor-libs.source"
+
 --- What `dir`, the bundles a full run's x86_64 Linux leg packed, holds:
 --- its vendor-libs.pin's key, and the pin and each bundle it names. Raises
---- where the pin is not `pack`'s for this repository's release of that
---- key, where a bundle's bytes are not the sha256 the pin names, or where
---- `dir` holds anything else. Nothing here is executed: the bundles are
---- data, which a boot holds to the sha256 its own pin names.
-function Prerelease.vendor_assets(dir: string, repository: string): Prerelease.VendorAssets
+--- where vendor-libs.source names a commit other than `commit` (an
+--- artifact of another run, whose key need not be this commit's), where
+--- the pin is not `pack`'s for this repository's release of that key,
+--- where a bundle's bytes are not the sha256 the pin names, or where `dir`
+--- holds anything else. Nothing here is executed: the bundles are data,
+--- which a boot holds to the sha256 its own pin names.
+function Prerelease.vendor_assets(dir: string, repository: string, commit: string): Prerelease.VendorAssets
+  local source = read(dir .. "/" .. vendor_source)
+  assert(source == "commit " .. commit .. "\n", vendor_source .. " names " ..
+      (source:match("^commit (%x+)\n$") or "no commit") .. ", not " .. commit ..
+      ": the bundles were packed at another commit, whose key need not be this one's")
   local text = read(dir .. "/" .. vendor_pin)
   local key: string? = nil
   local names: mut {string} = { vendor_pin }
@@ -823,8 +834,8 @@ function Prerelease.vendor_assets(dir: string, repository: string): Prerelease.V
   end
   assert(key ~= nil and #names > 1, vendor_pin .. " names no bundle")
   local listed = assert(Fs.list(dir))
-  assert(#listed == #names, dir .. " holds " .. Plural.count(#listed, "file") .. ", not the " ..
-      Plural.count(#names, "file") .. " " .. vendor_pin .. " names")
+  assert(#listed == #names + 1, dir .. " holds " .. Plural.count(#listed, "file") .. ", not " ..
+      vendor_source .. " and the " .. Plural.count(#names, "file") .. " " .. vendor_pin .. " names")
   table.sort(names)
   return { key = key, names = names }
 end
@@ -841,7 +852,7 @@ end
 --- A draft left by an interrupted run of the key is resumed by
 --- accepting the assets it holds that are identical to these.
 function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): string
-  local assets = Prerelease.vendor_assets(dir, p.repository)
+  local assets = Prerelease.vendor_assets(dir, p.repository, p.commit)
   local tag = "vendor-libs-" .. assets.key
   p.tag = tag
   p.any_commit = true
