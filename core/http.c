@@ -1150,8 +1150,7 @@ static void word_name (X509_NAME *name, char *out, size_t size) {
  *   when `top` trusts no server certificate issued after a date and this
  *   one's notBefore is past it. A root the server presents as its own
  *   certificate is its own `top`, and held to its own date (AWS-LC
- *   refuses a root as no server's certificate first, by its key usage;
- *   core/tls.c's Mbed TLS asks of it all the same). */
+ *   refuses a root as no server's certificate first, by its key usage). */
 static int distrust_verdict (X509 *crt, int depth, const struct distrusted *top,
                              struct cosmic_distrust_note *note) {
   if (revoked_count > 0 && is_revoked(crt)) {
