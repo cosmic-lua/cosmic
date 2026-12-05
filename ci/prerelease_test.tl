@@ -1107,7 +1107,7 @@ local vendor_key <const> = string.rep("a", 64)
 local vendor_tag <const> = "vendor-libs-" .. vendor_key
 
 --- A directory as ci.yml's "pack the vendor library bundles" leaves it:
---- two bundles and the pin naming them.
+--- two bundles, the pin naming them and the commit they were packed at.
 local function vendor_dir(dir: string, key?: string): string
   local k = key or vendor_key
   assert(Fs.mkdirs(dir))
@@ -1120,27 +1120,42 @@ local function vendor_dir(dir: string, key?: string): string
       k .. "/" .. name .. " " .. Hash.hex_sha256(data)
   end
   write(dir .. "/vendor-libs.pin", table.concat(lines, "\n") .. "\n")
+  write(dir .. "/vendor-libs.source", "commit " .. commit .. "\n")
   return dir
 end
 
 local function test_vendor_assets_hold_the_bundles_to_their_pin(tmp: string)
   local dir = vendor_dir(tmp .. "/good")
-  local assets = Prerelease.vendor_assets(dir, repository)
+  local assets = Prerelease.vendor_assets(dir, repository, commit)
   assert(assets.key == vendor_key)
   assert(table.concat(assets.names, " ") ==
       "vendor-libs-aarch64-macos.tar.zst vendor-libs-x86_64-linux.tar.zst vendor-libs.pin", table.concat(assets.names, " "))
   local changed = vendor_dir(tmp .. "/changed")
   write(changed .. "/vendor-libs-x86_64-linux.tar.zst", "other bytes")
-  refused("is not the bytes", function() Prerelease.vendor_assets(changed, repository) end)
+  refused("is not the bytes", function() Prerelease.vendor_assets(changed, repository, commit) end)
   local extra = vendor_dir(tmp .. "/extra")
   write(extra .. "/notes.md", "notes")
-  refused("holds 4 files", function() Prerelease.vendor_assets(extra, repository) end)
+  refused("holds 5 files", function() Prerelease.vendor_assets(extra, repository, commit) end)
   refused("names https://github.com/owner/repo/", function()
-    Prerelease.vendor_assets(vendor_dir(tmp .. "/other-repo"), "other/repo")
+    Prerelease.vendor_assets(vendor_dir(tmp .. "/other-repo"), "other/repo", commit)
   end)
   local headless = vendor_dir(tmp .. "/headless")
   write(headless .. "/vendor-libs.pin", "x86_64-linux u " .. string.rep("0", 64) .. "\n")
-  refused("does not start with", function() Prerelease.vendor_assets(headless, repository) end)
+  refused("does not start with", function()
+    Prerelease.vendor_assets(headless, repository, commit)
+  end)
+  -- Bundles another commit packed (a stale artifact of another run) are
+  -- refused: their key need not be this commit's.
+  local stale = vendor_dir(tmp .. "/stale")
+  write(stale .. "/vendor-libs.source", "commit " .. string.rep("d", 40) .. "\n")
+  refused("vendor-libs.source names " .. string.rep("d", 40) .. ", not " .. commit, function()
+    Prerelease.vendor_assets(stale, repository, commit)
+  end)
+  local unsourced = vendor_dir(tmp .. "/unsourced")
+  assert(Fs.remove(unsourced .. "/vendor-libs.source"))
+  refused("vendor-libs.source", function()
+    Prerelease.vendor_assets(unsourced, repository, commit)
+  end)
 end
 
 local function test_publish_vendor_libs_makes_the_release_of_the_key(tmp: string)
