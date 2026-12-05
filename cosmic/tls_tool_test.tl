@@ -109,9 +109,8 @@ local function test_the_name_a_client_asks_for_chooses_the_pair_and_an_rsa_key_s
     })
   end
   local got = table.concat(said, "\n")
-  -- cosmic.http names an IP address as the host too, which RFC 6066
-  -- does not have it do, and no leaf names as a DNS name.
-  assert(got == "200 TLSv1.3 localhost\n200 TLSv1.3 127.0.0.1", got)
+  -- cosmic.http names no IP address as the host, as RFC 6066 has it.
+  assert(got == "200 TLSv1.3 localhost\n200 TLSv1.3 -", got)
 end
 
 --- With the one pair, a client of 127.0.0.1 is served it too, and
@@ -137,7 +136,7 @@ local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_i
   })
   -- The server's alert, or nothing: never an HTTP reply.
   assert(clear:find("HTTP/", 1, true) == nil, clear)
-  assert(said:find("^failed: [^\n]*CN[^\n]*\n200 TLSv1.3 localhost$") ~= nil, said)
+  assert(said:find("^failed: [^\n]*no alternative certificate subject name matches target IPv4 address[^\n]*\n200 TLSv1.3 localhost$") ~= nil, said)
 end
 
 --- A source that fails fails the serve before it listens, saying why.

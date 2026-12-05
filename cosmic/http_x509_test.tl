@@ -1,8 +1,9 @@
---- cosmic.http's TLS stack reads a certificate's basicConstraints as
---- RFC 5280 says, and no looser: a `SEQUENCE { INTEGER n }` there is a
---- pathLenConstraint with cA absent, so FALSE, never cA = (n != 0) as
---- mbedtls 4.1.0 and before read it (CVE-2026-49300). AWS-LC refuses
---- that form outright: a path length is for a CA alone.
+--- cosmic.http's TLS stack never reads a certificate's basicConstraints
+--- looser than RFC 5280: a `SEQUENCE { INTEGER n }` there is a
+--- pathLenConstraint with cA absent, never cA = (n != 0) as mbedtls
+--- 4.1.0 and before read it (CVE-2026-49300). AWS-LC refuses that form
+--- outright, as a path length is for a CA alone, so what is checked here
+--- is that the certificate is refused.
 
 local Codec = require("cosmic.codec")
 local Http = require("cosmic.http")

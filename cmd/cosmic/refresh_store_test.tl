@@ -373,11 +373,13 @@ end
 
 --- A root Mozilla trusts for no server certificate issued after a date
 --- refuses one issued after it, as the binary verifies a chain
---- (core/http.c's `cosmic_roots_distrust`), naming the root and the date,
---- and still trusts one issued before it. ISRG Root X1, dated 2020:
---- R11 (2024), which it issued, is refused; the root itself (2015),
---- presented as the server's certificate, is not. Undated, the program
---- trusts both.
+--- (core/http.c's `cosmic_roots_distrust`), naming the root and the date.
+--- ISRG Root X1, dated 2020: R11 (2024), which it issued, is refused;
+--- the root itself, presented as the server's certificate, is still
+--- trusted, and refused only as no server's certificate (AWS-LC checks
+--- that before any date). Undated, the program trusts both.
+--- TODO: show a certificate issued before the date trusted, once a
+--- test holds one that a dated carried root issued.
 local function test_a_root_s_distrust_date_refuses_what_it_issued_after(tmp: string)
   local file = tmp .. "/dated.txt"
   assert(Fs.write(file, isrg_dated((assert(Fs.read(bundle))))))

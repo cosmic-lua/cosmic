@@ -257,23 +257,23 @@ static bool trust (X509 *crt) {
   return true;
 }
 
-/* Trusts each certificate of `text`, `len` bytes of PEM (or, holding no
- * PEM, one DER certificate). One that does not parse is left out, as is
- * every block not of a CERTIFICATE; PEM that is not even that ends the
- * reading. False only when there was no memory. */
+/* Trusts each certificate of `text`, `len` bytes of one DER certificate
+ * or of PEM. One that does not parse is left out, as is every block not
+ * of a CERTIFICATE; PEM that is not even that ends the reading. False
+ * only when there was no memory. */
 static bool trust_text (const unsigned char *text, size_t len) {
-  static const char marker[] = "-----BEGIN ";
-  bool pem = false;
-  for (size_t i = 0; !pem && i + sizeof marker - 1 <= len; i++) {
-    pem = memcmp(text + i, marker, sizeof marker - 1) == 0;
-  }
-  if (!pem) {
+  /* DER is a SEQUENCE, so it starts 0x30: tried first, so that a DER
+   * certificate whose bytes hold "-----BEGIN " is read as DER. Text
+   * that merely starts with "0" falls through to PEM. */
+  if (len > 0 && text[0] == 0x30) {
     ERR_clear_error();
     X509 *crt = read_der(text, len);
-    if (crt == NULL) return !ran_out_of_memory();
-    bool ok = trust(crt);
-    X509_free(crt);
-    return ok;
+    if (crt != NULL) {
+      bool ok = trust(crt);
+      X509_free(crt);
+      return ok;
+    }
+    if (ran_out_of_memory()) return false;
   }
   if (len > INT_MAX) return true;
   BIO *bio = BIO_new_mem_buf(text, (int)len);
@@ -1152,7 +1152,9 @@ static void word_name (X509_NAME *name, char *out, size_t size) {
  * - X509_V_ERR_CERT_REJECTED for the server's certificate (depth 0)
  *   when `top` trusts no server certificate issued after a date and this
  *   one's notBefore is past it. A root the server presents as its own
- *   certificate is its own `top`, and held to its own date. */
+ *   certificate is its own `top`, and held to its own date (AWS-LC
+ *   refuses a root as no server's certificate first, by its key usage;
+ *   core/tls.c's Mbed TLS asks of it all the same). */
 static int distrust_verdict (X509 *crt, int depth, const struct distrusted *top,
                              struct cosmic_distrust_note *note) {
   if (revoked_count > 0 && is_revoked(crt)) {
@@ -2194,6 +2196,26 @@ static void crt_release (void *resource) {
  * 16384 bits, an EC key's far less. */
 #define PUBLIC_KEY_DER_MAX 4200
 
+/* The next CERTIFICATE block of `bio`, read as strictly as
+ * [`read_der`] reads DER, or NULL when there is none or it is not one;
+ * other blocks are passed over. PEM_read_bio_X509 would take DER with
+ * bytes after it, and leave extensions undecoded. */
+static X509 *next_pem_certificate (BIO *bio) {
+  for (;;) {
+    char *name = NULL;
+    char *header = NULL;
+    unsigned char *der = NULL;
+    long der_len = 0;
+    if (!PEM_read_bio(bio, &name, &header, &der, &der_len)) return NULL;
+    bool certificate = strcmp(name, "CERTIFICATE") == 0;
+    X509 *crt = certificate && der_len > 0 ? read_der(der, (size_t)der_len) : NULL;
+    OPENSSL_free(name);
+    OPENSSL_free(header);
+    OPENSSL_free(der);
+    if (certificate) return crt;
+  }
+}
+
 /* The one certificate of `cert`, `len` bytes of PEM, or NULL with why
  * not in `why`. Sets `*no_memory` when that is why. */
 static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
@@ -2208,8 +2230,8 @@ static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
     return NULL;
   }
   ERR_clear_error();
-  X509 *crt = PEM_read_bio_X509(bio, NULL, NULL, NULL);
-  X509 *more = crt != NULL ? PEM_read_bio_X509(bio, NULL, NULL, NULL) : NULL;
+  X509 *crt = next_pem_certificate(bio);
+  X509 *more = crt != NULL ? next_pem_certificate(bio) : NULL;
   BIO_free(bio);
   if (crt == NULL) {
     if (ran_out_of_memory()) {
