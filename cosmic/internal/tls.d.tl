@@ -41,6 +41,8 @@ local record tls
   record Info
     -- "TLSv1.2" or "TLSv1.3".
     version: string
+    -- The cipher suite agreed on, such as "TLS_AES_256_GCM_SHA384".
+    cipher?: string
     -- The key exchange group agreed on, such as "X25519MLKEM768"; nil
     -- where it agreed on none.
     group?: string

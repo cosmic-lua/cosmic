@@ -1577,11 +1577,17 @@ later addition that rewrites no bindings.
 
 AWS-LC, vendored whole and built by `build.zig` from its own source
 lists and its pre-generated assembly ([`build/aws_lc.zig`]), with no
-CMake. it serves TLS with post-quantum key exchange: its default groups
-put X25519MLKEM768 first. TLS 1.2, for both curl and [`core/tls.c`],
-is held to ECDHE with AES-GCM or ChaCha20-Poly1305
-(`COSMIC_TLS12_CIPHERS` in [`core/http.h`]): AWS-LC's default list also
-takes static RSA, which has no forward secrecy, and CBC. its libcrypto
+CMake. it serves TLS with post-quantum key exchange. cosmic pins its
+own policy, for both curl and [`core/tls.c`] (`cosmic_tls_policy` in
+[`core/http.c`], the lists in [`core/http.h`]), rather than take
+AWS-LC's defaults, which a vendor bump could change unseen: the hybrid
+ML-KEM groups first (`COSMIC_TLS_GROUPS`), the 256-bit ciphers first
+(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 held to ECDHE with AES-GCM or
+ChaCha20-Poly1305 (`COSMIC_TLS12_CIPHERS`): AWS-LC's default list also
+takes static RSA, which has no forward secrecy, and CBC. a server takes
+its own order of groups and TLS 1.2 suites over the client's, so a
+client that lists a classical group first still gets a hybrid one where
+it offers one. a TLS 1.3 suite follows the client's order. its libcrypto
 is C. its libssl is C++,
 compiled with no exceptions, RTTI or guarded statics, so no C++
 runtime is linked.

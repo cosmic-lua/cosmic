@@ -7,6 +7,7 @@ local Test = require("cosmic.test")
 local type raw_socket = require("cosmic.internal.socket")
 local raw = require("cosmic.internal.socket")
 local tls = require("cosmic.internal.tls")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -132,6 +133,8 @@ local function test_a_handshake_agrees_on_post_quantum_key_exchange()
     local info = session:info()
     assert(info.version == "TLSv1.3", side .. ": " .. info.version)
     assert(info.group == "X25519MLKEM768", side .. ": " .. tostring(info.group))
+    assert(info.cipher == "TLS_AES_256_GCM_SHA384" or info.cipher == "TLS_CHACHA20_POLY1305_SHA256",
+      side .. ": " .. tostring(info.cipher))
   end
   client:free()
   server:free()
@@ -142,12 +145,14 @@ end
 --- an ECDHE suite needs.
 local function client_hello(suites: {integer}): string
   local offered = string.pack(">I2", #suites * 2)
-  for _, suite in ipairs(suites) do offered = offered .. string.pack(">I2", suite) end
-  local extensions = string.pack(">I2I2I2I2I2", 0x000a, 6, 4, 0x001d, 0x0017)
-    .. string.pack(">I2I2I1I1", 0x000b, 2, 1, 0)
-    .. string.pack(">I2I2I2I2I2I2", 0x000d, 8, 6, 0x0403, 0x0804, 0x0401)
-  local body = string.pack(">I2", 0x0303) .. string.rep("\x2a", 32) .. "\0"
-    .. offered .. "\1\0" .. string.pack(">s2", extensions)
+  for _, suite in ipairs(suites) do
+    offered = offered .. string.pack(">I2", suite)
+  end
+  local extensions = string.pack(">I2I2I2I2I2", 0x000a, 6, 4, 0x001d, 0x0017) ..
+    string.pack(">I2I2I1I1", 0x000b, 2, 1, 0) ..
+    string.pack(">I2I2I2I2I2I2", 0x000d, 8, 6, 0x0403, 0x0804, 0x0401)
+  local body = string.pack(">I2", 0x0303) .. string.rep("\x2a", 32) .. "\0" ..
+    offered .. "\1\0" .. string.pack(">s2", extensions)
   local handshake = "\1" .. string.pack(">I3", #body) .. body
   return "\x16\x03\x01" .. string.pack(">s2", handshake)
 end
@@ -184,4 +189,69 @@ local function test_tls_1_2_takes_only_ecdhe_with_an_aead_cipher()
   for _, suite in ipairs({ 0xc02b, 0xc02c, 0xcca9 }) do
     assert(server_answers(client_hello({ suite })), string.format("suite %04x was refused", suite))
   end
+end
+
+--- The server's first flight in answer to `hello`: its first record.
+local function server_reply(hello: string): string
+  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local client_socket <close>, accepted = connected()
+  local server_socket <close> = accepted
+  local server = assert(tls.session(server_config, server_socket:fd()))
+  assert(assert(raw.send(client_socket:fd(), hello)) == #hello)
+  assert(raw.wait(server_socket:fd(), false, 5000))
+  local _, why, stop = server:handshake()
+  assert(stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
+  server:free()
+  assert(raw.wait(client_socket:fd(), false, 5000))
+  return (assert(sys.read(client_socket:fd(), 65536)))
+end
+
+--- The ServerHello in `reply`: its random and the cipher suite it chose.
+local function server_hello(reply: string): string, integer
+  assert(reply:byte(1) == 0x16 and reply:byte(6) == 2, "no ServerHello")
+  local random = reply:sub(12, 43)
+  local session_id_size = assert(reply:byte(44), "the ServerHello is cut short")
+  assert(#reply >= 46 + session_id_size, "the ServerHello is cut short")
+  return random, (string.unpack(">I2", reply, 45 + session_id_size))
+end
+
+--- A server takes its own order of TLS 1.2 suites over the client's:
+--- a client that lists AES-128 first gets AES-256, a 256-bit key, as
+--- Grover's search halves a key's strength.
+local function test_a_server_prefers_256_bit_ciphers()
+  local _, suite = server_hello(server_reply(client_hello({ 0xc02b, 0xc02c })))
+  assert(suite == 0xc02c, string.format("suite %04x", suite))
+end
+
+--- A TLS 1.3 ClientHello that lists `groups`, in order, and sends a key
+--- share for X25519 alone.
+local function client_hello_13(groups: {integer}): string
+  local listed = ""
+  for _, group in ipairs(groups) do
+    listed = listed .. string.pack(">I2", group)
+  end
+  local share = string.pack(">I2s2", 0x001d, string.rep("\x09", 32))
+  local extensions = string.pack(">I2s2", 0x002b, string.pack(">s1", string.pack(">I2", 0x0304))) ..
+    string.pack(">I2s2", 0x000a, string.pack(">s2", listed)) ..
+    string.pack(">I2s2", 0x000d, string.pack(">s2", string.pack(">I2I2", 0x0403, 0x0804))) ..
+    string.pack(">I2s2", 0x0033, string.pack(">s2", share))
+  local body = string.pack(">I2", 0x0303) .. string.rep("\x2a", 32) .. "\0" ..
+    string.pack(">s2", string.pack(">I2I2", 0x1302, 0x1301)) .. "\1\0" .. string.pack(">s2", extensions)
+  local handshake = "\1" .. string.pack(">I3", #body) .. body
+  return "\x16\x03\x01" .. string.pack(">s2", handshake)
+end
+
+--- The random of a HelloRetryRequest (RFC 8446, 4.1.3).
+local HELLO_RETRY = "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91" ..
+  "\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c"
+
+--- A server takes its own order of groups over the client's: a client
+--- that lists X25519 before X25519MLKEM768, and sends a share for
+--- X25519 alone, is asked again for X25519MLKEM768, not given a key
+--- exchange a quantum computer could open.
+local function test_a_server_asks_for_a_hybrid_group_a_client_lists_second()
+  local reply = server_reply(client_hello_13({ 0x001d, 0x11ec }))
+  local random = server_hello(reply)
+  assert(random == HELLO_RETRY, "the server took X25519")
+  assert(reply:find("\x00\x33\x00\x02\x11\xec", 1, true) ~= nil, "no retry for X25519MLKEM768")
 end

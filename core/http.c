@@ -497,11 +497,19 @@ static const char *load_roots (lua_State *L) {
 
 static int verify_peer (int ok, X509_STORE_CTX *ctx);
 
+bool cosmic_tls_policy (SSL_CTX *ctx) {
+  SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
+  return SSL_CTX_set1_groups_list(ctx, COSMIC_TLS_GROUPS) == 1 &&
+         SSL_CTX_set_ciphersuites(ctx, COSMIC_TLS13_CIPHERS) == 1 &&
+         SSL_CTX_set_strict_cipher_list(ctx, COSMIC_TLS12_CIPHERS) == 1;
+}
+
 /* The CURLOPT_SSL_CTX_FUNCTION of a transfer that chose its roots
  * (`ca_blob`, which curl has put in the context's store already): curl's
  * OpenSSL backend calls it with the SSL_CTX of each TLS connection it
  * sets up, the origin's or a proxy's, after its own set up and before
- * the handshake. It holds TLS 1.2 to COSMIC_TLS12_CIPHERS, and has the
+ * the handshake. It sets cosmic's TLS policy ([`cosmic_tls_policy`]),
+ * and has the
  * chain the peer sends checked against Mozilla's distrust dates, OneCRL
  * and the name the client asked for too ([`verify_peer`]), which find
  * the transfer through the context's app data.
@@ -513,8 +521,7 @@ static int verify_peer (int ok, X509_STORE_CTX *ctx);
  * result either way ([`push_transfer_error`]). */
 static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
-  if (!SSL_CTX_set_strict_cipher_list(ssl_ctx, COSMIC_TLS12_CIPHERS))
-    return CURLE_SSL_CIPHER;
+  if (!cosmic_tls_policy(ssl_ctx)) return CURLE_SSL_CIPHER;
   SSL_CTX_set_app_data(ssl_ctx, easy);
   SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, verify_peer);
   return CURLE_OK;
