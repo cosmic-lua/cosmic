@@ -853,7 +853,7 @@ local function test_publish_deletes_and_uploads_again_a_half_uploaded_asset(tmp:
   assert(count(r, "DELETE repos/owner/repo/releases/assets/") == 2, logged(r))
   assert(count(r, "DELETE repos/owner/repo/releases/assets/" .. tostring(half.id)) == 1, logged(r))
   assert(count(r, "UPLOAD SHA256SUMS") == 1 and count(r, "UPLOAD source.json") == 1 and
-    count(r, "UPLOAD cosmic") == 0, logged(r))
+      count(r, "UPLOAD cosmic") == 0, logged(r))
   assert(not rel.draft and #rel.assets == 3, logged(r))
 end
 
