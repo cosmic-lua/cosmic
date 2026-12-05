@@ -1020,7 +1020,9 @@ struct cpu_feature {
  * and AVX state), the test both make before an AVX bit; and `xcr0_zmm`,
  * bits 1, 2, 5, 6 and 7 (with the opmask and both halves of the
  * AVX-512 state), the test both make before AVX-512. An entry with an
- * `xcr0` mask holds where OSXSAVE is set and XCR0 has every bit of it.
+ * `xcr0` mask holds where its own bit (`avx`'s, `avx512f`'s) and OSXSAVE
+ * are set and XCR0 has every bit of the mask, as the kernel lists `avx`
+ * and `avx512f` only then.
  * /proc/cpuinfo lists none of the three: ci/host_id.tl derives them
  * from what the kernel lists. */
 static const struct cpu_feature cpu_features[] = {
@@ -1031,8 +1033,8 @@ static const struct cpu_feature cpu_features[] = {
   { "avx_vnni", 7, 1, 0, 4, 0 }, { "bmi1", 7, 0, 1, 3, 0 }, { "bmi2", 7, 0, 1, 8, 0 },
   { "movbe", 1, 0, 2, 22, 0 }, { "osxsave", 1, 0, 2, 27, 0 }, { "pclmulqdq", 1, 0, 2, 1, 0 }, { "sha_ni", 7, 0, 1, 29, 0 },
   { "sse4_1", 1, 0, 2, 19, 0 }, { "ssse3", 1, 0, 2, 9, 0 }, { "vaes", 7, 0, 2, 9, 0 },
-  { "vpclmulqdq", 7, 0, 2, 10, 0 }, { "xcr0_ymm", 1, 0, 2, 27, 0x6u },
-  { "xcr0_zmm", 1, 0, 2, 27, 0xE6u },
+  { "vpclmulqdq", 7, 0, 2, 10, 0 }, { "xcr0_ymm", 1, 0, 2, 28, 0x6u },
+  { "xcr0_zmm", 7, 0, 1, 16, 0xE6u },
 };
 #elif defined(__aarch64__) && defined(__linux__)
 struct cpu_feature {
@@ -1068,9 +1070,13 @@ COSMIC_SYSCALL(cpu_features, 0) {
       continue;
     }
     if (((registers[cpu_features[f].reg] >> cpu_features[f].bit) & 1) == 0) continue;
-    /* XCR0 may be asked only where OSXSAVE, the bit just tested, is set. */
+    /* XCR0 may be asked only where OSXSAVE (leaf 1, ECX bit 27) is set. */
     if (cpu_features[f].xcr0 != 0) {
       unsigned low, high;
+      if (!__get_cpuid(1, &registers[0], &registers[1], &registers[2], &registers[3]) ||
+          ((registers[2] >> 27) & 1) == 0) {
+        continue;
+      }
       __asm__ volatile ("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
       (void)high;
       if ((low & cpu_features[f].xcr0) != cpu_features[f].xcr0) continue;
