@@ -125,6 +125,9 @@ local record verb
     --- of each request in turn, a request past the last given an
     --- empty result.
     script?: {{string}}
+    --- For a test whose script sends a TLS 1.2 flight: every request
+    --- takes a classical key exchange too ([`Http.Options.classical`]).
+    classical?: boolean
     --- In place of GitHub's, for a test whose script cannot speak TLS:
     --- the API's URL of the repository and the prefix of a release's asset URLs,
     --- which the printed and pinned URLs still name GitHub's.
@@ -402,7 +405,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- repository) fails rather than be followed.
   local function asking(headers: {string:string}): Http.GetOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), headers = headers, follow = false,
-      redirect_protocols = https_only, cancelled = never, roots = "minimal" }
+      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = to.classical }
   end
   --- The options of opening an asset. The API's response names the digest
   --- each download is checked against, so it trusts the minimal roots
@@ -410,12 +413,13 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- `cosmic refresh` does.
   local function opening(): Http.OpenOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true,
-      redirect_protocols = https_only, cancelled = never, roots = "minimal" }
+      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = to.classical }
   end
   --- The options of downloading an asset, checked against `sha256`.
   local function downloading(sha256: string, cancelled: function(): boolean): Http.DownloadOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true, digests = { ["sha256"] = sha256 },
-      redirect_protocols = https_only, cancelled = cancelled, roots = "minimal" }
+      redirect_protocols = https_only, cancelled = cancelled, roots = "minimal",
+      classical = to.classical }
   end
 
   --- One request to the API: the body, or nil and why. A 404 is nil and "".

@@ -106,7 +106,7 @@ local function source(commit: string, d?: string): string
     "https://github.com/cosmic-lua/cosmic/actions/runs/1"))
 end
 
-local function run(words: {string}, script: {string}, env?: {string:string}, api?: string): Ran
+local function run(words: {string}, script: {string}, env?: {string:string}, api?: string, classical?: boolean): Ran
   local argv: mut {string} = { "release" }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
@@ -121,6 +121,7 @@ local function run(words: {string}, script: {string}, env?: {string:string}, api
   local code = release.run(argv, {
     requested = function(url: string) asked[#asked + 1] = url end,
     script = scripts,
+    classical = classical,
     api = api or "http://cosmic.test/repo",
     downloads = "http://cosmic.test/download/",
     env = env or {},
@@ -620,8 +621,8 @@ end
 --- one inside them only as no server's certificate (a root's key usage).
 local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   local api = "https://cosmic.test/repo"
-  local outside = run({}, { presenting("Telia RSA TLS Root CA v3") }, {}, api)
+  local outside = run({}, { presenting("Telia RSA TLS Root CA v3") }, {}, api, true)
   failed(outside, "opts.roots")
-  local inside = run({}, { presenting("ISRG Root X1") }, {}, api)
+  local inside = run({}, { presenting("ISRG Root X1") }, {}, api, true)
   failed(inside, "unsupported certificate purpose")
 end

@@ -64,6 +64,9 @@ struct config {
   /* On a server's that verifies: whether a client must present a
    * certificate that verifies. */
   bool required;
+  /* Whether it takes a classical key exchange and TLS 1.2
+   * (`cosmic_tls_policy`). */
+  bool classical;
   int count;
   /* The protocols offered by ALPN, in the wire's form: each a length
    * byte and its bytes. */
@@ -360,13 +363,15 @@ static int verified (int ok, X509_STORE_CTX *store) {
  * stack in its place where the library refuses it, or a pair cannot be
  * read: 2 then, 1 otherwise. Raises on arguments of the wrong shape. */
 static int config_new (lua_State *L, bool client, int pairs_arg, int count,
-                       int alpn_arg, int alpn_count, struct config **made) {
+                       int alpn_arg, int alpn_count, bool classical,
+                       struct config **made) {
   struct config *c = lua_newuserdatauv(
       L, sizeof *c + (size_t)count * sizeof c->pair[0], 0);
   c->ctx = NULL;
   c->client = client;
   c->verify = false;
   c->required = false;
+  c->classical = classical;
   c->alpn_size = 0;
   for (int i = 0; i < count; i++) {
     c->pair[i].leaf = NULL;
@@ -398,9 +403,7 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
     push_error(L, "configuring");
     return 2;
   }
-  SSL_CTX_set_min_proto_version(c->ctx, TLS1_2_VERSION);
-  SSL_CTX_set_max_proto_version(c->ctx, TLS1_3_VERSION);
-  if (!cosmic_tls_policy(c->ctx)) {
+  if (!cosmic_tls_policy(c->ctx, classical)) {
     lua_pushnil(L);
     push_error(L, "configuring");
     return 2;
@@ -484,15 +487,16 @@ static int roots_set (lua_State *L, struct config *c, const char *pem,
   return 0;
 }
 
-/* config(pairs, alpn?, clients?, required?): a server configuration of
+/* config(pairs, alpn?, clients?, required?, classical?): a server configuration of
  * `pairs`, each a table of `cert` and `key`, PEM, offering the
  * protocols of `alpn` by ALPN; with `clients`, PEM roots, it asks each
  * client for a certificate and verifies one against them, refusing a
  * client that presents none or one that does not verify where
  * `required`, and otherwise going on with the session, its peer
  * unverified. Nil and why, where a pair cannot be read or its key is
- * not its certificate's, or `clients` holds no certificate. TLS 1.2
- * and 1.3. */
+ * not its certificate's, or `clients` holds no certificate. TLS 1.3
+ * and the hybrid ML-KEM groups only, or, where `classical`, TLS 1.2
+ * and the classical groups too (`cosmic_tls_policy`). */
 static int tls_config (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   lua_Integer count = luaL_len(L, 1);
@@ -503,7 +507,9 @@ static int tls_config (lua_State *L) {
   size_t clients_size = 0;
   const char *clients = luaL_optlstring(L, 3, NULL, &clients_size);
   bool required = lua_toboolean(L, 4);
-  int pushed = config_new(L, false, 1, (int)count, 2, alpn_count, &c);
+  bool classical = lua_toboolean(L, 5);
+  int pushed = config_new(L, false, 1, (int)count, 2, alpn_count, classical,
+                          &c);
   if (pushed != 1) return pushed;
   SSL_CTX_set_cert_cb(c->ctx, chosen, NULL);
   if (clients != NULL) {
@@ -517,14 +523,15 @@ static int tls_config (lua_State *L) {
   return 1;
 }
 
-/* client(roots, alpn?, identity?): a client configuration that verifies
+/* client(roots, alpn?, identity?, classical?): a client configuration that verifies
  * a server's chain against the PEM certificates of `roots`, or, where
  * `roots` is false, verifies nothing; that offers the protocols of
  * `alpn` by ALPN; and that presents `identity`, a table of `cert` and
  * `key` as a server's pairs are, to a server that asks for a
  * certificate. Nil and why where `roots` holds no certificate the
  * library reads, or the identity cannot be read or its key is not its
- * certificate's. TLS 1.2 and 1.3. */
+ * certificate's. TLS 1.3 and the hybrid ML-KEM groups only, or, where
+ * `classical`, TLS 1.2 and the classical groups too. */
 static int tls_client (lua_State *L) {
   size_t roots_size = 0;
   const char *roots = NULL;
@@ -534,6 +541,7 @@ static int tls_client (lua_State *L) {
     roots = luaL_checklstring(L, 1, &roots_size);
   }
   int alpn_count = alpn_counted(L, 2);
+  bool classical = lua_toboolean(L, 4);
   int count = 0;
   if (!lua_isnoneornil(L, 3)) {
     luaL_checktype(L, 3, LUA_TTABLE);
@@ -545,7 +553,7 @@ static int tls_client (lua_State *L) {
     count = 1;
   }
   struct config *c = NULL;
-  int pushed = config_new(L, true, 3, count, 2, alpn_count, &c);
+  int pushed = config_new(L, true, 3, count, 2, alpn_count, classical, &c);
   if (pushed != 1) return pushed;
   if (roots != NULL) {
     pushed = roots_set(L, c, roots, roots_size, SSL_VERIFY_PEER);
@@ -800,6 +808,12 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
     push_unverified(L, s);
   } else {
     push_error(L, "the session");
+    const char *words = lua_tostring(L, -1);
+    if (!s->config->classical && words != NULL &&
+        cosmic_tls_refused_classical(words)) {
+      lua_pushfstring(L, "%s; %s", words, COSMIC_TLS_CLASSICAL_HINT);
+      lua_replace(L, -2);
+    }
   }
   ERR_clear_error();
   lua_pushinteger(L, stop);

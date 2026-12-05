@@ -5,7 +5,7 @@
 ---     local Failure = require("cosmic.failure")
 ---     local served: {string: string} = {} -- what a web server on port 80 serves
 ---     local account = Key.generate("p256")
----     local client = Acme.client({ directory = Acme.LETS_ENCRYPT_STAGING, key = account })
+---     local client = Acme.client({ directory = Acme.LETS_ENCRYPT_STAGING, key = account, classical = true })
 ---     assert(client:account({ contact = { "mailto:ops@example.com" }, terms_agreed = true }))
 ---     local chain = assert(client:issue({ "example.com", "www.example.com" }, {
 ---       key = Key.generate("p256"),
@@ -217,6 +217,10 @@ local record Acme
     --- minute when nil, 0 for none. A longer one fails the request,
     --- saying how long the server asked for.
     rate_limit_wait_ns?: integer
+    --- True to talk to a server that offers no hybrid ML-KEM key
+    --- exchange, as [`Http.Options.classical`] says. Let's Encrypt
+    --- offers none yet, so [`Acme.LETS_ENCRYPT`] needs it.
+    classical?: boolean
   end
 
   --- What [`Acme.AutoOptions.dns`] takes: dns-01 in place of http-01.
@@ -258,6 +262,8 @@ local record Acme
     request?: Request
     --- As [`Acme.ClientOptions.pause`].
     pause?: function(ns: integer): (true) | (nil, Failure)
+    --- As [`Acme.ClientOptions.classical`].
+    classical?: boolean
     --- As [`Acme.ClientOptions.wait`].
     wait?: WaitOptions
     --- As [`Acme.ClientOptions.rate_limit_wait_ns`].
@@ -685,7 +691,7 @@ end
 --- needs it. Raises on a directory that is not a string, or a key that
 --- is no P-256 or RSA [`Key.Secret`].
 ---
----     local client = Acme.client({ directory = Acme.LETS_ENCRYPT, key = Key.generate("p256") })
+---     local client = Acme.client({ directory = Acme.LETS_ENCRYPT, key = Key.generate("p256"), classical = true })
 function Acme.client(opts: Acme.ClientOptions): Acme.Client
   if type(opts.directory) ~= "string" then
     error("acme: opts.directory is the directory's URL", 2)
@@ -696,6 +702,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     error(("acme: opts.key is a P-256 or RSA key, not %s: Let's Encrypt takes no other"):format(key.alg), 2)
   end
   local request: Acme.Request = opts.request or default_request
+  local classical = opts.classical == true
   -- In a task of Poll.run the other tasks go on meanwhile.
   local pause_for = opts.pause or function(ns: integer): (true) | (nil, Failure)
     local paused, why = Clock.sleep(ns)
@@ -722,7 +729,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     if have ~= nil then return have end
     if not is_https(opts.directory) then return nil, not_https("directory", opts.directory) end
     -- No redirect is followed, here or anywhere: it could lead off https.
-    local body, why = request("GET", opts.directory, { timeout_ns = REQUEST_TIMEOUT, follow = false })
+    local body, why = request("GET", opts.directory, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
     if body == nil then return nil, Failure.new("acme: directory: " .. why) end
     if body.status // 100 ~= 2 then return nil, problem(body, "directory") end
     local object, trouble = Json.decode_object(body.body)
@@ -756,7 +763,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     end
     local url, why = resource("newNonce")
     if url == nil then return nil, why end
-    local body, trouble = request("HEAD", url, { timeout_ns = REQUEST_TIMEOUT, follow = false })
+    local body, trouble = request("HEAD", url, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
     if body == nil then return nil, Failure.new("acme: newNonce: " .. trouble) end
     local got = body.headers["replay-nonce"]
     if got == nil or got == "" then
@@ -804,6 +811,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       local body, trouble = request("POST", url, {
         timeout_ns = REQUEST_TIMEOUT,
         follow = false,
+        classical = classical,
         headers = { ["Content-Type"] = "application/jose+json" },
         body = body_text,
       })
@@ -1131,7 +1139,7 @@ end
 --- `clear` listener, which is port 80 for a public CA.
 ---
 ---     local auto = Acme.auto({ names = { "example.com" }, dir = "/var/lib/app/acme",
----       terms_agreed = true, contact = { "mailto:ops@example.com" } })
+---       terms_agreed = true, contact = { "mailto:ops@example.com" }, classical = true })
 ---     assert(Server.serve{
 ---       listeners = { Net.tcp("0.0.0.0", 443) }, clear = { Net.tcp("0.0.0.0", 80) },
 ---       tls = auto.certs, handle = auto:handler(app),
@@ -1170,7 +1178,7 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
       session = Acme.client({
         directory = opts.directory or Acme.LETS_ENCRYPT, key = key,
         request = opts.request, pause = opts.pause, wait = opts.wait,
-        rate_limit_wait_ns = opts.rate_limit_wait_ns,
+        rate_limit_wait_ns = opts.rate_limit_wait_ns, classical = opts.classical,
       })
       client = session
     end

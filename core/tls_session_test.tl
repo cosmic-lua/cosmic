@@ -158,9 +158,10 @@ local function client_hello(suites: {integer}): string
 end
 
 --- What the server answers `hello` with: true when it goes on with the
---- handshake, or false and why when it refuses.
-local function server_answers(hello: string): boolean, string
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+--- handshake, or false and why when it refuses. A classical server
+--- takes TLS 1.2 and the classical groups too.
+local function server_answers(hello: string, classical?: boolean): boolean, string
+  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }, nil, nil, nil, classical))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
   local server = assert(tls.session(server_config, server_socket:fd()))
@@ -174,26 +175,27 @@ local function server_answers(hello: string): boolean, string
   return true, ""
 end
 
---- TLS 1.2 agrees only on an ECDHE key exchange, for forward secrecy,
---- and an AEAD cipher, AES-GCM or ChaCha20-Poly1305. A client that
---- offers only static RSA or CBC suites is refused.
+--- TLS 1.2, which a server takes only where it is classical, agrees
+--- only on an ECDHE key exchange, for forward secrecy, and an AEAD
+--- cipher, AES-GCM or ChaCha20-Poly1305. A client that offers only
+--- static RSA or CBC suites is refused.
 local function test_tls_1_2_takes_only_ecdhe_with_an_aead_cipher()
   local refused = {
     0xc009, 0xc00a, 0xc023, 0xc024, -- ECDHE-ECDSA with AES-CBC
     0xc013, 0xc014, 0xc027, -- ECDHE-RSA with AES-CBC
     0x002f, 0x0035, 0x009c, 0x009d, -- static RSA
   }
-  local ok, why = server_answers(client_hello(refused))
+  local ok, why = server_answers(client_hello(refused), true)
   assert(not ok, "a CBC or static RSA suite was taken")
   assert(why:find("tls:", 1, true) == 1, why)
   for _, suite in ipairs({ 0xc02b, 0xc02c, 0xcca9 }) do
-    assert(server_answers(client_hello({ suite })), string.format("suite %04x was refused", suite))
+    assert(server_answers(client_hello({ suite }), true), string.format("suite %04x was refused", suite))
   end
 end
 
 --- The server's first flight in answer to `hello`: its first record.
-local function server_reply(hello: string): string
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+local function server_reply(hello: string, classical?: boolean): string
+  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }, nil, nil, nil, classical))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
   local server = assert(tls.session(server_config, server_socket:fd()))
@@ -215,11 +217,11 @@ local function server_hello(reply: string): string, integer
   return random, (string.unpack(">I2", reply, 45 + session_id_size))
 end
 
---- A server takes its own order of TLS 1.2 suites over the client's:
---- a client that lists AES-128 first gets AES-256, a 256-bit key, as
+--- A classical server takes its own order of TLS 1.2 suites over the
+--- client's: a client that lists AES-128 first gets AES-256, a 256-bit key, as
 --- Grover's search halves a key's strength.
 local function test_a_server_prefers_256_bit_ciphers()
-  local _, suite = server_hello(server_reply(client_hello({ 0xc02b, 0xc02c })))
+  local _, suite = server_hello(server_reply(client_hello({ 0xc02b, 0xc02c }), true))
   assert(suite == 0xc02c, string.format("suite %04x", suite))
 end
 
@@ -254,4 +256,16 @@ local function test_a_server_asks_for_a_hybrid_group_a_client_lists_second()
   local random = server_hello(reply)
   assert(random == HELLO_RETRY, "the server took X25519")
   assert(reply:find("\x00\x33\x00\x02\x11\xec", 1, true) ~= nil, "no retry for X25519MLKEM768")
+end
+
+--- A server takes TLS 1.3 and the hybrid ML-KEM groups only, unless it
+--- is classical: a client that offers TLS 1.2, or only X25519, is
+--- refused, and why names the opt-in.
+local function test_a_server_refuses_a_classical_client()
+  for _, hello in ipairs({ client_hello({ 0xc02b }), client_hello_13({ 0x001d }) }) do
+    local ok, why = server_answers(hello)
+    assert(not ok, "a classical client was taken")
+    assert(why:find("classical = true", 1, true) ~= nil, why)
+  end
+  assert(server_answers(client_hello_13({ 0x001d }), true), "a classical server refused X25519")
 end

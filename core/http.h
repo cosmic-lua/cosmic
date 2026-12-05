@@ -10,11 +10,17 @@
  * sets on each SSL_CTX. Pinned here, not taken from AWS-LC's defaults, so
  * that a vendor bump cannot reorder or drop them unseen.
  *
- * COSMIC_TLS_GROUPS: the key exchange groups, the hybrid post-quantum
- * ones first: ML-KEM joined with X25519, P-256 or P-384, so that a
- * recording of the handshake gives a quantum computer no session key.
- * The classical groups after them are a fallback for a peer that offers
- * no hybrid one; its key exchange is open to a future quantum computer.
+ * COSMIC_TLS_HYBRID_GROUPS: the key exchange groups of a connection by
+ * default, the hybrid post-quantum ones only: ML-KEM joined with X25519,
+ * P-256 or P-384, so that a recording of the handshake gives a quantum
+ * computer no session key. Only TLS 1.3 has them, so such a connection
+ * takes TLS 1.3 alone.
+ *
+ * COSMIC_TLS_GROUPS: the groups of a connection that opts in to
+ * classical key exchange (`classical = true`): the hybrid ones first,
+ * then X25519, P-256 and P-384, a fallback for a peer that offers no
+ * hybrid one, whose key exchange is open to a future quantum computer.
+ * Such a connection takes TLS 1.2 too.
  *
  * COSMIC_TLS13_CIPHERS: the TLS 1.3 suites, the 256-bit ciphers first,
  * as Grover's search halves a key's strength: AES-256-GCM and
@@ -26,9 +32,11 @@
  * COSMIC_TLS12_CIPHERS: the TLS 1.2 suites, in the same order: an ECDHE
  * key exchange, so a later key leak opens no recording, and an AEAD
  * cipher. AWS-LC's default adds static RSA and CBC. TLS 1.2 has no
- * post-quantum group: its key exchange is always classical. */
-#define COSMIC_TLS_GROUPS                                                      \
-  "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:P-256:P-384"
+ * post-quantum group: its key exchange is always classical, and only a
+ * connection that opts in to classical key exchange takes it. */
+#define COSMIC_TLS_HYBRID_GROUPS                                               \
+  "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024"
+#define COSMIC_TLS_GROUPS COSMIC_TLS_HYBRID_GROUPS ":X25519:P-256:P-384"
 #define COSMIC_TLS13_CIPHERS                                                   \
   "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
 #define COSMIC_TLS12_CIPHERS                                                   \
@@ -49,13 +57,27 @@
  * cosmic/http/init.tl for the typed wrapper this backs. */
 int cosmic_open_http (lua_State *L);
 
-/* Sets cosmic's TLS policy on `ctx`: COSMIC_TLS_GROUPS,
- * COSMIC_TLS13_CIPHERS and COSMIC_TLS12_CIPHERS, and on a server its own
+/* Sets cosmic's TLS policy on `ctx`: COSMIC_TLS_HYBRID_GROUPS and TLS 1.3
+ * alone, or, where `classical`, COSMIC_TLS_GROUPS and TLS 1.2 or 1.3;
+ * COSMIC_TLS13_CIPHERS and COSMIC_TLS12_CIPHERS; and on a server its own
  * order of groups and of TLS 1.2 suites over the client's, so that a
  * client which lists a classical group first still gets a hybrid one
  * where it offers one. (A TLS 1.3 suite follows the client's order.) False where
  * AWS-LC refused one of them, its error queued. */
-bool cosmic_tls_policy (SSL_CTX *ctx);
+bool cosmic_tls_policy (SSL_CTX *ctx, bool classical);
+
+/* What follows the error of a handshake that the policy without
+ * `classical` may have failed ([`cosmic_tls_refused_classical`]): how
+ * to opt in. */
+#define COSMIC_TLS_CLASSICAL_HINT                                             \
+  "the peer may offer no hybrid ML-KEM key exchange or no TLS 1.3, "          \
+  "which a connection takes by default; classical = true allows a "           \
+  "classical key exchange, open to a future quantum computer"
+
+/* Whether `words`, an error's text, names a reason AWS-LC gives when a
+ * peer has no group or version in common with a policy without
+ * `classical`: the hint above then follows it. */
+bool cosmic_tls_refused_classical (const char *words);
 
 /* What [`cosmic_roots_distrust`] refused, for a failure's words: each
  * "" until it refuses so. */

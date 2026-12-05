@@ -143,6 +143,8 @@ struct transfer {
    * each "" when it refused none so. */
   struct cosmic_distrust_note note;
   int chosen; /* trusts the roots `open`'s ca_blob gave, not the store's */
+  /* Takes a classical key exchange and TLS 1.2 ([`cosmic_tls_policy`]). */
+  int classical;
   CURLcode result;
 };
 
@@ -497,12 +499,40 @@ static const char *load_roots (lua_State *L) {
 
 static int verify_peer (int ok, X509_STORE_CTX *ctx);
 
-bool cosmic_tls_policy (SSL_CTX *ctx) {
+bool cosmic_tls_policy (SSL_CTX *ctx, bool classical) {
   SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
-  return SSL_CTX_set1_groups_list(ctx, COSMIC_TLS_GROUPS) == 1 &&
+  return SSL_CTX_set_min_proto_version(
+             ctx, classical ? TLS1_2_VERSION : TLS1_3_VERSION) == 1 &&
+         SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) == 1 &&
+         SSL_CTX_set1_groups_list(ctx, classical ? COSMIC_TLS_GROUPS
+                                                 : COSMIC_TLS_HYBRID_GROUPS) == 1 &&
          SSL_CTX_set_ciphersuites(ctx, COSMIC_TLS13_CIPHERS) == 1 &&
          SSL_CTX_set_strict_cipher_list(ctx, COSMIC_TLS12_CIPHERS) == 1;
 }
+
+bool cosmic_tls_refused_classical (const char *words) {
+  /* The reasons as AWS-LC names them, which core/tls.c words in lower
+   * case with spaces and curl leaves in capitals with underscores. */
+  static const char *const reasons[] = {
+    "no shared group", "unsupported protocol", "wrong curve",
+    "no supported versions enabled", "sslv3 alert handshake failure",
+    "tlsv1 alert protocol version",
+  };
+  char plain[CURL_ERROR_SIZE];
+  size_t i = 0;
+  for (; words[i] != '\0' && i + 1 < sizeof plain; i++) {
+    char c = words[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    plain[i] = c == '_' ? ' ' : c;
+  }
+  plain[i] = '\0';
+  for (size_t r = 0; r < sizeof reasons / sizeof reasons[0]; r++) {
+    if (strstr(plain, reasons[r]) != NULL) return true;
+  }
+  return false;
+}
+
+static struct transfer *transfer_of (CURL *easy);
 
 /* The CURLOPT_SSL_CTX_FUNCTION of a transfer that chose its roots
  * (`ca_blob`, which curl has put in the context's store already): curl's
@@ -521,7 +551,10 @@ bool cosmic_tls_policy (SSL_CTX *ctx) {
  * result either way ([`push_transfer_error`]). */
 static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
-  if (!cosmic_tls_policy(ssl_ctx)) return CURLE_SSL_CIPHER;
+  struct transfer *t = transfer_of(easy);
+  if (!cosmic_tls_policy(ssl_ctx, t != NULL && t->classical)) {
+    return CURLE_SSL_CIPHER;
+  }
   SSL_CTX_set_app_data(ssl_ctx, easy);
   SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, verify_peer);
   return CURLE_OK;
@@ -1285,6 +1318,9 @@ static void push_transfer_error (lua_State *L, struct transfer *t) {
     lua_pushfstring(L, "%s; %s", message, t->note.distrusted);
   } else if (verify && (untrusted(code) || untrusted(proxy_code))) {
     lua_pushfstring(L, "%s; %s", message, t->chosen ? CHOSEN_ROOTS : STALE_ROOTS);
+  } else if (t->result == CURLE_SSL_CONNECT_ERROR && !t->classical &&
+             cosmic_tls_refused_classical(message)) {
+    lua_pushfstring(L, "%s; %s", message, COSMIC_TLS_CLASSICAL_HINT);
   } else {
     lua_pushstring(L, message);
   }
@@ -1484,6 +1520,7 @@ struct request {
   const char *ca_blob; /* NULL: the trust store; else the PEM to trust */
   size_t ca_blob_len;
   const char *pin; /* NULL: none; else CURLOPT_PINNEDPUBLICKEY's value */
+  int classical; /* takes a classical key exchange ([`cosmic_tls_policy`]) */
   const char *redirect_protocols; /* a static CURLOPT_REDIR_PROTOCOLS_STR */
   long max_redirects;
   long connect_timeout_ms;
@@ -1676,6 +1713,15 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   } else {
     SET(CURLOPT_SSL_CTX_FUNCTION, use_roots);
   }
+  /* The policy [`use_chosen_roots`] sets, given to curl too, which keys
+   * connection reuse and TLS session resumption on the groups and the
+   * versions: a transfer that takes no classical key exchange never
+   * takes over a connection or a session one that does made. */
+  long version = r->classical ? CURL_SSLVERSION_TLSv1_2 : CURL_SSLVERSION_TLSv1_3;
+  SET(CURLOPT_SSLVERSION, version | CURL_SSLVERSION_MAX_TLSv1_3);
+  SET(CURLOPT_PROXY_SSLVERSION, version | CURL_SSLVERSION_MAX_TLSv1_3);
+  SET(CURLOPT_SSL_EC_CURVES,
+      r->classical ? COSMIC_TLS_GROUPS : COSMIC_TLS_HYBRID_GROUPS);
   /* Only the origin's key: curl keys connection reuse and TLS session
    * resumption on the pin too. */
   if (r->pin != NULL) SET(CURLOPT_PINNEDPUBLICKEY, r->pin);
@@ -1837,6 +1883,7 @@ static int http_open (lua_State *L) {
   r.follow = opt_boolean(L, "follow", 1);
   int wait = opt_boolean(L, "wait", 1);
   r.verbose = opt_boolean(L, "verbose", 0);
+  r.classical = opt_boolean(L, "classical", 0);
   r.redirect_protocols = opt_redirect_protocols(L, r.url);
   r.max_redirects = opt_integer(L, "max_redirects", 10, MAX_REDIRECTS);
   r.connect_timeout_ms = opt_integer(L, "connect_timeout_ms",
@@ -1908,6 +1955,7 @@ static int http_open (lua_State *L) {
   }
   t->follow = r.follow;
   t->chosen = r.ca_blob != NULL;
+  t->classical = r.classical;
   const char *which = NULL;
   CURLcode rc = configure(t, &r, &which);
   if (rc != CURLE_OK) return setopt_failed(L, t, which, rc);
