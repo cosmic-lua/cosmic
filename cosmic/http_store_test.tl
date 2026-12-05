@@ -14,7 +14,8 @@ local Test = require("cosmic.test")
 --- `store`: the carried roots are read through [`Store.databases()`].
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
---- A TLS 1.2 server's first flight, as a script can send it: a
+--- A TLS 1.2 server's first flight, which a client takes only where it
+--- is `classical`, as a script can send it: a
 --- ServerHello choosing ECDHE-RSA with AES-128-GCM, then its
 --- Certificate message holding `der` alone. The client verifies the
 --- certificate the moment it reads the message, so nothing more of the
@@ -55,10 +56,10 @@ end
 --- signature broken is not.
 local function test_an_https_peer_is_verified_against_the_carried_roots()
   local root = carried_root("ISRG Root X1")
-  local _, trusted = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), script = { first_flight(root) } })
+  local _, trusted = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(root) } })
   assert(tostring(trusted):find(NO_SERVER, 1, true), trusted)
   local broken = root:sub(1, -2) .. string.char(String.byte_at(root, #root) ~ 1)
-  local _, refused = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), script = { first_flight(broken) }, roots = "mozilla" })
+  local _, refused = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(broken) }, roots = "mozilla" })
   assert(tostring(refused):find(UNTRUSTED, 1, true), refused)
   -- Trusting every root the binary carries, the carried roots may be what
   -- is stale: the failure says how to get newer ones.
@@ -66,7 +67,7 @@ local function test_an_https_peer_is_verified_against_the_carried_roots()
   assert(not tostring(trusted):find("cosmic refresh", 1, true), trusted)
   -- Trusting the minimal roots, as a request does by default, it says
   -- how to trust them all.
-  local _, fewer = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), script = { first_flight(broken) } })
+  local _, fewer = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(broken) } })
   assert(tostring(fewer):find("COSMIC_CA_ROOTS=mozilla", 1, true), fewer)
 end
 
@@ -92,7 +93,7 @@ end
 --- refused as no server's certificate, else the failure.
 local function verdict(der: string, opts: Http.OpenOptions): string
   local response, why = Http.open("https://cosmic.test/",
-    { timeout_ns = Clock.seconds(60), script = { first_flight(der) }, roots = opts.roots, ca = opts.ca, pin = opts.pin })
+    { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(der) }, roots = opts.roots, ca = opts.ca, pin = opts.pin })
   assert(response == nil, "a canned first flight completes no handshake")
   if tostring(why):find(NO_SERVER, 1, true) ~= nil then
     return "trusted"

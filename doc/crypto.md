@@ -30,17 +30,25 @@ has a list entry here that names it in backticks.
 
 [`cosmic.http`]'s client is curl over AWS-LC. [`cosmic.net`]'s TLS
 client and server ([`cosmic.tls`]) use AWS-LC's libssl through
-[`core/tls.c`]. both take TLS 1.2 and 1.3.
+[`core/tls.c`].
 
-- **key exchange**: `COSMIC_TLS_GROUPS` in [`core/http.h`], in this
-  order: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519,
-  P-256, P-384. two cosmic ends agree on X25519MLKEM768, ML-KEM-768
-  joined with X25519, and a cosmic server picks a hybrid group from its
-  own order, even for a client that lists a classical group first;
-  [`Tls.Info`]'s `group` says which group a connection used. the hybrid
-  groups are quantum-safe: a recording of the handshake gives a quantum
-  computer no session key. a peer that offers only classical groups
-  gets one, which is not quantum-safe.
+by default a connection takes TLS 1.3 and a hybrid ML-KEM group only,
+so it is quantum-safe or it fails. a peer that offers neither is
+refused, and the error names the opt-in: `classical = true` on a
+[`cosmic.http`] request, on [`Tls.CertsOptions`] or on
+[`Tls.ClientOptions`], or on [`Acme.ClientOptions`] for an ACME server
+such as Let's Encrypt, which offers no hybrid group yet. that option
+also takes TLS 1.2 and the classical groups, after the hybrid ones.
+
+- **key exchange**: `COSMIC_TLS_HYBRID_GROUPS` in [`core/http.h`]:
+  X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024. two cosmic
+  ends agree on X25519MLKEM768, ML-KEM-768 joined with X25519. a
+  cosmic server picks a hybrid group from its own order, even for a
+  client that lists a classical group first; [`Tls.Info`]'s `group`
+  says which group a connection used. quantum-safe: a recording of the
+  handshake gives a quantum computer no session key. with `classical`,
+  `COSMIC_TLS_GROUPS` adds X25519, P-256 and P-384 after them, and a
+  peer that offers only those gets one, which is not quantum-safe.
 - **TLS 1.3 ciphers**: `COSMIC_TLS13_CIPHERS`, AES-256-GCM and
   ChaCha20-Poly1305 first, then AES-128-GCM, which TLS 1.3 requires a
   peer to have. a cosmic server follows a TLS 1.3 client's order, so a
@@ -48,10 +56,10 @@ client and server ([`cosmic.tls`]) use AWS-LC's libssl through
   which one a connection used. quantum-safe: Grover's search halves a
   key's bits at most, and NIST rates AES-128 at its lowest post-quantum
   category; the 256-bit ciphers keep more margin.
-- **TLS 1.2 ciphers**: ECDHE with AES-GCM or ChaCha20-Poly1305 only
-  (`COSMIC_TLS12_CIPHERS` in [`core/http.h`]), for curl and
-  [`core/tls.c`] alike. ECDHE is classical key exchange: not
-  quantum-safe.
+- **TLS 1.2 ciphers**: only with `classical`. ECDHE with AES-GCM or
+  ChaCha20-Poly1305 only (`COSMIC_TLS12_CIPHERS` in [`core/http.h`]),
+  for curl and [`core/tls.c`] alike. ECDHE is classical key exchange:
+  not quantum-safe.
 - **certificates**: the peer's chain is checked against Mozilla's root
   bundle in the binary's own database. the signatures in a chain are
   ECDSA or RSA, as the certificate authority chose. not quantum-safe,
@@ -60,9 +68,6 @@ client and server ([`cosmic.tls`]) use AWS-LC's libssl through
 - **pins**: [`cosmic.http`]'s `pin` and [`Tls.ClientOptions`]'s `pin`
   are the SHA-256 of the certificate's SubjectPublicKeyInfo.
   quantum-safe.
-
-intended, not built: a setting that refuses a connection that agrees
-on a classical group.
 
 ## keys
 
@@ -151,6 +156,7 @@ simulations and tests.
 - a macOS binary carries an ad-hoc code signature, made by zig. it
   signs nothing a person can check: it only lets macOS run the binary.
 
+[`Acme.ClientOptions`]: ../cosmic/acme.tl
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/vendor-libs.pin`]: ../bin/vendor-libs.pin
 [`Cipher.Algorithm`]: ../cosmic/cipher.tl
@@ -180,5 +186,6 @@ simulations and tests.
 [`Key.Alg`]: ../cosmic/key.tl
 [`Rand.entropy`]: ../cosmic/rand.tl
 [`Rand.new`]: ../cosmic/rand.tl
+[`Tls.CertsOptions`]: ../cosmic/tls.tl
 [`Tls.ClientOptions`]: ../cosmic/tls.tl
 [`Tls.Info`]: ../cosmic/tls.tl

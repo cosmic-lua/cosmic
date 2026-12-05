@@ -1580,9 +1580,16 @@ lists and its pre-generated assembly ([`build/aws_lc.zig`]), with no
 CMake. it serves TLS with post-quantum key exchange. cosmic pins its
 own policy, for both curl and [`core/tls.c`] (`cosmic_tls_policy` in
 [`core/http.c`], the lists in [`core/http.h`]), rather than take
-AWS-LC's defaults, which a vendor bump could change unseen: the hybrid
-ML-KEM groups first (`COSMIC_TLS_GROUPS`), the 256-bit ciphers first
-(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 held to ECDHE with AES-GCM or
+AWS-LC's defaults, which a vendor bump could change unseen. by default
+a connection takes TLS 1.3 and the hybrid ML-KEM groups only
+(`COSMIC_TLS_HYBRID_GROUPS`), so a recorded session stays closed to a
+future quantum computer; a peer with neither is refused, and the error
+names `classical = true`. that option, on a [`cosmic.http`] request or
+a [`cosmic.tls`] configuration, also takes TLS 1.2 and the classical
+groups after the hybrid ones (`COSMIC_TLS_GROUPS`). curl keys its
+connection reuse on the groups and versions, so a classical request
+never shares a strict one's connection. the 256-bit ciphers come first
+(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-GCM or
 ChaCha20-Poly1305 (`COSMIC_TLS12_CIPHERS`): AWS-LC's default list also
 takes static RSA, which has no forward secrecy, and CBC. a server takes
 its own order of groups and TLS 1.2 suites over the client's, so a
@@ -1604,7 +1611,8 @@ its EVP_AEAD API. [`cosmic.cipher`] is over the raw
 [`cosmic.internal.cipher`] table. [`cosmic.key`] agrees on X25519
 secrets over the same table.
 
-the TLS 1.2 and 1.3 client under [`cosmic.http`] is curl's OpenSSL
+the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
+`classical`) is curl's OpenSSL
 backend over AWS-LC, with c-ares for DNS. [`cosmic.net`]'s TLS client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. curl keeps its own
@@ -2037,6 +2045,7 @@ in [roadmap.md](roadmap.md).
 [`cosmic.tar`]: ../cosmic/tar.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
 [`cosmic.test`]: ../cosmic/test.tl
+[`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl

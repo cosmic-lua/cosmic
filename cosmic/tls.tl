@@ -6,9 +6,11 @@
 --- [`Tls.Certs`] holds the pairs of certificate and key a source
 --- obtains, and obtains them again before they expire. [`Net.serve`]
 --- (and so [`Server.serve`] and [`Web.serve`]) takes one as its
---- `tls`, and serves each connection it accepts over TLS 1.2 or 1.3
---- with the newest pairs: a renewal reaches the connections accepted
---- after it, and those already open keep what they began with.
+--- `tls`, and serves each connection it accepts over TLS 1.3 with a
+--- hybrid ML-KEM key exchange (TLS 1.2 and classical groups too, only
+--- where [`CertsOptions.classical`] says so), with the newest pairs: a
+--- renewal reaches the connections accepted after it, and those
+--- already open keep what they began with.
 ---
 ---     local certs = Tls.certs(Tls.static({ { cert = cert_pem, key = key_pem } }))
 ---     assert(Server.serve{
@@ -108,6 +110,12 @@ local record CertsOptions
   --- Asks each client for a certificate, and verifies it (mutual TLS):
   --- see [`Clients`]. Nil to ask for none.
   clients?: Clients
+  --- True to serve a client that offers no hybrid ML-KEM key exchange,
+  --- over TLS 1.2 too: its key exchange is classical, so a recording of
+  --- the session is open to a future quantum computer. False by default,
+  --- which refuses such a client in the handshake, its error naming this
+  --- option.
+  classical?: boolean
 end
 
 --- How far ahead of this clock a leaf's start may be and still load. A
@@ -142,6 +150,9 @@ local class Certs
   retry_ns: integer
   --- Internal: the clients asked for a certificate. No caller reads it.
   clients?: Clients
+  --- Internal: whether a client with a classical key exchange is
+  --- served. No caller reads it.
+  classical: boolean
   --- Internal: the newest configuration, once one is loaded.
   mut current?: raw_tls.Config
   --- Internal: the leaves of the newest pairs, in their order.
@@ -190,7 +201,7 @@ local class Certs
     end
     local clients = self.clients
     local config, refused = raw.config(obtained, self.alpn, clients and clients.ca,
-      clients ~= nil and clients.required ~= false)
+      clients ~= nil and clients.required ~= false, self.classical)
     if config == nil then return false, refused end
     self.current = config
     self.held = leaves
@@ -298,7 +309,7 @@ end
 
 --- What a connection's handshake settled: see [`Net.Conn`]'s `tls`.
 local record Info
-  --- "TLSv1.2" or "TLSv1.3".
+  --- "TLSv1.3", or "TLSv1.2" where the end was made `classical`.
   version: string
   --- The cipher suite the handshake agreed on, such as
   --- "TLS_AES_256_GCM_SHA384". A client offers the 256-bit ciphers
@@ -306,8 +317,9 @@ local record Info
   --- lists AES-128 first gets it.
   cipher?: string
   --- The key exchange group the handshake agreed on, such as
-  --- "X25519MLKEM768", post-quantum ML-KEM joined with X25519, which
-  --- both ends offer first by default; nil where it agreed on none.
+  --- "X25519MLKEM768", post-quantum ML-KEM joined with X25519. It is
+  --- one of the hybrid groups unless the end was made `classical`;
+  --- nil where it agreed on none.
   group?: string
   --- The protocol ALPN chose; nil where none was.
   alpn?: string
@@ -348,6 +360,11 @@ local record ClientOptions
   --- A certificate and its key to present to a server that asks for
   --- one (mutual TLS); nil for none.
   identity?: Pair
+  --- True to take a server that offers no hybrid ML-KEM key exchange,
+  --- over TLS 1.2 too: its key exchange is classical, so a recording of
+  --- the session is open to a future quantum computer. False by default,
+  --- which fails such a handshake, its error naming this option.
+  classical?: boolean
 end
 
 --- What [`Peer`] reads of the raw module's certificate.
@@ -490,7 +507,7 @@ function Tls.client(opts?: ClientOptions): (Client) | (nil, Failure)
     if pem == nil then return nil, Failure.new(why) end
     roots = pem
   end
-  local config, refused = raw.client(roots, alpn, o.identity)
+  local config, refused = raw.client(roots, alpn, o.identity, o.classical == true)
   if config == nil then return nil, Failure.new(refused) end
   local client: Client = { config = config, verify = verify, pins = pins }
   return client
@@ -537,7 +554,8 @@ function Tls.certs(source: Source, opts?: CertsOptions): Certs
     error("tls: opts.clients.ca must be the PEM roots a client's certificate leads to", 2)
   end
   local certs: Certs = {
-    source = source, alpn = alpn, retry_ns = retry, clients = o.clients, current = nil, held = {},
+    source = source, alpn = alpn, retry_ns = retry, clients = o.clients, classical = o.classical == true,
+    current = nil, held = {},
     due_ns = 0, life_ns = 0, now_ns = Clock.now_ns,
   }
   return certs

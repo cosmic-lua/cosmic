@@ -237,8 +237,9 @@ end
 
 --- A TLS 1.2 ServerHello for `hello`, a ClientHello record,
 --- with `version` as its legacy_version: the ClientHello's session id,
---- the first ECDHE suite it offers, no compression and no extensions.
-local function server_hello(hello: string, version: integer): string
+--- the first ECDHE suite it offers, or `suite` where it is given, no
+--- compression and no extensions.
+local function server_hello(hello: string, version: integer, forced?: integer): string
   -- The record header is 5 bytes and the handshake header 4, then the
   -- client's version (2) and random (32): the session id's length is at 44.
   local at = 44
@@ -250,7 +251,7 @@ local function server_hello(hello: string, version: integer): string
   for i = at + 2, at + 1 + suites_length, 2 do
     offered[string.unpack(">I2", hello, i)] = true
   end
-  local suite = 0
+  local suite = forced or 0
   for _, ecdhe in ipairs({ 0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8 }) do
     if suite == 0 and offered[ecdhe] == true then suite = ecdhe end
   end
@@ -262,10 +263,10 @@ local function server_hello(hello: string, version: integer): string
 end
 
 --- A TLS 1.2 ServerHello whose legacy_version is TLS 1.3's (0x0304) is
---- refused at once, with a fatal alert: AWS-LC sends decode_error (50).
---- mbedtls 4.1.1 took the version (CVE-2026-115490), so a server that
---- replied to fit could finish a handshake with no ephemeral secret in
---- its keys.
+--- refused at once, by a client that takes TLS 1.2 (`classical`),
+--- with a fatal alert: AWS-LC sends decode_error (50). mbedtls 4.1.1
+--- took the version (CVE-2026-115490), so a server that replied to fit
+--- could finish a handshake with no ephemeral secret in its keys.
 local function test_a_tls_1_2_server_hello_naming_tls_1_3_is_refused(tmp: string)
   local script = tmp .. "/hello.tl"
   assert(Fs.write(script, [[
@@ -274,7 +275,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 
 return function(argv: {string}): integer
-  local _, trouble = Http.open((argv[1] or ""), { timeout_ns = Clock.seconds(10) })
+  local _, trouble = Http.open((argv[1] or ""), { timeout_ns = Clock.seconds(10), classical = true })
   local _, _ = Fs.put(Fs.stdout, tostring(trouble))
   return 0
 end
@@ -307,6 +308,38 @@ end
   -- An alert record: type 21, a 2-byte body, level fatal (2), decode_error (50).
   assert(answer:byte(1) == 0x15 and answer:sub(4, 5) == "\0\2" and answer:byte(6) == 2 and answer:byte(7) == 50,
     "answered " .. shown .. "; the client said: " .. tostring(result.stdout))
+end
+
+--- A client takes TLS 1.3 only, unless it is classical: a server that
+--- answers with TLS 1.2 is refused, and the error names the opt-in.
+local function test_a_tls_1_2_server_is_refused_and_named(tmp: string)
+  local script = tmp .. "/strict.tl"
+  assert(Fs.write(script, [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
+
+return function(argv: {string}): integer
+  local _, trouble = Http.open((argv[1] or ""), { timeout_ns = Clock.seconds(10) })
+  local _, _ = Fs.put(Fs.stdout, tostring(trouble))
+  return 0
+end
+]]))
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(20) }))
+  local url = "https://127.0.0.1:" .. tostring(assert(server.address.port)) .. "/"
+  local started = Test.cosmic({ "--standalone", script, url }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
+  local child <close> = assert(Child.start(started.argv, started.options))
+  local conn <close> = assert(server:accept())
+  local hello = tls_record(conn, "")
+  assert(hello:byte(1) == 0x16 and hello:byte(6) == 1, "not a ClientHello")
+  assert(conn:write(server_hello(hello, 0x0303, 0xC02B)))
+  conn:set_timeout(Clock.seconds(5))
+  local _, _ = conn:read()
+  local _, _ = conn:close()
+  local result = assert(child:wait(Clock.seconds(20)))
+  assert(result.code == 0, tostring(result.stderr))
+  local said = tostring(result.stdout)
+  assert(said:find("classical = true", 1, true) ~= nil, said)
 end
 
 --- $SSLKEYLOGFILE in the environment logs no session secret: curl's TLS
