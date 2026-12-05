@@ -2295,6 +2295,7 @@ fn vendorLibraries(
         "-DAWS_LC_STDALIGN_AVAILABLE",  "-DAWS_LC_BUILTIN_SWAP_SUPPORTED",
         "-DNDEBUG",                     debug_dir,
         "-fno-common",                  "-fvisibility=hidden",
+        "-fno-sanitize=undefined",
     };
     const aws_lc_c = [_][]const u8{"-std=gnu11"} ++ aws_lc_defines;
     const aws_lc_c_linux = aws_lc_c ++ [_][]const u8{ "-DHAVE_LINUX_RANDOM_H", "-D_XOPEN_SOURCE=700" };
@@ -2391,7 +2392,7 @@ const vendor_library_names = [_][]const u8{
 /// none of them. build/dispatched_features_test.tl leaves a tree whose
 /// libraries are all named here unaudited, and audits it once they are
 /// not.
-const unlinked_vendor_libraries = [_][]const u8{ "aws-lc-ssl", "aws-lc-crypto" };
+const unlinked_vendor_libraries = [_][]const u8{"aws-lc-ssl"};
 
 /// Whether `name` is one of [`unlinked_vendor_libraries`].
 fn unlinked(name: []const u8) bool {
@@ -2424,7 +2425,7 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up. mbedtls's configuration header is not among them ([`core`]).
-fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 16]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 17]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         sources.lua.path(b, "src"),
         sources.sqlite,
@@ -2441,6 +2442,7 @@ fn libraryIncludes(b: *std.Build, sources: Sources) [crypto_core_dirs.len + 16]s
         sources.mimalloc.path(b, "include"),
     } ++ cryptoIncludes(b, sources.mbedtls.path(b, "tf-psa-crypto"), &crypto_core_dirs) ++ [_]std.Build.LazyPath{
         sources.mbedtls.path(b, "include"),
+        sources.aws_lc.path(b, "include"),
         sources.cares.path(b, "include"),
         sources.curl.path(b, "include"),
     };

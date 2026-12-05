@@ -19,6 +19,7 @@ Test.policy{
     { path = "vendor/expat/lib/", letters = "r" },
     { path = "vendor/lua/src/", letters = "r" },
     { path = "vendor/mbedtls/include/", letters = "r" },
+    { path = "vendor/aws-lc/include/", letters = "r" },
     { path = "vendor/mbedtls/tf-psa-crypto/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
     { path = "vendor/sqlite/", letters = "r" },

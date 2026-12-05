@@ -110,7 +110,7 @@ local function test_an_x86_64_host_keys_only_what_a_core_dispatches_on(tmp: stri
   local base = "fpu sse sse2 ssse3 sse4_1 sse4_2 pclmulqdq aes avx fma avx2 bmi2 erms"
   local write, seen = host(tmp, "x86_64", "processor : 0\nflags : " .. base .. "\n")
   seen("the start", true, true)
-  write("cpuinfo", "flags : " .. base .. " avx512dq avx512ifma\n")
+  write("cpuinfo", "flags : " .. base .. " avx512_bf16\n")
   seen("avx512 more", false, false)
   write("cpuinfo", "flags : " .. base .. " avx512bw\n")
   seen("avx512bw", false, true)
@@ -196,7 +196,8 @@ end
 local darwin_features: {string:string} = {
   ["hw.optional.arm.FEAT_AES"] = "aes", ["hw.optional.AdvSIMD"] = "asimd",
   ["hw.optional.armv8_crc32"] = "crc32", ["hw.optional.arm.FEAT_PMULL"] = "pmull",
-  ["hw.optional.arm.FEAT_SHA256"] = "sha2", ["hw.optional.armv8_2_sha512"] = "sha512",
+  ["hw.optional.arm.FEAT_SHA1"] = "sha1", ["hw.optional.arm.FEAT_SHA256"] = "sha2",
+  ["hw.optional.armv8_2_sha3"] = "sha3", ["hw.optional.armv8_2_sha512"] = "sha512",
 }
 
 --- Each recorded host, as ci/testdata/host_features holds it -- x86_64,

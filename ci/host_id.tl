@@ -113,9 +113,10 @@ end
 -- says which code reads each: a feature added there is added here. A
 -- machine no audit has read keeps every feature (nil).
 local keep: {string:{string}} = {
-  x86_64 = { "aes", "avx2", "avx512_vbmi2", "avx512_vnni", "avx512_vpopcntdq", "avx512bw", "avx512cd",
-    "avx512f", "avx512vl", "avx_vnni", "bmi1", "bmi2", "pclmulqdq", "sha_ni", "sse4_1", "ssse3" },
-  aarch64 = { "aes", "asimd", "crc32", "pmull", "sha2", "sha512" },
+  x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512_vnni", "avx512_vpopcntdq", "avx512bw",
+    "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "movbe", "pclmulqdq",
+    "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq" },
+  aarch64 = { "aes", "asimd", "crc32", "pmull", "sha1", "sha2", "sha3", "sha512" },
 }
 
 -- Each sysctl name core/syscalls.c's `cpu_features` asks on macOS, by
@@ -130,7 +131,9 @@ local darwin_features: {DarwinFeature} = {
   { name = "asimd", sysctl = "hw.optional.AdvSIMD" },
   { name = "crc32", sysctl = "hw.optional.armv8_crc32" },
   { name = "pmull", sysctl = "hw.optional.arm.FEAT_PMULL" },
+  { name = "sha1", sysctl = "hw.optional.arm.FEAT_SHA1" },
   { name = "sha2", sysctl = "hw.optional.arm.FEAT_SHA256" },
+  { name = "sha3", sysctl = "hw.optional.armv8_2_sha3" },
   { name = "sha512", sysctl = "hw.optional.armv8_2_sha512" },
 }
 
