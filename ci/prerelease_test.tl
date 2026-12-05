@@ -352,6 +352,8 @@ local record Asset
   name: string
   id: integer
   data: string
+  -- "uploaded" where nil; "starter" is what an upload cut off leaves.
+  mut state?: string
 end
 local record Release
   id: integer
@@ -431,7 +433,7 @@ local function release_json(rel: Release): string
   local assets: mut {string} = {}
   for _, asset in ipairs(rel.assets) do
     assets[#assets + 1] = '{"name":' .. json(asset.name) .. ',"id":' .. tostring(asset.id) ..
-      ',"size":' .. tostring(#asset.data) .. ',"state":"uploaded"}'
+      ',"size":' .. tostring(#asset.data) .. ',"state":' .. json(asset.state or "uploaded") .. '}'
   end
   return '{"id":' .. tostring(rel.id) .. ',"tag_name":' .. json(rel.tag) .. ',"draft":' .. tostring(rel.draft) ..
     ',"prerelease":' .. tostring(rel.prerelease) .. ',"assets":' .. array_of(assets) ..
@@ -618,6 +620,17 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     assert(request.headers["Accept"] == "application/octet-stream", "an asset is asked for as bytes")
     if asset_by(r, assert(asset_id)) == nil then return not_found(), "" end
     return reply(302, "", { location = blob .. assert(asset_id) }), ""
+  end
+  if (asset_id and method == "DELETE") == true then
+    for _, held in ipairs(r.releases) do
+      for i, asset in ipairs(held.assets) do
+        if tostring(asset.id) == asset_id then
+          table.remove(held.assets, i)
+          return reply(204, ""), ""
+        end
+      end
+    end
+    return not_found(), ""
   end
   error("an unexpected request " .. method .. " " .. path)
 end
@@ -824,6 +837,20 @@ local function test_publish_resumes_a_draft_uploading_only_what_is_missing(tmp: 
   assert(data["source.json"] == earlier)
   assert(data["cosmic"] == released)
   assert(data["SHA256SUMS"] == read(r.release .. "/SHA256SUMS"))
+end
+
+--- A run that died mid-upload left an asset that is not "uploaded": it is
+--- deleted and uploaded again, not downloaded and compared.
+local function test_publish_deletes_and_uploads_again_a_half_uploaded_asset(tmp: string)
+  local r = repo(tmp)
+  local rel = seed(r, true, { cosmic = read(r.release .. "/cosmic"), SHA256SUMS = "cut off" })
+  local half = assert(rel.assets[2])
+  assert(half.name == "SHA256SUMS")
+  half.state = "starter"
+  assert(publish(r) == "prerelease published and verified: " .. tag, logged(r))
+  assert(count(r, "DELETE repos/owner/repo/releases/assets/" .. tostring(half.id)) == 1, logged(r))
+  assert(count(r, "UPLOAD SHA256SUMS") == 1 and count(r, "UPLOAD cosmic") == 0, logged(r))
+  assert(not rel.draft and #rel.assets == 3, logged(r))
 end
 
 local function test_publish_refuses_a_draft_holding_other_bytes(tmp: string)
@@ -1167,6 +1194,19 @@ local function test_publish_vendor_libs_resumes_a_draft(tmp: string)
     assets = { { name = "vendor-libs-x86_64-linux.tar.zst", id = 500, data = "other" } } }
   refused("differs from", function() Prerelease.publish_vendor_libs(publisher(r2), dir) end)
   assert(count(r2, "UPLOAD ") == 0 and count(r2, "PATCH ") == 0, logged(r2))
+end
+
+local function test_publish_vendor_libs_deletes_a_half_uploaded_asset(tmp: string)
+  local r = repo(tmp)
+  local dir = vendor_dir(tmp .. "/vendor")
+  r.tags[vendor_tag] = commit
+  r.releases[1] = { id = 1, tag = vendor_tag, draft = true, prerelease = true, title = vendor_tag, notes = "",
+    assets = { { name = "vendor-libs-x86_64-linux.tar.zst", id = 500, data = "cut off", state = "starter" } } }
+  assert(Prerelease.publish_vendor_libs(publisher(r), dir) == "vendor libraries published and verified: " .. vendor_tag,
+    logged(r))
+  assert(count(r, "DELETE repos/owner/repo/releases/assets/500") == 1, logged(r))
+  assert(count(r, "UPLOAD ") == 3, logged(r))
+  assert(#assert(r.releases[1]).assets == 3)
 end
 
 --- Two runs of a key each made a draft and one was published: the
