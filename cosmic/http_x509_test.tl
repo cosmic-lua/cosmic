@@ -1,8 +1,9 @@
---- cosmic.http's TLS stack reads a certificate's basicConstraints as
---- RFC 5280 says: a `SEQUENCE { INTEGER n }` there is a pathLenConstraint
---- with cA absent, so FALSE, never cA = (n != 0) as mbedtls 4.1.0 and
---- before read it (CVE-2026-49300). mbedtls 4.1.1 refused that form;
---- 4.1.2 reads it, as an end entity.
+--- cosmic.http's TLS stack never reads a certificate's basicConstraints
+--- looser than RFC 5280: a `SEQUENCE { INTEGER n }` there is a
+--- pathLenConstraint with cA absent, never cA = (n != 0) as mbedtls
+--- 4.1.0 and before read it (CVE-2026-49300). AWS-LC refuses that form
+--- outright, as a path length is for a CA alone, so what is checked here
+--- is that the certificate is refused.
 
 local Codec = require("cosmic.codec")
 local Http = require("cosmic.http")
@@ -43,26 +44,22 @@ local function certificate(value: string): string
   return der(0x30, tbs .. ecdsa_sha256 .. der(0x03, "\0" .. der(0x30, der(0x02, "\1") .. der(0x02, "\1"))))
 end
 
--- TODO: check that `SEQUENCE { INTEGER 1 }` reads as cA FALSE, not only
--- that it reads, once cosmic.http reports a certificate's basicConstraints
--- or the tests have a TLS server to verify a chain against.
-
---- A basicConstraints of `cA TRUE`, an empty one, and one of
---- `SEQUENCE { INTEGER n }` (RFC 5280's pathLenConstraint with no cA)
---- are read; two INTEGERs, an empty SEQUENCE followed by a `cA TRUE` it
---- does not hold (which 4.1.0 read as cA TRUE), and bytes after the
+--- A basicConstraints of `cA TRUE` and an empty one are read; one of
+--- `SEQUENCE { INTEGER n }` (RFC 5280's pathLenConstraint with no cA),
+--- two INTEGERs, an empty SEQUENCE followed by a `cA TRUE` it does not
+--- hold (which mbedtls 4.1.0 read as cA TRUE), and bytes after the
 --- SEQUENCE are not.
 local function test_which_basic_constraints_are_read()
   for label, value in pairs({
       ["cA TRUE"] = "\x30\x03\x01\x01\xff",
       ["an empty SEQUENCE"] = "\x30\x00",
-      ["INTEGER 1"] = "\x30\x03\x02\x01\x01",
-      ["INTEGER 0"] = "\x30\x03\x02\x01\x00",
   }) do
     local ok, why = Http.check_certificate(certificate(value))
     assert(ok == true and why == nil, label .. " is unreadable: " .. tostring(why))
   end
   local refused: {string: string} = {
+    ["INTEGER 1"] = "\x30\x03\x02\x01\x01",
+    ["INTEGER 0"] = "\x30\x03\x02\x01\x00",
     ["INTEGER 1 then a path length"] = "\x30\x06\x02\x01\x01\x02\x01\x00",
     ["cA TRUE after an empty SEQUENCE"] = "\x30\x00\x01\x01\xff",
     ["bytes after the SEQUENCE"] = "\x30\x03\x01\x01\xff\x05\x00",

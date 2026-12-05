@@ -1,10 +1,12 @@
 #ifndef COSMIC_HTTP_H
 #define COSMIC_HTTP_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <curl/curl.h>
 #include <mbedtls/x509_crt.h>
+#include <openssl/x509.h>
 
 #include "lauxlib.h"
 
@@ -16,11 +18,6 @@
  * cosmic/http/init.tl for the typed wrapper this backs. */
 int cosmic_open_http (lua_State *L);
 
-/* Asked by curl's mbedtls verify callback (patch/curl/05-distrust-after.txt)
- * of each certificate of a chain it verifies: the flags Mozilla's distrust
- * dates add to `crt`'s. Defined in core/http.c. */
-uint32_t cosmic_tls_distrust (CURL *easy, const mbedtls_x509_crt *crt, int depth);
-
 /* What [`cosmic_roots_distrust`] refused, for a failure's words: each
  * "" until it refuses so. */
 struct cosmic_distrust_note {
@@ -30,12 +27,21 @@ struct cosmic_distrust_note {
   char distrusted[256];
 };
 
-/* The same flags as [`cosmic_tls_distrust`], for a handshake of
- * core/tls.c's, which no curl transfer holds: what it refused goes to
- * `note`. Meaningful once the trust store is loaded (`roots` of
- * cosmic.internal.http); before, it adds none. Defined in core/http.c. */
-uint32_t cosmic_roots_distrust (const mbedtls_x509_crt *crt, int depth,
-                                struct cosmic_distrust_note *note);
+/* Asked by core/http.c's verify callback of each certificate of a chain
+ * curl verifies, and meaningful only at depth 0: whether OneCRL revokes a
+ * certificate of the chain, or a Mozilla distrust date refuses its root.
+ * When it refuses, it sets `ctx`'s error (X509_V_ERR_CERT_REVOKED or
+ * X509_V_ERR_CERT_REJECTED), writes why to `note` and returns true.
+ * Before the trust store is loaded (`roots` of cosmic.internal.http) it
+ * refuses none. Defined in core/http.c. */
+bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
+
+/* The same checks for one certificate of a handshake of core/tls.c's, as
+ * Mbed TLS verify flags (MBEDTLS_X509_BADCERT_REVOKED or _OTHER).
+ * TODO: remove with the mbedtls include above once core/tls.c runs on
+ * AWS-LC libssl. */
+uint32_t cosmic_roots_distrust_mbedtls (const mbedtls_x509_crt *crt, int depth,
+                                        struct cosmic_distrust_note *note);
 
 #ifdef COSMIC_CHECKED
 /* The checked core's count of transfers holding curl state: made by

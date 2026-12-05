@@ -617,11 +617,11 @@ end
 --- The API's response names the digests downloads are checked against, so
 --- its server is trusted by the minimal roots, not every carried one: one presenting a
 --- root outside them is refused for this request's choice of roots, and
---- one inside them only for the name it stands for.
+--- one inside them only as no server's certificate (a root's key usage).
 local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   local api = "https://cosmic.test/repo"
   local outside = run({}, { presenting("Telia RSA TLS Root CA v3") }, {}, api)
   failed(outside, "opts.roots")
   local inside = run({}, { presenting("ISRG Root X1") }, {}, api)
-  failed(inside, "Common Name")
+  failed(inside, "unsupported certificate purpose")
 end
