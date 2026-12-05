@@ -93,9 +93,9 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
-  "nanopb", "monocypher", "bzip2", "xz", "zstd", "mbedtls", "cares", "curl", "aws-lc-ssl", "aws-lc-crypto", "mimalloc" }
+  "nanopb", "monocypher", "bzip2", "xz", "zstd", "cares", "curl", "aws-lc-ssl", "aws-lc-crypto", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz", "monocypher", "nanopb",
+VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz", "monocypher", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..

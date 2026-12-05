@@ -1,5 +1,5 @@
 -- HTTP/HTTPS at the Lua boundary, as the core (core/http.c, over curl,
--- c-ares and mbedtls) provides it: one blocking call to open a
+-- c-ares and AWS-LC) provides it: one blocking call to open a
 -- request and read its response's headers, then a handle that reads
 -- the body in chunks. A fallible function returns `value, ""` on
 -- success and `nil, err` on failure.

@@ -100,7 +100,7 @@ local function test_a_host_is_named_by_its_kernel_and_keys_its_features(tmp: str
 end
 
 --- On x86_64, only the features a core chooses code by are keyed --
---- mbedtls's AES-NI, xz's carry-less CRCs, the int8 kernels' VNNI and
+--- AWS-LC's AES-NI, xz's carry-less CRCs, the int8 kernels' VNNI and
 --- simdutf's AVX2 and AVX-512 base64 kernels --
 --- so hosted runners that differ in any other split neither the
 --- verdicts of a module that declares `cpu_features`, and a host lacking
@@ -135,7 +135,7 @@ local function test_an_x86_64_host_keys_only_what_a_core_dispatches_on(tmp: stri
 end
 
 --- On aarch64, only the features a core chooses code by are keyed --
---- mbedtls's AES instructions and xz's CRC32 -- as on x86_64.
+--- AWS-LC's AES instructions and xz's CRC32 -- as on x86_64.
 local function test_an_aarch64_host_keys_only_what_a_core_dispatches_on(tmp: string)
   local base = "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics"
   local write, seen = host(tmp, "aarch64", "processor : 0\nFeatures : " .. base .. "\n")

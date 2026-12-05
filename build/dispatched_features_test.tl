@@ -36,7 +36,6 @@ Test.policy{
     { path = "vendor/curl/", letters = "r" },
     { path = "vendor/expat/", letters = "r" },
     { path = "vendor/lua/", letters = "r" },
-    { path = "vendor/mbedtls/", letters = "r" },
     { path = "vendor/mimalloc/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
     { path = "vendor/monocypher/", letters = "r" },
@@ -52,8 +51,8 @@ Test.policy{
 }
 
 --- The vendored libraries build.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz",
-  "monocypher", "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
+local LIBRARIES <const> = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz", "monocypher",
+  "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
 --- compiler, which the core loads as Lua.
@@ -64,16 +63,11 @@ local NOT_C <const>: {string:boolean} = { tl = true }
 --- the tables behind it, the auxiliary vector's hardware capabilities
 --- and arm's ID registers, Linux's /proc/cpuinfo, Apple's and Windows'
 --- queries, and the AVX state register. `hwcap` is matched in any
---- case besides, and `PATTERNS` too.
+--- case besides.
 local NEEDLES <const> = { "cpuid", "getauxval", "AT_HWCAP", "HWCAP_", "elf_aux_info",
   "ID_AA64", "cpuinfo", "__builtin_cpu_supports", "__builtin_cpu_init", "__cpu_model",
   "__cpu_indicator", "ifunc", "target_clones", "sysctlbyname", "hw.optional",
   "IsProcessorFeaturePresent", "xgetbv" }
-
---- Lua patterns a line is matched against besides: the cpuid bits
---- mbedtls's AES-NI is asked about, which aesni.h defines apart from
---- the code that asks.
-local PATTERNS <const> = { "#define MBEDTLS_AESNI_%u+%s+0x%x+" }
 
 --- How many lines after each that asks `asking` holds too, where the
 --- bits asked for are read (xz's `ecx_mask`, eleven lines after its
@@ -82,22 +76,16 @@ local AFTER <const> = 12
 
 local SITES <const> = DispatchSites.sites
 
-local SHA256 <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha256.c"
-local SHA512 <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha512.c"
-
---- Whether `line` holds a needle or matches a pattern.
+--- Whether `line` holds a needle.
 local function asks(line: string): boolean
   if line:lower():find("hwcap", 1, true) ~= nil then return true end
   for _, needle in ipairs(NEEDLES) do
     if line:find(needle, 1, true) ~= nil then return true end
   end
-  for _, pattern in ipairs(PATTERNS) do
-    if line:find(pattern) ~= nil then return true end
-  end
   return false
 end
 
---- The lines of `text` that hold a needle or match a pattern (`asks`),
+--- The lines of `text` that hold a needle (`asks`),
 --- and the `AFTER` lines after each, in order, each once. The text is
 --- searched whole and only the lines around each find are cut out of
 --- it. A test runs under the coverage line hook, under which taking
@@ -106,25 +94,20 @@ end
 --- a loaded host; this takes about 1 s.
 local function asking(text: string): {string}
   local body = text .. "\n"
-  -- Where each find starts: a line that holds one holds it there. A
-  -- pattern's match may run on past its line's end, so the line each
-  -- find is on is held to `asks` below.
+  -- Where each find starts: a line that holds one holds it there.
   local starts: mut {integer} = {}
-  local function every(within: string, sought: string, plain: boolean)
+  local function every(within: string, sought: string)
     local from = 1
     while true do
-      local at = within:find(sought, from, plain)
+      local at = within:find(sought, from, true)
       if at == nil then return end
       starts[#starts + 1] = at
       from = at + 1
     end
   end
-  every(text:lower(), "hwcap", true)
+  every(text:lower(), "hwcap")
   for _, needle in ipairs(NEEDLES) do
-    every(text, needle, true)
-  end
-  for _, pattern in ipairs(PATTERNS) do
-    every(text, pattern, false)
+    every(text, needle)
   end
   if #starts == 0 then return {} end
   table.sort(starts)
@@ -209,11 +192,10 @@ local function test_asking_keeps_what_a_line_at_a_time_would()
     end
     return found
   end
-  -- A pattern's match that runs past its line's end, which no line
-  -- holds; a find on a window's last line, which carries it on; two on
-  -- one line; a find in any case; and the last line, with and without
-  -- a newline after it.
-  local lines: mut {string} = { "#define MBEDTLS_AESNI_X", "0x1", "a", "cpuid" }
+  -- Lines before the first find; a find on a window's last line, which
+  -- carries it on; two on one line; a find in any case; and the last
+  -- line, with and without a newline after it.
+  local lines: mut {string} = { "#define CPU_X", "0x1", "a", "cpuid" }
   for i = 1, AFTER - 1 do
     lines[#lines + 1] = "filler " .. tostring(i)
   end
@@ -320,30 +302,6 @@ local function test_every_feature_a_site_reads_is_keyed()
   end
 end
 
---- mbedtls's Armv8 SHA-2 instruction paths are chosen at run time
---- (`_IF_PRESENT`) by the configuration the build names, and no
---- definition makes one the only path (`_ONLY`), which a processor
---- without the instructions would fault on.
-local function test_the_sha_instructions_are_chosen_at_run_time()
-  local config = assert(Fs.read("core/mbedtls_cosmic_config.h"))
-  for _, name in ipairs({ "MBEDTLS_SHA256_USE_ARMV8_A_CRYPTO_IF_PRESENT",
-      "MBEDTLS_SHA512_USE_A64_CRYPTO_IF_PRESENT" }) do
-    assert(config:find("#define " .. name .. "\n", 1, true) ~= nil, "the configuration lacks " .. name)
-  end
-  local paths: mut {string} = { "core/mbedtls_cosmic_config.h", "build.zig" }
-  for _, relative in ipairs((assert(Fs.walk("patch")))) do
-    paths[#paths + 1] = "patch/" .. relative
-  end
-  for _, path in ipairs(paths) do
-    local text = assert(Fs.read(path))
-    assert(text:find("MBEDTLS_SHA%d+_USE_[%w_]*ONLY") == nil, path .. " makes an SHA-2 instruction path the only one")
-  end
-  for _, path in ipairs({ SHA256, SHA512 }) do
-    local text = assert(Fs.read(path))
-    assert(text:find("MBEDTLS_SHA%d+_USE_") ~= nil, path .. " gates its instructions otherwise")
-  end
-end
-
 --- zstd chooses its BMI2 code by the processor only under
 --- DYNAMIC_BMI2, which build.zig defines as 0 for zstd's compile; the
 --- sites named for zstd read nothing on that ground alone.
@@ -365,7 +323,7 @@ end
 
 --- The lines that turn on the processor are, in a core file that is a site,
 --- the code compiled for a feature and the calls through the pointer it is
---- assigned to. A call into a vendored library (psa_, lzma_) is not: its
+--- assigned to. A call into a vendored library (EVP_, lzma_) is not: its
 --- paths compute the same output.
 local function test_the_core_lines_that_turn_on_the_processor_are_found()
   local functions: {Coverage.Function} = {
@@ -385,13 +343,13 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
       "static void pick (void) {", "  kernel = kernel_avx;", "}",
       "static void use (void) {", "  kernel();", "}",
     },
-    ["core/hash.c"] = { "static int digest (void) {", "  return psa_hash_setup(0, 0);", "}" },
+    ["core/hash.c"] = { "static int digest (void) {", "  return EVP_DigestInit_ex(0, 0, 0);", "}" },
     ["core/compress.c"] = {
       "static int stream (int op) {", "  if (op == 1) return 0;", "  return lzma_code(op);", "}",
     },
   }
   local found = reached(DispatchSites.reaching(c_functions.spans(functions, sources), sources))
-  assert(found["core/hash.c:digest"] == nil, "a call into mbedtls computes the same output")
+  assert(found["core/hash.c:digest"] == nil, "a call into AWS-LC computes the same output")
   assert(found["core/compress.c:stream"] == nil, "a call into xz computes the same output")
   assert(found["core/vector.c:kernel_avx"] ~= nil, "a function compiled for a feature")
   local used = assert(found["core/vector.c:use"], "a call through the pointer it is assigned to")
@@ -500,11 +458,11 @@ end
 --- fix; one that runs the function's other lines, or none, does not.
 local function test_a_test_that_runs_a_dispatched_line_fails_without_the_policy()
   local reaches: {DispatchSites.Reach} = {
-    { key = "core/hash.c:digest", path = "core/hash.c", lines = { 2 }, why = "it calls mbedtls" },
-    { key = "core/hash.c:other", path = "core/hash.c", lines = { 9 }, why = "it calls mbedtls" },
+    { key = "core/hash.c:digest", path = "core/hash.c", lines = { 2 }, why = "it calls AWS-LC" },
+    { key = "core/hash.c:other", path = "core/hash.c", lines = { 9 }, why = "it calls AWS-LC" },
   }
   local said = DispatchSites.failure(reaches, { ["core/hash.c"] = { [1] = true, [2] = true } })
-  assert(said:find("core/hash.c:digest: it calls mbedtls (line 2)", 1, true) ~= nil, said)
+  assert(said:find("core/hash.c:digest: it calls AWS-LC (line 2)", 1, true) ~= nil, said)
   assert(said:find("core/hash.c:other", 1, true) == nil, said)
   assert(said:find("declare cpu_features = true in the module's Test.policy", 1, true) ~= nil, said)
   assert(DispatchSites.failure(reaches, { ["core/hash.c"] = { [1] = true, [3] = true } }) == "")

@@ -106,11 +106,6 @@ local parallel <const> = math.min(8, Proc.cpu_count())
 --- checked only from where it resumes.
 local dump_limit <const> = 256 * 1024 * 1024
 
-local crypto_include_dirs: {string} = {
-  "include", "core", "drivers/builtin/include", "drivers/builtin/src",
-  "dispatch", "utilities", "platform", "extras",
-}
-
 --- Where the compiler looks for an included header, in its order. The
 --- paths are relative to the root when the compiler runs there, so the
 --- tree's own headers are named as its own ([`core/guard.h`]).
@@ -118,15 +113,12 @@ local function include_dirs(root: string, cwd: string): {string}
   local prefix = if cwd == root then "" else root .. "/" end
   local out: mut {string} = {}
   for _, dir in ipairs({
-      "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz", "vendor/mbedtls/include",
+      "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include", "vendor/curl/include",
       "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib", "vendor/monocypher/src",
       "vendor/monocypher/src/optional", "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
     out[#out + 1] = prefix .. dir
-  end
-  for _, dir in ipairs(crypto_include_dirs) do
-    out[#out + 1] = prefix .. "vendor/mbedtls/tf-psa-crypto/" .. dir
   end
   return out
 end
@@ -224,8 +216,6 @@ local function command(root: string, zig: string, file: string, cwd: string, var
   for _, word in ipairs({
       "-fno-color-diagnostics", "-std=c11", "-Wno-unused-command-line-argument",
       "-DLUA_USE_POSIX", "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
-      "-DTF_PSA_CRYPTO_CONFIG_FILE=\"mbedtls_cosmic_config.h\"",
-      "-DMBEDTLS_CONFIG_FILE=\"mbedtls_cosmic_config.h\"",
       "-DCOSMIC_PORTABLE_REQUIRED_TARGET_MASK=UINT64_C(1)",
       "-DCOSMIC_PORTABLE_RELEASE_CONFIGURATION_ID=1",
   }) do
