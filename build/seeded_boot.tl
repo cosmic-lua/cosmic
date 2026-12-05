@@ -110,7 +110,7 @@ local c_inputs <const>: {string} = { "core", "build.zig", "build/aws_lc.zig", "b
 
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
-SeededBoot.vendored = { "lua", "sqlite", "miniz", "mbedtls", "bzip2", "xz", "cares", "curl", "yyjson", "simdutf",
+SeededBoot.vendored = { "lua", "sqlite", "miniz", "bzip2", "xz", "cares", "curl", "yyjson", "simdutf",
   "sqlite-ext", "zstd", "expat", "monocypher", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets as build.zig's `targetRecord` writes them, which

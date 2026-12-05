@@ -25,8 +25,8 @@ build.
   and spells AWS-LC's `-march=armv8.4-a+sha3` (set on its SHA-3 files
   only) as `-mcpu=generic+v8.4a+sha3`.
 - Mbed TLS 4.1.2 from `vendor/mbedtls`: the 63 source files that
-  `build.zig` compiles, with [`core/mbedtls_cosmic_config.h`], at `-O3`.
-  The tree has none of the `patch/mbedtls` patches except the
+  `build.zig` compiles, with its configuration header (since removed),
+  at `-O3`. The tree has none of the `patch/mbedtls` patches except the
   `_DARWIN_C_SOURCE` define on macOS. So the arm64 times include the
   `arm_neon.h` parse that patch 01 removes.
 - Targets and CPU flags as `build.zig` sets them: `x86_64-linux-musl`
@@ -150,4 +150,3 @@ slower. Neither changes the post-quantum speed. These speeds are for
 x86_64 only; the arm64 speeds were not measured.
 
 [`bin/zig.pin`]: ../../bin/zig.pin
-[`core/mbedtls_cosmic_config.h`]: ../../core/mbedtls_cosmic_config.h

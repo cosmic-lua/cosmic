@@ -362,7 +362,7 @@ module's declaration when it was earned. These are not checked:
 - a project outside cosmic's tree, whose C is not there to read.
 
 Entering a vendored library's dispatched code is not checked. That code
-is mbedtls's AES-NI, SHA-NI and Arm instructions, and xz's carry-less
+is AWS-LC's AES-NI, SHA-NI and Arm instructions, and xz's carry-less
 CRCs. Those paths compute the same output as the portable ones. So a
 test that hashes or compresses incidentally does not depend on the
 processor. Holding them to it put half the suite under a processor

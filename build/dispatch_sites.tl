@@ -22,7 +22,8 @@
 --- processor even where it runs no kernel.
 ---
 --- Entering a vendored library's dispatched code is not enforced
---- (mbedtls's AES-NI, SHA-NI and Arm instructions, xz's carry-less CRCs):
+--- (AWS-LC's AES, SHA and carry-less multiply instructions, xz's
+--- carry-less CRCs):
 --- those paths compute the same output as the portable ones, so a test that
 --- hashes or compresses incidentally does not depend on the processor,
 --- and enforcing them put half the suite under a processor key. A module
@@ -67,32 +68,7 @@ local record dispatch_sites
   failure: function(reaches: {Reach}, hits: {string:{integer:boolean}}): string
 end
 
-local AESNI <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesni.c"
-local AESCE <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesce.c"
-local SHA256 <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha256.c"
-local SHA512 <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha512.c"
-
 local sites: {string:dispatch_sites.Site} = {
-  -- mbedtls's AES-NI: cpuid leaf 1, ECX bits 25 and 1 ...
-  [AESNI] = { lines = "47d2248fdd65bde3", reads = { x86_64 = { "aes", "pclmulqdq" } } },
-  -- ... which aesni.h names.
-  ["vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesni.h"] = { lines = "52e680e7c3f51daa",
-    reads = {} },
-  -- mbedtls's AES instructions: HWCAP_ASIMD and HWCAP_AES, and it runs
-  -- pmull, which the kernel lists with aes.
-  [AESCE] = { lines = "bb97ae0e43fe952e", reads = { aarch64 = { "asimd", "aes", "pmull" } } },
-  -- mbedtls's Armv8 SHA-2 instructions, chosen at run time
-  -- (build/dispatched_features_test.tl's `test_the_sha_instructions_are_chosen_at_run_time`): HWCAP_SHA2 and
-  -- HWCAP_SHA512, and on Apple sysctl (hw.optional.armv8_2_sha512; SHA-256
-  -- is assumed there).
-  [SHA256] = { lines = "348fc7a6aafc5db0", reads = { aarch64 = { "sha2" } } },
-  [SHA512] = { lines = "08b640331951aadd", reads = { aarch64 = { "sha512" } } },
-  -- patch/mbedtls's SHA-NI SHA-256: cpuid leaf 7 EBX bit 29, with the
-  -- SSSE3 and SSE4.1 bits of leaf 1 its shuffles and blends need ...
-  ["patch/mbedtls/04-sha256-ni.txt"] = { lines = "a2bc2eeb6868491a",
-    reads = { x86_64 = { "sha_ni", "sse4_1", "ssse3" } } },
-  -- ... and the header that declares __get_cpuid_count.
-  ["patch/mbedtls/03-sha256-ni-select.txt"] = { lines = "bfdef8b0c7ebba67", reads = {} },
   -- AWS-LC's processor features, which its assembly and C choose code by
   -- (AES-NI and VAES, carry-less multiply, SHA-NI, AVX2 and AVX-512, MULX
   -- and ADX, and on Arm AES, PMULL, SHA-1, SHA-2, SHA-512 and SHA-3).
@@ -175,7 +151,7 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "7397c331b18eac6f", reads = {} },
+  ["core/syscalls.c"] = { lines = "fcdef55ef106f9c1", reads = {} },
   ["core/syscalls.h"] = { lines = "297b223c6bbcbc65", reads = {} },
   ["core/cpu_features_test.tl"] = { lines = "3532478522195952", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit

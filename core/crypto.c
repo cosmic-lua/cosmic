@@ -16,8 +16,6 @@
 
 #include <openssl/crypto.h>
 
-#include "psa/crypto.h"
-
 int cosmic_entropy (void *out, size_t len) {
   unsigned char *bytes = out;
   size_t got = 0;
@@ -33,21 +31,6 @@ int cosmic_entropy (void *out, size_t len) {
     got += want;
   }
   return 0;
-}
-
-/* mbedtls is built with an external random generator, which keeps its
- * entropy and DRBG modules out of the core; it draws from the same
- * source [`sys.entropy`] does. TODO: goes with mbedtls, once bigint,
- * sign, curl and tls move to AWS-LC. */
-psa_status_t mbedtls_psa_external_get_random (
-    mbedtls_psa_external_random_context_t *context, uint8_t *output,
-    size_t output_size, size_t *output_length) {
-  (void)context;
-  if (cosmic_entropy(output, output_size) != 0) {
-    return PSA_ERROR_INSUFFICIENT_ENTROPY;
-  }
-  *output_length = output_size;
-  return PSA_SUCCESS;
 }
 
 static const struct algorithm {
@@ -70,13 +53,10 @@ const EVP_MD *cosmic_hash_algorithm (const char *name) {
   return NULL;
 }
 
-int cosmic_crypto_init (void) {
+void cosmic_crypto_init (void) {
   /* AWS-LC seeds its generator from the operating system on first use;
-   * this only runs its one-time setup now rather than in a first call.
-   * TODO: PSA still serves bigint, sign, curl and tls: drop it with
-   * Mbed TLS. */
+   * this only runs its one-time setup now rather than in a first call. */
   CRYPTO_library_init();
-  return (int)psa_crypto_init();
 }
 
 int cosmic_digest (const char *name, const void *data, size_t len,
