@@ -1,3 +1,8 @@
+/* AWS-LC's internal header names pthread_rwlock_t, which -std=c11
+ * hides without POSIX.1-2008; Darwin then hides its own extensions. */
+#define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
+
 /* The numbers are AWS-LC's BIGNUM, the bignum its RSA and ECC use.
  *
  * Two halves of the library are called. The functions that take a time
@@ -49,8 +54,8 @@
 #include "lauxlib.h"
 #include "memory.h"
 
-/* The most bytes of a modulus or an exponent: 8192 bits, the most
- * AWS-LC's Montgomery arithmetic takes of a modulus. */
+/* The most bytes of a modulus or an exponent: 8192 bits, well under the
+ * 65536 bits AWS-LC's Montgomery arithmetic takes of a modulus. */
 #define MODULUS_MAX 1024
 
 /* The most bytes of any other operand: a product of two numbers below a
@@ -89,6 +94,8 @@ static struct numbers *push_numbers (lua_State *L) {
     abort(); /* luaL_error never returns */
   }
   guard->resource = numbers;
+  /* An entry another module left must not name this call's failure. */
+  ERR_clear_error();
   for (int i = 0; i < numbers_held; i++) {
     numbers->value[i] = BN_new();
     if (numbers->value[i] == NULL) luaL_error(L, "not enough memory");
@@ -100,7 +107,7 @@ static struct numbers *push_numbers (lua_State *L) {
 
 /* Raises unless `ok`, the library's answer, is success. The arguments
  * are checked before the library sees them, so what is left is memory.
- * The library's error queue is emptied either way. */
+ * The queue is emptied when each call starts and after a failure. */
 static void succeed (lua_State *L, int ok) {
   if (ok) return;
   uint32_t error = ERR_get_error();
