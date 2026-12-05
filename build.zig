@@ -2297,6 +2297,14 @@ fn vendorLibraries(
     const aws_lc_c_linux = aws_lc_c ++ [_][]const u8{ "-DHAVE_LINUX_RANDOM_H", "-D_XOPEN_SOURCE=700" };
     const aws_lc_cc = [_][]const u8{ "-std=gnu++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics" } ++ aws_lc_defines;
     const aws_lc_cc_linux = aws_lc_cc ++ [_][]const u8{"-DHAVE_LINUX_RANDOM_H"};
+    // AWS-LC names each error's source file by `__FILE__`, which would
+    // put the patched tree's absolute path, and so the runner's home
+    // (/home/runner or /Users/runner), into AWS-LC's part of every core:
+    // each CI leg would build a different product. The tree is named
+    // `aws-lc` instead. (bin/zig names it by an absolute path.)
+    const aws_lc_map = b.fmt("-fmacro-prefix-map={s}=aws-lc", .{aws_lc.relative.sub_path});
+    const aws_lc_c_flags = std.mem.concat(b.allocator, []const u8, &.{ if (aws_lc_linux) &aws_lc_c_linux else &aws_lc_c, &.{aws_lc_map} }) catch @panic("OOM");
+    const aws_lc_cc_flags = std.mem.concat(b.allocator, []const u8, &.{ if (aws_lc_linux) &aws_lc_cc_linux else &aws_lc_cc, &.{aws_lc_map} }) catch @panic("OOM");
     const aws_lc_asm = [_][]const u8{
         "-DBORINGSSL_IMPLEMENTATION", "-DBORINGSSL_RELEASE_BUILD",
         "-DS2N_BN_HIDE_SYMBOLS",      "-DNDEBUG",
@@ -2312,18 +2320,18 @@ fn vendorLibraries(
         .root = aws_lc,
         .files = &aws_lc_files.ssl_cc,
         .language = .cpp,
-        .flags = if (aws_lc_linux) &aws_lc_cc_linux else &aws_lc_cc,
+        .flags = aws_lc_cc_flags,
     });
     aws_lc_ssl.addCSourceFiles(.{
         .root = aws_lc,
         .files = &aws_lc_files.ssl_c,
-        .flags = if (aws_lc_linux) &aws_lc_c_linux else &aws_lc_c,
+        .flags = aws_lc_c_flags,
     });
     const aws_lc_crypto = vendorPart(b, &libraries, configuration, target, "aws-lc-crypto", &aws_lc_includes);
     aws_lc_crypto.addCSourceFiles(.{
         .root = aws_lc,
         .files = &aws_lc_files.crypto_c,
-        .flags = if (aws_lc_linux) &aws_lc_c_linux else &aws_lc_c,
+        .flags = aws_lc_c_flags,
     });
     aws_lc_crypto.addCSourceFiles(.{
         .root = aws_lc,
