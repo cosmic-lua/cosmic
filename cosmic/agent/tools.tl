@@ -1008,6 +1008,7 @@ function Tools.definitions(tools: {Tools.Tool}, commands?: boolean): Json.Value
   for _, t in ipairs(tools) do
     if Tools.for_model(t) then
       -- Without commands a snippet runs no program, so run's description names no Host.bash.
+      -- Only the stock text is swapped: a run tool given a description of its own keeps it.
       local description = if t.description == RUN_TEXT and commands ~= true then
         RUN_WITHOUT_COMMANDS else t.description end
       local def: mut {string: Json.Value} = { name = t.name, description = description, input_schema = t.schema }
