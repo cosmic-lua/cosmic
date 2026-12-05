@@ -991,7 +991,8 @@ struct cpu_feature {
 static const struct cpu_feature cpu_features[] = {
   { "aes", "hw.optional.arm.FEAT_AES" }, { "asimd", "hw.optional.AdvSIMD" },
   { "crc32", "hw.optional.armv8_crc32" }, { "pmull", "hw.optional.arm.FEAT_PMULL" },
-  { "sha2", "hw.optional.arm.FEAT_SHA256" }, { "sha512", "hw.optional.armv8_2_sha512" },
+  { "sha1", "hw.optional.arm.FEAT_SHA1" }, { "sha2", "hw.optional.arm.FEAT_SHA256" },
+  { "sha3", "hw.optional.armv8_2_sha3" }, { "sha512", "hw.optional.armv8_2_sha512" },
 };
 #elif defined(__x86_64__)
 struct cpu_feature {
@@ -1006,17 +1007,22 @@ struct cpu_feature {
  * by the operating system's saved vector state, which cpuid does not say:
  * a kernel that saves none lists fewer in /proc/cpuinfo than cpuid does,
  * and the kernels return the same, so a key that holds the cpuid bits is
- * enough). patch/mbedtls's SHA-256 takes `sha_ni` with `sse4_1` and
+ * enough). AWS-LC takes AES-NI, `vaes`, `pclmulqdq`, `vpclmulqdq`, `sha_ni`,
+ * `avx`, `avx2`, `avx512*`, `bmi1`, `bmi2`, `adx` and `movbe` (and on
+ * aarch64 `aes`, `pmull`, `sha1`, `sha2`, `sha3` and `sha512`).
+ * patch/mbedtls's SHA-256 takes `sha_ni` with `sse4_1` and
  * `ssse3`. simdutf's base64 takes Haswell's kernel by `avx2`, `bmi1` and
  * `bmi2`, and Ice Lake's by those with `avx512bw`, `avx512cd`,
  * `avx512vl`, `avx512_vbmi2` and `avx512_vpopcntdq`. */
 static const struct cpu_feature cpu_features[] = {
-  { "aes", 1, 0, 2, 25 }, { "avx2", 7, 0, 1, 5 }, { "avx512_vbmi2", 7, 0, 2, 6 },
-  { "avx512_vnni", 7, 0, 2, 11 }, { "avx512_vpopcntdq", 7, 0, 2, 14 }, { "avx512bw", 7, 0, 1, 30 },
-  { "avx512cd", 7, 0, 1, 28 }, { "avx512f", 7, 0, 1, 16 }, { "avx512vl", 7, 0, 1, 31 },
+  { "adx", 7, 0, 1, 19 }, { "aes", 1, 0, 2, 25 }, { "avx", 1, 0, 2, 28 }, { "avx2", 7, 0, 1, 5 },
+  { "avx512_vbmi2", 7, 0, 2, 6 }, { "avx512_vnni", 7, 0, 2, 11 },
+  { "avx512_vpopcntdq", 7, 0, 2, 14 }, { "avx512bw", 7, 0, 1, 30 }, { "avx512cd", 7, 0, 1, 28 }, { "avx512dq", 7, 0, 1, 17 },
+  { "avx512f", 7, 0, 1, 16 }, { "avx512ifma", 7, 0, 1, 21 }, { "avx512vl", 7, 0, 1, 31 },
   { "avx_vnni", 7, 1, 0, 4 }, { "bmi1", 7, 0, 1, 3 }, { "bmi2", 7, 0, 1, 8 },
-  { "pclmulqdq", 1, 0, 2, 1 }, { "sha_ni", 7, 0, 1, 29 }, { "sse4_1", 1, 0, 2, 19 },
-  { "ssse3", 1, 0, 2, 9 },
+  { "movbe", 1, 0, 2, 22 }, { "pclmulqdq", 1, 0, 2, 1 }, { "sha_ni", 7, 0, 1, 29 },
+  { "sse4_1", 1, 0, 2, 19 }, { "ssse3", 1, 0, 2, 9 }, { "vaes", 7, 0, 2, 9 },
+  { "vpclmulqdq", 7, 0, 2, 10 },
 };
 #elif defined(__aarch64__) && defined(__linux__)
 struct cpu_feature {
@@ -1025,7 +1031,8 @@ struct cpu_feature {
 };
 
 static const struct cpu_feature cpu_features[] = {
-  { "aes", 3 }, { "asimd", 1 }, { "crc32", 7 }, { "pmull", 4 }, { "sha2", 6 }, { "sha512", 21 },
+  { "aes", 3 }, { "asimd", 1 }, { "crc32", 7 }, { "pmull", 4 }, { "sha1", 5 }, { "sha2", 6 },
+  { "sha3", 17 }, { "sha512", 21 },
 };
 #endif
 

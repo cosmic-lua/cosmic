@@ -18,12 +18,14 @@ Test.policy{
 
 --- The features `cpu_features` can return, by machine.
 local KNOWN_FEATURES <const>: {string:{string:boolean}} = {
-  x86_64 = { aes = true, avx2 = true, avx512_vbmi2 = true, avx512_vnni = true,
-    avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512f = true, avx512vl = true,
-    avx_vnni = true, bmi1 = true, bmi2 = true, pclmulqdq = true, sha_ni = true, sse4_1 = true,
-    ssse3 = true },
-  aarch64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha2 = true, sha512 = true },
-  arm64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha2 = true, sha512 = true },
+  x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
+    avx512_vnni = true, avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512dq = true,
+    avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
+    pclmulqdq = true, sha_ni = true, sse4_1 = true, ssse3 = true, vaes = true, vpclmulqdq = true },
+  aarch64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
+    sha3 = true, sha512 = true },
+  arm64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
+    sha3 = true, sha512 = true },
 }
 
 --- The file at `path`, or "" where it cannot be read.

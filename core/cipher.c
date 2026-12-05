@@ -5,8 +5,9 @@
 
 #include "fail.h"
 #include "lauxlib.h"
-#include "mbedtls/platform_util.h"
-#include "psa/crypto.h"
+#include <openssl/aead.h>
+#include <openssl/curve25519.h>
+#include <openssl/mem.h>
 
 /* The tag every algorithm here appends to its ciphertext, in bytes. */
 #define TAG_LENGTH 16
@@ -18,15 +19,13 @@
  * joins by a row here. */
 struct aead {
   const char *name;
-  psa_algorithm_t alg;
-  psa_key_type_t key_type;
+  const EVP_AEAD *(*algorithm) (void);
   size_t key_length;
   size_t nonce_length;
 };
 
 static const struct aead aeads[] = {
-  {"chacha20-poly1305", PSA_ALG_CHACHA20_POLY1305, PSA_KEY_TYPE_CHACHA20, 32,
-    12},
+  {"chacha20-poly1305", EVP_aead_chacha20_poly1305, 32, 12},
 };
 
 _Noreturn static void no_such_algorithm (lua_State *L) {
@@ -63,23 +62,25 @@ static const struct aead *checked_aead (lua_State *L, const unsigned char **key,
   return aead;
 }
 
-/* Imports `key` into `*id` for one use of `aead`, to encrypt or to
- * decrypt as `usage` says. The caller destroys it. */
-static psa_status_t import_aead_key (const struct aead *aead,
-                                     psa_key_usage_t usage,
-                                     const unsigned char *key,
-                                     psa_key_id_t *id) {
-  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-  psa_set_key_type(&attributes, aead->key_type);
-  psa_set_key_usage_flags(&attributes, usage);
-  psa_set_key_algorithm(&attributes, aead->alg);
-  return psa_import_key(&attributes, key, aead->key_length, id);
+/* Starts `ctx` for one use of `aead` with `key`: 1 on success. The
+ * caller ends it with end_aead. */
+static int start_aead (const struct aead *aead, EVP_AEAD_CTX *ctx,
+                       const unsigned char *key) {
+  return EVP_AEAD_CTX_init(ctx, aead->algorithm(), key, aead->key_length,
+                           TAG_LENGTH, NULL);
 }
 
-/* A key lives in the library's own slot for exactly one computation:
- * imported, used, destroyed, and all of it between two calls into Lua,
- * so that no raise finds the slot taken. The output is a userdata made
- * before the key is imported, for the same reason.
+/* Ends `ctx`. The library's cleanup does not wipe a ChaCha20 key held in
+ * the context, so the whole context is wiped here. */
+static void end_aead (EVP_AEAD_CTX *ctx) {
+  EVP_AEAD_CTX_cleanup(ctx);
+  OPENSSL_cleanse(ctx, sizeof *ctx);
+}
+
+/* A key lives in a context on the C stack for exactly one computation:
+ * started, used, cleaned up, and all of it between two calls into Lua,
+ * so that no raise finds a context live. The output is a userdata made
+ * before the key is loaded, for the same reason.
  *
  * What is wiped: a userdata that held plaintext or a shared secret, once
  * its bytes are a Lua string or the computation failed. What is not: the
@@ -100,18 +101,18 @@ static int cipher_seal (lua_State *L) {
   size_t size = length + TAG_LENGTH;
   unsigned char *sealed = lua_newuserdatauv(L, size, 0);
   size_t sealed_length = 0;
-  psa_key_id_t id = 0;
-  psa_status_t status = import_aead_key(aead, PSA_KEY_USAGE_ENCRYPT, key, &id);
-  if (status == PSA_SUCCESS) {
-    status = psa_aead_encrypt(id, aead->alg, nonce, aead->nonce_length, aad,
-                              aad_length, plaintext, length, sealed, size,
-                              &sealed_length);
-    psa_destroy_key(id);
+  EVP_AEAD_CTX ctx;
+  int ok = start_aead(aead, &ctx, key);
+  if (ok) {
+    ok = EVP_AEAD_CTX_seal(&ctx, sealed, &sealed_length, size, nonce,
+                           aead->nonce_length, plaintext, length, aad,
+                           aad_length);
   }
-  if (status != PSA_SUCCESS) {
+  end_aead(&ctx);
+  if (!ok) {
     /* throws: with the arguments checked, what is left is the library
      * out of memory or refusing what it advertises */
-    return luaL_error(L, "cipher: sealing failed with status %d", (int)status);
+    return luaL_error(L, "cipher: sealing failed");
   }
   lua_pushlstring(L, (const char *)sealed, sealed_length);
   return 1;
@@ -135,68 +136,49 @@ static int cipher_open (lua_State *L) {
   size_t size = length - TAG_LENGTH;
   unsigned char *plaintext = lua_newuserdatauv(L, size, 0);
   size_t plaintext_length = 0;
-  psa_key_id_t id = 0;
-  psa_status_t status = import_aead_key(aead, PSA_KEY_USAGE_DECRYPT, key, &id);
-  if (status == PSA_SUCCESS) {
-    status = psa_aead_decrypt(id, aead->alg, nonce, aead->nonce_length, aad,
-                              aad_length, sealed, length, plaintext, size,
-                              &plaintext_length);
-    psa_destroy_key(id);
+  EVP_AEAD_CTX ctx;
+  if (!start_aead(aead, &ctx, key)) {
+    end_aead(&ctx);
+    return luaL_error(L, "cipher: opening failed");
   }
-  if (status != PSA_SUCCESS) {
+  int ok = EVP_AEAD_CTX_open(&ctx, plaintext, &plaintext_length, size, nonce,
+                             aead->nonce_length, sealed, length, aad,
+                             aad_length);
+  end_aead(&ctx);
+  if (!ok) {
     /* The library clears what it wrote of a message it refuses; this
-     * does not rest on that. */
-    mbedtls_platform_zeroize(plaintext, size);
-  }
-  if (status == PSA_ERROR_INVALID_SIGNATURE) {
+     * does not rest on that. Every refusal of arguments already checked
+     * is an authentication failure. */
+    OPENSSL_cleanse(plaintext, size);
     lua_pushnil(L);
     lua_pushstring(L, "cipher: the sealed message does not authenticate");
     return 2;
   }
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "cipher: opening failed with status %d", (int)status);
-  }
   lua_pushlstring(L, (const char *)plaintext, plaintext_length);
-  mbedtls_platform_zeroize(plaintext, size);
+  OPENSSL_cleanse(plaintext, size);
   return cosmic_succeeded(L);
 }
 
-/* Imports the X25519 private key at argument 1 into `*id`, raising on
- * one that is not 32 bytes. The library clamps it as RFC 7748 says. The
- * caller destroys it. */
-static psa_status_t import_x25519_key (lua_State *L, psa_key_id_t *id) {
+/* The X25519 private key at argument 1, raising on one that is not 32
+ * bytes. The library clamps it as RFC 7748 says. */
+static const unsigned char *x25519_private (lua_State *L) {
   size_t length;
   const unsigned char *private =
       (const unsigned char *)luaL_checklstring(L, 1, &length);
   luaL_argcheck(L, length == X25519_LENGTH, 1,
                 "the private key must be 32 bytes");
-  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-  psa_set_key_type(&attributes,
-                   PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_MONTGOMERY));
-  psa_set_key_bits(&attributes, 255);
-  psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
-  psa_set_key_algorithm(&attributes, PSA_ALG_ECDH);
-  return psa_import_key(&attributes, private, length, id);
+  return private;
 }
 
 static int cipher_x25519_public (lua_State *L) {
-  unsigned char public[X25519_LENGTH];
-  size_t public_length = 0;
-  psa_key_id_t id = 0;
-  psa_status_t status = import_x25519_key(L, &id);
-  if (status == PSA_SUCCESS) {
-    status = psa_export_public_key(id, public, sizeof public, &public_length);
-    psa_destroy_key(id);
-  }
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "cipher: the public key failed with status %d",
-                      (int)status);
-  }
-  lua_pushlstring(L, (const char *)public, public_length);
+  uint8_t public[X25519_LENGTH];
+  X25519_public_from_private(public, x25519_private(L));
+  lua_pushlstring(L, (const char *)public, sizeof public);
   return 1;
 }
 
 static int cipher_x25519 (lua_State *L) {
+  const unsigned char *private = x25519_private(L);
   size_t peer_length;
   const unsigned char *peer =
       (const unsigned char *)luaL_checklstring(L, 2, &peer_length);
@@ -206,43 +188,16 @@ static int cipher_x25519 (lua_State *L) {
    * can be wiped after the push below, and is the collector's if that
    * push raises, where a local would be left on the stack. */
   unsigned char *secret = lua_newuserdatauv(L, X25519_LENGTH, 0);
-  size_t secret_length = 0;
-  psa_key_id_t id = 0;
-  psa_status_t imported = import_x25519_key(L, &id);
-  if (imported != PSA_SUCCESS) {
-    return luaL_error(L, "cipher: the private key failed with status %d",
-                      (int)imported);
-  }
-  psa_status_t status =
-      psa_raw_key_agreement(PSA_ALG_ECDH, id, peer, peer_length, secret,
-                            X25519_LENGTH, &secret_length);
-  psa_destroy_key(id);
-  if (status == PSA_SUCCESS) {
-    /* Defence in depth, which no input reaches: the library refuses a
-     * point of low order before it computes. It stays so that the
-     * contract, that an all-zero secret is never returned, does not
-     * depend on which of the library's paths computed the secret. Every
-     * byte is read, with no branch on one. */
-    volatile unsigned char any = 0;
-    for (size_t i = 0; i < secret_length; i++) any |= secret[i];
-    if (any == 0) {
-      status = PSA_ERROR_INVALID_ARGUMENT;
-    }
-  }
-  if (status == PSA_ERROR_INVALID_ARGUMENT) {
-    /* The agreement's own refusal, with the peer's length checked
-     * above: the argument refused is the peer's point. */
-    mbedtls_platform_zeroize(secret, X25519_LENGTH);
+  /* X25519 returns 0 for a point of low order, whose secret is all
+   * zero: it is never returned. */
+  if (!X25519(secret, private, peer)) {
+    OPENSSL_cleanse(secret, X25519_LENGTH);
     lua_pushnil(L);
     lua_pushstring(L, "cipher: the peer's public key is a point of low order");
     return 2;
   }
-  if (status != PSA_SUCCESS) {
-    return luaL_error(L, "cipher: the key agreement failed with status %d",
-                      (int)status);
-  }
-  lua_pushlstring(L, (const char *)secret, secret_length);
-  mbedtls_platform_zeroize(secret, X25519_LENGTH);
+  lua_pushlstring(L, (const char *)secret, X25519_LENGTH);
+  OPENSSL_cleanse(secret, X25519_LENGTH);
   return cosmic_succeeded(L);
 }
 
