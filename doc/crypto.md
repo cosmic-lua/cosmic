@@ -27,15 +27,22 @@ has a list entry here that names it in backticks.
 client and server ([`cosmic.tls`]) use AWS-LC's libssl through
 [`core/tls.c`]. both take TLS 1.2 and 1.3.
 
-- **key exchange**: AWS-LC's default groups, in this order:
-  X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256,
-  P-384. two cosmic ends agree on X25519MLKEM768, ML-KEM-768 joined
-  with X25519; [`Tls.Info`]'s `group` says which group a connection
-  used. the hybrid groups are quantum-safe: a recording of the
-  handshake gives a quantum computer no session key. a peer that
-  offers only classical groups gets one, which is not quantum-safe.
-- **TLS 1.3 ciphers**: AWS-LC's defaults, AES-GCM and
-  ChaCha20-Poly1305. quantum-safe.
+- **key exchange**: `COSMIC_TLS_GROUPS` in [`core/http.h`], in this
+  order: X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519,
+  P-256, P-384. two cosmic ends agree on X25519MLKEM768, ML-KEM-768
+  joined with X25519, and a cosmic server picks a hybrid group from its
+  own order, even for a client that lists a classical group first;
+  [`Tls.Info`]'s `group` says which group a connection used. the hybrid
+  groups are quantum-safe: a recording of the handshake gives a quantum
+  computer no session key. a peer that offers only classical groups
+  gets one, which is not quantum-safe.
+- **TLS 1.3 ciphers**: `COSMIC_TLS13_CIPHERS`, AES-256-GCM and
+  ChaCha20-Poly1305 first, then AES-128-GCM, which TLS 1.3 requires a
+  peer to have. a cosmic server follows a TLS 1.3 client's order, so a
+  client that lists AES-128 first gets it; [`Tls.Info`]'s `cipher` says
+  which one a connection used. quantum-safe: Grover's search halves a
+  key's bits at most, and NIST rates AES-128 at its lowest post-quantum
+  category; the 256-bit ciphers keep more margin.
 - **TLS 1.2 ciphers**: ECDHE with AES-GCM or ChaCha20-Poly1305 only
   (`COSMIC_TLS12_CIPHERS` in [`core/http.h`]), for curl and
   [`core/tls.c`] alike. ECDHE is classical key exchange: not

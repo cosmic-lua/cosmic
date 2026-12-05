@@ -415,7 +415,7 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
   }
   SSL_CTX_set_min_proto_version(c->ctx, TLS1_2_VERSION);
   SSL_CTX_set_max_proto_version(c->ctx, TLS1_3_VERSION);
-  if (!SSL_CTX_set_strict_cipher_list(c->ctx, COSMIC_TLS12_CIPHERS)) {
+  if (!cosmic_tls_policy(c->ctx)) {
     lua_pushnil(L);
     push_error(L, "configuring");
     return 2;
@@ -1147,7 +1147,8 @@ static void push_peer (lua_State *L, struct session *s, X509 *crt,
   lua_setfield(L, -2, "verified");
 }
 
-/* info(): the version the handshake settled on ("TLSv1.3"), the group
+/* info(): the version the handshake settled on ("TLSv1.3"), the cipher
+ * suite ("TLS_AES_256_GCM_SHA384"), the group
  * its key exchange used ("X25519MLKEM768"), the protocol ALPN chose,
  * the name the client asked for, and what the peer's certificate says,
  * the last four nil where there is none. */
@@ -1155,9 +1156,14 @@ static int session_info (lua_State *L) {
   struct session *s = checked_session(L);
   /* Below what is returned: it holds the peer's names, decoded. */
   struct cosmic_guard *g = cosmic_guard_push(L, general_names_free);
-  lua_createtable(L, 0, 5);
+  lua_createtable(L, 0, 6);
   lua_pushstring(L, SSL_get_version(s->ssl));
   lua_setfield(L, -2, "version");
+  const SSL_CIPHER *cipher = SSL_get_current_cipher(s->ssl);
+  if (cipher != NULL) {
+    lua_pushstring(L, SSL_CIPHER_standard_name(cipher));
+    lua_setfield(L, -2, "cipher");
+  }
   const char *group = SSL_get_group_name(SSL_get_group_id(s->ssl));
   if (group != NULL) {
     lua_pushstring(L, group);
