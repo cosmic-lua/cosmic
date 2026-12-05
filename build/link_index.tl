@@ -185,13 +185,15 @@ local raw_links =
   "ORDER BY 2, 3, 4"
 
 --- One digest of the rows of [`raw_links`], worked out in SQLite: what [`recorded_digest`] compares with the one a
---- memo kept, without reading each row out.
+--- memo kept, without reading each row out. The aggregate orders its rows by every column itself: the CTE's ORDER BY
+--- binds no aggregate over it, and ties on its three keys, so SQLite could join the same rows in another order and
+--- miss the kept digest.
 local rows_digest_sql =
   "WITH r (a, b, c, d, e, f, g, h, i, j) AS (" .. raw_links .. ") " ..
   "SELECT lower(hex(sha256(coalesce(group_concat(coalesce(a, '') || char(0) || coalesce(b, '') || char(0) || " ..
   "coalesce(c, '') || char(0) || coalesce(d, '') || char(0) || coalesce(e, '') || char(0) || coalesce(f, '') || " ..
   "char(0) || coalesce(g, '') || char(0) || coalesce(h, '') || char(0) || coalesce(i, '') || char(0) || " ..
-  "coalesce(j, ''), char(10)), '')))) FROM r"
+  "coalesce(j, ''), char(10) ORDER BY a, b, c, d, e, f, g, h, i, j), '')))) FROM r"
 
 --- The digest of [`rows_digest_sql`] in `db`, or nil where it cannot be read.
 local function rows_digest(db: Database): string?
