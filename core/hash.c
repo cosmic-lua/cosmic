@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include <openssl/err.h>
+
 #include "check.h"
 #include "crypto.h"
 #include "fail.h"
@@ -192,7 +194,8 @@ static int hashed (lua_State *L, int status, const unsigned char *digest,
     return luaL_error(L, "hash: no such digest algorithm");
   }
   if (status != 0) {
-    return luaL_error(L, "hash: the digest failed with status %d", status);
+    ERR_clear_error();
+    return luaL_error(L, "hash: the digest failed");
   }
   lua_pushlstring(L, (const char *)digest, len);
   return 1;

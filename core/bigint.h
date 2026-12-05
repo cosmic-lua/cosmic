@@ -1,5 +1,5 @@
 /* Arithmetic on non-negative integers of thousands of bits, each a
- * big-endian byte string, over the vendored mbedtls's bignum. */
+ * big-endian byte string, over the vendored AWS-LC's BIGNUM. */
 
 #ifndef COSMIC_BIGINT_H
 #define COSMIC_BIGINT_H

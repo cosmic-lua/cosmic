@@ -1,5 +1,5 @@
 /* Digests and HMACs of whole strings, and streaming ones: a userdata
- * object wrapping a PSA multipart hash or MAC operation, for data that
+ * object wrapping an EVP digest or HMAC operation, for data that
  * arrives in chunks rather than all at once. */
 
 #ifndef COSMIC_HASH_H

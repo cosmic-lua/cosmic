@@ -1153,10 +1153,7 @@ end
 --- by, which is all a key holds of what [`sys.cpu_features`] returns
 --- ([`host_cpu`]). An audit of the vendored C and the disassembled cores
 --- found them, and build/dispatched_features_test.tl holds the sites to
---- it: mbedtls's aesni.c (`aes`, `pclmulqdq`) and aesce.c (`asimd`, `aes`,
---- `pmull`), its SHA-256 and SHA-512 (`sha2` and `sha512` on aarch64,
---- and on x86_64 patch/mbedtls's SHA-NI, `sha_ni` with `sse4_1` and
---- `ssse3`); AWS-LC's cpucap/ (on x86_64 `adx`, `aes`, `avx`, `avx2`,
+--- it: AWS-LC's cpucap/ (on x86_64 `adx`, `aes`, `avx`, `avx2`,
 --- `avx512*`, `bmi1`, `bmi2`, `movbe`, `pclmulqdq`, `sha_ni`, `vaes` and
 --- `vpclmulqdq`; on aarch64 `aes`, `pmull`, `sha1`, `sha2`, `sha3` and
 --- `sha512`, with the Neoverse and Apple models it also tells, which no

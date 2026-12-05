@@ -205,6 +205,9 @@ local function test_public_key_pin_is_the_spki_hash()
   assert(none == nil and tostring(why):find("not an X.509 certificate", 1, true) ~= nil, tostring(why))
   local two, both = Http.public_key_pin(pem(root) .. pem(carried_root(OUTSIDE)))
   assert(two == nil and tostring(both) == "more than one certificate", tostring(both))
+  local bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+  local torn, after = Http.public_key_pin(pem(root) .. bad)
+  assert(torn == nil and tostring(after) == "more than one certificate", tostring(after))
   -- Taken: what fails here is the canned handshake, not the pin's shape.
   -- TODO: show a pin the server's key does not hash to failing the
   -- request, once a test can complete a TLS handshake: a canned first

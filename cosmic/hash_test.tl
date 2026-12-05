@@ -174,10 +174,10 @@ local function test_incremental_hmac_agrees_with_hmac_for_every_algorithm()
   end
 end
 
---- Starting an HMAC imports its key into one of the crypto library's
---- 32 slots (MBEDTLS_PSA_KEY_SLOT_COUNT); the operation keeps a copy,
---- so the slot must be released at once. A slot left behind would make
---- the thirty-third live hasher fail to start.
+--- Many HMACs can be started and left unfinished at once: no hasher
+--- holds a resource of a fixed pool. (Mbed TLS's PSA API put each key
+--- in one of 32 slots, which made the thirty-third live hasher fail to
+--- start when a slot was left behind.)
 local function test_many_unfinished_incremental_hmacs_can_be_live_at_once()
   local live: mut {Hash.Hasher} = {}
   for i = 1, 100 do

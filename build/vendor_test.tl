@@ -192,7 +192,7 @@ end
 local function test_is_direct_rewrite_needs_a_slash_in_the_first_argument()
   assert(Vendor.is_direct_rewrite({ "vendor/curl", "/tmp/curl.tar.gz" }))
   assert(not Vendor.is_direct_rewrite({ "curl" }))
-  assert(not Vendor.is_direct_rewrite({ "curl", "mbedtls" }))
+  assert(not Vendor.is_direct_rewrite({ "curl", "cares" }))
   assert(not Vendor.is_direct_rewrite({}))
 end
 

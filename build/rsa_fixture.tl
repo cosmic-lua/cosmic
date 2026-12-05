@@ -1,5 +1,5 @@
 --- Two fixed 2048-bit RSA keys for tests that need an RSA key but do
---- not test drawing one: drawing one takes mbedtls a second or more of
+--- not test drawing one: drawing one takes a second or more of
 --- CPU, which a suite run five tests at a time shares with every other
 --- test. Made once by Python's cryptography (OpenSSL), e = 65537. Test
 --- support.

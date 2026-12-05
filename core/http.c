@@ -446,10 +446,10 @@ static const char *load_roots (lua_State *L) {
     const unsigned char *der = sqlite3_column_blob(stmt, 0);
     int len = sqlite3_column_bytes(stmt, 0);
     if (der == NULL || len <= 0) continue;
-    /* TODO: have core/allocation_test.tl walk these reads, once AWS-LC
-     * allocates through core/memory.h; until then an allocation failure
-     * is told from a certificate it cannot read only by the error it
-     * queues. */
+    /* TODO: have core/allocation_test.tl refuse these reads' allocations
+     * (AWS-LC allocates through the checked heap, but no test walks this
+     * path); until then an allocation failure is told from a certificate
+     * it cannot read only by the error it queues. */
     ERR_clear_error();
     X509 *crt = read_der(der, (size_t)len);
     if (crt == NULL) {
@@ -502,10 +502,10 @@ static int verify_peer (int ok, X509_STORE_CTX *ctx);
  * (`ca_blob`, which curl has put in the context's store already): curl's
  * OpenSSL backend calls it with the SSL_CTX of each TLS connection it
  * sets up, the origin's or a proxy's, after its own set up and before
- * the handshake. It has the chain the peer sends checked against
- * Mozilla's distrust dates, OneCRL and the name the client asked for
- * too ([`verify_peer`]), which find the transfer through the context's
- * app data.
+ * the handshake. It holds TLS 1.2 to COSMIC_TLS12_CIPHERS, and has the
+ * chain the peer sends checked against Mozilla's distrust dates, OneCRL
+ * and the name the client asked for too ([`verify_peer`]), which find
+ * the transfer through the context's app data.
  *
  * curl itself leaves the mode at SSL_VERIFY_NONE and judges the chain
  * once the handshake is over. SSL_VERIFY_PEER ends the handshake the
@@ -514,6 +514,8 @@ static int verify_peer (int ok, X509_STORE_CTX *ctx);
  * result either way ([`push_transfer_error`]). */
 static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
+  if (!SSL_CTX_set_strict_cipher_list(ssl_ctx, COSMIC_TLS12_CIPHERS))
+    return CURLE_SSL_CIPHER;
   SSL_CTX_set_app_data(ssl_ctx, easy);
   SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, verify_peer);
   return CURLE_OK;
@@ -1204,17 +1206,20 @@ static struct transfer *transfer_of (CURL *easy) {
 }
 
 /* Whether the server's certificate, current in `ctx`, names the host
- * `ssl` asked for by SNI; when it does not, `ctx`'s error says so. curl
- * checks the name itself once the handshake is over (ossl_verifyhost),
- * by the same rules; this check only ends a handshake with the wrong
- * server before its key exchange. A host curl sends no SNI for, an IP
- * address, is left to curl. */
+ * `ssl` asked for by SNI; when it does not, `ctx`'s error says so. Only
+ * the subject alternative names count, as in core/tls.c: a certificate
+ * that names its host only in the subject's common name is refused,
+ * where curl's own check once the handshake is over (ossl_verifyhost)
+ * would take it. A host curl sends no SNI for, an IP address, is left to
+ * curl. */
 static bool names_server (SSL *ssl, X509_STORE_CTX *ctx) {
   const char *host = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
   if (host == NULL || host[0] == '\0') return true;
   X509 *crt = X509_STORE_CTX_get_current_cert(ctx);
   if (crt != NULL && X509_check_host(crt, host, strlen(host),
-                                     X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS, NULL) == 1) {
+                                     X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS |
+                                         X509_CHECK_FLAG_NEVER_CHECK_SUBJECT,
+                                     NULL) == 1) {
     return true;
   }
   X509_STORE_CTX_set_error(ctx, X509_V_ERR_HOSTNAME_MISMATCH);
@@ -2097,8 +2102,8 @@ static void unreadable (char *why, size_t size, const char *prefix) {
  * and why when it does not. What `cosmic refresh` holds a
  * new bundle to, so a root the binary would drop is refused before it
  * is written. Raises when AWS-LC had no memory to read it.
- * TODO: have core/allocation_test.tl walk this read too, as load_roots's
- * TODO says. */
+ * TODO: have core/allocation_test.tl walk this read too, as the TODO
+ * in load_roots says. */
 static int http_check_certificate (lua_State *L) {
   size_t len;
   const char *der = luaL_checklstring(L, 1, &len);
@@ -2168,9 +2173,11 @@ static void crt_release (void *resource) {
 
 /* The next CERTIFICATE block of `bio`, read as strictly as
  * [`read_der`] reads DER, or NULL when there is none or it is not one;
- * other blocks are passed over. PEM_read_bio_X509 would take DER with
- * bytes after it, and leave extensions undecoded. */
-static X509 *next_pem_certificate (BIO *bio) {
+ * other blocks are passed over. `*found` says whether there was a
+ * CERTIFICATE block at all. PEM_read_bio_X509 would take DER with bytes
+ * after it, and leave extensions undecoded. */
+static X509 *next_pem_certificate (BIO *bio, bool *found) {
+  *found = false;
   for (;;) {
     char *name = NULL;
     char *header = NULL;
@@ -2182,7 +2189,10 @@ static X509 *next_pem_certificate (BIO *bio) {
     OPENSSL_free(name);
     OPENSSL_free(header);
     OPENSSL_free(der);
-    if (certificate) return crt;
+    if (certificate) {
+      *found = true;
+      return crt;
+    }
   }
 }
 
@@ -2200,8 +2210,12 @@ static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
     return NULL;
   }
   ERR_clear_error();
-  X509 *crt = next_pem_certificate(bio);
-  X509 *more = crt != NULL ? next_pem_certificate(bio) : NULL;
+  bool found;
+  X509 *crt = next_pem_certificate(bio, &found);
+  /* A second CERTIFICATE block is refused whether it reads or not. */
+  bool more = false;
+  X509 *second = crt != NULL ? next_pem_certificate(bio, &more) : NULL;
+  X509_free(second);
   BIO_free(bio);
   if (crt == NULL) {
     if (ran_out_of_memory()) {
@@ -2212,8 +2226,7 @@ static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
     return NULL;
   }
   ERR_clear_error();
-  if (more != NULL) {
-    X509_free(more);
+  if (more) {
     X509_free(crt);
     snprintf(why, size, "%s", "more than one certificate");
     return NULL;

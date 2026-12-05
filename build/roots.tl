@@ -11,7 +11,7 @@
 --- The database carries the bundle once, as DER, for every core the
 --- artifact holds, rather than as PEM text in each core. [`core/http.c`]
 --- reads the rows out of the binary's own database the first time a
---- request needs them and hands mbedtls the chain it parsed, for every
+--- request needs them and hands AWS-LC the chain it parsed, for every
 --- TLS connection and every proxy's alike. A project's database, though
 --- searched ahead of the binary's, never adds a root.
 ---

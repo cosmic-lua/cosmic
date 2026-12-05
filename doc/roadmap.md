@@ -519,7 +519,7 @@ four-producer provenance join.
   the static analyzer, and a walk of every allocation-failure path. What is
   missing is memory-safety checking: zig ships no address sanitizer, so that
   lane needs a compiler outside the pinned production toolchain. curl, c-ares
-  and mbedtls's TLS layer grew the C that faces the network; decide whether
+  and AWS-LC's TLS layer grew the C that faces the network; decide whether
   that is the size that justifies the lane, and keep its evidence separate from
   reproducible release production.
 - **target tiers.** design.md lists core, second and later tiers; define what

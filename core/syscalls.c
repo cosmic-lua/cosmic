@@ -1010,8 +1010,7 @@ struct cpu_feature {
  * enough). AWS-LC takes AES-NI, `vaes`, `pclmulqdq`, `vpclmulqdq`, `sha_ni`,
  * `avx`, `avx2`, `avx512*`, `bmi1`, `bmi2`, `adx` and `movbe` (and on
  * aarch64 `aes`, `pmull`, `sha1`, `sha2`, `sha3` and `sha512`).
- * patch/mbedtls's SHA-256 takes `sha_ni` with `sse4_1` and
- * `ssse3`. simdutf's base64 takes Haswell's kernel by `avx2`, `bmi1` and
+ * simdutf's base64 takes Haswell's kernel by `avx2`, `bmi1` and
  * `bmi2`, and Ice Lake's by those with `avx512bw`, `avx512cd`,
  * `avx512vl`, `avx512_vbmi2` and `avx512_vpopcntdq`. */
 static const struct cpu_feature cpu_features[] = {
