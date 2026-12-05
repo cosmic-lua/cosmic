@@ -53,12 +53,6 @@ const EVP_MD *cosmic_hash_algorithm (const char *name) {
   return NULL;
 }
 
-void cosmic_crypto_init (void) {
-  /* AWS-LC seeds its generator from the operating system on first use;
-   * this only runs its one-time setup now rather than in a first call. */
-  CRYPTO_library_init();
-}
-
 int cosmic_digest (const char *name, const void *data, size_t len,
                    unsigned char out[COSMIC_DIGEST_MAX], size_t *out_len) {
   const EVP_MD *md = cosmic_hash_algorithm(name);

@@ -22,7 +22,6 @@
 #include "boot.h"
 #include "check.h"
 #include "coverage.h"
-#include "crypto.h"
 #include "compress.h"
 #include "executable.h"
 #include "memory.h"
@@ -433,7 +432,6 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
   }
 
   sqlite3_initialize();
-  cosmic_crypto_init();
 
   struct cosmic_artifact artifact;
   const char *adoption_error = NULL;

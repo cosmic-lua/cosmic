@@ -28,12 +28,9 @@ const EVP_MD *cosmic_hash_algorithm (const char *name);
  * source: 0 on success, an errno otherwise. */
 int cosmic_entropy (void *out, size_t len);
 
-/* Brings the library up. Once per process, before any other call. */
-void cosmic_crypto_init (void);
-
 /* The raw digest of `data` under the algorithm `name` names: 0 on
  * success with `*out_len` set, -1 when no algorithm has that name, and
- * the library's own status otherwise. */
+ * 1 when the library fails. */
 int cosmic_digest (const char *name, const void *data, size_t len,
                    unsigned char out[COSMIC_DIGEST_MAX], size_t *out_len);
 
