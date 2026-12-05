@@ -25,6 +25,13 @@
 #include "http.h"
 #include "lauxlib.h"
 
+/* Puts an error on AWS-LC's queue as OPENSSL_PUT_ERROR does, but names
+ * this file by a fixed name: __FILE__ is its copy's absolute path in the
+ * zig cache, which differs by runner and would make each CI leg build a
+ * different product. */
+#define TLS_PUT_ERROR(library, reason) \
+  ERR_put_error(ERR_LIB_##library, 0, reason, "core/tls.c", __LINE__)
+
 #define CONFIG_TYPE "cosmic.tls.config"
 #define SESSION_TYPE "cosmic.tls.session"
 
@@ -239,7 +246,7 @@ static bool chain_read (const char *pem, size_t size, struct pair *p) {
     if (crt == NULL) {
       ok = p->leaf != NULL && pem_ended();
       if (p->leaf == NULL && pem_ended()) {
-        OPENSSL_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
+        TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
       }
       break;
     }
@@ -300,8 +307,7 @@ static const char *pair_read (lua_State *L, int arg, int index,
         case EVP_PKEY_PQDSA:
         break;
         default:
-        ERR_put_error(ERR_LIB_SSL, 0, SSL_R_UNKNOWN_CERTIFICATE_TYPE,
-                      __FILE__, __LINE__);
+        TLS_PUT_ERROR(SSL, SSL_R_UNKNOWN_CERTIFICATE_TYPE);
         what = "key";
         break;
       }
@@ -478,7 +484,7 @@ static int roots_set (lua_State *L, struct config *c, const char *pem,
   }
   if (added == 0) {
     lua_pushnil(L);
-    if (ERR_peek_last_error() == 0) OPENSSL_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
+    if (ERR_peek_last_error() == 0) TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
     push_error(L, "the roots");
     return 2;
   }
