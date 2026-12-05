@@ -1665,14 +1665,22 @@ local function test_each_kind_of_run_has_its_legs()
   -- A leg whose assemble fails after its boot (a fixture's limit, #4776) still saves what zig built, apart
   -- (`<vendor>part-`), and a later run restores it and saves the whole entry: else a cold-cache failure repeats on
   -- every run, as linux-aarch64's format-contract did on 20+ pushes.
-  assert((zig_save["if"] or ""):find("steps.assemble.outcome == 'failure'", 1, true) ~= nil and
-      tostring(with_of(zig_save)["key"]):find("steps.assemble.outcome == 'failure' && format('{0}part-", 1, true) ~= nil,
-    "a leg whose assemble failed saves no zig build outputs")
+  -- A run that restored such an entry of its core part and fails again saves none: one entry for a leg red for days.
+  assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && (matrix.part == 'suite' || " ..
+      "steps.assemble.outcome == 'failure' && !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, " ..
+      "format('{0}part-{1}-', steps.names.outputs.vendor, steps.names.outputs.core)))", 1, true) ~= nil,
+    "a leg whose assemble failed after its boot saves no zig build outputs, or saves them again on every red run: " ..
+      tostring(zig_save["if"]))
+  assert(tostring(with_of(zig_save)["key"]):find("|| steps.assemble.outcome == 'failure' && format('{0}part-", 1, true)
+      ~= nil, "a failed assemble's zig build outputs are saved as the leg's whole entry")
   local zig_restore = step_named(job_of(ci_workflow().jobs, "platform").steps, "restore zig build outputs")
-  assert(tostring(with_of(zig_restore)["restore-keys"]):find("}}part-${{ steps.names.outputs.core }}-", 1, true) ~= nil,
-    "no run restores the zig build outputs a failed assemble saved")
+  local restore_keys = tostring(with_of(zig_restore)["restore-keys"])
+  local whole_at = restore_keys:find("}}full-${{ steps.names.outputs.core }}-", 1, true)
+  local part_at = restore_keys:find("}}part-${{ steps.names.outputs.core }}-", 1, true)
+  assert(whole_at ~= nil and part_at ~= nil and whole_at < part_at,
+    "a run restores no zig build outputs a failed assemble saved, or prefers them to a whole entry: " .. restore_keys)
   local zig_prune = step_named(job_of(ci_workflow().jobs, "platform").steps, "prune the zig build outputs no step vouches for")
-  assert(zig_prune["if"] == zig_save["if"], "the zig prune runs where the save does not, or not where it does")
+  assert(zig_prune["if"] == zig_save["if"], "the zig prune and the zig save run under different conditions")
   assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
     "a full run's legs: " .. names_of(full))
   -- A branch's manual run, its checks before the queue, runs the full run's legs but macOS, which the queue runs on
