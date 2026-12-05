@@ -1001,27 +1001,38 @@ struct cpu_feature {
   unsigned subleaf;
   unsigned reg; /* 0 eax, 1 ebx, 2 ecx */
   unsigned bit;
+  unsigned xcr0; /* nonzero: the XCR0 bits that must all be set */
 };
 
 /* core/vector.c chooses its int8 kernel by the last four of leaf 7 (and
- * by the operating system's saved vector state, which cpuid does not say:
- * a kernel that saves none lists fewer in /proc/cpuinfo than cpuid does,
- * and the kernels return the same, so a key that holds the cpuid bits is
- * enough). AWS-LC takes AES-NI, `vaes`, `pclmulqdq`, `vpclmulqdq`, `sha_ni`,
+ * by the vector state the operating system saves). AWS-LC takes AES-NI, `vaes`, `pclmulqdq`, `vpclmulqdq`, `sha_ni`,
  * `avx`, `avx2`, `avx512*`, `bmi1`, `bmi2`, `adx` and `movbe` (and on
  * aarch64 `aes`, `pmull`, `sha1`, `sha2`, `sha3` and `sha512`).
  * simdutf's base64 takes Haswell's kernel by `avx2`, `bmi1` and
  * `bmi2`, and Ice Lake's by those with `avx512bw`, `avx512cd`,
- * `avx512vl`, `avx512_vbmi2` and `avx512_vpopcntdq`. */
+ * `avx512vl`, `avx512_vbmi2` and `avx512_vpopcntdq`.
+ *
+ * Both core/vector.c and AWS-LC's cpu_intel.c keep an AVX or AVX-512
+ * bit only where the system saves its registers: cpuid's OSXSAVE (leaf
+ * 1, ECX bit 27) says xgetbv may be asked, and XCR0 says which state is
+ * saved. Those are keyed as three names of their own, which cpuid's
+ * bits alone do not tell: `osxsave`; `xcr0_ymm`, XCR0 bits 1 and 2 (SSE
+ * and AVX state), the test both make before an AVX bit; and `xcr0_zmm`,
+ * bits 1, 2, 5, 6 and 7 (with the opmask and both halves of the
+ * AVX-512 state), the test both make before AVX-512. An entry with an
+ * `xcr0` mask holds where OSXSAVE is set and XCR0 has every bit of it.
+ * /proc/cpuinfo lists none of the three: ci/host_id.tl derives them
+ * from what the kernel lists. */
 static const struct cpu_feature cpu_features[] = {
-  { "adx", 7, 0, 1, 19 }, { "aes", 1, 0, 2, 25 }, { "avx", 1, 0, 2, 28 }, { "avx2", 7, 0, 1, 5 },
-  { "avx512_vbmi2", 7, 0, 2, 6 }, { "avx512_vnni", 7, 0, 2, 11 },
-  { "avx512_vpopcntdq", 7, 0, 2, 14 }, { "avx512bw", 7, 0, 1, 30 }, { "avx512cd", 7, 0, 1, 28 }, { "avx512dq", 7, 0, 1, 17 },
-  { "avx512f", 7, 0, 1, 16 }, { "avx512ifma", 7, 0, 1, 21 }, { "avx512vl", 7, 0, 1, 31 },
-  { "avx_vnni", 7, 1, 0, 4 }, { "bmi1", 7, 0, 1, 3 }, { "bmi2", 7, 0, 1, 8 },
-  { "movbe", 1, 0, 2, 22 }, { "pclmulqdq", 1, 0, 2, 1 }, { "sha_ni", 7, 0, 1, 29 },
-  { "sse4_1", 1, 0, 2, 19 }, { "ssse3", 1, 0, 2, 9 }, { "vaes", 7, 0, 2, 9 },
-  { "vpclmulqdq", 7, 0, 2, 10 },
+  { "adx", 7, 0, 1, 19, 0 }, { "aes", 1, 0, 2, 25, 0 }, { "avx", 1, 0, 2, 28, 0 }, { "avx2", 7, 0, 1, 5, 0 },
+  { "avx512_vbmi2", 7, 0, 2, 6, 0 }, { "avx512_vnni", 7, 0, 2, 11, 0 },
+  { "avx512_vpopcntdq", 7, 0, 2, 14, 0 }, { "avx512bw", 7, 0, 1, 30, 0 }, { "avx512cd", 7, 0, 1, 28, 0 }, { "avx512dq", 7, 0, 1, 17, 0 },
+  { "avx512f", 7, 0, 1, 16, 0 }, { "avx512ifma", 7, 0, 1, 21, 0 }, { "avx512vl", 7, 0, 1, 31, 0 },
+  { "avx_vnni", 7, 1, 0, 4, 0 }, { "bmi1", 7, 0, 1, 3, 0 }, { "bmi2", 7, 0, 1, 8, 0 },
+  { "movbe", 1, 0, 2, 22, 0 }, { "osxsave", 1, 0, 2, 27, 0 }, { "pclmulqdq", 1, 0, 2, 1, 0 }, { "sha_ni", 7, 0, 1, 29, 0 },
+  { "sse4_1", 1, 0, 2, 19, 0 }, { "ssse3", 1, 0, 2, 9, 0 }, { "vaes", 7, 0, 2, 9, 0 },
+  { "vpclmulqdq", 7, 0, 2, 10, 0 }, { "xcr0_ymm", 1, 0, 2, 27, 0x6u },
+  { "xcr0_zmm", 1, 0, 2, 27, 0xE6u },
 };
 #elif defined(__aarch64__) && defined(__linux__)
 struct cpu_feature {
@@ -1057,6 +1068,13 @@ COSMIC_SYSCALL(cpu_features, 0) {
       continue;
     }
     if (((registers[cpu_features[f].reg] >> cpu_features[f].bit) & 1) == 0) continue;
+    /* XCR0 may be asked only where OSXSAVE, the bit just tested, is set. */
+    if (cpu_features[f].xcr0 != 0) {
+      unsigned low, high;
+      __asm__ volatile ("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+      (void)high;
+      if ((low & cpu_features[f].xcr0) != cpu_features[f].xcr0) continue;
+    }
     lua_pushstring(L, cpu_features[f].name);
     lua_rawseti(L, -2, ++count);
   }

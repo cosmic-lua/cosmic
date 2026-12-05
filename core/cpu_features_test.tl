@@ -21,12 +21,18 @@ local KNOWN_FEATURES <const>: {string:{string:boolean}} = {
   x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
     avx512_vnni = true, avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512dq = true,
     avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
-    pclmulqdq = true, sha_ni = true, sse4_1 = true, ssse3 = true, vaes = true, vpclmulqdq = true },
+    osxsave = true, pclmulqdq = true, sha_ni = true, sse4_1 = true, ssse3 = true, vaes = true, vpclmulqdq = true,
+    xcr0_ymm = true, xcr0_zmm = true },
   aarch64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
   arm64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
 }
+
+--- The names `cpu_features` gives the vector state an x86 system saves
+--- (OSXSAVE, and XCR0's AVX and AVX-512 state), which /proc/cpuinfo does
+--- not list, by the flag Linux lists only where each holds.
+local SAVED_STATE <const>: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
 --- The file at `path`, or "" where it cannot be read.
 local function read_file(path: string): string
@@ -37,7 +43,8 @@ end
 --- `cpu_features` names each feature this processor has, of those it
 --- can return for its machine, once and in byte order, as
 --- /proc/cpuinfo's "flags" or "Features" does where the worker has one
---- to read: its own procfs, a sandbox's, has none.
+--- to read (its own procfs, a sandbox's, has none), with the saved state
+--- those flags imply on x86 (`SAVED_STATE`).
 local function test_cpu_features_are_named_as_proc_cpuinfo_names_them()
   local names = assert(sys.uname())
   local known = KNOWN_FEATURES[names.machine] or {}
@@ -52,7 +59,11 @@ local function test_cpu_features_are_named_as_proc_cpuinfo_names_them()
   local listed: mut {string:boolean} = {}
   for line in cpuinfo:gmatch("[^\n]+") do
     local flags = line:match("^flags%s*:%s*(.*)$") or line:match("^Features%s*:%s*(.*)$")
-    for flag in (flags or ""):gmatch("%S+") do listed[flag] = true end
+    for flag in (flags or ""):gmatch("%S+") do
+      listed[flag] = true
+      local state = if names.machine == "x86_64" then SAVED_STATE[flag] else nil end
+      if state ~= nil then listed[state] = true end
+    end
   end
   local expected: mut {string} = {}
   for name in pairs(known) do
