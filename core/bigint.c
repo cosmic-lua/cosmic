@@ -36,6 +36,8 @@
 #include <openssl/bn.h>
 #include <openssl/err.h>
 
+#include "tls.h"
+
 /* The header is one of the library's sources, held to the library's
  * warnings and not the core's. */
 #pragma GCC diagnostic push
@@ -110,11 +112,9 @@ static struct numbers *push_numbers (lua_State *L) {
  * The queue is emptied when each call starts and after a failure. */
 static void succeed (lua_State *L, int ok) {
   if (ok) return;
-  uint32_t error = ERR_get_error();
-  ERR_clear_error();
-  if (ERR_GET_REASON(error) == ERR_R_MALLOC_FAILURE) {
-    luaL_error(L, "not enough memory");
-  }
+  bool no_memory;
+  uint32_t error = cosmic_tls_drain(&no_memory);
+  if (no_memory) luaL_error(L, "not enough memory");
   char text[160];
   ERR_error_string_n(error, text, sizeof text);
   luaL_error(L, "bigint: the library failed: %s", text);

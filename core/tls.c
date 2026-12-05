@@ -90,12 +90,22 @@ struct session {
   struct cosmic_distrust_note note;
 };
 
-/* Writes the reason of the library's error `code` into `words`, of
- * `size` bytes, lowercase and spaced ("certificate verify failed"), or
- * "an error the library does not name". */
-static void reason_words (uint32_t code, char *words, size_t size) {
+uint32_t cosmic_tls_drain (bool *no_memory) {
+  uint32_t last = 0;
+  uint32_t e;
+  bool out = false;
+  while ((e = ERR_get_error()) != 0) {
+    if (ERR_GET_REASON(e) == ERR_R_MALLOC_FAILURE) out = true;
+    last = e;
+  }
+  if (no_memory != NULL) *no_memory = out;
+  return last;
+}
+
+void cosmic_tls_reason (uint32_t code, char *words, size_t size,
+                        const char *otherwise) {
   const char *reason = code != 0 ? ERR_reason_error_string(code) : NULL;
-  if (reason == NULL) reason = "an error the library does not name";
+  if (reason == NULL) reason = otherwise;
   size_t i = 0;
   for (; reason[i] != '\0' && i + 1 < size; i++) {
     char c = reason[i];
@@ -110,8 +120,8 @@ static void reason_words (uint32_t code, char *words, size_t size) {
  * forgets it and those before it. */
 static void push_error (lua_State *L, const char *what) {
   char words[160];
-  reason_words(ERR_peek_last_error(), words, sizeof words);
-  ERR_clear_error();
+  cosmic_tls_reason(cosmic_tls_drain(NULL), words, sizeof words,
+                    "an error the library does not name");
   lua_pushfstring(L, "tls: %s: %s", what, words);
 }
 
@@ -1028,11 +1038,7 @@ static void dn_add (char *out, size_t room, size_t *at, const char *text,
   out[*at] = '\0';
 }
 
-/* Writes the distinguished name `dn` into `out`, of `room` bytes, as
- * mbedtls once worded it ("CN=example.com, O=Example"): in the
- * certificate's order, each attribute by its short name or its OID, a
- * multi-valued one joined by " + ". */
-static void dn_words (const X509_NAME *dn, char *out, size_t room) {
+void cosmic_tls_dn_words (const X509_NAME *dn, char *out, size_t room) {
   size_t at = 0;
   out[0] = '\0';
   int set = -1;
@@ -1080,22 +1086,24 @@ static void serial_words (const X509 *crt, char *out, size_t room) {
   }
 }
 
-/* Pushes the DER `i2d` makes of `object`, or "" where it cannot. */
-static void push_der (lua_State *L, int (*i2d) (void *, uint8_t **),
+/* Pushes the DER `i2d` makes of `object`: true; or "" and false where
+ * it cannot. */
+static bool push_der (lua_State *L, int (*i2d) (void *, uint8_t **),
                       void *object) {
   int size = i2d(object, NULL);
   if (size <= 0) {
     lua_pushliteral(L, "");
-    return;
+    return false;
   }
   luaL_Buffer b;
   uint8_t *at = (uint8_t *)luaL_buffinitsize(L, &b, (size_t)size);
   uint8_t *end = at;
   if (i2d(object, &end) != size) {
     luaL_pushresultsize(&b, 0);
-    return;
+    return false;
   }
   luaL_pushresultsize(&b, (size_t)size);
+  return true;
 }
 
 static int x509_der (void *object, uint8_t **out) {
@@ -1106,21 +1114,29 @@ static int public_key_der (void *object, uint8_t **out) {
   return i2d_X509_PUBKEY(object, out);
 }
 
+bool cosmic_tls_push_certificate (lua_State *L, X509 *crt) {
+  return push_der(L, x509_der, crt);
+}
+
+bool cosmic_tls_push_public_key (lua_State *L, X509_PUBKEY *key) {
+  return push_der(L, public_key_der, key);
+}
+
 /* Pushes what the peer's certificate `crt` says of itself, as
  * cosmic/internal/tls.d.tl's Peer, `sans` its Subject Alternative
  * Names. */
 static void push_peer (lua_State *L, struct session *s, X509 *crt,
                        const GENERAL_NAMES *sans) {
   lua_createtable(L, 0, 12);
-  push_der(L, x509_der, crt);
+  (void)cosmic_tls_push_certificate(L, crt);
   lua_setfield(L, -2, "der");
-  push_der(L, public_key_der, X509_get_X509_PUBKEY(crt));
+  (void)cosmic_tls_push_public_key(L, X509_get_X509_PUBKEY(crt));
   lua_setfield(L, -2, "public_key");
   char words[1024];
-  dn_words(X509_get_subject_name(crt), words, sizeof words);
+  cosmic_tls_dn_words(X509_get_subject_name(crt), words, sizeof words);
   lua_pushstring(L, words);
   lua_setfield(L, -2, "subject");
-  dn_words(X509_get_issuer_name(crt), words, sizeof words);
+  cosmic_tls_dn_words(X509_get_issuer_name(crt), words, sizeof words);
   lua_pushstring(L, words);
   lua_setfield(L, -2, "issuer");
   char serial[128];
