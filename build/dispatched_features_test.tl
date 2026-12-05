@@ -58,6 +58,13 @@ local LIBRARIES <const> = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls",
 --- compiler, which the core loads as Lua.
 local NOT_C <const>: {string:boolean} = { tl = true }
 
+--- The vendored trees build.zig compiles but no core links yet, by the
+--- libraries compiled from each, which build.zig's
+--- `unlinked_vendor_libraries` must all name: their code runs in no core,
+--- so the features it asks for choose nothing a test runs. Once one of
+--- them is linked, its tree is walked here like the rest.
+local UNLINKED <const>: {string:{string}} = { ["aws-lc"] = { "aws-lc-ssl", "aws-lc-crypto" } }
+
 --- What code that asks what the processor can do calls or spells: the
 --- cpuid instruction and its wrappers, the compilers' own dispatch and
 --- the tables behind it, the auxiliary vector's hardware capabilities
@@ -240,13 +247,29 @@ local function test_every_library_build_zig_compiles_is_walked()
   for _, library in ipairs(LIBRARIES) do
     walked[library] = true
   end
+  local from = assert(source:find("const unlinked_vendor_libraries = ", 1, true))
+  local to = assert(source:find("};", from, true))
+  local unlinked: mut {string:boolean} = {}
+  for name in source:sub(from, to):gmatch('"([^"]+)"') do
+    unlinked[name] = true
+  end
+  local function is_unlinked(library: string): boolean
+    local names = UNLINKED[library]
+    if names == nil then return false end
+    for _, name in ipairs(names) do
+      if unlinked[name] ~= true then return false end
+    end
+    return true
+  end
   local count = 0
   for library in source:gmatch('patched%(b, trees, "([%w_%-]+)"%)') do
     count = count + 1
-    assert(walked[library] == true or NOT_C[library] == true, "build.zig compiles vendor/" .. library ..
-        ", which this test does not walk: add it to LIBRARIES and to Test.policy")
+    assert(walked[library] == true or NOT_C[library] == true or is_unlinked(library), "build.zig compiles vendor/" ..
+        library .. ", which this test does not walk: add it to LIBRARIES and to Test.policy, and name each " ..
+        "file of it that asks what the processor can do in build/dispatch_sites.tl; a tree a core now links " ..
+        "leaves UNLINKED here and unlinked_vendor_libraries in build.zig")
   end
-  assert(count >= #LIBRARIES, "build.zig names " .. tostring(count) .. " patched trees")
+  assert(count >= #LIBRARIES + 1, "build.zig names " .. tostring(count) .. " patched trees")
 end
 
 local function test_every_site_that_asks_the_processor_is_named()

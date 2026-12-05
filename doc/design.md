@@ -162,6 +162,7 @@ kernel                               Linux; macOS
     mbedtls, miniz, curl, yyjson     vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
     monocypher, nanopb, sha1dc
+    aws-lc                           vendored pristine; compiled, not linked yet
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -1212,7 +1213,8 @@ the build by name.
 vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
 extensions, mbedtls, miniz, bzip2, xz's liblzma (decoder and LZMA2
 encoder), zstd, c-ares, curl, yyjson, expat, Monocypher, nanopb, sha1dc,
-mimalloc, Mozilla's CA bundle, the IANA time zone database's compiled
+mimalloc, AWS-LC (compiled and bundled, linked by no core until it
+takes mbedtls's place), Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
 configuration header gets a hand-written one under `core/`

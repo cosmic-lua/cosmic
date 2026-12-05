@@ -105,13 +105,13 @@ end
 --- own sources (but its Teal, which `listed` leaves out), the build script
 --- and the zig it names, the vendored trees, and the patch records and
 --- what applies them.
-local c_inputs <const>: {string} = { "core", "build.zig", "build.zig.zon", "bin/zig.pin", "build/patch.tl", "patch",
+local c_inputs <const>: {string} = { "core", "build.zig", "build/aws_lc.zig", "build.zig.zon", "bin/zig.pin", "build/patch.tl", "patch",
   "vendor" }
 
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
 SeededBoot.vendored = { "lua", "sqlite", "miniz", "mbedtls", "bzip2", "xz", "cares", "curl", "yyjson", "simdutf",
-  "sqlite-ext", "zstd", "expat", "monocypher", "nanopb", "sha1dc", "mimalloc" }
+  "sqlite-ext", "zstd", "expat", "monocypher", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`build/boot.tl`]). build/seeded_boot_test.tl holds
