@@ -289,6 +289,22 @@ static const char *pair_read (lua_State *L, int arg, int index,
       what = "key";
     } else if (X509_check_private_key(p->leaf, p->key) != 1) {
       what = "key, which is not the certificate's";
+    } else {
+      /* Refused here, not at a handshake: the library serves only these
+       * key types, and a pair of another would fail every handshake
+       * offered it. */
+      switch (EVP_PKEY_id(p->key)) {
+        case EVP_PKEY_RSA:
+        case EVP_PKEY_EC:
+        case EVP_PKEY_ED25519:
+        case EVP_PKEY_PQDSA:
+        break;
+        default:
+        ERR_put_error(ERR_LIB_SSL, 0, SSL_R_UNKNOWN_CERTIFICATE_TYPE,
+                      __FILE__, __LINE__);
+        what = "key";
+        break;
+      }
     }
   }
   lua_pop(L, 3);
@@ -680,6 +696,7 @@ static struct session *checked_session (lua_State *L) {
                                                    failure */
   }
   s->failure = 0;
+  s->peer_gone = false;
   ERR_clear_error();
   return s;
 }
@@ -755,7 +772,8 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   }
   int stop = stop_failed;
   uint32_t code = ERR_peek_last_error();
-  switch (SSL_get_error(s->ssl, ret)) {
+  int error = SSL_get_error(s->ssl, ret);
+  switch (error) {
     case SSL_ERROR_WANT_READ:
     stop = stop_read;
     break;
@@ -766,7 +784,13 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
     stop = stop_ended;
     break;
     default:
-    if (s->failure == 0 && s->peer_gone) stop = stop_ended;
+    /* The peer's socket ended, and nothing else failed. */
+    if (s->failure == 0 && s->peer_gone &&
+        (error == SSL_ERROR_SYSCALL ||
+         (ERR_GET_LIB(code) == ERR_LIB_SSL &&
+          ERR_GET_REASON(code) == SSL_R_UNEXPECTED_EOF_WHILE_READING))) {
+      stop = stop_ended;
+    }
     break;
   }
   if (stop != stop_failed) {
@@ -1027,15 +1051,20 @@ static void dn_words (const X509_NAME *dn, char *out, size_t room) {
 }
 
 /* Writes the serial number of `crt` into `out`, of `room` bytes, as
- * colon-separated hex pairs ("01:AB"). */
+ * colon-separated hex pairs of its DER content ("01:AB"): a positive
+ * serial whose first byte has its high bit set is "00:" first. */
 static void serial_words (const X509 *crt, char *out, size_t room) {
   const ASN1_INTEGER *serial = X509_get0_serialNumber(crt);
   const unsigned char *bytes = ASN1_STRING_get0_data(serial);
   int length = ASN1_STRING_length(serial);
   size_t at = 0;
   out[0] = '\0';
+  if (length > 0 && (bytes[0] & 0x80) != 0 &&
+      ASN1_STRING_type(serial) == V_ASN1_INTEGER && room >= 3) {
+    at += (size_t)snprintf(out, room, "00");
+  }
   for (int i = 0; i < length && at + 4 <= room; i++) {
-    at += (size_t)snprintf(out + at, room - at, i == 0 ? "%02X" : ":%02X",
+    at += (size_t)snprintf(out + at, room - at, at == 0 ? "%02X" : ":%02X",
                            bytes[i]);
   }
 }

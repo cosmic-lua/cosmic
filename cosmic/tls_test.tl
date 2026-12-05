@@ -52,6 +52,8 @@ local function test_a_load_refuses_what_cannot_be_served_and_keeps_what_it_had()
     { ["no pair"] = {} },
     { ["is not the certificate's"] = { { cert = fixture("a.pem"), key = fixture("b.key") } } },
     { ["pair 1's key"] = { { cert = fixture("a.pem"), key = "not a key" } } },
+    -- Refused, not asked a password for.
+    { ["pair 1's key"] = { { cert = fixture("a.pem"), key = fixture("a-encrypted.key") } } },
     { ["tls: pair 2: tls: the certificate"] = { a, { cert = "not a certificate", key = fixture("a.key") } } },
     { ["has expired"] = { { cert = fixture("c.pem"), key = fixture("a.key") } } },
     { ["is not valid yet"] = { { cert = fixture("e.pem"), key = fixture("a.key") } } },
