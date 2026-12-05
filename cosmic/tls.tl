@@ -300,6 +300,10 @@ end
 local record Info
   --- "TLSv1.2" or "TLSv1.3".
   version: string
+  --- The key exchange group the handshake agreed on, such as
+  --- "X25519MLKEM768", post-quantum ML-KEM joined with X25519, which
+  --- both ends offer first by default; nil where it agreed on none.
+  group?: string
   --- The protocol ALPN chose; nil where none was.
   alpn?: string
   --- On a server, the name the client asked for (SNI): nil where it
@@ -442,7 +446,7 @@ function Tls.info(session: raw_tls.Session): Info
   local got = session:info()
   local raw_peer = got.peer
   return {
-    version = got.version, alpn = got.alpn, server_name = got.server_name,
+    version = got.version, group = got.group, alpn = got.alpn, server_name = got.server_name,
     peer = if raw_peer ~= nil then peer_of(raw_peer) else nil end,
   }
 end

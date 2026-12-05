@@ -1,6 +1,6 @@
 --- core/tls.c's sessions over a pair of connected sockets, driven by
 --- hand: what a read answers when the peer's socket ends, or after
---- empty records.
+--- empty records, and the key exchange a handshake agrees on.
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -89,8 +89,7 @@ local function written(session: tls.Session, fd: integer, data: string)
   error("the write never finished")
 end
 
---- Two empty application records in a row are no end: mbedtls answers a
---- read of them 0, as it does a socket that ended, and the session reads
+--- Two empty application records in a row are no end: the session reads
 --- on to the data after them (#4459 fixed a session that took them for
 --- an end, live).
 local function test_two_empty_records_and_then_data_read_as_the_data()
@@ -116,4 +115,24 @@ local function test_two_empty_records_and_then_data_read_as_the_data()
     assert(raw.wait(client_socket:fd(), false, 5000))
   end
   error("the read never ended")
+end
+
+--- A handshake of two default configurations is TLS 1.3 and agrees on
+--- X25519MLKEM768, ML-KEM joined with X25519, so that a recording of
+--- it gives a quantum computer no session key. Each end says so.
+local function test_a_handshake_agrees_on_post_quantum_key_exchange()
+  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local client_config = assert(tls.client(false))
+  local client_socket <close>, accepted = connected()
+  local server_socket <close> = accepted
+  local client = assert(tls.session(client_config, client_socket:fd()))
+  local server = assert(tls.session(server_config, server_socket:fd()))
+  handshaken(client, client_socket:fd(), server, server_socket:fd())
+  for side, session in pairs({ client = client, server = server }) do
+    local info = session:info()
+    assert(info.version == "TLSv1.3", side .. ": " .. info.version)
+    assert(info.group == "X25519MLKEM768", side .. ": " .. tostring(info.group))
+  end
+  client:free()
+  server:free()
 end

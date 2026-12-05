@@ -171,9 +171,8 @@ end
 
 --- A client's session to an IP address, that trusts the self-issued `d.pem`
 --- (for `localhost` alone) as a root, is refused the server's `d.pem`: it
---- names no address. mbedtls calls the session's verify callback for a
---- certificate it finds among the roots too, which refuses it, whether a
---- read, a write or the handshake drives the handshake. The two ends talk over a socket pair in this one
+--- names no address, whether a read, a write or the handshake drives
+--- the handshake. The two ends talk over a socket pair in this one
 --- thread, each a step at a time.
 local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_read_too()
   local raw = require("cosmic.internal.tls")
@@ -203,7 +202,7 @@ local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_rea
       end
       if stop == raw.FAILED then break end
     end
-    assert(stop == raw.FAILED and why:find("does not match with the expected CN", 1, true) ~= nil, first .. ": " .. why)
+    assert(stop == raw.FAILED and why:find("does not match the address asked for", 1, true) ~= nil, first .. ": " .. why)
     assert(sys.close(near) and sys.close(far))
   end
 end
