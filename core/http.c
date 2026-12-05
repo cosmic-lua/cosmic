@@ -61,6 +61,7 @@
 #include "memory.h"
 #include "process.h"
 #include "store.h"
+#include "tls.h"
 
 #define HANDLE_TYPE "cosmic.http.handle"
 
@@ -219,11 +220,8 @@ static int carried_roots;
 /* Whether the errors AWS-LC queued since the last ERR_clear_error say an
  * allocation failed. Empties the queue. */
 static bool ran_out_of_memory (void) {
-  bool out = false;
-  uint32_t e;
-  while ((e = ERR_get_error()) != 0) {
-    if (ERR_GET_REASON(e) == ERR_R_MALLOC_FAILURE) out = true;
-  }
+  bool out;
+  (void)cosmic_tls_drain(&out);
   return out;
 }
 
@@ -1126,21 +1124,6 @@ static const struct distrusted *distrusted_of (X509 *crt) {
   return NULL;
 }
 
-/* Words `name` into `out`, of `size` bytes, as "C=US, O=..., CN=...". */
-static void word_name (X509_NAME *name, char *out, size_t size) {
-  snprintf(out, size, "%s", "(a subject AWS-LC cannot word)");
-  BIO *bio = BIO_new(BIO_s_mem());
-  if (bio == NULL) return;
-  if (X509_NAME_print_ex(bio, name, 0, XN_FLAG_SEP_CPLUS_SPC | ASN1_STRFLGS_RFC2253) >= 0) {
-    const uint8_t *words = NULL;
-    size_t len = 0;
-    if (BIO_mem_contents(bio, &words, &len)) {
-      snprintf(out, size, "%.*s", (int)(len > INT_MAX ? INT_MAX : len), (const char *)words);
-    }
-  }
-  BIO_free(bio);
-}
-
 /* What Mozilla's root store and OneCRL say of `crt`, at `depth` of a
  * chain a handshake verifies whose trust anchor, when it is one of
  * `distrusted`, is `top`: 0 when they refuse it not, else the
@@ -1157,7 +1140,7 @@ static int distrust_verdict (X509 *crt, int depth, const struct distrusted *top,
                              struct cosmic_distrust_note *note) {
   if (revoked_count > 0 && is_revoked(crt)) {
     if (note->revoked[0] == '\0') {
-      word_name(X509_get_subject_name(crt), note->revoked, sizeof note->revoked);
+      cosmic_tls_dn_words(X509_get_subject_name(crt), note->revoked, sizeof note->revoked);
     }
     return X509_V_ERR_CERT_REVOKED;
   }
@@ -2087,16 +2070,6 @@ static const luaL_Reg handle_methods[] = {
   {NULL, NULL},
 };
 
-/* Why AWS-LC read no certificate: the reason of the last error it
- * queued, after `prefix`. Empties the queue. */
-static void unreadable (char *why, size_t size, const char *prefix) {
-  uint32_t last = 0;
-  uint32_t e;
-  while ((e = ERR_get_error()) != 0) last = e;
-  const char *reason = last != 0 ? ERR_reason_error_string(last) : NULL;
-  snprintf(why, size, "%s (%s)", prefix, reason != NULL ? reason : "bytes after it, or an extension it cannot decode");
-}
-
 /* check_certificate(der): true, "" when AWS-LC reads `der` as one
  * X.509 certificate, as [`load_roots`] reads each of `ca_roots`; false
  * and why when it does not. What `cosmic refresh` holds a
@@ -2114,12 +2087,14 @@ static int http_check_certificate (lua_State *L) {
     ERR_clear_error();
     return cosmic_done(L);
   }
-  if (ran_out_of_memory()) return luaL_error(L, "http: no memory to read a certificate");
-  /* ran_out_of_memory emptied the queue: read it again for the reason. */
-  ERR_clear_error();
-  (void)read_der((const unsigned char *)der, len);
+  bool no_memory;
+  uint32_t last = cosmic_tls_drain(&no_memory);
+  if (no_memory) return luaL_error(L, "http: no memory to read a certificate");
+  char reason[96];
+  cosmic_tls_reason(last, reason, sizeof reason,
+                    "bytes after it, or an extension it cannot decode");
   char why[160];
-  unreadable(why, sizeof why, "not an X.509 certificate AWS-LC can read");
+  snprintf(why, sizeof why, "not an X.509 certificate AWS-LC can read (%s)", reason);
   lua_pushboolean(L, 0);
   lua_pushstring(L, why);
   return 2;
@@ -2141,16 +2116,9 @@ static int http_roots (lua_State *L) {
   size_t count = sk_X509_num(root_list);
   for (size_t i = 0; i < count; i++) {
     X509 *crt = sk_X509_value(root_list, i);
-    /* Encoded straight into a Lua buffer, so that no copy of AWS-LC's
-     * leaks when Lua runs out of memory. */
-    int size = i2d_X509(crt, NULL);
-    if (size <= 0) return luaL_error(L, "%s", "a root does not encode as DER");
-    luaL_Buffer b;
-    unsigned char *der = (unsigned char *)luaL_buffinitsize(L, &b, (size_t)size);
-    if (i2d_X509(crt, &der) != size) {
-      return luaL_error(L, "%s", "a root's DER changed size");
+    if (!cosmic_tls_push_certificate(L, crt)) {
+      return luaL_error(L, "%s", "a root does not encode as DER");
     }
-    luaL_pushresultsize(&b, (size_t)size);
     if (carried < carried_roots) {
       lua_rawseti(L, -3, ++carried);
     } else {
@@ -2165,11 +2133,6 @@ static int http_roots (lua_State *L) {
 static void crt_release (void *resource) {
   X509_free(resource);
 }
-
-/* Room for any SubjectPublicKeyInfo of a key AWS-LC reads: an RSA key's
- * is at most 38 bytes and twice its modulus, which AWS-LC bounds at
- * 16384 bits, an EC key's far less. */
-#define PUBLIC_KEY_DER_MAX 4200
 
 /* The next CERTIFICATE block of `bio`, read as strictly as
  * [`read_der`] reads DER, or NULL when there is none or it is not one;
@@ -2260,19 +2223,11 @@ static int http_public_key (lua_State *L) {
   if (no_memory) return luaL_error(L, "http: no memory to read a certificate");
   if (crt == NULL) return failed(L, why);
   guard->resource = crt;
-  X509_PUBKEY *public_key = X509_get_X509_PUBKEY(crt);
-  int written = i2d_X509_PUBKEY(public_key, NULL);
-  if (written <= 0 || written > PUBLIC_KEY_DER_MAX) {
+  if (!cosmic_tls_push_public_key(L, X509_get_X509_PUBKEY(crt))) {
+    lua_pop(L, 1);
     ERR_clear_error();
     return failed(L, "its public key cannot be written");
   }
-  unsigned char key[PUBLIC_KEY_DER_MAX];
-  unsigned char *end = key;
-  if (i2d_X509_PUBKEY(public_key, &end) != written) {
-    ERR_clear_error();
-    return failed(L, "its public key cannot be written");
-  }
-  lua_pushlstring(L, (const char *)key, (size_t)written);
   return cosmic_succeeded(L);
 }
 
