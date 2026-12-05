@@ -33,22 +33,20 @@
 --- an argument that is neither a string nor a [`Bigint.Secret`]: check
 --- the length of what a peer sent before computing with it.
 ---
---- Secrets. The numbers are mbedtls's (the bignum its RSA and ECC use),
+--- Secrets. The numbers are AWS-LC's (the bignum its RSA and ECC use),
 --- and two kinds of function hide a value.
 ---
 --- [`Bigint.powmod`] hides its exponent. It calls the library's
---- exponentiation for a secret exponent, whose loop the library
---- documents as constant in time and which does the same work for every
---- exponent of one string length: leading zero bytes count, so pass a
---- secret exponent at the fixed width its protocol gives it. Two things
---- still show: a check of the exponent's size reads past its leading
---- zero 8-byte words, a few instructions each, and a call with an
---- exponent of no bytes returns at once. The library has no blinding to
---- ask for.
+--- exponentiation for a secret exponent, which the library writes to be
+--- constant in time and which does the same work for every exponent of
+--- one string length: it walks every 8-byte word the exponent's bytes
+--- fill, leading zero bytes included, so pass a secret exponent at the
+--- fixed width its protocol gives it. A call with an exponent of no
+--- bytes returns at once. The library has no blinding to ask for.
 --- Its modulus is public: the setup that depends on it divides. Its
---- base is public too: it is compared with the modulus, and reduced by
---- a division when it is not below it. [`Bigint.secret_powmod`] is the
---- exponentiation that hides its base and its result's size as well.
+--- base is public too: it is reduced by a division first.
+--- [`Bigint.secret_powmod`] is the exponentiation that hides its base
+--- and its result's size as well.
 ---
 --- The seven functions for secrets hide the values of their operands,
 --- the modulus excepted. Each does the same work for every operand of one
@@ -56,16 +54,18 @@
 --- whose length the arguments' lengths fix. So neither the time nor the
 --- result's length says anything of a value. Between reading the bytes
 --- and writing them, they call only what the library documents as
---- constant in time in its operands' values (a multiplication by one
---- word added in, a subtraction, Montgomery's multiplication, a
---- conditional copy and, for [`Bigint.secret_powmod`], the exponentiation for a
---- secret exponent), and decide nothing by a value themselves. That
+--- treating its operands' values as secret (a long division a bit at a
+--- time, which reduces an operand, an addition and a subtraction modulo
+--- the modulus, a multiplication, an addition and, for
+--- [`Bigint.secret_powmod`], the exponentiation for a secret exponent),
+--- and Montgomery's multiplication, which that exponentiation is built
+--- on, and decide nothing by a value themselves. That
 --- rests on the library's documentation and on reading the code, not on
 --- a measurement, and nothing checks the instructions a compiler made
---- of it. The limbs they work in are wiped before they are freed. What
+--- of it. The numbers they work in are wiped before they are freed. What
 --- still shows: the length of each argument, the modulus (how many
---- bytes it has past its leading zero ones, and whether it is even),
---- and whether the call raised.
+--- bytes it has past its leading zero ones, its count of bits, and
+--- whether it is even), and whether the call raised.
 ---
 --- Nothing else is hidden. The four functions that stand beside
 --- [`Bigint.powmod`], and [`Bigint.compare`], take a time that depends
