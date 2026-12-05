@@ -86,7 +86,8 @@ local record HostId
   --- `cpu_features` (build/declared_key.tl's `host_cpu`), by the names
   --- /proc/cpuinfo lists them under ("flags" on x86, "Features" on arm),
   --- each once, in byte order, less those a core on this machine chooses
-  --- no code by (`keep`) -- on macOS, where there is no /proc, those of
+  --- no code by (`keep`), with the vector state the system saves on x86
+  --- (`osxsave`, `xcr0_ymm`, `xcr0_zmm`) as Linux's flags imply it -- on macOS, where there is no /proc, those of
   --- core/syscalls.c's `cpu_features` that sysctl prints 1 for
   --- (`darwin_features`). On Linux the key asks the processor itself
   --- (cpuid, the auxiliary vector) where this reads /proc/cpuinfo: the
@@ -114,8 +115,8 @@ end
 -- machine no audit has read keeps every feature (nil).
 local keep: {string:{string}} = {
   x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512_vnni", "avx512_vpopcntdq", "avx512bw",
-    "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "movbe", "pclmulqdq",
-    "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq" },
+    "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "movbe", "osxsave",
+    "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm" },
   aarch64 = { "aes", "asimd", "crc32", "pmull", "sha1", "sha2", "sha3", "sha512" },
 }
 
@@ -138,6 +139,13 @@ local darwin_features: {DarwinFeature} = {
 }
 
 local darwin_system <const> = "/System/Library/CoreServices/SystemVersion.plist"
+
+-- The names core/syscalls.c's `cpu_features` gives the vector state the
+-- system saves, which /proc/cpuinfo does not list, by the flag Linux
+-- lists only where it holds: it turns OSXSAVE on wherever it lists
+-- `xsave`, and lists `avx` and `avx512f` only where it saves their
+-- registers (XCR0's bits 1 and 2, and 1, 2 and 5 to 7).
+local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
 --- `text` without the line breaks that end it, as a shell's command
 --- substitution leaves it.
@@ -167,6 +175,8 @@ function HostId.cpu_flags(facts: HostId.Facts): {string}
   else
     for _, flag in ipairs(listed(facts.read("/proc/cpuinfo") or "")) do
       found[#found + 1] = flag
+      local state = if facts.machine == "x86_64" then saved_state[flag] else nil end
+      if state ~= nil then found[#found + 1] = state end
     end
   end
   table.sort(found)

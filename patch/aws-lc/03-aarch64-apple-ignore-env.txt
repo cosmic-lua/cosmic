@@ -1,0 +1,7 @@
+file: crypto/fipsmodule/cpucap/cpu_aarch64_apple.c
+note: cosmic keys a verdict by the processor features it dispatches on (build/declared_key.tl), and the environment is not in that key. This variable masks or forces those features, so a run under it could take code paths that its key does not name, turn off the constant-time AES paths, or force on an instruction the processor lacks and die. cosmic ignores it: the features come from the processor alone. build/dispatched_features_test.tl fails if a read like this one is left in the patched tree.
+--- find
+  env = getenv("OPENSSL_armcap");
+--- replace
+  env = NULL; /* cosmic: the environment does not steer dispatch */
+--- end

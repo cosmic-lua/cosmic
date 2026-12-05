@@ -19,6 +19,7 @@ local declared_key = require("build.declared_key")
 local type Coverage = require("cosmic.coverage")
 local DispatchSites = require("build.dispatch_sites")
 local c_functions = require("build.c_functions")
+local Patch = require("build.patch")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")
 
@@ -300,6 +301,60 @@ local function test_every_feature_a_site_reads_is_keyed()
   for _, machine in ipairs(declared_key.dispatched()) do
     assert(want[machine] ~= nil, machine .. " is audited but no site names it")
   end
+end
+
+--- The environment variables a vendored library reads to mask, force
+--- or pick the code it dispatches to: AWS-LC's capability overrides on
+--- x86, Arm and POWER, and simdutf's choice of implementation. The
+--- environment is in no key, so a run under one could take code its key
+--- does not name, or code the processor cannot run; the records under
+--- patch/aws-lc/ and patch/simdutf/ take each read out.
+local DISPATCH_ENV <const> = { "OPENSSL_ia32cap", "OPENSSL_armcap", "OPENSSL_ppccap",
+  "SIMDUTF_FORCE_IMPLEMENTATION" }
+
+--- No file build.zig compiles, with its patch records applied, names a
+--- `DISPATCH_ENV` variable in a string: a vendor refetch that brings
+--- one back, or a patch record that no longer matches, fails here.
+local function test_no_environment_variable_steers_dispatch()
+  local problems: mut {string} = {}
+  for _, library in ipairs(LIBRARIES) do
+    -- Each file's records, in name order, as `{ name, text }` pairs.
+    local records: mut {string:mut {{string}}} = {}
+    local listed, _ = Fs.walk("patch/" .. library)
+    for _, relative in ipairs(listed or {}) do
+      if relative:match("%.txt$") ~= nil then
+        local name = "patch/" .. library .. "/" .. relative
+        local text = assert(Fs.read(name))
+        local record = assert(Patch.parse(text, name))
+        local held = records[record.file] or {}
+        held[#held + 1] = { name, text }
+        records[record.file] = held
+      end
+    end
+    local root = "vendor/" .. library
+    for _, relative in ipairs((assert(Fs.walk(root)))) do
+      local text = assert(Fs.read(root .. "/" .. relative))
+      local quoted = false
+      for _, variable in ipairs(DISPATCH_ENV) do
+        if text:find('"' .. variable .. '"', 1, true) ~= nil then quoted = true end
+      end
+      if quoted then
+        for _, pair in ipairs(records[relative] or {}) do
+          local name, record_text = pair[1]!, pair[2]!
+          text = assert(Patch.apply(text, assert(Patch.parse(record_text, name)), name))
+        end
+        for _, variable in ipairs(DISPATCH_ENV) do
+          if text:find('"' .. variable .. '"', 1, true) ~= nil then
+            problems[#problems + 1] = root .. "/" .. relative .. " reads " .. variable ..
+              ", which steers the code it dispatches to: add a record under patch/" .. library ..
+              "/ that takes the read out"
+          end
+        end
+      end
+    end
+  end
+  table.sort(problems)
+  assert(#problems == 0, table.concat(problems, "\n"))
 end
 
 --- zstd chooses its BMI2 code by the processor only under

@@ -73,11 +73,14 @@ local sites: {string:dispatch_sites.Site} = {
   -- (AES-NI and VAES, carry-less multiply, SHA-NI, AVX2 and AVX-512, MULX
   -- and ADX, and on Arm AES, PMULL, SHA-1, SHA-2, SHA-512 and SHA-3).
   -- cpu_intel.c asks cpuid, and checks that the system saves the vector
-  -- state before it keeps an AVX bit; it stores every bit it keeps in
-  -- OPENSSL_ia32cap_P, which the assembly reads.
+  -- state (OSXSAVE, then XCR0's bits 1 and 2, and 5 to 7 for AVX-512:
+  -- `osxsave`, `xcr0_ymm`, `xcr0_zmm`) before it keeps an AVX bit; it
+  -- stores every bit it keeps in OPENSSL_ia32cap_P, which the assembly
+  -- reads. The OPENSSL_ia32cap variable that would mask those bits is not
+  -- read (patch/aws-lc/), nor is OPENSSL_armcap on Arm.
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_intel.c"] = { lines = "a4699dca49e28159", reads = { x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512bw", "avx512cd", "avx512dq",
-    "avx512f", "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes",
-    "vpclmulqdq" } } },
+    "avx512f", "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "osxsave", "pclmulqdq", "sha_ni", "sse4_1", "ssse3",
+    "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm" } } },
   -- Its accessors (CRYPTO_is_AESNI_capable and the like) name the bits.
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/internal.h"] = { lines = "24d5860ac85709ac", reads = { x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512bw", "avx512cd", "avx512f",
     "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes",
@@ -151,16 +154,16 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "fcdef55ef106f9c1", reads = {} },
+  ["core/syscalls.c"] = { lines = "0a7bc08c8d58d6f3", reads = {} },
   ["core/syscalls.h"] = { lines = "297b223c6bbcbc65", reads = {} },
-  ["core/cpu_features_test.tl"] = { lines = "3532478522195952", reads = {} },
+  ["core/cpu_features_test.tl"] = { lines = "7eba1f2265c5c868", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
-  -- forms) and AVX encodings, by cpuid leaf 7. It also asks cpuid leaf 1
-  -- for OSXSAVE and xgetbv for the state the system saves, which are the
-  -- system's and no feature of the processor.
+  -- forms) and AVX encodings, by cpuid leaf 7, where cpuid leaf 1's
+  -- OSXSAVE and xgetbv's XCR0 say the system saves that state
+  -- (`osxsave`, `xcr0_ymm`, `xcr0_zmm`).
   -- `vector_kernel` tells which kernel is in use, or switches to one.
   ["core/vector.c"] = { lines = "cd0767ce3aa41c0c",
-    reads = { x86_64 = { "avx512f", "avx512vl", "avx512_vnni", "avx_vnni" } },
+    reads = { x86_64 = { "avx512f", "avx512vl", "avx512_vnni", "avx_vnni", "osxsave", "xcr0_ymm", "xcr0_zmm" } },
     answers = { "vector_kernel" } },
   -- The processor count on Apple (sysctlbyname("hw.ncpu")): no feature.
   ["vendor/sqlite/sqlite3.c"] = { lines = "7b27815aae63deac", reads = {} },

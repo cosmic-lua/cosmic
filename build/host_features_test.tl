@@ -200,6 +200,11 @@ local darwin_features: {string:string} = {
   ["hw.optional.armv8_2_sha3"] = "sha3", ["hw.optional.armv8_2_sha512"] = "sha512",
 }
 
+--- The names core/syscalls.c's `cpu_features` gives the vector state an
+--- x86 system saves, by the flag Linux lists only where it holds, which
+--- ci/host_id.tl adds to /proc/cpuinfo's flags alike.
+local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
+
 --- Each recorded host, as ci/testdata/host_features holds it -- x86_64,
 --- aarch64 and a machine no audit has read, every feature a core
 --- chooses code by missing in turn, odd spacing, a missing file, and
@@ -228,7 +233,11 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
         end
       end
     else
-      features = listed(vector.cpuinfo or "")
+      for _, flag in ipairs(listed(vector.cpuinfo or "")) do
+        features[#features + 1] = flag
+        local state = if vector.machine == "x86_64" then saved_state[flag] else nil end
+        if state ~= nil then features[#features + 1] = state end
+      end
     end
     local sources: declared_key.HostSources = {
       system = { "", release, if vector.sysname == "Darwin" then "" else version end },
