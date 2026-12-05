@@ -759,7 +759,8 @@ the run used since its start and named by their digest
 ([`ci/cache_trim.tl`]), so a run that reached only what it restored
 saves nothing new; the zig build outputs, once per vendor and core part
 and leg, pruned to what a current build reads first
-([`ci/zig_prune.tl`]); and the pinned zig and the driver's
+([`ci/zig_prune.tl`]), and apart (`<vendor>part-`) where assemble failed
+after the boot, so a red run still warms the next one; and the pinned zig and the driver's
 bootstrap, by their pins. A restore decides only how many tests stand,
 never whether a verdict or a compile is right: every row is keyed by its
 own inputs.
