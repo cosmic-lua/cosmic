@@ -1,7 +1,9 @@
 --- Authenticated encryption under a shared key. Two parties agree on such
 --- a key over a channel anyone can read with X25519 keys of
 --- [`cosmic.key`], each agreeing on it from its own key and the other's
---- public key.
+--- public key. The cipher is quantum-safe, but X25519 is not: a future
+--- quantum computer that holds a recording of the public keys and the
+--- messages can compute the key and open them.
 ---
 --- - [`Cipher.seal`] encrypts a message and appends a tag;
 ---   [`Cipher.open`] returns the message only when the tag proves that

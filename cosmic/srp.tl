@@ -2,7 +2,10 @@
 --- knows a password to a server that holds only a verifier of it, and
 --- both arrive at a key nobody listening can compute. The password never
 --- crosses the wire, and what does cross gives a listener nothing to
---- try guesses against.
+--- try guesses against. That holds against a classical listener only:
+--- SRP rests on discrete logarithms, so a future quantum computer that
+--- holds a recording can recover a party's secret exponent from its
+--- public value and then test password guesses offline.
 ---
 --- - [`Srp.verifier`] is what a server stores for an identity, in place
 ---   of the password.

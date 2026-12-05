@@ -216,7 +216,10 @@ local class Secret
   --- The 32-byte secret this X25519 key and `peer`, the other party's
   --- public key, share: the peer computes the same bytes from its own key
   --- and this key's public key, and nobody who saw only the public keys
-  --- can. A Failure when `peer` is a point of low order, which makes the
+  --- can. X25519 is not quantum-safe: a quantum computer can compute the
+  --- secret from a recording of the public keys, so a secret that must
+  --- stay private for years needs a post-quantum exchange as well.
+  --- A Failure when `peer` is a point of low order, which makes the
   --- secret all zero bytes whatever this key is: a peer that sends one
   --- is choosing the secret, not agreeing on it. Raises unless both keys
   --- are X25519, and when the system's entropy source fails.

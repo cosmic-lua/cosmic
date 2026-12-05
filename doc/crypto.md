@@ -12,10 +12,15 @@ the libraries are three, all vendored and built into the one binary:
 - **Monocypher**: Ed25519.
 - **sha1dc**: SHA-1 with collision detection, for git objects.
 
-"quantum-safe" below means a large quantum computer does not break
-it. Shor's algorithm breaks every elliptic-curve and RSA algorithm
-here. Grover's algorithm halves the strength of a hash or a symmetric
-key, so a 256-bit key or a SHA-256 digest stays strong.
+"quantum-safe" below means a large quantum computer does not break it.
+Shor's algorithm breaks every elliptic-curve, RSA and
+discrete-logarithm algorithm here. Grover's algorithm halves the
+strength of a symmetric key or a hash's preimage resistance, so a
+256-bit key or a SHA-256 digest stays strong. a quantum collision
+search (Brassard, Høyer and Tapp) takes about 2^(n/3) time for an
+n-bit digest, about 2^85 for 256 bits and 2^75 for 224, but as much
+quantum-accessible memory, so it is not known to beat a classical
+search in practice. both stay out of reach.
 
 [`cosmic/crypto_doc_test.tl`] holds this page to the code: each value of
 [`Key.Alg`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and [`Jose.Alg`]
