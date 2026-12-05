@@ -1,5 +1,6 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local DriverFixture = require("ci.driver_fixture")
 local Env = require("cosmic.env")
 local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
@@ -755,31 +756,36 @@ local function test_summarize_reports_unavailable_database(tmp: string)
 end
 
 local function test_driver_answers_help_and_refuses_an_unknown_command(tmp: string)
-  local runner = seeded_bootstrap(tmp)
-  local project = driver_project(tmp)
-  local driver = project .. "/ci/driver.tl"
+  -- The driver's words, not how CI starts it: the program built once
+  -- ([`DriverFixture.placed`]), not `driver.tl` compiled cold for each of
+  -- the four calls, which on a loaded checked runner ran past their bound.
+  local driver = DriverFixture.placed(tmp .. "/project")
+  local project = tmp .. "/project"
   local env = { RUNNER_TEMP = tmp .. "/runner-temp" }
-  local helped = call({ runner, driver, "--help" }, project, tmp .. "/help.out", env,
-    driver_timeout)
-  local help = assert(Fs.read(tmp .. "/help.out"))
+  --- Runs the driver with `words`, its output in `name`; the result and the output.
+  local function driver_says(words: {string}, name: string): Child.Result, string
+    local argv: mut {string} = { driver }
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+    local result = call(argv, project, tmp .. "/" .. name, env, driver_timeout)
+    local said = assert(Fs.read(tmp .. "/" .. name))
+    return result, string.format("code=%s signal=%s timed_out=%s\n%s", tostring(result.code),
+      tostring(result.signal), tostring(result.timed_out), said)
+  end
+  local helped, help = driver_says({ "--help" }, "help.out")
   assert(helped.code == 0, help)
   for _, name in ipairs({ "platform", "provenance", "run", "summarize" }) do
     assert(help:find("\n  " .. name .. " ", 1, true), help)
   end
-  local one = call({ runner, driver, "run", "--help" }, project, tmp .. "/run-help.out", env,
-    driver_timeout)
-  local run_help = assert(Fs.read(tmp .. "/run-help.out"))
+  local one, run_help = driver_says({ "run", "--help" }, "run-help.out")
   assert(one.code == 0 and run_help:find("driver.tl run PHASE TIMEOUT_NS -- EXECUTABLE", 1, true) ~= nil,
     run_help)
-  local refused = call({ runner, driver, "platfrom" }, project, tmp .. "/unknown.out", env,
-    driver_timeout)
-  local why = assert(Fs.read(tmp .. "/unknown.out"))
+  local refused, why = driver_says({ "platfrom" }, "unknown.out")
   assert(refused.code == 2 and why:find("no such command: platfrom", 1, true) ~= nil, why)
   -- The form without "--" is refused with the usage that shows where it
   -- goes.
-  local old = call({ runner, driver, "run", "p", "100", "/bin/sh", "-c", "exit 0" }, project,
-    tmp .. "/old-run.out", env, driver_timeout)
-  local told = assert(Fs.read(tmp .. "/old-run.out"))
+  local old, told = driver_says({ "run", "p", "100", "/bin/sh", "-c", "exit 0" }, "old-run.out")
   assert(old.code == 2 and told:find("usage: driver.tl run PHASE TIMEOUT_NS -- EXECUTABLE", 1, true) ~= nil,
     told)
 end

@@ -157,7 +157,9 @@ end
 --- a loaded runner stays inside the test's 10 s timeout. Noise on either size only raises the ratio, and the next attempt
 --- corrects it. The small size is 4000 bytes, so a quadratic term under about a quarter of the linear cost at that size
 --- can pass. `FLOOR_NS` keeps a piece that renders in microseconds from dividing by noise. A large run past `GIVE_UP_NS`
---- ends the attempts, so quadratic work fails with its ratios instead of running into the test's timeout.
+--- whose ratio is past twice the limit ends the attempts, so quadratic work (a ratio near 256) fails with its ratios
+--- instead of running into the test's timeout. A slow ratio under that is tried again: on a loaded aarch64 runner a
+--- linear piece's large run passed `GIVE_UP_NS` once at 80x, which alone ended its attempts.
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
       "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* " }) do
@@ -171,7 +173,7 @@ local function test_pathological_input_is_linear()
         ok = true
         break
       end
-      if large > GIVE_UP_NS then break end
+      if large > GIVE_UP_NS and large >= small * LIMIT * 2 then break end
     end
     assert(ok, ("%q: %dx the text took %s as long"):format(piece, LARGE // SMALL, table.concat(seen, ", ")))
   end

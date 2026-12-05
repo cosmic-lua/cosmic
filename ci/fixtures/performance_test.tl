@@ -55,7 +55,8 @@ local function controller(): string
   return changed
 end
 
--- Four real timestamp-settlement waits add eight seconds of setup. Six pairs
+-- One real timestamp-settlement wait, shared by the four fixtures, adds two
+-- seconds of setup (build/perf.tl's `fixture_sources`). Six pairs
 -- still cross the three-warmup boundary and run both orders; the checked core
 -- executes 36 sampled commands. Keep its child deadline below the driver's
 -- 60-second per-test bound so diagnostics can be checked.

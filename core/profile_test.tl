@@ -28,7 +28,9 @@ local function run(profile: string?, chunk: string, env?: {string: string}): Run
     vars["COSMIC_PROFILE"] = if profile == "" then "" else dir .. "/" .. profile end
   end
   vars["COSMIC_PROFILE_HZ"] = "2000"
-  for k, v in pairs(env or {}) do vars[k] = v end
+  for k, v in pairs(env or {}) do
+    vars[k] = v
+  end
   local started = Test.cosmic({ "-e", chunk },
     { env = vars, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))
@@ -69,8 +71,10 @@ local function test_a_profiled_process_writes_its_profile()
 end
 
 --- Time in C is seen and named: a long plain search is charged to string.find, under the chunk's line that called it.
+--- A hundred searches of the 2 MB string take about a third of a second here, hundreds of samples at 2000 Hz: 400 took
+--- past the test's 10 s on a loaded macOS runner.
 local function test_time_in_c_is_charged_to_the_c_function()
-  local chunk = "local x = ('ab'):rep(1000000) for _ = 1, 400 do local _ = x:find('abc', 1, true) end"
+  local chunk = "local x = ('ab'):rep(1000000) for _ = 1, 100 do local _ = x:find('abc', 1, true) end"
   local text = only(run("run", chunk))
   assert(us_in(text, "^string%.find@%[C%]$") > 0, text)
   assert(text:match("\nsample [^ ]+;string%.find@%[C%] %-e:1 %d+\n") ~= nil, text)

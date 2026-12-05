@@ -83,6 +83,12 @@ void cosmic_profile_prepare (int argc, char **argv);
  * [`cosmic_profile_prepare`] opened a file. */
 void cosmic_profile_install (lua_State *L);
 
+/* Lets go of `L` before it closes: from here no tick reads it, and its
+ * time is counted as time off the state. Without it a tick that lands as
+ * lua_close frees the state, or after, reads freed memory (a profiled
+ * process that ended by returning from main was killed by signal 11). */
+void cosmic_profile_release (lua_State *L);
+
 /* The `NAME=value` entries of the profile's variables, for a child this
  * process starts to profile itself into the same directory (made
  * absolute): how many, 0 where no profile is taken. Built once, as the

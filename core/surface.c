@@ -394,6 +394,7 @@ static void *cached_alloc (void *unused, void *block, size_t osize,
 }
 
 void cosmic_surface_close (lua_State *L) {
+  cosmic_profile_release(L);
   lua_close(L);
   for (int i = 0; i < CACHE_SIZES; i++) {
     while (cache.count[i] > 0) free(cache_take(i));

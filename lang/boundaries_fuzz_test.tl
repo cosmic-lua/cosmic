@@ -239,10 +239,14 @@ local function fuzz_a_value_made_for_a_type_is_accepted_by_its_kinds(): Fuzz.Tar
   })
 end
 
---- Taking one kind out of the mapping is caught: some input has a value of that kind, and the hook records it.
+--- Taking one kind out of the mapping is caught: some input has a value of that kind, and the hook records it. Each
+--- input is tried only against the kinds no earlier input caught, and the draws stop once every kind is caught, so the
+--- test does the least work that shows each kind is needed (the first 600 inputs must still catch them all): trying
+--- every kind against every input took past 10 s on a loaded macOS runner.
 local function test_a_mapping_that_leaves_a_kind_out_is_caught()
   local cross = hook_of()
   local caught: mut {string: boolean} = {}
+  local left = #ORDER
   local state = 12345
   for _ = 1, 600 do
     local out: mut {string} = {}
@@ -253,10 +257,12 @@ local function test_a_mapping_that_leaves_a_kind_out_is_caught()
     local input = table.concat(out, " ")
     assert(refused(input, cross, "", false) == "", "the real mapping refused " .. input)
     for _, kind in ipairs(ORDER) do
-      if refused(input, cross, kind, false) ~= "" then
+      if caught[kind] == nil and refused(input, cross, kind, false) ~= "" then
         caught[kind] = true
+        left = left - 1
       end
     end
+    if left == 0 then break end
   end
   for _, kind in ipairs(ORDER) do
     assert(caught[kind] == true, "leaving out " .. kind .. " broke no input")
