@@ -19,7 +19,7 @@ key, so a 256-bit key or a SHA-256 digest stays strong.
 
 [`cosmic/crypto_doc_test.tl`] holds this page to the code: each value of
 [`Key.Alg`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and [`Jose.Alg`]
-has an entry here, written in backticks.
+has a list entry here that names it in backticks.
 
 ## tls
 
@@ -46,10 +46,11 @@ client and server ([`cosmic.tls`]) use AWS-LC's libssl through
   but a signature only has to hold during the handshake, so a later
   quantum computer cannot use a recording.
 - **pins**: [`cosmic.http`]'s `pin` and [`Tls.ClientOptions`]'s `pin`
-  are the SHA-256 of a public key. quantum-safe.
+  are the SHA-256 of the certificate's SubjectPublicKeyInfo.
+  quantum-safe.
 
-plan: let a program refuse a connection that agrees on a classical
-group (todo `http-tls-pq-policy-knob`).
+intended, not built: a setting that refuses a connection that agrees
+on a classical group.
 
 ## keys
 
@@ -64,12 +65,17 @@ group (todo `http-tls-pq-policy-knob`).
 - `x25519`: X25519 key agreement (RFC 7748), from AWS-LC. not
   quantum-safe.
 
-plan: add ML-DSA keys for signatures (todo `http-key-mldsa`). AWS-LC
-has ML-DSA.
+intended, not built: ML-DSA keys for signatures. AWS-LC has ML-DSA.
 
-[`cosmic.jose`] names the same signatures as JOSE does: `ES256` is
-`p256`, `RS256` is `rsa` and `EdDSA` is `ed25519`. [`cosmic.webauthn`]
-takes the same three, by their COSE numbers (-7, -257 and -8).
+[`cosmic.jose`] and [`cosmic.webauthn`] name the same three
+signatures as JOSE and COSE do:
+
+- `ES256` (COSE -7) is ECDSA over P-256.
+- `RS256` (COSE -257) is RSA PKCS #1 v1.5.
+- `EdDSA` (COSE -8) is Ed25519.
+
+[`cosmic.acme`] signs its requests, and the certificate signing request
+for its certificate, with a P-256 or RSA key.
 
 ## hashes and MACs
 
@@ -89,11 +95,17 @@ authentication.
 
 where cosmic itself uses them:
 
-- [`cosmic.web.session`]'s signed cookies: HMAC-SHA-256. quantum-safe.
+- [`cosmic.web.session`]'s signed cookies: HMAC-SHA-256. its SQLite
+  store keeps the SHA-256 of each session id, not the id. quantum-safe.
+- OAuth PKCE (`S256`) in [`cosmic.web.oidc`](../cosmic/web/oidc.tl) and [`cosmic.mcp`]'s OAuth
+  client, the ACME dns-01 record value, and the WebAuthn relying party
+  and client data hashes: SHA-256. quantum-safe.
+- the root bundle and the web assets in the binary's database: each
+  row keeps its SHA-256.
 - [`cosmic.web.assets`] and the vendored htmx: subresource integrity,
   SHA-384 by default. quantum-safe.
-- [`cosmic.srp`]: SRP-6a password proofs, with SHA-1, SHA-256 or
-  SHA-512 and a group of 2048 bits or more. SRP is a discrete
+- [`cosmic.srp`]: SRP-6a password proofs, with any of the hashes above
+  or a caller's own, and a group of 2048 bits or more. SRP is a discrete
   logarithm problem: not quantum-safe.
 - [`cosmic.git`]: object ids are SHA-1 with collision detection
   (sha1dc), and pack and index trailers are SHA-1, as git defines them.
@@ -115,7 +127,8 @@ where cosmic itself uses them:
 ## randomness
 
 [`Rand.entropy`] reads the operating system's generator (`getentropy`).
-AWS-LC seeds its own generator from the operating system. [`Rand.new`]
+session ids, CSRF secrets, keys and nonces come from it. AWS-LC draws
+for TLS, P-256 nonces and RSA keys from its own generator. [`Rand.new`]
 is xoshiro256\*\*, seeded and not cryptographic: it is for shuffles,
 simulations and tests.
 
@@ -138,6 +151,7 @@ simulations and tests.
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.jose`]: ../cosmic/jose.tl
 [`cosmic.key`]: ../cosmic/key.tl
+[`cosmic.mcp`]: ../cosmic/mcp/init.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.srp`]: ../cosmic/srp.tl
 [`cosmic.tailscale`]: ../cosmic/tailscale.tl
