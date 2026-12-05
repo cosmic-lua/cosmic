@@ -6,9 +6,10 @@
  * speak is left disabled here (most of their source files are already
  * gone from vendor/curl's PIN). DNS goes through c-ares (USE_ARES) on
  * every target -- one resolver, one behavior, rather than the system
- * resolver on some and c-ares on others -- and TLS through mbedtls
- * (USE_MBEDTLS), the library core/crypto.c already uses. No
- * zlib (no Content-Encoding decompression), no HTTP/2, no cookies.
+ * resolver on some and c-ares on others -- and TLS through AWS-LC's
+ * libssl with curl's OpenSSL backend (USE_OPENSSL), the library
+ * core/crypto.c already uses. No zlib (no Content-Encoding
+ * decompression), no HTTP/2, no cookies.
  *
  * curl tests every CURL_DISABLE_* and USE_* macro with `#ifdef`, so
  * nothing here is ever defined to 0: a macro defined false would read
@@ -33,6 +34,10 @@
 #define HAVE_ARPA_INET_H 1
 #define HAVE_UNISTD_H 1
 #define HAVE_STDBOOL_H 1
+/* C99's bool, from <stdbool.h>, not curl's own enum: AWS-LC's headers,
+ * which vtls/openssl.c and vtls.c include, use <stdbool.h>'s, and the
+ * two would disagree on the type of every bool parameter. */
+#define HAVE_BOOL_T 1
 #define HAVE_STDINT_H 1
 #define HAVE_STDIO_H 1
 #define HAVE_STDLIB_H 1
@@ -105,7 +110,7 @@
 
 #define CURL_OS "cosmic"
 
-/* DNS through c-ares, TLS through mbedtls -- everything else disabled.
+/* DNS through c-ares, TLS through AWS-LC -- everything else disabled.
  * USE_ARES only says c-ares is linked; USE_RESOLV_ARES is what makes it
  * curl's resolver. Without it curl falls back to a blocking
  * getaddrinfo() on the calling thread, stalling every transfer in the
@@ -113,7 +118,7 @@
  * trust store reaches curl only as CURLOPT_CAINFO_BLOB (core/http.c). */
 #define USE_ARES 1
 #define USE_RESOLV_ARES 1
-#define USE_MBEDTLS 1
+#define USE_OPENSSL 1
 #define USE_IPV6 1
 
 /* Unix domain sockets, which CURLOPT_UNIX_SOCKET_PATH (core/http.c's

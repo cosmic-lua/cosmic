@@ -588,7 +588,7 @@ static int verified (void *context, mbedtls_x509_crt *crt, int depth,
   struct session *s = context;
   /* Mozilla's distrust dates are for server certificates: a client's
    * chain is held to its roots alone. */
-  if (s->config->client) *flags |= cosmic_roots_distrust(crt, depth, &s->note);
+  if (s->config->client) *flags |= cosmic_roots_distrust_mbedtls(crt, depth, &s->note);
   if (depth == 0 && s->ip_size > 0 && !names_ip(crt, s->ip, s->ip_size)) {
     *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
   }

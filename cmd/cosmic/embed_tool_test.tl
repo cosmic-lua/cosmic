@@ -1186,12 +1186,13 @@ return function(): integer
 end
 ]]
 
---- What the program `roots_source` printed: its first line, and then "trusted" where it was refused for the name it
---- presents and not for who signed it, else "refused".
+--- What the program `roots_source` printed: its first line, and then "trusted" where the root it presents was refused
+--- only as no server's certificate (its key usage is a CA's), which AWS-LC checks of a trusted chain alone, else
+--- "refused".
 local function trust_of(printed: string): string
   local first, second = printed:match("^([^\n]*)\n([^\n]*)\n$")
   assert(first ~= nil and second ~= nil, printed)
-  if second:find("Common Name", 1, true) ~= nil and second:find("not correctly signed", 1, true) == nil then
+  if second:find("unsupported certificate purpose", 1, true) ~= nil then
     return first .. "\ntrusted\n"
   end
   return first .. "\nrefused\n"

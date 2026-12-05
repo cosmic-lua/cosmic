@@ -42,7 +42,7 @@ drop lib/ftplistparser.c
 drop lib/socks_gssapi.c
 drop lib/socks_sspi.c
 drop lib/vtls/gtls.c
-drop lib/vtls/openssl.c
+drop lib/vtls/mbedtls.c
 drop lib/vtls/wolfssl.c
 drop lib/vtls/schannel.c
 drop lib/vtls/schannel_verify.c
@@ -130,9 +130,6 @@ drop lib/vquic/cf-quiche.h
 drop lib/vquic/vquic-tls.h
 drop lib/vquic/vquic_int.h
 drop lib/vtls/apple.c
-drop lib/vtls/apple.h
-drop lib/vtls/hostcheck.c
-drop lib/vtls/hostcheck.h
 drop lib/vtls/schannel_int.h
 drop lib/vtls/vtls_spack.c
 license curl AND ISC
