@@ -1,4 +1,4 @@
--- TLS at the Lua boundary, as the core provides it through mbedtls
+-- TLS at the Lua boundary, as the core provides it through AWS-LC's libssl
 -- (core/tls.c): a server's configuration of certificate and key pairs,
 -- a client's of the roots it verifies a server against, and a session
 -- of either over a socket.
@@ -17,7 +17,8 @@ local record tls
     der: string
     -- Its SubjectPublicKeyInfo, DER.
     public_key: string
-    -- Its subject and issuer, as mbedtls words a name
+    -- Its subject and issuer, each attribute TYPE=value in the
+    -- certificate's order
     -- ("CN=example.com, O=Example"); "" where it cannot.
     subject: string
     issuer: string
@@ -40,6 +41,9 @@ local record tls
   record Info
     -- "TLSv1.2" or "TLSv1.3".
     version: string
+    -- The key exchange group agreed on, such as "X25519MLKEM768"; nil
+    -- where it agreed on none.
+    group?: string
     -- The protocol ALPN chose; nil where the client offered none the
     -- configuration has.
     alpn?: string

@@ -7,6 +7,9 @@ Certificates for the tests of [`cosmic.tls`] and the TLS listeners of
 - `a.pem`, `a.key`: a P-256 leaf for `localhost` and `*.a.test`.
 - `b.pem`, `b.key`: an RSA 2048 leaf for `b.test` and the IP address
   127.0.0.1.
+- `a-encrypted.key`: `a.key`, encrypted under the password `cosmic`
+  (`openssl pkcs8 -topk8 -in a.key -v2 aes-256-cbc -passout pass:cosmic`),
+  which a configuration refuses rather than asks for.
 - `c.pem`: `a.key`'s leaf again, valid only in January 2020, so expired.
 - `d.pem`: `a.key`'s leaf for `localhost` alone, signed by `a.key`
   itself, so a client that trusts `d.pem` takes it: what the fake
