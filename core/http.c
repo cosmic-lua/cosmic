@@ -47,10 +47,16 @@
 
 #include <curl/curl.h>
 
-#include <mbedtls/pk.h>
-#include <mbedtls/ssl.h>
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/err.h>
+#include <openssl/pem.h>
+#include <openssl/sha.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+/* Only for cosmic_roots_distrust_mbedtls, core/tls.c's until it moves to
+ * AWS-LC. */
 #include <mbedtls/x509_crt.h>
-#include <psa/crypto.h>
 
 #include "fail.h"
 #include "fault.h"
@@ -134,12 +140,9 @@ struct transfer {
   int paused; /* the write callback paused the transfer */
   int done;   /* curl_multi says the transfer is over */
   int closed; /* close() (or __gc) has run */
-  /* The root whose distrust date refused the server's certificate, as
-   * [`cosmic_tls_distrust`] found it; NULL when none did. */
-  const struct distrusted *distrusted;
-  /* The subject of the certificate OneCRL revokes that
-   * [`cosmic_tls_distrust`] found in the chain; empty when none. */
-  char revoked[160];
+  /* What [`verify_peer`] refused in the chain the handshake verified:
+   * each "" when it refused none so. */
+  struct cosmic_distrust_note note;
   int chosen; /* trusts the roots `open`'s ca_blob gave, not the store's */
   CURLcode result;
 };
@@ -174,17 +177,19 @@ static struct script *live_scripts;
  * which is how a TLS-intercepting proxy's own CA gets trusted. Parsed
  * once and kept for the life of the process: [`use_roots`] hands it to
  * every TLS connection, a proxy's included, of a request that chose no
- * roots of its own (`ca_blob`). */
-static mbedtls_x509_crt roots;
+ * roots of its own (`ca_blob`). `root_list` holds the same certificates
+ * in the order they were read, for [`http_roots`]: an X509_STORE gives
+ * them back in no set order. */
+static X509_STORE *roots;
+static STACK_OF(X509) *root_list;
 
 static int roots_ready;
 
 /* A carried root Mozilla trusts for no server certificate issued after a
- * date (`ca_roots.distrust_after`, build/roots.tl): its DER, its label,
- * and that date as `YYYYMMDDHHMMSS` in UTC. */
+ * date (`ca_roots.distrust_after`, build/roots.tl): the certificate, its
+ * label, and that date as `YYYYMMDDHHMMSS` in UTC. */
 struct distrusted {
-  unsigned char *der;
-  size_t len;
+  X509 *cert;
   char label[96];
   char after[15];
 };
@@ -210,14 +215,102 @@ static size_t revoked_count;
  * trust store and kept with it. */
 static struct distrusted *distrusted;
 static size_t distrusted_count;
-/* How many certificates at the head of `roots` are the binary's own
+/* How many certificates at the head of `root_list` are the binary's own
  * roots; the rest came from $SSL_CERT_FILE. */
 static int carried_roots;
+
+/* Whether the errors AWS-LC queued since the last ERR_clear_error say an
+ * allocation failed. Empties the queue. */
+static bool ran_out_of_memory (void) {
+  bool out = false;
+  uint32_t e;
+  while ((e = ERR_get_error()) != 0) {
+    if (ERR_GET_REASON(e) == ERR_R_MALLOC_FAILURE) out = true;
+  }
+  return out;
+}
+
+/* The certificate whose DER is all of `der`, or NULL: a certificate with
+ * bytes after it is none, as one in `ca_roots` never has, and nor is one
+ * with an extension AWS-LC cannot decode. d2i_X509 leaves extensions
+ * undecoded until a verification asks for them;
+ * X509_get_extension_flags decodes them now, so that such a certificate
+ * is refused when it is read (a malformed basicConstraints, say), not
+ * only when a chain holding it is verified. */
+static X509 *read_der (const unsigned char *der, size_t len) {
+  if (len > LONG_MAX) return NULL;
+  const unsigned char *p = der;
+  X509 *crt = d2i_X509(NULL, &p, (long)len);
+  if (crt != NULL && (p != der + len || (X509_get_extension_flags(crt) & EXFLAG_INVALID) != 0)) {
+    X509_free(crt);
+    return NULL;
+  }
+  return crt;
+}
+
+/* Trusts `crt`, which the store and `root_list` then hold. False when
+ * there was no memory to. */
+static bool trust (X509 *crt) {
+  if (!X509_STORE_add_cert(roots, crt)) return false;
+  if (sk_X509_push(root_list, crt) == 0) return false;
+  X509_up_ref(crt);
+  return true;
+}
+
+/* Trusts each certificate of `text`, `len` bytes of PEM (or, holding no
+ * PEM, one DER certificate). One that does not parse is left out, as is
+ * every block not of a CERTIFICATE; PEM that is not even that ends the
+ * reading. False only when there was no memory. */
+static bool trust_text (const unsigned char *text, size_t len) {
+  static const char marker[] = "-----BEGIN ";
+  bool pem = false;
+  for (size_t i = 0; !pem && i + sizeof marker - 1 <= len; i++) {
+    pem = memcmp(text + i, marker, sizeof marker - 1) == 0;
+  }
+  if (!pem) {
+    ERR_clear_error();
+    X509 *crt = read_der(text, len);
+    if (crt == NULL) return !ran_out_of_memory();
+    bool ok = trust(crt);
+    X509_free(crt);
+    return ok;
+  }
+  if (len > INT_MAX) return true;
+  BIO *bio = BIO_new_mem_buf(text, (int)len);
+  if (bio == NULL) return false;
+  bool ok = true;
+  for (;;) {
+    char *name = NULL;
+    char *header = NULL;
+    unsigned char *der = NULL;
+    long der_len = 0;
+    ERR_clear_error();
+    if (!PEM_read_bio(bio, &name, &header, &der, &der_len)) {
+      ok = !ran_out_of_memory();
+      break;
+    }
+    if (strcmp(name, "CERTIFICATE") == 0 && der_len > 0) {
+      X509 *crt = read_der(der, (size_t)der_len);
+      if (crt != NULL) {
+        ok = trust(crt);
+        X509_free(crt);
+      } else {
+        ok = !ran_out_of_memory();
+      }
+    }
+    OPENSSL_free(name);
+    OPENSSL_free(header);
+    OPENSSL_free(der);
+    if (!ok) break;
+  }
+  BIO_free(bio);
+  return ok;
+}
 
 /* Adds the certificates in $SSL_CERT_FILE, when it names a readable
  * regular file, to `roots`. A certificate there that does not parse is
  * left out, trusted no more than one missing. False only when there was
- * no memory to read the file into. The file is opened close-on-exec, so
+ * no memory to read the file. The file is opened close-on-exec, so
  * a child started meanwhile inherits no descriptor, and without
  * blocking, so a FIFO named there is skipped rather than waited on; a
  * regular file's reads ignore O_NONBLOCK. Read through open(2), since
@@ -233,9 +326,7 @@ static bool add_cert_file (void) {
    * or a FIFO, which has none, hold no certificates. */
   if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
     size_t size = (size_t)st.st_size;
-    /* NUL-terminated: mbedtls reads PEM only from such a buffer, its
-     * length counting the NUL. */
-    unsigned char *text = cosmic_malloc(size + 1);
+    unsigned char *text = cosmic_malloc(size);
     if (text == NULL) {
       ok = false;
     } else {
@@ -247,8 +338,7 @@ static bool add_cert_file (void) {
         if (n <= 0) break;
         got += (size_t)n;
       }
-      text[got] = '\0';
-      (void)mbedtls_x509_crt_parse(&roots, text, got + 1);
+      ok = trust_text(text, got);
       cosmic_free(text);
     }
   }
@@ -256,11 +346,10 @@ static bool add_cert_file (void) {
   return ok;
 }
 
-/* Keeps the root of `stmt`'s row, `der`, in `distrusted` when the row
+/* Keeps the root of `stmt`'s row, `crt`, in `distrusted` when the row
  * names a distrust date (column 1, its label column 2). Returns NULL, or
  * why not: there was no memory, or the date is not `YYYYMMDDHHMMSS`. */
-static const char *keep_distrusted (sqlite3_stmt *stmt, const unsigned char *der,
-                                    size_t len) {
+static const char *keep_distrusted (sqlite3_stmt *stmt, X509 *crt) {
   const char *after = (const char *)sqlite3_column_text(stmt, 1);
   if (after == NULL || after[0] == '\0') return NULL;
   if (strlen(after) != 14 || strspn(after, "0123456789") != 14) {
@@ -270,10 +359,8 @@ static const char *keep_distrusted (sqlite3_stmt *stmt, const unsigned char *der
   if (grown == NULL) return "no memory for the CA roots";
   distrusted = grown;
   struct distrusted *one = &distrusted[distrusted_count];
-  one->der = cosmic_malloc(len);
-  if (one->der == NULL) return "no memory for the CA roots";
-  memcpy(one->der, der, len);
-  one->len = len;
+  X509_up_ref(crt);
+  one->cert = crt;
   const char *label = (const char *)sqlite3_column_text(stmt, 2);
   snprintf(one->label, sizeof one->label, "%s", label != NULL ? label : "");
   memcpy(one->after, after, sizeof one->after);
@@ -346,27 +433,39 @@ static const char *load_roots (lua_State *L) {
     sqlite3_finalize(stmt);
     return "no CA roots: the binary's database has no ca_roots table";
   }
-  mbedtls_x509_crt_init(&roots);
+  roots = X509_STORE_new();
+  root_list = sk_X509_new_null();
   const char *trouble = NULL;
+  /* As curl's own store would: an anchor need not be self-signed, so an
+   * intermediate trusted here ends a chain, and a chain is built through
+   * the store's certificates before any the peer sent. */
+  if (roots == NULL || root_list == NULL ||
+      !X509_STORE_set_flags(roots, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN)) {
+    trouble = "no memory for the CA roots";
+  }
   int trusted = 0;
   int rc = SQLITE_DONE;
   while (trouble == NULL && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
     const unsigned char *der = sqlite3_column_blob(stmt, 0);
     int len = sqlite3_column_bytes(stmt, 0);
     if (der == NULL || len <= 0) continue;
-    /* TODO: tell an allocation failure inside mbedtls from a certificate
-     * it cannot read -- some come back as X509_INVALID_EXTENSIONS plus
-     * ASN1_ALLOC_FAILED, or a PSA error -- and refuse on the first, once
-     * mbedtls allocates through core/memory.h so core/allocation_test.tl
-     * can walk it; today such a failure drops that one root for the life
-     * of the process. add_cert_file's parse has the same gap. */
-    int parsed = mbedtls_x509_crt_parse_der(&roots, der, (size_t)len);
-    if (parsed == 0) {
+    /* TODO: have core/allocation_test.tl walk these reads, once AWS-LC
+     * allocates through core/memory.h; until then an allocation failure
+     * is told from a certificate it cannot read only by the error it
+     * queues. */
+    ERR_clear_error();
+    X509 *crt = read_der(der, (size_t)len);
+    if (crt == NULL) {
+      if (ran_out_of_memory()) trouble = "no memory for the CA roots";
+      continue;
+    }
+    if (trust(crt)) {
       trusted++;
-      trouble = keep_distrusted(stmt, der, (size_t)len);
-    } else if (parsed == MBEDTLS_ERR_X509_ALLOC_FAILED) {
+      trouble = keep_distrusted(stmt, crt);
+    } else {
       trouble = "no memory for the CA roots";
     }
+    X509_free(crt);
   }
   if (trouble == NULL && rc != SQLITE_DONE) {
     trouble = "no CA roots: reading the binary's database failed";
@@ -382,8 +481,11 @@ static const char *load_roots (lua_State *L) {
     trouble = "no memory for $SSL_CERT_FILE";
   }
   if (trouble != NULL) {
-    mbedtls_x509_crt_free(&roots);
-    for (size_t i = 0; i < distrusted_count; i++) cosmic_free(distrusted[i].der);
+    X509_STORE_free(roots);
+    roots = NULL;
+    sk_X509_pop_free(root_list, X509_free);
+    root_list = NULL;
+    for (size_t i = 0; i < distrusted_count; i++) X509_free(distrusted[i].cert);
     cosmic_free(distrusted);
     distrusted = NULL;
     distrusted_count = 0;
@@ -397,18 +499,37 @@ static const char *load_roots (lua_State *L) {
   return NULL;
 }
 
-/* The CURLOPT_SSL_CTX_FUNCTION of every transfer: curl's mbedtls backend
- * calls it with the configuration of each TLS connection it sets up,
- * the origin's or a proxy's, after its own set up and before the
- * handshake; the chain given here is the one the peer is verified
- * against. */
-static CURLcode use_roots (CURL *easy, void *config, void *data) {
-  (void)easy;
+static int verify_peer (int ok, X509_STORE_CTX *ctx);
+
+/* The CURLOPT_SSL_CTX_FUNCTION of a transfer that chose its roots
+ * (`ca_blob`, which curl has put in the context's store already): curl's
+ * OpenSSL backend calls it with the SSL_CTX of each TLS connection it
+ * sets up, the origin's or a proxy's, after its own set up and before
+ * the handshake. It has the chain the peer sends checked against
+ * Mozilla's distrust dates, OneCRL and the name the client asked for
+ * too ([`verify_peer`]), which find the transfer through the context's
+ * app data.
+ *
+ * curl itself leaves the mode at SSL_VERIFY_NONE and judges the chain
+ * once the handshake is over. SSL_VERIFY_PEER ends the handshake the
+ * moment the peer's chain is refused instead, before any key exchange:
+ * cosmic never turns verification off, and curl reads the same verify
+ * result either way ([`push_transfer_error`]). */
+static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
-  /* No CRL: curl's own is empty, as cosmic sets no CURLOPT_CRLFILE; one
-   * that did would have to be passed here too. */
-  mbedtls_ssl_conf_ca_chain(config, &roots, NULL);
+  SSL_CTX_set_app_data(ssl_ctx, easy);
+  SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, verify_peer);
   return CURLE_OK;
+}
+
+/* The CURLOPT_SSL_CTX_FUNCTION of every other transfer: as
+ * [`use_chosen_roots`], and the store the peer is verified against is
+ * the trust store, in place of the empty one curl made. No CRL: curl's
+ * own is empty, as cosmic sets no CURLOPT_CRLFILE. */
+static CURLcode use_roots (CURL *easy, void *ssl_ctx, void *data) {
+  X509_STORE_up_ref(roots);
+  SSL_CTX_set_cert_store(ssl_ctx, roots);
+  return use_chosen_roots(easy, ssl_ctx, data);
 }
 
 /* Initializes curl, the trust store and the shared multi handle, the
@@ -931,42 +1052,176 @@ static const char *transfer_error (struct transfer *t) {
   return t->errbuf;
 }
 
-/* The root of the chain being verified, when it is one of `distrusted`:
- * met first, since curl's verify callback is called root first, and
- * held until the server's own certificate ends the chain. */
-static const struct distrusted *chain_root;
+/* The bytes of the DER element at `der`, of `len` bytes, after its tag
+ * and length, or NULL when it is not one element. */
+static const unsigned char *der_contents (const unsigned char *der, size_t len,
+                                          size_t *contents_len) {
+  if (len < 2) return NULL;
+  size_t at = 2;
+  size_t size = der[1];
+  if (size & 0x80) {
+    size_t octets = size & 0x7f;
+    if (octets == 0 || octets > sizeof(size_t) || len < 2 + octets) return NULL;
+    size = 0;
+    for (size_t i = 0; i < octets; i++) size = (size << 8) | der[2 + i];
+    at += octets;
+  }
+  if (size != len - at) return NULL;
+  *contents_len = size;
+  return der + at;
+}
 
 /* Whether OneCRL revokes `crt`: by its issuer and serial number, or by
  * its subject and the SHA-256 of its SubjectPublicKeyInfo, which is
- * hashed only once a subject matches. A key that cannot be hashed counts
- * as revoked, so a failure refuses rather than trusts. */
-static bool is_revoked (const mbedtls_x509_crt *crt) {
-  unsigned char hash[32];
+ * hashed only once a subject matches. A serial or key that cannot be
+ * written counts as revoked, so a failure refuses rather than trusts. */
+static bool is_revoked (X509 *crt) {
+  const uint8_t *issuer = NULL;
+  size_t issuer_len = 0;
+  const uint8_t *subject = NULL;
+  size_t subject_len = 0;
+  if (!X509_NAME_get0_der(X509_get_issuer_name(crt), &issuer, &issuer_len) ||
+      !X509_NAME_get0_der(X509_get_subject_name(crt), &subject, &subject_len)) {
+    return true;
+  }
+  /* The serial as OneCRL and the certificate spell it: the INTEGER's
+   * contents, a leading zero byte and all. */
+  unsigned char *serial_der = NULL;
+  int serial_der_len = i2d_ASN1_INTEGER(X509_get0_serialNumber(crt), &serial_der);
+  if (serial_der_len <= 0) return true;
+  size_t serial_len = 0;
+  const unsigned char *serial = der_contents(serial_der, (size_t)serial_der_len, &serial_len);
+  bool revoked_now = serial == NULL;
+  unsigned char hash[SHA256_DIGEST_LENGTH];
   bool hashed = false;
-  for (size_t i = 0; i < revoked_count; i++) {
+  for (size_t i = 0; !revoked_now && i < revoked_count; i++) {
     const struct revoked *one = &revoked[i];
     if (!one->by_key) {
-      if (crt->issuer_raw.len == one->name_len && crt->serial.len == one->value_len &&
-          memcmp(crt->issuer_raw.p, one->name, one->name_len) == 0 &&
-          memcmp(crt->serial.p, one->value, one->value_len) == 0) {
-        return true;
-      }
-    } else if (crt->subject_raw.len == one->name_len &&
-               memcmp(crt->subject_raw.p, one->name, one->name_len) == 0) {
+      revoked_now = issuer_len == one->name_len && serial_len == one->value_len &&
+        memcmp(issuer, one->name, one->name_len) == 0 &&
+        memcmp(serial, one->value, one->value_len) == 0;
+    } else if (subject_len == one->name_len && memcmp(subject, one->name, one->name_len) == 0) {
       if (!hashed) {
-        size_t got = 0;
-        if (psa_hash_compute(PSA_ALG_SHA_256, crt->pk_raw.p, crt->pk_raw.len, hash,
-                             sizeof hash, &got) != PSA_SUCCESS || got != sizeof hash) {
-          return true;
+        unsigned char *key = NULL;
+        int key_len = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(crt), &key);
+        if (key_len <= 0) {
+          revoked_now = true;
+          break;
         }
+        SHA256(key, (size_t)key_len, hash);
+        OPENSSL_free(key);
         hashed = true;
       }
-      if (one->value_len == sizeof hash && memcmp(hash, one->value, sizeof hash) == 0) {
-        return true;
-      }
+      revoked_now = one->value_len == sizeof hash && memcmp(hash, one->value, sizeof hash) == 0;
     }
   }
-  return false;
+  OPENSSL_free(serial_der);
+  return revoked_now;
+}
+
+/* The carried root with a distrust date that `crt` is, or NULL. */
+static const struct distrusted *distrusted_of (X509 *crt) {
+  for (size_t i = 0; i < distrusted_count; i++) {
+    if (X509_cmp(crt, distrusted[i].cert) == 0) return &distrusted[i];
+  }
+  return NULL;
+}
+
+/* Words `name` into `out`, of `size` bytes, as "C=US, O=..., CN=...". */
+static void word_name (X509_NAME *name, char *out, size_t size) {
+  snprintf(out, size, "%s", "(a subject AWS-LC cannot word)");
+  BIO *bio = BIO_new(BIO_s_mem());
+  if (bio == NULL) return;
+  if (X509_NAME_print_ex(bio, name, 0, XN_FLAG_SEP_CPLUS_SPC | ASN1_STRFLGS_RFC2253) >= 0) {
+    const uint8_t *words = NULL;
+    size_t len = 0;
+    if (BIO_mem_contents(bio, &words, &len)) {
+      snprintf(out, size, "%.*s", (int)(len > INT_MAX ? INT_MAX : len), (const char *)words);
+    }
+  }
+  BIO_free(bio);
+}
+
+/* What Mozilla's root store and OneCRL say of `crt`, at `depth` of a
+ * chain a handshake verifies whose trust anchor, when it is one of
+ * `distrusted`, is `top`: 0 when they refuse it not, else the
+ * X509_V_ERR_ code to refuse it with, recording in `note` what refused
+ * it:
+ * - X509_V_ERR_CERT_REVOKED for any certificate of the chain OneCRL
+ *   revokes ([`is_revoked`]);
+ * - X509_V_ERR_CERT_REJECTED for the server's certificate (depth 0)
+ *   when `top` trusts no server certificate issued after a date and this
+ *   one's notBefore is past it. A root the server presents as its own
+ *   certificate is its own `top`, and held to its own date. */
+static int distrust_verdict (X509 *crt, int depth, const struct distrusted *top,
+                             struct cosmic_distrust_note *note) {
+  if (revoked_count > 0 && is_revoked(crt)) {
+    if (note->revoked[0] == '\0') {
+      word_name(X509_get_subject_name(crt), note->revoked, sizeof note->revoked);
+    }
+    return X509_V_ERR_CERT_REVOKED;
+  }
+  if (depth > 0 || top == NULL) return 0;
+  struct tm from;
+  bool past = true; /* a notBefore that cannot be read is refused */
+  if (ASN1_TIME_to_tm(X509_get0_notBefore(crt), &from)) {
+    char issued[64];
+    snprintf(issued, sizeof issued, "%04d%02d%02d%02d%02d%02d", from.tm_year + 1900,
+             from.tm_mon + 1, from.tm_mday, from.tm_hour, from.tm_min, from.tm_sec);
+    past = strcmp(issued, top->after) > 0;
+  }
+  if (!past) return 0;
+  if (note->distrusted[0] == '\0') {
+    snprintf(note->distrusted, sizeof note->distrusted,
+             "the CA root \"%s\" is trusted for no server certificate issued after %s UTC, "
+             "as Mozilla's root store says, and this one was", top->label, top->after);
+  }
+  return X509_V_ERR_CERT_REJECTED;
+}
+
+bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note) {
+  X509 *crt = X509_STORE_CTX_get_current_cert(ctx);
+  if (crt == NULL) {
+    X509_STORE_CTX_set_error(ctx, X509_V_ERR_UNSPECIFIED);
+    return true;
+  }
+  int depth = X509_STORE_CTX_get_error_depth(ctx);
+  const struct distrusted *top = NULL;
+  if (depth == 0) {
+    STACK_OF(X509) *chain = X509_STORE_CTX_get0_chain(ctx);
+    size_t length = chain != NULL ? sk_X509_num(chain) : 0;
+    if (length > 0) top = distrusted_of(sk_X509_value(chain, length - 1));
+  }
+  int error = distrust_verdict(crt, depth, top, note);
+  if (error == 0) return false;
+  X509_STORE_CTX_set_error(ctx, error);
+  return true;
+}
+
+/* The root of the chain core/tls.c's mbedtls handshake verifies, when it
+ * is one of `distrusted`: met first, since mbedtls's verify callback is
+ * called root first, and held until the server's own certificate ends
+ * the chain. */
+static const struct distrusted *chain_root;
+
+uint32_t cosmic_roots_distrust_mbedtls (const mbedtls_x509_crt *crt, int depth,
+                                        struct cosmic_distrust_note *note) {
+  X509 *x = read_der(crt->raw.p, crt->raw.len);
+  /* mbedtls read it and AWS-LC cannot: refused, as one neither can. */
+  if (x == NULL) return MBEDTLS_X509_BADCERT_OTHER;
+  const struct distrusted *met = distrusted_of(x);
+  const struct distrusted *top = NULL;
+  if (depth > 0) {
+    if (met != NULL) chain_root = met;
+  } else {
+    top = met != NULL ? met : chain_root;
+    chain_root = NULL;
+  }
+  int error = distrust_verdict(x, depth, top, note);
+  X509_free(x);
+  if (error == X509_V_ERR_CERT_REVOKED) return MBEDTLS_X509_BADCERT_REVOKED;
+  if (error != 0) return MBEDTLS_X509_BADCERT_OTHER;
+  return 0;
 }
 
 /* The transfer whose handshake `easy` is, or NULL. */
@@ -976,100 +1231,77 @@ static struct transfer *transfer_of (CURL *easy) {
   return t;
 }
 
-/* The flags Mozilla's root store and OneCRL add to those of `crt`, at
- * `depth` of a chain a handshake verifies, root first, recording in
- * `revoked` (of `size` bytes, "" until then) the subject of the first
- * certificate refused as revoked, and in `*root` the distrusted root
- * that refused the server's own:
- * - MBEDTLS_X509_BADCERT_REVOKED for any certificate of the chain OneCRL
- *   revokes ([`is_revoked`]);
- * - MBEDTLS_X509_BADCERT_OTHER for the server's certificate (depth 0)
- *   when the chain's root is one Mozilla trusts for no server
- *   certificate issued after a date and this one's notBefore is past
- *   it. A root the server presents as its own certificate is held to its
- *   own date. */
-static uint32_t distrust_flags (const mbedtls_x509_crt *crt, int depth, char *revoked_subject,
-                                size_t size, const struct distrusted **root_out) {
-  uint32_t flags = 0;
-  if (revoked_count > 0 && is_revoked(crt)) {
-    if (revoked_subject != NULL && revoked_subject[0] == '\0' &&
-        mbedtls_x509_dn_gets(revoked_subject, size, &crt->subject) < 0) {
-      snprintf(revoked_subject, size, "%s", "(a subject mbedtls cannot word)");
-    }
-    flags |= MBEDTLS_X509_BADCERT_REVOKED;
+/* Whether the server's certificate, current in `ctx`, names the host
+ * `ssl` asked for by SNI; when it does not, `ctx`'s error says so. curl
+ * checks the name itself once the handshake is over (ossl_verifyhost),
+ * by the same rules; this check only ends a handshake with the wrong
+ * server before its key exchange. A host curl sends no SNI for, an IP
+ * address, is left to curl. */
+static bool names_server (SSL *ssl, X509_STORE_CTX *ctx) {
+  const char *host = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+  if (host == NULL || host[0] == '\0') return true;
+  X509 *crt = X509_STORE_CTX_get_current_cert(ctx);
+  if (crt != NULL && X509_check_host(crt, host, strlen(host),
+                                     X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS, NULL) == 1) {
+    return true;
   }
-  const struct distrusted *met = NULL;
-  for (size_t i = 0; i < distrusted_count && met == NULL; i++) {
-    if (crt->raw.len == distrusted[i].len &&
-        memcmp(crt->raw.p, distrusted[i].der, distrusted[i].len) == 0) {
-      met = &distrusted[i];
-    }
-  }
-  if (depth > 0) {
-    if (met != NULL) chain_root = met;
-    return flags;
-  }
-  const struct distrusted *root = met != NULL ? met : chain_root;
-  chain_root = NULL;
-  if (root == NULL) return flags;
-  const mbedtls_x509_time *from = &crt->valid_from;
-  char issued[64];
-  snprintf(issued, sizeof issued, "%04d%02d%02d%02d%02d%02d", from->year, from->mon,
-           from->day, from->hour, from->min, from->sec);
-  if (strcmp(issued, root->after) <= 0) return flags;
-  *root_out = root;
-  return flags | MBEDTLS_X509_BADCERT_OTHER;
+  X509_STORE_CTX_set_error(ctx, X509_V_ERR_HOSTNAME_MISMATCH);
+  return false;
 }
 
-/* What curl's mbedtls verify callback (patch/curl/05-distrust-after.txt)
- * adds to the flags of `crt`, at `depth` of a chain `easy`'s handshake
- * verifies ([`distrust_flags`]), recording on the transfer what it
- * refused for its message. */
-uint32_t cosmic_tls_distrust (CURL *easy, const mbedtls_x509_crt *crt, int depth) {
-  struct transfer *t = transfer_of(easy);
-  const struct distrusted *root = NULL;
-  uint32_t flags = distrust_flags(crt, depth, t != NULL ? t->revoked : NULL,
-                                  t != NULL ? sizeof t->revoked : 0, &root);
-  if (t != NULL && root != NULL) t->distrusted = root;
-  return flags;
+/* The verify callback of every TLS connection curl makes
+ * ([`use_chosen_roots`]), called for each certificate of the chain from
+ * the anchor down to the server's own: what AWS-LC found wrong stands,
+ * and what Mozilla's root store and OneCRL refuse is refused too
+ * ([`cosmic_roots_distrust`]), recorded on the transfer for its message,
+ * as is a server's certificate for another host ([`names_server`]).
+ * A handshake no transfer holds still refuses, into a note no one reads. */
+static int verify_peer (int ok, X509_STORE_CTX *ctx) {
+  if (!ok) return 0;
+  SSL *ssl = X509_STORE_CTX_get_ex_data(ctx, SSL_get_ex_data_X509_STORE_CTX_idx());
+  if (ssl == NULL) {
+    X509_STORE_CTX_set_error(ctx, X509_V_ERR_UNSPECIFIED);
+    return 0;
+  }
+  CURL *easy = SSL_CTX_get_app_data(SSL_get_SSL_CTX(ssl));
+  struct transfer *t = easy != NULL ? transfer_of(easy) : NULL;
+  struct cosmic_distrust_note scratch = {{0}, {0}};
+  if (cosmic_roots_distrust(ctx, t != NULL ? &t->note : &scratch)) return 0;
+  if (X509_STORE_CTX_get_error_depth(ctx) == 0 && !names_server(ssl, ctx)) return 0;
+  return 1;
 }
 
-uint32_t cosmic_roots_distrust (const mbedtls_x509_crt *crt, int depth,
-                                struct cosmic_distrust_note *note) {
-  const struct distrusted *root = NULL;
-  uint32_t flags = distrust_flags(crt, depth, note->revoked, sizeof note->revoked, &root);
-  if (root != NULL && note->distrusted[0] == '\0') {
-    snprintf(note->distrusted, sizeof note->distrusted,
-             "the CA root \"%s\" is trusted for no server certificate issued after %s UTC, "
-             "as Mozilla's root store says, and this one was", root->label, root->after);
-  }
-  return flags;
+/* Whether `code`, an X509_V_ERR_ code, says the chain leads to no root
+ * the store holds: no issuer was found for some certificate of it, or it
+ * ends at a self-signed one the store does not hold. */
+static bool untrusted (long code) {
+  return code == X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT ||
+    code == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT ||
+    code == X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN ||
+    code == X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY ||
+    code == X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE;
 }
 
 /* Pushes `t`'s failure: curl's message, and for a peer whose chain
  * leads to no root this binary carries, how to get newer ones. Only
- * that flag is the roots' doing -- a name that does not match, or an
- * expired certificate, is the peer's -- and curl's mbedtls backend
- * says which flags were set only in its message, as mbedtls's
- * `mbedtls_x509_crt_verify_info` words them.
- * TODO: read the verify flags rather than their wording, once a record
- * under patch/curl/ has vendor/curl/lib/vtls/mbedtls.c's mbed_verify_cb
- * keep them where curl_easy_getinfo's CURLINFO_SSL_VERIFYRESULT can
- * give them: that callback words them into 128 bytes, so a chain that
- * is also expired and misnamed cuts the untrusted line short, and no
- * hint is given. */
+ * that is the roots' doing -- a name that does not match, or an expired
+ * certificate, is the peer's. The verify result of the origin's
+ * handshake, or of the proxy's, says which it was. */
 static void push_transfer_error (lua_State *L, struct transfer *t) {
   const char *message = transfer_error(t);
-  const struct distrusted *root = t->distrusted;
-  if (t->result == CURLE_PEER_FAILED_VERIFICATION && t->revoked[0] != '\0') {
+  bool verify = t->result == CURLE_PEER_FAILED_VERIFICATION;
+  long code = X509_V_OK;
+  long proxy_code = X509_V_OK;
+  if (verify) {
+    (void)curl_easy_getinfo(t->easy, CURLINFO_SSL_VERIFYRESULT, &code);
+    (void)curl_easy_getinfo(t->easy, CURLINFO_PROXY_SSL_VERIFYRESULT, &proxy_code);
+  }
+  if (verify && t->note.revoked[0] != '\0') {
     lua_pushfstring(L, "%s; the certificate %s is revoked by Mozilla's OneCRL", message,
-                    t->revoked);
-  } else if (t->result == CURLE_PEER_FAILED_VERIFICATION && root != NULL) {
-    lua_pushfstring(L, "%s; the CA root \"%s\" is trusted for no server certificate "
-                    "issued after %s UTC, as Mozilla's root store says, and this one was",
-                    message, root->label, root->after);
-  } else if (t->result == CURLE_PEER_FAILED_VERIFICATION &&
-      strstr(message, "certificate is not correctly signed by the trusted CA") != NULL) {
+                    t->note.revoked);
+  } else if (verify && t->note.distrusted[0] != '\0') {
+    lua_pushfstring(L, "%s; %s", message, t->note.distrusted);
+  } else if (verify && (untrusted(code) || untrusted(proxy_code))) {
     lua_pushfstring(L, "%s; %s", message, t->chosen ? CHOSEN_ROOTS : STALE_ROOTS);
   } else {
     lua_pushstring(L, message);
@@ -1458,6 +1690,7 @@ static CURLcode configure (struct transfer *t, const struct request *r,
       CURL_BLOB_NOCOPY};
     SET(CURLOPT_CAINFO_BLOB, &blob);
     SET(CURLOPT_PROXY_CAINFO_BLOB, &blob);
+    SET(CURLOPT_SSL_CTX_FUNCTION, use_chosen_roots);
   } else {
     SET(CURLOPT_SSL_CTX_FUNCTION, use_roots);
   }
@@ -1877,35 +2110,42 @@ static const luaL_Reg handle_methods[] = {
   {NULL, NULL},
 };
 
-/* check_certificate(der): true, "" when mbedtls reads `der` as one
+/* Why AWS-LC read no certificate: the reason of the last error it
+ * queued, after `prefix`. Empties the queue. */
+static void unreadable (char *why, size_t size, const char *prefix) {
+  uint32_t last = 0;
+  uint32_t e;
+  while ((e = ERR_get_error()) != 0) last = e;
+  const char *reason = last != 0 ? ERR_reason_error_string(last) : NULL;
+  snprintf(why, size, "%s (%s)", prefix, reason != NULL ? reason : "bytes after it, or an extension it cannot decode");
+}
+
+/* check_certificate(der): true, "" when AWS-LC reads `der` as one
  * X.509 certificate, as [`load_roots`] reads each of `ca_roots`; false
  * and why when it does not. What `cosmic refresh` holds a
  * new bundle to, so a root the binary would drop is refused before it
- * is written. Raises when mbedtls had no memory to read it. */
-/* TODO: tell an allocation failure from a certificate mbedtls cannot
- * read here too, as load_roots's TODO says: one that comes back as
- * another code with ASN1_ALLOC_FAILED in it is reported unreadable, and
- * the root left out, rather than raised. */
+ * is written. Raises when AWS-LC had no memory to read it.
+ * TODO: have core/allocation_test.tl walk this read too, as load_roots's
+ * TODO says. */
 static int http_check_certificate (lua_State *L) {
   size_t len;
   const char *der = luaL_checklstring(L, 1, &len);
-  mbedtls_x509_crt crt;
-  mbedtls_x509_crt_init(&crt);
-  int parsed = mbedtls_x509_crt_parse_der(&crt, (const unsigned char *)der, len);
-  mbedtls_x509_crt_free(&crt);
-  if (parsed == MBEDTLS_ERR_X509_ALLOC_FAILED) {
-    return luaL_error(L, "http: no memory to read a certificate");
+  ERR_clear_error();
+  X509 *crt = read_der((const unsigned char *)der, len);
+  if (crt != NULL) {
+    X509_free(crt);
+    ERR_clear_error();
+    return cosmic_done(L);
   }
-  if (parsed != 0) {
-    /* mbedtls_strerror names none of X509's codes in this build. */
-    char why[64];
-    snprintf(why, sizeof why, "not an X.509 certificate mbedtls can read (-0x%04X)",
-             (unsigned)-parsed);
-    lua_pushboolean(L, 0);
-    lua_pushstring(L, why);
-    return 2;
-  }
-  return cosmic_done(L);
+  if (ran_out_of_memory()) return luaL_error(L, "http: no memory to read a certificate");
+  /* ran_out_of_memory emptied the queue: read it again for the reason. */
+  ERR_clear_error();
+  (void)read_der((const unsigned char *)der, len);
+  char why[160];
+  unreadable(why, sizeof why, "not an X.509 certificate AWS-LC can read");
+  lua_pushboolean(L, 0);
+  lua_pushstring(L, why);
+  return 2;
 }
 
 /* roots(): the trust store's certificates, as DER, in a table: under
@@ -1921,9 +2161,19 @@ static int http_roots (lua_State *L) {
   lua_newtable(L);
   int carried = 0;
   int extra = 0;
-  for (const mbedtls_x509_crt *crt = &roots; crt != NULL; crt = crt->next) {
-    if (crt->raw.len == 0) continue;
-    lua_pushlstring(L, (const char *)crt->raw.p, crt->raw.len);
+  size_t count = sk_X509_num(root_list);
+  for (size_t i = 0; i < count; i++) {
+    X509 *crt = sk_X509_value(root_list, i);
+    /* Encoded straight into a Lua buffer, so that no copy of AWS-LC's
+     * leaks when Lua runs out of memory. */
+    int size = i2d_X509(crt, NULL);
+    if (size <= 0) return luaL_error(L, "%s", "a root does not encode as DER");
+    luaL_Buffer b;
+    unsigned char *der = (unsigned char *)luaL_buffinitsize(L, &b, (size_t)size);
+    if (i2d_X509(crt, &der) != size) {
+      return luaL_error(L, "%s", "a root's DER changed size");
+    }
+    luaL_pushresultsize(&b, (size_t)size);
     if (carried < carried_roots) {
       lua_rawseti(L, -3, ++carried);
     } else {
@@ -1936,59 +2186,88 @@ static int http_roots (lua_State *L) {
 }
 
 static void crt_release (void *resource) {
-  mbedtls_x509_crt_free(resource);
-  cosmic_free(resource);
+  X509_free(resource);
 }
 
-/* Room for any public key mbedtls_pk_write_pubkey_der writes: an RSA
- * key's SubjectPublicKeyInfo is at most 38 bytes and twice the largest
- * MPI (MBEDTLS_MPI_MAX_SIZE, 1024 bytes by default), an EC key's far
- * less. */
-#define PUBLIC_KEY_DER_MAX 4096
+/* Room for any SubjectPublicKeyInfo of a key AWS-LC reads: an RSA key's
+ * is at most 38 bytes and twice its modulus, which AWS-LC bounds at
+ * 16384 bits, an EC key's far less. */
+#define PUBLIC_KEY_DER_MAX 4200
+
+/* The one certificate of `cert`, `len` bytes of PEM, or NULL with why
+ * not in `why`. Sets `*no_memory` when that is why. */
+static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
+                           bool *no_memory) {
+  if (len > INT_MAX) {
+    snprintf(why, size, "%s", "too long to be a certificate");
+    return NULL;
+  }
+  BIO *bio = BIO_new_mem_buf(cert, (int)len);
+  if (bio == NULL) {
+    *no_memory = true;
+    return NULL;
+  }
+  ERR_clear_error();
+  X509 *crt = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+  X509 *more = crt != NULL ? PEM_read_bio_X509(bio, NULL, NULL, NULL) : NULL;
+  BIO_free(bio);
+  if (crt == NULL) {
+    if (ran_out_of_memory()) {
+      *no_memory = true;
+      return NULL;
+    }
+    snprintf(why, size, "%s", "not an X.509 certificate AWS-LC can read");
+    return NULL;
+  }
+  ERR_clear_error();
+  if (more != NULL) {
+    X509_free(more);
+    X509_free(crt);
+    snprintf(why, size, "%s", "more than one certificate");
+    return NULL;
+  }
+  return crt;
+}
 
 /* public_key(cert): the DER of the SubjectPublicKeyInfo of `cert`, one
  * certificate as PEM or DER, written as curl writes the peer's key to
- * check a pin against (mbedtls_pk_write_pubkey_der), so a pin made of it
- * is one curl matches; or `nil, err` when mbedtls cannot read it as one.
- * Raises when there was no memory to read it.
- * TODO: tell an allocation failure from a certificate mbedtls cannot
- * read here too, as http_check_certificate's TODO says. */
+ * check a pin against (i2d_X509_PUBKEY), so a pin made of it is one curl
+ * matches; or `nil, err` when AWS-LC cannot read it as one. Raises when
+ * there was no memory to read it. */
 static int http_public_key (lua_State *L) {
   size_t len;
   const char *cert = luaL_checklstring(L, 1, &len);
   struct cosmic_guard *guard = cosmic_guard_push(L, crt_release);
-  mbedtls_x509_crt *crt = cosmic_malloc(sizeof *crt);
-  if (crt == NULL) return luaL_error(L, "http: no memory to read a certificate");
-  mbedtls_x509_crt_init(crt);
-  guard->resource = crt;
-  /* A Lua string is NUL-terminated past its length, and mbedtls reads
-   * PEM only from a buffer whose length counts that NUL. */
   int pem = len > 0 && strstr(cert, "-----BEGIN CERTIFICATE-----") != NULL;
-  int parsed = pem ? mbedtls_x509_crt_parse(crt, (const unsigned char *)cert, len + 1)
-                   : mbedtls_x509_crt_parse_der(crt, (const unsigned char *)cert, len);
-  if (parsed == MBEDTLS_ERR_X509_ALLOC_FAILED) {
-    return luaL_error(L, "http: no memory to read a certificate");
-  }
-  if (parsed != 0 || crt->next != NULL) {
-    char why[80];
-    if (parsed != 0) {
-      snprintf(why, sizeof why, "not an X.509 certificate mbedtls can read (-0x%04X)",
-               (unsigned)(parsed < 0 ? -parsed : parsed));
-    } else {
-      snprintf(why, sizeof why, "more than one certificate");
+  char why[160];
+  bool no_memory = false;
+  X509 *crt;
+  if (pem) {
+    crt = read_one_pem(cert, len, why, sizeof why, &no_memory);
+  } else {
+    ERR_clear_error();
+    crt = read_der((const unsigned char *)cert, len);
+    if (crt == NULL) {
+      no_memory = ran_out_of_memory();
+      snprintf(why, sizeof why, "%s", "not an X.509 certificate AWS-LC can read");
     }
-    return failed(L, why);
+  }
+  if (no_memory) return luaL_error(L, "http: no memory to read a certificate");
+  if (crt == NULL) return failed(L, why);
+  guard->resource = crt;
+  X509_PUBKEY *public_key = X509_get_X509_PUBKEY(crt);
+  int written = i2d_X509_PUBKEY(public_key, NULL);
+  if (written <= 0 || written > PUBLIC_KEY_DER_MAX) {
+    ERR_clear_error();
+    return failed(L, "its public key cannot be written");
   }
   unsigned char key[PUBLIC_KEY_DER_MAX];
-  int written = mbedtls_pk_write_pubkey_der(&crt->pk, key, sizeof key);
-  if (written <= 0) {
-    char why[64];
-    snprintf(why, sizeof why, "its public key cannot be written (-0x%04X)",
-             (unsigned)(written < 0 ? -written : 0));
-    return failed(L, why);
+  unsigned char *end = key;
+  if (i2d_X509_PUBKEY(public_key, &end) != written) {
+    ERR_clear_error();
+    return failed(L, "its public key cannot be written");
   }
-  /* mbedtls writes the key at the end of the buffer. */
-  lua_pushlstring(L, (const char *)key + sizeof key - (size_t)written, (size_t)written);
+  lua_pushlstring(L, (const char *)key, (size_t)written);
   return cosmic_succeeded(L);
 }
 

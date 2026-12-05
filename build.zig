@@ -325,12 +325,13 @@ const cares_sources = [_][]const u8{
 
 /// curl's sources that hold code under core/curl_config.h on at least
 /// one target here. What vendor/curl's PIN prunes (every non-HTTP(S)
-/// protocol, every TLS backend but mbedtls, NTLM/Kerberos/SASL, the
+/// protocol, every TLS backend but OpenSSL's, NTLM/Kerberos/SASL, the
 /// Windows- and AmigaOS-only files) is not named, and neither is any
 /// file the configuration empties: cookies, HSTS, Alt-Svc, DoH, .netrc,
 /// PSL, the GSSAPI/SSPI/NTLM/AWS/HTTP-signature auth files, the
-/// threaded and getaddrinfo resolvers (c-ares resolves), hostcheck.c
-/// (mbedtls checks the host name itself), and the Apple helpers. A
+/// threaded and getaddrinfo resolvers (c-ares resolves), and the Apple
+/// helpers. hostcheck.c is in: curl's OpenSSL backend matches the host
+/// name against the certificate itself, with Curl_cert_hostcheck. A
 /// file that becomes non-empty after a curl_config.h change has to be
 /// added back, or the link says which symbol it misses.
 ///
@@ -450,8 +451,9 @@ const curl_sources = [_][]const u8{
     "version.c",
     "vquic/vquic.c",
     "vtls/cipher_suite.c",
+    "vtls/hostcheck.c",
     "vtls/keylog.c",
-    "vtls/mbedtls.c",
+    "vtls/openssl.c",
     "vtls/vtls.c",
     "vtls/vtls_config.c",
     "vtls/vtls_scache.c",
@@ -1696,7 +1698,7 @@ fn vendorPart(
 /// Each is a library of its own ([`vendorPart`]), with the include
 /// directories it reads: an edit to core/curl_config.h compiles curl
 /// again, to core/ares_config.h c-ares, and to
-/// core/mbedtls_cosmic_config.h mbedtls and curl, which reads its headers.
+/// core/mbedtls_cosmic_config.h mbedtls.
 fn vendorLibraries(
     b: *std.Build,
     target_record: Target,
@@ -2246,35 +2248,31 @@ fn vendorLibraries(
     // curl: HTTP and HTTPS only (every other protocol's sources are
     // already gone from vendor/curl's PIN), DNS through the c-ares just
     // built (USE_ARES) rather than curl's own thread-pool or plain
-    // getaddrinfo() resolver, TLS through mbedtls (USE_MBEDTLS) rather
-    // than any of the half-dozen other backends curl supports. No zlib
-    // (no Content-Encoding decompression), no HTTP/2, no cookies -- see
-    // core/curl_config.h for the full rationale. vtls/mbedtls.c includes
-    // mbedtls's headers, so curl is compiled against the same mbedtls
-    // configuration as the library itself.
+    // getaddrinfo() resolver, TLS through AWS-LC's libssl with curl's
+    // OpenSSL backend (USE_OPENSSL) rather than any of the half-dozen
+    // other backends curl supports. No zlib (no Content-Encoding
+    // decompression), no HTTP/2, no cookies -- see core/curl_config.h for
+    // the full rationale. vtls/openssl.c reads AWS-LC's public headers.
     const curl_flags = [_][]const u8{
         "-std=c11",        debug_dir,
         "-DHAVE_CONFIG_H", "-DBUILDING_LIBCURL",
         "-D_GNU_SOURCE",   "-D_DEFAULT_SOURCE",
-    } ++ mbedtls_config;
-    vendorPart(b, &libraries, configuration, target, "curl", &(cryptoIncludes(b, crypto, &crypto_public_dirs) ++ [_]std.Build.LazyPath{
-        mbedtls.path(b, "include"),
+    };
+    vendorPart(b, &libraries, configuration, target, "curl", &.{
+        sources.aws_lc.path(b, "include"),
         cares.path(b, "include"),
         curl.path(b, "lib"),
         curl.path(b, "include"),
         config.curl,
-        config.mbedtls,
-    })).addCSourceFiles(.{
+    }).addCSourceFiles(.{
         .root = curl.path(b, "lib"),
         .files = &curl_sources,
         .flags = &curl_flags,
     });
 
     // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
-    // the archives in order finds libssl's references in the next one.
-    // No core links them yet ([`unlinked_vendor_libraries`]); they are
-    // compiled and bundled now so the switch from mbedtls does not wait
-    // on a prerelease. The files and flags are AWS-LC's own CMake build's
+    // the archives in order finds libssl's references in the next one,
+    // as curl's are found in libssl. The files and flags are AWS-LC's own CMake build's
     // (build/aws_lc.zig). CPU jitter entropy is off: the kernel's
     // getrandom() or the system's entropy seeds the DRBG, as it does for
     // every other caller. S2N_BN_HIDE_SYMBOLS
@@ -2381,22 +2379,6 @@ const vendor_library_names = [_][]const u8{
     "nanopb",     "monocypher",    "bzip2",    "xz",      "zstd",  "mbedtls", "cares", "curl",
     "aws-lc-ssl", "aws-lc-crypto", "mimalloc",
 };
-
-/// The vendored libraries [`vendorLibraries`] compiles and a prerelease
-/// bundles but no core links yet: AWS-LC, until it takes mbedtls's place.
-/// The checked core, which links its libraries from source, compiles
-/// none of them. build/dispatched_features_test.tl leaves a tree whose
-/// libraries are all named here unaudited, and audits it once they are
-/// not.
-const unlinked_vendor_libraries = [_][]const u8{"aws-lc-ssl"};
-
-/// Whether `name` is one of [`unlinked_vendor_libraries`].
-fn unlinked(name: []const u8) bool {
-    for (unlinked_vendor_libraries) |each| {
-        if (std.mem.eql(u8, each, name)) return true;
-    }
-    return false;
-}
 
 /// The archive of each library of `compiles`, in order.
 fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const std.Build.LazyPath {
@@ -2572,9 +2554,7 @@ fn core(
     mod.addIncludePath(sources.config.mbedtls);
     // As archives, not `linkLibrary`, which would add each library's (empty)
     // tree of installed headers to the include path of every file here.
-    for (vendor, vendor_library_names) |library, name| {
-        if (!unlinked(name)) mod.addObjectFile(library);
-    }
+    for (vendor) |library| mod.addObjectFile(library);
 
     // The core sees the library through the same configuration it was
     // built with, or the headers would describe another library.

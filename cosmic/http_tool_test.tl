@@ -261,10 +261,10 @@ local function server_hello(hello: string, version: integer): string
 end
 
 --- A TLS 1.2 ServerHello whose legacy_version is TLS 1.3's (0x0304) is
---- refused for its version, with a protocol_version alert (70). mbedtls
---- 4.1.1 took the version (CVE-2026-115490), so a server that replied to
---- fit could finish a handshake with no ephemeral secret in its keys;
---- this one it refused only later, with handshake_failure (40).
+--- refused at once, with a fatal alert: AWS-LC sends decode_error (50).
+--- mbedtls 4.1.1 took the version (CVE-2026-115490), so a server that
+--- replied to fit could finish a handshake with no ephemeral secret in
+--- its keys.
 local function test_a_tls_1_2_server_hello_naming_tls_1_3_is_refused(tmp: string)
   local script = tmp .. "/hello.tl"
   assert(Fs.write(script, [[
@@ -287,19 +287,23 @@ end
   assert(hello:byte(1) == 0x16 and hello:byte(6) == 1, "not a ClientHello")
   assert(conn:write(server_hello(hello, 0x0304)))
   conn:set_timeout(Clock.seconds(5))
+  -- AWS-LC sends TLS 1.3's middlebox-compatibility ChangeCipherSpec
+  -- record (type 20, a 1-byte body) before its alert: passed over.
+  local ccs <const> = "\x14\x03\x03\x00\x01\x01"
   local answer = ""
-  while #answer < 7 do
+  while #answer < 7 + #ccs do
     local more, _ = conn:read()
     if more == nil or more == false or more == "" then break end
     answer = answer .. more
   end
+  if answer:sub(1, #ccs) == ccs then answer = answer:sub(#ccs + 1) end
   local _, _ = conn:close()
   local result = assert(child:wait(Clock.seconds(20)))
   assert(result.code == 0, tostring(result.stderr))
   local shown = answer:gsub(".", function(c: string): string
     return ("%02x"):format(assert(c:byte()))
   end)
-  -- An alert record: type 21, a 2-byte body, level fatal (2), protocol_version (70).
-  assert(answer:byte(1) == 0x15 and answer:sub(4, 5) == "\0\2" and answer:byte(6) == 2 and answer:byte(7) == 70,
+  -- An alert record: type 21, a 2-byte body, level fatal (2), decode_error (50).
+  assert(answer:byte(1) == 0x15 and answer:sub(4, 5) == "\0\2" and answer:byte(6) == 2 and answer:byte(7) == 50,
     "answered " .. shown .. "; the client said: " .. tostring(result.stdout))
 end

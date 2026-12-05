@@ -351,10 +351,12 @@ local function presented(path: string): {string}
 end
 
 --- Whether `line`, what [`presenter`]'s program printed, says the chain
---- was trusted.
+--- was trusted: refused only after that, as no server's certificate (a
+--- root's key usage) or as one for another host. AWS-LC checks both
+--- only of a chain that leads to a trusted root.
 local function trusted(line: string): boolean
-  return line:find("Common Name", 1, true) ~= nil and line:find("distrust", 1, true) == nil and
-    line:find("not correctly signed", 1, true) == nil
+  return line:find("unsupported certificate purpose", 1, true) ~= nil or
+    line:find("Hostname mismatch", 1, true) ~= nil
 end
 
 --- `text`, NSS's certdata.txt, with ISRG Root X1 trusted for no server
@@ -371,7 +373,7 @@ end
 
 --- A root Mozilla trusts for no server certificate issued after a date
 --- refuses one issued after it, as the binary verifies a chain
---- (core/http.c's `cosmic_tls_distrust`), naming the root and the date,
+--- (core/http.c's `cosmic_roots_distrust`), naming the root and the date,
 --- and still trusts one issued before it. ISRG Root X1, dated 2020:
 --- R11 (2024), which it issued, is refused; the root itself (2015),
 --- presented as the server's certificate, is not. Undated, the program
