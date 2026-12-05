@@ -620,6 +620,7 @@ end
 local record AssetRow
   name?: any
   id?: any
+  state?: any
 end
 --- A release as the API sends it for GET releases/ID.
 local record ReleaseView
@@ -645,11 +646,6 @@ local function assets_of(release: ReleaseView): {string}, {string:integer}
   assert(assets ~= nil, "the release's assets are no array")
   local names: mut {string} = {}
   local ids: mut {string:integer} = {}
-  -- TODO: an asset whose `state` is not "uploaded" is what a run that
-  -- died mid-upload leaves: delete it (`DELETE releases/assets/ID`) and
-  -- upload it again. Until then a re-run fails on it (it is listed as an
-  -- asset, so its download or comparison fails) until someone deletes it
-  -- by hand.
   for _, asset in ipairs(assets) do
     local name, id = asset.name, asset.id
     assert(name is string, "an asset has no name")
@@ -659,6 +655,25 @@ local function assets_of(release: ReleaseView): {string}, {string:integer}
   end
   table.sort(names)
   return names, ids
+end
+
+--- The draft `release`, rid first of each asset whose `state` is not
+--- "uploaded": what a run that died mid-upload leaves, listed as an asset
+--- whose bytes cannot be downloaded or compared. Each one is deleted, to be
+--- uploaded again. A run uploading that asset to the same draft at the
+--- same time fails, and its re-run resumes the draft.
+local function resumed(p: Prerelease.Publish, release: integer): ReleaseView
+  local state = view(p, release)
+  local deleted = 0
+  for _, asset in ipairs(state.assets or {}) do
+    local id = asset.id
+    if asset.state ~= "uploaded" and id is integer then
+      local done, why = GithubApi.delete(p.client, "repos/" .. p.repository .. "/releases/assets/" .. tostring(id))
+      assert(done, why)
+      deleted = deleted + 1
+    end
+  end
+  return if deleted == 0 then state else view(p, release) end
 end
 
 -- Not verified against a live release: that GitHub responds to an asset
@@ -754,7 +769,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
     release = created_id
     verify_tag(p)
   end
-  local state = view(p, release)
+  local state = resumed(p, release)
   local upload_url = state.upload_url
   assert(upload_url is string, tag .. " names no upload URL")
   -- Resume an interrupted draft by accepting only identical existing
@@ -894,7 +909,7 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
     release = created_id
     verify_tag(p)
   end
-  local state = view(p, release)
+  local state = resumed(p, release)
   local upload_url = state.upload_url
   assert(upload_url is string, tag .. " names no upload URL")
   local existing: mut {string:boolean} = {}
