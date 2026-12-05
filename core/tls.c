@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,14 +10,27 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/obj.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+
 #include "check.h"
 #include "errnos.h"
+#include "guard.h"
 #include "http.h"
 #include "lauxlib.h"
-#include "mbedtls/error.h"
-#include "mbedtls/pk.h"
-#include "mbedtls/ssl.h"
-#include "mbedtls/x509_crt.h"
+
+/* Puts an error on AWS-LC's queue as OPENSSL_PUT_ERROR does, but names
+ * this file by a fixed name: __FILE__ is its copy's absolute path in the
+ * zig cache, which differs by runner and would make each CI leg build a
+ * different product. */
+#define TLS_PUT_ERROR(library, reason) \
+  ERR_put_error(ERR_LIB_##library, 0, reason, "core/tls.c", __LINE__)
 
 #define CONFIG_TYPE "cosmic.tls.config"
 #define SESSION_TYPE "cosmic.tls.session"
@@ -25,37 +39,42 @@
  * certificate and key pairs it holds. */
 enum { alpn_most = 8, pairs_most = 64, name_most = 255 };
 
-/* A certificate chain, leaf first, and the leaf's private key. */
+/* A certificate chain, its leaf apart, and the leaf's private key. */
 struct pair {
-  mbedtls_x509_crt chain;
-  mbedtls_pk_context key;
+  X509 *leaf;
+  /* The certificates after the leaf, in order; NULL where none are. */
+  STACK_OF(X509) *chain;
+  EVP_PKEY *key;
 };
 
 /* A configuration, a server's or a client's: what every session made
- * of it shares. Its pairs and roots are each initialized when it is
- * made, so its __gc frees all of them however far filling it got. A
- * session holds its configuration as its user value, so the
- * configuration outlives every session of it. A server's pairs are
- * those it presents; a client's, at most one, the certificate it
- * presents to a server that asks for one. */
+ * of it shares. Its context and pairs are each NULL until made, so its
+ * __gc frees all of them however far filling it got. A session holds
+ * its configuration as its user value, so the configuration outlives
+ * every session of it. A server's pairs are those it presents; a
+ * client's, at most one, the certificate it presents to a server that
+ * asks for one. */
 struct config {
-  mbedtls_ssl_config conf;
+  SSL_CTX *ctx;
   /* A client's, rather than a server's. */
   bool client;
-  /* Whether the peer's certificate is verified against `roots`. */
+  /* Whether the peer's certificate is verified against the roots. */
   bool verify;
-  /* The roots a peer's chain must lead to; empty where none are. */
-  mbedtls_x509_crt roots;
+  /* On a server's that verifies: whether a client must present a
+   * certificate that verifies. */
+  bool required;
   int count;
-  const char *alpn[alpn_most + 1];
-  char alpn_bytes[alpn_most * (name_most + 1)];
+  /* The protocols offered by ALPN, in the wire's form: each a length
+   * byte and its bytes. */
+  size_t alpn_size;
+  uint8_t alpn[alpn_most * (name_most + 1)];
   struct pair pair[];
 };
 
 /* A session over one accepted socket, whose descriptor it does not
  * own: the connection that holds it closes the socket, after `free`. */
 struct session {
-  mbedtls_ssl_context ssl;
+  SSL *ssl;
   struct config *config;
   int fd;
   /* The errno a send or a receive last failed with, 0 for none. */
@@ -64,32 +83,42 @@ struct session {
   bool peer_gone;
   bool live;
   /* The name the client asked for (SNI), as it sent it; on a client's
-   * session, the name it asked for. */
+   * session, the name or address it asked for. */
   size_t name_size;
   char name[name_most];
-  /* On a client's session to an IP address: the address, which the
-   * server's certificate must name among its IP Subject Alternative
-   * Names, as no name is sent; ip_size 0 otherwise. */
-  size_t ip_size;
-  unsigned char ip[16];
   /* What the trust store's distrust dates and OneCRL refused. */
   struct cosmic_distrust_note note;
 };
 
-/* Pushes `code`'s description, as "tls: <words> (-0xNNNN)". */
-static void push_code (lua_State *L, const char *what, int code) {
+/* Writes the reason of the library's error `code` into `words`, of
+ * `size` bytes, lowercase and spaced ("certificate verify failed"), or
+ * "an error the library does not name". */
+static void reason_words (uint32_t code, char *words, size_t size) {
+  const char *reason = code != 0 ? ERR_reason_error_string(code) : NULL;
+  if (reason == NULL) reason = "an error the library does not name";
+  size_t i = 0;
+  for (; reason[i] != '\0' && i + 1 < size; i++) {
+    char c = reason[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    if (c == '_') c = ' ';
+    words[i] = c;
+  }
+  words[i] = '\0';
+}
+
+/* Pushes the library's last error, as "tls: <what>: <words>", and
+ * forgets it and those before it. */
+static void push_error (lua_State *L, const char *what) {
   char words[160];
-  mbedtls_strerror(code, words, sizeof words);
-  /* lua_pushfstring takes no %X. */
-  char hex[16];
-  snprintf(hex, sizeof hex, "-0x%04X", (unsigned)(code < 0 ? -code : code));
-  lua_pushfstring(L, "tls: %s: %s (%s)", what, words, hex);
+  reason_words(ERR_peek_last_error(), words, sizeof words);
+  ERR_clear_error();
+  lua_pushfstring(L, "tls: %s: %s", what, words);
 }
 
 /* nil and why, for a configuration whose pair `index` (a client's
  * identity, where `client`) cannot be read. */
 static int config_failed (lua_State *L, bool client, const char *what,
-                          int index, int code) {
+                          int index) {
   char where[96];
   if (client) {
     snprintf(where, sizeof where, "the identity's %s", what);
@@ -97,76 +126,33 @@ static int config_failed (lua_State *L, bool client, const char *what,
     snprintf(where, sizeof where, "pair %d's %s", index, what);
   }
   lua_pushnil(L);
-  push_code(L, where, code);
+  push_error(L, where);
   return 2;
-}
-
-static void config_free (struct config *c, int capacity) {
-  mbedtls_x509_crt_free(&c->roots);
-  for (int i = 0; i < capacity; i++) {
-    mbedtls_x509_crt_free(&c->pair[i].chain);
-    mbedtls_pk_free(&c->pair[i].key);
-  }
-  mbedtls_ssl_config_free(&c->conf);
 }
 
 /* __gc. A configuration is freed only by the collector: a session
  * holds it for as long as it lives. */
 static int config_gc (lua_State *L) {
   struct config *c = luaL_checkudata(L, 1, CONFIG_TYPE);
-  int capacity = c->count;
+  for (int i = 0; i < c->count; i++) {
+    X509_free(c->pair[i].leaf);
+    sk_X509_pop_free(c->pair[i].chain, X509_free);
+    EVP_PKEY_free(c->pair[i].key);
+    c->pair[i].leaf = NULL;
+    c->pair[i].chain = NULL;
+    c->pair[i].key = NULL;
+  }
   c->count = 0;
-  config_free(c, capacity);
+  SSL_CTX_free(c->ctx);
+  c->ctx = NULL;
   return 0;
-}
-
-/* Whether the DNS name `pattern`, from a certificate, covers `host`,
- * ignoring case: the same name, or `*.rest` for a host of one label
- * more than `rest` (RFC 6125 6.4.3, a wildcard only as the whole left
- * label). */
-static bool covers (const unsigned char *pattern, size_t pattern_size,
-                    const unsigned char *host, size_t host_size) {
-  if (pattern_size >= 2 && pattern[0] == '*' && pattern[1] == '.') {
-    const unsigned char *dot = memchr(host, '.', host_size);
-    if (dot == NULL || dot == host) return false;
-    size_t rest = host_size - (size_t)(dot - host);
-    if (rest != pattern_size - 1) return false;
-    host = dot;
-    host_size = rest;
-    pattern++;
-    pattern_size--;
-  }
-  if (pattern_size != host_size) return false;
-  for (size_t i = 0; i < host_size; i++) {
-    unsigned char a = pattern[i];
-    unsigned char b = host[i];
-    if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
-    if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
-    if (a != b) return false;
-  }
-  return true;
-}
-
-/* Whether a DNS name of `crt`'s Subject Alternative Names covers
- * `host`. */
-static bool names (const mbedtls_x509_crt *crt, const unsigned char *host,
-                   size_t size) {
-  for (const mbedtls_x509_sequence *san = &crt->subject_alt_names;
-       san != NULL && san->buf.p != NULL; san = san->next) {
-    if (san->buf.tag ==
-            (MBEDTLS_ASN1_CONTEXT_SPECIFIC | MBEDTLS_X509_SAN_DNS_NAME) &&
-        covers(san->buf.p, san->buf.len, host, size)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /* Whether `name` is made of the letters, digits, `-`, `_`, `.` and `*`
  * a host name or a pattern of one is. */
-static bool plausible (const unsigned char *name, size_t size) {
+static bool plausible (const char *name, size_t size) {
   for (size_t i = 0; i < size; i++) {
-    unsigned char c = name[i];
+    unsigned char c = (unsigned char)name[i];
     bool fits = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                 (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
                 c == '*';
@@ -175,41 +161,116 @@ static bool plausible (const unsigned char *name, size_t size) {
   return true;
 }
 
-/* mbedtls's certificate callback, after the ClientHello: keeps the name
- * the client asked for, and offers the pairs whose leaves name it, in
- * their order, so a name with an ECDSA and an RSA pair is served the
- * one the client takes. A client that asks for none, or for a name no
- * pair has, is offered every pair. mbedtls serves the first offered
- * whose key signs by an algorithm the client lists. */
-static int chosen (mbedtls_ssl_context *ssl) {
-  struct session *s = mbedtls_ssl_get_user_data_p(ssl);
-  size_t size = 0;
-  const unsigned char *host = mbedtls_ssl_get_hs_sni(ssl, &size);
-  if (host == NULL || size == 0) return 0;
-  /* Kept only where it could be a host name, so what a handler reads
-   * of it holds no byte a client chose to mislead a log with. */
-  if (size <= sizeof s->name && plausible(host, size)) {
+/* Installs `p` on `ssl` where no pair of its key's type is installed
+ * yet. False where the library refuses it otherwise. */
+static bool offered (SSL *ssl, const struct pair *p) {
+  if (SSL_use_cert_and_key(ssl, p->leaf, p->key, p->chain, 0) == 1) {
+    return true;
+  }
+  uint32_t code = ERR_peek_last_error();
+  if (ERR_GET_LIB(code) == ERR_LIB_SSL &&
+      ERR_GET_REASON(code) == SSL_R_NOT_REPLACING_CERTIFICATE) {
+    ERR_clear_error();
+    return true;
+  }
+  return false;
+}
+
+/* The library's certificate callback, after the ClientHello: keeps the
+ * name the client asked for, and offers the first pair of each key type
+ * whose leaf names it, in their order, so a name with an ECDSA and an
+ * RSA pair is served the one the client takes. A client that asks for
+ * none, or for a name no pair has, is offered the first pair of each
+ * key type. The library serves an offered pair whose key signs by an
+ * algorithm the client lists. */
+static int chosen (SSL *ssl, void *context) {
+  (void)context;
+  struct session *s = SSL_get_app_data(ssl);
+  struct config *c = s->config;
+  const char *host = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+  size_t size = host != NULL ? strlen(host) : 0;
+  /* Kept only where it could be a host name, so what a handler reads of
+   * it holds no byte a client chose to mislead a log with. */
+  if (size > 0 && size <= sizeof s->name && plausible(host, size)) {
     s->name_size = size;
     memcpy(s->name, host, size);
   }
-  struct config *c = s->config;
-  for (int i = 0; i < c->count; i++) {
-    if (names(&c->pair[i].chain, host, size)) {
-      int code = mbedtls_ssl_set_hs_own_cert(ssl, &c->pair[i].chain,
-                                             &c->pair[i].key);
-      if (code != 0) return code;
+  bool any = false;
+  if (size > 0) {
+    for (int i = 0; i < c->count; i++) {
+      if (X509_check_host(c->pair[i].leaf, host, size,
+                          X509_CHECK_FLAG_NEVER_CHECK_SUBJECT, NULL) == 1) {
+        if (!offered(ssl, &c->pair[i])) return 0;
+        any = true;
+      }
     }
   }
+  if (!any) {
+    for (int i = 0; i < c->count; i++) {
+      if (!offered(ssl, &c->pair[i])) return 0;
+    }
+  }
+  return 1;
+}
+
+/* Answers no password, so an encrypted key is refused, not asked for. */
+static int no_password (char *buffer, int size, int writing, void *context) {
+  (void)buffer;
+  (void)size;
+  (void)writing;
+  (void)context;
   return 0;
+}
+
+/* Whether the library's last error is a PEM read's end: no more
+ * certificates. Forgets it where so. */
+static bool pem_ended (void) {
+  uint32_t code = ERR_peek_last_error();
+  if (ERR_GET_LIB(code) == ERR_LIB_PEM &&
+      ERR_GET_REASON(code) == PEM_R_NO_START_LINE) {
+    ERR_clear_error();
+    return true;
+  }
+  return false;
+}
+
+/* Reads the PEM chain `pem` into `p`: its leaf, and the certificates
+ * after it. False, the library's error left, where any cannot be read
+ * or none is there. */
+static bool chain_read (const char *pem, size_t size, struct pair *p) {
+  BIO *in = BIO_new_mem_buf(pem, (ossl_ssize_t)size);
+  if (in == NULL) return false;
+  bool ok = false;
+  for (;;) {
+    X509 *crt = PEM_read_bio_X509(in, NULL, no_password, NULL);
+    if (crt == NULL) {
+      ok = p->leaf != NULL && pem_ended();
+      if (p->leaf == NULL && pem_ended()) {
+        TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
+      }
+      break;
+    }
+    if (p->leaf == NULL) {
+      p->leaf = crt;
+      continue;
+    }
+    if (p->chain == NULL) p->chain = sk_X509_new_null();
+    if (p->chain == NULL || !sk_X509_push(p->chain, crt)) {
+      X509_free(crt);
+      break;
+    }
+  }
+  BIO_free(in);
+  return ok;
 }
 
 /* Reads pair `index` of the table at argument `arg` into `p`: its `cert`,
  * a PEM chain with the leaf first, and its `key`, the leaf's private
- * key, PEM. 0, or the library's failure, with `*what` naming which. */
-static int pair_read (lua_State *L, int arg, int index, struct pair *p,
-                      const char **what) {
+ * key, PEM. NULL, or what of it the library refused, its error left. */
+static const char *pair_read (lua_State *L, int arg, int index,
+                              struct pair *p) {
   if (lua_geti(L, arg, index) != LUA_TTABLE) {
-    return luaL_error(L, "tls: pair %d is not a table", index);
+    luaL_error(L, "tls: pair %d is not a table", index);
   }
   lua_getfield(L, -1, "cert");
   lua_getfield(L, -2, "key");
@@ -219,25 +280,41 @@ static int pair_read (lua_State *L, int arg, int index, struct pair *p,
   const char *key = lua_tolstring(L, -1, &key_size);
   if (cert == NULL || key == NULL || lua_type(L, -2) != LUA_TSTRING ||
       lua_type(L, -1) != LUA_TSTRING) {
-    return luaL_error(L, "tls: pair %d needs a cert and a key, each a string",
-                      index);
+    luaL_error(L, "tls: pair %d needs a cert and a key, each a string", index);
   }
-  /* PEM is parsed with its terminating NUL, which a Lua string has. */
-  *what = "certificate";
-  int code = mbedtls_x509_crt_parse(&p->chain, (const unsigned char *)cert,
-                                    cert_size + 1);
-  if (code > 0) code = MBEDTLS_ERR_X509_INVALID_FORMAT;
-  if (code == 0) {
-    *what = "key";
-    code = mbedtls_pk_parse_key(&p->key, (const unsigned char *)key,
-                                key_size + 1, NULL, 0);
-  }
-  if (code == 0) {
-    *what = "key, which is not the certificate's";
-    code = mbedtls_pk_check_pair(&p->chain.pk, &p->key);
+  /* No Lua call from here to the pop: the strings stay on the stack. */
+  const char *what = NULL;
+  if (!chain_read(cert, cert_size, p)) {
+    what = "certificate";
+  } else {
+    BIO *in = BIO_new_mem_buf(key, (ossl_ssize_t)key_size);
+    if (in != NULL) {
+      p->key = PEM_read_bio_PrivateKey(in, NULL, no_password, NULL);
+      BIO_free(in);
+    }
+    if (p->key == NULL) {
+      what = "key";
+    } else if (X509_check_private_key(p->leaf, p->key) != 1) {
+      what = "key, which is not the certificate's";
+    } else {
+      /* Refused here, not at a handshake: the library serves only these
+       * key types, and a pair of another would fail every handshake
+       * offered it. */
+      switch (EVP_PKEY_id(p->key)) {
+        case EVP_PKEY_RSA:
+        case EVP_PKEY_EC:
+        case EVP_PKEY_ED25519:
+        case EVP_PKEY_PQDSA:
+        break;
+        default:
+        TLS_PUT_ERROR(SSL, SSL_R_UNKNOWN_CERTIFICATE_TYPE);
+        what = "key";
+        break;
+      }
+    }
   }
   lua_pop(L, 3);
-  return code;
+  return what;
 }
 
 /* The number of ALPN protocols the table at `arg` lists, at most 8;
@@ -251,29 +328,69 @@ static int alpn_counted (lua_State *L, int arg) {
   return (int)listed;
 }
 
-/* A new configuration, on the stack, for `endpoint` (a client's or a
- * server's), with room for `count` pairs, read from the table at
- * `pairs_arg`, and the `alpn_count` protocols of the table at
- * `alpn_arg`. Nil and why on the stack in its place where the library
- * refuses it, or a pair cannot be read: 2 then, 1 otherwise. Raises on
- * arguments of the wrong shape. */
-static int config_new (lua_State *L, int endpoint, int pairs_arg, int count,
+/* The library's ALPN callback, on a server: the first of the
+ * configuration's protocols the client offers too. A client that offers
+ * none of them is answered with no protocol, as mbedtls once did, and
+ * the handshake goes on. */
+static int alpn_chosen (SSL *ssl, const uint8_t **out, uint8_t *out_size,
+                        const uint8_t *in, unsigned in_size, void *context) {
+  (void)ssl;
+  struct config *c = context;
+  uint8_t *picked = NULL;
+  uint8_t picked_size = 0;
+  if (SSL_select_next_proto(&picked, &picked_size, c->alpn,
+                            (unsigned)c->alpn_size, in,
+                            in_size) != OPENSSL_NPN_NEGOTIATED) {
+    return SSL_TLSEXT_ERR_NOACK;
+  }
+  *out = picked;
+  *out_size = picked_size;
+  return SSL_TLSEXT_ERR_OK;
+}
+
+/* The session whose verification `store` is. */
+static struct session *verifying (X509_STORE_CTX *store) {
+  SSL *ssl = X509_STORE_CTX_get_ex_data(store,
+                                        SSL_get_ex_data_X509_STORE_CTX_idx());
+  return SSL_get_app_data(ssl);
+}
+
+/* The library's verify callback, for each certificate of a chain it
+ * verifies, the root first, `ok` its verdict. A client's adds what the
+ * trust store's distrust dates and OneCRL refuse: Mozilla's dates are
+ * for server certificates, so a client's chain is held to its roots
+ * alone. A server's that does not require a client's certificate takes
+ * one that does not verify, and reports its peer unverified. */
+static int verified (int ok, X509_STORE_CTX *store) {
+  struct session *s = verifying(store);
+  if (!s->config->client) return s->config->required ? ok : 1;
+  if (!ok) return 0;
+  if (cosmic_roots_distrust(store, &s->note)) return 0;
+  return 1;
+}
+
+/* A new configuration, on the stack, a client's where `client`, with
+ * room for `count` pairs, read from the table at `pairs_arg`, and the
+ * `alpn_count` protocols of the table at `alpn_arg`. Nil and why on the
+ * stack in its place where the library refuses it, or a pair cannot be
+ * read: 2 then, 1 otherwise. Raises on arguments of the wrong shape. */
+static int config_new (lua_State *L, bool client, int pairs_arg, int count,
                        int alpn_arg, int alpn_count, struct config **made) {
   struct config *c = lua_newuserdatauv(
       L, sizeof *c + (size_t)count * sizeof c->pair[0], 0);
-  c->count = 0;
-  c->client = endpoint == MBEDTLS_SSL_IS_CLIENT;
+  c->ctx = NULL;
+  c->client = client;
   c->verify = false;
-  mbedtls_ssl_config_init(&c->conf);
-  mbedtls_x509_crt_init(&c->roots);
+  c->required = false;
+  c->alpn_size = 0;
   for (int i = 0; i < count; i++) {
-    mbedtls_x509_crt_init(&c->pair[i].chain);
-    mbedtls_pk_init(&c->pair[i].key);
+    c->pair[i].leaf = NULL;
+    c->pair[i].chain = NULL;
+    c->pair[i].key = NULL;
   }
   c->count = count;
   luaL_setmetatable(L, CONFIG_TYPE);
   *made = c;
-  char *bytes = c->alpn_bytes;
   for (int i = 0; i < alpn_count; i++) {
     lua_geti(L, alpn_arg, i + 1);
     size_t size;
@@ -284,60 +401,96 @@ static int config_new (lua_State *L, int endpoint, int pairs_arg, int count,
                         "tls: ALPN protocol %d must be 1 to 255 bytes, no NUL",
                         i + 1);
     }
-    memcpy(bytes, name, size);
-    bytes[size] = '\0';
-    c->alpn[i] = bytes;
-    bytes += size + 1;
+    c->alpn[c->alpn_size] = (uint8_t)size;
+    memcpy(c->alpn + c->alpn_size + 1, name, size);
+    c->alpn_size += size + 1;
     lua_pop(L, 1);
   }
-  c->alpn[alpn_count] = NULL;
-  int code = mbedtls_ssl_config_defaults(&c->conf, endpoint,
-                                         MBEDTLS_SSL_TRANSPORT_STREAM,
-                                         MBEDTLS_SSL_PRESET_DEFAULT);
-  if (code != 0) {
+  ERR_clear_error();
+  c->ctx = SSL_CTX_new(TLS_method());
+  if (c->ctx == NULL) {
     lua_pushnil(L);
-    push_code(L, "configuring", code);
+    push_error(L, "configuring");
     return 2;
   }
-  mbedtls_ssl_conf_min_tls_version(&c->conf, MBEDTLS_SSL_VERSION_TLS1_2);
-  mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_NONE);
-  if (alpn_count > 0) {
-    code = mbedtls_ssl_conf_alpn_protocols(&c->conf, c->alpn);
-    if (code != 0) {
-      lua_pushnil(L);
-      push_code(L, "ALPN", code);
-      return 2;
+  SSL_CTX_set_min_proto_version(c->ctx, TLS1_2_VERSION);
+  SSL_CTX_set_max_proto_version(c->ctx, TLS1_3_VERSION);
+  /* No resumption, as before: a session is made whole each time. */
+  SSL_CTX_set_options(c->ctx, SSL_OP_NO_TICKET);
+  SSL_CTX_set_session_cache_mode(c->ctx, SSL_SESS_CACHE_OFF);
+  /* A write takes what one record holds, and is called again with the
+   * same bytes, which may have moved, where it waited. */
+  SSL_CTX_set_mode(c->ctx, SSL_MODE_ENABLE_PARTIAL_WRITE |
+                               SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+  SSL_CTX_set_verify(c->ctx, SSL_VERIFY_NONE, NULL);
+  if (c->alpn_size > 0) {
+    if (client) {
+      /* 0 on success, unlike the rest. */
+      if (SSL_CTX_set_alpn_protos(c->ctx, c->alpn, c->alpn_size) != 0) {
+        lua_pushnil(L);
+        push_error(L, "ALPN");
+        return 2;
+      }
+    } else {
+      SSL_CTX_set_alpn_select_cb(c->ctx, alpn_chosen, c);
     }
   }
   for (int i = 0; i < c->count; i++) {
-    const char *what = "";
-    code = pair_read(L, pairs_arg, i + 1, &c->pair[i], &what);
-    if (code != 0) return config_failed(L, c->client, what, i + 1, code);
-    code = mbedtls_ssl_conf_own_cert(&c->conf, &c->pair[i].chain,
-                                     &c->pair[i].key);
-    if (code != 0) return config_failed(L, c->client, "certificate", i + 1, code);
+    const char *what = pair_read(L, pairs_arg, i + 1, &c->pair[i]);
+    if (what != NULL) return config_failed(L, client, what, i + 1);
+    /* A client's identity is its context's; a server's pairs are offered
+     * by name, session by session ([`chosen`]). */
+    if (client && SSL_CTX_use_cert_and_key(c->ctx, c->pair[i].leaf,
+                                           c->pair[i].key, c->pair[i].chain,
+                                           1) != 1) {
+      return config_failed(L, client, "certificate", i + 1);
+    }
   }
   return 1;
 }
 
-/* Parses the PEM certificates `pem` into `c`'s roots, and verifies the
- * peer against them, asking for its certificate as `authmode` says.
- * Nil and why on the stack, and 2, where `pem` holds no certificate
- * mbedtls reads; 0 otherwise. A certificate it cannot read is left
- * out, trusted no more than a missing one. */
+/* Reads the PEM certificates `pem` into `c`'s roots, and verifies the
+ * peer against them, asking for its certificate as `mode` says. Nil and
+ * why on the stack, and 2, where `pem` holds no certificate the library
+ * reads; 0 otherwise. A certificate it cannot read is left out, trusted
+ * no more than a missing one. */
 static int roots_set (lua_State *L, struct config *c, const char *pem,
-                      size_t size, int authmode) {
-  /* PEM is parsed with its terminating NUL, which a Lua string has. */
-  int code = mbedtls_x509_crt_parse(&c->roots, (const unsigned char *)pem,
-                                    size + 1);
-  if (code < 0 || c->roots.raw.len == 0) {
+                      size_t size, int mode) {
+  X509_STORE *store = SSL_CTX_get_cert_store(c->ctx);
+  BIO *in = BIO_new_mem_buf(pem, (ossl_ssize_t)size);
+  int added = 0;
+  if (in != NULL) {
+    for (;;) {
+      X509 *crt = PEM_read_bio_X509(in, NULL, no_password, NULL);
+      if (crt == NULL) {
+        uint32_t code = ERR_peek_last_error();
+        /* A block that is no certificate is skipped; the end, or a
+         * failure to read on, ends it. */
+        if (ERR_GET_LIB(code) == ERR_LIB_PEM &&
+            ERR_GET_REASON(code) == PEM_R_NO_START_LINE) {
+          break;
+        }
+        if (ERR_GET_LIB(code) != ERR_LIB_ASN1 &&
+            ERR_GET_LIB(code) != ERR_LIB_X509) {
+          break;
+        }
+        ERR_clear_error();
+        continue;
+      }
+      if (X509_STORE_add_cert(store, crt) == 1) added++;
+      X509_free(crt);
+    }
+    BIO_free(in);
+  }
+  if (added == 0) {
     lua_pushnil(L);
-    push_code(L, "the roots", code < 0 ? code : MBEDTLS_ERR_X509_INVALID_FORMAT);
+    if (ERR_peek_last_error() == 0) TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
+    push_error(L, "the roots");
     return 2;
   }
+  ERR_clear_error();
   c->verify = true;
-  mbedtls_ssl_conf_ca_chain(&c->conf, &c->roots, NULL);
-  mbedtls_ssl_conf_authmode(&c->conf, authmode);
+  SSL_CTX_set_verify(c->ctx, mode, verified);
   return 0;
 }
 
@@ -360,14 +513,15 @@ static int tls_config (lua_State *L) {
   size_t clients_size = 0;
   const char *clients = luaL_optlstring(L, 3, NULL, &clients_size);
   bool required = lua_toboolean(L, 4);
-  int pushed = config_new(L, MBEDTLS_SSL_IS_SERVER, 1, (int)count, 2,
-                          alpn_count, &c);
+  int pushed = config_new(L, false, 1, (int)count, 2, alpn_count, &c);
   if (pushed != 1) return pushed;
-  mbedtls_ssl_conf_cert_cb(&c->conf, chosen);
+  SSL_CTX_set_cert_cb(c->ctx, chosen, NULL);
   if (clients != NULL) {
+    c->required = required;
     pushed = roots_set(L, c, clients, clients_size,
-                       required ? MBEDTLS_SSL_VERIFY_REQUIRED
-                                : MBEDTLS_SSL_VERIFY_OPTIONAL);
+                       required ? SSL_VERIFY_PEER |
+                                      SSL_VERIFY_FAIL_IF_NO_PEER_CERT
+                                : SSL_VERIFY_PEER);
     if (pushed != 0) return pushed;
   }
   return 1;
@@ -378,8 +532,8 @@ static int tls_config (lua_State *L) {
  * `roots` is false, verifies nothing; that offers the protocols of
  * `alpn` by ALPN; and that presents `identity`, a table of `cert` and
  * `key` as a server's pairs are, to a server that asks for a
- * certificate. Nil and why where `roots` holds no certificate mbedtls
- * reads, or the identity cannot be read or its key is not its
+ * certificate. Nil and why where `roots` holds no certificate the
+ * library reads, or the identity cannot be read or its key is not its
  * certificate's. TLS 1.2 and 1.3. */
 static int tls_client (lua_State *L) {
   size_t roots_size = 0;
@@ -401,30 +555,21 @@ static int tls_client (lua_State *L) {
     count = 1;
   }
   struct config *c = NULL;
-  int pushed = config_new(L, MBEDTLS_SSL_IS_CLIENT, 3, count, 2, alpn_count,
-                          &c);
+  int pushed = config_new(L, true, 3, count, 2, alpn_count, &c);
   if (pushed != 1) return pushed;
   if (roots != NULL) {
-    pushed = roots_set(L, c, roots, roots_size, MBEDTLS_SSL_VERIFY_REQUIRED);
+    pushed = roots_set(L, c, roots, roots_size, SSL_VERIFY_PEER);
     if (pushed != 0) return pushed;
   }
   return 1;
 }
 
-/* The days from 1970-01-01 to the proleptic Gregorian `year`-`mon`-`day`
- * (Howard Hinnant's days_from_civil). */
-static int64_t days_from_civil (int64_t year, int64_t mon, int64_t day) {
-  year -= mon <= 2;
-  int64_t era = (year >= 0 ? year : year - 399) / 400;
-  int64_t yoe = year - era * 400;
-  int64_t doy = (153 * (mon + (mon > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  return era * 146097 + doe - 719468;
-}
-
-static lua_Integer unix_seconds (const mbedtls_x509_time *t) {
-  return (lua_Integer)(days_from_civil(t->year, t->mon, t->day) * 86400 +
-                       t->hour * 3600 + t->min * 60 + t->sec);
+/* Seconds since the epoch of `t`, or 0 where the library cannot read
+ * it. */
+static lua_Integer unix_seconds (const ASN1_TIME *t) {
+  int64_t seconds = 0;
+  if (t == NULL || ASN1_TIME_to_posix(t, &seconds) != 1) return 0;
+  return (lua_Integer)seconds;
 }
 
 /* leaf(pem): what the first certificate of the PEM chain `pem` says of
@@ -436,36 +581,40 @@ static int tls_leaf (lua_State *L) {
   const char *pem = luaL_checklstring(L, 1, &size);
   lua_createtable(L, 0, 3);
   lua_createtable(L, 4, 0);
-  /* Parsed after the pushes, which can raise; freed before any other. */
-  mbedtls_x509_crt crt;
-  mbedtls_x509_crt_init(&crt);
-  int code = mbedtls_x509_crt_parse(&crt, (const unsigned char *)pem,
-                                    size + 1);
-  if (code > 0) code = MBEDTLS_ERR_X509_INVALID_FORMAT;
-  if (code != 0) {
-    mbedtls_x509_crt_free(&crt);
+  /* Read after the pushes, which can raise; freed before any other. */
+  ERR_clear_error();
+  X509 *crt = NULL;
+  BIO *in = BIO_new_mem_buf(pem, (ossl_ssize_t)size);
+  if (in != NULL) {
+    crt = PEM_read_bio_X509(in, NULL, no_password, NULL);
+    BIO_free(in);
+  }
+  if (crt == NULL) {
     lua_pushnil(L);
-    push_code(L, "the certificate", code);
+    push_error(L, "the certificate");
     return 2;
   }
-  lua_Integer before = unix_seconds(&crt.valid_from);
-  lua_Integer after = unix_seconds(&crt.valid_to);
+  lua_Integer before = unix_seconds(X509_get0_notBefore(crt));
+  lua_Integer after = unix_seconds(X509_get0_notAfter(crt));
   /* The names are copied out before any push: each push can raise. */
   enum { listed_most = 100 };
   char listed[listed_most][name_most + 1];
   int count = 0;
-  for (const mbedtls_x509_sequence *san = &crt.subject_alt_names;
-       san != NULL && san->buf.p != NULL && count < listed_most;
-       san = san->next) {
-    if (san->buf.tag ==
-            (MBEDTLS_ASN1_CONTEXT_SPECIFIC | MBEDTLS_X509_SAN_DNS_NAME) &&
-        san->buf.len > 0 && san->buf.len <= name_most) {
-      memcpy(listed[count], san->buf.p, san->buf.len);
-      listed[count][san->buf.len] = '\0';
+  GENERAL_NAMES *sans = X509_get_ext_d2i(crt, NID_subject_alt_name, NULL, NULL);
+  for (size_t i = 0; i < sk_GENERAL_NAME_num(sans) && count < listed_most; i++) {
+    const GENERAL_NAME *san = sk_GENERAL_NAME_value(sans, i);
+    if (san->type != GEN_DNS) continue;
+    const ASN1_IA5STRING *dns = san->d.dNSName;
+    int length = ASN1_STRING_length(dns);
+    if (length > 0 && length <= name_most) {
+      memcpy(listed[count], ASN1_STRING_get0_data(dns), (size_t)length);
+      listed[count][length] = '\0';
       count++;
     }
   }
-  mbedtls_x509_crt_free(&crt);
+  GENERAL_NAMES_free(sans);
+  X509_free(crt);
+  ERR_clear_error();
   for (int i = 0; i < count; i++) {
     lua_pushstring(L, listed[i]);
     lua_rawseti(L, -2, i + 1);
@@ -478,10 +627,10 @@ static int tls_leaf (lua_State *L) {
   return 1;
 }
 
-/* mbedtls's send, over the session's nonblocking socket. */
-static int bio_send (void *context, const unsigned char *data,
-                     size_t size) {
-  struct session *s = context;
+/* The BIO's write, over the session's nonblocking socket. */
+static int bio_write (BIO *bio, const char *data, int size) {
+  struct session *s = BIO_get_data(bio);
+  BIO_clear_retry_flags(bio);
 #if defined(MSG_NOSIGNAL)
   const int flags = MSG_NOSIGNAL;
 #else
@@ -491,35 +640,60 @@ static int bio_send (void *context, const unsigned char *data,
 #endif
   ssize_t sent;
   do {
-    sent = send(s->fd, data, size, flags);
+    sent = send(s->fd, data, (size_t)size, flags);
   } while (sent < 0 && errno == EINTR);
   if (sent >= 0) return (int)sent;
   if (errno == EAGAIN || errno == EWOULDBLOCK) {
-    return MBEDTLS_ERR_SSL_WANT_WRITE;
+    BIO_set_retry_write(bio);
+  } else {
+    s->failure = errno;
   }
-  s->failure = errno;
-  return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+  return -1;
 }
 
-/* mbedtls's receive, over the session's nonblocking socket: 0 at the
- * peer's end, which mbedtls reads as the connection's end. */
-static int bio_recv (void *context, unsigned char *data, size_t size) {
-  struct session *s = context;
+/* The BIO's read, over the session's nonblocking socket: 0 at the
+ * peer's end, which the library reads as the connection's end. */
+static int bio_read (BIO *bio, char *data, int size) {
+  struct session *s = BIO_get_data(bio);
+  BIO_clear_retry_flags(bio);
   ssize_t got;
   do {
-    got = recv(s->fd, data, size, 0);
+    got = recv(s->fd, data, (size_t)size, 0);
   } while (got < 0 && errno == EINTR);
   if (got == 0 && size > 0) s->peer_gone = true;
   if (got >= 0) return (int)got;
   if (errno == EAGAIN || errno == EWOULDBLOCK) {
-    return MBEDTLS_ERR_SSL_WANT_READ;
+    BIO_set_retry_read(bio);
+  } else {
+    s->failure = errno;
   }
-  s->failure = errno;
-  return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+  return -1;
 }
 
-/* The session at argument 1, its last call's errno forgotten, so a
- * failure is described by what failed in this call. */
+/* The BIO's control: a flush, which a socket needs none of, succeeds;
+ * the rest are unknown. */
+static long bio_ctrl (BIO *bio, int command, long number, void *pointer) {
+  (void)bio;
+  (void)number;
+  (void)pointer;
+  return command == BIO_CTRL_FLUSH ? 1 : 0;
+}
+
+static BIO_METHOD *socket_method;
+static pthread_once_t socket_method_once = PTHREAD_ONCE_INIT;
+
+static void socket_method_make (void) {
+  BIO_METHOD *method = BIO_meth_new(BIO_TYPE_SOCKET, "cosmic socket");
+  if (method == NULL) return;
+  BIO_meth_set_write(method, bio_write);
+  BIO_meth_set_read(method, bio_read);
+  BIO_meth_set_ctrl(method, bio_ctrl);
+  socket_method = method;
+}
+
+/* The session at argument 1, its last call's errno and the library's
+ * errors forgotten, so a failure is described by what failed in this
+ * call. */
 static struct session *checked_session (lua_State *L) {
   struct session *s = luaL_checkudata(L, 1, SESSION_TYPE);
   if (!s->live) {
@@ -528,118 +702,116 @@ static struct session *checked_session (lua_State *L) {
                                                    failure */
   }
   s->failure = 0;
+  s->peer_gone = false;
+  ERR_clear_error();
   return s;
 }
 
-/* Pushes why the peer's chain was refused: each reason mbedtls gives,
- * and what the trust store's distrust dates or OneCRL said. */
-static void push_unverified (lua_State *L, struct session *s) {
-  uint32_t flags = mbedtls_ssl_get_verify_result(&s->ssl);
-  /* Room for every reason mbedtls words, each under 80 bytes. */
-  char info[2048];
-  int size = mbedtls_x509_crt_verify_info(info, sizeof info, "", flags);
-  if (size < 0) size = 0;
-  /* One line a reason, the last ended too: joined with "; ". */
-  while (size > 0 && info[size - 1] == '\n') info[--size] = '\0';
-  for (int i = 0; i < size; i++) {
-    if (info[i] == '\n') info[i] = ';';
+/* Why the library's verify result `result` refused a chain. */
+static const char *refusal (long result) {
+  switch (result) {
+    case X509_V_ERR_HOSTNAME_MISMATCH:
+    return "the certificate does not match the name asked for";
+    case X509_V_ERR_IP_ADDRESS_MISMATCH:
+    return "the certificate does not match the address asked for";
+    case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT:
+    case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
+    case X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE:
+    case X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT:
+    case X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN:
+    case X509_V_ERR_CERT_SIGNATURE_FAILURE:
+    case X509_V_ERR_CERT_UNTRUSTED:
+    return "the certificate is not correctly signed by the trusted CA";
+    case X509_V_ERR_CERT_HAS_EXPIRED:
+    return "the certificate has expired";
+    case X509_V_ERR_CERT_NOT_YET_VALID:
+    return "the certificate is not valid yet";
+    case X509_V_ERR_INVALID_PURPOSE:
+    return "the certificate's extendedKeyUsage does not allow this use";
+    default:
+    return X509_verify_cert_error_string(result);
   }
+}
+
+/* Pushes why the peer's chain was refused: what the library's verify
+ * result says, or what the trust store's distrust dates or OneCRL
+ * said. */
+static void push_unverified (lua_State *L, struct session *s) {
+  long result = SSL_get_verify_result(s->ssl);
+  bool noted = s->note.revoked[0] != '\0' || s->note.distrusted[0] != '\0';
   luaL_Buffer b;
   luaL_buffinit(L, &b);
   luaL_addstring(&b, "tls: the peer's certificate is not trusted: ");
-  for (int i = 0; i < size; i++) {
-    luaL_addchar(&b, info[i]);
-    if (info[i] == ';') luaL_addchar(&b, ' ');
+  const char *joint = "";
+  if (!noted || (result != X509_V_ERR_CERT_REVOKED &&
+                 result != X509_V_ERR_CERT_REJECTED)) {
+    luaL_addstring(&b, result == X509_V_OK ? "its chain does not verify"
+                                           : refusal(result));
+    joint = "; ";
   }
-  if (size == 0) luaL_addstring(&b, "its chain does not verify");
   if (s->note.revoked[0] != '\0') {
-    luaL_addstring(&b, "; the certificate ");
+    luaL_addstring(&b, joint);
+    luaL_addstring(&b, "the certificate ");
     luaL_addstring(&b, s->note.revoked);
     luaL_addstring(&b, " is revoked by Mozilla's OneCRL");
+    joint = "; ";
   }
   if (s->note.distrusted[0] != '\0') {
-    luaL_addstring(&b, "; ");
+    luaL_addstring(&b, joint);
     luaL_addstring(&b, s->note.distrusted);
   }
   luaL_pushresult(&b);
-}
-
-/* Whether an IP Subject Alternative Name of `crt` is the `size` bytes
- * of `ip`. */
-static bool names_ip (const mbedtls_x509_crt *crt, const unsigned char *ip,
-                      size_t size) {
-  for (const mbedtls_x509_sequence *san = &crt->subject_alt_names;
-       san != NULL && san->buf.p != NULL; san = san->next) {
-    if (san->buf.tag ==
-            (MBEDTLS_ASN1_CONTEXT_SPECIFIC | MBEDTLS_X509_SAN_IP_ADDRESS) &&
-        san->buf.len == size && memcmp(san->buf.p, ip, size) == 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/* mbedtls's verify callback, for each certificate of a chain it
- * verifies, the root first: adds what the trust store's distrust dates
- * and OneCRL refuse, and, on a client's session to an IP address, that
- * the server's own certificate does not name it. */
-static int verified (void *context, mbedtls_x509_crt *crt, int depth,
-                     uint32_t *flags) {
-  struct session *s = context;
-  /* Mozilla's distrust dates are for server certificates: a client's
-   * chain is held to its roots alone. */
-  if (s->config->client) *flags |= cosmic_roots_distrust_mbedtls(crt, depth, &s->note);
-  if (depth == 0 && s->ip_size > 0 && !names_ip(crt, s->ip, s->ip_size)) {
-    *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
-  }
-  return 0;
 }
 
 /* What a call that did not finish returns in its third value. */
 enum { stop_failed = 0, stop_read = 1, stop_write = 2, stop_ended = 3 };
 
 /* `first` (nil or false), why, and what stopped the call, of the
- * session's `code`: stop_read or stop_write where it waits for the
- * socket, why "", stop_ended at the peer's end, why "", or stop_failed
- * and why. */
-static int unfinished (lua_State *L, struct session *s, int code,
-                       bool effect) {
+ * session's answer `ret`: stop_read or stop_write where it waits for
+ * the socket, why "", stop_ended at the peer's end, why "", or
+ * stop_failed and why. */
+static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   if (effect) {
     lua_pushboolean(L, 0);
   } else {
     lua_pushnil(L);
   }
   int stop = stop_failed;
-  switch (code) {
-    case MBEDTLS_ERR_SSL_WANT_READ:
+  uint32_t code = ERR_peek_last_error();
+  int error = SSL_get_error(s->ssl, ret);
+  switch (error) {
+    case SSL_ERROR_WANT_READ:
     stop = stop_read;
     break;
-    case MBEDTLS_ERR_SSL_WANT_WRITE:
+    case SSL_ERROR_WANT_WRITE:
     stop = stop_write;
     break;
-    case MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY:
-    case MBEDTLS_ERR_SSL_CONN_EOF:
+    case SSL_ERROR_ZERO_RETURN:
     stop = stop_ended;
     break;
     default:
+    /* The peer's socket ended, and nothing else failed. */
+    if (s->failure == 0 && s->peer_gone &&
+        (error == SSL_ERROR_SYSCALL ||
+         (ERR_GET_LIB(code) == ERR_LIB_SSL &&
+          ERR_GET_REASON(code) == SSL_R_UNEXPECTED_EOF_WHILE_READING))) {
+      stop = stop_ended;
+    }
     break;
   }
   if (stop != stop_failed) {
     lua_pushliteral(L, "");
-  } else if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
-             (code == MBEDTLS_ERR_SSL_BAD_CERTIFICATE &&
-              mbedtls_ssl_get_verify_result(&s->ssl) != 0 &&
-              mbedtls_ssl_get_verify_result(&s->ssl) != UINT32_MAX)) {
-    /* A certificate for another use is refused as a bad one, its
-     * reason among the verify flags. */
-    push_unverified(L, s);
   } else if (s->failure != 0) {
     int failure = s->failure;
     s->failure = 0;
     lua_pushfstring(L, "tls: %s", cosmic_errno_describe(failure, NULL));
+  } else if (ERR_GET_LIB(code) == ERR_LIB_SSL &&
+             ERR_GET_REASON(code) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+    push_unverified(L, s);
   } else {
-    push_code(L, "the session", code);
+    push_error(L, "the session");
   }
+  ERR_clear_error();
   lua_pushinteger(L, stop);
   return 3;
 }
@@ -667,52 +839,69 @@ static int tls_session (lua_State *L) {
   } else {
     luaL_argcheck(L, name == NULL, 3, "none, on a server's session");
   }
+  luaL_argcheck(L, c->ctx != NULL, 1, "a configuration not yet freed");
   struct session *s = lua_newuserdatauv(L, sizeof *s, 1);
-  mbedtls_ssl_init(&s->ssl);
+  s->ssl = NULL;
   s->config = c;
   s->fd = fd;
   s->failure = 0;
   s->peer_gone = false;
   s->live = true;
   s->name_size = 0;
-  s->ip_size = 0;
   s->note.revoked[0] = '\0';
   s->note.distrusted[0] = '\0';
   luaL_setmetatable(L, SESSION_TYPE);
   lua_pushvalue(L, 1);
   lua_setiuservalue(L, -2, 1);
-  int code = mbedtls_ssl_setup(&s->ssl, &c->conf);
-  if (code != 0) {
+  /* No Lua call allocates from here on but the failures' pushes, after
+   * which the session's __gc frees what is made. */
+  ERR_clear_error();
+  pthread_once(&socket_method_once, socket_method_make);
+  s->ssl = SSL_new(c->ctx);
+  if (s->ssl == NULL || socket_method == NULL) {
     lua_pushnil(L);
-    push_code(L, "setting up a session", code);
+    push_error(L, "setting up a session");
     return 2;
   }
-  mbedtls_ssl_set_user_data_p(&s->ssl, s);
-  mbedtls_ssl_set_bio(&s->ssl, s, bio_send, bio_recv, NULL);
-  mbedtls_ssl_set_verify(&s->ssl, verified, s);
+  SSL_set_app_data(s->ssl, s);
+  BIO *bio = BIO_new(socket_method);
+  if (bio == NULL) {
+    lua_pushnil(L);
+    push_error(L, "setting up a session");
+    return 2;
+  }
+  BIO_set_data(bio, s);
+  BIO_set_init(bio, 1);
+  /* The session owns the one reference, for both directions. */
+  SSL_set_bio(s->ssl, bio, bio);
   if (c->client) {
-    const char *asked = name;
+    SSL_set_connect_state(s->ssl);
     if (name != NULL) {
       memcpy(s->name, name, name_size);
       s->name_size = name_size;
-      /* An address is sent as no name (RFC 6066 3), and checked by
-       * `verified`: mbedtls would send it, and match it as a DNS name. */
-      if (strchr(name, ':') == NULL && inet_pton(AF_INET, name, s->ip) == 1) {
-        s->ip_size = 4;
-        asked = NULL;
-      } else if (inet_pton(AF_INET6, name, s->ip) == 1) {
-        s->ip_size = 16;
-        asked = NULL;
+      unsigned char ip[16];
+      /* An address is sent as no name (RFC 6066 3), and must be among
+       * the certificate's IP addresses. */
+      bool address = (strchr(name, ':') == NULL &&
+                      inet_pton(AF_INET, name, ip) == 1) ||
+                     inet_pton(AF_INET6, name, ip) == 1;
+      bool set = true;
+      if (!address) set = SSL_set_tlsext_host_name(s->ssl, name) == 1;
+      if (set && c->verify) {
+        X509_VERIFY_PARAM *param = SSL_get0_param(s->ssl);
+        X509_VERIFY_PARAM_set_hostflags(param,
+                                        X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+        set = address ? X509_VERIFY_PARAM_set1_ip_asc(param, name) == 1
+                      : SSL_set1_host(s->ssl, name) == 1;
+      }
+      if (!set) {
+        lua_pushnil(L);
+        push_error(L, "the server name");
+        return 2;
       }
     }
-    /* Called with NULL too: mbedtls then checks no name, rather than
-     * refusing to verify without one. */
-    code = mbedtls_ssl_set_hostname(&s->ssl, asked);
-    if (code != 0) {
-      lua_pushnil(L);
-      push_code(L, "the server name", code);
-      return 2;
-    }
+  } else {
+    SSL_set_accept_state(s->ssl);
   }
   return 1;
 }
@@ -721,53 +910,35 @@ static int tls_session (lua_State *L) {
  * stopped it otherwise, as `unfinished` says. */
 static int session_handshake (lua_State *L) {
   struct session *s = checked_session(L);
-  int code = mbedtls_ssl_handshake(&s->ssl);
-  if (code != 0) return unfinished(L, s, code, true);
-  /* Checked again here, though `verified` refuses it first: mbedtls
-   * calls it for a self-issued certificate it finds among the roots too
-   * (cosmic/tls_test.tl holds a read, a write and a handshake to that),
-   * and this holds a handshake that this call drives to the address
-   * whatever a later mbedtls does there. */
-  const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&s->ssl);
-  if (s->config->client && s->config->verify && s->ip_size > 0 &&
-      (peer == NULL || !names_ip(peer, s->ip, s->ip_size))) {
-    lua_pushboolean(L, 0);
-    lua_pushliteral(L, "tls: the peer's certificate is not trusted: "
-                    "it names not the address connected to among its IP addresses");
-    lua_pushinteger(L, stop_failed);
-    return 3;
-  }
+  int ret = SSL_do_handshake(s->ssl);
+  if (ret != 1) return unfinished(L, s, ret, true);
   lua_pushboolean(L, 1);
   return 1;
 }
 
 /* read(max): at most `max` bytes of what the peer sent, at most a
  * record's 16 KiB, handshaking first where that is not done; nil and
- * what `handshake` says otherwise. */
+ * what `handshake` says otherwise. An empty application record is no
+ * end: the library reads on past it. */
 static int session_read (lua_State *L) {
   struct session *s = checked_session(L);
   lua_Integer max = luaL_checkinteger(L, 2);
   luaL_argcheck(L, max >= 1, 2, "must be positive");
   unsigned char data[16384];
-  size_t want = max < (lua_Integer)sizeof data ? (size_t)max : sizeof data;
-  /* mbedtls_ssl_read answers 0 in two cases (ssl_msg.c): the peer's
-   * socket ended with no close_notify (it turns CONN_EOF into 0), or
-   * two empty application records came in a row. The second is no end:
-   * read again, each call taking at least a record or waiting. */
-  int got;
-  do {
-    got = mbedtls_ssl_read(&s->ssl, data, want);
-  } while (got == 0 && !s->peer_gone);
-  if (got == 0) {
+  int want = max < (lua_Integer)sizeof data ? (int)max : (int)sizeof data;
+  int got = SSL_read(s->ssl, data, want);
+  if (got <= 0 && s->peer_gone &&
+      SSL_get_error(s->ssl, got) != SSL_ERROR_ZERO_RETURN) {
     /* A TCP end alone is no TLS end: an attacker can cut the socket
      * where a close_notify cannot be forged, so what came may be cut
      * short. Failed, not ended, so a caller cannot take it for one. */
+    ERR_clear_error();
     lua_pushnil(L);
     lua_pushliteral(L, "tls: the peer's socket ended with no close_notify");
     lua_pushinteger(L, stop_failed);
     return 3;
   }
-  if (got < 0) return unfinished(L, s, got, false);
+  if (got <= 0) return unfinished(L, s, got, false);
   lua_pushlstring(L, (const char *)data, (size_t)got);
   return 1;
 }
@@ -787,115 +958,223 @@ static int session_write (lua_State *L) {
   luaL_argcheck(L, from >= 1 && ((lua_Unsigned)from - 1 < size ||
                                  (size == 0 && from == 1)), 3,
                 "out of range");
-  int took = mbedtls_ssl_write(&s->ssl,
-                               (const unsigned char *)data + (from - 1),
-                               size - (size_t)(from - 1));
-  if (took < 0) return unfinished(L, s, took, false);
-  lua_pushinteger(L, took);
-  return 1;
+  size_t left = size - (size_t)(from - 1);
+  /* At most what an int counts; the rest is taken by a later call. */
+  int asked = left > (size_t)INT32_MAX ? INT32_MAX : (int)left;
+  int took = SSL_write(s->ssl, data + (from - 1), asked);
+  if (took > 0 || (asked == 0 && took == 0 && ERR_peek_error() == 0 &&
+                   s->failure == 0 && SSL_is_init_finished(s->ssl))) {
+    lua_pushinteger(L, took);
+    return 1;
+  }
+  return unfinished(L, s, took, false);
 }
 
 /* close_notify(): true once the alert that ends the session is sent;
  * false and what `handshake` says otherwise. */
 static int session_close_notify (lua_State *L) {
   struct session *s = checked_session(L);
-  int code = mbedtls_ssl_close_notify(&s->ssl);
-  if (code != 0) return unfinished(L, s, code, true);
+  int ret = SSL_shutdown(s->ssl);
+  if (ret < 0) return unfinished(L, s, ret, true);
   lua_pushboolean(L, 1);
   return 1;
 }
 
-/* Pushes the Subject Alternative Names of `crt` whose tag is `tag`,
+static void general_names_free (void *names) {
+  GENERAL_NAMES_free(names);
+}
+
+/* Pushes the Subject Alternative Names of `sans` whose type is `type`,
  * as a list: each as the certificate holds it, an IP address in its
  * text form. */
-static void push_sans (lua_State *L, const mbedtls_x509_crt *crt, int tag) {
+static void push_sans (lua_State *L, const GENERAL_NAMES *sans, int type) {
   lua_newtable(L);
   int count = 0;
-  for (const mbedtls_x509_sequence *san = &crt->subject_alt_names;
-       san != NULL && san->buf.p != NULL; san = san->next) {
-    if (san->buf.tag != (MBEDTLS_ASN1_CONTEXT_SPECIFIC | tag)) continue;
-    if (tag == MBEDTLS_X509_SAN_IP_ADDRESS) {
+  for (size_t i = 0; i < sk_GENERAL_NAME_num(sans); i++) {
+    const GENERAL_NAME *san = sk_GENERAL_NAME_value(sans, i);
+    if (san->type != type) continue;
+    const ASN1_STRING *value = san->d.ia5;
+    if (type == GEN_IPADD) {
+      value = san->d.iPAddress;
+      int length = ASN1_STRING_length(value);
       char text[64];
-      int family = san->buf.len == 4 ? AF_INET : AF_INET6;
-      if ((san->buf.len != 4 && san->buf.len != 16) ||
-          inet_ntop(family, san->buf.p, text, sizeof text) == NULL) {
+      if ((length != 4 && length != 16) ||
+          inet_ntop(length == 4 ? AF_INET : AF_INET6,
+                    ASN1_STRING_get0_data(value), text, sizeof text) == NULL) {
         continue;
       }
       lua_pushstring(L, text);
     } else {
-      lua_pushlstring(L, (const char *)san->buf.p, san->buf.len);
+      lua_pushlstring(L, (const char *)ASN1_STRING_get0_data(value),
+                      (size_t)ASN1_STRING_length(value));
     }
     lua_rawseti(L, -2, ++count);
   }
 }
 
-/* Pushes the distinguished name `dn` as mbedtls words it
- * ("CN=example.com, O=Example"), or "" where it cannot. */
-static void push_dn (lua_State *L, const mbedtls_x509_name *dn) {
-  char words[1024];
-  if (mbedtls_x509_dn_gets(words, sizeof words, dn) < 0) words[0] = '\0';
-  lua_pushstring(L, words);
+/* Appends `text` of `size` bytes to `out` at `*at`, of `room` bytes,
+ * '?' for each byte that is no printable ASCII, and keeps it ended. */
+static void dn_add (char *out, size_t room, size_t *at, const char *text,
+                    size_t size) {
+  for (size_t i = 0; i < size && *at + 1 < room; i++) {
+    unsigned char c = (unsigned char)text[i];
+    out[(*at)++] = c >= 0x20 && c < 0x7f ? (char)c : '?';
+  }
+  out[*at] = '\0';
+}
+
+/* Writes the distinguished name `dn` into `out`, of `room` bytes, as
+ * mbedtls once worded it ("CN=example.com, O=Example"): in the
+ * certificate's order, each attribute by its short name or its OID, a
+ * multi-valued one joined by " + ". */
+static void dn_words (const X509_NAME *dn, char *out, size_t room) {
+  size_t at = 0;
+  out[0] = '\0';
+  int set = -1;
+  for (int i = 0; i < X509_NAME_entry_count(dn); i++) {
+    const X509_NAME_ENTRY *entry = X509_NAME_get_entry(dn, i);
+    int entry_set = X509_NAME_ENTRY_set(entry);
+    if (i > 0) {
+      const char *joint = entry_set == set ? " + " : ", ";
+      dn_add(out, room, &at, joint, strlen(joint));
+    }
+    set = entry_set;
+    const ASN1_OBJECT *object = X509_NAME_ENTRY_get_object(entry);
+    int nid = OBJ_obj2nid(object);
+    const char *short_name = nid != NID_undef ? OBJ_nid2sn(nid) : NULL;
+    char oid[80];
+    if (short_name == NULL) {
+      if (OBJ_obj2txt(oid, sizeof oid, object, 1) <= 0) oid[0] = '\0';
+      short_name = oid;
+    }
+    dn_add(out, room, &at, short_name, strlen(short_name));
+    dn_add(out, room, &at, "=", 1);
+    unsigned char *utf8 = NULL;
+    int length = ASN1_STRING_to_UTF8(&utf8, X509_NAME_ENTRY_get_data(entry));
+    if (length >= 0) dn_add(out, room, &at, (const char *)utf8, (size_t)length);
+    OPENSSL_free(utf8);
+  }
+}
+
+/* Writes the serial number of `crt` into `out`, of `room` bytes, as
+ * colon-separated hex pairs of its DER content ("01:AB"): a positive
+ * serial whose first byte has its high bit set is "00:" first. */
+static void serial_words (const X509 *crt, char *out, size_t room) {
+  const ASN1_INTEGER *serial = X509_get0_serialNumber(crt);
+  const unsigned char *bytes = ASN1_STRING_get0_data(serial);
+  int length = ASN1_STRING_length(serial);
+  size_t at = 0;
+  out[0] = '\0';
+  if (length > 0 && (bytes[0] & 0x80) != 0 &&
+      ASN1_STRING_type(serial) == V_ASN1_INTEGER && room >= 3) {
+    at += (size_t)snprintf(out, room, "00");
+  }
+  for (int i = 0; i < length && at + 4 <= room; i++) {
+    at += (size_t)snprintf(out + at, room - at, at == 0 ? "%02X" : ":%02X",
+                           bytes[i]);
+  }
+}
+
+/* Pushes the DER `i2d` makes of `object`, or "" where it cannot. */
+static void push_der (lua_State *L, int (*i2d) (void *, uint8_t **),
+                      void *object) {
+  int size = i2d(object, NULL);
+  if (size <= 0) {
+    lua_pushliteral(L, "");
+    return;
+  }
+  luaL_Buffer b;
+  uint8_t *at = (uint8_t *)luaL_buffinitsize(L, &b, (size_t)size);
+  uint8_t *end = at;
+  if (i2d(object, &end) != size) {
+    luaL_pushresultsize(&b, 0);
+    return;
+  }
+  luaL_pushresultsize(&b, (size_t)size);
+}
+
+static int x509_der (void *object, uint8_t **out) {
+  return i2d_X509(object, out);
+}
+
+static int public_key_der (void *object, uint8_t **out) {
+  return i2d_X509_PUBKEY(object, out);
 }
 
 /* Pushes what the peer's certificate `crt` says of itself, as
- * cosmic/internal/tls.d.tl's Peer. */
-static void push_peer (lua_State *L, struct session *s,
-                       const mbedtls_x509_crt *crt) {
+ * cosmic/internal/tls.d.tl's Peer, `sans` its Subject Alternative
+ * Names. */
+static void push_peer (lua_State *L, struct session *s, X509 *crt,
+                       const GENERAL_NAMES *sans) {
   lua_createtable(L, 0, 12);
-  lua_pushlstring(L, (const char *)crt->raw.p, crt->raw.len);
+  push_der(L, x509_der, crt);
   lua_setfield(L, -2, "der");
-  lua_pushlstring(L, (const char *)crt->pk_raw.p, crt->pk_raw.len);
+  push_der(L, public_key_der, X509_get_X509_PUBKEY(crt));
   lua_setfield(L, -2, "public_key");
-  push_dn(L, &crt->subject);
+  char words[1024];
+  dn_words(X509_get_subject_name(crt), words, sizeof words);
+  lua_pushstring(L, words);
   lua_setfield(L, -2, "subject");
-  push_dn(L, &crt->issuer);
+  dn_words(X509_get_issuer_name(crt), words, sizeof words);
+  lua_pushstring(L, words);
   lua_setfield(L, -2, "issuer");
   char serial[128];
-  if (mbedtls_x509_serial_gets(serial, sizeof serial, &crt->serial) < 0) {
-    serial[0] = '\0';
-  }
+  serial_words(crt, serial, sizeof serial);
   lua_pushstring(L, serial);
   lua_setfield(L, -2, "serial");
-  push_sans(L, crt, MBEDTLS_X509_SAN_DNS_NAME);
+  push_sans(L, sans, GEN_DNS);
   lua_setfield(L, -2, "names");
-  push_sans(L, crt, MBEDTLS_X509_SAN_IP_ADDRESS);
+  push_sans(L, sans, GEN_IPADD);
   lua_setfield(L, -2, "addresses");
-  push_sans(L, crt, MBEDTLS_X509_SAN_UNIFORM_RESOURCE_IDENTIFIER);
+  push_sans(L, sans, GEN_URI);
   lua_setfield(L, -2, "uris");
-  push_sans(L, crt, MBEDTLS_X509_SAN_RFC822_NAME);
+  push_sans(L, sans, GEN_EMAIL);
   lua_setfield(L, -2, "emails");
-  lua_pushinteger(L, unix_seconds(&crt->valid_from));
+  lua_pushinteger(L, unix_seconds(X509_get0_notBefore(crt)));
   lua_setfield(L, -2, "not_before");
-  lua_pushinteger(L, unix_seconds(&crt->valid_to));
+  lua_pushinteger(L, unix_seconds(X509_get0_notAfter(crt)));
   lua_setfield(L, -2, "not_after");
   /* Verified only where the configuration asked, and the chain passed:
    * a configuration that verifies nothing reports a peer unverified. */
   bool checked = s->config->verify &&
-                 mbedtls_ssl_get_verify_result(&s->ssl) == 0;
+                 SSL_get_verify_result(s->ssl) == X509_V_OK;
   lua_pushboolean(L, checked);
   lua_setfield(L, -2, "verified");
 }
 
-/* info(): the version the handshake settled on ("TLSv1.3"), the
- * protocol ALPN chose, the name the client asked for, and what the
- * peer's certificate says, the last three nil where there is none. */
+/* info(): the version the handshake settled on ("TLSv1.3"), the group
+ * its key exchange used ("X25519MLKEM768"), the protocol ALPN chose,
+ * the name the client asked for, and what the peer's certificate says,
+ * the last four nil where there is none. */
 static int session_info (lua_State *L) {
   struct session *s = checked_session(L);
-  lua_createtable(L, 0, 4);
-  lua_pushstring(L, mbedtls_ssl_get_version(&s->ssl));
+  /* Below what is returned: it holds the peer's names, decoded. */
+  struct cosmic_guard *g = cosmic_guard_push(L, general_names_free);
+  lua_createtable(L, 0, 5);
+  lua_pushstring(L, SSL_get_version(s->ssl));
   lua_setfield(L, -2, "version");
-  const char *alpn = mbedtls_ssl_get_alpn_protocol(&s->ssl);
-  if (alpn != NULL) {
-    lua_pushstring(L, alpn);
+  const char *group = SSL_get_group_name(SSL_get_group_id(s->ssl));
+  if (group != NULL) {
+    lua_pushstring(L, group);
+    lua_setfield(L, -2, "group");
+  }
+  const uint8_t *alpn = NULL;
+  unsigned alpn_size = 0;
+  SSL_get0_alpn_selected(s->ssl, &alpn, &alpn_size);
+  if (alpn != NULL && alpn_size > 0) {
+    lua_pushlstring(L, (const char *)alpn, alpn_size);
     lua_setfield(L, -2, "alpn");
   }
   if (s->name_size > 0) {
     lua_pushlstring(L, s->name, s->name_size);
     lua_setfield(L, -2, "server_name");
   }
-  const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&s->ssl);
-  if (peer != NULL && peer->raw.len > 0) {
-    push_peer(L, s, peer);
+  /* The session holds the certificate, and the session is argument 1. */
+  X509 *peer = SSL_get0_peer_certificate(s->ssl);
+  if (peer != NULL) {
+    g->resource = X509_get_ext_d2i(peer, NID_subject_alt_name, NULL, NULL);
+    ERR_clear_error();
+    push_peer(L, s, peer, g->resource);
     lua_setfield(L, -2, "peer");
   }
   return 1;
@@ -904,7 +1183,8 @@ static int session_info (lua_State *L) {
 static void session_release (struct session *s) {
   if (s->live) {
     s->live = false;
-    mbedtls_ssl_free(&s->ssl);
+    SSL_free(s->ssl);
+    s->ssl = NULL;
   }
 }
 

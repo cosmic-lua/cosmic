@@ -54,9 +54,6 @@
 #include <openssl/sha.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
-/* Only for cosmic_roots_distrust_mbedtls, core/tls.c's until it moves to
- * AWS-LC. */
-#include <mbedtls/x509_crt.h>
 
 #include "fail.h"
 #include "fault.h"
@@ -1153,8 +1150,7 @@ static void word_name (X509_NAME *name, char *out, size_t size) {
  *   when `top` trusts no server certificate issued after a date and this
  *   one's notBefore is past it. A root the server presents as its own
  *   certificate is its own `top`, and held to its own date (AWS-LC
- *   refuses a root as no server's certificate first, by its key usage;
- *   core/tls.c's Mbed TLS asks of it all the same). */
+ *   refuses a root as no server's certificate first, by its key usage). */
 static int distrust_verdict (X509 *crt, int depth, const struct distrusted *top,
                              struct cosmic_distrust_note *note) {
   if (revoked_count > 0 && is_revoked(crt)) {
@@ -1198,32 +1194,6 @@ bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *no
   if (error == 0) return false;
   X509_STORE_CTX_set_error(ctx, error);
   return true;
-}
-
-/* The root of the chain core/tls.c's mbedtls handshake verifies, when it
- * is one of `distrusted`: met first, since mbedtls's verify callback is
- * called root first, and held until the server's own certificate ends
- * the chain. */
-static const struct distrusted *chain_root;
-
-uint32_t cosmic_roots_distrust_mbedtls (const mbedtls_x509_crt *crt, int depth,
-                                        struct cosmic_distrust_note *note) {
-  X509 *x = read_der(crt->raw.p, crt->raw.len);
-  /* mbedtls read it and AWS-LC cannot: refused, as one neither can. */
-  if (x == NULL) return MBEDTLS_X509_BADCERT_OTHER;
-  const struct distrusted *met = distrusted_of(x);
-  const struct distrusted *top = NULL;
-  if (depth > 0) {
-    if (met != NULL) chain_root = met;
-  } else {
-    top = met != NULL ? met : chain_root;
-    chain_root = NULL;
-  }
-  int error = distrust_verdict(x, depth, top, note);
-  X509_free(x);
-  if (error == X509_V_ERR_CERT_REVOKED) return MBEDTLS_X509_BADCERT_REVOKED;
-  if (error != 0) return MBEDTLS_X509_BADCERT_OTHER;
-  return 0;
 }
 
 /* The transfer whose handshake `easy` is, or NULL. */

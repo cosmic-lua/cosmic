@@ -2155,9 +2155,9 @@ fn vendorLibraries(
             "drivers/builtin/src/block_cipher.c",
             // Big-number and elliptic-curve arithmetic for ECDH, ECDSA
             // and RSA, and HMAC-DRBG (deterministic ECDSA's nonce
-            // generator -- the only DRBG built, since everything else
-            // draws randomness from the OS through
-            // mbedtls_psa_external_get_random).
+            // generator -- the only DRBG built). Nothing in the core
+            // links Mbed TLS any more, and its external generator hook
+            // is defined nowhere, until Mbed TLS itself goes.
             "drivers/builtin/src/bignum.c",
             "drivers/builtin/src/bignum_core.c",
             "drivers/builtin/src/ecp.c",
