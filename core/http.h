@@ -5,6 +5,15 @@
 #include <stdint.h>
 
 #include <curl/curl.h>
+
+/* The TLS 1.2 cipher suites of core/tls.c and of curl: an ECDHE key
+ * exchange, so a later key leak opens no recording, and an AEAD cipher,
+ * AES-GCM or ChaCha20-Poly1305. AWS-LC's default adds static RSA and
+ * CBC. TLS 1.3 has its own list, all of it ECDHE and AEAD. */
+#define COSMIC_TLS12_CIPHERS                                                   \
+  "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"                 \
+  "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"                 \
+  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
 #include <openssl/x509.h>
 
 #include "lauxlib.h"
@@ -27,9 +36,9 @@ struct cosmic_distrust_note {
 };
 
 /* Asked by the verify callbacks of core/http.c (for curl) and of
- * core/tls.c of each certificate of a chain they verify, and meaningful
- * only at depth 0: whether OneCRL revokes a
- * certificate of the chain, or a Mozilla distrust date refuses its root.
+ * core/tls.c of each certificate of a chain they verify: whether OneCRL
+ * revokes that certificate, at any depth, or, at depth 0, a Mozilla
+ * distrust date refuses the chain's root.
  * When it refuses, it sets `ctx`'s error (X509_V_ERR_CERT_REVOKED or
  * X509_V_ERR_CERT_REJECTED), writes why to `note` and returns true.
  * Before the trust store is loaded (`roots` of cosmic.internal.http) it

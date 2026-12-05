@@ -409,6 +409,11 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
   }
   SSL_CTX_set_min_proto_version(c->ctx, TLS1_2_VERSION);
   SSL_CTX_set_max_proto_version(c->ctx, TLS1_3_VERSION);
+  if (!SSL_CTX_set_strict_cipher_list(c->ctx, COSMIC_TLS12_CIPHERS)) {
+    lua_pushnil(L);
+    push_error(L, "configuring");
+    return 2;
+  }
   /* No resumption, as before: a session is made whole each time. */
   SSL_CTX_set_options(c->ctx, SSL_OP_NO_TICKET);
   SSL_CTX_set_session_cache_mode(c->ctx, SSL_SESS_CACHE_OFF);

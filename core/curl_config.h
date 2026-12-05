@@ -115,7 +115,9 @@
  * curl's resolver. Without it curl falls back to a blocking
  * getaddrinfo() on the calling thread, stalling every transfer in the
  * multi handle for as long as a lookup takes. No CA bundle path: the
- * trust store reaches curl only as CURLOPT_CAINFO_BLOB (core/http.c). */
+ * trust store reaches curl as an X509_STORE that core/http.c's
+ * CURLOPT_SSL_CTX_FUNCTION puts on each connection's SSL_CTX, or as a
+ * transfer's own CURLOPT_CAINFO_BLOB. */
 #define USE_ARES 1
 #define USE_RESOLV_ARES 1
 #define USE_OPENSSL 1

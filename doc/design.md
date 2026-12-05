@@ -1578,7 +1578,11 @@ later addition that rewrites no bindings.
 AWS-LC, vendored whole and built by `build.zig` from its own source
 lists and its pre-generated assembly ([`build/aws_lc.zig`]), with no
 CMake. it serves TLS with post-quantum key exchange: its default groups
-put X25519MLKEM768 first. its libcrypto is C. its libssl is C++,
+put X25519MLKEM768 first. TLS 1.2, for both curl and [`core/tls.c`],
+is held to ECDHE with AES-GCM or ChaCha20-Poly1305
+(`COSMIC_TLS12_CIPHERS` in [`core/http.h`]): AWS-LC's default list also
+takes static RSA, which has no forward secrecy, and CBC. its libcrypto
+is C. its libssl is C++,
 compiled with no exceptions, RTTI or guarded statics, so no C++
 runtime is linked.
 
@@ -1998,6 +2002,7 @@ in [roadmap.md](roadmap.md).
 [`build/positions.tl`]: ../build/positions.tl
 [`build/sandbox_probe.tl`]: ../build/sandbox_probe.tl
 [`Child.start`]: ../cosmic/child/init.tl
+[`core/http.h`]: ../core/http.h
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
