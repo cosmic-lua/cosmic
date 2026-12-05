@@ -16,7 +16,7 @@ local MAX_LENGTH <const> = 300
 
 --- `scheme://authority` reduced to one spelling, or nil: an http or https
 --- scheme, a host of labels of letters, digits, dashes and underscores
---- (docker-compose names have them) joined by dots, none empty or starting or
+--- (docker-compose names have them) joined by dots, with one more dot at the end allowed, none empty or starting or
 --- ending in a dash (or a bracketed IP literal), an optional port from 1 to 65535, in lowercase, the scheme's
 --- default port dropped.
 local function reduce(scheme: string, authority: string): string?
@@ -30,7 +30,8 @@ local function reduce(scheme: string, authority: string): string?
   end
   if host == nil or host == "" then return nil end
   if host:sub(1, 1) ~= "[" then
-    for label in (host .. "."):gmatch("([^.]*)%.") do
+    -- One dot may end a name (`example.com.`): the root's, which a browser keeps in the origin.
+    for label in (host:gsub("(.)%.$", "%1") .. "."):gmatch("([^.]*)%.") do
       if label == "" or label:find("^%-") ~= nil or label:find("%-$") ~= nil then return nil end
     end
   end
