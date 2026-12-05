@@ -67,7 +67,13 @@
 --- of such a request must come from this origin, by the `Origin`, `Referer`
 --- and `Sec-Fetch-Site` headers, as [`cosmic.web.csrf`]'s Origin layer says
 --- (`same-site` counts as cross-site: the nodes of a tailnet share a
---- site); no token is needed, since the identity is not a cookie.
+--- site); no token is needed, since the identity is not a cookie. A safe
+--- request of such a request is 403 too where a page of another site sent
+--- it other than by navigating (an EventSource, a fetch, an embed), by
+--- `Sec-Fetch-Site` and `Sec-Fetch-Mode`, or by an `Origin` of another host
+--- where those are not sent: the identity goes with every request from
+--- the visitor's machine, so another site must not open an event stream
+--- as the visitor. A link from another site still opens the page.
 --- A request whose `X-Forwarded-For` (the last entry, which the daemon
 --- sets) is this node's own address has no identity, as a connection
 --- from it has none: the daemon names the node's owner then, though any
@@ -303,7 +309,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     if type(each) ~= "string" or each == "" then
       error("web: tailnet: hosts holds host names", 2)
     end
-    names[each:lower()] = true
+    names[(each:lower():gsub("(.)%.$", "%1"))] = true
   end
   -- Whether the Host a request with an identity was made to is a name of
   -- this node: DNS rebinding makes a name of another site reach it.
@@ -313,7 +319,8 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     if sent == nil then return false end
     local parsed = Request.parse_host(sent)
     if parsed == nil then return false end
-    local host = parsed.host
+    -- A name may end in the root's dot (`laptop.ts.net.`), which names the same host.
+    local host = parsed.host:gsub("(.)%.$", "%1")
     if host:sub(1, 1) == "[" or host:find("^%d+%.%d+%.%d+%.%d+$") ~= nil then return true end
     return host == "localhost" or names[host] == true or host:find(".", 1, true) == nil or
       host:find("%.ts%.net$") ~= nil
@@ -386,6 +393,23 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       if normal == nil or here == nil then return false end
       return normal:gsub("^https?://", "") == here:gsub("^https?://", "")
     end
+    -- Whether a page of another site sent `req` other than by navigating
+    -- the top document to it: a fetch, an EventSource, a frame or an embed,
+    -- which carries the visitor's identity, since that is the address it
+    -- comes from and no cookie a browser could withhold. Fetch metadata says
+    -- so: a `Sec-Fetch-Site` of another site (`same-site` too, as the nodes
+    -- of a tailnet share one) that is not a `navigate` of a `document`. A
+    -- browser that sends none sends `Origin` on a GET only from script, so
+    -- one of another host says the same.
+    local function cross_site(req: Types.Request): boolean
+      local site = req.headers["sec-fetch-site"]
+      if site == nil then return req.headers["origin"] ~= nil and not same_host(req) end
+      site = site:lower()
+      if site ~= "cross-site" and site ~= "same-site" then return false end
+      local mode = (req.headers["sec-fetch-mode"] or ""):lower()
+      local dest = (req.headers["sec-fetch-dest"] or ""):lower()
+      return mode ~= "navigate" or dest ~= "document"
+    end
     local inner = Csrf.middleware{ token = false, strict_same_site = true, exempt = same_host }(plain)
     return function(req: Types.Request): Types.Response
       local peer = req.raw.peer
@@ -430,6 +454,9 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       if identity ~= nil then
         if not host_ok(req) then
           return Response.problem(403, "this host name is not one of this node's")
+        end
+        if cross_site(req) then
+          return Response.problem(403, "a page of another site cannot act as this tailnet visitor")
         end
         req:set(IDENTITY, identity)
         return inner(req)

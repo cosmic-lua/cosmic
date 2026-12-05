@@ -137,10 +137,66 @@ local function test_a_cross_site_post_does_not_borrow_the_identity()
   assert(post({ origin = "null" }) == 403)
   assert(post({ ["sec-fetch-site"] = "cross-site" }) == 403)
   assert(post({ ["sec-fetch-site"] = "same-site" }) == 403)
-  assert(client:get("/", { peer = will, headers = { origin = "https://evil.example" } }).status == 200)
   local open = Web.test_client(app_of(seen, { whois = stand_in(seen), required = false }))
   assert(open:post("/act", { peer = Net.tcp("192.0.2.7", 1),
     headers = { origin = "https://evil.example" } }).status == 200, "no identity, nothing to borrow")
+end
+
+--- A page of another site cannot open an event stream or fetch as an
+--- identified peer, since the identity goes with every request of the
+--- visitor's machine: a safe request it sends other than by navigating is
+--- refused. A link from another site still opens the page, and a request
+--- from this origin, from the address bar or from no browser goes on.
+local function test_a_cross_site_get_does_not_borrow_the_identity()
+  local seen = new_seen()
+  local client = Web.test_client(app_of(seen, { whois = stand_in(seen) }))
+  local will = Net.tcp("100.64.0.2", 50123)
+  local function get(headers: {string:string}): integer
+    return client:get("/", { peer = will, headers = headers }).status
+  end
+  local function stream(site: string): {string:string}
+    return { origin = "https://evil.example", accept = "text/event-stream", ["sec-fetch-site"] = site,
+      ["sec-fetch-mode"] = "cors", ["sec-fetch-dest"] = "empty" }
+  end
+  local refused = client:get("/", { peer = will, headers = stream("cross-site") })
+  assert(refused.status == 403 and refused.body:find("another site", 1, true) ~= nil, refused.body)
+  assert(get(stream("same-site")) == 403, "another node of the tailnet is another site")
+  assert(get({ ["sec-fetch-site"] = "cross-site", ["sec-fetch-mode"] = "no-cors", ["sec-fetch-dest"] = "image" }) == 403)
+  for _, dest in ipairs({ "embed", "iframe", "frame" }) do
+    assert(get({ ["sec-fetch-site"] = "Cross-Site", ["sec-fetch-mode"] = "NAVIGATE", ["sec-fetch-dest"] = dest }) == 403,
+      "a page of another site framing this one: " .. dest)
+  end
+  assert(get({ ["sec-fetch-site"] = "same-site", ["sec-fetch-mode"] = "navigate", ["sec-fetch-dest"] = "document" }) ==
+      200, "a link from another node")
+  assert(get({ origin = "https://evil.example" }) == 403, "an older browser's script sends Origin alone")
+  assert(get({ origin = "null" }) == 403)
+  assert(get({ ["sec-fetch-site"] = "cross-site", ["sec-fetch-mode"] = "navigate", ["sec-fetch-dest"] = "document" }) ==
+      200, "a link from another site")
+  assert(get({ ["sec-fetch-site"] = "none", ["sec-fetch-mode"] = "navigate" }) == 200, "the address bar")
+  assert(get({ ["sec-fetch-site"] = "same-origin", ["sec-fetch-mode"] = "cors", origin = "https://testserver" }) == 200)
+  assert(get({ origin = "https://testserver" }) == 200, "Serve's https")
+  assert(get({}) == 200, "no browser")
+  local open = Web.test_client(app_of(seen, { whois = stand_in(seen), required = false }))
+  local anonymous = open:get("/", { peer = Net.tcp("192.0.2.7", 1), headers = stream("cross-site") })
+  assert(anonymous.status == 200 and anonymous.body == "nobody", "no identity, nothing to borrow")
+end
+
+--- A name that ends in the root's dot is the same name, for the Host and
+--- for the Origin of an unsafe request made to it.
+local function test_a_trailing_dot_names_the_same_host()
+  local seen = new_seen()
+  local client = Web.test_client(app_of(seen, { whois = stand_in(seen), hosts = { "wiki.example.com", "docs.example.com." } }))
+  local will = Net.tcp("100.64.0.2", 50123)
+  for _, host in ipairs({ "laptop.tail1234.ts.net.", "laptop.tail1234.ts.net.:8080", "laptop.", "wiki.example.com.",
+      "docs.example.com" }) do
+    assert(client:get("/", { peer = will, headers = { host = host } }).status == 200, host)
+  end
+  assert(client:get("/", { peer = will, headers = { host = "evil.example." } }).status == 403)
+  local host = "laptop.tail1234.ts.net."
+  assert(client:post("/act", { peer = will, headers = { host = host, origin = "https://" .. host,
+    ["sec-fetch-site"] = "same-origin" } }).status == 200)
+  assert(client:post("/act", { peer = will, headers = { host = host, origin = "https://laptop.tail1234.ts.net",
+    ["sec-fetch-site"] = "same-origin" } }).status == 403, "without the dot is another origin")
 end
 
 --- An address that is no peer's is refused, unless `required` is false;

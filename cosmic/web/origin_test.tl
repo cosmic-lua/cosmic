@@ -18,6 +18,14 @@ local function test_a_host_may_have_underscores_and_inner_dashes()
   assert(Origin.of_url("http://my_app:8080/x") == "http://my_app:8080")
 end
 
+--- A name may end in the root's dot, as a browser keeps it: another origin than the one without it.
+local function test_a_name_may_end_in_the_roots_dot()
+  assert(Origin.normalize("https://Laptop.ts.net.") == "https://laptop.ts.net.")
+  assert(Origin.normalize("https://laptop.ts.net.:8443") == "https://laptop.ts.net.:8443")
+  assert(Origin.of_url("https://laptop.ts.net./x") == "https://laptop.ts.net.")
+  assert(Origin.normalize("https://laptop.ts.net.") ~= Origin.normalize("https://laptop.ts.net"))
+end
+
 local function test_what_is_no_origin_is_nil()
   for _, text in ipairs({ "", "null", "example.com", "//example.com", "ftp://example.com", "file:///x",
       "javascript://example.com", "https://", "https://example.com/", "https://example.com/x",
@@ -25,7 +33,7 @@ local function test_what_is_no_origin_is_nil()
       "https://example.com:", "https://example.com:0", "https://example.com:65536", "https://example.com:x",
       "https://exa mple.com", "https://example.com, https://evil.example",
       "https://[::1", "https://example.com\r\n", "https://..", "https://-.", "https://a..b",
-      "https://.example.com", "https://example.com.", "https://-a.com", "https://a-.com", "https://a.-b.com", ("https://" .. ("a"):rep(400)) }) do
+      "https://.example.com", "https://example.com..", "https://.", "https://-a.com", "https://a-.com", "https://a.-b.com", ("https://" .. ("a"):rep(400)) }) do
     assert(Origin.normalize(text) == nil, "accepted " .. text)
   end
 end
