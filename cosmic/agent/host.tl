@@ -26,8 +26,8 @@
 ---     for _, found in ipairs(Host.search("open issues").found) do print(found.server, found.name, found.about) end
 ---     print(Host.describe("github", "list_issues"))
 ---
---- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.servers`] names the servers, [`Host.tools`]
---- lists a server's tools, and [`Host.mcp`] calls one with any arguments, returning what the server sent.
+--- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.tools`] lists a server's tools, and
+--- [`Host.tool`] calls one with any arguments.
 ---
 --- [`Host.modules`] lists the modules a snippet may require, and [`Host.docs`] prints the docs of one, or of a
 --- function, as `cosmic docs` does: both read this binary's docs, with no call to the agent.
@@ -110,7 +110,7 @@ local record Host
     server: string
     --- Its name in that module.
     name: string
-    --- Its name as the server lists it, which [`Host.describe`] and [`Host.mcp`] take.
+    --- Its name as the server lists it, which [`Host.describe`] and [`Host.tool`] take.
     tool: string
     --- The start of its description, on one line.
     about: string
@@ -896,25 +896,9 @@ function Host.use(name: string, input?: {string: Json.Value}): string
   return answer
 end
 
---- The MCP servers the agent was given: each one's `name`, `reached`, and `description` where the config gives
---- one; none where it was given none. Raises where it fails, as "host: ...".
-function Host.servers(): {{string: Json.Value}}
-  local value, why = servers_of()
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
 --- The tools the MCP server `server` offers, as it lists them; the first call to a server starts it. Raises where it fails, as "host: ...".
 function Host.tools(server: string): {{string: Json.Value}}
   local value, why = tools_of(server)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
---- What the MCP server `server` replied for the tool `tool` called with `arguments`, as the server sent it:
---- `content`, `structuredContent` and `isError`. Raises where it fails, as "host: ...".
-function Host.mcp(server: string, tool: string, arguments?: {string: Json.Value}): {string: Json.Value}
-  local value, why = mcp_of(server, tool, arguments)
   if value == nil then error(tostring(why), 2) end
   return value
 end
