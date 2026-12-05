@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const aws_lc_files = @import("build/aws_lc.zig");
 
 /// [`bin/zig.pin`], read at comptime so that it is the one place that names
 /// the pinned version.
@@ -786,6 +787,7 @@ pub fn build(b: *std.Build) void {
     const expat = patched(b, trees, "expat");
     const sha1dc = patched(b, trees, "sha1dc");
     const mimalloc = patched(b, trees, "mimalloc");
+    const aws_lc = patched(b, trees, "aws-lc");
 
     // The patched copies land in the build directory's vendor/.
     const vendored = b.step("vendor", "write the patched vendor trees");
@@ -802,6 +804,7 @@ pub fn build(b: *std.Build) void {
         .{ "simdutf", simdutf },
         .{ "sha1dc", sha1dc },
         .{ "mimalloc", mimalloc },
+        .{ "aws-lc", aws_lc },
     }) |pair| {
         const install = b.addInstallDirectory(.{
             .source_dir = pair[1],
@@ -980,7 +983,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .debug,
         }),
     });
-    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .mbedtls = mbedtls, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .config = config };
+    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .mbedtls = mbedtls, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .aws_lc = aws_lc, .config = config };
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
@@ -1607,6 +1610,9 @@ const Sources = struct {
     sha1dc: std.Build.LazyPath,
     /// mimalloc, the Linux cores' malloc ([`vendorLibraries`]).
     mimalloc: std.Build.LazyPath,
+    /// AWS-LC, the TLS library with post-quantum key exchange that is to
+    /// take mbedtls's place ([`vendorLibraries`]).
+    aws_lc: std.Build.LazyPath,
     /// The configuration headers the libraries read from core/, copied
     /// into the zig cache (see the head of `build`).
     config: ConfigHeaders,
@@ -2268,6 +2274,70 @@ fn vendorLibraries(
         .flags = &curl_flags,
     });
 
+    // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
+    // the archives in order finds libssl's references in the next one.
+    // No core links them yet ([`unlinked_vendor_libraries`]); they are
+    // compiled and bundled now so the switch from mbedtls does not wait
+    // on a prerelease. The files and flags are AWS-LC's own CMake build's
+    // (build/aws_lc.zig). CPU jitter entropy is off: the kernel's
+    // getrandom() or the system's entropy seeds the DRBG, as it does for
+    // every other caller. S2N_BN_HIDE_SYMBOLS
+    // keeps s2n-bignum's functions hidden; CMake sets it on the FIPS module
+    // and the assembly, and on the rest it changes nothing.
+    // libssl is C++, compiled with no exceptions, RTTI or guarded statics,
+    // so no C++ runtime is linked: `link_libcpp` on a static library adds
+    // libc++'s headers and links nothing.
+    const aws_lc = sources.aws_lc;
+    const aws_lc_linux = target.result.os.tag == .linux;
+    const aws_lc_defines = [_][]const u8{
+        "-DBORINGSSL_IMPLEMENTATION",   "-DBORINGSSL_RELEASE_BUILD",
+        "-DDISABLE_CPU_JITTER_ENTROPY", "-DS2N_BN_HIDE_SYMBOLS",
+        "-DAWS_LC_STDALIGN_AVAILABLE",  "-DAWS_LC_BUILTIN_SWAP_SUPPORTED",
+        "-DNDEBUG",                     debug_dir,
+        "-fno-common",                  "-fvisibility=hidden",
+    };
+    const aws_lc_c = [_][]const u8{"-std=gnu11"} ++ aws_lc_defines;
+    const aws_lc_c_linux = aws_lc_c ++ [_][]const u8{ "-DHAVE_LINUX_RANDOM_H", "-D_XOPEN_SOURCE=700" };
+    const aws_lc_cc = [_][]const u8{ "-std=gnu++11", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics" } ++ aws_lc_defines;
+    const aws_lc_cc_linux = aws_lc_cc ++ [_][]const u8{"-DHAVE_LINUX_RANDOM_H"};
+    const aws_lc_asm = [_][]const u8{
+        "-DBORINGSSL_IMPLEMENTATION", "-DBORINGSSL_RELEASE_BUILD",
+        "-DS2N_BN_HIDE_SYMBOLS",      "-DNDEBUG",
+        "-Wa,--noexecstack",
+    };
+    const aws_lc_includes = [_]std.Build.LazyPath{
+        aws_lc.path(b, "include"),
+        aws_lc.path(b, "third_party/s2n-bignum/s2n-bignum-imported/include"),
+    };
+    const aws_lc_ssl = vendorPart(b, &libraries, configuration, target, "aws-lc-ssl", &aws_lc_includes);
+    aws_lc_ssl.link_libcpp = true;
+    aws_lc_ssl.addCSourceFiles(.{
+        .root = aws_lc,
+        .files = &aws_lc_files.ssl_cc,
+        .language = .cpp,
+        .flags = if (aws_lc_linux) &aws_lc_cc_linux else &aws_lc_cc,
+    });
+    aws_lc_ssl.addCSourceFiles(.{
+        .root = aws_lc,
+        .files = &aws_lc_files.ssl_c,
+        .flags = if (aws_lc_linux) &aws_lc_c_linux else &aws_lc_c,
+    });
+    const aws_lc_crypto = vendorPart(b, &libraries, configuration, target, "aws-lc-crypto", &aws_lc_includes);
+    aws_lc_crypto.addCSourceFiles(.{
+        .root = aws_lc,
+        .files = &aws_lc_files.crypto_c,
+        .flags = if (aws_lc_linux) &aws_lc_c_linux else &aws_lc_c,
+    });
+    aws_lc_crypto.addCSourceFiles(.{
+        .root = aws_lc,
+        .files = switch (target.result.cpu.arch) {
+            .x86_64 => &aws_lc_files.x86_64_linux_asm,
+            .aarch64 => if (aws_lc_linux) &aws_lc_files.aarch64_linux_asm else &aws_lc_files.aarch64_macos_asm,
+            else => @panic("build.zig: no AWS-LC assembly for this architecture"),
+        },
+        .flags = &aws_lc_asm,
+    });
+
     // mimalloc is a Linux core's malloc. zig 0.17's libc allocates from
     // power-of-two size classes whose 64 KiB slabs it never unmaps, and
     // never reuses one class's free memory for another, so a process's
@@ -2310,10 +2380,26 @@ fn vendorLibraries(
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (build/vendor_libs.tl).
 const vendor_library_names = [_][]const u8{
-    "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua",   "miniz", "sha1dc",
-    "nanopb", "monocypher", "bzip2",  "xz",      "zstd",  "mbedtls", "cares", "curl",
-    "mimalloc",
+    "sqlite",     "sqlite-ext",    "yyjson",   "simdutf", "expat", "lua",     "miniz", "sha1dc",
+    "nanopb",     "monocypher",    "bzip2",    "xz",      "zstd",  "mbedtls", "cares", "curl",
+    "aws-lc-ssl", "aws-lc-crypto", "mimalloc",
 };
+
+/// The vendored libraries [`vendorLibraries`] compiles and a prerelease
+/// bundles but no core links yet: AWS-LC, until it takes mbedtls's place.
+/// The checked core, which links its libraries from source, compiles
+/// none of them. build/dispatched_features_test.tl leaves a tree whose
+/// libraries are all named here unaudited, and audits it once they are
+/// not.
+const unlinked_vendor_libraries = [_][]const u8{ "aws-lc-ssl", "aws-lc-crypto" };
+
+/// Whether `name` is one of [`unlinked_vendor_libraries`].
+fn unlinked(name: []const u8) bool {
+    for (unlinked_vendor_libraries) |each| {
+        if (std.mem.eql(u8, each, name)) return true;
+    }
+    return false;
+}
 
 /// The archive of each library of `compiles`, in order.
 fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const std.Build.LazyPath {
@@ -2483,7 +2569,9 @@ fn core(
     mod.addIncludePath(sources.config.mbedtls);
     // As archives, not `linkLibrary`, which would add each library's (empty)
     // tree of installed headers to the include path of every file here.
-    for (vendor) |library| mod.addObjectFile(library);
+    for (vendor, vendor_library_names) |library, name| {
+        if (!unlinked(name)) mod.addObjectFile(library);
+    }
 
     // The core sees the library through the same configuration it was
     // built with, or the headers would describe another library.

@@ -68,10 +68,11 @@ end
 --- A tree with each of the key's inputs, and its manifest.
 local function tree(tmp: string): string, string
   local root = tmp .. "/tree"
-  for _, dir in ipairs({ "/bin", "/core", "/patch/zig-lib/std" }) do
+  for _, dir in ipairs({ "/bin", "/build", "/core", "/patch/zig-lib/std" }) do
     assert(Fs.mkdirs(root .. dir))
   end
   assert(Fs.write(root .. "/build.zig", "build"))
+  assert(Fs.write(root .. "/build/aws_lc.zig", "sources"))
   assert(Fs.write(root .. "/build.zig.zon", "zon"))
   assert(Fs.write(root .. "/bin/zig.pin", "zig"))
   assert(Fs.write(root .. "/core/config.h", "#define A 1\n"))
@@ -85,8 +86,8 @@ local function tree(tmp: string): string, string
   return root, table.concat(lines)
 end
 
---- The key moves with a configuration header, a patched tree, build.zig
---- and the zig library's patches, and stands across an edit of the core's
+--- The key moves with a configuration header, a patched tree, build.zig,
+--- AWS-LC's file lists and the zig library's patches, and stands across an edit of the core's
 --- own C or Teal, which the libraries are not compiled from.
 local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   local root, manifest = tree(tmp)
@@ -106,6 +107,8 @@ local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   moves("a patched tree")
   assert(Fs.write(root .. "/build.zig", "build 2"))
   moves("build.zig")
+  assert(Fs.write(root .. "/build/aws_lc.zig", "sources 2"))
+  moves("AWS-LC's file lists")
   assert(Fs.write(root .. "/patch/zig-lib/std/x.zig.patch", "patch 2"))
   moves("a zig library patch")
   local missing, why = VendorLibs.key(root, (manifest:gsub("curl\t[^\n]*\n", "")))

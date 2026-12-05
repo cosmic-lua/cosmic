@@ -4,6 +4,7 @@
     .fingerprint = 0x7dc18bc63c9015c4,
     .paths = .{
         "build.zig",
+        "build/aws_lc.zig",
         "build.zig.zon",
         "core",
         "vendor",

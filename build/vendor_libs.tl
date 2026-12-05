@@ -43,7 +43,8 @@
 --- under core/ but its own C and Teal (the configuration headers the
 --- libraries read, and core/simd_base64.cpp, which simdutf's compiles);
 --- patch/zig-lib/, which changes zig's library; build.zig, which holds
---- the flags; build.zig.zon; and bin/zig.pin, the compiler. A tree that
+--- the flags, and build/aws_lc.zig, AWS-LC's file lists;
+--- build.zig.zon; and bin/zig.pin, the compiler. A tree that
 --- differs in any of them compiles the libraries, as it did before.
 ---
 --- Like [`build/zig.tl`], which runs it, this runs standalone, against
@@ -92,9 +93,9 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
-  "nanopb", "monocypher", "bzip2", "xz", "zstd", "mbedtls", "cares", "curl", "mimalloc" }
+  "nanopb", "monocypher", "bzip2", "xz", "zstd", "mbedtls", "cares", "curl", "aws-lc-ssl", "aws-lc-crypto", "mimalloc" }
 
-VendorLibs.trees = { "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz", "monocypher", "nanopb",
+VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mbedtls", "mimalloc", "miniz", "monocypher", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
@@ -148,7 +149,7 @@ function VendorLibs.key(root: string, manifest: string): string?, string
     if dir == nil then return nil, "the manifest names no patched " .. tree end
     lines[#lines + 1] = "tree " .. dir
   end
-  local files: mut {string} = { "build.zig", "build.zig.zon", "bin/zig.pin" }
+  local files: mut {string} = { "build.zig", "build/aws_lc.zig", "build.zig.zon", "bin/zig.pin" }
   for _, under in ipairs({ "core", "patch/zig-lib" }) do
     local walked, trouble = Fs.walk(root .. "/" .. under)
     if walked == nil then return nil, under .. ": " .. tostring(trouble) end
