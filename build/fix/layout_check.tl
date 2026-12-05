@@ -172,10 +172,15 @@ local function flags_of(source: string): {Flag}, {Flag}
   local comments: mut {Flag} = {}
   -- Whether the operand after an operator that begins a line is to take its break.
   local owed = false
+  -- The first item the layout keeps: a `;` before it is no part of the tree, and the layout deletes it.
+  local lead = 1
+  while items[lead] ~= nil and items[lead].kind == "token" and items[lead].text == ";" do
+    lead = lead + 1
+  end
   for i, item in ipairs(items) do
     -- The end of the file is left out: whether a final break precedes it is the file's last newline. So are the
-    -- breaks before the first item, which are dropped unless a `#!` line comes first.
-    if item.kind ~= "eof" and (i > 1 or stream.shebang ~= nil) then
+    -- breaks before the first item kept, which are dropped unless a `#!` line comes first.
+    if item.kind ~= "eof" and (i > lead or stream.shebang ~= nil) then
       local breaks = (item.newlines > 0 and moved[i] ~= true) or (owed and item.kind == "token")
       local flag = (if breaks then "n" else "-" end) .. (if item.blank then "b" else "-" end)
       if item.kind == "comment" then
