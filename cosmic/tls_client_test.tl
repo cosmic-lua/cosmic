@@ -41,10 +41,10 @@ local function trusting(opts?: Tls.ClientOptions): Tls.Client
 end
 
 --- Serves `pair` over TLS at a port of 127.0.0.1, with ALPN offering
---- "h2" and "http/1.1", replying on each connection with the version
---- and ALPN protocol its handshake settled and then what it sent,
---- until it ends; runs `body` with the port in a task of the server's
---- run, and stops the server once it returns.
+--- "h2" and "http/1.1", replying on each connection with the version,
+--- key exchange group and ALPN protocol its handshake settled and then
+--- what it sent, until it ends; runs `body` with the port in a task of
+--- the server's run, and stops the server once it returns.
 local function served(pair: Tls.Pair, body: function(port: integer))
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -53,7 +53,8 @@ local function served(pair: Tls.Pair, body: function(port: integer))
     serve = function(conn: Net.Conn)
       if not conn:handshake() then return end
       local info = assert(conn:tls())
-      local _, _ = conn:write(info.version .. " " .. (info.alpn or "-") .. " " .. (info.server_name or "-") .. "\n")
+      local _, _ = conn:write(info.version .. " " .. (info.group or "-") .. " " .. (info.alpn or "-") .. " " ..
+          (info.server_name or "-") .. "\n")
       while true do
         local data, _ = conn:read()
         if data == nil or data == false then return end
@@ -85,9 +86,10 @@ local function test_a_client_verifies_the_chain_and_the_name()
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port),
       { tls = trusting({ alpn = { "http/1.1" } }), server_name = "localhost" }))
     local said = round_trip(conn, "hello\n")
-    assert(said == "TLSv1.3 http/1.1 localhost\nhello\n", said)
+    assert(said == "TLSv1.3 X25519MLKEM768 http/1.1 localhost\nhello\n", said)
     local info = assert(conn:tls())
     assert(info.version == "TLSv1.3" and info.alpn == "http/1.1" and info.server_name == "localhost")
+    assert(info.group == "X25519MLKEM768", tostring(info.group))
     local peer = assert(info.peer)
     assert(peer.verified, "verified")
     assert(peer.subject == "CN=localhost", peer.subject)
@@ -105,7 +107,7 @@ local function test_a_wildcard_name_verifies_and_another_does_not()
   served(A, function(port: integer)
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port),
       { tls = trusting(), server_name = "www.a.test" }))
-    assert(round_trip(conn, "x") == "TLSv1.3 - www.a.test\nx")
+    assert(round_trip(conn, "x") == "TLSv1.3 X25519MLKEM768 - www.a.test\nx")
     local none, why = Net.connect(Net.tcp("127.0.0.1", port), { tls = trusting(), server_name = "b.test" })
     assert(none == nil and tostring(why):find("is not trusted", 1, true) ~= nil and
         tostring(why):find("does not match", 1, true) ~= nil, why)
@@ -117,7 +119,7 @@ local function test_an_ip_address_is_verified_against_the_certificates_own()
     -- No name: the address's host is verified against b.pem's IP SAN.
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { tls = trusting() }))
     -- An address is sent as no name, so the server saw none.
-    assert(round_trip(conn, "x") == "TLSv1.3 - -\nx")
+    assert(round_trip(conn, "x") == "TLSv1.3 X25519MLKEM768 - -\nx")
     local info = assert(conn:tls())
     local peer = assert(info.peer)
     assert(info.server_name == "127.0.0.1" and peer.addresses[1] == "127.0.0.1" and peer.names[1] == "b.test")
@@ -142,7 +144,7 @@ local function test_a_client_that_verifies_nothing_takes_what_it_is_given()
   served(A, function(port: integer)
     local client = assert(Tls.client({ verify = false }))
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { tls = client }))
-    assert(round_trip(conn, "x") == "TLSv1.3 - -\nx")
+    assert(round_trip(conn, "x") == "TLSv1.3 X25519MLKEM768 - -\nx")
     local peer = assert(assert(conn:tls()).peer)
     assert(not peer.verified and peer.subject == "CN=localhost")
   end)
@@ -156,7 +158,7 @@ local function test_a_pin_is_held_to_with_or_without_a_chain()
     local other = "sha256//" .. string.rep("A", 43) .. "="
     local pinned <close> = assert(Net.connect(Net.tcp("127.0.0.1", port),
       { tls = assert(Tls.client({ verify = false, pin = { other, pin } })) }))
-    assert(round_trip(pinned, "x") == "TLSv1.3 - -\nx")
+    assert(round_trip(pinned, "x") == "TLSv1.3 X25519MLKEM768 - -\nx")
     local none, why = Net.connect(Net.tcp("127.0.0.1", port),
       { tls = trusting({ pin = other }), server_name = "localhost" })
     assert(none == nil and tostring(why):find("the server's key is none of the pinned ones: it is " .. pin, 1, true) ~= nil, why)
