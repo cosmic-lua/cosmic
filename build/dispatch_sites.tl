@@ -154,8 +154,8 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "0a7bc08c8d58d6f3", reads = {} },
-  ["core/syscalls.h"] = { lines = "297b223c6bbcbc65", reads = {} },
+  ["core/syscalls.c"] = { lines = "be3b2d5473f3fd76", reads = {} },
+  ["core/syscalls.h"] = { lines = "1d8faeee072d437f", reads = {} },
   ["core/cpu_features_test.tl"] = { lines = "7eba1f2265c5c868", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
   -- forms) and AVX encodings, by cpuid leaf 7, where cpuid leaf 1's
