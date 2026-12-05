@@ -1671,8 +1671,8 @@ local function test_each_kind_of_run_has_its_legs()
       "format('{0}part-{1}-', steps.names.outputs.vendor, steps.names.outputs.core)))", 1, true) ~= nil,
     "a leg whose assemble failed after its boot saves no zig build outputs, or saves them again on every red run: " ..
       tostring(zig_save["if"]))
-  assert(tostring(with_of(zig_save)["key"]):find("|| steps.assemble.outcome == 'failure' && format('{0}part-", 1, true)
-      ~= nil, "a failed assemble's zig build outputs are saved as the leg's whole entry")
+  assert(tostring(with_of(zig_save)["key"]):find("|| steps.assemble.outcome == 'failure' && format('{0}part-", 1, true) ~=
+      nil, "a failed assemble's zig build outputs are saved as the leg's whole entry")
   local zig_restore = step_named(job_of(ci_workflow().jobs, "platform").steps, "restore zig build outputs")
   local restore_keys = tostring(with_of(zig_restore)["restore-keys"])
   local whole_at = restore_keys:find("}}full-${{ steps.names.outputs.core }}-", 1, true)
