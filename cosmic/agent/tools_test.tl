@@ -106,7 +106,7 @@ local function test_the_definitions_mark_the_cache_and_name_host_bash_with_comma
   assert(marks == 1 and shown:find('"cache_control":{"type":"ephemeral"},"description":"Run', 1, true) ~= nil, shown)
   assert(shown:find("Host.bash", 1, true) == nil, shown)
   assert(assert(Json.encode(Tools.definitions(Tools.all(), true))):find("Host.bash", 1, true) ~= nil)
-  -- The two texts differ only by Host.bash's part of its bullet.
+  -- The two texts differ only by Host.bash's bullet.
   local full = assert(Json.encode(Tools.definitions(Tools.all(), true)))
-  assert(full:gsub("Host%.bash%(command%) %-> {output, ok, code}; ", "") == shown, full)
+  assert(full:gsub("%- Host%.bash%(command%) %-> {output, ok, code}%.\\n", "") == shown, full)
 end
