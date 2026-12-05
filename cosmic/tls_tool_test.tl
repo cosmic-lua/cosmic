@@ -77,12 +77,14 @@ local function fetched(tmp: string, port: integer, hosts: {string}): string
   return assert(result.stdout)
 end
 
---- The version the handshake settled and the name the client asked
---- for, as a handler sees them.
+--- The version and key exchange group the handshake settled and the
+--- name the client asked for, as a handler sees them. The group shows
+--- that cosmic.http's client offers X25519MLKEM768 first, as the
+--- server does, so the two agree on post-quantum key exchange.
 local function settled(req: Server.Request): Server.Reply
   local tls = req.tls
   if tls == nil then return { status = 500, body = "in the clear" } end
-  return { status = 200, body = tls.version .. " " .. (tls.server_name or "-") }
+  return { status = 200, body = tls.version .. " " .. (tls.group or "-") .. " " .. (tls.server_name or "-") }
 end
 
 --- A client naming `localhost` is served the second pair, the one whose
@@ -110,7 +112,7 @@ local function test_the_name_a_client_asks_for_chooses_the_pair_and_an_rsa_key_s
   end
   local got = table.concat(said, "\n")
   -- cosmic.http names no IP address as the host, as RFC 6066 has it.
-  assert(got == "200 TLSv1.3 localhost\n200 TLSv1.3 -", got)
+  assert(got == "200 TLSv1.3 X25519MLKEM768 localhost\n200 TLSv1.3 X25519MLKEM768 -", got)
 end
 
 --- With the one pair, a client of 127.0.0.1 is served it too, and
@@ -136,7 +138,7 @@ local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_i
   })
   -- The server's alert, or nothing: never an HTTP reply.
   assert(clear:find("HTTP/", 1, true) == nil, clear)
-  assert(said:find("^failed: [^\n]*no alternative certificate subject name matches target IPv4 address[^\n]*\n200 TLSv1.3 localhost$") ~= nil, said)
+  assert(said:find("^failed: [^\n]*no alternative certificate subject name matches target IPv4 address[^\n]*\n200 TLSv1.3 X25519MLKEM768 localhost$") ~= nil, said)
 end
 
 --- A source that fails fails the serve before it listens, saying why.
