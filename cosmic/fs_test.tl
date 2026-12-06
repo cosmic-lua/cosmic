@@ -807,6 +807,55 @@ local function test_copy_tree_keeps_bytes_modes_times_and_links(tmp: string)
   assert(sys.chmod(from .. "/sub", 0x1ed) and sys.chmod(to .. "/sub", 0x1ed))
 end
 
+--- Names of one file in the tree are names of one file in the copy, a
+--- file apart from its source's; a file with one name, beside them, is
+--- a file of its own.
+local function test_copy_tree_keeps_hard_links_as_links(tmp: string)
+  local from = tmp .. "/from"
+  assert(Fs.mkdirs(from .. "/sub"))
+  assert(Fs.write(from .. "/one", "shared"))
+  assert(sys.chmod(from .. "/one", 0x1a4))
+  assert(sys.link(from .. "/one", from .. "/sub/two"))
+  assert(sys.link(from .. "/one", from .. "/three"))
+  assert(Fs.write(from .. "/alone", "alone"))
+  local to = tmp .. "/to"
+  local copied, trouble = Fs.copy_tree(from, to)
+  assert(copied, tostring(trouble))
+  local one, two, three = assert(sys.lstat(to .. "/one")), assert(sys.lstat(to .. "/sub/two")),
+    assert(sys.lstat(to .. "/three"))
+  assert(one.ino == two.ino and one.ino == three.ino and one.nlink == 3, "the names were copied apart")
+  assert(one.ino ~= assert(sys.lstat(from .. "/one")).ino, "the copy is the source")
+  assert(one.mode & 0xfff == 0x1a4 and assert(Fs.read(to .. "/three")) == "shared")
+  assert(assert(sys.lstat(to .. "/alone")).nlink == 1)
+end
+
+--- A copy made by root keeps each entry's owner and group, a symbolic
+--- link's own among them; one made by another user is that user's.
+local function test_copy_tree_keeps_the_owner_as_root(tmp: string)
+  local from = tmp .. "/from"
+  assert(Fs.mkdirs(from .. "/sub"))
+  assert(Fs.write(from .. "/sub/file", "f"))
+  assert(Fs.symlink("file", from .. "/sub/link"))
+  -- Root of a user namespace that maps no other id gives none away.
+  local root = sys.geteuid() == 0 and sys.lchown(from .. "/sub", 4242, 4343) == true
+  if root then
+    for _, path in ipairs({ from .. "/sub/file", from .. "/sub/link" }) do
+      assert(sys.lchown(path, 4242, 4343))
+    end
+  end
+  local copied, trouble = Fs.copy_tree(from, tmp .. "/to")
+  assert(copied, tostring(trouble))
+  for _, name in ipairs({ "/sub", "/sub/file", "/sub/link" }) do
+    local st = assert(sys.lstat(tmp .. "/to" .. name))
+    if root then
+      assert(st.uid == 4242 and st.gid == 4343, name .. " is owned by " .. tostring(st.uid))
+    elseif sys.geteuid() ~= 0 then
+      assert(st.uid == sys.geteuid(), name .. " is owned by " .. tostring(st.uid))
+    end
+  end
+  if not root then Test.skip("only root can give a copy another owner") end
+end
+
 local function test_copy_tree_refuses_an_existing_target(tmp: string)
   assert(Fs.mkdirs(tmp .. "/from"))
   assert(Fs.mkdirs(tmp .. "/to"))
