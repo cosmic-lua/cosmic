@@ -175,6 +175,36 @@ local function server_answers(hello: string, classical?: boolean): boolean, stri
   return true, ""
 end
 
+--- What a client's handshake says when the server reads its ClientHello
+--- and closes the connection with no alert, as some servers answer one
+--- they cannot take: false, why and the stop.
+local function client_dropped(classical?: boolean): boolean, string, integer
+  local client_config = assert(tls.client(false, nil, nil, classical))
+  local client_socket <close>, accepted = connected()
+  local server_socket <close> = accepted
+  local client = assert(tls.session(client_config, client_socket:fd(), "cosmic.test"))
+  local done, why, stop = client:handshake()
+  assert(not done and stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
+  assert(raw.wait(server_socket:fd(), false, 5000))
+  assert(sys.read(server_socket:fd(), 65536))
+  local _, _ = server_socket:close()
+  assert(raw.wait(client_socket:fd(), false, 5000))
+  done, why, stop = client:handshake()
+  client:free()
+  return done, why, stop
+end
+
+--- A strict client's handshake that the server ends with no alert fails,
+--- and why names the opt-in, since a missing hybrid group or TLS 1.3
+--- may be the cause; a classical client's is the peer's end, as before.
+local function test_a_strict_client_names_the_opt_in_when_the_server_drops_it()
+  local done, why, stop = client_dropped()
+  assert(not done and stop == tls.FAILED, "stop " .. tostring(stop) .. ": " .. tostring(why))
+  assert(why:find("classical = true", 1, true) ~= nil, why)
+  done, why, stop = client_dropped(true)
+  assert(not done and stop == tls.ENDED, "stop " .. tostring(stop) .. ": " .. tostring(why))
+end
+
 --- TLS 1.2, which a server takes only where it is classical, agrees
 --- only on an ECDHE key exchange, for forward secrecy, and an AEAD
 --- cipher, AES-GCM or ChaCha20-Poly1305. A client that offers only

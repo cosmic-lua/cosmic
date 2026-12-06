@@ -516,7 +516,8 @@ bool cosmic_tls_refused_classical (const char *words) {
   static const char *const reasons[] = {
     "no shared group", "unsupported protocol", "wrong curve",
     "no supported versions enabled", "sslv3 alert handshake failure",
-    "tlsv1 alert protocol version",
+    "tlsv1 alert protocol version", "tlsv1 alert internal error",
+    "sslv3 alert illegal parameter", "unexpected eof",
   };
   char plain[CURL_ERROR_SIZE];
   size_t i = 0;
@@ -1304,6 +1305,15 @@ static bool untrusted (long code) {
  * handshake, or of the proxy's, says which it was. */
 static void push_transfer_error (lua_State *L, struct transfer *t) {
   const char *message = transfer_error(t);
+  /* A handshake the server ended or reset with no alert, as some
+   * servers answer a ClientHello they cannot take: AWS-LC queues no
+   * error, and curl words the empty queue as error 0 of no library. */
+  bool unalerted = t->result == CURLE_SSL_CONNECT_ERROR &&
+                   strstr(message, "error:00000000:") != NULL;
+  if (unalerted) {
+    message = "TLS connect error: the server (or proxy) ended or reset the "
+              "connection during the handshake, with no alert";
+  }
   bool verify = t->result == CURLE_PEER_FAILED_VERIFICATION;
   long code = X509_V_OK;
   long proxy_code = X509_V_OK;
@@ -1319,7 +1329,7 @@ static void push_transfer_error (lua_State *L, struct transfer *t) {
   } else if (verify && (untrusted(code) || untrusted(proxy_code))) {
     lua_pushfstring(L, "%s; %s", message, t->chosen ? CHOSEN_ROOTS : STALE_ROOTS);
   } else if (t->result == CURLE_SSL_CONNECT_ERROR && !t->classical &&
-             cosmic_tls_refused_classical(message)) {
+             (unalerted || cosmic_tls_refused_classical(message))) {
     lua_pushfstring(L, "%s; %s", message, COSMIC_TLS_CLASSICAL_HINT);
   } else {
     lua_pushstring(L, message);
