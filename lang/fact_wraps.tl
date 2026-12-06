@@ -322,13 +322,12 @@ function FactWraps.once(narrowed: {Check.Narrowed}, chunk: Ast.Chunk): {Check.Na
   local roots: mut {integer: integer} = {}
   local w: Walk = { want = want, keys = {}, exempt = {}, epoch = 0, marks = {}, log = {}, skip = {} }
   -- The place of each read is told by the variable it starts at: a name that is another variable is another place.
-  local function root_all(n: Ast.Node)
+  Ast.walk(chunk, function(n: Ast.Node): boolean
     if want[n.id] ~= nil then
       roots[n.id] = root_of(n)
     end
-    Ast.children(n, root_all)
-  end
-  root_all(chunk)
+    return true
+  end)
   local keys: mut {integer: string} = {}
   for id, n in pairs(want) do
     local root = roots[id]

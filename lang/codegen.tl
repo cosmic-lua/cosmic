@@ -370,20 +370,13 @@ local LUA_TYPES <const>: {string: string} = {
 --- The declaration of each binding of the chunk that is one: found once, when a test names a local type.
 local function declarations_of(chunk_body: Ast.Block): {integer: Ast.Node}
   local found: mut {integer: Ast.Node} = {}
-  local stack: mut {Ast.Node} = { chunk_body }
-  while true do
-    local node = table.remove(stack)
-    if node == nil then
-      break
-    end
+  Ast.walk(chunk_body, function(node: Ast.Node): boolean
     if (node.kind == "Record") or (node.kind == "Interface") or (node.kind == "Class") or (node.kind == "Enum") or (node.kind == "Alias") or
         (node.kind == "Import") then
       found[node.name.id] = node
     end
-    Ast.children(node, function(child: Ast.Node)
-      stack[#stack + 1] = child
-    end)
-  end
+    return true
+  end)
   return found
 end
 
@@ -1061,21 +1054,11 @@ end
 
 --- Whether `node` or a node under it, apart from those of a function inside, is a `...`.
 local function holds_vararg(node: Ast.Node): boolean
-  local stack: mut {Ast.Node} = { node }
-  while true do
-    local cur = table.remove(stack)
-    if cur == nil then
-      break
-    end
-    if (cur.kind == "Vararg") then
-      return true
-    elseif not ((cur.kind == "FunctionLit")) then
-      Ast.children(cur, function(child: Ast.Node)
-        stack[#stack + 1] = child
-      end)
-    end
-  end
-  return false
+  return Ast.any(node, function(cur: Ast.Node): boolean
+    return cur.kind == "Vararg"
+  end, function(cur: Ast.Node): boolean
+    return cur.kind ~= "FunctionLit"
+  end)
 end
 
 --- An arm of an `if` expression with the Lua written for its condition and its value.
@@ -1166,17 +1149,9 @@ end
 --- Whether a name `name` is read or written anywhere under `node`, a function inside included. A rough test: it ignores
 --- shadowing, so it errs toward a name being there.
 local function mentions(node: Ast.Node, name: string): boolean
-  local stack: mut {Ast.Node} = { node }
-  while #stack > 0 do
-    local cur = assert(table.remove(stack))
-    if cur.kind == "Name" and cur.text == name then
-      return true
-    end
-    Ast.children(cur, function(child: Ast.Node)
-      stack[#stack + 1] = child
-    end)
-  end
-  return false
+  return Ast.any(node, function(cur: Ast.Node): boolean
+    return cur.kind == "Name" and cur.text == name
+  end)
 end
 
 --- The `if` expression `node` as the `if` statement it stands for, which does with the value of the arm that is taken what
@@ -1305,22 +1280,12 @@ end
 
 --- Whether a `continue` ends a pass of the loop whose body is `body`: one in it, not in a loop or a function inside.
 local function continues(body: Ast.Block): boolean
-  local stack: mut {Ast.Node} = { body }
-  while true do
-    local cur = table.remove(stack)
-    if cur == nil then
-      break
-    end
-    if (cur.kind == "Continue") then
-      return true
-    elseif not ((cur.kind == "While") or (cur.kind == "Repeat") or (cur.kind == "ForNum") or (cur.kind == "ForIn") or
-        (cur.kind == "FunctionLit") or (cur.kind == "LocalFunction") or (cur.kind == "Function") or (cur.kind == "Method")) then
-      Ast.children(cur, function(child: Ast.Node)
-        stack[#stack + 1] = child
-      end)
-    end
-  end
-  return false
+  return Ast.any(body, function(cur: Ast.Node): boolean
+    return cur.kind == "Continue"
+  end, function(cur: Ast.Node): boolean
+    return not ((cur.kind == "While") or (cur.kind == "Repeat") or (cur.kind == "ForNum") or (cur.kind == "ForIn") or
+      (cur.kind == "FunctionLit") or (cur.kind == "LocalFunction") or (cur.kind == "Function") or (cur.kind == "Method"))
+  end)
 end
 
 --- Writes a loop's body and closing, `body_of` giving the pieces between the opening and the close.

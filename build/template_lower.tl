@@ -65,21 +65,6 @@ function Lower.takers(module: string, chunk: Ast.Chunk): {string: boolean}
   return out
 end
 
---- Calls `visit` with each node under `root`, `root` first.
-local function walk(root: Ast.Node, visit: function(Ast.Node))
-  local stack: mut {Ast.Node} = { root }
-  while #stack > 0 do
-    local node = assert(stack[#stack], "the stack is not empty")
-    stack[#stack] = nil
-    visit(node)
-    local children: mut {Ast.Node} = {}
-    Ast.children(node, function(child: Ast.Node) children[#children + 1] = child end)
-    for i = #children, 1, -1 do
-      stack[#stack + 1] = assert(children[i], "a child the walk gave")
-    end
-  end
-end
-
 --- Where the template's `line` and `column` are in the source, for a literal whose token is `at`: line 1 begins after
 --- the literal's opening quote or bracket. A column after an escape is near, not exact.
 local function source_place(tokens: Lexer.Tokens, at: integer, line: integer, column: integer): (integer, integer)
@@ -95,6 +80,14 @@ local function source_place(tokens: Lexer.Tokens, at: integer, line: integer, co
     return y, x + #open + column - 1
   end
   return y + line - 1, column
+end
+
+--- Calls `visit` with each node under `root`, `root` first.
+local function walk(root: Ast.Node, visit: function(Ast.Node))
+  Ast.walk(root, function(node: Ast.Node): boolean
+    visit(node)
+    return true
+  end)
 end
 
 --- `text`, whose tree is `chunk`, with each call of a literal to a function that takes a template lowered; nil where
@@ -129,13 +122,11 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
     end
     return false
   end
-  local found = false
-  walk(chunk, function(node: Ast.Node)
-    if found or not (node.kind == "Call") then return end
+  local found = Ast.any(chunk, function(node: Ast.Node): boolean
+    if not (node.kind == "Call") then return false end
     local callee, literal = node.callee, node.args[1]
-    if callee.kind == "Field" and (#node.args == 1 or #node.args == 2) and literal ~= nil and literal.kind == "String" then
-      found = may_take(callee.object, callee.name)
-    end
+    return callee.kind == "Field" and (#node.args == 1 or #node.args == 2) and literal ~= nil and literal.kind == "String" and
+      may_take(callee.object, callee.name)
   end)
   if not found then return nil end
   Scopes.build(chunk, name, {})

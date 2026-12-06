@@ -461,3 +461,47 @@ local function test_the_corpus_holds_a_node_in_each_field_that_can()
   table.sort(missing)
   assert(#missing == 0, "CORPUS holds no node in " .. table.concat(missing, ", ") .. ": write one, so that Ast.children is tried on each")
 end
+
+local function test_walk_visits_in_pre_order_and_looks_under_a_node_only_where_told()
+  local parsed = Parser.parse(Lexer.lex("local f = function(x) return x end\nlocal y = 1\n", "walk.tl"), "walk.tl", "tl")
+  local all: mut {string} = {}
+  Ast.walk(parsed.chunk, function(node: Ast.Node): boolean
+    local kind = tostring(node.kind)
+    all[#all + 1] = kind
+    return true
+  end)
+  -- the order of a recursive walk over the children, in source order
+  local want: mut {string} = {}
+  local function recur(node: Ast.Node)
+    local kind = tostring(node.kind)
+    want[#want + 1] = kind
+    Ast.children(node, recur)
+  end
+  recur(parsed.chunk)
+  assert(table.concat(all, " ") == table.concat(want, " "), table.concat(all, " ") .. "\n" .. table.concat(want, " "))
+  local pruned: mut {string} = {}
+  Ast.walk(parsed.chunk, function(node: Ast.Node): boolean
+    local kind = tostring(node.kind)
+    pruned[#pruned + 1] = kind
+    return node.kind ~= "FunctionLit"
+  end)
+  local text = table.concat(pruned, " ")
+  assert(text:find("FunctionLit", 1, true) ~= nil and text:find("Return", 1, true) == nil, text)
+end
+
+local function test_any_stops_at_what_it_finds_and_does_not_enter_what_it_is_told_not_to()
+  local parsed = Parser.parse(Lexer.lex("local f = function(...) return ... end\n", "any.tl"), "any.tl", "tl")
+  local function vararg(node: Ast.Node): boolean return node.kind == "Vararg" end
+  assert(Ast.any(parsed.chunk, vararg))
+  assert(not Ast.any(parsed.chunk, vararg, function(node: Ast.Node): boolean
+    return node.kind ~= "FunctionLit"
+  end))
+  assert(not Ast.any(parsed.chunk, function(node: Ast.Node): boolean return node.kind == "While" end))
+  -- after the chunk, the first node tried is its block: nothing is tried past it
+  local tried: Counter = { n = 0 }
+  assert(Ast.any(parsed.chunk, function(node: Ast.Node): boolean
+    tried.n = tried.n + 1
+    return node.kind == "Block"
+  end))
+  assert(tried.n == 2, tostring(tried.n))
+end
