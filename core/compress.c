@@ -13,6 +13,7 @@
 #include "lauxlib.h"
 #include "lzma.h"
 #include "memory.h"
+#include "meta.h"
 #include "miniz.h"
 #include "unzstd.h"
 
@@ -1633,15 +1634,7 @@ const char *cosmic_inflate_raw (const void *data, size_t len, size_t max,
 }
 
 int cosmic_open_compress (lua_State *L) {
-  luaL_newmetatable(L, STREAM_TYPE);
-  lua_pushcfunction(L, stream_gc);
-  lua_setfield(L, -2, "__gc");
-  lua_pushcfunction(L, stream_close);
-  lua_setfield(L, -2, "__close");
-  lua_newtable(L);
-  luaL_setfuncs(L, stream_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, STREAM_TYPE, stream_gc, stream_close, stream_methods);
 
   luaL_newlib(L, module);
   return 1;

@@ -11,6 +11,7 @@
 #include "fail.h"
 #include "lauxlib.h"
 #include "lib/sha1.h"
+#include "meta.h"
 
 #define HASHER_TYPE "cosmic.hash.hasher"
 
@@ -346,15 +347,7 @@ static const luaL_Reg module[] = {
 };
 
 int cosmic_open_hash (lua_State *L) {
-  luaL_newmetatable(L, HASHER_TYPE);
-  lua_pushcfunction(L, hasher_gc);
-  lua_setfield(L, -2, "__gc");
-  lua_pushcfunction(L, hasher_gc);
-  lua_setfield(L, -2, "__close");
-  lua_newtable(L);
-  luaL_setfuncs(L, hasher_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, HASHER_TYPE, hasher_gc, hasher_gc, hasher_methods);
 
   luaL_newlib(L, module);
   return 1;

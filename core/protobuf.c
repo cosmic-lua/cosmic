@@ -9,6 +9,7 @@
 
 #include "crypto.h"
 #include "lauxlib.h"
+#include "meta.h"
 #include "pb_decode.h"
 
 #define MESSAGE_TYPE "cosmic.protobuf.message"
@@ -1378,14 +1379,8 @@ int cosmic_open_protobuf (lua_State *L) {
   if (cosmic_entropy(&drawn, sizeof drawn) == 0) {
     multiplier = drawn | 1;
   }
-  luaL_newmetatable(L, MESSAGE_TYPE);
-  luaL_newlib(L, methods);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
-  luaL_newmetatable(L, WRITER_TYPE);
-  luaL_newlib(L, writer_methods);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, MESSAGE_TYPE, NULL, NULL, methods);
+  cosmic_metatable(L, WRITER_TYPE, NULL, NULL, writer_methods);
   luaL_newlib(L, module);
   return 1;
 }
