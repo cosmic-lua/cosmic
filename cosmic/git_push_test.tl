@@ -367,3 +367,24 @@ local function test_remote_url_prefers_pushurl(tmp: string)
   assert(repo:remote_url("Up") == "https://c.test/r.git", tostring(repo:remote_url("Up")))
   assert(repo:remote_url("up") == nil and repo:remote_url("none") == nil)
 end
+
+--- The remote's refs come from the first request alone, and the refusals are push's own.
+local function test_remote_refs_reads_the_advertisement(tmp: string)
+  assert(Fs.mkdirs(tmp))
+  local repo = assert(Git.open(scratch(tmp)))
+  local sent: mut {string} = {}
+  local function opts(script: {string}): Git.PushOptions
+    return { timeout_ns = Clock.seconds(30), script = script, sent = sent }
+  end
+  local refs = assert(repo:remote_refs(URL, opts({ advertised({ { "refs/heads/a", SECOND }, { "refs/heads/b", THIRD } }) })))
+  assert(refs["refs/heads/a"] == SECOND and refs["refs/heads/b"] == THIRD and refs["refs/heads/c"] == nil)
+  assert(#sent == 1 and sent[1]!:find("^GET /owner/repo.git/info/refs%?service=git%-receive%-pack ") ~= nil, sent[1]!)
+  local none = assert(repo:remote_refs(URL, opts({ advertised({}) })))
+  assert(next(none) == nil)
+  local ok, why = repo:remote_refs(URL, opts({ reply("404 Not Found", "text/plain", "no") }))
+  assert(ok == nil and tostring(why):find("refused the credentials, or there is no such repository (status 404)", 1, true) ~= nil,
+    tostring(why))
+  ok, why = repo:remote_refs("https://x:SECRET@cosmic.test/o/r.git", opts({}))
+  assert(ok == nil and tostring(why):find("has credentials in its URL", 1, true) ~= nil and tostring(why):find("SECRET", 1, true) == nil,
+    tostring(why))
+end

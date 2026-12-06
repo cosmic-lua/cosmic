@@ -23,7 +23,9 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local sums = require("cosmic.internal.compress")
 
 local record Git
   --- What an object is.
@@ -163,10 +165,42 @@ local record Git
     headers?: {string:string}
     --- How long each of the two requests may take.
     timeout_ns: integer
+    --- True to take a server that offers no hybrid ML-KEM key exchange,
+    --- as [`Http.Options.classical`] does: false by default.
+    classical?: boolean
     --- For tests: the server's two replies, as [`Http.Options.script`].
     script?: {string}
     --- For tests with a `script`: what each request wrote is appended.
     sent?: mut {string}
+  end
+
+  record FetchOptions
+    --- Sent with each request, as `Authorization`: none for a public repository.
+    headers?: {string:string}
+    --- How long each of the two requests may take.
+    timeout_ns: integer
+    --- True to take a server that offers no hybrid ML-KEM key exchange,
+    --- as [`Http.Options.classical`] does: false by default.
+    classical?: boolean
+    --- The remote whose tracking refs a fetched branch sets: `origin` sets
+    --- `refs/remotes/origin/main` for `refs/heads/main`. None are set where nil.
+    remote?: string
+    --- For tests: the server's two replies, as [`Http.Options.script`].
+    script?: {string}
+    --- For tests with a `script`: what each request wrote is appended.
+    sent?: mut {string}
+  end
+
+  --- What [`Repo.fetch`] brought.
+  record Fetched
+    --- Each ref asked for, by its full name on the remote (`HEAD` as the
+    --- branch it names there), and the commit it is at.
+    refs: {string:string}
+    --- The branch the remote's HEAD names, `refs/heads/main`; nil when it
+    --- names none or does not say.
+    head?: string
+    --- How many objects the remote sent: 0 when the store held every one.
+    objects: integer
   end
 
   --- An open repository. Each method reads the files it needs when it
@@ -263,6 +297,35 @@ local record Git
     --- no error names. It does not delete refs, push tags, follow
     --- redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
+    --- The refs of the repository at `url` as a push sees them (its first
+    --- request, which `push` makes too): full ref name to oid, so a caller
+    --- learns before pushing whether a branch exists and where. Refused as
+    --- `push` refuses a URL with credentials, a status of 401, 403 or 404
+    --- ("refused the credentials, or there is no such repository (status
+    --- N)"), a redirect, and a server that is no smart-HTTP receive-pack.
+    --- `opts.script` and `opts.sent` serve this one request.
+    remote_refs: function(Repo, url: string, opts: PushOptions): ({string:string}) | (nil, Failure)
+    --- Reads refs of the repository at `url` and the objects they reach
+    --- that the store lacks, as `git fetch` does over smart HTTP (protocol
+    --- version 0, no side band): each of `refs` is a full ref name or
+    --- `HEAD` (none means `HEAD`), and one the remote lacks is refused. The
+    --- pack the remote sends is checked and kept with its index under
+    --- `objects/pack`, as `git index-pack` keeps it. With `opts.remote`, each
+    --- fetched branch moves its tracking ref, as a forced refspec does. A
+    --- shallow store says so to the remote. A URL with credentials in it is
+    --- refused, as `push` refuses it. Tags, pruning and deepening are not here.
+    fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
+    --- Keeps `pack` (version 2 or 3, its trailing checksum checked) in the
+    --- store with an index of version 2: every delta is resolved and every
+    --- object named, each against its bytes. Refused, with nothing kept:
+    --- a delta whose base is neither in the pack nor in the store, an
+    --- object a commit, tree or tag of the pack names that neither holds
+    --- (a submodule's commit and a shallow commit's parents aside), an
+    --- object held twice, more than 2097152 objects, a delta chain deeper
+    --- than 4095, entries that expand to more than 2 GiB, objects that
+    --- come to more than 8 GiB, or one chain's bases holding more than
+    --- 1 GiB at once. The number of objects.
+    index_pack: function(Repo, pack: string): (integer) | (nil, Failure)
   end
 end
 
@@ -1533,7 +1596,7 @@ local function pkt_lines(data: string, what: string): ({string}) | (nil, Failure
   return out
 end
 
---- What a remote's `git-receive-pack` advertises.
+--- What a remote's `git-receive-pack` or `git-upload-pack` advertises.
 local record Advertisement
   --- Each ref's oid, by full name.
   refs: {string:string}
@@ -1541,17 +1604,21 @@ local record Advertisement
   haves: {string}
   --- The capabilities, by name (`report-status`, `atomic`).
   caps: {string:boolean}
+  --- What each symbolic ref the remote names (`symref=HEAD:refs/heads/main`) points at.
+  symrefs: {string:string}
 end
 
-local function parse_advertisement(body: string, url: string): (Advertisement) | (nil, Failure)
+local function parse_advertisement(body: string, url: string, service?: string): (Advertisement) | (nil, Failure)
+  service = service or "git-receive-pack"
   local lines, trouble = pkt_lines(body, url .. "'s refs")
   if lines == nil then return nil, trouble end
-  if lines[1] ~= "# service=git-receive-pack" or lines[2] ~= "" then
-    return refuse(url .. " sent no git-receive-pack advertisement")
+  if lines[1] ~= "# service=" .. service or lines[2] ~= "" then
+    return refuse(url .. " sent no " .. service .. " advertisement")
   end
   local refs: mut {string:string} = {}
   local haves: mut {string} = {}
   local caps: mut {string:boolean} = {}
+  local symrefs: mut {string:string} = {}
   for i = 3, #lines do
     local line = lines[i]!
     if line == "" then break end
@@ -1560,6 +1627,8 @@ local function parse_advertisement(body: string, url: string): (Advertisement) |
       if nul == nil then return refuse(url .. "'s first ref names no capabilities") end
       for cap in line:sub(nul + 1):gmatch("%S+") do
         caps[(cap:gsub("=.*", ""))] = true
+        local from, to = cap:match("^symref=([^:]+):(.+)$")
+        if from ~= nil and to ~= nil then symrefs[from] = to end
       end
       line = line:sub(1, nul - 1)
     end
@@ -1576,7 +1645,7 @@ local function parse_advertisement(body: string, url: string): (Advertisement) |
       refs[name] = oid
     end
   end
-  return { refs = refs, haves = haves, caps = caps }
+  return { refs = refs, haves = haves, caps = caps, symrefs = symrefs }
 end
 
 --- The header of one pack entry: the kind's code and the size, 4 bits
@@ -1592,6 +1661,142 @@ local function pack_entry_header(code: integer, size: integer): string
   end
   out[#out + 1] = string.char(b)
   return table.concat(out)
+end
+------------------------------------------------------------------
+-- fetch: reading a pack a remote sent
+------------------------------------------------------------------
+
+--- The most bytes of a pack `fetch` reads.
+local MAX_FETCH <const> = 1 << 30
+--- The most bytes the entries of a pack [`index_pack`] keeps expand to.
+local MAX_INFLATED <const> = 1 << 31
+--- The most objects a pack [`index_pack`] keeps may hold.
+local MAX_PACK_OBJECTS <const> = 1 << 21
+--- The most bytes of objects [`index_pack`] makes from a pack, whole or
+--- from deltas: what bounds its work.
+local MAX_RESOLVED <const> = 1 << 33
+--- The most bytes of bases [`index_pack`] holds at once along one delta chain.
+local MAX_LIVE <const> = 1 << 30
+
+--- The zlib stream that starts at `at` in `data` and expands to `size`
+--- bytes: those bytes and the position after the stream.
+local function inflate_at(data: string, at: integer, size: integer, limit: integer):
+    (string, integer) | (nil, Failure)
+  local decoder, dtrouble = Compress.decoder("zlib")
+  if decoder == nil then return nil, dtrouble end
+  local d <close> = decoder
+  local out: mut {string} = {}
+  local got = 0
+  local fed = at
+  -- A stream is about as long as what it expands to, and a few bytes
+  -- more: feed that, then more while it has not ended.
+  local chunk = math.min(size + 64, 1 << 16)
+  while not d:done() do
+    if fed > limit then return refuse("a pack entry is truncated, at byte " .. tostring(at - 1)) end
+    local stop = math.min(fed + chunk - 1, limit)
+    local piece, trouble = d:update(data:sub(fed, stop))
+    if piece == nil then
+      return nil, Failure.within(trouble, "git: the pack entry at byte " .. tostring(at - 1))
+    end
+    fed = stop + 1
+    while true do
+      got = got + #piece
+      if got > size then
+        return refuse("a pack entry expands past its size, at byte " .. tostring(at - 1))
+      end
+      out[#out + 1] = piece
+      if not d:pending() then break end
+      local more, mtrouble = d:update("")
+      if more == nil then
+        return nil, Failure.within(mtrouble, "git: the pack entry at byte " .. tostring(at - 1))
+      end
+      piece = more
+    end
+    chunk = 1 << 16
+  end
+  if got ~= size then
+    return refuse("a pack entry has the wrong size, at byte " .. tostring(at - 1))
+  end
+  return table.concat(out), fed - #d:rest()
+end
+
+--- One entry of a pack being indexed.
+local record PackEntry
+  --- Where it starts, from the pack's first byte (0).
+  offset: integer
+  --- Where it ends: the offset of the byte after it.
+  stop: integer
+  --- Its type code: 1 to 4, or 6 (OFS_DELTA) or 7 (REF_DELTA).
+  code: integer
+  --- What its stream expands to: the object's bytes, or a delta.
+  data: string
+  --- An OFS_DELTA's base, by offset.
+  base_offset?: integer
+  --- A REF_DELTA's base, by oid.
+  base_oid?: string
+  --- Once resolved: what it is and its name.
+  mut kind?: Git.Kind
+  mut oid?: string
+end
+
+--- An index (version 2) of a pack whose checksum is `checksum`: each
+--- entry's oid, CRC-32 and offset.
+local function pack_index(entries: {PackEntry}, crcs: {integer}, checksum: string): string
+  local order: mut {integer} = {}
+  local raws: mut {string} = {}
+  for _, e in ipairs(entries) do
+    order[#order + 1] = #order + 1
+    do
+      local v = raw_of(e.oid!)
+      raws[#raws + 1] = v
+    end
+  end
+  table.sort(order, function(a: integer, b: integer): boolean return raws[a]! < raws[b]! end)
+  local below: mut {integer:integer} = {}
+  for _, i in ipairs(order) do
+    local first = raws[i]!:byte(1)!
+    below[first] = (below[first] or 0) + 1
+  end
+  local parts: mut {string} = { "\255tOc", string.pack(">I4", 2) }
+  local running = 0
+  for b = 0, 255 do
+    running = running + (below[b] or 0)
+    do
+      local v = string.pack(">I4", running)
+      parts[#parts + 1] = v
+    end
+  end
+  for _, i in ipairs(order) do
+    parts[#parts + 1] = raws[i]!
+  end
+  for _, i in ipairs(order) do
+    parts[#parts + 1] = string.pack(">I4", crcs[i]!)
+  end
+  local large: mut {string} = {}
+  for _, i in ipairs(order) do
+    local off = entries[i]!.offset
+    if off >= 0x80000000 then
+      do
+        local v = string.pack(">I4", 0x80000000 | #large)
+        parts[#parts + 1] = v
+      end
+      do
+        local v = string.pack(">I8", off)
+        large[#large + 1] = v
+      end
+    else
+      do
+        local v = string.pack(">I4", off)
+        parts[#parts + 1] = v
+      end
+    end
+  end
+  for _, l in ipairs(large) do
+    parts[#parts + 1] = l
+  end
+  parts[#parts + 1] = checksum
+  local idx = table.concat(parts)
+  return idx .. Hash.digest("unsafe-sha1", idx)
 end
 
 local class Repository is Git.Repo
@@ -3020,8 +3225,10 @@ local class Repository is Git.Repo
 
   --- Moves `ref` from `old` (an oid, or nil for one that must not
   --- exist) to `new` under its lock, and logs the move.
+  --- `head_log` false leaves HEAD's reflog alone (a branch made, not
+  --- one HEAD names).
   function update_ref(self, ref: string, old: string?, new: string, reason: string,
-                      who: Git.Person): (true) | (nil, Failure)
+                      who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
     local made, mtrouble = Fs.mkdirs(Fs.dirname(path))
@@ -3042,7 +3249,7 @@ local class Repository is Git.Repo
     local line = (old or ZERO_OID) .. " " .. new .. " " .. format_person(who) .. "\t" ..
       reason:gsub("\n.*", "") .. "\n"
     local logs: {string} = { ref }
-    if ref ~= "HEAD" then logs = { ref, "HEAD" } end
+    if ref ~= "HEAD" and head_log ~= false then logs = { ref, "HEAD" } end
     local log_all = config_bool(self.config, "core.logallrefupdates", true)
     for _, name in ipairs(logs) do
       local log_path = (if name == "HEAD" then self.gitdir else self.commondir end) .. "/logs/" .. name
@@ -3353,7 +3560,7 @@ local class Repository is Git.Repo
       return { status = response.status, body = table.concat(parts), headers = response.headers }
     end
     local got, gtrouble = exchange(base .. "/info/refs?service=git-receive-pack", {
-      headers = headers, timeout_ns = opts.timeout_ns, script = opts.script, follow = false,
+      headers = headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = opts.script, follow = false,
     })
     if got == nil then return nil, gtrouble end
     if got.status == 401 or got.status == 403 or got.status == 404 then
@@ -3437,7 +3644,7 @@ local class Repository is Git.Repo
     local script = opts.script
     if script ~= nil then script = { table.unpack(script, 2) } end
     local sent, strouble = exchange(base .. "/git-receive-pack", {
-      method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, script = script,
+      method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = script,
       body = table.concat(request), follow = false,
     })
     if sent == nil then return nil, strouble end
@@ -3468,6 +3675,517 @@ local class Repository is Git.Repo
     end
     if #refused > 0 then return refuse(url .. " refused " .. table.concat(refused, ", ")) end
     return true
+  end
+
+  function remote_refs(self, url: string, opts: Git.PushOptions): ({string:string}) | (nil, Failure)
+    local Http = require("cosmic.http")
+    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
+    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
+      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
+    end
+    local base = (url:gsub("/+$", ""))
+    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+    for k, v in pairs(opts.headers or {}) do
+      headers[k] = v
+    end
+    local target = base .. "/info/refs?service=git-receive-pack"
+    local response, trouble = Http.open(target, {
+      headers = headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = opts.script, follow = false,
+    })
+    if response == nil then return nil, trouble end
+    local parts: mut {string} = {}
+    local got = 0
+    while true do
+      local chunk, rtrouble = response:read(65536)
+      if chunk == nil then
+        local _, _ = response:close()
+        return nil, rtrouble
+      end
+      if chunk == false then break end
+      got = got + #chunk
+      if got > MAX_REPLY then
+        local _, _ = response:close()
+        return refuse(target .. " sent more than " .. tostring(MAX_REPLY // (1 << 20)) .. " MiB")
+      end
+      parts[#parts + 1] = chunk
+    end
+    local record_to = opts.sent
+    if record_to ~= nil then
+      local wrote = response:sent()
+      record_to[#record_to + 1] = wrote
+    end
+    local _, _ = response:close()
+    local status = response.status
+    if status // 100 == 3 then
+      return refuse(target .. " redirects to " .. tostring(response.headers["location"]) .. "; use that URL")
+    end
+    if status == 401 or status == 403 or status == 404 then
+      -- GitHub answers 404 for a repository the credentials cannot see.
+      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
+          tostring(status) .. ")")
+    end
+    if status ~= 200 then return refuse(url .. " answered status " .. tostring(status)) end
+    if (response.headers["content-type"] or ""):find("^application/x%-git%-receive%-pack%-advertisement") == nil then
+      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
+          tostring(response.headers["content-type"]) .. ")")
+    end
+    local ad, atrouble = parse_advertisement(table.concat(parts), url)
+    if ad == nil then return nil, atrouble end
+    return ad.refs
+  end
+
+  function index_pack(self, pack: string): (integer) | (nil, Failure)
+    if #pack < 32 or pack:sub(1, 4) ~= "PACK" then return refuse("not a pack") end
+    local version, count = string.unpack(">I4I4", pack, 5)
+    if version ~= 2 and version ~= 3 then return refuse("pack version " .. tostring(version)) end
+    local limit = #pack - 20
+    local checksum = pack:sub(-20)
+    if Hash.digest("unsafe-sha1", pack:sub(1, limit)) ~= checksum then
+      return refuse("the pack's checksum is not its bytes'")
+    end
+    -- The smallest entry is 9 bytes: a header byte and an empty zlib stream.
+    if count > MAX_PACK_OBJECTS or count > (limit - 12) // 9 then
+      return refuse("the pack says it holds " .. String.counted(count, "object") .. ", more than the " ..
+          tostring(math.min(MAX_PACK_OBJECTS, (limit - 12) // 9)) .. " it can")
+    end
+    local entries: mut {PackEntry} = {}
+    local by_offset: mut {integer:integer} = {}
+    local inflated = 0
+    local at = 13
+    for _ = 1, count do
+      if at > limit then return refuse("the pack holds fewer entries than its header says") end
+      local start = at
+      local c = pack:byte(at)!
+      local code = (c >> 4) & 7
+      local size = c & 0x0F
+      local shift = 4
+      at = at + 1
+      while c & 0x80 ~= 0 do
+        c = pack:byte(at) or 0
+        at = at + 1
+        size = size | ((c & 0x7F) << shift)
+        shift = shift + 7
+        if shift > 60 then return refuse("pack entry too large") end
+      end
+      if size > MAX_OBJECT then return refuse("pack entry too large") end
+      local base_offset: integer? = nil
+      local base_oid: string? = nil
+      if code == 6 then
+        local spread = 0
+        while (pack:byte(at + spread) or 0) & 0x80 ~= 0 do
+          spread = spread + 1
+          if spread >= 9 then return refuse("delta base outside the pack") end
+        end
+        local back: integer
+        back, at = offset_varint(pack, at)
+        if back <= 0 or back > start - 1 then return refuse("delta base outside the pack") end
+        base_offset = start - 1 - back
+        if by_offset[base_offset] == nil then
+          return refuse("delta base is not an entry of the pack")
+        end
+      elseif code == 7 then
+        if at + 19 > limit then
+          return refuse("a pack entry is truncated, at byte " .. tostring(start - 1))
+        end
+        base_oid = Codec.hex(pack:sub(at, at + 19))
+        at = at + 20
+      elseif KINDS[code] == nil then
+        return refuse("pack entry of unknown type " .. tostring(code))
+      end
+      inflated = inflated + size
+      if inflated > MAX_INFLATED then
+        return refuse("the pack expands to more than " .. tostring(MAX_INFLATED >> 30) .. " GiB")
+      end
+      local data, stop = inflate_at(pack, at, size, limit)
+      if data == nil then return nil, stop end
+      local entry: PackEntry = { offset = start - 1, stop = stop - 1, code = code, data = data,
+        base_offset = base_offset, base_oid = base_oid }
+      at = stop
+      entries[#entries + 1] = entry
+      by_offset[entry.offset] = #entries
+    end
+    if at ~= limit + 1 then return refuse("the pack holds bytes after its last entry") end
+    -- Each delta is resolved from its base's bytes in hand, base before
+    -- delta, so each object is made once: whole objects first, then the
+    -- deltas on bases in the store. Children are found by the base's
+    -- offset or name.
+    local by_oid: mut {string:integer} = {}
+    local by_base_offset: mut {integer:mut {integer}} = {}
+    local by_base_oid: mut {string:mut {integer}} = {}
+    for i, e in ipairs(entries) do
+      if e.base_offset ~= nil then
+        local key = e.base_offset!
+        local list = by_base_offset[key] or {}
+        by_base_offset[key] = list
+        list[#list + 1] = i
+      elseif e.base_oid ~= nil then
+        local key = e.base_oid!
+        local list = by_base_oid[key] or {}
+        by_base_oid[key] = list
+        list[#list + 1] = i
+      end
+    end
+    -- What a new commit, tree or tag names, which must be in the pack or
+    -- in the store, so a ref moved to a fetched commit reaches only
+    -- objects that are there.
+    local names: mut {string:boolean} = {}
+    local shallow = self:shallow_set()
+    local resolved = 0
+    -- The bytes of the bases being resolved, along one chain.
+    local live = 0
+    local function resolve(i: integer, kind: Git.Kind, data: string, depth: integer): (true) | (nil, Failure)
+      local e = entries[i]!
+      resolved = resolved + #data
+      if resolved > MAX_RESOLVED then
+        return refuse("the pack's objects come to more than " .. tostring(MAX_RESOLVED >> 30) .. " GiB")
+      end
+      local oid, ntrouble = name_of(kind, data)
+      if oid == nil then return nil, ntrouble end
+      e.kind = kind
+      e.oid = oid
+      if kind == "commit" then
+        local c, ctrouble = parse_commit(oid, data)
+        if c == nil then return nil, ctrouble end
+        names[c.tree] = true
+        if shallow[oid] ~= true then
+          for _, p in ipairs(c.parents) do
+            names[p] = true
+          end
+        end
+      elseif kind == "tree" then
+        local listed, ttrouble = parse_tree(oid, data)
+        if listed == nil then return nil, ttrouble end
+        for _, t in ipairs(listed) do
+          if t.mode ~= "160000" then names[t.oid] = true end
+        end
+      elseif kind == "tag" then
+        local target = data:match("^object (%x+)\n")
+        if target == nil or not is_oid(target) then
+          return refuse("tag " .. oid .. " names no object")
+        end
+        names[target] = true
+      end
+      -- Every entry is indexed, so a reader finds where each ends: an
+      -- object held twice is refused, as git sends none.
+      if by_oid[oid] ~= nil then return refuse("the pack holds " .. oid .. " twice") end
+      by_oid[oid] = i
+      local children: {integer} = by_base_offset[e.offset] or {}
+      local more = by_base_oid[oid]
+      if more ~= nil then
+        local all: mut {integer} = {}
+        for _, c in ipairs(children) do
+          all[#all + 1] = c
+        end
+        for _, c in ipairs(more) do
+          all[#all + 1] = c
+        end
+        children = all
+      end
+      if #children == 0 then return true end
+      if depth >= MAX_DELTA_DEPTH then return refuse("delta chain too deep") end
+      live = live + #data
+      if live > MAX_LIVE then
+        return refuse("a delta chain of the pack holds more than " .. tostring(MAX_LIVE >> 20) .. " MiB")
+      end
+      for _, c in ipairs(children) do
+        local child = entries[c]!
+        if child.oid == nil then
+          local result, atrouble = apply_delta(data, child.data)
+          if result == nil then return nil, atrouble end
+          local ok, rtrouble = resolve(c, kind, result, depth + 1)
+          if not ok then return nil, rtrouble end
+        end
+      end
+      live = live - #data
+      return true
+    end
+    for i, e in ipairs(entries) do
+      if e.code < 6 then
+        local ok, trouble = resolve(i, KINDS[e.code]!, e.data, 0)
+        if not ok then return nil, trouble end
+      end
+    end
+    -- Each base in the store is read once, for all the deltas on it.
+    for _, e in ipairs(entries) do
+      local key = e.base_oid
+      if e.oid == nil and key ~= nil and by_oid[key] == nil then
+        if not self:has(key) then
+          return refuse("a delta's base is neither in the pack nor in the store")
+        end
+        local base, btrouble = self:read(key)
+        if base == nil then return nil, btrouble end
+        resolved = resolved + #base.data
+        for _, c in ipairs(by_base_oid[key]!) do
+          if entries[c]!.oid == nil then
+            local result, atrouble = apply_delta(base.data, entries[c]!.data)
+            if result == nil then return nil, atrouble end
+            local ok, trouble = resolve(c, base.kind, result, 1)
+            if not ok then return nil, trouble end
+          end
+        end
+      end
+    end
+    for _, e in ipairs(entries) do
+      if e.oid == nil then
+        return refuse("a delta's base is neither in the pack nor in the store")
+      end
+    end
+    local absent: mut {string} = {}
+    for oid in pairs(names) do
+      if by_oid[oid] == nil and not self:has(oid) then absent[#absent + 1] = oid end
+    end
+    if #absent > 0 then
+      table.sort(absent)
+      return refuse("the pack names " .. String.counted(#absent, "object") .. " neither it nor the store holds, " ..
+          absent[1]! .. " first")
+    end
+    local crcs: mut {integer} = {}
+    for _, e in ipairs(entries) do
+      local v = sums.crc32(pack:sub(e.offset + 1, e.stop))
+      crcs[#crcs + 1] = v
+    end
+    local dir = self.object_dirs[1]! .. "/pack"
+    local made, mtrouble = Fs.mkdirs(dir)
+    if not made then return nil, mtrouble end
+    local name = dir .. "/pack-" .. Codec.hex(checksum)
+    local present, _ = sys.lstat(name .. ".idx")
+    if present == nil then
+      local wrote, wtrouble = Fs.write(name .. ".pack", pack, 0x124)
+      if not wrote then return nil, wtrouble end
+      local indexed, itrouble = Fs.write(name .. ".idx", pack_index(entries, crcs, checksum), 0x124)
+      if not indexed then
+        local _, _ = Fs.remove(name .. ".pack")
+        return nil, itrouble
+      end
+    end
+    self.packs = nil
+    self.pack_trouble = nil
+    return #entries
+  end
+
+  function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
+    local Http = require("cosmic.http")
+    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
+    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
+      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
+    end
+    if opts.remote ~= nil and not valid_ref("refs/remotes/" .. opts.remote .. "/x") then
+      return refuse("not a remote name: " .. opts.remote)
+    end
+    local asked: {string} = if #refs == 0 then { "HEAD" } else refs end
+    for _, ref in ipairs(asked) do
+      if ref ~= "HEAD" and (ref:find("^refs/") == nil or not valid_ref(ref)) then
+        return refuse("not a full ref name: " .. ref)
+      end
+    end
+    local base = (url:gsub("/+$", ""))
+    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+    for k, v in pairs(opts.headers or {}) do
+      headers[k] = v
+    end
+    local function exchange(target: string, how: Http.OpenOptions, most: integer): (Http.Body) | (nil, Failure)
+      local response, trouble = Http.open(target, how)
+      if response == nil then return nil, trouble end
+      local parts: mut {string} = {}
+      local got = 0
+      while true do
+        local chunk, rtrouble = response:read(1 << 16)
+        if chunk == nil then
+          local _, _ = response:close()
+          return nil, rtrouble
+        end
+        if chunk == false then break end
+        got = got + #chunk
+        if got > most then
+          local _, _ = response:close()
+          return refuse(target .. " sent more than " .. tostring(most // (1 << 20)) .. " MiB")
+        end
+        parts[#parts + 1] = chunk
+      end
+      local record_to = opts.sent
+      if record_to ~= nil then
+        local wrote = response:sent()
+        record_to[#record_to + 1] = wrote
+      end
+      local _, _ = response:close()
+      if response.status // 100 == 3 then
+        return refuse(target .. " redirects to " .. tostring(response.headers["location"]) ..
+            "; fetch from that URL")
+      end
+      return { status = response.status, body = table.concat(parts), headers = response.headers }
+    end
+    local got, gtrouble = exchange(base .. "/info/refs?service=git-upload-pack", {
+      headers = headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = opts.script, follow = false,
+    }, MAX_REPLY)
+    if got == nil then return nil, gtrouble end
+    if got.status == 401 or got.status == 403 or got.status == 404 then
+      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
+          tostring(got.status) .. ")")
+    end
+    if got.status ~= 200 then return refuse(url .. " answered status " .. tostring(got.status)) end
+    if (got.headers["content-type"] or ""):find("^application/x%-git%-upload%-pack%-advertisement") == nil then
+      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
+          tostring(got.headers["content-type"]) .. ")")
+    end
+    local ad, atrouble = parse_advertisement(got.body, url, "git-upload-pack")
+    if ad == nil then return nil, atrouble end
+    local found: mut {string:string} = {}
+    -- The remote names its HEAD's branch; one that is no branch name is
+    -- taken for none, since it becomes a path under refs/.
+    local named_head = ad.symrefs["HEAD"]
+    local head: string? = nil
+    if named_head ~= nil and named_head:find("^refs/heads/.") ~= nil and valid_ref(named_head) then
+      head = named_head
+    end
+    local wants: mut {string} = {}
+    local wanted: mut {string:boolean} = {}
+    for _, ref in ipairs(asked) do
+      local oid = ad.refs[ref]
+      if oid == nil then return refuse(ref .. " is not on " .. url) end
+      found[ref] = oid
+      if wanted[oid] == nil and not self:has(oid) then
+        wanted[oid] = true
+        wants[#wants + 1] = oid
+      end
+    end
+    local objects = 0
+    if #wants > 0 then
+      -- What the store has that the remote may share: HEAD, the tracking
+      -- and local branches of each ref asked for, and each ref the remote
+      -- has that the store holds too.
+      local haves: mut {string} = {}
+      local had: mut {string:boolean} = {}
+      local function have(oid: string?)
+        if oid == nil then return end
+        if had[oid] == true or not self:has(oid) then return end
+        local peeled, _ = self:peel(oid)
+        if peeled == nil then return end
+        if had[peeled] == true then return end
+        had[oid] = true
+        had[peeled] = true
+        haves[#haves + 1] = peeled
+      end
+      local mine, _ = self:head()
+      if mine ~= nil and mine ~= false then have(mine) end
+      for _, ref in ipairs(asked) do
+        local branch = (if ref == "HEAD" then head or "" else ref end):match("^refs/heads/(.+)$")
+        if branch ~= nil then
+          for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (opts.remote or "origin") .. "/" .. branch }) do
+            local oid, _ = self:resolve_ref(local_ref)
+            if oid is string then have(oid) end
+          end
+        end
+      end
+      local names: mut {string} = {}
+      for name in pairs(ad.refs) do
+        names[#names + 1] = name
+      end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        if #haves >= 256 then break end
+        have(ad.refs[name])
+      end
+      local caps = "ofs-delta agent=git/cosmic"
+      local shallow = self:shallow_set()
+      local cuts: mut {string} = {}
+      for oid in pairs(shallow) do
+        cuts[#cuts + 1] = oid
+      end
+      table.sort(cuts)
+      if #cuts > 0 then
+        if ad.caps["shallow"] == nil then
+          return refuse(url .. " cannot fetch into a shallow repository")
+        end
+        caps = caps .. " shallow"
+      end
+      local request: mut {string} = { pkt("want " .. wants[1]! .. " " .. caps .. "\n") }
+      for i = 2, #wants do
+        request[#request + 1] = pkt("want " .. wants[i]! .. "\n")
+      end
+      for _, oid in ipairs(cuts) do
+        request[#request + 1] = pkt("shallow " .. oid .. "\n")
+      end
+      request[#request + 1] = "0000"
+      for _, oid in ipairs(haves) do
+        request[#request + 1] = pkt("have " .. oid .. "\n")
+      end
+      do
+        local v = pkt("done\n")
+        request[#request + 1] = v
+      end
+      local post_headers: mut {string:string} = {}
+      for k, v in pairs(headers) do
+        post_headers[k] = v
+      end
+      post_headers["Content-Type"] = "application/x-git-upload-pack-request"
+      post_headers["Accept"] = "application/x-git-upload-pack-result"
+      local script = opts.script
+      if script ~= nil then script = { table.unpack(script, 2) } end
+      local sent, strouble = exchange(base .. "/git-upload-pack", {
+        method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = script,
+        body = table.concat(request), follow = false,
+      }, MAX_FETCH)
+      if sent == nil then return nil, strouble end
+      if sent.status ~= 200 then
+        return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
+      end
+      -- pkt-lines (NAK, ACK, a flush, shallow lines), then the pack.
+      local body = sent.body
+      local at = 1
+      while body:sub(at, at + 3) ~= "PACK" do
+        local digits = body:sub(at, at + 3)
+        local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
+        if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > #body then
+          return refuse(url .. " sent no pack")
+        end
+        if n == 0 then
+          at = at + 4
+        else
+          local line = body:sub(at + 4, at + n - 1)
+          if line:find("^ERR ") ~= nil then
+            return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
+          end
+          at = at + n
+        end
+      end
+      local indexed, itrouble = self:index_pack(body:sub(at))
+      if indexed == nil then return nil, itrouble end
+      objects = indexed
+      for _, oid in ipairs(wants) do
+        if not self:has(oid) then return refuse(url .. " sent a pack without " .. oid) end
+      end
+    end
+    local remote = opts.remote
+    if remote ~= nil then
+      local who, _ = self:identity("committer")
+      if who == nil then
+        who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
+      end
+      -- A branch is at a commit; one the remote puts elsewhere moves no ref.
+      for _, ref in ipairs(asked) do
+        if (if ref == "HEAD" then head or "" else ref end):find("^refs/heads/") ~= nil then
+          local c, ctrouble = self:read_kind(found[ref]!, "commit")
+          if c == nil then
+            return nil, Failure.within(ctrouble, "git: " .. url .. " names " .. ref .. " at no commit")
+          end
+        end
+      end
+      for _, ref in ipairs(asked) do
+        local branch = (if ref == "HEAD" then head or "" else ref end):match("^refs/heads/(.+)$")
+        if branch ~= nil then
+          local tracking = "refs/remotes/" .. remote .. "/" .. branch
+          local current, ctrouble = self:ref_value(tracking)
+          if current == nil then return nil, ctrouble end
+          local old: string? = if current is string and is_oid(current) then current else nil end
+          if old ~= found[ref] then
+            local moved, mtrouble = self:update_ref(tracking, old, found[ref]!,
+              "fetch: " .. (if old == nil then "storing head" else "forced-update" end), who!, false)
+            if not moved then return nil, mtrouble end
+          end
+        end
+      end
+    end
+    return { refs = found, head = head, objects = objects }
   end
 end
 
