@@ -1043,6 +1043,14 @@ local record Ast
   --- `node` as a [`Base`], to read or write the fields every kind has.
   base: function(node: Node): Base
 
+  --- Calls `visit` with `node` and each node under it, in pre-order and source order, and looks under a node only
+  --- where `visit` returns true. It keeps its own stack, so a chain of any length is walked.
+  walk: function(node: Node, visit: function(Node): boolean)
+
+  --- Whether `found` holds of `node` or of a node under it; it stops at the first, in no order it promises. A node
+  --- `enter` returns false for is tried but not looked under; with no `enter`, every node is. It keeps its own stack.
+  any: function(node: Node, found: function(Node): boolean, enter?: function(Node): boolean): boolean
+
   --- The place of `node`: its first byte and its last. A node of no token, which
   --- a failed production leaves, is empty at the token it stands before: `xend` is `x - 1`.
   span: function(chunk: Chunk, node: Node): Span
@@ -1576,34 +1584,61 @@ function Ast.base(node: Ast.Node): Ast.Base
   return node
 end
 
+function Ast.walk(node: Ast.Node, visit: function(Ast.Node): boolean)
+  local pending: mut {Ast.Node} = { node }
+  local kids: mut {Ast.Node} = {}
+  local function push(child: Ast.Node)
+    kids[#kids + 1] = child
+  end
+  while true do
+    local cur = table.remove(pending)
+    if cur == nil then
+      break
+    end
+    if visit(cur) then
+      -- The children are met in source order and go on in the reverse, so that the first is the next node taken.
+      children(cur, push)
+      while true do
+        local child = table.remove(kids)
+        if child == nil then
+          break
+        end
+        pending[#pending + 1] = child
+      end
+    end
+  end
+end
+
+function Ast.any(node: Ast.Node, found: function(Ast.Node): boolean, enter?: function(Ast.Node): boolean): boolean
+  local pending: mut {Ast.Node} = { node }
+  local function push(child: Ast.Node)
+    pending[#pending + 1] = child
+  end
+  while true do
+    local cur = table.remove(pending)
+    if cur == nil then
+      return false
+    end
+    if found(cur) then
+      return true
+    end
+    if enter == nil or enter(cur) then
+      children(cur, push)
+    end
+  end
+end
+
 local function number_node(node: Ast.Base, id: integer)
   node.id = id
 end
 
 function Ast.number(chunk: Ast.Chunk): integer
-  local pending: mut {Ast.Node} = { chunk }
-  local kids: mut {Ast.Node} = {}
-  local function push(child: Ast.Node)
-    kids[#kids + 1] = child
-  end
   local count = 0
-  while true do
-    local node = table.remove(pending)
-    if node == nil then
-      break
-    end
+  Ast.walk(chunk, function(node: Ast.Node): boolean
     count = count + 1
     number_node(node, count)
-    -- The children are met in source order and go on in the reverse, so that the first is the next node taken.
-    children(node, push)
-    while true do
-      local child = table.remove(kids)
-      if child == nil then
-        break
-      end
-      pending[#pending + 1] = child
-    end
-  end
+    return true
+  end)
   return count
 end
 

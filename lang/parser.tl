@@ -2496,10 +2496,8 @@ local function binds(fn: Ast.Fn): {string: boolean}
       names[name.name] = true
     end
   end
-  local stack: mut {Ast.Node} = { fn.body }
-  while #stack > 0 do
-    local node = table.remove(stack)
-    if (node.kind == "Local") then -- checked: nil_not_allowed
+  Ast.walk(fn.body, function(node: Ast.Node): boolean
+    if (node.kind == "Local") then
       for _, b in ipairs(node.bindings) do
         names[b.name] = true
       end
@@ -2514,12 +2512,8 @@ local function binds(fn: Ast.Fn): {string: boolean}
     elseif (node.kind == "PatBind") then
       names[node.name.name] = true
     end
-    if not ((node.kind == "Fn")) then
-      Ast.children(node, function(child: Ast.Node)
-        stack[#stack + 1] = child
-      end)
-    end
-  end
+    return node.kind ~= "Fn"
+  end)
   return names
 end
 
