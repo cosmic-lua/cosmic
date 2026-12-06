@@ -401,7 +401,9 @@ local function test_o_writes_a_fifo_in_place_once_verified(tmp: string)
   failed(run({ "get", "-o", pipe }, newest_then(sums(), source(newest), ok("other bytes"))), "sha256 mismatch")
   local after, _ = sys.read(reader, 64)
   assert(after == nil or after == "", "a binary that failed its digest reached the FIFO: " .. tostring(after))
-  failed(run({ "get", "-o", pipe }, newest_then(sums(), source(newest), reply("404 Not Found", ""))), "HTTP 404")
+  local missing = run({ "get", "-o", pipe }, newest_then(sums(), source(newest), reply("404 Not Found", "")))
+  assert(missing.code == 5 and missing.err:find("HTTP 404", 1, true) ~= nil and missing.out == "",
+    tostring(missing.code) .. " " .. missing.err)
   local pin = tmp .. "/pin.fifo"
   assert(sys.mkfifo(pin))
   local pin_reader = assert(sys.open(pin, sys.O_RDONLY | sys.O_NONBLOCK))

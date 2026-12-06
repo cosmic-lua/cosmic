@@ -438,14 +438,14 @@ end
 --- bad duration each say why, and a write that fails writes no chain.
 local function test_cert_says_why_it_wrote_nothing(tmp: string)
   local refused = run(tmp, { "cert", "other.tail1234.ts.net" })
-  assert(refused.code == 1 and refused.err == "cosmic: tailscale: /localapi/v0/cert/other.tail1234.ts.net: cert access denied\n",
+  assert(refused.code == 5 and refused.err == "cosmic: tailscale: /localapi/v0/cert/other.tail1234.ts.net: cert access denied\n",
     refused.err)
   local nameless = run(tmp, { "cert" }, NO_HTTPS)
   assert(nameless.code == 1 and nameless.err == "cosmic: tailscale: the node is NeedsLogin: log in at " ..
       "https://login.tailscale.com/a/x, so it has no name to get a certificate for\n", nameless.err)
   -- The chain's write fails after the key's: neither is renamed into place.
   local ro = run(tmp, { "cert", "--key-file", "/tmp/k", "--cert-file", "/ro/c" })
-  assert(ro.code == 2 and ro.err == "cosmic: tailscale: /ro/c.new: read-only file system; nothing was written over\n",
+  assert(ro.code == 5 and ro.err == "cosmic: tailscale: /ro/c.new: read-only file system; nothing was written over\n",
     ro.err)
   assert(#ro.renamed == 0 and ro.files["/tmp/k"] == nil, table.concat(ro.renamed, " "))
   local odd = run(tmp, { "cert", "box/../status" })
@@ -476,7 +476,7 @@ local function test_ping_prints_the_round_trip_and_its_path(tmp: string)
   local nobody = run(tmp, { "ping", "nobody" })
   assert(nobody.code == 1 and nobody.err == "cosmic: tailscale: no node of the tailnet is named nobody\n", nobody.err)
   local refused = run(tmp, { "ping", "100.64.0.7" })
-  assert(refused.code == 1 and refused.err:find("^cosmic: tailscale: /localapi/v0/ping: ") ~= nil, refused.err)
+  assert(refused.code == 5 and refused.err:find("^cosmic: tailscale: /localapi/v0/ping: ") ~= nil, refused.err)
   local bad = run(tmp, { "ping", "--kind", "udp", "100.64.0.2" })
   assert(bad.code == 2 and bad.err:find("ping: --kind takes disco, ICMP, TSMP or peerapi, not udp", 1, true) ~= nil, bad.err)
 end
@@ -498,10 +498,10 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   end
 end
 
---- A daemon that is not there fails the call, exit 1, naming the socket.
-local function test_a_daemon_that_is_not_there_exits_1(tmp: string)
+--- A daemon that is not there fails the call, exit 5, naming the socket.
+local function test_a_daemon_that_is_not_there_exits_5(tmp: string)
   local ran = run(tmp, { "status", "--socket", tmp .. "/none.sock" }, nil, true)
-  assert(ran.code == 1, tostring(ran.code))
+  assert(ran.code == 5, tostring(ran.code))
   assert(ran.err:find("^cosmic: tailscale: ") ~= nil, ran.err)
 end
 
@@ -530,7 +530,7 @@ local function test_file_send_names_a_target_and_streams_the_file(tmp: string)
   local odd = run(tmp, { "file", "send", "--name", "a/b", "/data/x", "zed" })
   assert(odd.code == 2 and odd.err:find('no file may go as "a/b"', 1, true) ~= nil and #odd.seen == 0, odd.err)
   local missing = run(tmp, { "file", "send", "/data/none", "zed" })
-  assert(missing.code == 2 and #missing.seen == 0, missing.err)
+  assert(missing.code == 5 and #missing.seen == 0, missing.err)
 end
 
 --- Get writes each waiting file into the directory, prints its path and
@@ -569,7 +569,7 @@ local function test_file_get_writes_each_waiting_file_and_drops_it(tmp: string)
   end)
   assert(over.code == 0 and over.files["/in/a.txt"] == "alpha", over.err)
   local ro = run(tmp, { "file", "get", "/ro" }, nil, false, two)
-  assert(ro.code == 1 and ro.err:find("a.txt: /ro/a.txt: read-only file system", 1, true) ~= nil, ro.err)
+  assert(ro.code == 5 and ro.err:find("a.txt: /ro/a.txt: read-only file system", 1, true) ~= nil, ro.err)
   assert(ro.waiting["a.txt"] == "alpha")
   local nodir = run(tmp, { "file", "get", "/nowhere" })
   assert(nodir.code == 2 and nodir.err:find("not a directory", 1, true) ~= nil, nodir.err)
