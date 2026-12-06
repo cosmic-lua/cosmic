@@ -513,27 +513,37 @@ end
 
 --- `path` with its `.` and `..` segments taken out (RFC 3986, 5.2.4):
 --- a `..` removes the segment before it, and never climbs past the root.
+--- One forward scan: each step moves a position, never copies the rest of
+--- the path, so a path of n dot segments costs O(n), not O(n^2).
 local function remove_dot_segments(path: string): string
-  local input = path
+  local n = #path
+  local i = 1
   local out: mut {string} = {}
-  while input ~= "" do
-    if input:sub(1, 3) == "../" then
-      input = input:sub(4)
-    elseif input:sub(1, 2) == "./" then
-      input = input:sub(3)
-    elseif input:sub(1, 3) == "/./" then
-      input = input:sub(3)
-    elseif input == "/." then
-      input = "/"
-    elseif input:sub(1, 4) == "/../" or input == "/.." then
-      input = "/" .. input:sub(5)
+  while i <= n do
+    local rest = n - i + 1
+    if path:sub(i, i + 2) == "../" then
+      i = i + 3
+    elseif path:sub(i, i + 1) == "./" then
+      i = i + 2
+    elseif path:sub(i, i + 2) == "/./" then
+      i = i + 2
+    elseif rest == 2 and path:sub(i) == "/." then
+      out[#out + 1] = "/"
+      i = n + 1
+    elseif path:sub(i, i + 3) == "/../" then
       out[#out] = nil
-    elseif input == "." or input == ".." then
-      input = ""
+      i = i + 3
+    elseif rest == 3 and path:sub(i) == "/.." then
+      out[#out] = nil
+      out[#out + 1] = "/"
+      i = n + 1
+    elseif rest <= 2 and (path:sub(i) == "." or path:sub(i) == "..") then
+      i = n + 1
     else
-      local segment = input:match("^/?[^/]*") or ""
-      out[#out + 1] = segment
-      input = input:sub(#segment + 1)
+      local _, last = path:find("^/?[^/]*", i)
+      local stop = last or n
+      out[#out + 1] = path:sub(i, stop)
+      i = stop + 1
     end
   end
   return table.concat(out)
