@@ -30,6 +30,7 @@ local Test = require("cosmic.test")
 local raw_errors = require("cosmic.internal.errors")
 local Assertions = require("build.assertions")
 local confine = require("build.confine")
+local test_hold = require("build.test_hold")
 local load_module = require("build.load_module")
 local key_parts = require("build.key_parts")
 local test_inputs = require("build.test_inputs")
@@ -127,13 +128,13 @@ local record worker
     mut count: integer
   end
 
-  --- How a sandboxed worker is held by a Landlock ruleset
-  --- ([`confine.forbid_running`]) before anything of its test loads:
-  --- "forbid" to running anything but this very program, for one whose
-  --- module does not declare `tool`; "mounts", running anything, for one
-  --- that declares `tool` -- which holds it, as any ruleset does, to
-  --- confining nothing in a root of its own; and "none" for one whose
-  --- module declares `nests`, or that runs unsandboxed.
+  --- How a sandboxed worker is held before anything of its test loads:
+  --- "forbid" restricts itself ([`build.test_hold`]) to running anything
+  --- but this very program, for one whose module does not declare `tool`;
+  --- "mounts", running anything, for one that declares `tool` -- which its
+  --- policy's ruleset holds, as any ruleset does, to confining nothing in
+  --- a root of its own; and "none" for one whose module declares `nests`,
+  --- or that runs unsandboxed.
   enum Hold
     "forbid"
     "mounts"
@@ -175,11 +176,10 @@ local record worker
     --- whose `set_env` is its whole environment but for what `env` and
     --- `start` add; nil where it runs unsandboxed.
     policy?: Sandbox.Policy
-    --- The paths the policy lets the worker run, which a worker held to
-    --- running nothing but what its test may (`hold` "forbid") is told,
-    --- since a worker the policy holds cannot list / to find them
-    --- (`--runs`).
-    runs?: {string}
+    --- The restriction a worker held to running nothing but what its
+    --- test may (`hold` "forbid") puts up, as [`build.test_hold`] encodes
+    --- it (`--hold`).
+    hold_text?: string
     --- Whether the worker reports the violations of the run-time checks
     --- its modules carry (`COSMIC_TEST_TYPES`).
     checks?: boolean
@@ -367,7 +367,7 @@ local SECOND_NS <const> = 1000 * 1000 * 1000
 --- inside functions no worker calls.
 worker.loads = {
   "build.assertions", "build.cache_names", "build.code_walk", "build.confine", "build.key_parts", "build.load_module",
-  "build.test_inputs",
+  "build.test_hold", "build.test_inputs",
   "build.test_worker", "cmd.cosmic.main", "cosmic.coverage",
   "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.internal.source_run", "cosmic.internal.test_policy", "cosmic.proc",
   "cosmic.test",
@@ -1482,9 +1482,9 @@ function worker.program(): Proc.Relaunch?, string
   return { argv = { executable }, env = {}, fds = {} }, ""
 end
 
---- What stands for `--worker` on a worker's command line for each
---- [`Hold`] but "none".
-local hold_flag: {worker.Hold:string} = { forbid = "--worker-no-tool", mounts = "--worker-held" }
+--- What stands for `--worker` on a worker's command line for a [`Hold`]
+--- the worker puts up itself: "forbid". "mounts" is its policy's start's.
+local hold_flag: {worker.Hold:string} = { forbid = "--worker-no-tool" }
 
 --- Whether `policy` promises `nest`.
 local function promises_nest(policy: Sandbox.Policy): boolean
@@ -1497,7 +1497,7 @@ end
 --- The command line and the start options of the worker `given`
 --- describes: `start`'s program (`program`), then `test --worker
 --- <root> <module> <test> <scratch>/tmp <scratch>/children <needs>
---- [--sandboxed [--runs <count> <path>...]] --store <store> <closure>... --tree <tree>...`
+--- [--sandboxed [--own-scratch] [--hold <restriction>]] --store <store> <closure>... --tree <tree>...`
 --- (`run`), with the report captured at `report_fd`,
 --- and its environment `env` with `start`'s variables added and
 --- coverage collected from its first instruction (core/coverage.c,
@@ -1529,12 +1529,8 @@ function worker.invocation(given: worker.Invocation): worker.Command
   if given.policy ~= nil then argv[#argv + 1] = "--sandboxed" end
   if given.own_scratch == true then argv[#argv + 1] = "--own-scratch" end
   if given.policy ~= nil and given.hold == "forbid" then
-    local runs = given.runs or {}
-    argv[#argv + 1] = "--runs"
-    argv[#argv + 1] = tostring(#runs)
-    for _, path in ipairs(runs) do
-      argv[#argv + 1] = path
-    end
+    argv[#argv + 1] = "--hold"
+    argv[#argv + 1] = given.hold_text or ""
   end
   local forks = given.forks
   if forks ~= nil then
@@ -2364,13 +2360,11 @@ end
 ---   ([`worker.loads`] holds no hashing but the key's own).
 ---
 --- `--worker-no-tool` in place of `--worker` holds the worker, before
---- anything of the test loads, to running anything but this very
---- program ([`confine.forbid_running`]). That is a sandboxed worker whose
---- module does not declare `tool`, so what the program would run, the
---- tool's own modules, which no key of the test holds, is none of its
---- test's. `--worker-held` holds it by a ruleset that forbids running
---- nothing: one whose module declares `tool` but not `nests`, which may
---- confine no process in a root of its own ([`Hold`]).
+--- anything of the test loads, to the restriction `--hold` gives with
+--- `x` taken off this very program ([`build.test_hold`]). That is a
+--- sandboxed worker whose module does not declare `tool`, so what the
+--- program would run, the tool's own modules, which no key of the test
+--- holds, is none of its test's ([`Hold`]).
 function worker.run(argv: {string}): integer
   local root, module_path, name, tmp = argv[3], argv[4], argv[5], argv[6]
   local children_path = argv[7]
@@ -2383,25 +2377,20 @@ function worker.run(argv: {string}): integer
   -- The closure's names start after `--store` and its path.
   local first = 9
   local sandboxed = argv[first] == "--sandboxed"
-  local runs: mut {string}? = nil
+  local hold_text: string? = nil
   local own_scratch = false
   if sandboxed then
     first = first + 1
     if argv[first] == "--own-scratch" then
       own_scratch, first = true, first + 1
     end
-    if argv[first] == "--runs" then
-      local count = math.tointeger(tonumber(argv[first + 1] or "")) or -1
-      if count < 0 then
-        complain("test --worker: --runs needs a count")
+    if argv[first] == "--hold" then
+      hold_text = argv[first + 1]
+      if hold_text == nil then
+        complain("test --worker: --hold needs a restriction")
         return 2
       end
-      local given: mut {string} = {}
-      for i = 1, count do
-        given[#given + 1] = argv[first + 1 + i] or ""
-      end
-      runs = given
-      first = first + 2 + count
+      first = first + 2
     end
   end
   local forks: mut {string}? = nil
@@ -2419,12 +2408,14 @@ function worker.run(argv: {string}): integer
     first = first + 2 + count
   end
   local holding = argv[2]
-  if holding ~= nil and (holding == "--worker-no-tool" or holding == "--worker-held") then
-    local no_tool = holding == "--worker-no-tool"
-    local forbidden, forbid_trouble = confine.forbid_running(if no_tool then confine.itself() else {} end, runs)
-    if not forbidden then
-      complain("test " .. holding .. ": this program cannot be held by a Landlock " ..
-          "ruleset: " .. forbid_trouble)
+  if holding == "--worker-no-tool" then
+    if hold_text == nil then
+      complain("test --worker-no-tool: a sandboxed worker held so needs --hold")
+      return 2
+    end
+    local held, hold_trouble = test_hold.restrict(hold_text, { worker.report_fd })
+    if not held then
+      complain("test --worker-no-tool: this program cannot hold itself: " .. hold_trouble)
       return 2
     end
   end

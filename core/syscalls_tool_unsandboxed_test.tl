@@ -13,7 +13,7 @@ local Fake = require("cosmic.fake")
 --- The program itself, which the exit watch starts only to run a chunk
 --- (`lua`); and `nests`, since a worker held by a Landlock ruleset is
 --- refused a start that unveils a root before the start reads its
---- arguments (build.confine's `forbid_running`), and these cases pass
+--- arguments (build/test_hold.tl), and these cases pass
 --- such starts to see them refused. The fake they name is built in
 --- the test's own directory and never started.
 Test.policy{

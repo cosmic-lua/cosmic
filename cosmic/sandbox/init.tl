@@ -990,6 +990,11 @@ end
 --- grant of `x`, on a path that is there or not, leaves it out, and
 --- Landlock alone refuses the rest.
 ---
+--- Where no grant that gives `x` is this program's own file or above it
+--- (or its file cannot be told), the process cannot run its core again: it is made undumpable and hands
+--- its artifact's descriptor to no child, so nothing it starts reaches
+--- the artifact through its /proc/<pid>/fd.
+---
 --- Called again, it narrows: the kernel holds the process to every
 --- ruleset and every filter made, so what a later call grants beyond
 --- an earlier one's has no effect. Its limits narrow likewise, but a

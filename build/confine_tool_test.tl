@@ -20,7 +20,7 @@ local type raw_process = require("cosmic.internal.process")
 --- What the fake is tested holding: /proc, where the fake program
 --- a test starts finds itself; `nests`, since the processes it confines
 --- have roots of their own; and `tool`, since a process confined is
---- given the program (the TODO above build.confine's `forbid_running`).
+--- given the program (the TODO above build.test_hold's `restrict`).
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },

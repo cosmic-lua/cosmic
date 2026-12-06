@@ -24,7 +24,7 @@ local Clock = require("cosmic.clock")
 --- What these cases are tested on: /proc and the program itself, which
 --- they start only to run a chunk (`lua`); and `nests`, since the
 --- unveiling cases give a child a root of its own, which a worker held
---- by a Landlock ruleset cannot (build.confine's `forbid_running`); and
+--- by a Landlock ruleset cannot (build/test_hold.tl); and
 --- loopback, which the offline child's own `lo` carries, as a worker under a
 --- policy makes no inet socket without it.
 Test.policy{
