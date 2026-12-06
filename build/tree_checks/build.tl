@@ -111,6 +111,8 @@ launcher_allowed["build.launcher_test"] = "renders the launcher's text with buil
   "child's environment"
 launcher_allowed["build.test_sandbox_test"] = "names COSMIC_PORTABLE_CACHE in the environments " ..
   "it hands the sandbox's pure functions, and reads none from its own process"
+launcher_allowed["cosmic.child.hold_test"] = "hands Hold.without_database_fd, a pure function, " ..
+  "a made-up database start naming COSMIC_PORTABLE_DATABASE_FD, and reads none from its own process"
 launcher_allowed["build.test_worker_test"] = "hands the worker's pure start function a made-up " ..
   "launcher start (\"--artifact\", COSMIC_PORTABLE_*_FD) and reads none from its own process"
 launcher_allowed["cosmic.test_cosmic_test"] = "replaces Proc.relaunch with a made-up launcher " ..
