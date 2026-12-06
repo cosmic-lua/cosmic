@@ -100,3 +100,16 @@ local function test_scripted_ignores_whitespace_before_the_type()
   assert(Mime.scripted(" image/svg+xml"))
   assert(Mime.scripted("\t text/xml ; charset=utf-8"))
 end
+
+local function test_sniff_names_a_type_by_its_first_bytes_not_its_name()
+  assert(Mime.sniff("\137PNG\r\n\26\nrest") == "image/png")
+  assert(Mime.sniff("\255\216\255\224") == "image/jpeg")
+  assert(Mime.sniff("GIF89a..") == "image/gif" and Mime.sniff("GIF87a") == "image/gif")
+  assert(Mime.sniff("RIFF\0\0\0\0WEBPVP8 ") == "image/webp")
+  assert(Mime.sniff("RIFF\0\0\0\0WAVEfmt ") == "audio/wav")
+  assert(Mime.sniff("ID3\4\0") == "audio/mpeg")
+  -- A bare MPEG-1 layer 3 frame is MP3; ADTS AAC (layer 0) and the reserved version are not.
+  assert(Mime.sniff("\255\251\144\0") == "audio/mpeg")
+  assert(Mime.sniff("\255\241\80\128") == nil and Mime.sniff("\255\234\0\0") == nil)
+  assert(Mime.sniff("RIFF\0\0\0\0AVI ") == nil and Mime.sniff("") == nil and Mime.sniff("plain text") == nil)
+end

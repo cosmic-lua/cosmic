@@ -18,6 +18,7 @@
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Mime = require("cosmic.mime")
 local String = require("cosmic.string")
 
 local record Audio
@@ -51,22 +52,13 @@ Audio.MAX_BYTES = 10 * 1024 * 1024
 Audio.MAX_COUNT = 5
 Audio.MAX_TOTAL = 20 * 1024 * 1024
 
---- What the first bytes of `data` say it is, `wav` or `mp3`, or nil.
-local function sniff(data: string): string?
-  if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WAVE" then return "wav" end
-  if data:sub(1, 3) == "ID3" then return "mp3" end
-  -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
-  -- (not 0, which ADTS AAC has).
-  local first, second = data:byte(1, 2)
-  if first == 255 and second ~= nil and second >= 224 and (second >> 3) & 3 ~= 1 and (second >> 1) & 3 ~= 0 then
-    return "mp3"
-  end
-  return nil
-end
+--- The format of a clip of each media type [`Mime.sniff`] tells, as OpenRouter names it.
+local FORMATS <const>: {string: string} = { ["audio/wav"] = "wav", ["audio/mpeg"] = "mp3" }
 
 --- The clip `data` is, or nil and why: its format is read from its first bytes.
 function Audio.new(data: string): Audio.Clip?, string
-  local format = sniff(data)
+  local sniffed = Mime.sniff(data)
+  local format = if sniffed ~= nil then FORMATS[sniffed] else nil end
   if format == nil then
     return nil, "not audio: it is neither WAV nor MP3 (convert it, for example with `ffmpeg -i in.m4a out.mp3`)"
   end
