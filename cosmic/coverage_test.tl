@@ -9,6 +9,7 @@
 --- token that `start` and `stop` check stands between this file and the
 --- collection window [`build.test`] has open.
 
+local Compiled = require("cosmic.internal.compiled")
 local Globals = require("cosmic.internal.globals")
 local Store = require("cosmic.store")
 local Coverage = require("cosmic.coverage")
@@ -19,10 +20,12 @@ local function test_internal_debug_not_reachable_by_name()
   Test.raises(function() require("cosmic.internal.debug") end)
 end
 
+--- The module's bytecode loads only through the tree's loader of bytecode (the global `load` takes text alone), but even
+--- loaded so, by a caller that hands it no trusted `extra`, it reaches no collector.
 local function test_untrusted_load_cannot_reach_raw_debug()
   local bytes, trouble = Store.bytecode("cosmic.coverage")
   assert(bytes ~= nil, tostring(trouble))
-  local chunk, load_trouble = load(bytes, "@cosmic.coverage", "b", Globals.table())
+  local chunk, load_trouble = Compiled.load_binary(bytes, "@cosmic.coverage", Globals.table())
   assert(chunk ~= nil, tostring(load_trouble))
   -- Given anything but a table as `extra`, as an untrusted loader does,
   -- cosmic.coverage requires "cosmic.internal.debug" by name, which
@@ -36,7 +39,7 @@ end
 local function test_untrusted_load_of_the_hits_reader_cannot_reach_raw_debug()
   local bytes, trouble = Store.bytecode("build.coverage_hits")
   assert(bytes ~= nil, tostring(trouble))
-  local chunk, load_trouble = load(bytes, "@build.coverage_hits", "b", Globals.table())
+  local chunk, load_trouble = Compiled.load_binary(bytes, "@build.coverage_hits", Globals.table())
   assert(chunk ~= nil, tostring(load_trouble))
   Test.raises(function() chunk("build.coverage_hits", "not a table") end)
 end

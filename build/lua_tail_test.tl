@@ -1,5 +1,6 @@
 --- The tests of [`build.lua_tail`]: the tail a test module's Lua gets and the bytecode of any module's, whichever compiler wrote it.
 local LuaTail = require("build.lua_tail")
+local Compiled = require("cosmic.internal.compiled")
 local Hits = require("build.coverage_hits")
 local Test = require("cosmic.test")
 
@@ -20,7 +21,7 @@ end
 local function test_bytecode_is_the_dump_of_the_chunk_and_loads_back_as_it()
   local bytecode = assert(LuaTail.bytecode_of("return 6 * 7\n", "answer", "answer.tl"))
   assert(bytecode:sub(1, 4) == "\27Lua" and #bytecode > 20)
-  local chunk = assert(load(bytecode, "=answer", "b", {}))
+  local chunk = assert(Compiled.load_binary(bytecode, "=answer", {}))
   assert(chunk() == 42)
 end
 
@@ -48,7 +49,7 @@ local function test_stripped_bytecode_ignores_what_the_core_does_not_run()
   end
   assert(defined("") == defined("\n\n-- note\n"), "a function that moved down the file moved it")
   assert(defined("") == defined(string.rep("\n", 300)), "a function that moved a long way moved it")
-  assert(load(defined("\n\n"), "=m", "b", {}) ~= nil, "it is no chunk Lua loads")
+  assert(Compiled.load_binary(defined("\n\n"), "=m", {}) ~= nil, "it is no chunk Lua loads")
   assert(defined("") ~= stripped("local function f(a) return a + 2 end\nreturn function(b) return f(b) end\n"))
   -- Which the unstripped chunks differ in, or the cases above show nothing.
   assert(LuaTail.bytecode_of("local x = 1\nreturn x\n", "m", "m.tl") ~=
@@ -99,11 +100,11 @@ local function test_a_numbered_chunk_moves_with_no_text_and_its_instructions_are
   local changed = (branching(""):gsub("x %+ 1", "x + 2"))
   assert(numbered ~= assert(LuaTail.numbered(assert(LuaTail.bytecode_of(changed, "lua_tail_numbered_probe",
     "probe.tl")), "lua_tail_numbered_probe")), "a constant did not move the numbered chunk")
-  local chunk = assert(load(numbered, "=lua_tail_numbered_probe", "b", {}))
+  local chunk = assert(Compiled.load_binary(numbered, "=lua_tail_numbered_probe", {}))
   local ok, ran = pcall(function(): any return chunk() end)
   assert(ok and ran == 1, "the numbered chunk does not run as the chunk does: " .. tostring(ran))
-  local failing = assert(load(assert(LuaTail.numbered(assert(LuaTail.bytecode_of("local x = 1\nreturn x.field\n",
-    "lua_tail_numbered_failing", "failing.tl")), "lua_tail_numbered_failing")), "=lua_tail_numbered_failing", "b", {}))
+  local failing = assert(Compiled.load_binary(assert(LuaTail.numbered(assert(LuaTail.bytecode_of("local x = 1\nreturn x.field\n",
+    "lua_tail_numbered_failing", "failing.tl")), "lua_tail_numbered_failing")), "=lua_tail_numbered_failing", {}))
   local raised, why = pcall(function() failing() end)
   assert(not raised and tostring(why):find("%d%d%d%d%d") == nil, "a numbered chunk said a position: " .. tostring(why))
   local counted = assert(Hits.snapshot()["lua_tail_numbered_probe"], "no instruction of the numbered chunk was counted")
@@ -147,7 +148,7 @@ local function test_a_finalizer_of_a_numbered_chunk_is_counted_as_the_text_is()
   local text = assert(load(source, "@lua_tail_finalizer_text", "t", {}))
   local numbered_code = assert(LuaTail.numbered(assert(LuaTail.bytecode_of(source, "lua_tail_finalizer_numbered",
     "finalizer.tl")), "lua_tail_finalizer_numbered"))
-  local numbered = assert(load(numbered_code, "=lua_tail_finalizer_numbered", "b", {}))
+  local numbered = assert(Compiled.load_binary(numbered_code, "=lua_tail_finalizer_numbered", {}))
   -- Twice each, so the second finds the source and its page held, and could count them without the hook.
   assert(ran(text) >= 1 and ran(text) >= 1, "the finalizer did not run, so this shows nothing")
   assert(ran(numbered) >= 1 and ran(numbered) >= 1, "the finalizer did not run, so this shows nothing")

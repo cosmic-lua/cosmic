@@ -3,6 +3,7 @@
 local ShapeStub = require("build.shape_stub")
 local Codegen = require("lang.codegen")
 local CompileGrammar = require("build.compile_grammar")
+local Compiled = require("cosmic.internal.compiled")
 local Driver = require("build.driver")
 local Fixture = require("build.syntax_typed_fixture")
 local Fs = require("cosmic.fs")
@@ -79,7 +80,7 @@ local function test_a_module_is_checked_written_and_dumped_and_the_lua_and_the_b
   -- `make(41).n` reads the field of the file's own `Box`
   local read = made.references[1]
   assert(value_of(made.lua) == 42 and not made.refused and #made.references == 1 and read ~= nil and read.member == "Box.n")
-  assert(assert(load(made.bytecode, "=m", "b", {}))() == 42)
+  assert(assert(Compiled.load_binary(made.bytecode, "=m", {}))() == 42)
   assert(made.bytecode:sub(1, 4) == "\27Lua")
 end
 

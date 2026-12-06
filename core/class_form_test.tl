@@ -108,10 +108,10 @@ local function test_a_dumped_chunk_runs_after_it_is_loaded_and_names_the_format_
   local bytes = dump(chunk)
   -- the signature, the version, then the format byte: 1 where this machine's instructions follow Lua's
   assert(bytes:byte(5) == 0x55 and bytes:byte(6) == 1, "format " .. tostring(bytes:byte(6)))
-  local again = assert(load(bytes, "=dump", "b", {}))
+  local again = assert(Compiled.load_binary(bytes, "=dump", {}))
   assert(again() == 1)
   local official = bytes:sub(1, 5) .. string.char(0) .. bytes:sub(7)
-  local loaded, why = load(official, "=dump", "b", {})
+  local loaded, why = Compiled.load_binary(official, "=dump", {})
   assert(loaded == nil and tostring(why):find("format mismatch", 1, true) ~= nil, tostring(why))
 end
 
@@ -170,6 +170,24 @@ local function test_the_compilers_loader_takes_text_alone()
   assert(loaded == nil and tostring(why):find("attempt to load a binary chunk", 1, true) ~= nil, tostring(why))
 end
 
+--- The global `load` takes text alone, whatever environment it is given: the bytecode the compiler's forms make (or any
+--- other) loads only through the loader of the tree's own bytecode, which in turn takes no text.
+local function test_bytecode_loads_through_the_trees_loader_alone()
+  local bytes = dump((assert(Compiled.load("local C = {} return @({} @ C) == C", "=text", {}))))
+  Test.raises(function() load(bytes, "=bytes", "b", {}) end, "mode 'b' is refused")
+  Test.raises(function() load(bytes, "=bytes", "bt", {}) end, "mode 'b' is refused")
+  local plain, plain_why = load(bytes, "=bytes", "t", {})
+  assert(plain == nil and tostring(plain_why):find("attempt to load a binary chunk", 1, true) ~= nil, tostring(plain_why))
+  local bare, bare_why = load(bytes)
+  assert(bare == nil and tostring(bare_why):find("attempt to load a binary chunk", 1, true) ~= nil, tostring(bare_why))
+  assert(assert(Compiled.load_binary(bytes, "=bytes", {}))() == true)
+  local text, text_why = Compiled.load_binary("return 1", "=text", {})
+  assert(text == nil and tostring(text_why):find("attempt to load a text chunk", 1, true) ~= nil, tostring(text_why))
+  -- A dumped function of no upvalues loads as itself, with no environment to set.
+  local no_upvalues = assert(Compiled.load_binary(dump(function(...: any): any... end), "=f", {}))
+  assert(type(no_upvalues) == "function" and select("#", no_upvalues()) == 0)
+end
+
 local function test_a_class_given_to_a_register_that_holds_no_table_is_an_error()
   local chunk = assert(Compiled.load("local n = 1\nlocal C = {}\nlocal t = {} @ C\nreturn t\n", "=forged", {}))
   local bytes = dump(chunk)
@@ -179,6 +197,6 @@ local function test_a_class_given_to_a_register_that_holds_no_table_is_an_error(
   local at = assert(bytes:find(setclass, 1, true), "the dump holds the instruction")
   assert(bytes:find(setclass, at + 1, true) == nil, "the dump holds it once")
   local forged = bytes:sub(1, at - 1) .. string.char(84, 0, 1, 0) .. bytes:sub(at + 4)
-  local forged_chunk = assert(load(forged, "=forged", "b", {}))
+  local forged_chunk = assert(Compiled.load_binary(forged, "=forged", {}))
   Test.raises(function() forged_chunk() end, "attempt to give a class to a number value")
 end

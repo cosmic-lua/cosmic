@@ -221,13 +221,13 @@ function LuaTail.stripped(bytecode: string, name: string): string?, string
   if bytecode:sub(1, 4) ~= "\27Lua" then
     return nil, name .. ": not a binary chunk"
   end
-  -- An environment of its own, which `load` asks of a binary chunk; the chunk is never run.
-  local chunk, trouble = load(bytecode, "=" .. name, "b", {})
+  -- The loader of bytecode the tree wrote; the chunk is never run.
+  local chunk, trouble = Compiled.load_binary(bytecode, "=" .. name, {})
   if chunk == nil then return nil, name .. ": " .. tostring(trouble) end
   local plain, why = without_lines(dump(chunk, true), name)
   if plain == nil then return nil, why end
   -- Read back, or the writing above is not the chunk it was given.
-  local again, again_trouble = load(plain, "=" .. name, "b", {})
+  local again, again_trouble = Compiled.load_binary(plain, "=" .. name, {})
   if again == nil then return nil, name .. ": " .. tostring(again_trouble) end
   if dump(again, true) ~= plain then
     return nil, name .. ": the chunk without its lines is not the chunk"
@@ -436,7 +436,7 @@ function LuaTail.numbered(bytecode: string, name: string): string?, string
   local numbered, trouble = numbered_lines(plain, name)
   if numbered == nil then return nil, trouble end
   -- Read back, or the writing above is not a chunk Lua loads.
-  local again, again_trouble = load(numbered, "=" .. name, "b", {})
+  local again, again_trouble = Compiled.load_binary(numbered, "=" .. name, {})
   if again == nil then return nil, name .. ": " .. tostring(again_trouble) end
   -- Without its lines it is the stripped chunk, and Lua reads the line of each instruction as its ordinal.
   local back, _ = without_lines(dump(again, true), name)
