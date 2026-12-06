@@ -244,9 +244,8 @@ local record rules
     sha256?: string
   end
 
-  --- The kernel layers a process is held by: what [`Sandbox.restrict`]
-  --- applies ([`Sandbox.layers`]) or what [`Child.start`] hands its spawn
-  --- ([`Child.layers`]), told with nothing applied.
+  --- The kernel layers a child is held by: what [`Child.start`] hands
+  --- its spawn ([`Child.layers`]), told with nothing applied.
   record Layers
     --- The paths of the Landlock ruleset the process is held by first,
     --- each with its letters. A child's holds the start's own grants too:
@@ -261,8 +260,7 @@ local record rules
     --- without the start's `rx` on that core, so the kernel holds the
     --- child to the policy alone; under `isolate` file by the names the
     --- root binds the grants at, with the root's own /proc and /tmp. Empty
-    --- where there is none: a host program, `nest`, and
-    --- [`Sandbox.restrict`].
+    --- where there is none: a host program and `nest`.
     boot: {rules.Path}
     --- The groups of system calls a seccomp filter allows beyond the
     --- basics.
@@ -274,7 +272,7 @@ local record rules
     exec_refused: boolean
     --- The socket families the filter lets the process make: "unix" for a
     --- child with a `u` grant, "inet" for one with a loopback or a
-    --- connect grant. A restricted process makes none.
+    --- connect grant.
     sockets: {rules.Socket}
     --- The namespaces a child starts in, of its own: "user", "pid",
     --- "mount" and "ipc" for one unveiled (`isolate`, or a root caller's
@@ -787,67 +785,64 @@ function rules.database(path: string): (rules.Database) | (nil, Failure)
   return { path = path, sha256 = Hash.hex_sha256(bytes) }
 end
 
---- The grants of `p` that name a path, in its order.
-function rules.paths(p: rules.Policy): {rules.Path}
-  local out: mut {rules.Path} = {}
+--- What `of` picks of each grant of `p`, in its order: the one loop the
+--- accessors below share.
+local function picked<T>(p: rules.Policy, of: function(rules.Grant): T?): {T}
+  local out: mut {T} = {}
   for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Path then out[#out + 1] = grant end
+    local value = of(grant)
+    if value ~= nil then out[#out + 1] = value end
   end
   return out
+end
+
+--- The grants of `p` that name a path, in its order.
+function rules.paths(p: rules.Policy): {rules.Path}
+  return picked(p, function(grant: rules.Grant): rules.Path?
+    return if grant is rules.Path then grant else nil end
+  end)
 end
 
 --- The caps of `p` ([`rules.Cap`]), in its order.
 function rules.caps(p: rules.Policy): {rules.Cap}
-  local out: mut {rules.Cap} = {}
-  for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Cap then out[#out + 1] = grant end
-  end
-  return out
+  return picked(p, function(grant: rules.Grant): rules.Cap?
+    return if grant is rules.Cap then grant else nil end
+  end)
 end
 
 --- The hosts the grants of `p` reach, "host:port", in its order.
 function rules.connects(p: rules.Policy): {string}
-  local out: mut {string} = {}
-  for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Connect then out[#out + 1] = grant.connect end
-  end
-  return out
+  return picked(p, function(grant: rules.Grant): string?
+    return if grant is rules.Connect then grant.connect else nil end
+  end)
 end
 
 --- The system calls the grants of `p` give beyond a program's basics, in its order.
 function rules.calls(p: rules.Policy): {rules.Promise}
-  local out: mut {rules.Promise} = {}
-  for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Calls then out[#out + 1] = grant.calls end
-  end
-  return out
+  return picked(p, function(grant: rules.Grant): rules.Promise?
+    return if grant is rules.Calls then grant.calls else nil end
+  end)
 end
 
 --- The profiles the grants of `p` name, in its order.
 function rules.profiles(p: rules.Policy): {string}
-  local out: mut {string} = {}
-  for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Profile then out[#out + 1] = grant.profile end
-  end
-  return out
+  return picked(p, function(grant: rules.Grant): string?
+    return if grant is rules.Profile then grant.profile else nil end
+  end)
 end
 
 --- The variables of the caller's environment the grants of `p` pass through, in its order.
 function rules.env(p: rules.Policy): {string}
-  local out: mut {string} = {}
-  for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Env then out[#out + 1] = grant.env end
-  end
-  return out
+  return picked(p, function(grant: rules.Grant): string?
+    return if grant is rules.Env then grant.env else nil end
+  end)
 end
 
 --- The addresses of 127/8 the grants of `p` give its own network, in its order.
 function rules.loopback(p: rules.Policy): {string}
-  local out: mut {string} = {}
-  for _, grant in ipairs(p.grants or {}) do
-    if grant is rules.Loopback then out[#out + 1] = grant.loopback end
-  end
-  return out
+  return picked(p, function(grant: rules.Grant): string?
+    return if grant is rules.Loopback then grant.loopback else nil end
+  end)
 end
 
 --- What the policies given hold together: [`Sandbox.union`], which says
@@ -1322,23 +1317,6 @@ function rules.with_connect(p: rules.Policy, connect: {string}): rules.Policy
     limits = p.limits, setup = p.setup,
   }
   return result
-end
-
---- The kernel layers [`Sandbox.restrict`] holds a process to under the
---- merged policy `merged` ([`rules.merge`]), which it can hold: its paths as
---- one Landlock ruleset, its calls as the seccomp filter's groups, the exec
---- filter where no grant gives `x`, and its rlimits. Nothing is applied and
---- no file is read.
-function rules.layers(merged: rules.Policy): rules.Layers
-  local paths = rules.paths(merged)
-  local runs = false
-  for _, grant in ipairs(paths) do
-    if grant.letters:find("x", 1, true) ~= nil then runs = true end
-  end
-  return {
-    landlock = paths, boot = {}, calls = rules.calls(merged), exec_refused = not runs, sockets = {},
-    namespaces = {}, root = false, relay = {}, loopback = {}, rlimits = rules.rlimits(merged.limits),
-  }
 end
 
 --- The rlimits `limits` hold a process to, by the names spawn and
