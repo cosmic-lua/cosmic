@@ -102,7 +102,7 @@ local function hash(path: string): string return Hash.hex_sha256(read(path)) end
 local function write(path: string, data: string) assert(Fs.write(path, data)) end
 --- The events whose run a suite may stand on verdicts in (`stands`): a
 --- push, main's or a branch's, a pull request's run, and the merge queue's run, which restores main's
---- verdicts (ci.yml's "restore test verdicts") and so runs only what its
+--- verdicts (.github/actions/leg-verdicts' "restore test verdicts") and so runs only what its
 --- merge moved from what main's last run reached; main's push of each
 --- leg takes that leg's queue verdicts of its commit too
 --- (ci/queue_verdicts.tl). ci.yml gives main's daily scheduled
@@ -130,7 +130,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 --- The run's event (COSMIC_CI_EVENT) is in `standing_events`: a push,
 --- main's as much as another branch's, a pull request's, or the merge queue's. Each
 --- restores the newest cache main saved of its leg, host and host
---- features (ci.yml's "name the leg's host").
+--- features (.github/actions/leg-verdicts' "name the leg's host").
 ---
 --- ci.yml gives the daily scheduled run and a manual run `push` too.
 --- The weekly scheduled run and a manual run with `every_test` keep

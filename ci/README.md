@@ -225,7 +225,8 @@ as the host runner user, and their `run:` steps in a container of the image
 needs (`.github/scripts/leg-container.sh`): each step runs there through the
 `leg-shell` shell as an unprivileged `runner` user created, as root, with
 the same uid as the host runner, so it owns what the actions wrote with no
-hand-over. See `.github/workflows/ci.yml` for the exact step order, and
+hand-over. See `.github/workflows/ci.yml` and its leg actions
+(`.github/actions/leg-*`) for the exact step order, and
 "the workflow", below, for the container's options and why each is needed.
 
 Orchestration copies `ci/` once per fixture into a separate, external
@@ -507,6 +508,16 @@ drives it against a fake host.
 ## the workflow
 
 `.github/workflows/ci.yml` says what each step does; this is why.
+
+Its three leg jobs (`platform`, `checked`, `narrowing`) share their
+first and last steps through three composite actions:
+`.github/actions/leg-setup` (the container, the pinned zig, the zig
+build outputs and the driver), `.github/actions/leg-verdicts` (the
+host's name, main's verdicts and a failed queue try's) and
+`.github/actions/leg-teardown` (the driver's records, the container's
+removal and the tree's move back). A composite action's status
+functions see only its own steps, so leg-teardown reads the job's
+status from an input (`job.status`).
 
 ### what runs where
 
