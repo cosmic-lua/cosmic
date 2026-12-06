@@ -1365,8 +1365,10 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
     for (int i = 0; i < o->grant_count; i++) {
       const char *target = o->grant_targets + (size_t)i * PATH_MAX;
       if (target[0] == '\0' || strcmp(target, o->grant_paths[i]) == 0) continue;
+      /* Raw: a metamethod raising here would lose a child already started. */
+      lua_pushstring(L, o->grant_paths[i]);
       lua_pushstring(L, target);
-      lua_setfield(L, -2, o->grant_paths[i]);
+      lua_rawset(L, -3);
     }
   }
   lua_pop(L, 1);
