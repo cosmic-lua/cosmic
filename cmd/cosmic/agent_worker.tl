@@ -390,8 +390,10 @@ end
 --- The modules a snippet may use with no require that are the agent's own, each by the name it is given (the standard
 --- library's, `Fs` and `Json` among them, are bound by the checker: [`Pipeline.implied`]): where a snippet reads a field of one
 --- ([`Host.edit`], [`Fs.read`]), the require goes before its first line, on that line, so the lines the checker tells of
---- stay the snippet's own. Fs and Shell, a snippet's way to read files, are bound so even where it may load no other
---- module of the standard library (`--modules none`); where it may, the checker binds them as it binds the rest.
+--- stay the snippet's own. Fs and Shell, a snippet's file calls, are bound so even where it may load no other module of
+--- the standard library (`--modules none`); where it may, the checker binds them as it binds the rest. They write,
+--- rename and remove files too, within what the sandbox lets a snippet write, as Host.write does, but tell the agent
+--- no change.
 local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" }, { "Fs", "cosmic.fs" }, { "Shell", "cosmic.shell" } }
 
 --- The modules a snippet may require whatever its modules: the agent's own, and those it reads files with.
