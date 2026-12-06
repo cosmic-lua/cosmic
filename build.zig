@@ -2087,9 +2087,12 @@ fn vendorLibraries(
     // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
     // the archives in order finds libssl's references in the next one,
     // as curl's are found in libssl. The files and flags are AWS-LC's own CMake build's
-    // (build/aws_lc.zig). CPU jitter entropy is off: the kernel's
-    // getrandom() or the system's entropy seeds the DRBG, as it does for
-    // every other caller. S2N_BN_HIDE_SYMBOLS
+    // (build/aws_lc.zig). CPU jitter entropy is off on every target (its
+    // macOS source needs CoreServices.h, which zig's headers lack): the
+    // DRBG's seed is the kernel's, getrandom() on Linux and getentropy()
+    // on macOS, with RDRAND or RNDR, where the CPU has it, as the second
+    // source (core/crypto.c entropy_source; core/instrument_test.tl
+    // holds every core to it). S2N_BN_HIDE_SYMBOLS
     // keeps s2n-bignum's functions hidden; CMake sets it on the FIPS module
     // and the assembly, and on the rest it changes nothing.
     // libssl is C++, compiled with no exceptions, RTTI or guarded statics,

@@ -9,9 +9,7 @@
 local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
 
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "build", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" } }
 
 --- The names of the modules of [`cmd.cosmic.cli`] this process has loaded, sorted.
 local function clis(): {string}

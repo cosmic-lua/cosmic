@@ -2,7 +2,6 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
-local Test = require("cosmic.test")
 local todo_scan = require("build.todo_scan")
 local todos = require("build.todos")
 local invoke = require("cmd.cosmic.invoke")
@@ -15,9 +14,6 @@ local support = require("build.test_support_fixture")
 --- ([`test_a_tree_in_no_repository_starts_no_git`]). The tests that
 --- blame a repository's lines, against recorded output of git, are
 --- build/todos_git_test.tl's.
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
-Test.policy{ grants = { { path = "build", letters = "r" } } }
 
 --- Lines joined into one file's text, so no line of this file opens
 --- with a comment marker and is listed itself.

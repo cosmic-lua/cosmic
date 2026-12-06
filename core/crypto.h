@@ -29,6 +29,12 @@ const EVP_MD *cosmic_hash_algorithm (const char *name);
  * source: 0 on success, an errno otherwise. */
 int cosmic_entropy (void *out, size_t len);
 
+/* Sets the field `entropy_source` of the table on top of the stack,
+ * [`cosmic.internal.testing`]'s in every core: a function that names
+ * where AWS-LC seeds its generator, "os" or "cpu jitter". */
+struct lua_State;
+void cosmic_add_entropy_source (struct lua_State *L);
+
 /* The raw digest of `data` under the algorithm `name` names: 0 on
  * success with `*out_len` set, -1 when no algorithm has that name, and
  * 1 when the library fails. */
