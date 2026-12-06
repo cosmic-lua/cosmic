@@ -11,6 +11,7 @@
 #include "fail.h"
 #include "lauxlib.h"
 #include "memory.h"
+#include "meta.h"
 
 #define PARSER_TYPE "cosmic.xml.parser"
 
@@ -403,14 +404,7 @@ static const luaL_Reg module[] = {
 };
 
 int cosmic_open_xml (lua_State *L) {
-  luaL_newmetatable(L, PARSER_TYPE);
-  lua_pushcfunction(L, parser_close);
-  lua_setfield(L, -2, "__gc");
-  lua_pushcfunction(L, parser_close);
-  lua_setfield(L, -2, "__close");
-  luaL_newlib(L, parser_methods);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, PARSER_TYPE, parser_close, parser_close, parser_methods);
   luaL_newlib(L, module);
   return 1;
 }

@@ -60,6 +60,7 @@
 #include "fault.h"
 #include "guard.h"
 #include "memory.h"
+#include "meta.h"
 #include "process.h"
 #include "store.h"
 #include "tls.h"
@@ -2347,15 +2348,7 @@ static const luaL_Reg module[] = {
 };
 
 int cosmic_open_http (lua_State *L) {
-  luaL_newmetatable(L, HANDLE_TYPE);
-  lua_pushcfunction(L, handle_close);
-  lua_setfield(L, -2, "__gc");
-  lua_pushcfunction(L, handle_close);
-  lua_setfield(L, -2, "__close");
-  lua_newtable(L);
-  luaL_setfuncs(L, handle_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, HANDLE_TYPE, handle_close, handle_close, handle_methods);
 
   luaL_newlib(L, module);
   return 1;

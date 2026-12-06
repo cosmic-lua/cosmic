@@ -9,6 +9,7 @@
 #include "guard.h"
 #include "lauxlib.h"
 #include "memory.h"
+#include "meta.h"
 
 /* The syntax is Perl's with RE2's omissions: no backreference, no
  * lookaround, no atomic group, no possessive quantifier, nothing whose
@@ -1878,11 +1879,7 @@ static const luaL_Reg module[] = {
 };
 
 int cosmic_open_regex (lua_State *L) {
-  luaL_newmetatable(L, PROGRAM_TYPE);
-  lua_newtable(L);
-  luaL_setfuncs(L, program_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, PROGRAM_TYPE, NULL, NULL, program_methods);
   luaL_newlib(L, module);
   return 1;
 }

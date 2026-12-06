@@ -25,6 +25,7 @@
 #include "guard.h"
 #include "http.h"
 #include "lauxlib.h"
+#include "meta.h"
 
 /* Puts an error on AWS-LC's queue as OPENSSL_PUT_ERROR does, but names
  * this file by a fixed name: __FILE__ is its copy's absolute path in the
@@ -1245,19 +1246,8 @@ static const luaL_Reg module[] = {
 };
 
 int cosmic_open_tls (lua_State *L) {
-  luaL_newmetatable(L, CONFIG_TYPE);
-  lua_pushcfunction(L, config_gc);
-  lua_setfield(L, -2, "__gc");
-  lua_pop(L, 1);
-  luaL_newmetatable(L, SESSION_TYPE);
-  lua_pushcfunction(L, session_free);
-  lua_setfield(L, -2, "__gc");
-  lua_pushcfunction(L, session_free);
-  lua_setfield(L, -2, "__close");
-  lua_newtable(L);
-  luaL_setfuncs(L, session_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, CONFIG_TYPE, config_gc, NULL, NULL);
+  cosmic_metatable(L, SESSION_TYPE, session_free, session_free, session_methods);
   luaL_newlib(L, module);
   lua_pushinteger(L, stop_failed);
   lua_setfield(L, -2, "FAILED");
