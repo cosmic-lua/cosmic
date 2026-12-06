@@ -43,7 +43,7 @@ local odd_generator: Srp.Group = { prime = Srp.group_1024.prime, generator = "\1
 
 -- RFC 5054 appendix B: its I, P, s, a, b, v, A and B. The key and the proofs are the reference's.
 local rfc5054_appendix_b: Vector = {
-  parameters = { group = Srp.group_1024, small_group = true, hash = "sha1", rules = "rfc5054" },
+  parameters = { group = Srp.group_1024, small_group = true, hash = "unsafe-sha1", rules = "rfc5054" },
   identity = "alice",
   password = "password123",
   salt = n("beb25379d1a8581eb5a727673a2441ee"),
@@ -452,7 +452,7 @@ local function test_the_rfc_rules_match_rfc_5054_appendix_b()
       "0876e2d013800d6c41bb59b6d5979b5c00a172b4a2a5903a0bdcaf8a709585eb2afafa8f3499b200210dcc1f10eb3394" ..
       "3cd67fc88a2f39a4be5bec4ec0a3212dc346d7e474b29ede8a469ffeca686e5a"
   )
-  assert(Codec.hex(v.key) == Codec.hex(Hash.digest("sha1", premaster)))
+  assert(Codec.hex(v.key) == Codec.hex(Hash.digest("unsafe-sha1", premaster)))
 end
 
 local function test_the_rfc_rules_keep_a_digest_that_leads_with_zero()

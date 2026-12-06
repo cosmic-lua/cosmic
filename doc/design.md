@@ -1599,7 +1599,7 @@ is C. its libssl is C++,
 compiled with no exceptions, RTTI or guarded statics, so no C++
 runtime is linked.
 
-libcrypto serves digests and HMAC through the EVP API: MD5, SHA-1, and
+libcrypto serves digests and HMAC through the EVP API: MD5 and SHA-1 (named `unsafe-md5` and `unsafe-sha1`), and
 the SHA-2 and SHA-3 sizes. the library seeds its own generator from
 the OS. [`cosmic.hash`] is the Teal face of it. the raw
 [`cosmic.internal.hash`] table's `digest`, `hmac` and streaming hasher

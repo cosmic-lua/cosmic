@@ -56,7 +56,7 @@ end
 --- checksum are right.
 local function entries(repo: Git.Repo, pack: string, oids: {string}): {string:integer}
   assert(pack:sub(1, 12) == "PACK" .. be32(2) .. be32(#oids), "pack header: " .. Codec.hex(pack:sub(1, 12)))
-  assert(pack:sub(-20) == Hash.digest("sha1", pack:sub(1, -21)), "pack checksum")
+  assert(pack:sub(-20) == Hash.digest("unsafe-sha1", pack:sub(1, -21)), "pack checksum")
   local starts: mut {string:integer} = {}
   local total = 0
   for _, oid in ipairs(oids) do
@@ -119,7 +119,7 @@ local function install(root: string, pack: string, starts: {string:integer})
   end
   parts[#parts + 1] = pack:sub(-20)
   local idx = table.concat(parts)
-  idx = idx .. Hash.digest("sha1", idx)
+  idx = idx .. Hash.digest("unsafe-sha1", idx)
   local name = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
   assert(Fs.mkdirs(root .. "/.git/objects/pack"))
   assert(Fs.write(name .. ".pack", pack))

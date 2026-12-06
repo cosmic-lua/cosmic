@@ -42,8 +42,9 @@ print(Hash.hex_sha256("cosmic"))
 ```
 
 [`Hash.hex_file`] hashes a file in chunks, so a large file is never read
-whole. At the shell, `cosmic hash <file>` prints the same lines as
-`sha256sum`, on every platform.
+whole. At the shell, `cosmic hash -a sha256 <file>` prints the same
+lines as `sha256sum`, on every platform; with no `-a`, it prints
+SHA-512, as `sha512sum` does.
 
 ## reading a file back
 

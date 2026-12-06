@@ -18,8 +18,11 @@
 ---     local hex = Hash.hex_sha256("cosmic")
 ---     local code = Hash.hmac("sha256", "key", "message")
 ---
---- MD5 and SHA-1 are here for checksums and formats that name them, not
---- for anything an attacker can choose the input of.
+--- MD5 and SHA-1 are broken: their collisions are practical. They are
+--- here, as `unsafe-md5` and `unsafe-sha1`, for checksums and formats
+--- that name them (a git object id, an old sums file), not for anything
+--- an attacker can choose the input of. The plain names `md5` and
+--- `sha1` are refused, the error naming the unsafe one.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -33,14 +36,15 @@ local type raw_hash = require("cosmic.internal.hash")
 local raw = require("cosmic.internal.hash")
 
 local record Hash
-  --- The digest algorithms, by exactly these lower-case names: `md5`,
-  --- `sha1`, the SHA-2 family (`sha224`, `sha256`, `sha384`, `sha512`)
-  --- and the SHA-3 family with a hyphen (`sha3-224` through `sha3-512`).
+  --- The digest algorithms, by exactly these lower-case names: the
+  --- SHA-2 family (`sha224`, `sha256`, `sha384`, `sha512`), the SHA-3
+  --- family with a hyphen (`sha3-224` through `sha3-512`), and the
+  --- broken `unsafe-md5` and `unsafe-sha1`, whose names say so.
   --- Another spelling (`SHA256`, `sha-256`) is not a name: the functions
   --- taking an algorithm raise on it.
   enum Algorithm
-    "md5"
-    "sha1"
+    "unsafe-md5"
+    "unsafe-sha1"
     "sha224"
     "sha256"
     "sha384"

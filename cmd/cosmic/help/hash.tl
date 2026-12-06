@@ -6,19 +6,23 @@
 --- `{path, algorithm, digest}` instead of the lines.
 ---
 --- `-a` (`--algorithm`) names one of the algorithms [`cosmic.hash`] has:
---- `sha256` (the default), `sha512`, `sha384`, `sha224`, `sha1`, `md5`,
---- `sha3-224`, `sha3-256`, `sha3-384` and `sha3-512`.
+--- `sha512` (the default), `sha384`, `sha256`, `sha224`, `sha3-224`,
+--- `sha3-256`, `sha3-384` and `sha3-512`, and `unsafe-sha1` and
+--- `unsafe-md5`, broken ones, for a sums file that names them: their
+--- collisions are practical, so a digest of either proves nothing about
+--- bytes an attacker could choose.
 ---
 --- Names are written as GNU writes them. A name with a backslash, a newline
 --- or a carriage return starts its line with `\` and has `\\`, `\n` and `\r` in
 --- it; all three read back. To hash a file named `-` or `check`, give it as
 --- `./-` or `./check`. `check` is a command only as the first word:
---- `cosmic hash -a md5 check SUMS` digests the files `check` and `SUMS`.
+--- `cosmic hash -a sha256 check SUMS` digests the files `check` and `SUMS`.
 ---
 --- `cosmic hash check <sums>` (`-` for standard input) verifies a sums file in
 --- that format: text and `*` binary markers, escaped names, and blank
---- and `#` lines skipped. The digest size follows `-a`, so name the
---- algorithm for a file that is not SHA-256. Each file
+--- and `#` lines skipped. The digest size follows `-a`; with no `-a`,
+--- the algorithm is the SHA-2 one the first digest is as long as, so a
+--- SHA256SUMS file needs none. Name a SHA-3 or unsafe one. Each file
 --- prints `name: OK`, `name: FAILED`, or `name: FAILED open or read`,
 --- with its name escaped as above. `--quiet` prints only the failures.
 ---
@@ -51,16 +55,19 @@ local Flags = require("cosmic.flags")
 --- `own` with the options both of `hash`'s commands take: the algorithm, and an HMAC's key.
 local function shared(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
   local spec: mut {string: boolean | Flags.Option} = {
-    ["--algorithm"] = { value = "name", aliases = { "-a" }, default = "sha256", about = "the digest's algorithm",
-      choices = { "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
+    ["--algorithm"] = { value = "name", aliases = { "-a" }, default = "sha512", about = "the digest's algorithm",
+      choices = { "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
         "sha3-512" } },
     ["--hmac"] = { value = "key", about = "make each digest an HMAC under key (visible in ps)" },
     ["--hmac-file"] = { value = "path", about = "make each digest an HMAC under the bytes of a file", dash = "input" },
   }
   -- The algorithms' own options, before -a named them.
-  for _, name in ipairs({ "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
-      "sha3-512" }) do
+  for _, name in ipairs({ "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512" }) do
     spec["--" .. name] = { moved = "name the algorithm with -a " .. name }
+  end
+  -- MD5 and SHA-1 are broken: their names say so.
+  for _, name in ipairs({ "md5", "sha1" }) do
+    spec["--" .. name] = { moved = "name the algorithm with -a unsafe-" .. name .. ", as it is broken" }
   end
   for name, option in pairs(own) do
     spec[name] = option
