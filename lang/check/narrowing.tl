@@ -57,6 +57,7 @@ function Narrowing.condition(ctx: Ctx, node: Ast.Exp): Type
     elseif (at.kind == "Unary") and at.op == "not" then
       mark_probes(at.operand)
     elseif (at.kind == "Binary") and (at.op == "and" or at.op == "or") then
+      ctx.condition_logic[at.id] = true
       mark_probes(at.left)
       mark_probes(at.right)
     end

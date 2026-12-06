@@ -300,6 +300,8 @@ local record Ctx
   --- The field reads that only ask whether a method is there (`a.cb ~= nil`, `if a.cb then`): nothing of the method
   --- escapes through them, so they are no use of it as a value.
   probes: mut {integer: boolean}
+  --- Logical expressions whose value is consumed only as a condition.
+  condition_logic: mut {integer: boolean}
   --- The nodes a left-leaning chain visits and has not yet applied, the innermost last.
   spine: mut {Ast.Exp}
   --- The overloads the callee last found, and the node that found them.

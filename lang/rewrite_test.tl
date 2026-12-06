@@ -45,6 +45,57 @@ local function rewritten(source: string): string, {string}
   return text, Rewrite.told("a.tl", applied.made)
 end
 
+local function test_a_string_key_map_field_is_written_as_an_index()
+  local text, told = rewritten("local m: {string: integer} = { foo = 4 }\nprint(m.foo)\n")
+  assert(text == "local m: {string: integer} = { foo = 4 }\nprint(m[\"foo\"])\n", text)
+  assert(#told == 1 and told[1] == "a.tl:2:7: map_field: `m.foo` -> `m[\"foo\"]`", table.concat(told, "\n"))
+  local chained = rewritten("local m: {string: {string: integer}} = { inner = { value = 2 } }\nprint(m.inner.value)\n")
+  assert(chained == "local m: {string: {string: integer}} = { inner = { value = 2 } }\nprint(m[\"inner\"]![\"value\"])\n", chained)
+end
+
+local function test_a_map_field_with_a_non_string_key_or_a_comment_has_no_rewrite()
+  local non_string, errors = edits_of("local m: {integer: string} = {}\nprint(m.foo)\n")
+  assert(errors > 0 and #non_string == 0, tostring(errors) .. " errors, " .. tostring(#non_string) .. " rewrites")
+  local comment, commented = edits_of("local m: {string: integer} = {}\nprint(m -- keep this comment\n.foo)\n")
+  assert(commented > 0 and #comment == 0, tostring(commented) .. " errors, " .. tostring(#comment) .. " rewrites")
+end
+
+local function test_a_mixed_or_in_a_condition_tests_the_optional_rhs()
+  local source = "local function f(a: boolean, s: string?)\n  if a or s then print(1) end\nend\n"
+  local text, told = rewritten(source)
+  assert(text == "local function f(a: boolean, s: string?)\n  if a or s ~= nil then print(1) end\nend\n", text)
+  assert(#told == 1 and told[1]:find("or_mix", 1, true) ~= nil, table.concat(told, "\n"))
+  local chained = rewritten("local function f(a: boolean, b: boolean, s: string?)\n" ..
+      "  if a or b or s then print(1) end\nend\n")
+  assert(chained == "local function f(a: boolean, b: boolean, s: string?)\n" ..
+      "  if a or b or s ~= nil then print(1) end\nend\n", chained)
+end
+
+local function test_a_mixed_or_in_a_while_condition_or_under_not_tests_the_optional_rhs()
+  local text = rewritten("local function f(a: boolean, s: string?)\n  while a or s do return end\nend\n")
+  assert(text == "local function f(a: boolean, s: string?)\n  while a or s ~= nil do return end\nend\n", text)
+  local negated = rewritten("local function f(a: boolean, s: string?)\n  if not (a or s) then print(1) end\nend\n")
+  assert(negated == "local function f(a: boolean, s: string?)\n  if not (a or s ~= nil) then print(1) end\nend\n", negated)
+end
+
+local function test_a_mixed_or_whose_rhs_may_be_false_has_no_rewrite()
+  local edits, n = edits_of("local function f(a: boolean, b: boolean?)\n  if a or b then print(1) end\nend\n")
+  assert(#edits == 0, tostring(n) .. " errors, " .. tostring(#edits) .. " rewrites")
+end
+
+local function test_a_map_field_written_is_written_as_an_index()
+  local text = rewritten("local m: mut {string: integer} = {}\nm.foo = 4\nprint(m[\"foo\"])\n")
+  assert(text == "local m: mut {string: integer} = {}\nm[\"foo\"] = 4\nprint(m[\"foo\"])\n", text)
+end
+
+local function test_a_mixed_or_not_used_only_as_a_condition_has_no_rewrite()
+  local value, n = edits_of("local a = false\nlocal s: string? = nil\nlocal v = a or s\nprint(v)\n")
+  assert(n > 0 and #value == 0, tostring(n) .. " errors, " .. tostring(#value) .. " rewrites")
+  local commented, count = edits_of("local function f(a: boolean, s: string?)\n" ..
+      "if a or -- keep this comment\ns then print(1) end\nend\n")
+  assert(count > 0 and #commented == 0, tostring(count) .. " errors, " .. tostring(#commented) .. " rewrites")
+end
+
 local function test_a_number_or_boolean_in_concat_is_written_with_tostring()
   local text, told = rewritten("local n = 1\nlocal b = n > 0\nlocal s = \"a\" .. n .. \"b\" .. b .. (n + 1)\nprint(s)\n")
   assert(text == "local n = 1\nlocal b = n > 0\nlocal s = \"a\" .. tostring(n) .. \"b\" .. tostring(b) .. " ..

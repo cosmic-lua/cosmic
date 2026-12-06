@@ -2749,7 +2749,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       stat = stat },
     program = program, store = store, judge = program.judge, input = input, lowered = lowered, scoped = input.scoped,
     tokens = input.chunk.tokens, filename = input.filename, errors = {}, vars = {}, frames = {}, binders = {},
-    bounds = {}, fn_names = Naming.declared(program, input.module), lenient = 0, no_drop = false, members = {}, value_members = {}, pending = {}, within = 0, probes = {},
+    bounds = {}, fn_names = Naming.declared(program, input.module), lenient = 0, no_drop = false, members = {}, value_members = {}, pending = {}, within = 0, probes = {}, condition_logic = {},
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),

@@ -125,6 +125,12 @@ local CASES <const>: {Case} = {
     says = "two or more fields, and a map's key type is never optional", fix = "declare a record" },
   { code = "unclosed", source = "local function f(c: boolean): integer\n  return if c then 1 else 2\nend\nlocal x = 1", y = 3, x = 1,
     says = "the `if` expression on line 2 has no `end`", fix = "`if cond then a else b end`", count = 2 },
+  { code = "unclosed", source = "local function f(c: boolean)\n  local x = if c then \"a\" else \"b\"\n  local y = 1\nend", y = 2, x = 32,
+    says = "its `else` value ends at `\"b\"` on line 2", fix = "write `end` after `\"b\"` on line 2", count = 1 },
+  { code = "unclosed", source = "local function f(c: boolean)\n  print(\"a\" .. if c then \"x\" else \"y\"\n  )\nend", y = 2, x = 35,
+    says = "ends at `\"y\"` on line 2, and the next token is `)` on line 3", fix = "write `end` after `\"y\"` on line 2", count = 1 },
+  { code = "unclosed", source = "local function f(c: boolean)\n  local x = if c then 1 else 2\n  return x\nend", y = 2, x = 30,
+    says = "`return` begins a statement, which cannot continue an expression", fix = "`if cond then a else b end`", count = 1 },
   { code = "chained_is", source = "local y = a is B is C", y = 1, x = 18, says = "`is` does not chain", fix = "`a is B and a is C`" },
   { code = "is_union", source = "local y = a is B | C", y = 1, x = 18, says = "`is` takes one type", fix = "`x is A or x is B`" },
   { code = "bare_function", source = "function f() end", y = 1, x = 1, says = "`function f(...)` declares a global", fix = "write `local function f(...)`" },
@@ -217,6 +223,23 @@ local function test_an_if_expression_with_its_end_keeps_the_error_after_it()
   local parsed = parse("local function f(c: boolean): integer\n  return\n    if c then 1\n    else 2\n  end\n  print(\"after\")\nend\n", "tl")
   local e = assert(parsed.errors[1])
   assert(tostring(e.code) == "statement_after_return", e.msg)
+end
+
+local function test_an_if_expression_with_no_else_is_not_told_of_an_else_value()
+  local parsed = parse("local function f(c: boolean)\n  local x = if c then 1\n  local y = 2\nend", "tl")
+  for _, e in ipairs(parsed.errors) do
+    assert(not tostring(e.msg):find("`else` value", 1, true), e.msg)
+  end
+end
+
+local function test_an_else_value_with_its_end_on_a_later_line_parses()
+  local parsed = parse("local function f(c: boolean): integer\n  return if c then 1\n    else 2\n  end\nend\n", "tl")
+  assert(#parsed.errors == 0, "unexpected error")
+end
+
+local function test_a_one_line_if_expression_with_its_end_parses()
+  local parsed = parse("local function f(c: boolean): string\n  local x = if c then \"a\" else \"b\" end\n  return print(\"a\" .. if c then x else \"y\" end .. \"z\")\nend\n", "tl")
+  assert(#parsed.errors == 0, "unexpected error")
 end
 
 local function test_every_code_of_the_parser_has_a_case()

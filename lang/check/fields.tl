@@ -283,7 +283,11 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     report(ctx, "map_field", node, subject(ctx, node) .. " reads a field of a map, " .. tq(ctx, t) ..
         ", which is read by a key",
       "write `[\"" .. name .. "\"]` after the map, or declare a record for the fields",
-      { show(ctx, t) })
+      { show(ctx, t) }, nil,
+      if below(ctx, ctx.store:atom("string"), t.key) and node.kind == "Field" and
+          not Context.holds_comment(ctx, node) then
+        { before = "", after = "", text = Context.full_text(ctx, node.object) .. "[" .. string.format("%q", name) .. "]" }
+        else nil end)
     return ctx.invalid
   elseif is_text(t) then
     local entry = ctx.program.globals["string"]
