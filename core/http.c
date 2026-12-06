@@ -447,10 +447,9 @@ static const char *load_roots (lua_State *L) {
     const unsigned char *der = sqlite3_column_blob(stmt, 0);
     int len = sqlite3_column_bytes(stmt, 0);
     if (der == NULL || len <= 0) continue;
-    /* TODO: have core/allocation_test.tl refuse these reads' allocations
-     * (AWS-LC allocates through the checked heap, but no test walks this
-     * path); until then an allocation failure is told from a certificate
-     * it cannot read only by the error it queues. */
+    /* An allocation failure is told from a certificate AWS-LC cannot
+     * read only by the error it queues: core/allocation_test.tl walks
+     * this load and fails a store that drops a root for want of memory. */
     ERR_clear_error();
     X509 *crt = read_der(der, (size_t)len);
     if (crt == NULL) {
@@ -2184,9 +2183,8 @@ static const luaL_Reg handle_methods[] = {
  * X.509 certificate, as [`load_roots`] reads each of `ca_roots`; false
  * and why when it does not. What `cosmic refresh` holds a
  * new bundle to, so a root the binary would drop is refused before it
- * is written. Raises when AWS-LC had no memory to read it.
- * TODO: have core/allocation_test.tl walk this read too, as the TODO
- * in load_roots says. */
+ * is written. Raises when AWS-LC had no memory to read it, which
+ * core/allocation_test.tl walks. */
 static int http_check_certificate (lua_State *L) {
   size_t len;
   const char *der = luaL_checklstring(L, 1, &len);

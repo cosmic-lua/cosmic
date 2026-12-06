@@ -2,9 +2,10 @@
 --- core has every member, but only the checked core's instruments
 --- instrument: in any other, each raises "only the checked core has
 --- test instruments". The exceptions are the raw calls a sandbox's own
---- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`) and
---- [`vector_kernel`], which are real in every core. `configuration` says which core is
---- running, "sanitized" for the checked one.
+--- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`),
+--- [`vector_kernel`], [`with_thread`] and [`entropy_source`], which are
+--- real in every core. `configuration` says which core is running,
+--- "sanitized" for the checked one.
 --- @kind binding
 
 local record testing
@@ -87,6 +88,12 @@ local record testing
   --- one this CPU lacks. The sums are exact integers, so no kernel
   --- changes a result: this is for tests that compare them.
   vector_kernel: function(name?: string): string
+
+  --- Where AWS-LC seeds its random generator, real in every core: "os"
+  --- (the kernel's getrandom or getentropy, which every cosmic build
+  --- uses) or "cpu jitter" (AWS-LC's jitter entropy, which build.zig
+  --- turns off). For a test that holds the seed to the kernel's.
+  entropy_source: function(): string
 
   --- Calls `f` while this process has a second thread, which does
   --- nothing but wait for `f` to end, every signal blocked; it has ended

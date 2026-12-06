@@ -22,14 +22,10 @@ local tool_fixture = require("build.tool_fixture")
 --- The tool itself, whose core a program `build` writes runs on, the CA
 --- bundle `refresh` reads, and what bin/zig reads to find or fetch zig.
 --- `store`: the verbs it runs in this process ([`cmd.cosmic.invoke`]) read
---- every module's rows. The worker starts with every module of the tree
---- it loads, one grant each, and a start takes 512 at most: the
---- directory of build/ stands for its files, which keeps the count under
---- that as the tree grows.
+--- every module's rows.
 Test.policy{
   profiles = { "cosmic" },
   grants = {
-    { path = "build", letters = "r" },
     { path = "o/bin", letters = "rx" },
     { path = "vendor/cacert/certdata.txt", letters = "r" },
     { path = "o/cosmic.db", letters = "r" },

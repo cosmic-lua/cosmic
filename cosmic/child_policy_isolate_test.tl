@@ -187,6 +187,38 @@ local function test_a_writable_grant_is_mounted_noexec_unless_it_is_granted_x(tm
   assert(wrote.code == 0 and wrote.said == "x\n", wrote.said)
 end
 
+--- Grants given out of order, a nested one first and several of one
+--- length, are each mounted with their own letters: the start places a
+--- shorter path before a longer one, and moves each grant's letters
+--- with it.
+local function test_grants_out_of_order_keep_their_letters_and_nest(tmp: string)
+  local at = placed(tmp)
+  for _, dir in ipairs({ "a/w", "b", "c", "d" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. dir))
+  end
+  local policy: Sandbox.Policy = { isolate = { "file" }, grants = ChildPolicy.with(at.grants,
+    { path = tmp .. "/a/w", letters = "rwc" }, { path = tmp .. "/d", letters = "rwcx" },
+    { path = tmp .. "/a", letters = "r" }, { path = tmp .. "/c", letters = "r" },
+    { path = tmp .. "/b", letters = "rwc" }) }
+  local mounts = ChildPolicy.under(at.probe, policy, at.work, { "cat", "/proc/self/mountinfo" })
+  assert(mounts.code == 0, mounts.said)
+  local function options(name: string): string
+    local real = assert(sys.realpath(tmp .. "/" .. name))
+    local held = mount_at(mounts.said, real)
+    assert(held ~= nil, name .. " is not mounted: " .. mounts.said)
+    return held.options
+  end
+  assert(options("a"):find("ro", 1, true) ~= nil, options("a"))
+  assert(options("c"):find("ro", 1, true) ~= nil, options("c"))
+  for _, name in ipairs({ "a/w", "b" }) do
+    assert(options(name):find("rw", 1, true) and options(name):find("noexec", 1, true), name .. ": " .. options(name))
+  end
+  assert(options("d"):find("rw", 1, true) and not options("d"):find("noexec", 1, true), options("d"))
+  -- The nested grant is on top of the one above it: it writes there.
+  local wrote = ChildPolicy.under(at.probe, policy, at.work, { "create-and-cat", tmp .. "/a/w/n", "x" })
+  assert(wrote.code == 0 and wrote.said == "x\n", wrote.said)
+end
+
 local function test_tmp_under_isolate_file_is_a_tmpfs_of_the_sandboxs_own(tmp: string)
   local at = placed(tmp)
   local policy: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true }, grants = at.grants }

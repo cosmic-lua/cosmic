@@ -1780,6 +1780,22 @@ local function test_unveils_binds_are_checked_before_a_start()
   says({ { path = "/x", at = "/" } }, "a bind is at an absolute name")
   says({ { path = "/x", at = "/.old/y" } }, "no name beneath /.old")
   says({ { path = "/x", at = "/y" }, { path = "/z", at = "/y" } }, "two paths are bound at one name")
+  -- Every name is checked once all are read: a bind and an `at`, or two
+  -- `at`s, at one name are refused, and so is an `at` of no path given.
+  local function unveil_says(unveil: any, text: string)
+    local trouble = refused_sandbox({ unveil = unveil })
+    assert(trouble:find(text, 1, true), trouble)
+  end
+  unveil_says({ binds = { { path = "/x", at = "/y" }, { path = "/z" } }, at = { ["/z"] = "/y" } },
+    "two paths are bound at one name")
+  unveil_says({ binds = { { path = "/x" }, { path = "/z" } }, at = { ["/x"] = "/y", ["/z"] = "/y" } },
+    "two paths are bound at one name")
+  unveil_says({ binds = { { path = "/x" } }, at = { ["/z"] = "/y" } }, "unveil's at names a path not unveiled")
+  -- One path given twice, which one `at` binds at a name, is that one path:
+  -- what is refused is the field read after it.
+  local twice = refused_sandbox({ unveil = { binds = { { path = "/x" }, { path = "/x" } }, at = { ["/x"] = "/y" } },
+    noexec_scratch = "yes" })
+  assert(twice:find("noexec_scratch must be a boolean", 1, true), twice)
 end
 
 local function test_noexec_scratch_requires_a_boolean_and_unveiling()

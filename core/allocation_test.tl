@@ -40,6 +40,8 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Http = require("cosmic.http")
+-- The raw trust store, whose loading the roots walk refuses.
+local raw_http = require("cosmic.internal.http")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -1156,6 +1158,121 @@ local function test_http_leaves_nothing_whenever_an_allocation_fails(tmp: string
     assert(after == before, case.name .. " left descriptor " .. tostring(before) .. " open")
   end
   assert(ended > 0, "a request allocates")
+end
+
+--- The DER of each root the binary carries: the rows load_roots reads.
+local function carried_der(): {string}
+  local databases = Store.databases()
+  local db = assert(databases[#databases], "the binary carries a database")
+  local rows = assert(db:rows("SELECT der FROM ca_roots"))
+  local ders: mut {string} = {}
+  for _, row in ipairs(rows) do
+    ders[#ders + 1] = row:blob(1)
+  end
+  return ders
+end
+
+--- Reading a certificate as `cosmic refresh` checks one, whenever one of
+--- AWS-LC's allocations fails: the refusal raises "no memory", never
+--- reads as a certificate AWS-LC cannot read, and leaves nothing on the
+--- C heap. Bytes that are no certificate say so under every refusal
+--- that lets the read finish. The walk ignores what a refused run
+--- raised, so a wrong answer is kept in `wrong` and asserted after it.
+local function test_check_certificate_tells_no_memory_from_no_certificate()
+  local der = assert(carried_der()[1], "the binary carries a root")
+  local wrong: string? = nil
+  local function read(bytes: string, want: boolean)
+    local ran, ok, why = pcall(raw_http.check_certificate, bytes)
+    if not ran then
+      if not tostring(ok):find("no memory", 1, true) and not tostring(ok):find("not enough memory", 1, true) then
+        wrong = "a read raised other than for memory: " .. tostring(ok)
+      end
+      error(ok, 0)
+    end
+    if want and ok ~= true then
+      wrong = "a carried root read as no certificate: " .. tostring(why)
+    elseif not want and (ok == true or not tostring(why):find("not an X.509 certificate", 1, true)) then
+      wrong = "bytes that are no certificate read as: " .. tostring(why)
+    end
+  end
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    read(der, true)
+    read("\x30\x03abc", false)
+  end)
+  assert(wrong == nil, wrong)
+  assert(ended > 0, "reading a certificate allocates")
+  assert_c_heap(bytes, blocks, "reading a certificate under refusal")
+end
+
+--- Loading the trust store whenever one of AWS-LC's allocations fails:
+--- the load fails as a whole, never drops a root it could not read for
+--- want of memory, and frees what it made, so the next request loads it
+--- again from nothing. A refused read fails it with "no memory for the
+--- CA roots"; a refusal in SQLite's read of the rows fails it with "no
+--- CA roots" and what SQLite could not do.
+---
+--- A load reads every carried root, thousands of allocations, and each
+--- refused one starts the load over, so a walk of every allocation takes
+--- minutes on the checked core. This refuses each of the first 64,
+--- which reach the store, the first roots and the failure path, and
+--- then one a 32nd further on each time (about 200 loads, a few roots
+--- apart at the end), which reaches roots all through the list; each
+--- read takes the same path. The first load
+--- happens here, under the walk: the X.509s the store keeps are on the
+--- counted heap after it, a block at least for each root, where a store
+--- loaded before the walk would add none.
+local function test_load_roots_drops_no_root_whenever_an_allocation_fails()
+  local carried = #carried_der()
+  assert(carried > 0, "the binary carries roots")
+  collectgarbage("collect")
+  local _, before = testing.c_heap()
+  local after, ended = 0, 0
+  -- What a refused run got wrong: the walk ignores what it raised, so
+  -- this is asserted after each run.
+  local wrong: string? = nil
+  local function load_store()
+    local roots, why = raw_http.roots()
+    if roots == nil then
+      if not tostring(why):find("no memory for the CA roots", 1, true) and
+          not tostring(why):find("no CA roots: ", 1, true) then
+        wrong = "a refused load failed with: " .. tostring(why)
+      end
+      error(why, 0)
+    end
+    if #roots.carried ~= carried then
+      wrong = "the store keeps " .. tostring(#roots.carried) .. " of the " .. tostring(carried) ..
+        " roots the binary carries"
+    end
+  end
+  while true do
+    testing.fail_allocations(after)
+    local ok, trouble = pcall(load_store)
+    local refused = testing.allow_allocations()
+    collectgarbage("collect")
+    assert(wrong == nil, "refusing allocation " .. tostring(after) .. ": " .. tostring(wrong))
+    if refused == 0 then
+      assert(ok, "the load failed with every allocation granted: " .. tostring(trouble))
+      break
+    end
+    ended = ended + 1
+    local _, left = testing.c_heap()
+    if left ~= before then
+      -- The store loaded whole and the refusal came after it, in the
+      -- table of roots: a load that fails leaves nothing, where a whole
+      -- store holds a block at least for each root.
+      assert(left - before >= carried, "a load refused at allocation " .. tostring(after) .. " left " ..
+        tostring(left - before) .. " blocks on the C heap")
+      load_store()
+      assert(wrong == nil, wrong)
+      break
+    end
+    after = if after < 64 then after + 1 else after + after // 32 end
+  end
+  local _, loaded = testing.c_heap()
+  assert(ended > 64, "a load is many allocations")
+  assert(loaded - before >= carried, "the store was loaded under the walk, not before it")
 end
 
 --- The outcome's error copy is owned before Lua builds its string or

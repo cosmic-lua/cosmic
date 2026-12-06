@@ -44,6 +44,7 @@
 #include "fail.h"
 #include "executable.h"
 #include "http.h"
+#include "crypto.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "namespace_calls.h"
@@ -424,9 +425,9 @@ static int testing_mountinfo_local_flock (lua_State *L) {
 
 /* Every other core registers these names as stand-ins that raise
  * (core/testing.c): edit the two lists together. The raw namespace
- * calls and the vector kernel selector are no instruments:
- * core/namespace_calls.c and core/vector.c add them to every core's
- * table. */
+ * calls, the vector kernel selector and the entropy source are no
+ * instruments: core/namespace_calls.c, core/vector.c and core/crypto.c
+ * add them to every core's table. */
 static const luaL_Reg instruments[] = {
   {"fail_allocations", testing_fail_allocations},
   {"allow_allocations", testing_allow_allocations},
@@ -447,6 +448,7 @@ int cosmic_open_testing (lua_State *L) {
   cosmic_add_namespace_calls(L);
   cosmic_add_test_thread(L);
   cosmic_add_vector_kernel(L);
+  cosmic_add_entropy_source(L);
   lua_pushliteral(L, COSMIC_CONFIGURATION_NAME);
   lua_setfield(L, -2, "configuration");
   return 1;
