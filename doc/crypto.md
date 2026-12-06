@@ -103,9 +103,11 @@ for its certificate, with a P-256 or RSA key.
 algorithm below. [`cosmic.http`] checks a download's digest with any of
 them.
 
-- `md5` and `sha1`: for checksums and formats that name them.
-  collisions are found for both today, so neither protects anything an
-  attacker can choose.
+- `unsafe-md5` and `unsafe-sha1`: for checksums and formats that name
+  them, such as git's object ids. collisions are found for both today,
+  so neither protects anything an attacker can choose, and the name
+  says so: the plain `md5` and `sha1` are refused, the error naming
+  the unsafe one. `cosmic hash` takes them by the same names.
 - `sha224`, `sha256`, `sha384`, `sha512`: SHA-2. quantum-safe.
 - `sha3-224`, `sha3-256`, `sha3-384`, `sha3-512`: SHA-3. quantum-safe.
 
@@ -115,7 +117,10 @@ authentication.
 
 where cosmic itself uses them:
 
-- [`cosmic.web.session`]'s signed cookies: HMAC-SHA-256. its SQLite
+- `cosmic hash`'s default: SHA-512, for margin. `cosmic hash check`
+  takes the SHA-2 algorithm a sums file's digests are as long as.
+- [`cosmic.web.session`]'s signed cookies: HMAC-SHA-512, for margin;
+  a cookie signed with HMAC-SHA-256 before is refused once. its SQLite
   store keeps the SHA-256 of each session id, not the id. quantum-safe.
 - OAuth PKCE (`S256`) in [`cosmic.web.oidc`](../cosmic/web/oidc.tl) and [`cosmic.mcp`]'s OAuth
   client, the ACME dns-01 record value, and the WebAuthn relying party

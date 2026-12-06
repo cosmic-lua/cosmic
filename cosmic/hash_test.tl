@@ -6,6 +6,7 @@ local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local raw = require("cosmic.internal.hash")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
@@ -51,8 +52,8 @@ local record Hmac
 end
 
 local vectors: {Vector} = {
-  { algorithm = "md5", message = "", digest = "d41d8cd98f00b204e9800998ecf8427e" },
-  { algorithm = "sha1", message = "abc", digest = "a9993e364706816aba3e25717850c26c9cd0d89d" },
+  { algorithm = "unsafe-md5", message = "", digest = "d41d8cd98f00b204e9800998ecf8427e" },
+  { algorithm = "unsafe-sha1", message = "abc", digest = "a9993e364706816aba3e25717850c26c9cd0d89d" },
   { algorithm = "sha224", message = "abc", digest = "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7" },
   { algorithm = "sha256", message = "abc", digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
   { algorithm = "sha384", message = "abc", digest = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed" ..
@@ -65,7 +66,7 @@ local vectors: {Vector} = {
 }
 
 local macs: {Mac} = {
-  { algorithm = "md5", mac = "80070713463e7749b90c2dc24911e275" },
+  { algorithm = "unsafe-md5", mac = "80070713463e7749b90c2dc24911e275" },
   { algorithm = "sha256", mac = "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8" },
   { algorithm = "sha512", mac = "b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb" ..
       "82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a" },
@@ -132,12 +133,12 @@ local function test_incremental_hmac_matches_published_vectors()
     { algorithm = "sha256", key = ones, message = "Hi There", mac = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" },
     { algorithm = "sha256", key = "Jefe", message = "what do ya want for nothing?", mac = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" },
     { algorithm = "sha256", key = long_key, message = text, mac = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54" },
-    { algorithm = "md5", key = string.rep("\x0b", 16), message = "Hi There", mac = "9294727a3638bb1c13f48ef8158bfc9d" },
-    { algorithm = "md5", key = "Jefe", message = "what do ya want for nothing?", mac = "750c783e6ab0b503eaa86e310a5db738" },
-    { algorithm = "md5", key = string.rep("\xaa", 80), message = text, mac = "6b1ab7fe4bd7bf8f0b62e6ce61b9d0cd" },
-    { algorithm = "sha1", key = string.rep("\x0b", 20), message = "Hi There", mac = "b617318655057264e28bc0b6fb378c8ef146be00" },
-    { algorithm = "sha1", key = "Jefe", message = "what do ya want for nothing?", mac = "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79" },
-    { algorithm = "sha1", key = string.rep("\xaa", 80), message = text, mac = "aa4ae5e15272d00e95705637ce8a3b55ed402112" },
+    { algorithm = "unsafe-md5", key = string.rep("\x0b", 16), message = "Hi There", mac = "9294727a3638bb1c13f48ef8158bfc9d" },
+    { algorithm = "unsafe-md5", key = "Jefe", message = "what do ya want for nothing?", mac = "750c783e6ab0b503eaa86e310a5db738" },
+    { algorithm = "unsafe-md5", key = string.rep("\xaa", 80), message = text, mac = "6b1ab7fe4bd7bf8f0b62e6ce61b9d0cd" },
+    { algorithm = "unsafe-sha1", key = string.rep("\x0b", 20), message = "Hi There", mac = "b617318655057264e28bc0b6fb378c8ef146be00" },
+    { algorithm = "unsafe-sha1", key = "Jefe", message = "what do ya want for nothing?", mac = "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79" },
+    { algorithm = "unsafe-sha1", key = string.rep("\xaa", 80), message = text, mac = "aa4ae5e15272d00e95705637ce8a3b55ed402112" },
   }
   for _, case in ipairs(cases) do
     for _, step in ipairs({ 1, 3, 64, 1000 }) do
@@ -149,7 +150,7 @@ end
 
 --- What an HMAC key is padded to, per algorithm (the rate of a SHA-3 sponge).
 local blocks: {Hash.Algorithm:integer} = {
-  ["md5"] = 64, ["sha1"] = 64, ["sha224"] = 64, ["sha256"] = 64, ["sha384"] = 128, ["sha512"] = 128,
+  ["unsafe-md5"] = 64, ["unsafe-sha1"] = 64, ["sha224"] = 64, ["sha256"] = 64, ["sha384"] = 128, ["sha512"] = 128,
   ["sha3-224"] = 144, ["sha3-256"] = 136, ["sha3-384"] = 104, ["sha3-512"] = 72,
 }
 
@@ -336,12 +337,12 @@ local function test_hkdf_matches_published_vectors()
       "cc30c58179ec3e87c14c01d5c1f3434f1d87"))
   assert(Hash.hkdf("sha256", short, "", "", 42) == unhex(
     "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"))
-  assert(Hash.hkdf("sha1", string.rep("\x0b", 11), run_of(0x00, 0x0c), run_of(0xf0, 0xf9), 42) == unhex(
+  assert(Hash.hkdf("unsafe-sha1", string.rep("\x0b", 11), run_of(0x00, 0x0c), run_of(0xf0, 0xf9), 42) == unhex(
     "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896"))
-  assert(Hash.hkdf("sha1", string.rep("\x0c", 22), "", "", 42) == unhex(
+  assert(Hash.hkdf("unsafe-sha1", string.rep("\x0c", 22), "", "", 42) == unhex(
     "2c91117204d745f3500d636a62f64f0ab3bae548aa53d423b0d1f27ebba6f5e5673a081d70cce7acfc48"))
   -- Python's hmac and hashlib gave these, for an algorithm of each other family.
-  assert(Hash.hkdf("md5", "k", "", "i", 40) == unhex(
+  assert(Hash.hkdf("unsafe-md5", "k", "", "i", 40) == unhex(
     "8e0973aad3d13bf5e343bf8b281784862e5fe00c7edadfa006d73bc8f6b4a3202d4047fdfda39184"))
   assert(Hash.hkdf("sha3-256", "k", "", "i", 40) == unhex(
     "ff6b36533d1d8276c5955ad7a4f311ccbf715524ed8cd14783899512e9ee126e8404a96ce2d67d08"))
@@ -392,7 +393,7 @@ local function test_sql_knows_the_same_digests()
 end
 
 local function test_hasher_matches_digest_for_chunked_input()
-  local algorithms: {Hash.Algorithm} = { "sha1", "sha256", "sha512", "md5" }
+  local algorithms: {Hash.Algorithm} = { "unsafe-sha1", "sha256", "sha512", "unsafe-md5" }
   for _, algorithm in ipairs(algorithms) do
     local whole = string.rep(fox, 37)
     local hasher = assert(Hash.hasher(algorithm))
@@ -469,7 +470,7 @@ local function test_a_closed_hasher_is_finished()
   Test.raises(function() kept:digest() end)
   -- Closing a digested hasher is harmless too.
   do
-    local hasher <close> = assert(Hash.hasher("md5"))
+    local hasher <close> = assert(Hash.hasher("unsafe-md5"))
     assert(hasher:digest())
   end
 end
@@ -536,7 +537,7 @@ local function test_file_digests_what_is_larger_than_a_chunk(tmp: string)
   assert(#whole > 2 * (1 << 20))
   local path = tmp .. "/big.bin"
   assert(Fs.write(path, whole))
-  local algorithms: {Hash.Algorithm} = { "md5", "sha1", "sha256", "sha3-256", "sha512" }
+  local algorithms: {Hash.Algorithm} = { "unsafe-md5", "unsafe-sha1", "sha256", "sha3-256", "sha512" }
   for _, algorithm in ipairs(algorithms) do
     local digest, why = Hash.file(algorithm, path)
     assert(digest == Hash.digest(algorithm, whole), algorithm .. ": " .. tostring(why))
@@ -580,7 +581,7 @@ local shattered_second = "7f46dc93a6b67e013b029aaa1db2560b45ca67d688c7f84b8c4c79
 
 local function test_sha1dc_is_sha1_for_bytes_without_an_attack()
   for _, data in ipairs({ "", "abc", fox, string.rep("a", 1000) }) do
-    assert(Hash.sha1dc(data)! == Hash.digest("sha1", data))
+    assert(Hash.sha1dc(data)! == Hash.digest("unsafe-sha1", data))
   end
 end
 
@@ -589,7 +590,7 @@ local function test_sha1dc_refuses_both_shattered_prefixes()
   local second = Codec.unhex(shattered_head .. shattered_second)!
   assert(first ~= second)
   -- Plain SHA-1 cannot tell them apart.
-  assert(Hash.digest("sha1", first) == Hash.digest("sha1", second))
+  assert(Hash.digest("unsafe-sha1", first) == Hash.digest("unsafe-sha1", second))
   for _, data in ipairs({ first, second }) do
     local digest, why = Hash.sha1dc(data)
     assert(digest == nil and why.message:find("collision attack (sha1 f92d74e3874587aaf443d1db961d4e26dde13e9c)", 1, true) ~= nil, why)
@@ -611,7 +612,7 @@ end
 local function bench_sha256_1_mib(b: Bench.B) digesting(b, "sha256") end
 local function bench_sha512_1_mib(b: Bench.B) digesting(b, "sha512") end
 local function bench_sha3_256_1_mib(b: Bench.B) digesting(b, "sha3-256") end
-local function bench_md5_1_mib(b: Bench.B) digesting(b, "md5") end
+local function bench_md5_1_mib(b: Bench.B) digesting(b, "unsafe-md5") end
 
 local function bench_hmac_sha256_1_mib(b: Bench.B)
   local bytes = Rand.new(2026):bytes(MIB)
@@ -629,4 +630,25 @@ local function bench_siphash_1_mib(b: Bench.B)
   for _ = 1, b.n do
     local _ = Hash.siphash(string.rep("k", 16), bytes)
   end
+end
+
+--- MD5 and SHA-1 are broken, so only a name that says so reaches them:
+--- the plain names are refused, and the error names the unsafe one, in
+--- each way an algorithm is named. (The typed functions refuse them
+--- when checked: the raw module takes any string.)
+local function test_md5_and_sha1_need_their_unsafe_names()
+  for _, name in ipairs({ "md5", "sha1" }) do
+    local wanted = '"unsafe-' .. name .. '"'
+    local ok, trouble = pcall(raw.digest, name, "abc")
+    assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+    ok, trouble = pcall(function() local _, _ = raw.hasher(name) end)
+    assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+    ok, trouble = pcall(raw.hmac, name, "key", "abc")
+    assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+    local db = assert(Sqlite.memory())
+    local rows, why = db:rows("SELECT digest(?1, 'abc')", { { text = name } })
+    assert(rows == nil and tostring(why):find("unsafe-" .. name, 1, true) ~= nil, tostring(why))
+    local _, _ = db:close()
+  end
+  assert(#Hash.digest("unsafe-md5", "abc") == 16 and #Hash.digest("unsafe-sha1", "abc") == 20)
 end

@@ -997,7 +997,7 @@ local function test_a_download_checks_a_digest_of_any_algorithm(tmp: string)
   local path = tmp .. "/got"
   local s384 = Codec.hex(Hash.digest("sha384", "body"))
   assert(Http.download(url, path, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") },
-    digests = { ["sha384"] = s384, ["md5"] = Codec.hex(Hash.digest("md5", "body")) } }))
+    digests = { ["sha384"] = s384, ["unsafe-md5"] = Codec.hex(Hash.digest("unsafe-md5", "body")) } }))
   assert(assert(Fs.read(path)) == "body")
   local wrong, why = Http.download(url, tmp .. "/wrong", { timeout_ns = Clock.seconds(60),
     script = { reply("200 OK", "", "body") }, digests = { ["sha3-512"] = string.rep("0", 128) } })
@@ -1031,7 +1031,7 @@ local function test_a_download_reports_the_first_mismatch_in_a_fixed_order(tmp: 
   for _ = 1, 4 do
     local ok, why = Http.download(url, tmp .. "/got", { timeout_ns = Clock.seconds(60),
       script = { reply("200 OK", "", "body") },
-      digests = { ["md5"] = string.rep("0", 32), ["sha3-256"] = string.rep("0", 64), ["sha512"] = string.rep("0", 128) } })
+      digests = { ["unsafe-md5"] = string.rep("0", 32), ["sha3-256"] = string.rep("0", 64), ["sha512"] = string.rep("0", 128) } })
     assert(not ok and why.kind == "mismatch" and why.message:find("^sha512 mismatch") ~= nil, why)
   end
 end

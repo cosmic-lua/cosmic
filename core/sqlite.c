@@ -480,8 +480,15 @@ static struct statement *checked_statement (lua_State *L) {
  * algorithm named A; `hmac(A, K, X)` the HMAC of X under key K over
  * A. A NULL among the arguments gives NULL; an algorithm no one has
  * heard of is an error. */
-static void finish_digest (sqlite3_context *ctx, int status,
+static void finish_digest (sqlite3_context *ctx, const char *name, int status,
                            const unsigned char *digest, size_t len) {
+  if (status == -1 && (strcmp(name, "md5") == 0 || strcmp(name, "sha1") == 0)) {
+    sqlite3_result_error(ctx,
+                         "no such digest algorithm: md5 and sha1, which are "
+                         "broken, are named unsafe-md5 and unsafe-sha1",
+                         -1);
+    return;
+  }
   if (status == -1) {
     sqlite3_result_error(ctx, "no such digest algorithm", -1);
     return;
@@ -512,7 +519,7 @@ static void sha256_function (sqlite3_context *ctx, int argc,
   unsigned char digest[COSMIC_DIGEST_MAX];
   size_t digest_len = 0;
   int status = cosmic_digest("sha256", data, len, digest, &digest_len);
-  finish_digest(ctx, status, digest, digest_len);
+  finish_digest(ctx, "sha256", status, digest, digest_len);
 }
 
 static void digest_function (sqlite3_context *ctx, int argc,
@@ -527,7 +534,7 @@ static void digest_function (sqlite3_context *ctx, int argc,
   unsigned char digest[COSMIC_DIGEST_MAX];
   size_t digest_len = 0;
   int status = cosmic_digest(name, data, len, digest, &digest_len);
-  finish_digest(ctx, status, digest, digest_len);
+  finish_digest(ctx, name, status, digest, digest_len);
 }
 
 static void hmac_function (sqlite3_context *ctx, int argc,
@@ -544,7 +551,7 @@ static void hmac_function (sqlite3_context *ctx, int argc,
   unsigned char mac[COSMIC_DIGEST_MAX];
   size_t mac_len = 0;
   int status = cosmic_hmac(name, key, key_len, data, len, mac, &mac_len);
-  finish_digest(ctx, status, mac, mac_len);
+  finish_digest(ctx, name, status, mac, mac_len);
 }
 
 /* `deflate(X)` is the raw deflate of a text or blob, as

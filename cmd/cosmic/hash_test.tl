@@ -71,8 +71,8 @@ local function file(tmp: string, name: string, text: string): string
 end
 
 local ABC <const>: {string:string} = {
-  ["md5"] = "900150983cd24fb0d6963f7d28e17f72",
-  ["sha1"] = "a9993e364706816aba3e25717850c26c9cd0d89d",
+  ["unsafe-md5"] = "900150983cd24fb0d6963f7d28e17f72",
+  ["unsafe-sha1"] = "a9993e364706816aba3e25717850c26c9cd0d89d",
   ["sha224"] = "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7",
   ["sha256"] = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   ["sha384"] = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
@@ -91,7 +91,7 @@ local function abc(algorithm: string): string
 end
 
 local ALGORITHMS <const>: {Hash.Algorithm} = {
-  "md5", "sha1", "sha224", "sha256", "sha384", "sha512",
+  "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512",
   "sha3-224", "sha3-256", "sha3-384", "sha3-512",
 }
 
@@ -104,20 +104,29 @@ local function test_each_algorithm_has_its_known_digest(tmp: string)
   end
 end
 
-local function test_sha256_is_the_default_and_stdin_is_a_dash(tmp: string)
+--- SHA-512 is the default, for a 256-bit margin against a quantum
+--- collision search; `check` with no `-a` takes the SHA-2 algorithm a
+--- sums file's first digest is as long as, so a SHA256SUMS file and
+--- the default's own output both check.
+local function test_sha512_is_the_default_and_stdin_is_a_dash(tmp: string)
   local bare = run({}, "abc")
-  assert(bare.code == 0 and bare.out == abc("sha256") .. "  -\n", bare.out)
-  local dash = run({ "-a", "sha1", "-" }, "abc")
-  assert(dash.out == abc("sha1") .. "  -\n", dash.out)
+  assert(bare.code == 0 and bare.out == abc("sha512") .. "  -\n", bare.out)
+  local a = file(tmp, "a", "abc")
+  for _, algorithm in ipairs({ "sha224", "sha256", "sha384", "sha512" }) do
+    local checked = run({ "check", file(tmp, algorithm, abc(algorithm) .. "  " .. a .. "\n") })
+    assert(checked.code == 0 and checked.out == a .. ": OK\n", algorithm .. ": " .. checked.out .. checked.err)
+  end
+  local dash = run({ "-a", "unsafe-sha1", "-" }, "abc")
+  assert(dash.out == abc("unsafe-sha1") .. "  -\n", dash.out)
   local empty = run({ file(tmp, "empty", "") })
-  assert(empty.out == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  " .. tmp .. "/empty\n", empty.out)
+  assert(empty.out == "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e  " .. tmp .. "/empty\n", empty.out)
 end
 
 local function test_several_files_print_in_order_and_stdin_may_be_among_them(tmp: string)
   local a, b = file(tmp, "a", "abc"), file(tmp, "b", "")
-  local ran = run({ "-a", "md5", a, "-", b }, "abc")
+  local ran = run({ "-a", "unsafe-md5", a, "-", b }, "abc")
   assert(ran.code == 0, ran.err)
-  assert(ran.out == abc("md5") .. "  " .. a .. "\n" .. abc("md5") .. "  -\n" ..
+  assert(ran.out == abc("unsafe-md5") .. "  " .. a .. "\n" .. abc("unsafe-md5") .. "  -\n" ..
       "d41d8cd98f00b204e9800998ecf8427e  " .. b .. "\n", ran.out)
 end
 
@@ -125,7 +134,7 @@ local function test_an_unreadable_file_is_named_and_the_rest_still_print(tmp: st
   local good = file(tmp, "good", "abc")
   local ran = run({ tmp .. "/missing", good })
   assert(ran.code == 5, ran.code)
-  assert(ran.out == abc("sha256") .. "  " .. good .. "\n", ran.out)
+  assert(ran.out == abc("sha512") .. "  " .. good .. "\n", ran.out)
   assert(ran.err:find("cosmic: hash: " .. tmp .. "/missing", 1, true), ran.err)
   local dir = run({ tmp })
   assert(dir.code == 5 and dir.out == "", dir.out .. dir.err)
@@ -138,9 +147,9 @@ local function test_names_with_a_backslash_or_newline_are_escaped_as_gnu_does(tm
   local ran = run({ odd, slashed, plain })
   assert(ran.code == 0, ran.err)
   local prefix = tmp:gsub("\\", "\\\\")
-  assert(ran.out == "\\" .. abc("sha256") .. "  " .. prefix .. "/a\\nb\n" ..
-      "\\" .. abc("sha256") .. "  " .. prefix .. "/c\\\\d\n" ..
-      abc("sha256") .. "  " .. plain .. "\n", ran.out)
+  assert(ran.out == "\\" .. abc("sha512") .. "  " .. prefix .. "/a\\nb\n" ..
+      "\\" .. abc("sha512") .. "  " .. prefix .. "/c\\\\d\n" ..
+      abc("sha512") .. "  " .. plain .. "\n", ran.out)
   -- What it printed, it checks.
   local sums = file(tmp, "sums", ran.out)
   local checked = run({ "check", sums })
@@ -151,24 +160,24 @@ end
 
 local function test_a_carriage_return_is_escaped_and_gnus_own_bytes_are_read(tmp: string)
   local cr = file(tmp, "a\rb", "abc")
-  local ran = run({ "-a", "md5", cr })
+  local ran = run({ "-a", "unsafe-md5", cr })
   local prefix = tmp:gsub("\\", "\\\\")
-  assert(ran.out == "\\" .. abc("md5") .. "  " .. prefix .. "/a\\rb\n", ran.out)
+  assert(ran.out == "\\" .. abc("unsafe-md5") .. "  " .. prefix .. "/a\\rb\n", ran.out)
   -- The bytes coreutils 9.4 writes for `a\rb`, `c\d`, and a newline in a name.
-  local gnu = file(tmp, "gnu", "\\" .. abc("md5") .. "  a\\rb\n" .. "\\" .. abc("md5") .. "  c\\\\d\n" ..
-      "\\" .. abc("md5") .. "  n\\nl\n")
+  local gnu = file(tmp, "gnu", "\\" .. abc("unsafe-md5") .. "  a\\rb\n" .. "\\" .. abc("unsafe-md5") .. "  c\\\\d\n" ..
+      "\\" .. abc("unsafe-md5") .. "  n\\nl\n")
   assert(Fs.write(tmp .. "/a\rb", "abc"))
   assert(Fs.write(tmp .. "/c\\d", "abc"))
   assert(Fs.write(tmp .. "/n\nl", "abc"))
-  local checked = run({ "check", "-a", "md5", gnu }, nil)
+  local checked = run({ "check", "-a", "unsafe-md5", gnu }, nil)
   -- The names are relative to `tmp`, which this run is not in: each
   -- fails to open, named as the list escapes it.
   assert(checked.code == 1 and checked.out:find("\\a\\rb: FAILED open or read", 1, true) ~= nil, checked.out)
-  local absolute = file(tmp, "abs", "\\" .. abc("md5") .. "  " .. prefix .. "/a\\rb\n")
-  local found = run({ "check", "-a", "md5", absolute })
+  local absolute = file(tmp, "abs", "\\" .. abc("unsafe-md5") .. "  " .. prefix .. "/a\\rb\n")
+  local found = run({ "check", "-a", "unsafe-md5", absolute })
   assert(found.code == 0 and found.out == "\\" .. prefix .. "/a\\rb: OK\n", found.out .. found.err)
   -- Any other escape is refused.
-  local bad = run({ "check", "-a", "md5", file(tmp, "bad", "\\" .. abc("md5") .. "  a\\tb\n") })
+  local bad = run({ "check", "-a", "unsafe-md5", file(tmp, "bad", "\\" .. abc("unsafe-md5") .. "  a\\tb\n") })
   assert(bad.code == 5 and bad.err:find("bad escape", 1, true) ~= nil, bad.err)
 end
 
@@ -207,7 +216,7 @@ end
 local function test_a_key_file_ending_in_a_newline_warns_and_keeps_it(tmp: string)
   local ran = run({ "--hmac-file", file(tmp, "k", "secret\n") }, "abc")
   assert(ran.code == 0 and ran.err:find("ends in a newline", 1, true) ~= nil, ran.err)
-  assert(ran.out == Codec.hex(Hash.hmac("sha256", "secret\n", "abc")) .. "  -\n", ran.out)
+  assert(ran.out == Codec.hex(Hash.hmac("sha512", "secret\n", "abc")) .. "  -\n", ran.out)
   assert(run({ "--hmac-file", file(tmp, "k2", "secret") }, "abc").err == "")
 end
 
@@ -215,7 +224,7 @@ local function test_a_key_from_standard_input_with_a_dash(tmp: string)
   local a = file(tmp, "a", "abc")
   local ran = run({ "--hmac-file", "-", a }, "secret")
   assert(ran.code == 0, ran.err)
-  assert(ran.out == Codec.hex(Hash.hmac("sha256", "secret", "abc")) .. "  " .. a .. "\n", ran.out)
+  assert(ran.out == Codec.hex(Hash.hmac("sha512", "secret", "abc")) .. "  " .. a .. "\n", ran.out)
   -- Standard input is read once: the key, or the bytes to hash, not both.
   for _, line in ipairs({ { "--hmac-file", "-" }, { "--hmac-file", "-", "-" }, { "--hmac-file", "-", a, "-" },
       { "check", "--hmac-file", "-", "-" } }) do
@@ -231,15 +240,15 @@ end
 
 local function test_json_is_an_array_of_path_algorithm_digest(tmp: string)
   local a = file(tmp, "a", "abc")
-  local ran = run({ "--json", "-a", "sha1", a, "-" }, "abc")
+  local ran = run({ "--json", "-a", "unsafe-sha1", a, "-" }, "abc")
   assert(ran.code == 0, ran.err)
   local rows = rows_of(ran.out)
   assert(#rows == 2)
-  assert(rows[1].path == a and rows[1].algorithm == "sha1" and rows[1].digest == abc("sha1"))
-  assert(support.nth(rows, 2).path == "-" and support.nth(rows, 2).digest == abc("sha1"))
+  assert(rows[1].path == a and rows[1].algorithm == "unsafe-sha1" and rows[1].digest == abc("unsafe-sha1"))
+  assert(support.nth(rows, 2).path == "-" and support.nth(rows, 2).digest == abc("unsafe-sha1"))
   local hmac = run({ "--json", "--hmac", "k", a })
   local row = support.nth(rows_of(hmac.out), 1)
-  assert(row.algorithm == "hmac-sha256", row.algorithm)
+  assert(row.algorithm == "hmac-sha512", row.algorithm)
   assert(run({ "--json" }, "").out:find('"digest"', 1, true))
 end
 
@@ -278,14 +287,22 @@ end
 
 local function test_check_reads_markers_uppercase_comments_and_the_algorithm(tmp: string)
   local a = file(tmp, "a", "abc")
-  local sums = file(tmp, "sums", "# a comment\n\n" .. abc("sha1"):upper() .. " *" .. a .. "\n" ..
-      abc("sha1") .. "  " .. a)
-  local ran = run({ "check", "-a", "sha1", sums })
+  local sums = file(tmp, "sums", "# a comment\n\n" .. abc("unsafe-sha1"):upper() .. " *" .. a .. "\n" ..
+      abc("unsafe-sha1") .. "  " .. a)
+  local ran = run({ "check", "-a", "unsafe-sha1", sums })
   assert(ran.code == 0, ran.err)
   assert(ran.out == a .. ": OK\n" .. a .. ": OK\n", ran.out)
-  -- The same file is not a SHA-256 list: its digests are the wrong length.
+  -- With no -a, digests as long as SHA-1's are named, not guessed.
   local wrong = run({ "check", sums })
   assert(wrong.code == 5 and wrong.out == "", wrong.out)
+  assert(wrong.err:find("name it with -a unsafe-sha1", 1, true) ~= nil, wrong.err)
+  -- An escaped first line, after a comment and a blank line, still
+  -- names the algorithm; -a, where given, wins over the digests' length.
+  local escaped = file(tmp, "escaped", "# sums\n\n\\" .. abc("sha384") .. "  " .. tmp:gsub("\\", "\\\\") .. "/a\\nb\r\n")
+  local inferred = run({ "check", escaped })
+  assert(inferred.err:find("improperly formatted", 1, true) == nil, inferred.err)
+  local named = run({ "check", "-a", "sha256", escaped })
+  assert(named.code == 5 and named.err:find("improperly formatted", 1, true) ~= nil, named.err)
 end
 
 local function test_a_malformed_line_is_reported_and_exits_5(tmp: string)
@@ -316,13 +333,13 @@ end
 
 local function test_hmac_sha256_matches_rfc_4231(tmp: string)
   local ones = file(tmp, "key1", string.rep("\x0b", 20))
-  local first = run({ "--hmac-file", ones, file(tmp, "m1", "Hi There") })
+  local first = run({ "-a", "sha256", "--hmac-file", ones, file(tmp, "m1", "Hi There") })
   assert(first.out:sub(1, 64) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", first.out)
-  local second = run({ "--hmac", "Jefe", "-" }, "what do ya want for nothing?")
+  local second = run({ "-a", "sha256", "--hmac", "Jefe", "-" }, "what do ya want for nothing?")
   assert(second.out == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843  -\n", second.out)
   -- A key longer than the block is hashed first (test case 6).
   local long = file(tmp, "key6", string.rep("\xaa", 131))
-  local sixth = run({ "--hmac-file", long }, "Test Using Larger Than Block-Size Key - Hash Key First")
+  local sixth = run({ "-a", "sha256", "--hmac-file", long }, "Test Using Larger Than Block-Size Key - Hash Key First")
   assert(sixth.out == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54  -\n", sixth.out)
 end
 
@@ -356,7 +373,7 @@ local function test_hmac_key_file_keeps_its_bytes_exactly(tmp: string)
   local with_newline = run({ "--hmac-file", file(tmp, "k", "secret\n") }, "abc")
   local without = run({ "--hmac", "secret" }, "abc")
   assert(with_newline.out ~= without.out)
-  assert(without.out == Codec.hex(Hash.hmac("sha256", "secret", "abc")) .. "  -\n")
+  assert(without.out == Codec.hex(Hash.hmac("sha512", "secret", "abc")) .. "  -\n")
   local missing = run({ "--hmac-file", tmp .. "/nokey" }, "abc")
   assert(missing.code == 5 and missing.err:find("--hmac-file", 1, true) ~= nil, missing.err)
 end
@@ -373,7 +390,7 @@ local function test_a_bad_command_line_exits_2_and_prints_nothing(tmp: string)
     assert(ran.code == 2 and ran.out == "", table.concat(words, " ") .. ": " .. ran.out)
     assert(ran.err:find("cosmic: hash: ", 1, true), table.concat(words, " "))
   end
-  assert(run({ "-a", "sha9", a }).err:find("-a takes md5, sha1,", 1, true))
+  assert(run({ "-a", "sha9", a }).err:find("-a takes unsafe-md5, unsafe-sha1,", 1, true))
   assert(run({ "check", sums, a }).err:find("cosmic: hash: check: takes one sums file", 1, true))
   assert(run({ "check", sums, a }).err:find("; usage: cosmic hash check [options] <sums|->", 1, true))
   assert(run({ "check" }).err:find("but was given none", 1, true))
@@ -387,7 +404,7 @@ local function test_a_file_named_check_is_hashed_as_dot_check(tmp: string)
   local named = file(tmp, "check", "abc")
   local here = Fs.dirname(named)
   local ran = run({ here .. "/./check" })
-  assert(ran.code == 0 and ran.out == abc("sha256") .. "  " .. here .. "/./check\n", ran.out .. ran.err)
+  assert(ran.code == 0 and ran.out == abc("sha512") .. "  " .. here .. "/./check\n", ran.out .. ran.err)
 end
 
 local function test_a_failed_write_exits_5_in_every_mode(tmp: string)
@@ -433,7 +450,7 @@ local function test_a_large_input_streams_in_bounded_memory()
   collectgarbage()
   local before = math.floor(collectgarbage("count") as number) -- checked: cast_refused
   local reader, peak = pattern(total, chunk)
-  local ran = run({ "-" }, reader)
+  local ran = run({ "-a", "sha256", "-" }, reader)
   assert(ran.code == 0 and ran.out == want .. "  -\n", ran.out .. ran.err)
   -- 96 MiB went through; Lua held a few chunks of it at a time, never
   -- the whole.

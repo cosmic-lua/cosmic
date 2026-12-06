@@ -111,10 +111,10 @@ end
 
 --- A token for `body` signed as the store signs, for a payload the store
 --- would never write.
-local function forge(key: string, body: any): string
+local function forge(key: string, body: any, algorithm?: Hash.Algorithm): string
   local text = assert(Json.encode_any(body))
   local payload = Codec.base64url(text)
-  local mac = Hash.hmac("sha256", key, "cosmic.web.session" .. "\0" .. "session" .. "\0" .. payload)
+  local mac = Hash.hmac(algorithm or "sha512", key, "cosmic.web.session" .. "\0" .. "session" .. "\0" .. payload)
   return payload .. "." .. Codec.base64url(mac)
 end
 
@@ -122,6 +122,9 @@ local function test_a_correctly_signed_payload_of_the_wrong_shape_is_anonymous()
   local store = SessionCookie.store{ keys = { NEW } }
   local good = { v = 1, c = 1000, e = 2000, d = { user = "ada" } }
   assert(loaded(store, forge(NEW, good), 1500, "session") ~= nil, "the forgery helper signs as the store does")
+  -- The store signs with HMAC-SHA-512: a token signed with HMAC-SHA-256,
+  -- as before, is anonymous once.
+  assert(loaded(store, forge(NEW, good, "sha256"), 1500, "session") == nil)
   assert(loaded(store, forge(NEW, { v = 2, c = 1000, e = 2000, d = {} }), 1500, "session") == nil) -- checked: literal_needs_type
   assert(loaded(store, forge(NEW, { v = 1, c = "x", e = 2000, d = {} }), 1500, "session") == nil) -- checked: literal_needs_type
   assert(loaded(store, forge(NEW, { v = 1, c = 1000, e = 2000.5, d = {} }), 1500, "session") == nil) -- checked: literal_needs_type

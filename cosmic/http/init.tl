@@ -1429,7 +1429,7 @@ local DIGESTS_CALLER <const> = 4
 --- them, so the first mismatch reported is the same each time: sha256,
 --- sha512 and sha3-256 first.
 local DIGEST_RANKS <const>: {string:integer} = {
-  ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3, ["md5"] = 4, ["sha1"] = 5,
+  ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3, ["unsafe-md5"] = 4, ["unsafe-sha1"] = 5,
   ["sha224"] = 6, ["sha384"] = 7, ["sha3-224"] = 8, ["sha3-384"] = 9, ["sha3-512"] = 10,
 }
 

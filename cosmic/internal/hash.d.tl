@@ -19,7 +19,7 @@ local record hash
     __close: function(Hasher, any)
   end
 
-  -- The raw digest of data, 16 to 64 bytes by algorithm (md5, sha1,
+  -- The raw digest of data, 16 to 64 bytes by algorithm (unsafe-md5, unsafe-sha1,
   -- sha224, sha256, sha384, sha512, sha3-224, sha3-256, sha3-384,
   -- sha3-512). Raises when no algorithm has that name.
   digest: function(algorithm: string, data: string): string

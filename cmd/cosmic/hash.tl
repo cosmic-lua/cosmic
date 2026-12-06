@@ -80,14 +80,14 @@ local type Algorithm = Hash.Algorithm
 
 --- The algorithms [`cosmic.hash`] has, in the order of their options.
 local ALGORITHMS <const>: {Algorithm} = {
-  "md5", "sha1", "sha224", "sha256", "sha384", "sha512",
+  "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512",
   "sha3-224", "sha3-256", "sha3-384", "sha3-512",
 }
 
 --- The digest sizes of `ALGORITHMS`, in bytes, which fix how long a hex
 --- digest in a sums file must be.
 local SIZE <const>: {string:integer} = {
-  ["md5"] = 16, ["sha1"] = 20, ["sha224"] = 28, ["sha256"] = 32, ["sha384"] = 48, ["sha512"] = 64,
+  ["unsafe-md5"] = 16, ["unsafe-sha1"] = 20, ["sha224"] = 28, ["sha256"] = 32, ["sha384"] = 48, ["sha512"] = 64,
   ["sha3-224"] = 28, ["sha3-256"] = 32, ["sha3-384"] = 48, ["sha3-512"] = 64,
 }
 
@@ -191,6 +191,23 @@ function verb.parse_sums(text: string, digest_size: integer): verb.Sums
   return sums
 end
 
+--- How many hex digits the first entry of the sums file `text` has,
+--- after a `\` that marks an escaped name; 0 for none.
+function verb.sums_width(text: string): integer
+  for line in text:gmatch("[^\n]+") do
+    if line:sub(1, 1) ~= "#" then
+      return #(line:match("^\\?(%x+)") or "")
+    end
+  end
+  return 0
+end
+
+--- The SHA-2 algorithm a sums file's digests are as long as, by hex digits.
+local SHA2_BY_WIDTH <const>: {integer:Algorithm} = { [56] = "sha224", [64] = "sha256", [96] = "sha384", [128] = "sha512" }
+
+--- The `-a` that names a broken algorithm a sums file's digests are as long as, by hex digits.
+local BROKEN_BY_WIDTH <const>: {integer:string} = { [32] = "-a unsafe-md5", [40] = "-a unsafe-sha1" }
+
 --- The lower-case hex digest, or HMAC when `key` is given, of everything
 --- `reader` yields, a chunk at a time; nil and why when it fails.
 local function digest_of(reader: Stream.Reader, algorithm: Algorithm, key: string?): string?, string
@@ -205,7 +222,10 @@ end
 
 --- What a command line asks for.
 local record Request
-  algorithm: Algorithm
+  mut algorithm: Algorithm
+  --- Whether `-a` named the algorithm; where not, `check` takes the
+  --- SHA-2 one a sums file's first digest is as long as.
+  named: boolean
   --- The files to hash, `-` for standard input; empty for `check`.
   mut files: {string}
   --- The sums file to check, `-` for standard input; nil to hash.
@@ -231,12 +251,12 @@ local function arguments(argv: {string}): Request?, string
     return nil, trouble
   end
   local named = parsed.values["--algorithm"]
-  local algorithm: Algorithm = "sha256"
+  local algorithm: Algorithm = "sha512"
   for _, name in ipairs(ALGORITHMS) do
     if name == named then algorithm = name end
   end
   local request: Request = {
-    algorithm = algorithm, files = {}, check = nil, warning = "",
+    algorithm = algorithm, named = parsed.all["--algorithm"] ~= nil, files = {}, check = nil, warning = "",
     quiet = parsed.set["--quiet"] == true, json = parsed.set["--json"] == true,
   }
   if checking then
@@ -410,6 +430,16 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       return bare.undone
     end
     text = read
+  end
+  if not request.named then
+    local width = verb.sums_width(text)
+    local broken = BROKEN_BY_WIDTH[width]
+    if broken ~= nil then
+      complain((if sums_name == "-" then "standard input" else sums_name end) .. ": its digests are as long as " ..
+          "a broken algorithm's; name it with " .. broken)
+      return bare.undone
+    end
+    request.algorithm = SHA2_BY_WIDTH[width] or request.algorithm
   end
   local sums = verb.parse_sums(text, (assert(SIZE[request.algorithm], "every algorithm has its digest size")))
   for _, bad in ipairs(sums.bad) do
