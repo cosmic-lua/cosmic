@@ -125,9 +125,9 @@ for _, name in ipairs(Test.runtime_environment) do
 end
 
 --- The modules of the tree a process of this program runs before the
---- chunk `cosmic -e` hands it runs ([`cmd.cosmic.dispatch`]'s `evaluate`), and
+--- chunk `cosmic -e` hands it runs ([`cmd.cosmic.dispatch`], then [`cmd.cosmic.eval`]), and
 --- nothing else of the tree: cosmic's main and the lean way dispatch
---- takes to `-e`, with what each requires at its top level. `-e` checks and
+--- takes to `-e` and `--version` ([`cmd.cosmic.version`]), with what each requires at its top level. `-e` checks and
 --- compiles its chunk with the checker ([`build.standalone`] and what it
 --- requires), so a module that declares `lua` ([`cosmic.test`]) holds that
 --- closure beside these, as if it required [`build.standalone`] at its top
@@ -141,8 +141,8 @@ end
 -- `ask_guidance`), which a child of a `lua` module cannot load and so
 -- prints none, silently, where another prints the catalog's.
 test_inputs.lua_loads = {
-  "cmd.cosmic.dispatch", "build.exit_status", "build.help_source", "build.paths", "build.logger", "build.nearby",
-  "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
+  "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "build.exit_status", "build.help_source", "build.paths",
+  "build.logger", "build.nearby", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
 }
 
 --- What `cosmic -e` and `cosmic --standalone` load beyond `lua_loads` before the chunk or file they check and

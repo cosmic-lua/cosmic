@@ -23,7 +23,7 @@ local function test_version_is_the_digest_of_the_binarys_own_file(tmp: string)
 end
 
 --- The key `--version` keeps a digest under: the file's device, inode,
---- size, mtime and ctime, as cmd/cosmic/dispatch.tl's `file_digest` writes it.
+--- size, mtime and ctime, as cmd/cosmic/version.tl's `file_digest` writes it.
 local function key_of(path: string): string
   local st = assert(Fs.stat(path))
   return ("%d %d %d %d.%09d %d.%09d"):format(st.dev, st.ino, st.size,
