@@ -340,23 +340,41 @@ __attribute__((noinline)) static int fail (lua_State *L, struct stream *s, luaL_
 
 /* ---- tinfl: raw deflate, zlib, and the gzip body ---- */
 
-/* tinfl refuses bits that land on an empty slot of a Huffman table's
- * lookup, as zlib does, only through cosmic's patch
- * (patch/miniz/01-invalid-code-decode.txt): upstream it read them as
- * literal 0 of no bits, without end. Only that much of zlib's strictness
- * is patched in; the TODOs below name what tinfl still takes.
- * TODO: tinfl takes an incomplete table of one code of any length, which
- * zlib refuses unless that code is one bit long (and always for the
- * code-length table), and reads the branches a long one leaves empty as
- * symbol 0 -- bounded, but corrupt data decoded rather than refused. The
- * fix is another patch/miniz record refusing such a table where tinfl
- * builds it.
- * TODO: tinfl also takes what zlib refuses as corrupt: literal/length
- * symbols 286 and 287 and distance symbols 30 and 31 (mostly in fixed
- * blocks), a distance too far back while streaming (it reads the zeroed
- * window instead), and a dynamic block's HLIT above 286 or HDIST above
- * 30. Each is bounded; the fix is a patch/miniz record per check, where
- * tinfl decodes the symbol or reads the header, failing as zlib does. */
+/* tinfl refuses what zlib refuses as corrupt only through cosmic's
+ * patches (patch/miniz/): bits that land on no code (01), a dynamic
+ * block's HLIT above 286 or HDIST above 30 (02), an incomplete table of
+ * one code (03), a literal/length table with no end-of-block code (04),
+ * literal/length symbols 286 and 287 and distance symbols 30 and 31 (05,
+ * 06), and a distance too far back while the output wraps through the
+ * window (07 to 10). Upstream it decoded each, bounded, as data. */
+
+/* What tinfl refused, in zlib's words, from the state it stopped in:
+ * TINFL_CR_RETURN_FOREVER leaves its index in m_state, upstream's own
+ * (1 to 54) and the patches' (70 to 75, and 100 + a decode's index). */
+static const char *tinfl_refusal (const tinfl_decompressor *t, tinfl_status status) {
+  if (status == TINFL_STATUS_ADLER32_MISMATCH)
+    return "corrupt compressed data (incorrect data check)";
+  switch (t->m_state) {
+    case 10: return "corrupt compressed data (invalid block type)";
+    case 17: return "corrupt compressed data (invalid bit length repeat)";
+    case 21: return "corrupt compressed data (invalid code lengths: they run past the table)";
+    case 35: return "corrupt compressed data (invalid code lengths set: over-subscribed or incomplete)";
+    case 36: return "corrupt compressed data (incorrect zlib header)";
+    case 37: return "corrupt compressed data (invalid distance too far back)";
+    case 39: return "corrupt compressed data (invalid stored block lengths)";
+    case 40: case 54: case 123:
+    return "corrupt compressed data (invalid literal/length code)";
+    case 70: return "corrupt compressed data (too many length or distance symbols)";
+    case 71: return "corrupt compressed data (invalid code lengths set: incomplete, of one code)";
+    case 72: return "corrupt compressed data (invalid code -- missing end-of-block)";
+    case 73: return "corrupt compressed data (invalid literal/length code: symbol 286 or 287)";
+    case 74: return "corrupt compressed data (invalid distance code: symbol 30 or 31)";
+    case 75: return "corrupt compressed data (invalid distance too far back)";
+    case 116: return "corrupt compressed data (invalid code lengths code)";
+    case 126: return "corrupt compressed data (invalid distance code)";
+    default: return "corrupt compressed data";
+  }
+}
 
 /* Deflate's largest ratio: a 258-byte match coded in two bits, one for
  * its length and one for its distance, is 1032 bytes out per byte in. */
@@ -432,7 +450,7 @@ static int inflate_step (struct stream *s, const unsigned char *p, size_t n,
     } else if (status == TINFL_STATUS_NEEDS_MORE_INPUT) {
       starved = 1; /* tinfl takes every byte offered before asking */
     } else if (status != TINFL_STATUS_HAS_MORE_OUTPUT) {
-      *err = "corrupt compressed data";
+      *err = tinfl_refusal(&f->tinfl, status);
       return STEP_ERROR;
     }
   }

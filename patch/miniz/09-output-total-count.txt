@@ -1,0 +1,10 @@
+file: miniz.c
+note: Adds each call's output to the count of 07 as the call returns.
+--- find
+        *pOut_buf_size = pOut_buf_cur - pOut_buf_next;
+        if ((decomp_flags & (TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32)) && (status >= 0))
+--- replace
+        *pOut_buf_size = pOut_buf_cur - pOut_buf_next;
+        r->m_out_total += *pOut_buf_size;
+        if ((decomp_flags & (TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32)) && (status >= 0))
+--- end

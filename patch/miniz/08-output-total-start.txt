@@ -1,0 +1,8 @@
+file: miniz.c
+note: Starts the count of 07 at the start of every stream.
+--- find
+        bit_buf = num_bits = dist = counter = num_extra = r->m_zhdr0 = r->m_zhdr1 = 0;
+--- replace
+        bit_buf = num_bits = dist = counter = num_extra = r->m_zhdr0 = r->m_zhdr1 = 0;
+        r->m_out_total = 0;
+--- end

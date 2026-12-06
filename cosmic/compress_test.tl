@@ -187,7 +187,7 @@ local function test_a_block_with_no_codes_is_refused_rather_than_decoded_forever
     -- One update is enough: before, it returned a full megabyte of
     -- zeros, and every update after it another.
     local out, trouble = dec:update(bytes)
-    assert(out == nil and tostring(trouble) == "compress: corrupt compressed data", format .. ": " .. tostring(out and #out))
+    assert(out == nil and tostring(trouble) == "compress: corrupt compressed data (invalid code lengths code)", format .. ": " .. tostring(out and #out))
     local one_shot, why = Compress.decode(format, bytes)
     assert(one_shot == nil and tostring(why):find("^compress: ") ~= nil, format)
   end
@@ -210,9 +210,9 @@ local function test_bits_that_name_no_code_are_refused()
     want: string
   end
   local cases: {Case} = {
-    { tail = string.rep("\0", 8), want = "compress: corrupt compressed data" },
-    { tail = string.rep("\0", 2), want = "compress: corrupt compressed data" },
-    { tail = string.rep("\0", 3), want = "compress: corrupt compressed data" },
+    { tail = string.rep("\0", 8), want = "compress: corrupt compressed data (invalid literal/length code)" },
+    { tail = string.rep("\0", 2), want = "compress: corrupt compressed data (invalid literal/length code)" },
+    { tail = string.rep("\0", 3), want = "compress: corrupt compressed data (invalid literal/length code)" },
     { tail = "", want = "truncated" },
   }
   for _, case in ipairs(cases) do
@@ -228,6 +228,60 @@ local function test_bits_that_name_no_code_are_refused()
     -- stop a decoder returning zeros, but only after a window of them.
     assert(out == nil and (trouble == want or want == "truncated" and trouble:find(want, 1, true) ~= nil),
       tostring(#tail) .. ": " .. trouble)
+  end
+end
+
+--- Raw deflate streams zlib refuses, each made by hand and checked
+--- against zlib's own inflate (its message is the one here): tinfl took
+--- every one of them as data before the patches under patch/miniz/.
+--- Each is refused whole and a byte at a time, so a check that counts
+--- what came before a match holds across updates too.
+local function test_what_zlib_refuses_is_refused()
+  local record Case
+    name: string
+    bytes: string
+    why: string
+  end
+  local cases: {Case} = {
+    { name = "fixed literal/length symbol 286", bytes = "\27\3\0\0\0\0\0\0\0\0",
+      why = "invalid literal/length code: symbol 286 or 287" },
+    { name = "fixed distance symbol 30", bytes = "\75\4\62\0\0\0\0\0\0\0\0",
+      why = "invalid distance code: symbol 30 or 31" },
+    { name = "a distance past the first byte", bytes = "\75\4\66\0",
+      why = "invalid distance too far back" },
+    { name = "HLIT of 287", bytes = "\245\0\0\0\0\0\0\0\0\0\0",
+      why = "too many length or distance symbols" },
+    { name = "HDIST of 32", bytes = "\5\31\0\0\0\0\0\0\0\0\0",
+      why = "too many length or distance symbols" },
+    { name = "one distance code two bits long",
+      bytes = "\5\192\1\4\0\0\0\128\32" .. string.rep("\0", 12) .. "\1" .. string.rep("\0", 19) .. "\45" .. string.rep("\0", 8),
+      why = "invalid code lengths set: incomplete, of one code" },
+    { name = "a code-length table of one code", bytes = "\5\0\0\4\0\0\0\0\0\0\0\0",
+      why = "invalid code lengths set: incomplete, of one code" },
+    { name = "no end-of-block code",
+      bytes = "\5\192\1\4\0\0\0\0\16" .. string.rep("\0", 12) .. "\3" .. string.rep("\0", 19) .. "\1" .. string.rep("\0", 8),
+      why = "invalid code -- missing end-of-block" },
+  }
+  for _, case in ipairs(cases) do
+    for _, size in ipairs({ #case.bytes, 1 }) do
+      local out, trouble = drive(assert(Compress.decoder("raw")), case.bytes, size)
+      assert(trouble == "compress: corrupt compressed data (" .. case.why .. ")",
+        ("%s, %d at a time: %q, %d bytes out"):format(case.name, size, trouble, #out))
+    end
+    local one_shot, why = Compress.decode("raw", case.bytes)
+    assert(one_shot == nil and tostring(why):find(case.why, 1, true) ~= nil, case.name .. ": " .. tostring(why))
+  end
+  -- What zlib takes still decodes: a match two back after two bytes,
+  -- and a distance table of one code one bit long.
+  local good: {{string}} = {
+    { "\75\76\2\66\0", "ababa" },
+    { "\5\192\1\4\0\0\0\0\16" .. string.rep("\0", 12) .. "\1" .. string.rep("\0", 18) .. "\128\5", "a" },
+  }
+  for _, case in ipairs(good) do
+    for _, size in ipairs({ #assert(case[1]), 1 }) do
+      local out, trouble = drive(assert(Compress.decoder("raw")), assert(case[1]), size)
+      assert(trouble == "" and out == case[2], trouble)
+    end
   end
 end
 

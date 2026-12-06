@@ -1,0 +1,8 @@
+file: miniz.h
+note: The bytes tinfl has written in all its calls since tinfl_init, which 08 needs to know how far back a match may reach while the output wraps through a window: m_dist_from_out_buf_start is a position in the window then, not a count. tinfl_decompress starts it at 0 and adds each call's output (09).
+--- find
+        size_t m_dist_from_out_buf_start;
+--- replace
+        size_t m_dist_from_out_buf_start;
+        size_t m_out_total;
+--- end

@@ -1,0 +1,15 @@
+file: miniz.c
+note: The fixed literal/length table codes symbols 286 and 287, which deflate never uses. tinfl reads them as a match of length 0 or of the table's next entry (s_length_base holds 0 there), so corrupt data decodes; zlib refuses them ("invalid literal/length code"), and so does this. A dynamic table cannot code them once 02 holds HLIT to 286. State 73 is its failing state.
+--- find
+                    if ((counter &= 511) == 256)
+                        break;
+
+--- replace
+                    if ((counter &= 511) == 256)
+                        break;
+                    if (counter > 285)
+                    {
+                        TINFL_CR_RETURN_FOREVER(73, TINFL_STATUS_FAILED);
+                    }
+
+--- end

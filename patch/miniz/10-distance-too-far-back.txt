@@ -1,0 +1,17 @@
+file: miniz.c
+note: tinfl refuses a match reaching back past the start of its output only when the output is one buffer. Through a window that wraps (streaming), the same match reads the window's bytes not yet written -- zeroes, or a former stream's -- so corrupt data decodes. zlib refuses it ("invalid distance too far back"); this does the same, against the count of 07: the bytes written before this call and in it so far. Once a whole window is written every distance deflate can code (at most 32768) is in reach. State 75 is its failing state.
+--- find
+                    if ((dist == 0 || dist > dist_from_out_buf_start || dist_from_out_buf_start == 0) && (decomp_flags & TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF))
+                    {
+                        TINFL_CR_RETURN_FOREVER(37, TINFL_STATUS_FAILED);
+                    }
+--- replace
+                    if ((dist == 0 || dist > dist_from_out_buf_start || dist_from_out_buf_start == 0) && (decomp_flags & TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF))
+                    {
+                        TINFL_CR_RETURN_FOREVER(37, TINFL_STATUS_FAILED);
+                    }
+                    if (!(decomp_flags & TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) && (dist > r->m_out_total + (size_t)(pOut_buf_cur - pOut_buf_next)))
+                    {
+                        TINFL_CR_RETURN_FOREVER(75, TINFL_STATUS_FAILED);
+                    }
+--- end

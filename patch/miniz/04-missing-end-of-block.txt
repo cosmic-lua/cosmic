@@ -1,0 +1,11 @@
+file: miniz.c
+note: A dynamic block whose literal/length table gives symbol 256 (end of block) no code can never end: tinfl decodes it until the input runs out or a slot fails. zlib refuses it where the table is read ("invalid code -- missing end-of-block"), and so does this. State 72 is its failing state.
+--- find
+                        TINFL_MEMCPY(r->m_code_size_1, r->m_len_codes + r->m_table_sizes[0], r->m_table_sizes[1]);
+--- replace
+                        TINFL_MEMCPY(r->m_code_size_1, r->m_len_codes + r->m_table_sizes[0], r->m_table_sizes[1]);
+                        if (!r->m_code_size_0[256])
+                        {
+                            TINFL_CR_RETURN_FOREVER(72, TINFL_STATUS_FAILED);
+                        }
+--- end
