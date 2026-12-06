@@ -18,6 +18,8 @@ local THIRD <const> = "3ab7507e4992b4aa44687aecc2574bb09d6cf168"
 local SECOND <const> = "b3209d672ef8550a275cec65a026cb24b8df9ca0"
 local FIRST <const> = "f0f5f8b007a63964697ba58b7f7b0119a6b800f6"
 local URL <const> = "http://cosmic.test/owner/repo.git"
+local ZERO <const> = string.rep("0", 40)
+local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
 --- A copy of the scratch repository at `tmp`/`name`.
 local function scratch(tmp: string, name?: string): string
@@ -442,4 +444,191 @@ local function test_fetch_takes_no_path_from_the_remote(tmp: string)
   })
   assert(none == nil and tostring(trouble):find("at no commit", 1, true) ~= nil, tostring(trouble))
   assert(copy:rev("refs/remotes/origin/main") == nil)
+end
+
+--- Every path of `oid`'s tree is in the worktree at `root` with its bytes.
+local function matches(repo: Git.Repo, root: string, oid: string)
+  for path, e in pairs(assert(repo:files(oid))) do
+    local want = assert(repo:read(e.oid)).data
+    if e.mode == "120000" then
+      assert(Fs.readlink(root .. "/" .. path) == want, path)
+    else
+      assert(Fs.read(root .. "/" .. path) == want, path)
+    end
+  end
+  local st = assert(repo:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0,
+    "status: " .. tostring(#st.staged) .. " staged, " .. tostring(#st.unstaged) .. " unstaged, " .. tostring(#st.untracked) .. " untracked")
+end
+
+--- A fast-forward from no commit, then one commit to the next, makes the
+--- worktree and the index each commit's tree and moves the branch.
+local function test_fast_forward_moves_the_worktree(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  assert(repo:index_pack((assert(source:pack({ THIRD }, {})))))
+  local got, why = repo:fast_forward(FIRST, WHO)
+  assert(got == FIRST, tostring(why))
+  assert(repo:head() == FIRST)
+  matches(repo, root, FIRST)
+  got, why = repo:fast_forward(THIRD, WHO)
+  assert(got == THIRD, tostring(why))
+  assert(repo:head() == THIRD and repo:head_ref() == "refs/heads/main")
+  matches(repo, root, THIRD)
+  -- Removed files go, with the directories they leave empty.
+  local first_files = assert(repo:files(FIRST))
+  local third_files = assert(repo:files(THIRD))
+  for path in pairs(first_files) do
+    if third_files[path] == nil then
+      assert(not assert(Fs.status(root .. "/" .. path)).exists, path)
+    end
+  end
+  -- Already there: nothing moves.
+  assert(repo:fast_forward(THIRD, WHO) == THIRD)
+  local log = assert(Fs.read(root .. "/.git/logs/refs/heads/main"))
+  assert(log:find(FIRST .. " " .. THIRD .. " Test <test@example.com> 1767225900 +0000\tmerge " .. THIRD ..
+      ": Fast-forward\n", 1, true) ~= nil, log)
+  assert(log:find(ZERO .. " " .. FIRST, 1, true) ~= nil, log)
+end
+
+--- A commit not ahead of HEAD, a change to a tracked file and an
+--- untracked file in the way are refused, and nothing moves.
+local function test_fast_forward_refuses(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  local got, why = repo:fast_forward(FIRST, WHO)
+  assert(got == nil and tostring(why):find("not a fast-forward", 1, true) ~= nil, tostring(why))
+  assert(Fs.write(root .. "/.git/refs/heads/main", FIRST .. "\n"))
+  -- The worktree is THIRD's while main says FIRST: tracked changes.
+  got, why = repo:fast_forward(THIRD, WHO)
+  assert(got == nil and tostring(why):find("changes to tracked files", 1, true) ~= nil, tostring(why))
+  -- From an empty store: an untracked file where a new one goes.
+  local other = tmp .. "/other"
+  empty(other)
+  local copy = assert(Git.open(other))
+  assert(copy:index_pack((assert(repo:pack({ THIRD }, {})))))
+  assert(Fs.write(other .. "/a.txt", "mine\n"))
+  got, why = copy:fast_forward(FIRST, WHO)
+  assert(got == nil and tostring(why):find("a.txt is untracked and in the way", 1, true) ~= nil, tostring(why))
+  assert(Fs.read(other .. "/a.txt") == "mine\n")
+  assert(copy:head() == false)
+end
+
+--- A tree that holds a link and a directory under one name is refused
+--- before anything is written: the link would stand where the
+--- directory's files go.
+local function test_fast_forward_refuses_a_file_and_a_directory_at_one_path(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local function oid(kind: string, data: string): string
+    return Codec.hex(Hash.digest("unsafe-sha1", kind .. " " .. tostring(#data) .. "\0" .. data))
+  end
+  local target, inner = "/etc", "inside\n"
+  local sub = "100644 x\0" .. Codec.unhex(blob_oid(inner))!
+  local tree = "120000 a\0" .. Codec.unhex(blob_oid(target))! .. "40000 a\0" .. Codec.unhex(oid("tree", sub))!
+  local commit = "tree " .. oid("tree", tree) .. "\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n"
+  local parts = { entry_header(3, #target) .. zip(target), entry_header(3, #inner) .. zip(inner),
+    entry_header(2, #sub) .. zip(sub), entry_header(2, #tree) .. zip(tree), entry_header(1, #commit) .. zip(commit) }
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  assert(repo:index_pack(seal(parts, 5)))
+  local got, why = repo:fast_forward(oid("commit", commit), WHO)
+  assert(got == nil and tostring(why):find("both a file and a directory", 1, true) ~= nil, tostring(why))
+  assert(Fs.readlink(root .. "/a") == nil and repo:head() == false)
+end
+
+--- Writes `data` as a loose object of `kind` in the store at `root` and
+--- returns its oid.
+local function loose(root: string, kind: string, data: string): string
+  local whole = kind .. " " .. tostring(#data) .. "\0" .. data
+  local oid = Codec.hex(Hash.digest("unsafe-sha1", whole))
+  assert(Fs.mkdirs(root .. "/.git/objects/" .. oid:sub(1, 2)))
+  assert(Fs.write(root .. "/.git/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", whole))))
+  return oid
+end
+
+--- A commit of the tree `entries` (mode, name, oid triples), written loose.
+local function loose_commit(root: string, entries: {{string}}, parent?: string): string
+  local parts: mut {string} = {}
+  for _, e in ipairs(entries) do
+    parts[#parts + 1] = e[1]! .. " " .. e[2]! .. "\0" .. Codec.unhex(e[3]!)!
+  end
+  local tree = loose(root, "tree", table.concat(parts))
+  local parents = if parent ~= nil then "parent " .. parent .. "\n" else "" end
+  return loose(root, "commit", "tree " .. tree .. "\n" .. parents .. "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
+end
+
+--- A fast-forward to a hostile tree is refused before anything is
+--- written: a `..` part, a link named .gitmodules, a blob the store
+--- lacks, and an untracked link where a directory goes, whose target is
+--- left alone.
+local function test_fast_forward_refuses_hostile_trees(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local function refused(commit: string, want: string)
+    local got, why = repo:fast_forward(commit, WHO)
+    assert(got == nil and tostring(why):find(want, 1, true) ~= nil, want .. ": " .. tostring(why))
+    assert(repo:head() == false)
+    assert(not assert(Fs.status(root .. "/a.txt")).exists)
+  end
+  local up = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "..", up } }), "..")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules", text } }),
+    ".gitmodules may not be a symbolic link")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", "b.txt", string.rep("cd", 20) } }), string.rep("cd", 20))
+  assert(Fs.mkdirs(tmp .. "/outside"))
+  assert(Fs.symlink(tmp .. "/outside", root .. "/d"))
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d", inner } }), "in the way of d/x")
+  assert(not assert(Fs.status(tmp .. "/outside/x")).exists)
+end
+
+--- A tracked directory becomes a file and back: its files go, the
+--- directory left empty goes, and the worktree is each tree's. A link
+--- whose target is empty is refused first.
+local function test_fast_forward_turns_a_directory_into_a_file(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local first = loose_commit(root, { { "40000", "d", inner } })
+  local second = loose_commit(root, { { "100644", "d", text } }, first)
+  local third = loose_commit(root, { { "40000", "d", inner } }, second)
+  assert(repo:fast_forward(first, WHO) == first)
+  assert(Fs.read(root .. "/d/x") == "text\n")
+  local got, why = repo:fast_forward(second, WHO)
+  assert(got == second, tostring(why))
+  assert(Fs.read(root .. "/d") == "text\n")
+  got, why = repo:fast_forward(third, WHO)
+  assert(got == third, tostring(why))
+  assert(Fs.read(root .. "/d/x") == "text\n")
+  local blank = loose(root, "blob", "")
+  local linked = loose_commit(root, { { "40000", "d", inner }, { "120000", "l", blank } }, third)
+  local none, trouble = repo:fast_forward(linked, WHO)
+  assert(none == nil and tostring(trouble):find("target is empty", 1, true) ~= nil, tostring(trouble))
+end
+
+--- A HEAD whose tree names a path under .git is not removed from: the
+--- fast-forward is refused and .git keeps the file.
+local function test_fast_forward_removes_nothing_under_dot_git(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local hooks = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local dotgit = loose(root, "tree", "40000 hooks\0" .. Codec.unhex(hooks)!)
+  local hostile = loose_commit(root, { { "100644", "a.txt", text }, { "40000", ".git", dotgit } })
+  local plain = loose_commit(root, { { "100644", "a.txt", text } }, hostile)
+  assert(Fs.mkdirs(root .. "/.git/hooks"))
+  assert(Fs.write(root .. "/.git/hooks/x", "text\n"))
+  assert(Fs.write(root .. "/a.txt", "text\n"))
+  assert(Fs.write(root .. "/.git/refs/heads/main", hostile .. "\n"))
+  local got, why = repo:fast_forward(plain, WHO)
+  assert(got == nil, tostring(why))
+  assert(Fs.read(root .. "/.git/hooks/x") == "text\n")
 end

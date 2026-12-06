@@ -186,6 +186,26 @@ local class Dir
     return true
   end
 
+  --- Removes the empty directory `name` from this directory; a link or
+  --- a file at the name is a failure, never followed.
+  function rmdir(self, name: string): (true) | (nil, Failure)
+    local named = self.path .. "/" .. name
+    if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
+    local gone, why, errno = sys.rmdirat(self.fd, name)
+    if not gone then return nil, dir_failure(errno, why, named) end
+    return true
+  end
+
+  --- Makes `name` in this directory a symbolic link holding `target`,
+  --- reached from this directory's descriptor.
+  function symlink(self, target: string, name: string): (true) | (nil, Failure)
+    local named = self.path .. "/" .. name
+    if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
+    local made, why, errno = sys.symlinkat(target, self.fd, name)
+    if not made then return nil, dir_failure(errno, why, named) end
+    return true
+  end
+
   --- Sets the permission bits of the regular file `name` (0 to 0xfff,
   --- setuid and sticky included), as [`Fs.chmod`] does, on the file
   --- reached from this directory: a link at the name, or any file that is

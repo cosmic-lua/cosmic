@@ -955,6 +955,24 @@ COSMIC_SYSCALL(unlinkat, 2) {
   return cosmic_ok(L);
 }
 
+COSMIC_SYSCALL(rmdirat, 2) {
+  int dir = cosmic_checkfd(L, 1);
+  const char *name = cosmic_path(L, 2);
+  if (name == NULL || !one_name(name)) return cosmic_fail_effect(L, EINVAL);
+  if (unlinkat(dir, name, AT_REMOVEDIR) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(symlinkat, 3) {
+  const char *target = cosmic_path(L, 1);
+  if (target == NULL) return cosmic_fail_effect(L, EINVAL);
+  int dir = cosmic_checkfd(L, 2);
+  const char *name = cosmic_path(L, 3);
+  if (name == NULL || !one_name(name)) return cosmic_fail_effect(L, EINVAL);
+  if (symlinkat(target, dir, name) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(chmod, 2) {
   const char *path = cosmic_path(L, 1);
   if (path == NULL) return cosmic_fail_effect(L, EINVAL);
