@@ -15,6 +15,7 @@ local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
 local PrereleaseFollow = require("ci.prerelease_follow")
 local PrereleaseSweep = require("ci.prerelease_sweep")
+local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
 local Report = require("ci.report")
 local Requeue = require("ci.requeue")
@@ -164,6 +165,8 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseFollow.command },
   ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
     usage = "", handler = PrereleaseSweep.command },
+  ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
+    usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
     usage = "DIR", handler = Unentered.command },
   requeue = { about = "after a merge queue run that passed, put its pull request back in the queue where the queue dropped it",

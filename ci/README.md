@@ -384,8 +384,8 @@ The tag's `YYYYMMDD` is the UTC day of the commit's committer date, read
 from the API (`GET repos/<repository>/commits/<commit>`) before anything
 is made, so a rerun of the same commit gives the same tag; it is not the
 day of the run or of the publication. There is no semver and no alias
-that moves, and nothing here marks a release as the latest: the maintainer
-promotes one by hand. Releases tagged `next-<commit>`, which every one
+that moves, and nothing here marks a release as the latest: `release-promote`
+does, each Monday. Releases tagged `next-<commit>`, which every one
 before this naming is, stay as they are: `bin/cosmic-bootstrap` takes a
 pin naming either form, and `cosmic release` finds both. Nothing prunes
 old prereleases.
@@ -426,6 +426,20 @@ release's tag ends in its commit, it writes `run_id` and `head_sha` to
 `$GITHUB_OUTPUT`, and `publish` publishes that run; where its first
 attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
+drives it against a fake client.
+
+`release-promote` is promote.yml's `promote` job, which runs each Monday
+at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
+manual run of main. Of the first page of 100 releases, it takes those
+`publish` made and finished: a `<YYYYMMDD>-<commit>` tag, published, and
+the three assets, each uploaded (a draft is one still being uploaded).
+The newest, by the tag's day and then by when it was published, is made
+no prerelease and the latest release (`PATCH .../releases/<id>` with
+`prerelease: false` and `make_latest: "true"`), and `releases/latest` is
+read back to check it. Where the newest is already no prerelease, or
+there is none, nothing is done; `DRY_RUN=true` says what it would promote
+and edits nothing. Its token holds `contents: write` alone. It reads
+`REPOSITORY`, `DRY_RUN` and `GH_TOKEN`; [`ci/release_promote_test.tl`]
 drives it against a fake client.
 
 `requeue` is requeue.yml's, which runs after each merge queue run of ci
@@ -825,6 +839,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
 [`ci/prerelease_test.tl`]: prerelease_test.tl
 [`ci/queue_verdicts.tl`]: queue_verdicts.tl
+[`ci/release_promote_test.tl`]: release_promote_test.tl
 [`ci/report_test.tl`]: report_test.tl
 [`ci/requeue.tl`]: requeue.tl
 [`ci/requeue_test.tl`]: requeue_test.tl
