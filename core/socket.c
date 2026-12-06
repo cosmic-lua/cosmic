@@ -621,25 +621,28 @@ COSMIC_SYSCALL(listen, 2) {
 COSMIC_SYSCALL(accept, 1) {
   int listener = cosmic_checkfd(L, 1);
   struct owned *owned = owner_push(L, 0);
-  /* TODO: test a connection reset before it is taken, once cosmic.net
-   * can set SO_LINGER to close with a reset; only macOS reports it. */
   int retries = 0;
+  int failure = 0;
   for (;;) {
 #if defined(SOCK_CLOEXEC)
     owned->fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 #else
     owned->fd = accept(listener, NULL, NULL);
 #endif
-    if (owned->fd >= 0) break;
-    if (errno == EINTR) continue;
-    if (!CONNECTION_FAILED(errno) || ++retries > ACCEPT_RETRIES) break;
+    if (owned->fd < 0) {
+      if (errno == EINTR) continue;
+      if (!CONNECTION_FAILED(errno) || ++retries > ACCEPT_RETRIES) break;
+      continue;
+    }
+    failure = made(owned->fd);
+    if (failure == 0) break;
+    released(owned);
+    /* macOS hands over a connection reset before it was taken, whose
+     * SO_NOSIGPIPE then fails EINVAL: it is a failed pending connection,
+     * passed over for the next, as ECONNABORTED is. */
+    if (failure != EINVAL || ++retries > ACCEPT_RETRIES) return cosmic_fail(L, failure);
   }
   if (owned->fd < 0) return cosmic_fail(L, errno);
-  int failure = made(owned->fd);
-  if (failure != 0) {
-    released(owned);
-    return cosmic_fail(L, failure);
-  }
   /* A listener made elsewhere (adopted, or the sandbox's relay) may lack
    * TCP_NODELAY, which an accepted socket inherits; a unix connection
    * refuses it, which is passed over. */
@@ -1523,6 +1526,14 @@ COSMIC_SYSCALL(recvfds, 2) {
   }
   lua_pushvalue(L, answer);
   return 1;
+}
+
+COSMIC_SYSCALL(reset_on_close, 1) {
+  int fd = cosmic_checkfd(L, 1);
+  struct linger abort_close = {.l_onoff = 1, .l_linger = 0};
+  if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &abort_close, sizeof abort_close) != 0)
+    return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
 }
 
 COSMIC_SYSCALL(shutdown, 2) {

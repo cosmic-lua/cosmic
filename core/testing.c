@@ -38,6 +38,7 @@ int cosmic_open_testing (lua_State *L) {
     lua_setfield(L, -2, *name);
   }
   cosmic_add_namespace_calls(L);
+  cosmic_add_test_thread(L);
   cosmic_add_vector_kernel(L);
   lua_pushliteral(L, COSMIC_CONFIGURATION_NAME);
   lua_setfield(L, -2, "configuration");

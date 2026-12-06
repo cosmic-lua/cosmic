@@ -919,10 +919,8 @@ end
 --- `Compress` does, byte for byte, so the build can store text with one
 --- and any reader decode it with the other; and `inflate` refuses a
 --- stream that is damaged, cut short, or followed by more bytes, rather
---- than returning part of one.
--- TODO: `inflate` refuses a stream that decodes past SQLite's length
--- limit, which no test reaches: a handle cannot lower that limit from
--- Teal. Test it once cosmic.sqlite carries sqlite3_limit.
+--- than returning part of one, or one that decodes past the handle's
+--- length limit.
 local function test_sql_deflate_and_inflate_speak_raw_deflate()
   local db = assert(Sqlite.memory())
   local text = string.rep("the quick brown fox jumps over the lazy dog\n", 200)
@@ -957,6 +955,15 @@ local function test_sql_deflate_and_inflate_speak_raw_deflate()
     assert(rows == nil, case.why)
     assert(tostring(trouble):find(case.why, 1, true) ~= nil, trouble)
   end
+  -- A stream far smaller than the limit that decodes past it is refused;
+  -- one that decodes to the limit exactly is not.
+  local _ = db:limit("length", 1000)
+  local at_limit = assert(db:rows("SELECT length(inflate(?1))",
+    { { blob = assert(Compress.encode("raw", string.rep("a", 1000))) } }))
+  assert(Array.at(at_limit, 1):integer(1) == 1000)
+  local past, past_why = db:rows("SELECT inflate(?1)",
+    { { blob = assert(Compress.encode("raw", string.rep("a", 1001))) } })
+  assert(past == nil and tostring(past_why):find("limit", 1, true) ~= nil, tostring(past_why))
   assert(db:close())
 end
 

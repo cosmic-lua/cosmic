@@ -10,7 +10,8 @@
  * stand-ins that raise, so the table cosmic/internal/testing.d.tl
  * declares is every core's and no shipped core has an allocator a
  * program can make fail. The raw calls a sandbox's setup makes
- * (core/namespace_calls.h) are the one part every core carries for real.
+ * (core/namespace_calls.h), and a call that runs a function while a
+ * second thread lives, are the parts every core carries for real.
  */
 
 #ifndef COSMIC_TESTING_H
@@ -20,5 +21,11 @@
 
 /* Pushes the module table. */
 int cosmic_open_testing (lua_State *L);
+
+/* Adds `with_thread` to the table on top of the stack: every core's, as
+ * the namespace calls are, so a test of what a second thread refuses
+ * (core/fork_test.tl's `fork`) runs on any core. Defined in core/spawn.c,
+ * beside the fork that counts threads. */
+void cosmic_add_test_thread (lua_State *L);
 
 #endif

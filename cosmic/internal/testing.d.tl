@@ -88,6 +88,13 @@ local record testing
   --- changes a result: this is for tests that compare them.
   vector_kernel: function(name?: string): string
 
+  --- Calls `f` while this process has a second thread, which does
+  --- nothing but wait for `f` to end, every signal blocked; it has ended
+  --- by the time this returns `f`'s results or raises what `f` raised.
+  --- Real in every core, for a test of what a second thread refuses
+  --- (`fork`).
+  with_thread: function<T>(f: function(): T): T
+
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is
   --- refused them: each returns true, or false, a message and the
