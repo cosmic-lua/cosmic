@@ -632,6 +632,9 @@ struct spawn_options {
    * stack slots `grants_anchor` and `unveil_anchor` hold. */
   const char **grant_paths;
   unsigned *grant_letters;
+  /* Each grant's target, PATH_MAX bytes a grant: the path of the file its
+   * descriptor opened, which `grants_ruleset` writes, or "" for none. */
+  char *grant_targets;
   int grants_anchor;
   /* Each unveiled path, the name it is bound at instead of its own or
    * NULL, and what is said of it: `unveil_room` entries of each. */
@@ -989,10 +992,12 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     lua_Integer given = (lua_Integer)lua_rawlen(L, -1);
     if (given > GRANT_MAX) return luaL_argerror(L, 10, "too many grants");
     size_t room = (size_t)given + 1;
-    char *block = lua_newuserdatauv(L, room * (sizeof(char *) + sizeof(unsigned)), 0);
+    char *block = lua_newuserdatauv(L, room * (sizeof(char *) + sizeof(unsigned) + PATH_MAX), 0);
     lua_replace(L, o->grants_anchor);
     o->grant_paths = (const char **)block;
     o->grant_letters = (unsigned *)(o->grant_paths + room);
+    o->grant_targets = (char *)(o->grant_letters + room);
+    for (size_t i = 0; i < room; i++) o->grant_targets[i * PATH_MAX] = '\0';
     o->grant_count = read_grants(L, lua_gettop(L), 10, o->grant_paths, o->grant_letters);
   }
   lua_pop(L, 1);
@@ -1350,6 +1355,21 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
     return cosmic_fail(L, number);
   }
   lua_pushinteger(L, (lua_Integer)pid);
+  if (!o->granting || !lua_istable(L, 10)) return 1;
+  /* Each grant whose target is not its name -- a link, `..` or a doubled
+   * slash on the way, which the rule holds to where it led -- into the
+   * sandbox's `resolved` table, where it gives one. */
+  lua_pushliteral(L, "resolved");
+  lua_rawget(L, 10);
+  if (lua_istable(L, -1)) {
+    for (int i = 0; i < o->grant_count; i++) {
+      const char *target = o->grant_targets + (size_t)i * PATH_MAX;
+      if (target[0] == '\0' || strcmp(target, o->grant_paths[i]) == 0) continue;
+      lua_pushstring(L, target);
+      lua_setfield(L, -2, o->grant_paths[i]);
+    }
+  }
+  lua_pop(L, 1);
   return 1;
 }
 
@@ -1634,7 +1654,7 @@ COSMIC_SYSCALL(spawn, 13) {
     long version = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
     unix_guard = o.strict && o.unveiling && !o.proc_only && o.offline && version < LANDLOCK_ABI_RESOLVE_UNIX &&
                  (unix_tmp || (o.sockets & COSMIC_SOCKETS_UNIX) != 0);
-    confine = grants_ruleset(o.grant_paths, o.grant_letters, o.grant_count,
+    confine = grants_ruleset(o.grant_paths, o.grant_letters, o.grant_targets, o.grant_count,
                              (o.sockets & COSMIC_SOCKETS_INET) != 0, o.strict && o.unveiling && !o.proc_only,
                              o.offline, unix_tmp, grant_message, sizeof grant_message, &grant_error,
                              &held);

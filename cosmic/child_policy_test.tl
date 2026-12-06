@@ -81,6 +81,34 @@ local function test_a_granted_path_is_read_and_its_sibling_is_not(tmp: string)
   assert(blind.code == 1 and blind.said:find(DENIED, 1, true) ~= nil, blind.said)
 end
 
+--- The start reports each grant whose name led elsewhere when it opened
+--- it, by that name, to the path the grant's rule is on; a grant named by
+--- its real path is not reported.
+local function test_a_start_reports_a_grant_whose_name_leads_elsewhere(tmp: string)
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(real .. "/ro"))
+  assert(Fs.mkdirs(real .. "/plain"))
+  assert(Fs.symlink(real .. "/ro", real .. "/link"))
+  local policy: Sandbox.Policy = { grants = itself(probe, {
+    { path = real .. "/link", letters = "r" },
+    { path = real .. "/plain", letters = "r" },
+  }) }
+  local handle, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy,
+    stdout = "capture" })
+  if handle == nil then
+    assert(unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+    Test.skip(tostring(why))
+    return
+  end
+  local resolved = handle.resolved
+  local _, _ = handle:wait()
+  local _, _ = handle:close()
+  assert(resolved ~= nil, "a start held by grants reports its resolutions")
+  assert(resolved[real .. "/link"] == real .. "/ro", tostring(resolved[real .. "/link"]))
+  assert(resolved[real .. "/plain"] == nil, tostring(resolved[real .. "/plain"]))
+end
+
 local function test_a_relative_grant_is_relative_to_the_childs_directory(tmp: string)
   local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
   assert(Fs.mkdirs(tmp .. "/work/ro"))

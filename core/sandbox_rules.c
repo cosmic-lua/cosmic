@@ -659,12 +659,13 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * an unveiled child resolves paths in a root of its own. It is handed
  * on as the plan's `confine`, restricted by the child in
  * `run_program` (core/sandbox_root.c) before the promises filter, which follows it.
- * TODO: report a grant whose target (the path of its descriptor, read
- * from /proc/self/fd) differs from its name, once `spawn` can return the
- * resolutions it made beside the pid and [`cosmic.child`]'s policy start
- * (held_to in cosmic/child.tl) hands them to the caller on the Handle: it
- * prints nothing about grants, and `spawn` returns a pid alone. */
-int grants_ruleset (const char *const *paths, const unsigned *letters, int count,
+ *
+ * Where `targets` is not NULL, PATH_MAX bytes a grant, each grant's
+ * target is written there: the path of its descriptor, read from
+ * /proc/self/fd, which is what the rule is on, or "" where it cannot be
+ * read. `spawn` returns those that differ from their names, and
+ * [`cosmic.child`]'s policy start puts them on the Handle (`resolved`). */
+int grants_ruleset (const char *const *paths, const unsigned *letters, char *targets, int count,
                     int inet, int unix_bound, int offline, int unix_tmp, char *message,
                     size_t room, int *error, unsigned *held) {
   *held = 0;
@@ -753,6 +754,13 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, int count
   int ruleset = (int)made;
   for (int i = 0; i < count; i++) {
     int fd = open(paths[i], O_PATH | O_CLOEXEC);
+    if (targets != NULL && fd >= 0) {
+      char *target = targets + (size_t)i * PATH_MAX;
+      char link[32];
+      snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+      ssize_t got = readlink(link, target, PATH_MAX);
+      target[got > 0 && got < PATH_MAX ? got : 0] = '\0';
+    }
     struct stat st;
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
@@ -1393,7 +1401,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   }
   char message[PATH_MAX + 512];
   unsigned held = 0;
-  int ruleset = grants_ruleset(grant_paths, grant_letters, grant_count, 0, 0, 0, 0, message,
+  int ruleset = grants_ruleset(grant_paths, grant_letters, NULL, grant_count, 0, 0, 0, 0, message,
                                sizeof message, &error, &held);
   if (ruleset < 0) return restrict_refused(L, error, "%s", message);
   /* Limits first, since the filter refuses setrlimit. A limit that is
