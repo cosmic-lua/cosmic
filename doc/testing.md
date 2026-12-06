@@ -904,10 +904,7 @@ reports rows of kind `fact` and `parameter`. The compile is keyed apart
 from an unchecked one ([`importer.checked_tool`]). cosmic's callers are
 typed Teal, so a module need not re-check a declared type at run time. It
 checks the values a type cannot express and data from outside the
-program. The tests of declared boundaries (`*_declared_types_test.tl`,
-through [`build/type_watch.tl`]) skip in every run until a compile writes
-the checks of returns and fields as well. Until then, a pass would check
-only the parameters.
+program.
 
 Three tests compare the bytecode of a module with the binary's
 ([`build/harness_epoch_test.tl`], [`cosmic/store_seal_test.tl`],
@@ -1490,7 +1487,6 @@ Other rules:
 [`build/test.tl`]: ../build/test.tl
 [`build/test_key.tl`]: ../build/test_key.tl
 [`build/test_state.tl`]: ../build/test_state.tl
-[`build/type_watch.tl`]: ../build/type_watch.tl
 [`build/zig.tl`]: ../build/zig.tl
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json

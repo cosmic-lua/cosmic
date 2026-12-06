@@ -338,7 +338,6 @@ local loaders: {string: string} = {
   ["cmd/cosmic/sandbox.tl"] = "the script the checker compiled ([`build.standalone`]'s `code`), as the main of a sealed program",
   ["build/standalone.tl"] = "the Lua the checker compiled from a file or a `-e` chunk, or kept from such a compile",
   ["build/test_worker.tl"] = "the constant chunk that reads a value's metatable in the form the compiler writes",
-  ["build/type_watch.tl"] = "the constant chunk `return __cosmic_tc`, the hook a checked run defines",
   ["cosmic/errors_example.tl"] = "shows what a chunk built by `load` does with a method that is missing",
   ["cosmic/removed_example.tl"] = "shows what a chunk built by `load` is told of a removed name",
   ["lang/check_programs.tl"] = "the Lua the checker wrote of the programs it is tested on",
