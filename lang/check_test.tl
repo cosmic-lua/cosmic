@@ -915,13 +915,19 @@ local function test_every_code_has_a_row_with_a_rule_a_reason_and_a_fix_and_the_
   end
 end
 
-local function test_the_codes_the_declarations_own_are_not_in_this_catalog()
+local function test_the_codes_the_declarations_also_have_take_their_rows_from_there()
+  local Declarations = require("lang.declarations")
   local owned: {Codes.Code} = { "float_key", "array_of_optional", "param_untyped" }
   for _, code in ipairs(owned) do
-    for _, row in ipairs(Check.catalog) do
-      assert(row.code ~= code, code .. " has its row in lang.declarations")
+    local row = assert(Codes.row(code))
+    local theirs: Declarations.Row? = nil
+    for _, r in ipairs(Declarations.catalog) do
+      if tostring(r.code) == tostring(code) then
+        theirs = r
+      end
     end
-    assert(Codes.row(code) ~= nil)
+    assert(theirs ~= nil and theirs.rule == row.rule and theirs.why == row.why and theirs.fix == row.fix,
+      code .. " has a row of its own, not lang.declarations'")
   end
 end
 
