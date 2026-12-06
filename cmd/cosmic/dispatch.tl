@@ -15,11 +15,8 @@ local exit_status = require("build.exit_status")
 local help_source = require("build.help_source")
 local logger = require("build.logger")
 local type Doc = require("cosmic.doc")
-local type Failure = require("cosmic.failure")
-local type raw_store = require("cosmic.internal.store")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local type flags = require("cosmic.flags")
-local type standalone_type = require("build.standalone")
 local type tree_type = require("build.tree")
 
 local log = logger.log
@@ -745,212 +742,6 @@ local function run_alone(file: string, argv: {string}): integer?
   return standalone.run(shifted, nil, name)
 end
 
---- [`reboot.stale_exit`] for a verb run in the working directory. It loads
---- build.reboot, and the modules it requires, only where the tool may be
---- held to a tree: where the working directory cannot be resolved, is
---- cosmic's own tree, or is refused by [`tree.standing`], and where the
---- tool is the own tool of a checkout that is still cosmic's own tree
---- ([`tree.checkout`]). A release, or a copy of a tool run from outside its
---- checkout's build directory, is held to none in a project. So `help`'s
---- index, and the `fresh` verbs whose own modules do not require
---- build.reboot, start without it there.
-local function stale_exit(argv: {string}, reads: boolean): integer?
-  local Fs = require("cosmic.fs")
-  local here, _ = Fs.absolute(".")
-  if here ~= nil then
-    local tree = require("build.tree")
-    local standing, _ = tree.standing(here)
-    if standing ~= nil and not standing.own and
-        tree.checkout(require("cosmic.store").meta("built_from")) == nil then
-      return nil
-    end
-  end
-  return require("build.reboot").stale_exit(argv, reads)
-end
-
---- [`reboot.checkout_exit`] for a verb run in the project at `root`. It
---- loads build.reboot only where the tool is the own tool of a checkout
---- that is still cosmic's own tree ([`tree.checkout`]): any other tool,
---- a release among them, holds itself to no checkout, and that check
---- returns nil for it.
-local function checkout_exit(argv: {string}, root: string): integer?
-  if require("build.tree").checkout(require("cosmic.store").meta("built_from")) == nil then
-    return nil
-  end
-  return require("build.reboot").checkout_exit(argv, root)
-end
-
---- Says on standard error where a run that holds the tool to no tree (`--version`, `-e`, `-`) uses a tool older than the
---- checkout it was built from ([`reboot.stale_note`]). It reads and rebuilds nothing; a release, which records no
---- checkout, loads nothing here.
-local function say_if_stale()
-  local built = require("cosmic.store").meta("built_from")
-  if built == nil or require("build.tree").checkout(built) == nil then return end
-  local note = require("build.reboot").stale_note()
-  if note ~= nil then log:complain(note) end
-end
-
---- The file the program was started from, as the descriptor startup
---- retained shows it (`bytes` asks for its contents too), or nil and why
---- where none is retained. Standalone (`COSMIC_STANDALONE=1`) finds no
---- build.* module: it has none to ask, and the caller keeps the path.
-local function retained_file(bytes: boolean): raw_store.ArtifactFile?, string
-  if require("cosmic.env").get("COSMIC_STANDALONE") == "1" then
-    return nil, "standalone"
-  end
-  return require("build.artifact").trusted_file(bytes)
-end
-
---- The SHA-256 of the file at `path`, hashed once per file: the digest is
---- kept in `Fs.cache_dir("version")`, named by the file's device, inode,
---- size, mtime and ctime, so a later run of the same file reads it there
---- in place of hashing 27 MB again. A file written over, renamed onto or
---- touched moves its ctime and is hashed again. The cache only saves
---- time: a cache that cannot be read or written is passed over, with no
---- word, and the file is hashed.
-local function file_digest(path: string): (string) | (nil, Failure)
-  local Fs = require("cosmic.fs")
-  local Hash = require("cosmic.hash")
-  -- The file the program was started from, from the descriptor startup
-  -- retained: a file renamed over `path` since, or unlinked, is not what
-  -- is described or hashed. Where none is retained, `path` is.
-  -- Standalone (`COSMIC_STANDALONE=1`) finds no build.* module: it has
-  -- none to ask, and keeps the path.
-  local retained, _ = retained_file(false)
-  local key, entry = "", ""
-  local settled = false
-  if retained ~= nil then
-    key = ("%d %d %d %d.%09d %d.%09d"):format(retained.dev, retained.ino, retained.size,
-      retained.mtime, retained.mtime_ns, retained.ctime, retained.ctime_ns)
-    settled = require("cosmic.clock").now_ns() // 1000000000 - math.max(retained.mtime, retained.ctime) >= 2
-  else
-    local st, _ = Fs.stat(path)
-    if st ~= nil then
-      key = ("%d %d %d %d.%09d %d.%09d"):format(st.dev, st.ino, st.size,
-        st.mtime, st.mtime_ns, st.ctime, st.ctime_ns)
-      settled = require("cosmic.clock").now_ns() // 1000000000 - math.max(st.mtime, st.ctime) >= 2
-    end
-  end
-  if key ~= "" then
-    local dir, _ = Fs.cache_dir("version")
-    if dir ~= nil then
-      entry = dir .. "/digest"
-      local kept, _ = Fs.read(entry)
-      if kept ~= nil then
-        local named, hex = kept:match("^(.-)\t(%x+)\n$")
-        if named == key and hex ~= nil and #hex == 64 then return hex end
-      end
-    end
-  end
-  local digest: string
-  if retained ~= nil then
-    local whole, why = retained_file(true)
-    if whole == nil then
-      return nil, require("cosmic.failure").new(why, path)
-    end
-    digest = Hash.hex_sha256(whole.bytes)
-  else
-    local hashed, trouble = Hash.hex_file("sha256", path)
-    if hashed == nil then return nil, trouble end
-    digest = hashed
-  end
-  -- A file changed within the last two seconds may change again with
-  -- the same size inside one coarse timestamp tick, and keep this key:
-  -- such a file is hashed each time until it settles.
-  if entry ~= "" and settled then
-    local _, _ = Fs.write(entry, key .. "\t" .. digest .. "\n", 0x180)
-  end
-  return digest
-end
-
---- `cosmic --version`: the SHA-256 of the file this binary runs from,
---- read in pieces, as a release's SHA256SUMS names it: `cosmic <hex>`.
---- The digest is hashed once per file and kept ([`file_digest`]).
-local function version(argv: {string}): integer
-  local Proc = require("cosmic.proc")
-  local extra = argv[2]
-  if extra ~= nil then
-    log:complain("--version takes nothing after it, not " .. extra)
-    return 2
-  end
-  local path, path_trouble = Proc.executable()
-  if path == nil then
-    log:complain("--version: " .. tostring(path_trouble))
-    return 1
-  end
-  local digest, digest_trouble = file_digest(path)
-  if digest == nil then
-    log:complain("--version: " .. tostring(digest_trouble))
-    return 1
-  end
-  say_if_stale()
-  log:say("cosmic " .. digest)
-  return 0
-end
-
---- `cosmic -e <chunk> [args...]`: runs `chunk` as the body of a Teal file, against this binary's own standard
---- library, with no tree around it. The chunk is parsed, checked as strictly as a tree build checks (a warning
---- is refused with an error, but an unused name is let pass) and compiled by [`build.standalone`], which keeps a clean compile as it keeps a file's;
---- a chunk the checker refuses does not run, and exits 4 ([`exit_status.uncompiled`]) with the checker's own messages. It reaches the standard library as a file does, by
---- `require("cosmic.json")` with a literal name, and may require the tool's own modules too, which are the
---- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
---- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`) and its `arg`, set as a file run sets it; what it
---- returns is the exit code as a file run's is -- see build/exit_status.tl -- except a table or [`Json.null`], which is printed as
---- JSON and exits 0.
---- @param argv the whole command line, `-e` at slot 1
---- `name` is how messages name the chunk: "-e", or "stdin" for `cosmic -`.
-local function evaluate(argv: {string}, name?: string): integer
-  local chunk = argv[2]
-  if chunk == nil then
-    log:complain("usage: cosmic -e '<chunk>' [args...]")
-    return 2
-  end
-  say_if_stale()
-  local type importer = require("build.importer")
-  local outcome: importer.Outcome = { refused = false }
-  -- A chunk that requires a module of the working directory's tree is checked as a file at its root is.
-  local loaded: standalone_type.Main?
-  local trouble = ""
-  if require("build.nearby").required({ "." }, chunk) then
-    loaded, trouble = require("build.standalone").compile_nearby(name or "-e", chunk, outcome)
-  else
-    loaded, trouble = require("build.standalone").compile(name or "-e", chunk, nil, true, outcome)
-  end
-  if loaded == nil then
-    local Fs = require("cosmic.fs")
-    local _, _ = Fs.put(Fs.stderr, trouble .. "\n")
-    log:complain((name or "-e") .. " runs its chunk as Teal, checked as a file is: see `cosmic help -e`")
-    return if outcome.refused then exit_status.uncompiled else 1 end
-  end
-  local arguments: mut {string} = {}
-  local slot = 3
-  local given = argv[slot]
-  while given ~= nil do
-    arguments[#arguments + 1] = given
-    slot = slot + 1
-    given = argv[slot]
-  end
-  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`.
-  require("build.standalone").set_arg(argv, name or "-e")
-  local returned = loaded(table.unpack(arguments))
-  -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
-  -- status (nothing, a number, text) loads no JSON.
-  if not (returned == nil or returned is number or returned is string) then
-    local Json = require("cosmic.json")
-    if returned is table or returned == Json.null then
-      local Fs = require("cosmic.fs")
-      local text, why = Json.encode_any(returned)
-      if text == nil then
-        log:complain((name or "-e") .. " returned a table that is not JSON: " .. tostring(why))
-        return 2
-      end
-      local _, _ = Fs.put(Fs.stdout, text .. "\n")
-      return 0
-    end
-  end
-  return exit_status.of(name or "-e", returned)
-end
-
 --- The ending of each refusal of `help`'s own line, as Flags.dispatch ends every other verb's.
 local help_usage <const> = "; usage: cosmic help [verb | exit | <verb> <subcommand>...]"
 
@@ -974,7 +765,7 @@ local function help(argv: {string}, asked: string?, asked_subs?: {string}): inte
   -- tool is fresh. A verb's help reads build.docs, so an edit to it must
   -- rebuild. A cache subcommand's help is this binary's alone, as above.
   local cache_asked = asked == "cache" or (asked == nil and argv[2] == "cache")
-  local code = if cache_asked then nil else stale_exit(argv, true) end
+  local code = if cache_asked then nil else require("cmd.cosmic.stale").exit(argv, true) end
   if code ~= nil then
     return code
   end
@@ -1105,7 +896,7 @@ local function spec_of(word: string): verb_spec.Spec?
     found = {
       name = found.name,
       run = function(argv: {string}): integer
-        local stale = stale_exit(argv, reads)
+        local stale = require("cmd.cosmic.stale").exit(argv, reads)
         if stale ~= nil then
           return stale
         end
@@ -1281,7 +1072,7 @@ function Dispatch.main(argv: {string}): integer
   end
   if word == "-e" then
     -- The one-liner: a checked chunk of Teal, like --standalone with no tree and no staleness.
-    return evaluate(argv)
+    return require("cmd.cosmic.eval").run(argv)
   end
   if word == "-" then
     -- A chunk read from standard input, run as `-e` runs one: `echo 'print(1)' | cosmic -`. Read here, not
@@ -1302,12 +1093,12 @@ function Dispatch.main(argv: {string}): integer
     for slot = 2, #argv do
       spelled[#spelled + 1] = argv[slot]
     end
-    return evaluate(spelled, "stdin")
+    return require("cmd.cosmic.eval").run(spelled, "stdin")
   end
   if word == "--version" then
     -- Which build this is, with no tree and no staleness: the digest
     -- the release that published it records.
-    return version(argv)
+    return require("cmd.cosmic.version").run(argv)
   end
   load_removed_catalog()
   if word == "--standalone" then
@@ -1455,7 +1246,7 @@ function Dispatch.main(argv: {string}): integer
         log:complain(verb .. ": " .. tostring(here_trouble))
         return 1
       end
-      local stale = checkout_exit(argv, here)
+      local stale = require("cmd.cosmic.stale").checkout_exit(argv, here)
       if stale ~= nil then
         return stale
       end
