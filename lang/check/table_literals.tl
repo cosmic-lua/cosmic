@@ -767,9 +767,11 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
     local plain = show(ctx, ctx.store:non_nil(put_in(ctx, n, example.type)))
     report(ctx, "literal_missing", e, "this literal of " .. owner .. " leaves out " .. listed(missing, "and"),
       if is_class then "add " .. listed(missing, "and") .. " to the literal: a class literal names every field, a field " ..
-          "not yet known as its empty value (`fd = -1`) and a `?` field as `" .. example.name .. " = nil`" else
-        "add " .. listed(missing, "and") .. " to the literal (`" .. example.name .. " = nil` for a value that may be nil), " ..
-          "or declare " .. (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " .. plain .. "`" ..
+          "not yet known as its empty value (`fd = -1`)" .. (if optional_field ~= nil then " and a `?` field as `" ..
+              optional_field.name .. " = nil`" else "" end) else
+        "add " .. listed(missing, "and") .. " to the literal" .. (if optional_field ~= nil then " (`" .. optional_field.name ..
+            " = nil` for a value that may be nil)" else "" end) .. ", or declare " ..
+          (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " .. plain .. "`" ..
           (if optional_field ~= nil then ": `" .. optional_field.name .. ": " .. plain .. "?` is a field that must be " ..
               "written, though it may hold nil; `" .. optional_field.name .. "?: " .. plain .. "` is a field that may be left out"
             else "" end) end)

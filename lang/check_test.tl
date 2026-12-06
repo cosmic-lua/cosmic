@@ -1120,6 +1120,16 @@ local function test_a_literal_that_leaves_out_an_optional_field_tells_it_from_a_
   local plain = error_of("local record R\n  count: integer\nend\nlocal r: R = {}\n", "literal_missing")
   assert(not has(plain.fix, "must be written"), plain.fix)
   assert(has(plain.fix, "declare the field `count?: integer`"), plain.fix)
+  -- No field may hold nil, so the fix offers no `= nil`: a `count = nil` is refused in turn.
+  assert(not has(plain.fix, "= nil"), plain.fix)
+end
+
+local function test_a_list_of_texts_given_for_a_text_says_to_join_it()
+  local e = error_of("local lines: {string} = { \"a\", \"b\" }\nlocal s: string = lines\nprint(s)\n", "not_assignable")
+  assert(has(e.fix, "`table.concat(lines, \"\\n\")`"), e.fix)
+  -- A list of numbers is no list of texts: the fix stays the general one.
+  local n = error_of("local xs: {integer} = { 1 }\nlocal s: string = xs\nprint(s)\n", "not_assignable")
+  assert(not has(n.fix, "table.concat"), n.fix)
 end
 
 --- A fix that tests a value for nil writes the statement the place takes: a raise in the module's chunk and in a

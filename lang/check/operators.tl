@@ -248,10 +248,18 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
     if nilable(right) and store:non_nil(right).tag == "true" then
       return right
     end
+    -- Only a condition discards the value `or` returns. A non-nil, non-boolean right side is truthy there.
+    local non_nil = store:non_nil(right)
+    local rewrite: Codes.Rewrite? = nil
+    if ctx.condition_logic[node.id] == true and nilable(right) and Types.present(non_nil) and
+        not Types.may_be_false(non_nil) and not Context.holds_comment(ctx, node) then
+      rewrite = { before = "", after = "", text = full_text(ctx, node.left) .. " or " ..
+          full_text(ctx, node.right) .. " ~= nil" }
+    end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is a boolean and " .. subject(ctx, node.right) .. " is " ..
         tq(ctx, right) .. ": `or` of a boolean and another type answers either",
       "write the test: `if " .. text_of(ctx, node.left) .. " then ... else ... end`, or make both operands booleans",
-      { show(ctx, left), show(ctx, right) })
+      { show(ctx, left), show(ctx, right) }, nil, rewrite)
     return ctx.invalid
   end
   local kept = store:non_nil(left)

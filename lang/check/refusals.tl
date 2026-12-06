@@ -398,6 +398,11 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       -- A class value with a text of its own (a [`cosmic.failure`]) is no string, and `tostring` gives its text.
       fix = "pass its text, `tostring(" .. text_of(ctx, node) .. ")`, or change the declaration to " .. quoted(g)
     end
+    if text_wanted and (got.tag == "array") and below(ctx, got.element, ctx.store.string) then
+      -- A list of texts is no text: `table.concat` joins its lines into one.
+      fix = "join the list to one text, `table.concat(" .. text_of(ctx, node) .. ", \"\\n\")` (and `.. \"\\n\"` for " ..
+        "a final newline), or change the declaration to " .. quoted(g)
+    end
     if want.tag == "nil" and held ~= nil then
       -- A local given `nil` and no type holds nil alone (`local x = nil`).
       fix = "declare `" .. held .. "` optional where it is made: `local " .. held .. ": " .. g ..

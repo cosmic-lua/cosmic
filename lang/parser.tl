@@ -1363,6 +1363,13 @@ local function parse_table(): Ast.Exp
   return { kind = "Table", id = 0, first = open, last = S.pos - 1, items = items }
 end
 
+--- The keywords that begin a statement where they follow a whole expression on a later line (a `function` there
+--- declares one), which no expression continues with.
+local BEGINS_STATEMENT <const>: {string: boolean} = {
+  ["local"] = true, ["global"] = true, ["return"] = true, ["if"] = true, ["for"] = true, ["while"] = true,
+  ["repeat"] = true, ["do"] = true, ["break"] = true, ["continue"] = true, ["goto"] = true, ["function"] = true,
+}
+
 local function parse_if_expression(): Ast.Exp
   local first = S.pos
   advance()
@@ -1397,7 +1404,21 @@ local function parse_if_expression(): Ast.Exp
     -- around the statement. An error at the token after it is told as this expression's missing `end` ([`report`]).
     S.lent_if, S.lent_end = first, S.pos
   end
-  close("end", first, "`if` expression")
+  if else_value.kind ~= "Error" and S.text ~= "end" and S.kind ~= "$EOF$" and begins_line(S.pos) then
+    -- A token on a later line cannot continue the `else` value, so the `end` belongs right after it: blame that token.
+    local last = S.pos - 1
+    local ends = S.yends[last] or S.ys[last]
+    local what = if S.kind == "keyword" and BEGINS_STATEMENT[S.text] == true then
+      "; " .. shown(S.pos) .. " begins a statement, which cannot continue an expression"
+      else "" end
+    local text = S.texts[last] or ""
+    report("unclosed", last,
+      "the `if` expression on line " .. tostring(S.ys[first]) .. " has no `end`: its `else` value ends at `" .. text .. "` on line " ..
+        tostring(ends) .. ", and the next token is " .. shown(S.pos) .. " on line " .. tostring(S.ys[S.pos]) .. what,
+      "write `end` after `" .. text .. "` on line " .. tostring(ends) .. ": `if cond then a else b end`", first)
+  else
+    close("end", first, "`if` expression")
+  end
   return { kind = "IfExp", id = 0, first = first, last = S.pos - 1, arms = arms, else_value = else_value }
 end
 
