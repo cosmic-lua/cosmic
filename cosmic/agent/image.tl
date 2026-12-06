@@ -20,6 +20,7 @@
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Mime = require("cosmic.mime")
 local String = require("cosmic.string")
 
 local record Image
@@ -52,20 +53,10 @@ Image.MAX_BYTES = 5 * 1024 * 1024 * 3 // 4
 Image.MAX_COUNT = 20
 Image.MAX_TOTAL = 20 * 1024 * 1024
 
---- What the first bytes of `data` say it is, as a media type, or nil.
-local function sniff(data: string): string?
-  if data:sub(1, 8) == "\137PNG\r\n\26\n" then return "image/png" end
-  if data:sub(1, 3) == "\255\216\255" then return "image/jpeg" end
-  local head = data:sub(1, 6)
-  if head == "GIF87a" or head == "GIF89a" then return "image/gif" end
-  if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP" then return "image/webp" end
-  return nil
-end
-
 --- The image `data` is, or nil and why: its type is read from its first bytes.
 function Image.new(data: string): Image.Picture?, string
-  local kind = sniff(data)
-  if kind == nil then
+  local kind = Mime.sniff(data)
+  if kind == nil or kind:sub(1, 6) ~= "image/" then
     return nil, "not an image: it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)"
   end
   if #data > Image.MAX_BYTES then

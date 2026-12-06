@@ -61,6 +61,30 @@ function Mime.of(path: string): string
   return (if ext ~= nil then TYPES[ext] else nil end) or "application/octet-stream"
 end
 
+--- The media type the first bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
+--- `image/webp`, `audio/wav` or `audio/mpeg` (MP3, with an ID3 tag or from its first frame); nil for anything else.
+---
+---     assert(Mime.sniff("\137PNG\r\n\26\n...") == "image/png")
+function Mime.sniff(data: string): string?
+  if data:sub(1, 8) == "\137PNG\r\n\26\n" then return "image/png" end
+  if data:sub(1, 3) == "\255\216\255" then return "image/jpeg" end
+  local head = data:sub(1, 6)
+  if head == "GIF87a" or head == "GIF89a" then return "image/gif" end
+  if data:sub(1, 4) == "RIFF" then
+    local form = data:sub(9, 12)
+    if form == "WEBP" then return "image/webp" end
+    if form == "WAVE" then return "audio/wav" end
+  end
+  if data:sub(1, 3) == "ID3" then return "audio/mpeg" end
+  -- A frame without a tag starts with eleven set bits, then a version (not the reserved 1) and a layer
+  -- (not 0, which ADTS AAC has).
+  local first, second = data:byte(1, 2)
+  if first == 255 and second ~= nil and second >= 224 and (second >> 3) & 3 ~= 1 and (second >> 1) & 3 ~= 0 then
+    return "audio/mpeg"
+  end
+  return nil
+end
+
 --- Whether a file of `content_type` can carry script a browser runs when it
 --- is opened as a page: SVG, XML (an XSLT stylesheet or an inline XHTML
 --- namespace runs script) and XHTML. A server sends such a file under a
