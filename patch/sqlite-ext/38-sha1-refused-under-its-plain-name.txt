@@ -1,0 +1,27 @@
+file: ext/misc/sha1.c
+note: A function that fails the statement, naming the functions that compute SHA-1 under a name that says it is broken, for the plain names upstream registers, which 39-sha1-is-named-unsafe.txt gives it.
+--- find
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int sqlite3_sha_init(
+--- replace
+/* sha1, sha1b and sha1_query: each fails the statement, naming the
+ * functions that are SHA-1 under a name that says it is broken. */
+static void sha1RefusedFunc(
+  sqlite3_context *context,
+  int argc,
+  sqlite3_value **argv
+){
+  (void)argc;
+  (void)argv;
+  sqlite3_result_error(context,
+    "sha1, sha1b and sha1_query are named unsafe_sha1, unsafe_sha1b and "
+    "unsafe_sha1_query, since SHA-1 is broken; sha3 is a safe hash", -1);
+}
+
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int sqlite3_sha_init(
+--- end

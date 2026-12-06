@@ -208,6 +208,21 @@ local function test_fetch_keeps_the_pack_and_moves_the_tracking_ref(tmp: string)
   assert(#sent == 1, tostring(#sent))
 end
 
+--- `classical` reaches Http: a TLS server that ends the connection at the
+--- ClientHello (a script's empty reply over https) fails a strict fetch
+--- with the opt-in named, and a classical one without it.
+local function test_fetch_passes_classical_to_http(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local target = "https://cosmic.test/owner/repo.git"
+  local _, strict = repo:fetch(target, {}, { timeout_ns = Clock.seconds(30), script = { "" } })
+  assert(tostring(strict):find("classical = true", 1, true) ~= nil, tostring(strict))
+  local _, classical = repo:fetch(target, {}, { timeout_ns = Clock.seconds(30), script = { "" }, classical = true })
+  local plain = tostring(classical)
+  assert(plain:find("ended or reset the connection", 1, true) ~= nil and plain:find("classical", 1, true) == nil, plain)
+end
+
 --- What a fetch has sends as haves: the store's HEAD, and what the
 --- remote has that the store holds.
 local function test_fetch_says_what_the_store_has(tmp: string)

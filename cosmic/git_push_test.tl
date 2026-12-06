@@ -233,6 +233,21 @@ local function request_of(sent: string): ({string}, integer)
   return commands, (string.unpack(">I4", pack, 9))
 end
 
+--- `classical` reaches Http: a TLS server that ends the connection at the
+--- ClientHello (a script's empty reply over https) fails a strict push
+--- with the opt-in named, and a classical one without it.
+local function test_push_passes_classical_to_http(tmp: string)
+  assert(Fs.mkdirs(tmp))
+  local repo = assert(Git.open(scratch(tmp)))
+  local target = "https://cosmic.test/owner/repo.git"
+  local updates: {Git.Update} = { { ref = "refs/heads/agent/x", new = "main" } }
+  local _, strict = repo:push(target, updates, { timeout_ns = Clock.seconds(30), script = { "" } })
+  assert(tostring(strict):find("classical = true", 1, true) ~= nil, tostring(strict))
+  local _, classical = repo:push(target, updates, { timeout_ns = Clock.seconds(30), script = { "" }, classical = true })
+  local plain = tostring(classical)
+  assert(plain:find("ended or reset the connection", 1, true) ~= nil and plain:find("classical", 1, true) == nil, plain)
+end
+
 --- A push to an empty remote, and one that moves a ref, are done when
 --- the remote reports each ref set.
 local function test_push_sets_refs_the_remote_reports_set(tmp: string)
