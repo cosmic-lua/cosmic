@@ -769,6 +769,41 @@ local function denied(why: string): (true) | (nil, Failure)
   return nil, Failure.new("sandbox: restrict: " .. why)
 end
 
+--- Why this process is not shown to be in a network namespace of its own that holds nothing but loopback, where
+--- `addresses` may be used, or "": the start that held it ([`Child.start`], where its policy gave it loopback in a
+--- network namespace of its own) named its own namespace and the loopback addresses it gave in
+--- COSMIC_SANDBOX_OUTSIDE_NET ("net:[N] 127.0.0.1 ..."), each of `addresses` is among those, and this process's
+--- namespace (/proc/self/ns/net) is another, with no interface but `lo` (/proc/self/net/dev). A socket made there
+--- reaches only what is in the namespace: the start's hold, which a restriction may then leave sockets to. The claim is
+--- the start's: a process a caller named it to falsely is one that caller could leave unheld all the same. Linux only:
+--- elsewhere there is no /proc to read.
+local function network_isolated(addresses: {string}): string
+  local said = sys.getenv("COSMIC_SANDBOX_OUTSIDE_NET") or ""
+  local outside = said:match("^(%S+)") or ""
+  if outside == "" then return "no start named the network namespace it is not in" end
+  local given: mut {string: boolean} = {}
+  for address in said:gmatch("%s(%S+)") do
+    given[address] = true
+  end
+  for _, address in ipairs(addresses) do
+    if given[address] ~= true then return "its start gave it no loopback " .. address end
+  end
+  local own, own_why = sys.readlink("/proc/self/ns/net")
+  if own == nil then return "/proc/self/ns/net: " .. tostring(own_why) end
+  if own == outside then return "it shares the network namespace of the start that held it" end
+  local dev, dev_why = Fs.read("/proc/self/net/dev")
+  if dev == nil then return "/proc/self/net/dev: " .. tostring(dev_why) end
+  local seen = false
+  for name in dev:gmatch("\n%s*([^%s:|]+):") do
+    if name ~= "lo" then
+      return "its network namespace has the interface " .. name .. " beside loopback"
+    end
+    seen = true
+  end
+  if not seen then return "/proc/self/net/dev lists no loopback" end
+  return ""
+end
+
 --- Why a merged policy cannot hold the running process, or "": what it
 --- names that only a child can have, which is made in a namespace the
 --- process is not in, or by a relay it has not.
@@ -790,9 +825,13 @@ local function not_in_process(merged: Sandbox.Policy): string
     return "connect \"" .. connect[1] .. "\" needs a relay in a network namespace of " ..
       "its own: start a child with Child.start and a policy instead"
   end
-  if #loopback > 0 then
-    return "loopback \"" .. loopback[1] .. "\" needs a network namespace of its own: " ..
-      "start a child with Child.start and a policy instead"
+  local first_loopback = loopback[1]
+  if first_loopback ~= nil then
+    local isolated = network_isolated(loopback)
+    if isolated ~= "" then
+      return "loopback \"" .. first_loopback .. "\" needs a network namespace of its own, which this process " ..
+        "is not shown to be in (" .. isolated .. "): start a child with Child.start and a policy instead"
+    end
   end
   for _, promise in ipairs(rules.calls(merged)) do
     if promise == "nest" then
@@ -993,6 +1032,14 @@ end
 --- its artifact's descriptor to no child, so nothing it starts reaches
 --- the artifact through its /proc/<pid>/fd.
 ---
+--- A `loopback` grant is held where a policy's start gave the process a
+--- network namespace of its own, with nothing but loopback in it
+--- ([`network_isolated`] says how that is told): the restriction then
+--- leaves sockets to that start's hold, which keeps them in the
+--- namespace, so the process listens and connects there as it could
+--- before, on the addresses that start gave (each grant's address must be
+--- one of them; the restriction narrows no port). Linux only.
+---
 --- Called again, it narrows: the kernel holds the process to every
 --- ruleset and every filter made, so what a later call grants beyond
 --- an earlier one's has no effect. Its limits narrow likewise, but a
@@ -1003,7 +1050,8 @@ end
 --- process holds the capability, give every limit in the first call.
 ---
 --- It fails, and holds the process to nothing it was not, for what only
---- a child can be held to -- `isolate`, `connect`, `loopback`, a grant's
+--- a child can be held to -- `isolate`, `connect`, `loopback` (but in a
+--- network namespace of the process's own, below), a grant's
 --- `from` or `u`, the `nest` promise, `env`, `set_env`, `tmp`, `database`
 --- and `limits.processes`, each failing by its name -- and while the process
 --- has another thread (a restriction binds the thread that makes it), a
@@ -1078,8 +1126,10 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
   for _, promise in ipairs(layers.calls) do
     promises[#promises + 1] = promise
   end
+  -- A loopback grant, allowed only in a network namespace of the process's own ([`network_isolated`]), leaves
+  -- sockets to the start's hold: the filter lets the process make them, and the namespace is what holds them.
   local done, held, failure = raw.restrict_self({ grants = grants, promises = promises,
-    rlimits = layers.rlimits }, kept)
+    rlimits = layers.rlimits, sockets = #rules.loopback(merged) > 0 }, kept)
   if not done then
     if failure == sys.ENOSYS then
       return denied("this system cannot hold a process: it needs Landlock and seccomp, " ..
