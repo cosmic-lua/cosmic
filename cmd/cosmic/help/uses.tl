@@ -26,7 +26,7 @@ local command: Flags.Command = {
   usage = "<symbol> [path...] | --unused [path...]",
   examples = {
     { line = "Fs.read", about = "every place that refers to Fs.read" },
-    { line = "--unused", about = "each exported function no other file uses, tests left out" },
+    { line = "--unused", about = "each exported function no other file uses, tests and main left out" },
   },
   spec = {
     ["--unused"] = { about = "list each exported function that no code outside its own file uses, tests left " ..

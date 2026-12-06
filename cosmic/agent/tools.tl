@@ -936,8 +936,8 @@ function Tools.unknown(tools: {Tools.Tool}, name: string): string
   return "Tool " .. name .. " not found: the tools are " .. table.concat(offered, ", ")
 end
 
---- Runs the first of `tools` named `name` on `input` in `context`; one
---- not there is an error result ([`Tools.unknown`]).
+--- What the first of `tools` named `name` answers for `input` in `context`; a name none of them has is an
+--- error result that lists the names offered ([`Tools.unknown`]).
 function Tools.dispatch(tools: {Tools.Tool}, name: string, input: Tools.Object, context: Tools.Context): Tools.Result
   local t = Tools.find(tools, name)
   if t == nil then return fail(Tools.unknown(tools, name)) end
