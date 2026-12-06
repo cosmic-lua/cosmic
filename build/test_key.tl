@@ -149,9 +149,11 @@ local record test_key
     --- Whether each worker runs sandboxed.
     sandbox: boolean
     --- The harness's epoch ([`test_key.epoch_of`]) and the timeout each
-    --- worker runs under, which every key holds.
+    --- worker runs under, which every key holds, and the host's slowdown,
+    --- which multiplies it ([`timeout_ns_of`]).
     epoch: string
     timeout_ns: integer
+    slowdown: integer
     --- What the binary carries of the harness ([`test_key.binary_harness`]).
     harness: Harness
     --- Whether the tree is cosmic's own.
@@ -806,16 +808,23 @@ end
 
 --- The seconds each test of `m` may run: the run's limit (`rec.timeout_ns`,
 --- from `--timeout` or COSMIC_TEST_TIMEOUT), or the `timeout` the module's
---- policy declares where that is longer. A declared limit only lengthens:
+--- policy declares where that is longer, times the host's slowdown
+--- (`rec.slowdown`, COSMIC_TEST_SLOWDOWN). A declared limit only lengthens:
 --- a module that names fewer seconds than the run gives is held to the
 --- run's. The key holds this limit, not the run's: a pass reached under a
---- shorter limit does not stand for a longer one, and a module that declared
+--- longer limit does not stand for a shorter one, and a module that declared
 --- a longer limit keeps its verdicts while the run's own stays below it.
+--- The limits are a test's on the reference host, a four-core x86-64
+--- one; a slower host (CI's macOS and linux-aarch64 legs, ci.orchestration's
+--- `slowdowns`) multiplies them all, a declared limit too, so a test that
+--- takes 2 s here is not ended at 10 s there, and every limit
+--- still says the test's cost on one host.
 local function timeout_ns_of(rec: Recording, m: Module): integer
   local inputs = m.inputs
   local own = if inputs ~= nil then inputs.timeout else nil end
-  if own ~= nil and Clock.seconds(own) > rec.timeout_ns then return Clock.seconds(own) end
-  return rec.timeout_ns
+  local base = rec.timeout_ns
+  if own ~= nil and Clock.seconds(own) > base then base = Clock.seconds(own) end
+  return base * rec.slowdown
 end
 
 --- What every key holds of the harness's code and epoch, as one part: the
@@ -2919,6 +2928,7 @@ function test_key.begin(rec: Recording, from: Begin)
   end
   rec.epoch = test_key.harness_part(from.epoch, digest)
   rec.timeout_ns = from.timeout_ns
+  rec.slowdown = from.slowdown
   rec.store_salt = from.harness.store_salt
   rec.carried = from.harness.carried
   if rec.checks then

@@ -7,7 +7,8 @@
 --- started with the test's module, name, and temporary directory, in a
 --- process group of its own, with its standard streams captured and a
 --- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 10 by
---- default, or at least ten times `FUZZ_SECONDS` where that is set -- past which
+--- default, or at least ten times `FUZZ_SECONDS` where that is set, times
+--- `COSMIC_TEST_SLOWDOWN` on a host that says it is slower -- past which
 --- the whole group is ended and the test fails.
 --- Up to `--jobs N` workers run at once, one more than the processors by default.
 --- A worker reports over a pipe what it hit and whether the test
@@ -225,6 +226,11 @@ end
 
 --- The variable a test deadline's default is read from, in seconds.
 local timeout_variable <const>: Env.Name = "COSMIC_TEST_TIMEOUT"
+--- The variable that says how many times slower than the reference host
+--- this one runs a test ([`State.Limits.slowdown`]).
+local slowdown_variable <const>: Env.Name = "COSMIC_TEST_SLOWDOWN"
+--- The most a host may say it is slower: more is a mistake, not a host.
+local most_slowdown <const> = 20
 --- The variable the run's deadline (`--deadline`) is read from, in
 --- seconds from the run's start.
 local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
@@ -2467,6 +2473,7 @@ end
 local function limits_of(values: {string:string}): State.Limits?, string
   local limits: State.Limits = {
     timeout_ns = Clock.seconds(default_timeout_s),
+    slowdown = 1,
     jobs = default_jobs(),
   }
   local function positive(value: string, what: string): integer?, string
@@ -2492,6 +2499,15 @@ local function limits_of(values: {string:string}): State.Limits?, string
     local seconds, trouble = seconds_of(from_env, timeout_variable)
     if seconds == nil then return nil, trouble end
     limits.timeout_ns = Clock.seconds(seconds)
+  end
+  local slowdown = Env.read(slowdown_variable)
+  if slowdown ~= nil and slowdown ~= "" then
+    local times, trouble = positive(slowdown, slowdown_variable)
+    if times == nil then return nil, trouble end
+    if times > most_slowdown then
+      return nil, slowdown_variable .. " must be at most " .. tostring(most_slowdown) .. ", not " .. slowdown
+    end
+    limits.slowdown = times
   end
   local timeout_flag = values["--timeout"]
   if timeout_flag ~= nil then
@@ -3418,7 +3434,7 @@ local function make_recording(ctx: Run)
     records = records, root = assert(ctx_root),
     -- What every key holds of the harness and the runtime, which
     -- [`test_key.begin`] sets below and is the only code that does.
-    runtime = "", sandbox = false, epoch = "", timeout_ns = 0, store_salt = "", carried = {},
+    runtime = "", sandbox = false, epoch = "", timeout_ns = 0, slowdown = 1, store_salt = "", carried = {},
     run_at_ns = ctx.run_at_ns, run = handle.run, profile = ctx.profile,
     bench = if ask ~= nil then tostring(ask.target_ns) .. " " .. tostring(ask.rounds) else nil end,
     timings = if ask ~= nil then {} else nil end,
@@ -3451,7 +3467,7 @@ local function make_recording(ctx: Run)
     rec.files[m.path] = m.file
   end
   test_key.begin(rec, { runtime = assert(ctx.runtime), sandbox = ctx.sandboxed == true,
-    epoch = assert(ctx.epoch), timeout_ns = limits.timeout_ns, harness = harness,
+    epoch = assert(ctx.epoch), timeout_ns = limits.timeout_ns, slowdown = limits.slowdown, harness = harness,
     own_tree = ctx.own_tree == true })
   -- The verdicts every checkout of the tree shares: one that stands
   -- here, run where another checkout reached it, is not run again.
@@ -3631,7 +3647,7 @@ local function look_up_verdicts(ctx: Run)
       { "runtime", hex_sha256(rec.runtime):sub(1, 12) },
       { "compiler", (rec.compiler or ""):sub(1, 12) },
       -- The key's harness parts, its epoch and timeout, as one word.
-      { "harness", test_key.harness_word(rec.epoch, rec.timeout_ns) },
+      { "harness", test_key.harness_word(rec.epoch, rec.timeout_ns * rec.slowdown) },
     }
     local launcher = rec.launcher
     if launcher ~= nil then table.insert(parts, { "launcher", launcher:sub(1, 12) }) end

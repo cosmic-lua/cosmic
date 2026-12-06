@@ -1,7 +1,8 @@
 --- A module's `timeout` in [`Test.policy`] is the longest its tests may run,
 --- where it is longer than the run's own (`--timeout`, COSMIC_TEST_TIMEOUT).
 --- It is no way to hold a test to less, and the verdict's key holds the
---- limit the test ran under.
+--- limit the test ran under. A slow host's COSMIC_TEST_SLOWDOWN multiplies
+--- every limit.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -39,13 +40,14 @@ end
 
 --- Runs `cosmic test` with `words` in `root`, unsandboxed whatever this
 --- run's switch, and returns what it said.
-local function invoke(root: string, output: string, words: {string}): string
+local function invoke(root: string, output: string, words: {string}, slowdown?: string): string
   local fd = assert(Fs.open_write(output))
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_TIMEOUT"] = nil
+  if slowdown ~= nil then env["COSMIC_TEST_SLOWDOWN"] = slowdown end
   env["TMPDIR"] = Fs.dirname(output)
   local argv: mut {string} = { "test" }
   for _, word in ipairs(words) do
@@ -89,4 +91,28 @@ local function test_the_limit_a_verdict_stood_under_is_in_its_key(tmp: string)
   -- long under its 100, short under the run's 6 -- which moved it too.
   assert(second:find("1 stood", 1, true), second)
   assert(second:find("2 ran", 1, true), second)
+end
+
+--- COSMIC_TEST_SLOWDOWN=3 makes every limit three times longer: under `--timeout 1` each module's two seconds
+--- pass. Every key holds the slowdown (a process of this program reads it, [`Test.runtime_environment`]) and the
+--- limit times it, so under `--timeout 2` the modules held to the run's limit run again, and the one that declares
+--- 100 seconds, 300 either way, stands.
+local function test_a_slow_hosts_slowdown_multiplies_every_limit(tmp: string)
+  local root = project(tmp)
+  local slowed = invoke(root, tmp .. "/slowed.out", { "--timeout", "1" }, "3")
+  assert(slowed:find("3 tests passed", 1, true), slowed)
+  local longer = invoke(root, tmp .. "/longer.out", { "--timeout", "2" }, "3")
+  assert(longer:find("3 tests passed", 1, true), longer)
+  assert(longer:find("1 stood", 1, true), longer)
+  assert(longer:find("2 ran", 1, true), longer)
+end
+
+--- A slowdown that is no whole number from 1 to 20 is refused before any test runs, and the run says why.
+local function test_a_slowdown_that_is_no_whole_number_from_one_to_twenty_is_refused(tmp: string)
+  local root = project(tmp)
+  for _, given in ipairs({ "0", "1.5", "slow", "21" }) do
+    local said = invoke(root, tmp .. "/refused.out", { "--timeout", "1" }, given)
+    assert(said:find("COSMIC_TEST_SLOWDOWN must be", 1, true), said)
+    assert(not said:find("test_sleeps", 1, true), said)
+  end
 end

@@ -89,6 +89,9 @@ local record Env
     "COSMIC_TEST_STORE_SALT"
     --- The seconds a test may run.
     "COSMIC_TEST_TIMEOUT"
+    --- How many times slower than the tree's reference host this host runs a test, a whole number: each test's
+    --- deadline is that many times its seconds.
+    "COSMIC_TEST_SLOWDOWN"
     --- Where a share of the whole suite writes the C functions its tests did not enter.
     "COSMIC_TEST_UNENTERED"
     --- The shared verdict cache.

@@ -67,7 +67,8 @@ local record GithubApi
   end
   --- What a test changes about [`GithubApi.live`]: `script` holds one
   --- list of canned replies ([`cosmic.http`]'s `script`) for each call
-  --- of `send` or `fetch`, in order, and `sent` is given what each
+  --- of `send` or `fetch`, in order (a call past its end gets none, and
+  --- fails without connecting), and `sent` is given what each
   --- `send` wrote to its connection.
   record Live
     script?: {{string}}
@@ -176,10 +177,15 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
   assert(uploads ~= nil, uploads_trouble)
   local upload_origin, upload_path = uploads.origin, uploads.path
   local made: Handed = { calls = 0 }
+  -- A call past the end of a test's script gets an empty one, which
+  -- fails at once, never the network: a test's host need not resolve
+  -- api.test, and a loaded macOS runner took past a test's 10 s to say
+  -- it could not.
   local function script(): {string}?
     made.calls = made.calls + 1
     local scripted = test and test.script
-    return scripted and scripted[made.calls] or nil
+    if scripted == nil then return nil end
+    return scripted[made.calls] or {}
   end
 
   local function send(request: GithubApi.Request): GithubApi.Reply?, string

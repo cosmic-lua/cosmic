@@ -267,7 +267,8 @@ local record Test
   --- COSMIC_TEST_LAUNCHER, which no key holds): those a process of
   --- this very program reads to run at all (caches, temporary directory,
   --- PATH, whether it may boot) and those that decide whether a `cosmic
-  --- test` it runs sandboxes its workers. Every test's key pins them,
+  --- test` it runs sandboxes its workers and how long it gives each test
+  --- (COSMIC_TEST_SLOWDOWN, a slow host's). Every test's key pins them,
   --- as the runner reads this list: a test reads it and never changes it.
   mut runtime_environment: {string}
 
@@ -715,6 +716,7 @@ end
 Test.runtime_environment = {
   "HOME", "XDG_CACHE_HOME", "PATH", "TMPDIR", "COSMIC_PORTABLE_CACHE", "COSMIC_VERDICT_CACHE",
   "COSMIC_BUILD_CACHE", "COSMIC_BUILD_HOME", "COSMIC_AUTO_BOOT", "COSMIC_TEST_SANDBOX", "COSMIC_TEST_HELD",
+  "COSMIC_TEST_SLOWDOWN",
 }
 
 --- The running test's own directory, as the runner names it, or nil

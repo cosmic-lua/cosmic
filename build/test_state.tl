@@ -70,8 +70,11 @@ local record test_state
 
   --- How a run is bounded, from the command line and the environment.
   record Limits
-    --- Each test's deadline, in nanoseconds.
+    --- Each test's deadline, in nanoseconds, on the tree's reference host.
     mut timeout_ns: integer
+    --- How many times slower this host runs a test (COSMIC_TEST_SLOWDOWN, 1 by default): each test's deadline
+    --- is that many times its own.
+    mut slowdown: integer
     --- How many workers run at once.
     mut jobs: integer
     --- How long the run may start tests for, in seconds from its start
@@ -348,9 +351,11 @@ local record test_state
     --- holds in place of the harness's code, and the timeout each worker
     --- runs under ([`Limits.timeout_ns`]), which every key holds too: a
     --- pass reached under a longer one need not come under a shorter. A
-    --- module's own `timeout` can lengthen it (`timeout_ns_of` of build/test_key.tl).
+    --- module's own `timeout` can lengthen it, and the host's slowdown
+    --- ([`Limits.slowdown`]) multiplies it (`timeout_ns_of` of build/test_key.tl).
     mut epoch: string
     mut timeout_ns: integer
+    mut slowdown: integer
     --- The program a test that runs this program runs
     --- ([`declared_key.program_identity`]), worked out once a key needs
     --- it (`program_of`).

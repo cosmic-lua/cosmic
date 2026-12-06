@@ -194,6 +194,31 @@ function Orchestration.promise(env: {string:string}): {string:string}
   return Maps.with(env, { COSMIC_TEST_PROMISES = table.concat(promised, ","), COSMIC_TEST_LEG = worker })
 end
 
+--- How many times slower than the reference host (a four-core x86-64
+--- runner, linux-x86_64's) each leg runs a test, by COSMIC_WORKER's name,
+--- which its suites are given as COSMIC_TEST_SLOWDOWN: each test's limit,
+--- 10 s or its module's own, is that many times longer there
+--- (build/test_key.tl's `timeout_ns_of`). The legs not named are 1. Sized
+--- from the timeouts the merge queue met in November and December 2026:
+--- tests of 1 to 3 s on linux-x86_64 (build.importer_store_test,
+--- ci.github_api_test, ci.fixture_test, build.test_test's four-times
+--- forms) ran past 10 s on a loaded macos-aarch64 or linux-aarch64
+--- runner. A test that grows past its limit still fails on
+--- linux-x86_64 and locally first, where the factor is 1. The checked
+--- legs give their own limit instead (`checked_suite_test_timeout_s`).
+local slowdowns <const>: {string:string} = {
+  ["macos-aarch64"] = "3",
+  ["linux-aarch64"] = "3",
+}
+
+--- Sets `env`, a suite's, to its leg's slowdown ([`slowdowns`]) as
+--- COSMIC_TEST_SLOWDOWN, unless it names one already, or the leg has none.
+function Orchestration.slowdown(env: {string:string}): {string:string}
+  local times = slowdowns[env["COSMIC_WORKER"] or ""]
+  if times == nil or env["COSMIC_TEST_SLOWDOWN"] ~= nil then return env end
+  return Maps.with(env, { COSMIC_TEST_SLOWDOWN = times })
+end
+
 --- The environment every operation runs in: the driver's own, with
 --- FUZZ_ITERS=0, so a suite checks each fuzz property's corpus of kept
 --- failures but draws no inputs of its own. Drawing is fuzz.yml's, each
@@ -220,7 +245,7 @@ local function environment(extra?: {string:string}): {string:string}
   if all["COSMIC_CI_REQUIRE_SANDBOX"] == "1" then
     all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" })
   end
-  return Orchestration.promise(all)
+  return Orchestration.slowdown(Orchestration.promise(all))
 end
 
 --- Whether `name` says which run, runner or job this is, or is a switch

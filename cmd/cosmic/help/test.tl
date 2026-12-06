@@ -156,7 +156,8 @@ local command: Flags.Command = {
     ["--timeout"] = { value = "seconds",
       about = "fail a test that runs longer (COSMIC_TEST_TIMEOUT, else 10, or ten times FUZZ_SECONDS " ..
         "where that is set); a module's " ..
-        "Test.policy { timeout = n } lengthens it for that module" },
+        "Test.policy { timeout = n } lengthens it for that module, and COSMIC_TEST_SLOWDOWN=k " ..
+        "makes every limit k times longer on a slow host" },
   },
 }
 

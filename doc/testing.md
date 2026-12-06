@@ -1238,6 +1238,13 @@ Each test has 10 seconds, as in CI, or ten times `FUZZ_SECONDS` where that is se
 and longer (the fuzz tests, below). `--timeout <seconds>` or
 `COSMIC_TEST_TIMEOUT` sets another for the run. The limit a test ran under is part of its key.
 
+The limits are a test's on a four-core x86-64 host. A slower host says how
+many times slower it is with `COSMIC_TEST_SLOWDOWN` (a whole number, 1 by
+default), and each test's limit, a module's own included, is that many times
+longer there. CI's macOS and linux-aarch64 legs set it (`slowdowns` in
+ci/orchestration.tl), so a test that takes 2 s here is not ended at 10 s on a
+loaded runner, and a test that outgrows its limit still fails here first.
+
 A module whose tests legitimately run long, such as one that starts
 `cosmic test` or builds a program, declares a longer limit for itself:
 
