@@ -14,7 +14,9 @@
 --- - after a push run that failed, it opens the issue "main is red",
 ---   naming the run and its commit, where none is open, so a break on
 ---   main is seen within minutes, not at the next prerelease; the next
----   push run that passes closes it.
+---   push run that passes closes it. A push run of a commit that is no
+---   longer main's tip (a re-run of an older run, which ends out of
+---   order) leaves the issue as it is: main's tip is not what it tested.
 ---
 --- It reads the run from its environment: EVENT, CONCLUSION, ATTEMPT,
 --- RUN_ID, BRANCH and HEAD_SHA, the triggering run's
@@ -67,6 +69,12 @@ local record IssueItem
 end
 local ISSUE <const> = Shape.record_of("IssueItem")
 
+--- What `follow` reads of a `.../commits/main` response.
+local record CommitItem
+  sha: string
+end
+local COMMIT <const> = Shape.record_of("CommitItem")
+
 --- The title of the issue a red push run of main opens.
 local red_title <const> = "main is red"
 
@@ -86,13 +94,23 @@ local function run_url(c: PrereleaseFollow.Context): string
   return "https://github.com/" .. c.repository .. "/actions/runs/" .. c.run_id
 end
 
+--- What a push run of an older commit than main's tip says in place of
+--- acting on the issue, or nil where `c` tested main's tip. A re-run of
+--- an older run ends out of order, so it would open the issue while
+--- main's tip is green, or close it while the tip is red.
+local function behind_tip(c: PrereleaseFollow.Context): string?
+  local text = assert(GithubApi.get(c.client, "repos/" .. c.repository .. "/commits/main"))
+  local tip = assert(COMMIT:decode_into(text)).sha
+  if tip == c.head_sha then return nil end
+  return "the run tested " .. c.head_sha .. ", not main's tip " .. tip .. ": the issue is left as it is"
+end
+
 --- After a red push run: opens the issue where none is open.
---- TODO: a re-run of an older push run ends out of order, so it may open
---- the issue while main's tip is green, or close it while the tip is red;
---- comparing `head_sha` with main's tip waits on a case that needs it.
 local function report_red(c: PrereleaseFollow.Context): string
   local open = red_issue(c)
   if open ~= nil then return "main is red: issue #" .. tostring(open) .. " is open already" end
+  local behind = behind_tip(c)
+  if behind ~= nil then return "main is red: " .. behind end
   local reply = assert(GithubApi.request(c.client, "POST", "repos/" .. c.repository .. "/issues", {
     title = red_title,
     body = "The push run " .. run_url(c) .. " of " .. c.head_sha .. " on main failed. " ..
@@ -108,6 +126,8 @@ end
 local function report_green(c: PrereleaseFollow.Context): string
   local open = red_issue(c)
   if open == nil then return "" end
+  local behind = behind_tip(c)
+  if behind ~= nil then return "main is green: " .. behind .. "; " end
   local path = "repos/" .. c.repository .. "/issues/" .. tostring(open)
   local said = assert(GithubApi.request(c.client, "POST", path .. "/comments",
     { body = "The push run " .. run_url(c) .. " of " .. c.head_sha .. " passed." }))
