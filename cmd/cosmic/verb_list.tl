@@ -111,7 +111,7 @@ verb_list.verbs = {
   },
   db = {
     command = function(): Flags.Command return require("cmd.cosmic.help.db") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.databases").spec end,
+    spec = function(): verb_spec.Spec return require("cmd.cosmic.db").spec end,
   },
   lsp = {
     command = function(): Flags.Command return require("cmd.cosmic.help.lsp") end,
@@ -185,7 +185,7 @@ verb_list.verbs = {
   },
   uses = {
     command = function(): Flags.Command return require("cmd.cosmic.help.uses") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.docs").uses_spec end,
+    spec = function(): verb_spec.Spec return require("cmd.cosmic.uses").spec end,
   },
   todos = {
     command = function(): Flags.Command return require("cmd.cosmic.help.todos") end,
