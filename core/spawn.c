@@ -793,6 +793,9 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
         int bind_fd = (int)given;
         if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 10, "a bind's fd must be open");
         if (o->unveiled_idmap[at]) luaL_argerror(L, 10, "a bind with an fd cannot be idmapped");
+#if !defined(__linux__)
+        luaL_argerror(L, 10, "a bind's fd is Linux's alone");
+#endif
         o->unveiled_fd[at] = bind_fd;
       }
       o->unveiled[at] = bind_path;
@@ -1188,7 +1191,9 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     if (length < 0 || (size_t)length >= sizeof r->path_abs) prepare_error = ENAMETOOLONG;
     path = r->path_abs;
   }
-  /* TODO: bind each path from the descriptor `grants_ruleset` (core/sandbox_rules.c) opened for
+  /* A bind with an `fd` is bound from that descriptor already (core/sandbox_root.c's
+   * `build_root`), which a policy's database is.
+   * TODO: bind each other path from the descriptor `grants_ruleset` (core/sandbox_rules.c) opened for
    * its grant (a mount of /proc/self/fd/<n>), not from its path
    * resolved again here, so a grant's one resolution makes the Landlock
    * rule, the bind and the report, as the sandbox design has it, once
