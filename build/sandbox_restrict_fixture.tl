@@ -6,7 +6,9 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
+local ChildPolicy = require("build.child_policy_fixture")
 
 local record sandbox_restrict_fixture
   --- What a child said: its lines, `name=value`, by name, and how it ended.
@@ -14,6 +16,13 @@ local record sandbox_restrict_fixture
     code: integer
     lines: mut {string:string}
     raw: string
+  end
+
+  --- How [`in_child`] starts its child: held to `policy` where it has one, whose env is then its whole environment;
+  --- else with `env` beside the test's.
+  record Options
+    policy?: Sandbox.Policy
+    env?: {string:string}
   end
 end
 
@@ -59,20 +68,33 @@ local _, _, _, _, _, _ = Child, Net, Store.alone, reads, writes, limit
 --- what it printed. Skips the test where the child reports `skip=` and
 --- why, which it does where this host's kernel gives no Landlock.
 --- @param chunk the Teal source the child runs
+--- @param opts how the child starts
 --- @return what it said
-function sandbox_restrict_fixture.in_child(chunk: string): sandbox_restrict_fixture.Said
+function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restrict_fixture.Options): sandbox_restrict_fixture.Said
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  for name, value in pairs(opts and opts.env or {}) do
+    env[name] = value
+  end
+  -- A policy's env and set_env are a held child's whole environment.
   local started = Test.cosmic({ "-e", PRELUDE .. chunk }, {
-    env = Test.environment(), stdout = "capture", stderr = "stdout",
+    env = if opts ~= nil and opts.policy ~= nil then nil else env end, stdout = "capture", stderr = "stdout", policy = opts and opts.policy,
     timeout_ns = Clock.seconds(60) })
-  local result = assert(Child.run(started.argv, started.options))
-  local said: sandbox_restrict_fixture.Said = { code = result.code or -1, lines = {}, raw = result.stdout or "" }
+  local result, why = Child.run(started.argv, started.options)
+  if result == nil and opts ~= nil and opts.policy ~= nil and ChildPolicy.unsandboxable(tostring(why)) then
+    Test.skip(tostring(why))
+  end
+  local ran = assert(result, tostring(why))
+  local said: sandbox_restrict_fixture.Said = { code = ran.code or -1, lines = {}, raw = ran.stdout or "" }
   for line in said.raw:gmatch("[^\n]+") do
     local name, value = line:match("^([%w_]+)=(.*)$")
     if name ~= nil and value ~= nil then said.lines[name] = value end
   end
   local skip = said.lines["skip"]
   if skip ~= nil then Test.skip(skip) end
-  assert(result.code == 0, "the child ended " .. tostring(result.code) .. ": " .. said.raw)
+  assert(ran.code == 0, "the child ended " .. tostring(ran.code) .. ": " .. said.raw)
   return said
 end
 
