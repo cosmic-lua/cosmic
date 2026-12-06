@@ -35,12 +35,6 @@ local function test_a_named_descriptor_that_is_not_open_refuses_before_inspectio
   end
 end
 
-local function test_an_execute_restriction_refuses_a_path_that_is_not_a_string()
-  local apply = require("cosmic.internal.process").landlock_restrict_execute
-  local ok, why = pcall(apply, { false } as {string}) -- cast: a deliberately degenerate argument -- checked: cast_refused
-  assert(not ok and tostring(why):find("path must be a string", 1, true) ~= nil, tostring(why))
-end
-
 --- No user namespace is needed for a filter on a child that does not
 --- unveil: the filter is installed before exec reports the absent file.
 local function test_a_promises_filter_is_applied_before_an_absent_program_is_refused(tmp: string)

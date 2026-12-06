@@ -17,7 +17,7 @@
 --- ([`host_identity`]), the system's where the module declares `system`
 --- ([`system_identity`]), and the runtime's, not by their contents: what
 --- is left out is in the TODOs on each. It may not run this program
---- unless it declares `tool` (build.confine's `forbid_running`), which
+--- unless it declares `tool` (build/test_hold.tl), which
 --- runs the tool's own modules, which no key of the test holds but
 --- o/bin's.
 ---

@@ -855,7 +855,7 @@ end
 
 --- Whether a worker given `writes` to write -- the host caches its
 --- module declares, as `cache_writes` gives them -- can be kept from
---- running `programs`, this very program ([`confine.forbid_running`]):
+--- running `programs`, this very program ([`build.test_hold`]):
 --- not where one of them is beneath a path it may write, by its name or
 --- where it resolves -- where COSMIC_PORTABLE_CACHE names a directory
 --- beneath another cache, say -- since a core another cosmic extracts

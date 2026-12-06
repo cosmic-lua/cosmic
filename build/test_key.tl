@@ -58,6 +58,7 @@ local confine = require("build.confine")
 local shared_compiles = require("build.shared_compiles")
 local shared_verdicts = require("build.shared_verdicts")
 local test_inputs = require("build.test_inputs")
+local test_hold = require("build.test_hold")
 local test_policy = require("build.test_policy")
 local test_sandbox = require("build.test_sandbox")
 local host_program = require("build.host_program")
@@ -369,7 +370,7 @@ local harness_own <const>: {string} = { "build.test_sandbox", "build.test_policy
 --- paths among them) and `check`, which cosmic.sandbox exports under its
 --- own name, and cosmic.sandbox's `loaders`, `reach` and `user_id`, decide
 --- what a worker started under a policy may reach, and
---- [`test_policy.runs`] merges a policy through them. Their other requires
+--- [`test_policy.held`] merges a policy through them. Their other requires
 --- are not walked, and none of those decides a grant: cosmic.sandbox.seatbelt
 --- compiles a profile only on macOS, where no worker is sandboxed, so it
 --- is not held (build/harness_epoch_test.tl's `unheld_split` says so too).
@@ -931,7 +932,7 @@ end
 
 --- Whether a sandboxed worker of `m`'s tests can be kept from running
 --- this program where its module does not declare `tool`
---- ([`confine.forbid_running`]): not where it may write a directory
+--- ([`build.test_hold`]): not where it may write a directory
 --- the program is in ([`test_sandbox.forbiddable`]), since a core another
 --- cosmic extracts there after the worker holds itself could not be
 --- run. The cores a portable cosmic extracts, where the program's own
@@ -1005,7 +1006,7 @@ end
 --- to running anything but this program where it may not run it
 --- ([`tool_use`]); and otherwise to running anything, which holds it to
 --- making no root of its own, since the kernel refuses every mount under
---- a ruleset.
+--- a ruleset: its policy's start puts that one up.
 local function hold_of(rec: Recording, m: Module): worker.Hold
   if not rec.sandbox or rec.effective[m.path].nests == true then return "none" end -- checked: nil_not_allowed
   return if tool_use(rec, m) == "forbidden" then "forbid" else "mounts" end
@@ -3269,7 +3270,8 @@ local record Starting
   mut sealed?: string
   mut hold: worker.Hold
   mut policy?: Sandbox.Policy
-  mut runs: {string}
+  --- The restriction a worker held "forbid" puts up ([`build.test_hold`]), as `--hold` carries it.
+  mut hold_text?: string
   --- How the worker itself is started: `start`, or the core on `sealed`.
   mut started: Proc.Relaunch
   mut relay?: worker.Relay
@@ -3392,7 +3394,7 @@ end
 --- How a sandboxed worker is held, and the policy it is started under.
 ---
 --- Sandboxed, a worker whose module does not declare `tool` may not
---- run this program ([`confine.forbid_running`]): what it would run
+--- run this program ([`build.test_hold`]): what it would run
 --- is no input of its test's key; and one whose module does not
 --- declare `nests` may not make a root of its own ([`hold_of`]), which
 --- every process it starts learns from its environment
@@ -3406,10 +3408,10 @@ local function police(s: Starting): Prepared?
   s.env = given
   -- The grants hold the worker from its first instruction, but the core it
   -- is started from must be run to start it, so a worker whose module does
-  -- not declare `tool` still puts up the ruleset that forbids it running
-  -- the program again ([`worker.run`]'s `forbid_running`).
-  -- A worker that may run the program has nothing to forbid: the ruleset
-  -- the policy puts up already refuses it every mount.
+  -- not declare `tool` still restricts itself from running the program
+  -- again ([`build.test_hold`]).
+  -- A worker that may run the program has nothing more to put up: the
+  -- ruleset the policy puts up already refuses it every mount.
   if s.hold == "mounts" then s.hold = "none" end
   local made, made_trouble = policy_of(s.rec, s.job)
   if made == nil then
@@ -3423,11 +3425,15 @@ local function police(s: Starting): Prepared?
     return cannot("its sandbox " .. held, false, nil)
   end
   if s.hold == "forbid" then
-    local ran, ran_trouble = test_policy.runs(made)
-    if ran == nil then
-      return cannot(ran_trouble, true, nil)
+    local hold, hold_trouble = test_hold.of(made)
+    if hold == nil then
+      return cannot(hold_trouble, true, nil)
     end
-    s.runs = ran
+    local hold_text, text_trouble = test_hold.encode(hold)
+    if hold_text == nil then
+      return cannot(text_trouble, true, nil)
+    end
+    s.hold_text = hold_text
   end
   return nil
 end
@@ -3527,7 +3533,7 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
   end
   local s: Starting = {
     rec = rec, job = job, start = start, scratch = scratch, effective = effective, -- checked: nil_not_allowed
-    env = worker_view(), root = rec.root, inside = scratch, hold = "none", runs = {}, started = start,
+    env = worker_view(), root = rec.root, inside = scratch, hold = "none", started = start,
   }
   local failed = if rec.sandbox then place_sandboxed(s) else place_unsandboxed(s) end
   if failed ~= nil then return failed end
@@ -3556,7 +3562,7 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
     start = s.started, env = s.env, root = s.root, cwd = s.cwd, module_path = job.m.path,
     name = job.name, scratch = s.inside, own_scratch = job.own_scratch, needs = test_inputs.canonical(job.m.inputs),
     hold = s.hold, store = s.attached, closure = rec.closures[job.m.path], tree = rec.tree_names, -- checked: index_may_be_nil
-    policy = s.policy, runs = s.runs, checks = rec.checks, profile = rec.profile, bench = rec.bench,
+    policy = s.policy, hold_text = s.hold_text, checks = rec.checks, profile = rec.profile, bench = rec.bench,
     program = if plan ~= nil then plan.program else nil end,
   })
   return { command = command, trouble = "", refused = false, unavailable = nil, relay = relay }

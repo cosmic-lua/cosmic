@@ -311,8 +311,8 @@ local function test_a_worker_is_started_as_its_command_line_says()
   assert(assert(options.env)["COSMIC_COVERAGE_STARTUP"] == "1")
   assert(assert(options.fds)[worker.report_fd] == "capture" and assert(options.fds)[254] == 7)
   assert(options.process_group == true and options.sandbox == nil and options.stdin == "null")
-  -- Held by a ruleset that forbids running nothing, or by none.
-  for hold, flag in pairs({ mounts = "--worker-held", none = "--worker" } as {string:string}) do -- checked: cast_refused
+  -- Held by its start's ruleset alone, or by none.
+  for hold, flag in pairs({ mounts = "--worker", none = "--worker" } as {string:string}) do -- checked: cast_refused
     local held = worker.invocation({
       start = { argv = { "/bin/cosmic" }, env = {}, fds = {} }, env = {}, root = "/tree",
       module_path = "suite.a_test", name = "test_x", scratch = "/tmp", needs = "",

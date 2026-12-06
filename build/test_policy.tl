@@ -223,19 +223,4 @@ function test_policy.held(policy: Sandbox.Policy): string
     "; grant a directory above them instead"
 end
 
---- The paths `policy` lets a worker run, as its profiles resolve: those of
---- its grants with `x`.
---- @param policy the policy of a worker
---- @return the paths, in the policy's order, nil and why where it does not merge
---- @return why, where it does not
-function test_policy.runs(policy: Sandbox.Policy): {string}?, string
-  local merged, why = Sandbox.union(policy)
-  if merged == nil then return nil, tostring(why) end
-  local out: mut {string} = {}
-  for _, grant in ipairs(Sandbox.paths(merged)) do
-    if grant.letters:find("x", 1, true) then out[#out + 1] = grant.path end
-  end
-  return out, ""
-end
-
 return test_policy

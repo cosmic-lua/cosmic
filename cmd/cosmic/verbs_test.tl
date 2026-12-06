@@ -52,7 +52,7 @@ end
 --- --worker` is `test` refusing an option it does not know. So is the
 --- probe of the sandbox, `test --sandbox-probe`.
 local function test_dispatch_starts_no_worker(tmp: string)
-  for _, mode in ipairs({ "--worker", "--worker-no-tool", "--worker-held", "--sandbox-probe" }) do
+  for _, mode in ipairs({ "--worker", "--worker-no-tool", "--sandbox-probe" }) do
     local result = invoke.run({ "test", mode, tmp, "a_test", "test_a", tmp .. "/tmp",
       tmp .. "/children" }, { cwd = tmp })
     local err = result.stderr

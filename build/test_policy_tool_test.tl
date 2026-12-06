@@ -107,11 +107,13 @@ Test.policy {
 local function test_a_declared_read_is_held_as_a_policy_holds_it()
   assert(assert(Fs.read("suite/data.txt")) == "declared")
   local status = assert(Fs.read("/proc/self/status"))
-  -- One filter beyond the ones inherited, which a container's runtime may
-  -- have installed on every process.
+  -- Two filters beyond the ones inherited, which a container's runtime may
+  -- have installed on every process: the policy's start's, and the
+  -- restriction the worker of a module that does not declare `tool` puts
+  -- up itself (build/test_hold.tl).
   local filters = assert(math.tointeger(assert(status:match("Seccomp_filters:\t(%d+)"))))
   local baseline = assert(math.tointeger(assert(sys.getenv("BASELINE_FILTERS"))))
-  assert(filters == baseline + 1, "no filter holds this worker: " .. tostring(filters) ..
+  assert(filters == baseline + 2, "no filter holds this worker: " .. tostring(filters) ..
     " filters, " .. tostring(baseline) .. " inherited")
   -- The directory is in the root of the sandbox, for what is granted in it
   -- is, and a ruleset that grants no read of it refuses its listing.

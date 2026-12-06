@@ -1205,19 +1205,6 @@ local function test_sandbox_platform_answers_true_on_linux_alone()
   end
 end
 
---- Where the platform has no Landlock, a hold on what may run is refused,
---- with the platform's errno. On Linux, whatever this host
---- refuses of it, it is core/syscalls_landlock_test.tl's, which requires
---- it: so this returns there, and checks only the platforms without one.
-local function test_a_hold_on_running_the_platform_lacks_is_refused(tmp: string)
-  if assert(sys.uname()).sysname == "Linux" then
-    Test.skip("a platform with a sandbox answers this where a test requires one")
-  end
-  local held, hold_trouble, hold_errno = process.landlock_restrict_execute({ tmp })
-  assert(not held and (hold_errno == sys.ENOSYS or hold_errno == sys.EOPNOTSUPP or
-    hold_errno == sys.EPERM), tostring(hold_trouble))
-end
-
 --- The calls that start and reap a child, and hold this process's
 --- signals while it does, are the raw process table's, and not the
 --- public [`cosmic.sys`]'s: a public `waitpid(-1)` would take the status
@@ -1231,7 +1218,7 @@ local function test_the_process_calls_are_off_the_public_table()
   for _, name in ipairs({ "spawn", "waitpid", "subreaper", "sandbox_inits", "children", "maps_id",
       "may_map_ids", "own_proc", "sandbox_platform", "relaunch",
       "ignore_sigpipe", "landlock_abi", "exit_watch",
-      "landlock_restrict_execute", "fork",
+      "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
     assert(type(raw[name]) == "function", name .. " is not in the raw process table")

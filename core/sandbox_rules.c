@@ -94,12 +94,12 @@ COSMIC_SYSCALL(landlock_abi, 0) {
 #endif
 }
 
-/* Whether this process can no longer run its own core -- held by
- * `landlock_restrict_execute` to files none of which is beneath it --
+/* Whether this process can no longer run its own core -- restricted
+ * (`restrict_self`) by grants none of which gives `x` at or above it --
  * and so hands its artifact's descriptor on to no child (core/spawn.c's `handed_on`):
  * none could be a relaunch of it. A worker of `cosmic test` whose
- * module does not declare `tool` is held so (build/confine.tl's
- * `forbid_running`) before its test loads.
+ * module does not declare `tool` is held so (build/test_hold.tl)
+ * before its test loads.
  *
  * Such a process is made undumpable too ([`keep_artifact`]), so what it
  * starts cannot take the descriptor as /proc/<its pid>/fd/<it> -- a
@@ -138,107 +138,22 @@ static int keep_artifact (void) {
 #endif
 
 #if defined(__linux__)
-/* Whether `path` is one of the `count` paths of the list at `index`, or
- * beneath one. */
-static bool listed_beneath (lua_State *L, int index, lua_Integer count, const char *path) {
-  size_t length = strlen(path);
-  for (lua_Integer i = 1; i <= count; i++) {
-    lua_rawgeti(L, index, i);
-    size_t size = 0;
-    const char *listed = lua_tolstring(L, -1, &size);
-    bool within = listed != NULL && size <= length &&
-                  strncmp(path, listed, size) == 0 &&
-                  (path[size] == '\0' || path[size] == '/' ||
-                   (size > 0 && listed[size - 1] == '/'));
-    lua_pop(L, 1);
-    if (within) return true;
-  }
-  return false;
+/* Whether `path` is `listed` or beneath it, by their bytes. */
+static bool beneath_bytes (const char *path, const char *listed, size_t size) {
+  return size <= strlen(path) && strncmp(path, listed, size) == 0 &&
+         (path[size] == '\0' || path[size] == '/' || (size > 0 && listed[size - 1] == '/'));
+}
+
+/* Whether the file at `path`, a real path, is `grant` or beneath it, as
+ * the grant resolves now (a relative one from the working directory). A
+ * grant that does not resolve holds nothing. */
+static bool path_beneath (const char *path, const char *grant) {
+  char real[PATH_MAX];
+  if (realpath(grant, real) == NULL) return false;
+  return beneath_bytes(path, real, strlen(real));
 }
 #endif
 
-/* A ruleset that handles running a file, one rule per path, and this
- * process held to it. It handles moving a file to another directory
- * too, granted beneath / in a rule of its own: a ruleset that leaves
- * that unhandled refuses every such rename or link (EXDEV), as the first
- * ABI did, so a kernel without the second is refused; and granted only
- * beneath the paths, a directory made after the hold outside them --
- * one in /tmp, where a program run from beneath /tmp has the walk
- * grant /tmp's entries one by one (build/confine.tl's
- * `forbid_running`) -- would refuse a rename inside it. The kernel
- * still refuses a move that would let a file be run where it could not
- * before. Every entry is
- * checked to be a plain string before the ruleset is made, so nothing
- * after it can raise. */
-COSMIC_SYSCALL(landlock_restrict_execute, 1) {
-  luaL_checktype(L, 1, LUA_TTABLE);
-  lua_Integer count = (lua_Integer)lua_rawlen(L, 1);
-  for (lua_Integer i = 1; i <= count; i++) {
-    lua_rawgeti(L, 1, i);
-    plain_string(L, -1, "path");
-    lua_pop(L, 1);
-  }
-#if defined(__linux__)
-  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
-  if (abi < 1) return cosmic_fail_effect(L, abi < 0 ? errno : ENOSYS);
-  if (abi < 2) return cosmic_fail_effect(L, EOPNOTSUPP);
-  uint64_t handled = LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_REFER;
-  struct landlock_ruleset_attr attr;
-  memset(&attr, 0, sizeof attr);
-  attr.handled_access_fs = handled;
-  long made = syscall(SYS_landlock_create_ruleset, &attr, sizeof attr.handled_access_fs, 0);
-  if (made < 0) return cosmic_fail_effect(L, errno);
-  int ruleset = (int)made;
-  int number = 0;
-  for (lua_Integer i = 1; number == 0 && i <= count; i++) {
-    lua_rawgeti(L, 1, i);
-    const char *path = lua_tostring(L, -1);
-    int fd = open(path, O_PATH | O_CLOEXEC);
-    lua_pop(L, 1);
-    if (fd < 0) {
-      number = errno;
-    } else {
-      struct stat st;
-      struct landlock_path_beneath_attr beneath = {
-        .allowed_access = handled,
-        .parent_fd = fd,
-      };
-      /* A file takes no rule for what is beneath it. */
-      if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) {
-        beneath.allowed_access = LANDLOCK_ACCESS_FS_EXECUTE;
-      }
-      if (syscall(SYS_landlock_add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0) != 0) {
-        number = errno;
-      }
-      close(fd);
-    }
-  }
-  if (number == 0) {
-    int fd = open("/", O_PATH | O_CLOEXEC);
-    struct landlock_path_beneath_attr beneath = {
-      .allowed_access = LANDLOCK_ACCESS_FS_REFER,
-      .parent_fd = fd,
-    };
-    if (fd < 0 ||
-        syscall(SYS_landlock_add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0) != 0)
-      number = errno;
-    if (fd >= 0) close(fd);
-  }
-  /* Whether the process will be held from running its own core, asked
-   * before it is held: what it finds names no path the ruleset changes. */
-  char self[PATH_MAX];
-  bool keeps = !cosmic_executable_path(self, sizeof self) || !listed_beneath(L, 1, count, self);
-  if (number == 0 && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) number = errno;
-  if (number == 0 && syscall(SYS_landlock_restrict_self, ruleset, 0) != 0) number = errno;
-  close(ruleset);
-  if (number == 0 && keeps) number = keep_artifact();
-  if (number != 0) return cosmic_fail_effect(L, number);
-  return cosmic_ok(L);
-#else
-  (void)count;
-  return cosmic_fail_effect(L, ENOSYS);
-#endif
-}
 
 #if defined(__APPLE__)
 
@@ -1293,6 +1208,20 @@ COSMIC_SYSCALL(restrict_self, 2) {
     return luaL_argerror(L, 1, "the \"nest\" promise is a child's: it needs a root and pid "
                          "namespace of its own, which a running process is not in");
   lua_pop(L, 1);
+  /* `sockets` and `pids` leave sockets, and the calls that name another
+   * process by pid, to the hold the process is under already, which the
+   * caller has checked (build/test_hold.tl): the filter allows unix and
+   * inet sockets and the ruleset handles no TCP right, and the filter
+   * lets getpgid, getsid, setpgid and capget take any pid. Filters and
+   * rulesets stack, so what the earlier hold refuses stays refused. */
+  lua_pushliteral(L, "sockets");
+  lua_rawget(L, 1);
+  bool sockets_kept = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  lua_pushliteral(L, "pids");
+  lua_rawget(L, 1);
+  bool pids_kept = lua_toboolean(L, -1);
+  lua_pop(L, 1);
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 1);
   if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "rlimits must be a table");
@@ -1401,9 +1330,20 @@ COSMIC_SYSCALL(restrict_self, 2) {
   }
   char message[PATH_MAX + 512];
   unsigned held = 0;
-  int ruleset = grants_ruleset(grant_paths, grant_letters, NULL, grant_count, 0, 0, 0, 0, message,
-                               sizeof message, &error, &held);
+  int ruleset = grants_ruleset(grant_paths, grant_letters, NULL, grant_count, sockets_kept, 0, 0, 0,
+                               message, sizeof message, &error, &held);
   if (ruleset < 0) return restrict_refused(L, error, "%s", message);
+  /* Whether the process will be held from running its own core: no grant
+   * that gives `x` is its file or above it, or its file cannot be told,
+   * the safe way to be wrong. Asked before it is held: what it finds
+   * names no path the ruleset changes. */
+  bool keeps = true;
+  char self[PATH_MAX];
+  if (cosmic_executable_path(self, sizeof self)) {
+    for (int i = 0; i < grant_count; i++) {
+      if ((grant_letters[i] & GRANT_EXECUTE) != 0 && path_beneath(self, grant_paths[i])) keeps = false;
+    }
+  }
   /* Limits first, since the filter refuses setrlimit. A limit that is
    * already at least as low asks for no call, so a restriction repeated
    * with the limits it first set passes under the filter it made. */
@@ -1430,10 +1370,21 @@ COSMIC_SYSCALL(restrict_self, 2) {
                             cosmic_errno_describe(error, NULL), limits_moved ? partly : "");
   /* Last, as in a child: the filter allows Landlock and the filter's own
    * installation, so a later restriction narrows both. */
-  error = cosmic_promises_apply(promise_bits, 0, held);
+  if (pids_kept) held |= COSMIC_HELD_PIDS;
+  error = cosmic_promises_apply(promise_bits,
+                                sockets_kept ? COSMIC_SOCKETS_UNIX | COSMIC_SOCKETS_INET : 0, held);
   if (error != 0)
     return restrict_refused(L, error, "seccomp filter: %s%s", cosmic_errno_describe(error, NULL),
                             partly);
+  /* A process that can no longer run its core hands its artifact to no
+   * child and is undumpable, so nothing it starts reaches the artifact
+   * through its /proc ([`keep_artifact`]). */
+  if (keeps) {
+    error = keep_artifact();
+    if (error != 0)
+      return restrict_refused(L, error, "PR_SET_DUMPABLE: %s%s", cosmic_errno_describe(error, NULL),
+                              partly);
+  }
   /* Grants that give `x` nowhere run no program: Landlock refuses the
    * file, and a filter of its own refuses execve and execveat first, a
    * second layer that holds where the ruleset does not reach. */

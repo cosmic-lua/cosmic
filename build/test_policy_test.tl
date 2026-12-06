@@ -130,16 +130,6 @@ local function test_what_every_policy_has_alike_is_text()
       not text:find("nest", 1, true), text)
 end
 
---- The paths a policy lets a worker run are those of its grants with `x`,
---- in the policy's order.
-local function test_the_paths_a_policy_runs_are_its_grants_with_x()
-  local policy: Sandbox.Policy = { grants = {
-    { path = "/tree/a", letters = "r" }, { path = "/tree/b", letters = "rx" },
-    { path = "/tree/c", letters = "rwxc" } } }
-  local runs = assert(test_policy.runs(policy))
-  assert(#runs == 2 and runs[1] == "/tree/b" and runs[2] == "/tree/c", table.concat(runs, " "))
-end
-
 --- A worker's policy gives it the descriptors the runner may hold, for a
 --- test that raises its own limit past a policy's default.
 local function test_a_workers_policy_has_the_runners_descriptor_limit()

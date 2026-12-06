@@ -17,7 +17,7 @@
 --- result fails loudly, never passes:
 ---
 --- - Wrongly found yes, every worker is started under its policy
----   ([`build.test_policy`]) and holds itself by [`confine.forbid_running`].
+---   ([`build.test_policy`]) and holds itself by [`build.test_hold`].
 ---   Where the host can do neither, the start or the worker fails, and each
 ---   test with it, naming why.
 --- - Wrongly found no, the run is unsandboxed. A run held to the
@@ -36,6 +36,7 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local confine = require("build.confine")
+local test_hold = require("build.test_hold")
 local test_inputs = require("build.test_inputs")
 local test_policy = require("build.test_policy")
 local test_sandbox = require("build.test_sandbox")
@@ -150,7 +151,7 @@ end
 --- Whether this host can run a worker sandboxed: `argv`, this program
 --- started again with `env` and `fds` at its probe's entry, holds itself
 --- to running anything but this program, as a worker whose test does not
---- declare `tool` does ([`confine.forbid_running`]), under the policy of a
+--- declare `tool` does ([`build.test_hold`]), under the policy of a
 --- worker that declares nothing, in `scratch`. False and why where it
 --- cannot: no worker then runs sandboxed, and no verdict is keyed by its
 --- declared inputs. Its third field, `broken`, is whether the failure is
@@ -166,16 +167,20 @@ function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds:
   -- A command line leads with the executable ([`Proc.Relaunch`]'s `argv`, which the runner passes).
   local program = Array.at(argv, 1)
   local policy = least_policy(program, scratch, env)
+  local hold, hold_trouble = test_hold.of(policy)
+  if hold == nil then return { ok = false, why = hold_trouble, broken = true } end
+  local text, text_trouble = test_hold.encode(hold)
+  if text == nil then return { ok = false, why = text_trouble, broken = true } end
   local command: mut {string} = {}
   for i, word in ipairs(argv) do
     command[i] = word
   end
   -- As a worker whose test does not declare `tool` holds itself
-  -- ([`confine.forbid_running`]): where it cannot, no worker is
+  -- ([`build.test_hold`]): where it cannot, no worker is
   -- sandboxed, since what such a test would run no key holds. The
   -- program's own entry does it (cmd/cosmic/main.tl), not a chunk given
   -- `-e`, which a first run would wait to have checked.
-  for _, word in ipairs({ "test", "--sandbox-probe", program }) do
+  for _, word in ipairs({ "test", "--sandbox-probe", text }) do
     command[#command + 1] = word
   end
   return ran_under(command, fds, policy)
