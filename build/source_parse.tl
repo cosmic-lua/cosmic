@@ -90,9 +90,9 @@ local record SourceParse
     errors: {Parser.Error}
     --- The places a lowering replaced, in order: none where it replaced nothing.
     splices: {Splice}
-    --- The fields of the module whose function takes a template, by the field ([`SourceParse.Lowering.takers`]):
-    --- none where no lowering is set.
-    takers: {string: boolean}
+    --- The fields of the module whose function takes a template, by the field, each with the template's mode (`text`
+    --- or `html`, [`SourceParse.Lowering.takers`]): none where no lowering is set.
+    takers: {string: string}
   end
 
   --- A source as a build reads it, and no more: its text lexed and parsed.
@@ -134,14 +134,16 @@ local record SourceParse
   --- What lowers a module, and what it reads of the modules a module requires.
   record Lowering
     --- `text`, whose tree is `chunk`, lowered: nil where there is nothing to lower. `takes` says whether the field
-    --- of a module it requires is a function that takes a template.
+    --- of a module it requires is a function that takes a template, and of which mode.
     lower: function(text: string, name: string, chunk: Ast.Chunk, takes: Takes): Lowered?
-    --- The fields of `module`, whose tree is `chunk`, that are functions that take a template.
-    takers: function(module: string, chunk: Ast.Chunk): {string: boolean}
+    --- The fields of `module`, whose tree is `chunk`, that are functions that take a template, each with the
+    --- template's mode (`text` or `html`).
+    takers: function(module: string, chunk: Ast.Chunk): {string: string}
   end
 
-  --- Whether the field `field` of the module `module` (as `require` names it) is a function that takes a template.
-  type Takes = function(module: string, field: string): boolean
+  --- The mode of the template (`text` or `html`) that the field `field` of the module `module` (as `require` names it)
+  --- takes, where it is a function that takes one; nil where it is not.
+  type Takes = function(module: string, field: string): string?
 
   --- The place of `length` bytes at `offset` of a text lowered by `splices`, in `written`, the text it was lowered
   --- from: a byte after a splice moves back by what the splices before it grew by, and a place that begins or ends in
@@ -256,11 +258,11 @@ function SourceParse.lowering(lower: SourceParse.Lowering)
   hooks.lower = lower
 end
 
-local function takes_none(_module: string, _field: string): boolean
-  return false
+local function takes_none(_module: string, _field: string): string?
+  return nil
 end
 
-local none: {string: boolean} = {}
+local none: {string: string} = {}
 
 function SourceParse.read(source: SourceParse.Source, written?: string, takes?: SourceParse.Takes): SourceParse.Read
   local text = written or source.text

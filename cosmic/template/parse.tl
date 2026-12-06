@@ -706,9 +706,10 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
     lines = lexed.lines }
 end
 
---- A template given to [`Template.text`]: no header, a `text` template whose dot is the value it is given, and no
---- `{{define}}`. Its `type_name` and `import_path` are empty and its `line` is 1.
-function Parse.inline(src: string, name: string): (types.Template) | (nil, Failure)
+--- A template given to [`Template.text`] or [`cosmic.template.html`]: no header, a template whose dot is the value it is
+--- given, and no `{{define}}`. Its `type_name` and `import_path` are empty and its `line` is 1. `mode` is `text` (the
+--- default) or `html`; an `html` one reads the attributes of htmx, as `{{use htmx}}` says in a file.
+function Parse.inline(src: string, name: string, mode?: string): (types.Template) | (nil, Failure)
   local lexed, lerr = lex.lex(src, name)
   if lexed == nil then
     return nil, lerr
@@ -727,7 +728,10 @@ function Parse.inline(src: string, name: string): (types.Template) | (nil, Failu
     return nil, called
   end
   local _, newlines = src:gsub("\n", "")
-  return { type_name = "", import_path = "", line = 1, mode = "text", dialects = {}, body = body,
+  local html = mode == "html"
+  local dialects: {string} = if html then { "htmx" } else {} end
+  return { type_name = "", import_path = "", line = 1, mode = if html then "html" else "text" end,
+    dialects = dialects, body = body,
     body_end_line = newlines + 1, body_end_col = #src - (src:match(".*()\n") or 0) + 1, defines = {},
     lines = lexed.lines }
 end

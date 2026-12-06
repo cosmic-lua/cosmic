@@ -576,7 +576,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   local scratches: mut {Driver.Build} = {}
   --- The fields of each module read that are functions that take a template, by every name the module goes by: kept
   --- after the module is retired, for the lowering of a module read after it.
-  local takers: mut {string: {string: boolean}} = {}
+  local takers: mut {string: {string: string}} = {}
   --- The modules being read, by every name asked for: a module that requires one of them while it is read (a cycle)
   --- finds no function of it that takes a template.
   local reading: mut {string: boolean} = {}
@@ -587,7 +587,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   local later: Later = { prepare = function(_: string): Entry? return nil end }
 
   --- [`SourceParse.Takes`] over the modules of the build: a module not read yet is read for it.
-  local function takes(module: string, field: string): boolean
+  local function takes(module: string, field: string): string?
     if takers[module] == nil and reading[module] ~= true then
       local entry = later.prepare(module)
       local own = if entry ~= nil then takers[entry.result.module] else nil end
@@ -596,7 +596,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       end
     end
     local held = takers[module]
-    return held ~= nil and held[field] == true
+    return if held ~= nil then held[field] else nil end
   end
 
   --- `source` read, with the functions that take a template of the modules it requires, and its own kept.

@@ -188,6 +188,16 @@ shows.
 </html>
 ```
 
+A fragment too small for a file of its own can be written where it is
+used: [`Markup.html`] of [`cosmic.template.html`] takes an `html` template
+as a string literal and the value it reads as dot, and returns a
+`SafeHtml`. The build lowers the call as it compiles a `.tmpl`, checked
+the same way with `{{use htmx}}` always on, so a slot with no right
+escaping is refused at the call and a misspelled field is a type error
+there. A call given anything but a literal is refused, and a call the
+build did not lower (of three or more arguments, or through a local alias)
+raises when it runs.
+
 ## routes
 
 A route is data: a method, a pattern and a handler, built by [`Web.get`],
@@ -827,6 +837,7 @@ Each guide below builds a small project of its own and can be read alone.
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.http.server`]: ../../cosmic/http/server.tl
 [`cosmic.layout`]: ../../cosmic/layout.tl
+[`cosmic.template.html`]: ../../cosmic/template/html.tl
 [`cosmic.web.htmx`]: ../../cosmic/web/htmx.tl
 [`cosmic.web.static`]: ../../cosmic/web/static.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
@@ -844,6 +855,7 @@ Each guide below builds a small project of its own and can be read alone.
 [`Htmx.request`]: ../../cosmic/web/htmx.tl
 [`Htmx.stop_polling`]: ../../cosmic/web/htmx.tl
 [`Input.form`]: ../../cosmic/web/input.tl
+[`Markup.html`]: ../../cosmic/template/html.tl
 [`StaticFiles.mount`]: ../../cosmic/web/static.tl
 [`Web.abort`]: ../../cosmic/web/init.tl
 [`Web.add_header`]: ../../cosmic/web/init.tl
