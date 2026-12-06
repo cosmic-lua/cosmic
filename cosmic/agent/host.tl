@@ -658,7 +658,8 @@ function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
 end
 
 --- Each exported function under `paths` (all of the tree where none) that no code outside its own file uses, tests
---- left out, as `cosmic uses --unused` finds them: what could be local or dropped, as `Module.name` (`Text.center`),
+--- left out, as `cosmic uses --unused` finds them (a `main` left out too): what could be local or dropped, as
+--- `Module.name` (`Text.center`),
 --- in file and line order; raises where the tree does not build.
 function Host.unused(paths?: {string}): mut {string}
   local args: mut {string} = { "--unused" }
@@ -669,7 +670,7 @@ function Host.unused(paths?: {string}): mut {string}
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
   local names: mut {string} = {}
   for line in ran.output:gmatch("[^\n]+") do
-    local name = line:match("^[^:]+:%d+: ([%w_.]+)$")
+    local name = line:match("^[^:]+:%d+: ([%w_.]+) %(used [^)]*%)$")
     if name ~= nil then names[#names + 1] = name end
   end
   return names
