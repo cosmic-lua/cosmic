@@ -1,9 +1,9 @@
 --- How a sandboxed worker of `cosmic test` whose module does not declare
 --- `tool` holds itself before anything of its test loads: to the paths,
 --- promises and limits of the policy it was started under
---- ([`build.test_policy`]), with `x` taken off this very program, by the
---- restriction [`Sandbox.restrict`] puts up (core/process.h's
---- `restrict_self`). What the program would run, the tool's own modules,
+--- ([`build.test_policy`]), with `x` taken off this very program (which
+--- stays readable) and no grant at the store, by the restriction
+--- [`Sandbox.restrict`] puts up (core/process.h's `restrict_self`). What the program would run, the tool's own modules,
 --- is no input of the test's key, so the test may not run it.
 ---
 --- The runner writes the hold from the worker's policy (`of`) and hands it
@@ -265,7 +265,8 @@ end
 --- descriptor on the core open for the relaunches to come and so would
 --- be one more the restriction does not account for: the program, the
 --- core it runs on, and the stamp beside the core that says it was
---- verified, where there is one.
+--- verified, where there is one. `restrict` takes `x` off them and
+--- refuses a grant left that would run one.
 --- @return the files
 function test_hold.own_files(): {string}
   local out: mut {string} = {}
@@ -311,12 +312,17 @@ local function start_unheld(hold: test_hold.Hold): string
 end
 
 --- Holds this process, and all it starts, for good to the hold `text`
---- (`encode`) with `x` taken off this program ([`own_files`]), keeping open
---- `fds` above 2. The process must be one a policy started, with a pid
---- namespace of its own and, where the hold leaves sockets to the start,
---- a network namespace too.
+--- (`encode`), keeping open `fds` above 2. `x` is taken off this
+--- program's files ([`own_files`]), which stay readable: a test that lays
+--- out a program reads the running core's bytes. A grant at a path of
+--- `dropped` is left out whatever its letters: those are the runner's own
+--- reads, which only the start needed, and which the worker now reads
+--- through descriptors it holds. The process must be one a policy
+--- started, with a pid namespace of its own and, where the hold leaves
+--- sockets to the start, a network namespace too.
 --- @param text the hold, as `--hold` carries it
 --- @param fds the descriptors above 2 it keeps
+--- @param dropped the paths no longer granted
 --- @return true, or false and why
 --- @return why, where it fails
 -- TODO: let build/confine_tool_test.tl declare `nests` alone,
@@ -329,8 +335,9 @@ end
 -- or links elsewhere and runs, or a core it loads some other way than
 -- by exec -- once a ruleset can name a file by its contents: today a
 -- test that copies the program into its own directory runs it
--- undeclared.
-function test_hold.restrict(text: string, fds: {integer}): boolean, string
+-- undeclared, as the program's files stay readable (`build --host`
+-- reads the core's bytes).
+function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): boolean, string
   local hold, why = test_hold.decode(text)
   if hold == nil then return false, why end
   local unheld = start_unheld(hold)
@@ -338,6 +345,10 @@ function test_hold.restrict(text: string, fds: {integer}): boolean, string
     return false, "the start does not hold what the restriction leaves to it: " .. unheld
   end
   local own = test_hold.own_files()
+  local gone: mut {string:boolean} = {}
+  for _, path in ipairs(dropped or {}) do
+    gone[path] = true
+  end
   local grants: mut {process.Grant} = {}
   for _, grant in ipairs(test_hold.without(hold.paths, own)) do
     -- A grant left that runs one of this program's files would let the
@@ -349,7 +360,9 @@ function test_hold.restrict(text: string, fds: {integer}): boolean, string
         end
       end
     end
-    grants[#grants + 1] = { path = grant.path, access = grant.letters }
+    if gone[grant.path] ~= true then
+      grants[#grants + 1] = { path = grant.path, access = grant.letters }
+    end
   end
   local done, trouble = process.restrict_self({ grants = grants, promises = hold.promises,
     rlimits = hold.rlimits, sockets = hold.sockets, pids = true }, fds)

@@ -2359,9 +2359,10 @@ end
 ---   that declares `store`. A worker resolves no build directory itself
 ---   ([`worker.loads`] holds no hashing but the key's own).
 ---
---- `--worker-no-tool` in place of `--worker` holds the worker, before
---- anything of the test loads, to the restriction `--hold` gives with
---- `x` taken off this very program ([`build.test_hold`]). That is a
+--- `--worker-no-tool` in place of `--worker` holds the worker, once its
+--- store is attached and before anything of the test loads, to the
+--- restriction `--hold` gives, with `x` taken off this very program and
+--- no grant left at the store ([`build.test_hold`]). That is a
 --- sandboxed worker whose module does not declare `tool`, so what the
 --- program would run, the tool's own modules, which no key of the test
 --- holds, is none of its test's ([`Hold`]).
@@ -2408,16 +2409,9 @@ function worker.run(argv: {string}): integer
     first = first + 2 + count
   end
   local holding = argv[2]
-  if holding == "--worker-no-tool" then
-    if hold_text == nil then
-      complain("test --worker-no-tool: a sandboxed worker held so needs --hold")
-      return 2
-    end
-    local held, hold_trouble = test_hold.restrict(hold_text, { worker.report_fd })
-    if not held then
-      complain("test --worker-no-tool: this program cannot hold itself: " .. hold_trouble)
-      return 2
-    end
+  if holding == "--worker-no-tool" and hold_text == nil then
+    complain("test --worker-no-tool: a sandboxed worker held so needs --hold")
+    return 2
   end
   if sandboxed then
     -- A worker started under a policy starts in the root of its sandbox,
@@ -2457,6 +2451,17 @@ function worker.run(argv: {string}): integer
   if not attached then
     complain(db_path .. ": " .. attach_trouble)
     return 2
+  end
+  -- Held once the store is attached, whose descriptor the worker keeps,
+  -- so the hold need not grant the store by its name: that read is the
+  -- start's alone. The core stays readable: a test that lays out a
+  -- program reads its bytes.
+  if holding == "--worker-no-tool" and hold_text ~= nil then
+    local held, hold_trouble = test_hold.restrict(hold_text, { worker.report_fd }, { db_path })
+    if not held then
+      complain("test --worker-no-tool: this program cannot hold itself: " .. hold_trouble)
+      return 2
+    end
   end
   -- Without a closure, a call as it is.
   local held: Held = function(fn: function(...: any): (any...), argument?: any): any
