@@ -358,6 +358,21 @@ local function test_a_catalog_message_is_read_through_a_failure_constructor()
   assert(support.nth(found.catalog, 2).message == "sessions: store", support.nth(found.catalog, 2).message)
 end
 
+--- A refusal through the chunk's [`Failure.refuser`] is cataloged with the prefix the refuser gives it, as a program
+--- prints it.
+local function test_a_refusal_is_cataloged_with_its_refusers_prefix()
+  local found = analyzed(lines(
+    "local refuse <const> = Failure.refuser(\"tar\")",
+    "local function open(): nil, Failure",
+    "  return refuse(\"the header is short\")",
+    "end",
+    "local function close(name: string): nil, Failure",
+    "  return refuse(name .. \": \")",
+    "end"))
+  assert(#found.catalog == 1, tostring(#found.catalog))
+  assert(support.nth(found.catalog, 1).message == "tar: the header is short", support.nth(found.catalog, 1).message)
+end
+
 --- The translation writes a metatable's `__close` as a method of the class, which is a metamethod row as the field is.
 local function test_a_method_named_for_a_metamethod_is_a_metamethod_row()
   local found = analyzed(lines(

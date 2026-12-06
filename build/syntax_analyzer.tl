@@ -441,9 +441,10 @@ local function failure_message(stat: Ast.Return, which: string): Ast.Exp?
 end
 
 --- Every honest-return failure inside the function body `body` that carries literal text: `return nil, ...` (a value)
---- and `return false, ...` (an effect) alike, then `return refuse(...)`. Searches the whole body, nested blocks
---- included, but never crosses into a function declared inside it.
-local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string): {Analyzer.CatalogEntry}
+--- and `return false, ...` (an effect) alike, then `return refuse(...)`, its text after `lead` (the `prefix: ` of the
+--- chunk's [`Failure.refuser`], or ""). Searches the whole body, nested blocks included, but never crosses into a
+--- function declared inside it.
+local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string, lead: string): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
   local returns = returns_of(body)
   for _, which in ipairs({ "nil", "false", "refuse" }) do
@@ -454,6 +455,8 @@ local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string
         -- A handful of significant characters or better: enough to anchor an FTS match, so a mostly-interpolated
         -- message is left out rather than shipped as a near-universal false match.
         if #(text:gsub("%A", "")) >= 6 then
+          -- The prefix is added after the test, so its letters do not carry a message that is mostly interpolated.
+          if which == "refuse" then text = lead .. text end
           out[#out + 1] = { symbol = symbol, message = text, line = line_of(chunk, stat) }
         end
       end
@@ -462,13 +465,32 @@ local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string
   return out
 end
 
+--- The `prefix: ` a chunk's top-level `local refuse = Failure.refuser("prefix")` gives every refusal, or "" where it
+--- has none.
+local function refuser_lead(chunk: Ast.Chunk): string
+  for _, stat in ipairs(chunk.body.stats) do
+    if (stat.kind == "Local") and #stat.bindings == 1 and #stat.values == 1 then
+      local binding, value = assert(stat.bindings[1]), assert(stat.values[1])
+      if binding.name == "refuse" and (value.kind == "Call") and #value.args == 1 then
+        local callee, named = value.callee, assert(value.args[1])
+        if (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.text == "Failure" and
+            callee.name == "refuser" and (named.kind == "String") then
+          return named.value .. ": "
+        end
+      end
+    end
+  end
+  return ""
+end
+
 --- Every catalog entry a chunk's own top-level functions carry, each paired with the literal text of every
 --- honest-return failure its own body returns. Top-level only: a function nested inside another statement is reached
 --- through that statement's own entry, never here.
 local function catalog_of(chunk: Ast.Chunk): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
+  local lead = refuser_lead(chunk)
   local function add(symbol: string, body: Ast.Block)
-    for _, entry in ipairs(catalog_in_body(chunk, body, symbol)) do
+    for _, entry in ipairs(catalog_in_body(chunk, body, symbol, lead)) do
       out[#out + 1] = entry
     end
   end
