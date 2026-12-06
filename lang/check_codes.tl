@@ -7,8 +7,7 @@
 --- placeholders `<...>` the error fills from the program.
 ---
 --- `float_key`, `array_of_optional` and `param_untyped` are also the codes
---- of [`lang.declarations`], whose catalog holds their rows; the others are
---- this catalog's.
+--- of [`lang.declarations`]: this catalog copies their rows from that one.
 local Declarations = require("lang.declarations")
 local Scopes = require("lang.scopes")
 
@@ -241,33 +240,27 @@ local record Codes
     fix: string
   end
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order the enum lists them: the codes of `catalog`.
   codes: {Code}
 
-  --- The rule behind each code this module owns, in the order of `codes`. A code of
-  --- [`lang.declarations`] has its row there.
+  --- The rule behind each code, in the order the enum lists them. A code that [`lang.declarations`] also has takes its row
+  --- from there.
   catalog: {Row}
 
-  --- The row of `code`, from this catalog or that of [`lang.declarations`].
+  --- The row of `code`.
   row: function(code: Code): Row?
 end
 
-Codes.codes = {
-  "not_assignable", "nil_not_allowed", "index_may_be_nil", "view_as_mut", "invariant_mut", "record_as_map",
-  "declaration_value", "any_use", "view_written", "field_fixed", "array_hole", "float_key", "field_unknown", "map_field",
-  "record_index", "not_indexable", "not_callable", "overload_value", "interface_method_value", "static_before_definition", "arity", "overload_none", "cannot_infer", "infer_conflict",
-  "bound_unmet", "return_arity",
-  "return_unexpected", "no_value", "alternatives_as_value", "failure_ignored", "match_missing", "match_redundant", "match_pattern", "value_count", "vararg_outside", "local_untyped",
-  "param_untyped",
-  "condition_type", "or_mix", "and_ternary", "concat_type", "operand_type", "compare_disjoint", "generic_op",
-  "cast_refused", "is_on_record", "is_disjoint", "class_scope", "close_not_closable", "setmetatable_call", "enum_member",
-  "literal_missing", "literal_unknown", "literal_repeated",
-  "literal_needs_type", "literal_ambiguous", "literal_shape", "literal_spread", "arms_differ", "array_of_optional", "require_unknown",
-  "export_not_declared", "entry_signature", "missing_return", "not_assigned", "unreachable", "narrowing_dropped", "narrows_unproved",
-  "assign_repeated", "iterator_extra", "iterator_variables", "pattern_malformed", "format_malformed", "pack_malformed",
-  "gsub_key", "sql_schema", "sql_refused", "sql_parameters", "sql_column", "paren_is",
-  "unchecked_binding",
-}
+--- The row of `code`, one of the codes [`lang.declarations`] also has, as that catalog words it.
+local function shared(code: Codes.Code): Codes.Row
+  local name = tostring(code)
+  for _, r in ipairs(Declarations.catalog) do
+    if tostring(r.code) == name then
+      return { code = code, rule = r.rule, why = r.why, fix = r.fix }
+    end
+  end
+  error("lang.declarations has no row of " .. name)
+end
 
 --- The text every `unchecked_*` row shares: the form is typed `invalid` and reported until its piece lands.
 local WAITING <const> = "the checker types this form when it reads the declarations of the bindings of C; " ..
@@ -367,6 +360,7 @@ Codes.catalog = {
       "`if <i> >= 1 and <i> <= #<t> then`, copy with `table.move(<a>, 1, #<a>, 1, <b>)` (or to " ..
       "`#<b> + 1`), remove with `table.remove`, or key a map `{integer: T}` for sparse data",
   },
+  shared("float_key"),
   {
     code = "field_unknown", rule = "a record has the fields it declares",
     why = "a read of a name the record does not declare is nil at run time, so the typo is found where it is written",
@@ -516,6 +510,7 @@ Codes.catalog = {
       "without the body deciding the signature of a name",
     fix = "write its type: `local <name>: T` (`T?` if it may stay unset), or give it a value",
   },
+  shared("param_untyped"),
   {
     code = "condition_type", rule = "conditions, and what `assert` takes, are booleans or optionals",
     why = "a condition is a boolean or a `T?` where `T` is not a boolean: any other type is always true or mixes nil " ..
@@ -651,6 +646,7 @@ Codes.catalog = {
       "mistake: `{1, \"a\"}` is nearly always one",
     fix = "type the result: `local <name>: <type> = ...`, or make the arms one type",
   },
+  shared("array_of_optional"),
   {
     code = "require_unknown", rule = "a module is declared",
     why = "a `require` of a module the project lacks has no declarations to check the uses of its value against",
@@ -783,16 +779,16 @@ Codes.catalog = {
     fix = "call the library function that wraps the binding (`cosmic docs <name>` names it) in place of the raw binding; the bindings of C are typed once the checker reads them from declaration files" },
 }
 
+local codes: mut {Codes.Code} = {}
+for i, r in ipairs(Codes.catalog) do
+  codes[i] = r.code
+end
+Codes.codes = codes
+
 function Codes.row(code: Codes.Code): Codes.Row?
   for _, r in ipairs(Codes.catalog) do
     if r.code == code then
       return r
-    end
-  end
-  local name = tostring(code)
-  for _, r in ipairs(Declarations.catalog) do
-    if tostring(r.code) == name then
-      return { code = code, rule = r.rule, why = r.why, fix = r.fix }
     end
   end
   return nil

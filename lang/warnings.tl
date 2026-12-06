@@ -79,10 +79,10 @@ local record Warnings
     fix: string
   end
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order the enum lists them: the codes of `catalog`.
   codes: {Code}
 
-  --- The rule behind each code, in the order of `codes`.
+  --- The rule behind each code, in the order the enum lists them.
   catalog: {Row}
 
   --- The kind of `code`.
@@ -99,10 +99,6 @@ local record Warnings
   add: function(list: {Warning}, filename: string, tokens: Lexer.Tokens, code: Code, first: integer, last: integer,
                 msg: string, fix: string)
 end
-
-Warnings.codes = {
-  "unused_variable", "unused_argument", "unused_function", "unused_type", "unread", "method_dot",
-}
 
 local UNUSED_FIX <const> = "name it `_` or `_<name>` to say it is meant to be unused, or remove it"
 
@@ -143,6 +139,12 @@ Warnings.catalog = {
     fix = "write <receiver>:<method>(<arguments>)",
   },
 }
+
+local codes: mut {Warnings.Code} = {}
+for i, r in ipairs(Warnings.catalog) do
+  codes[i] = r.code
+end
+Warnings.codes = codes
 
 --- The code of an unused name, by what it declares.
 local UNUSED <const>: {string: Warnings.Code} = {

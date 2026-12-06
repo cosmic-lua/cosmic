@@ -389,20 +389,12 @@ local record Declarations
   --- a function that takes the value (and may take the error object Lua passes, declared `any`) and returns nothing.
   close_is_callable: function(made: Type): boolean
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order the enum lists them: the codes of `catalog`.
   codes: {Code}
 
-  --- The rule behind each code, in the order of `codes`.
+  --- The rule behind each code, in the order the enum lists them.
   catalog: {Row}
 end
-
-Declarations.codes = {
-  "interface_disagrees", "super_not_interface", "super_cycle", "listing_too_large", "untagged_union",
-  "array_of_optional", "float_key", "key_type", "shape_generic", "repeated_field", "repeated_value", "type_arguments",
-  "type_too_deep", "alias_cycle", "bound_not_interface", "bound_as_type", "lists_overlap", "bound_not_met", "outer_type_parameter", "member_missing",
-  "param_untyped", "metamethod_signature", "class_metamethod", "optional_metamethod", "thread_type",
-  "unused_type_parameter", "schema_member", "schema_unknown", "metamethod_unknown", "array_part_map", "store_refused",
-}
 
 Declarations.catalog = {
   {
@@ -612,6 +604,12 @@ Declarations.catalog = {
     fix = "none in the program: report the declaration that shows it as a bug of cosmic's lowering, and write the declaration another way meanwhile",
   },
 }
+
+local codes: mut {Declarations.Code} = {}
+for i, r in ipairs(Declarations.catalog) do
+  codes[i] = r.code
+end
+Declarations.codes = codes
 
 -- Helpers -----------------------------------------------------------------------------
 

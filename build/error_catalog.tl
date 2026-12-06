@@ -182,11 +182,16 @@ local function all_rows(): {ErrorCatalog.Row}
   for _, r in ipairs(SyntaxCodes.catalog) do
     out[#out + 1] = row_of(r.code, stage_of(r.stage), "error", r.rule, r.why, r.fix)
   end
+  local declared: mut {string: boolean} = {}
   for _, r in ipairs(Declarations.catalog) do
+    declared[tostring(r.code)] = true
     out[#out + 1] = row_of(tostring(r.code), "declarations", "error", r.rule, r.why, r.fix)
   end
+  -- The checker's catalog copies the rows of the codes the declarations also have: theirs is the one row.
   for _, r in ipairs(Codes.catalog) do
-    out[#out + 1] = row_of(tostring(r.code), "checker", "error", r.rule, r.why, r.fix)
+    if declared[tostring(r.code)] ~= true then
+      out[#out + 1] = row_of(tostring(r.code), "checker", "error", r.rule, r.why, r.fix)
+    end
   end
   for _, r in ipairs(Warnings.catalog) do
     out[#out + 1] = row_of(tostring(r.code), "warning", tostring(r.kind), r.rule, r.why, r.fix)

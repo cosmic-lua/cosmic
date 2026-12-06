@@ -244,7 +244,7 @@ local record Check
   --- no member of the enum for that.
   enums: function(lowered: Declarations.Lowered): {integer: {string}}
 
-  --- Every [`Codes.Code`] an error may have, with its row in [`Check.catalog`] or in [`Declarations.catalog`].
+  --- Every [`Codes.Code`] an error may have, each with its row in [`Check.catalog`].
   codes: {Codes.Code}
 
   --- The rule behind each code of [`lang.check_codes`].
