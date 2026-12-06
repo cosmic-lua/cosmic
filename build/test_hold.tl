@@ -1,9 +1,9 @@
 --- How a sandboxed worker of `cosmic test` whose module does not declare
 --- `tool` holds itself before anything of its test loads: to the paths,
 --- promises and limits of the policy it was started under
---- ([`build.test_policy`]), with `x` taken off this very program, by the
---- restriction [`Sandbox.restrict`] puts up (core/process.h's
---- `restrict_self`). What the program would run, the tool's own modules,
+--- ([`build.test_policy`]), with `x` taken off this very program (which
+--- stays readable) and no grant at the store, by the restriction
+--- [`Sandbox.restrict`] puts up (core/process.h's `restrict_self`). What the program would run, the tool's own modules,
 --- is no input of the test's key, so the test may not run it.
 ---
 --- The runner writes the hold from the worker's policy (`of`) and hands it
@@ -265,7 +265,8 @@ end
 --- descriptor on the core open for the relaunches to come and so would
 --- be one more the restriction does not account for: the program, the
 --- core it runs on, and the stamp beside the core that says it was
---- verified, where there is one.
+--- verified, where there is one. `restrict` takes `x` off them and
+--- refuses a grant left that would run one.
 --- @return the files
 function test_hold.own_files(): {string}
   local out: mut {string} = {}
@@ -316,9 +317,9 @@ end
 --- out a program reads the running core's bytes. A grant at a path of
 --- `dropped` is left out whatever its letters: those are the runner's own
 --- reads, which only the start needed, and which the worker now reads
---- through descriptors it holds. The process must be one a
---- policy started, with a pid namespace of its own and, where the hold
---- leaves sockets to the start, a network namespace too.
+--- through descriptors it holds. The process must be one a policy
+--- started, with a pid namespace of its own and, where the hold leaves
+--- sockets to the start, a network namespace too.
 --- @param text the hold, as `--hold` carries it
 --- @param fds the descriptors above 2 it keeps
 --- @param dropped the paths no longer granted
@@ -334,7 +335,8 @@ end
 -- or links elsewhere and runs, or a core it loads some other way than
 -- by exec -- once a ruleset can name a file by its contents: today a
 -- test that copies the program into its own directory runs it
--- undeclared.
+-- undeclared, as the program's files stay readable (`build --host`
+-- reads the core's bytes).
 function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): boolean, string
   local hold, why = test_hold.decode(text)
   if hold == nil then return false, why end
