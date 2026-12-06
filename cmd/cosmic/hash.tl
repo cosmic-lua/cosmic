@@ -193,7 +193,7 @@ end
 
 --- How many hex digits the first entry of the sums file `text` has,
 --- after a `\` that marks an escaped name; 0 for none.
-function verb.sums_width(text: string): integer
+local function sums_width(text: string): integer
   for line in text:gmatch("[^\n]+") do
     if line:sub(1, 1) ~= "#" then
       return #(line:match("^\\?(%x+)") or "")
@@ -432,7 +432,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     text = read
   end
   if not request.named then
-    local width = verb.sums_width(text)
+    local width = sums_width(text)
     local broken = BROKEN_BY_WIDTH[width]
     if broken ~= nil then
       complain((if sums_name == "-" then "standard input" else sums_name end) .. ": its digests are as long as " ..

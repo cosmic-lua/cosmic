@@ -171,8 +171,9 @@ local function test_a_lookup_waits_for_no_run_holding_the_database(tmp: string)
 end
 
 --- `cosmic uses --unused` lists each exported function that no other
---- file uses. A use in the function's own file or in a test does not
---- count, and a path narrows the list.
+--- file uses, with where it is used. A use in the function's own file
+--- or in a test does not count, a `main` is the launcher's, and a path
+--- narrows the list.
 local function test_unused_lists_the_exports_no_other_file_uses(tmp: string)
   local project = tmp .. "/project"
   assert(Fs.mkdirs(project))
@@ -183,7 +184,9 @@ local function test_unused_lists_the_exports_no_other_file_uses(tmp: string)
       "return calc\n"))
   assert(Fs.write(project .. "/app.tl",
     "local calc = require(\"calc\")\n\n--- Runs.\nlocal record app\nend\n\n" ..
-      "--- Prints.\nfunction app.run(): integer return calc.double(2) end\n\nreturn app\n"))
+      "--- Prints.\nfunction app.run(): integer return calc.double(2) end\n\n" ..
+      "--- Starts.\nfunction app.main(): integer return app.run() end\n\n" ..
+      "--- Idles.\nfunction app.idle() end\n\nreturn app\n"))
   assert(Fs.write(project .. "/calc_test.tl",
     "local calc = require(\"calc\")\n\nlocal function test_add() assert(calc.add(1, 2) == 3) end\n"))
   assert(Fs.mkdirs(project .. "/cmd/app"))
@@ -191,8 +194,10 @@ local function test_unused_lists_the_exports_no_other_file_uses(tmp: string)
   -- No build has been made: uses makes the first, though a portable program of this tool's one core would fail.
   local result = cosmic(project, { "uses", "--unused" })
   assert(result.code == 0, result.stdout .. result.stderr)
-  assert(result.stdout:find("calc.tl:6: calc.add\n", 1, true), result.stdout)
-  assert(result.stdout:find("app.tl:8: app.run\n", 1, true), result.stdout)
+  assert(result.stdout:find("calc.tl:6: calc.add (used by its own file and tests)\n", 1, true), result.stdout)
+  assert(result.stdout:find("app.tl:8: app.run (used by its own file)\n", 1, true), result.stdout)
+  assert(result.stdout:find("app.tl:14: app.idle (used nowhere)\n", 1, true), result.stdout)
+  assert(not result.stdout:find("app.main", 1, true), result.stdout)
   assert(not result.stdout:find("calc.double", 1, true), result.stdout)
   assert(not result.stdout:find("test_add", 1, true), result.stdout)
   local narrowed = cosmic(project, { "uses", "--unused", "app.tl" })

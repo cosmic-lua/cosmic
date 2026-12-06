@@ -28,8 +28,6 @@ local record SyntaxCodes
   --- generator's, each in the order of its module's list of codes.
   catalog: {Row}
 
-  --- The row of `code`, or nil.
-  row: function(code: string): Row?
 end
 
 local GRAMMAR <const> = "the syntactic grammar"
@@ -467,14 +465,5 @@ SyntaxCodes.catalog = {
     fix = "declare the class at the top level of the file, and name it in the type of the field that holds it",
   },
 }
-
-function SyntaxCodes.row(code: string): SyntaxCodes.Row?
-  for _, r in ipairs(SyntaxCodes.catalog) do
-    if r.code == code then
-      return r
-    end
-  end
-  return nil
-end
 
 return SyntaxCodes

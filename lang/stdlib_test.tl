@@ -466,6 +466,41 @@ local function test_the_lowered_declarations_are_the_golden_ones()
   assert(more == 0, "the golden has " .. tostring(more) .. " more lines than the declarations: refresh it with `bin/cosmic lang/stdlib_golden.tl`")
 end
 
+--- Each member declared for a library the runtime has is there at run time: a declaration with no function behind it type
+--- checks and then fails when called (math.pow and math.cosh did).
+local function test_each_declared_library_member_is_in_the_runtime()
+  -- A chunk loaded with no environment of its own reads copies of the libraries, short of math.random, so each library
+  -- is handed in as `lib`.
+  local function has<V>(env: {string: V}, field: string): boolean
+    local probe = assert(load("return lib." .. field .. " ~= nil", "=probe", "t", env))
+    return tostring(probe()) == "true"
+  end
+  local libraries: {string: function(field: string): boolean} = {
+    math = function(field: string): boolean return has({ lib = math }, field) end,
+    string = function(field: string): boolean return has({ lib = string }, field) end,
+    table = function(field: string): boolean return has({ lib = table }, field) end,
+    utf8 = function(field: string): boolean return has({ lib = utf8 }, field) end,
+    coroutine = function(field: string): boolean return has({ lib = coroutine }, field) end,
+  }
+  local library: string? = nil
+  local checked = 0
+  for line in Programs.dump(prelude(), stdlib()):gmatch("[^\n]+") do
+    local name = line:match("^global (%S+) record$")
+    if name ~= nil then
+      library = if libraries[name] ~= nil then name else nil end
+    elseif line:match("^%S") ~= nil then
+      library = nil
+    end
+    local field = line:match("^  field ([%w_]+):")
+    if library ~= nil and field ~= nil then
+      assert(libraries[library]!(field), "lang/stdlib.d.tl declares " .. library .. "." .. field ..
+          ", which the runtime does not have: delete the declaration")
+      checked = checked + 1
+    end
+  end
+  assert(checked > 80, "too few library members checked: " .. tostring(checked))
+end
+
 local function test_an_enum_or_a_union_of_enums_calls_the_functions_of_string()
   local head = "local enum Kind\n  \"a\"\nend\nlocal enum Other\n  \"b\"\nend\nlocal k: Kind = \"a\"\n"
   local r = run(head .. "local function f(u: Kind | Other, v: Kind | string)\n" ..

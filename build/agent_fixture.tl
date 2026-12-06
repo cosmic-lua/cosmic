@@ -65,12 +65,6 @@ function agent_fixture.scratch(): string
   return (assert(Fs.mkdtemp("agent-test-")))
 end
 
---- Runs the tool `name` on `input` in `cwd`, unsandboxed.
-function agent_fixture.run(name: string, input: Json.Value, cwd: string): Tools.Result
-  local given, _ = Json.to_object(input)
-  return Tools.run(name, given or {}, { cwd = cwd })
-end
-
 --- `reply`, a message, as the API streams it: its events, in pieces
 --- of 7 bytes, so an event is split across reads.
 local function streamed(reply: string): function(): string?, string

@@ -292,11 +292,6 @@ function Fixture.source_tree(tree: string)
   assert(copied, "source tree: " .. tostring(trouble))
 end
 
---- Everything of the artifact `path` ahead of its database.
-function Fixture.head(path: string): string
-  return ArtifactRow.apart(Fixture.read(path)).head
-end
-
 --- The `meta` rows of the database `path` carries, by key.
 function Fixture.meta(path: string, scratch: string): {string:string}
   return ArtifactRow.meta(Fixture.read(path), scratch)

@@ -12,8 +12,6 @@ local Ast = require("lang.ast")
 local record Dump
   --- `node` as one line.
   dump: function(node: Ast.Node): string
-  --- A list of nodes (a block's statements, say) as one line.
-  list: function(nodes: {Ast.Node}): string
 end
 
 local function quoted(text: string): string
@@ -81,12 +79,6 @@ end
 function Dump.dump(node: Ast.Node): string
   local out: {string} = {}
   write(node, "", out)
-  return table.concat(out)
-end
-
-function Dump.list(nodes: {Ast.Node}): string
-  local out: {string} = {}
-  write(nodes, "", out)
   return table.concat(out)
 end
 

@@ -267,7 +267,7 @@ end
 --- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
 --- `{type = "message", message}`, or `{type = "request", request = {model, status, ms, the token counts, cost, warm}}`, warm true
 --- for a request that asked for no reply ([`Agent.Session.warm`]).
-function Show.object(e: Agent.Event): Json.Value?
+local function object_of(e: Agent.Event): Json.Value?
   if e.kind == "delta" then return { type = "delta", text = e.text, index = e.index } end
   if e.kind == "tool" then return { type = "tool", name = e.name, input = e.input } end
   if e.kind == "result" then
@@ -297,10 +297,10 @@ function Show.object(e: Agent.Event): Json.Value?
   return nil
 end
 
---- What writes each event's [`Show.object`] to `out` as a line of JSON.
+--- What writes each event to `out` as a line of JSON, of the shape `cosmic agent ask --json` writes.
 function Show.json(out: function(line: string)): function(event: Agent.Event)
   return function(e: Agent.Event)
-    local object = Show.object(e)
+    local object = object_of(e)
     if object == nil then return end
     local text, why = Json.encode(object)
     out(text or assert(Json.encode({ type = "error", error = tostring(why) })))

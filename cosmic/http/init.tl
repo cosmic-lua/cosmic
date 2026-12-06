@@ -399,8 +399,6 @@ local record Http
     --- How long it may stay under `low_speed_bytes`, in nanoseconds; 60
     --- seconds by default.
     low_speed_ns?: integer
-    --- Whether curl logs the transfer to standard error.
-    verbose?: boolean
     --- True to take an https server, or https proxy, that offers no
     --- hybrid ML-KEM key exchange, over TLS 1.2 too: its key exchange is
     --- classical, so a recording of the transfer is open to a future
@@ -953,7 +951,6 @@ local function raw_options(given: Http.Options, sent?: Sent,
     timeout_ms = whole_ms,
     low_speed_bytes = opts.low_speed_bytes,
     low_speed_seconds = counted(opts.low_speed_ns, SECOND, 65535 * SECOND, "low_speed_ns"),
-    verbose = opts.verbose,
     classical = opts.classical,
     script = script,
     pin = pin_of(opts),
