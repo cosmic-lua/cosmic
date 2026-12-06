@@ -1540,6 +1540,30 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   return require("cmd.cosmic.agent_serve").main(command, port, r.complain)
 end
 
+--- The empty .git a run of `sub` holds in its working directory under
+--- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
+--- can take it away: held by the outermost process alone (not the held
+--- session it starts, nor a worker), and by a bare `policy` too, which
+--- prints the cap on it. Nil and "" where none is wanted or there is no
+--- data directory to lock in; nil and why where its lock cannot be had,
+--- which refuses the run:
+--- a .git made without the lock could be taken away by another run's end
+--- while this one's snippets still need its name held.
+local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, string
+  if SESSIONS[sub] ~= true and (sub ~= "policy" or #got.words > 0) then return nil, "" end
+  if r.io.env("COSMIC_AGENT_HELD") == "1" or (got.values["--sandbox"] or "write") ~= "write" then
+    return nil, ""
+  end
+  -- No data directory to lock in: the run says why where it needs one, and
+  -- `policy` shows what Policy.of alone holds.
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then return nil, "" end
+  local locks = data .. "/agent"
+  local made, _ = Fs.mkdirs(locks, 0x1c0)
+  if not made then return nil, "" end
+  return Policy.hold_git(cwd(r), locks)
+end
+
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
@@ -1573,11 +1597,22 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local r: Run = { io = to, complain = complain, environment = environment }
   if sub == "serve" then return serve(r, parsed, argv) end
-  if SESSIONS[sub] == true and io == nil then
-    local code = held(r, parsed, argv)
-    if code ~= nil then return code end
+  local git, git_why = hold_git(r, sub, parsed)
+  if git == nil and git_why ~= "" then
+    complain(sub .. ": the empty .git the sandbox holds: " .. git_why)
+    return bare.refused
   end
-  return assert(SUBCOMMANDS[sub])(r, parsed)
+  -- Let go even where the run raises, so its .git does not wait for a later run's end.
+  local ran, code = pcall(function(): integer
+    if SESSIONS[sub] == true and io == nil then
+      local held_code = held(r, parsed, argv)
+      if held_code ~= nil then return held_code end
+    end
+    return assert(SUBCOMMANDS[sub])(r, parsed)
+  end)
+  if git ~= nil then Policy.release_git(git) end
+  if ran and code is integer then return code end
+  error(code, 0)
 end
 
 --- The `agent` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
