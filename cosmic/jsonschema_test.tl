@@ -94,8 +94,9 @@ local function test_what_it_will_not_assert_is_refused()
     assert(s == nil and why.message:find(says, 1, true) ~= nil, text .. ": " .. tostring(why and why.message))
     if at ~= nil then assert(why.path == at, tostring(why.path)) end
   end
-  refused('{"pattern":"^a"}', '"pattern" is not one', "/pattern")
-  refused('{"properties":{"a":{"patternProperties":{}}}}', '"patternProperties"', "/properties/a/patternProperties")
+  refused('{"pattern":1}', "pattern must be a string", "/pattern")
+  refused([[{"properties":{"a":{"patternProperties":{"(?=x)":{}}}}}]], "lookaround",
+    "/properties/a/patternProperties/(?=x)")
   refused('{"$ref":"https://example.com/s"}', "only a schema's own")
   refused('{"$ref":"#/$defs/missing"}', "does not hold")
   refused('{"$defs":{"bad":{"type":"thing"}}}', "is not a type", "/$defs/bad/type")
@@ -107,6 +108,30 @@ local function test_what_it_will_not_assert_is_refused()
   refused("1", "must be an object, true or false")
   assert(JsonSchema.compile(decoded('{"title":"t","description":"d","format":"email","x-mcp-header":"H",' ..
       '"default":1,"examples":[1],"$id":"https://example.com/s","$schema":"https://json-schema.org/draft/2020-12/schema"}')))
+end
+
+local function test_patterns_are_ecmascripts()
+  -- Anywhere in the string unless anchored; strings only.
+  holds([[{"pattern":"b+"}]], { '"abbc"', '"b"', "1", "null" }, { '"ac"', '""' })
+  holds([[{"pattern":"^/[a-z]+$"}]], { '"/help"' }, { '"/Help"', '"/"', '"x/help"', '"/help\\n"' })
+  -- . stops at each ECMAScript line end, \r and U+2028 too; \s is Unicode's white space.
+  holds([[{"pattern":"^a.b$"}]], { '"axb"', '"a\\u00e9b"' }, { '"a\\nb"', '"a\\rb"', '"a\\u2028b"', '"ab"' })
+  holds([[{"pattern":"^\\s$"}]], { '" "', '"\\t"', '"\\u00a0"', '"\\u3000"' }, { '"x"', '""' })
+  holds([[{"pattern":"^\\S+$"}]], { '"ab"' }, { '"a b"', '"a\\u00a0b"' })
+  holds([[{"pattern":"^[\\s,]+$"}]], { '" , "' }, { '"x"' })
+  holds([[{"pattern":"^\\u00e9\\u{1F600}?$"}]], { '"\\u00e9"' }, { '"e"' })
+  holds([[{"pattern":"^\\d{2}(?:-(?<n>\\w+))?$"}]], { '"12"', '"12-ab_3"' }, { '"1"', '"12-"' })
+  -- A name a pattern matches is checked by its schema, and is no longer additional.
+  holds([[{"properties":{"id":{"type":"integer"}},"patternProperties":{"^x-":{"type":"string"}},
+    "additionalProperties":false}]], { '{"id":1,"x-a":"b"}', "{}" }, { '{"x-a":1}', '{"y":1}', '{"id":"1"}' })
+  -- What reads otherwise in ECMAScript and cosmic.regex, or needs backtracking, is refused.
+  for _, source in ipairs({ [[(a)\1]], "(?=a)", "(?<!a)b", "(?i)a", [[\A]], [[\z]], [[\cA]], [[\p{L}]],
+      "[[:alpha:]]", "[]", "[^]", "[a", "[\\S]", [[\01]] }) do
+    local s, why = JsonSchema.compile(decoded('{"pattern":' .. assert(Json.encode(source)) .. '}'))
+    assert(s == nil and why.path == "/pattern", source .. " was allowed")
+  end
+  local _, failed = schema_of([[{"pattern":"^a"}]]):check("b")
+  assert(failed ~= nil and failed.message:find('"^a" (pattern)', 1, true) ~= nil, failed and failed.message)
 end
 
 local function test_a_ref_that_reads_nothing_ends()
