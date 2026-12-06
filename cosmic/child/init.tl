@@ -2656,6 +2656,91 @@ local function granting_core(policy: Rules.Policy, core: string): Rules.Path?
   return if last is Rules.Path then last else nil end
 end
 
+--- Grants `policy` what a relaunch of `core` needs to start: the core
+--- `rx` ([`granting_core`]) and, for a core on a database, that database
+--- `r`, which it reads on its own start and on every relaunch of its own.
+--- The core's grant, told apart from the policy's by its own table.
+local function granting_relaunch(policy: Rules.Policy, core: string, relaunch: Proc.Relaunch): Rules.Path?
+  local core_grant = granting_core(policy, core)
+  local sealed = if relaunch.argv[2] == "--database" then relaunch.argv[3] else nil end
+  if sealed ~= nil then
+    local granted = assert(policy.grants)
+    granted[#granted + 1] = { path = sealed, letters = "r" } -- checked: view_written
+  end
+  return core_grant
+end
+
+--- The policy a start holds once the tailnet targets of `joined` (a
+--- merged policy the checks of its host let start) are resolved, or nil
+--- and why: a policy that names the relay's own port is refused first, so
+--- that the daemon is asked only of a policy that may start.
+local function tailnet_merged(joined: Rules.Policy, opts: Options): Rules.Policy?, string
+  local reserved = reserved_by_relay(joined)
+  if reserved ~= "" then return nil, reserved end
+  local merged, unresolved = Tailnet.policy(joined, opts.tailscale)
+  if merged == nil then return nil, tostring(unresolved) end
+  return merged, ""
+end
+
+--- The real path of the program a bare name runs, found on this process's
+--- PATH, so that what is granted is what runs. Nil and why where none is.
+local function found_program(name: string): string?, string
+  local on_path, absent = Proc.find(name)
+  if on_path == nil then return nil, tostring(absent) end
+  local real, real_trouble = sys.realpath(on_path)
+  if real == nil then return nil, on_path .. ": " .. real_trouble end
+  return real, ""
+end
+
+--- The `rx` grants a host program's start adds: each of its start `files`
+--- (the program and the interpreters its start reads) that no grant of
+--- `giving` gives already and that `paths`, the policy's, let start
+--- ([`startable`]). They are the starter's need, not a right of the
+--- program's, so a policy at the most a start takes is not pushed past it.
+local function start_grants_of(files: {string}, giving: {Rules.Path}, paths: {Rules.Path},
+                               base?: string): {Rules.Path}
+  local added: mut {Rules.Path} = {}
+  for _, start_file in ipairs(files) do
+    if ungranted({ start_file }, giving, base) ~= "" and startable(start_file, paths, base) then
+      added[#added + 1] = { path = start_file, letters = "rx" }
+    end
+  end
+  return added
+end
+
+--- The environment a policy gives its child: each variable its `env`
+--- grants names that this process has, then `set_env`'s values.
+local function given_env(merged: Rules.Policy): mut {string:string}
+  local env: mut {string:string} = {}
+  for _, name in ipairs(Rules.env(merged)) do
+    local value = sys.getenv(name)
+    if value ~= nil then env[name] = value end
+  end
+  for name, value in pairs(setup_of(merged).set_env or {}) do
+    env[name] = value
+  end
+  return env
+end
+
+--- The argv that runs `argv` as a relaunch of its core, which adds the
+--- relaunch's environment to `env`. A file it runs is run as
+--- `--standalone`, writing no build directory, which its user may have none
+--- to write, unless the policy says otherwise.
+local function relaunched_argv(relaunch: Proc.Relaunch, argv: {string}, env: mut {string:string}): {string}
+  for name, value in pairs(relaunch.env) do
+    env[name] = value
+  end
+  if env["COSMIC_STANDALONE"] == nil then env["COSMIC_STANDALONE"] = "1" end
+  local run_argv: mut {string} = {}
+  for _, word in ipairs(relaunch.argv) do
+    run_argv[#run_argv + 1] = word
+  end
+  for i = 2, #argv do
+    run_argv[#run_argv + 1] = argv[i]
+  end
+  return run_argv
+end
+
 --- Makes a policy's start: merges it, refuses what is not yet available
 --- and a program its grants do not let start, then builds the
 --- environment, the limits, what isolates it and, for `tmp`, the
@@ -2669,11 +2754,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if joined == nil then return nil, tostring(why) end
   local trouble = unmet(joined)
   if trouble ~= "" then return nil, "sandbox: " .. trouble end
-  local reserved = reserved_by_relay(joined)
-  if reserved ~= "" then return nil, reserved end
-  -- The daemon is asked only of a policy the checks above let start.
-  local merged, unresolved = Tailnet.policy(joined, opts.tailscale)
-  if merged == nil then return nil, tostring(unresolved) end
+  local merged, unresolved = tailnet_merged(joined, opts)
+  if merged == nil then return nil, unresolved end
   local relayed = #Rules.connects(merged) > 0
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
@@ -2781,14 +2863,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local core_grant: Rules.Path?
   if found ~= nil then
     relaunch = found
-    core_grant = granting_core(merged, found.argv[1]) -- checked: index_may_be_nil
-    local granted = assert(merged.grants)
-    -- A core on a database reads it, on its own start and on every
-    -- relaunch of its own; the grant is what a start that stays on it
-    -- needs, whether the database is the policy's or this process's.
-    if found.argv[2] == "--database" then
-      granted[#granted + 1] = { path = found.argv[3], letters = "r" } -- checked: index_may_be_nil, view_written
-    end
+    core_grant = granting_relaunch(merged, assert(found.argv[1], "a relaunch leads with its core"), found)
   end
   -- A bare name is found on this process's PATH and run by its real path,
   -- so what is granted is what runs; a name with a slash is run as written
@@ -2801,10 +2876,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if relaunch ~= nil then
     path = relaunch.argv[1]
   elseif not path:find("/", 1, true) then -- checked: nil_not_allowed
-    local on_path, absent = Proc.find(path) -- checked: nil_not_allowed
-    if on_path == nil then return nil, tostring(absent) end
-    local real, real_trouble = sys.realpath(on_path)
-    if real == nil then return nil, on_path .. ": " .. real_trouble end
+    local real, find_trouble = found_program(path) -- checked: nil_not_allowed
+    if real == nil then return nil, find_trouble end
     path = real
   elseif file then
     local real, real_trouble = sys.realpath(named(path, base)) -- checked: nil_not_allowed
@@ -2851,13 +2924,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     for _, grant in ipairs(Rules.paths(merged)) do
       if not file or grant.from == nil then giving[#giving + 1] = grant end
     end
-    local start_grants: mut {Rules.Path} = {}
-    for _, start_file in ipairs(files) do
-      if ungranted({ start_file }, giving, base) ~= "" and
-          startable(start_file, Rules.paths(merged), base) then
-        start_grants[#start_grants + 1] = { path = start_file, letters = "rx" }
-      end
-    end
+    local start_grants = start_grants_of(files, giving, Rules.paths(merged), base)
     if #start_grants > 0 then
       local widened, widen_trouble = Rules.union(merged, { grants = start_grants })
       if widened == nil then return nil, tostring(widen_trouble) end
@@ -3010,35 +3077,13 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       layer[#layer + 1] = { path = "/tmp", access = if root.tmp_exec == true then "rwxc" else "rwc" end }
     end
   end
-  local env: mut {string:string} = {}
-  for _, name in ipairs(Rules.env(merged)) do
-    local value = sys.getenv(name)
-    if value ~= nil then env[name] = value end
-  end
-  for name, value in pairs(setup_of(merged).set_env or {}) do
-    env[name] = value
-  end
+  local env = given_env(merged)
   if relayed then
     for name, value in pairs(RelayConfig.proxy_env(Rules.loopback(merged), nil, nil, Rules.connects(merged))) do
       env[name] = value
     end
   end
-  local run_argv: mut {string}?
-  if relaunch ~= nil then
-    for name, value in pairs(relaunch.env) do
-      env[name] = value
-    end
-    -- A file it runs is run as `--standalone`, writing no build directory,
-    -- which its user may have none to write, unless the policy says otherwise.
-    if env["COSMIC_STANDALONE"] == nil then env.COSMIC_STANDALONE = "1" end -- checked: map_field
-    run_argv = {}
-    for _, word in ipairs(relaunch.argv) do
-      run_argv[#run_argv + 1] = word -- checked: nil_not_allowed*2
-    end
-    for i = 2, #argv do
-      run_argv[#run_argv + 1] = argv[i] -- checked: nil_not_allowed*2
-    end
-  end
+  local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
   local rlimits: mut {string:integer} = Rules.rlimits(merged.limits)
   local counted, count_trouble = process_limit(merged, file or isolates(merged, "proc"))
   if counted == nil and count_trouble ~= "" then return nil, "sandbox: " .. count_trouble end
@@ -3152,10 +3197,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   if joined == nil then return nil, tostring(why) end
   local credentials = seatbelt_credentials(joined)
   if credentials ~= "" then return nil, "sandbox: " .. credentials end
-  local reserved = reserved_by_relay(joined)
-  if reserved ~= "" then return nil, reserved end
-  local merged, unresolved = Tailnet.policy(joined, opts.tailscale)
-  if merged == nil then return nil, tostring(unresolved) end
+  local merged, unresolved = tailnet_merged(joined, opts)
+  if merged == nil then return nil, unresolved end
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = Tailnet.applied(policy, merged)
   local relayed = #Rules.connects(merged) > 0
@@ -3183,19 +3226,13 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     local real, real_trouble = sys.realpath(relaunch.argv[1]) -- checked: index_may_be_nil
     if real == nil then return nil, "sandbox: " .. relaunch.argv[1] .. ": " .. real_trouble end -- checked: nil_not_allowed
     core = real
-    local granted = assert(merged.grants)
-    granted[#granted + 1] = { path = core, letters = "rx" } -- checked: view_written
-    if relaunch.argv[2] == "--database" then
-      sealed = relaunch.argv[3]
-      granted[#granted + 1] = { path = sealed, letters = "r" } -- checked: nil_not_allowed, view_written
-    end
+    granting_relaunch(merged, real, relaunch)
+    if relaunch.argv[2] == "--database" then sealed = relaunch.argv[3] end
   end
   local path = core or argv[1]
   if core == nil and not path:find("/", 1, true) then -- checked: nil_not_allowed
-    local found, absent = Proc.find(path) -- checked: nil_not_allowed
-    if found == nil then return nil, tostring(absent) end
-    local real, real_trouble = sys.realpath(found)
-    if real == nil then return nil, found .. ": " .. real_trouble end
+    local real, trouble = found_program(path) -- checked: nil_not_allowed
+    if real == nil then return nil, trouble end
     path = real
   end
   -- The program, and an interpreter its `#!` line names, are the first to
@@ -3207,13 +3244,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- interpreters its start reads `rx`: the starter's need, not the
   -- program's right. A relaunched core is granted above.
   if relaunch == nil then
-    local start_grants: mut {Rules.Path} = {}
-    for _, start_file in ipairs(files) do
-      if ungranted({ start_file }, Rules.paths(merged), opts.cwd) ~= "" and
-          startable(start_file, Rules.paths(merged), opts.cwd) then
-        start_grants[#start_grants + 1] = { path = start_file, letters = "rx" }
-      end
-    end
+    local start_grants = start_grants_of(files, Rules.paths(merged), Rules.paths(merged), opts.cwd)
     policy = with_grants(policy, start_grants)
     local widened, widen_trouble = Rules.union(merged, { grants = start_grants })
     if widened == nil then return nil, tostring(widen_trouble) end
@@ -3248,30 +3279,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   if profile == nil then return nil, "sandbox: " .. tostring(compile_trouble) end
   local missing = ungranted(files, Rules.paths(merged), opts.cwd)
   if missing ~= "" then return nil, "sandbox: " .. missing end
-  local env: mut {string:string} = {}
-  for _, name in ipairs(Rules.env(merged)) do
-    local value = sys.getenv(name)
-    if value ~= nil then env[name] = value end
-  end
-  for name, value in pairs(setup_of(merged).set_env or {}) do
-    env[name] = value
-  end
-  local run_argv: mut {string}?
-  if relaunch ~= nil then
-    for name, value in pairs(relaunch.env) do
-      env[name] = value
-    end
-    -- As under Landlock: run as `--standalone`, writing no build
-    -- directory, unless the policy says otherwise.
-    if env["COSMIC_STANDALONE"] == nil then env.COSMIC_STANDALONE = "1" end -- checked: map_field
-    run_argv = {}
-    for _, word in ipairs(relaunch.argv) do
-      run_argv[#run_argv + 1] = word -- checked: nil_not_allowed*2
-    end
-    for i = 2, #argv do
-      run_argv[#run_argv + 1] = argv[i] -- checked: nil_not_allowed*2
-    end
-  end
+  local env = given_env(merged)
+  local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then
     local holds, held_why = database_holds(database, relaunch)
