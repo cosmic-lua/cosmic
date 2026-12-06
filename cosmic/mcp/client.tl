@@ -44,6 +44,7 @@ local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
+local Sse = require("cosmic.web.sse")
 local wire = require("cosmic.mcp.wire")
 
 local record McpClient
@@ -1018,23 +1019,31 @@ end
 --- The response to `req` read from `response`, an event stream, giving `req`'s `on_progress` each notice of its
 --- progress as it comes.
 local function streamed_response(response: Http.Response, req: Request): (wire.Message | false) | (nil, Failure)
-  local splitter = wire.splitter()
-  while true do
-    local chunk, trouble = response:read()
-    if chunk == nil then return nil, trouble_of(req, tostring(trouble)) end
-    local datas = if chunk == false then splitter.finish() else splitter.feed(chunk) end
-    if datas == nil then
-      return nil, Failure.new("mcp: " .. req.method .. ": an event is longer than a message may be")
+  local found: wire.Message | false = false
+  local trouble: Failure? = nil
+  local ok = Sse.read(function(): (string | false) | (nil, Failure)
+    local chunk, why = response:read()
+    if chunk == nil then
+      trouble = why
+      return nil, why
     end
-    for _, text in ipairs(datas) do
-      local message, _ = wire.message(text)
-      if message ~= nil then
-        heard(req, message)
-        if message.method == nil and message.id == req.id then return message end
+    return chunk
+  end, function(text: string): (boolean) | (nil, Failure)
+    local message, _ = wire.message(text)
+    if message ~= nil then
+      heard(req, message)
+      if message.method == nil and message.id == req.id then
+        found = message
+        return false
       end
     end
-    if chunk == false then return false end
+    return true
+  end, { max_bytes = Mcp.MAX_MESSAGE_BYTES })
+  if ok == nil then
+    if trouble ~= nil then return nil, trouble_of(req, tostring(trouble)) end
+    return nil, Failure.new("mcp: " .. req.method .. ": an event is longer than a message may be")
   end
+  return found
 end
 
 --- The response message to `id` in `got`, or nil and why there is none.
@@ -1042,7 +1051,7 @@ local function http_response(got: Http.Body, id: string, method: string): (wire.
   local kind = ((got.headers["content-type"] or ""):match("^%s*([^;%s]+)") or ""):lower()
   local messages: {string} = {}
   if kind == "text/event-stream" then
-    messages = wire.events(got.body)
+    messages = Sse.events(got.body)
   elseif kind == "application/json" then
     messages = { got.body }
   end
