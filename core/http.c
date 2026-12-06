@@ -1554,7 +1554,6 @@ struct request {
   const char *body;   /* NULL: none */
   size_t body_len;
   int follow;
-  int verbose;
   const char *unix_socket; /* NULL: the network */
   const char *ca_blob; /* NULL: the trust store; else the PEM to trust */
   size_t ca_blob_len;
@@ -1730,7 +1729,6 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   SET(CURLOPT_TIMEOUT_MS, r->timeout_ms);
   SET(CURLOPT_LOW_SPEED_LIMIT, r->low_speed_bytes);
   SET(CURLOPT_LOW_SPEED_TIME, r->low_speed_seconds);
-  SET(CURLOPT_VERBOSE, r->verbose ? 1L : 0L);
   /* Servers and CDNs refuse a request with none; a header the caller
    * sets by that name replaces it. */
   SET(CURLOPT_USERAGENT, "cosmic");
@@ -1921,7 +1919,6 @@ static int http_open (lua_State *L) {
   r.pin = opt_string(L, "pin", &pin_len); /* index 9 */
   r.follow = opt_boolean(L, "follow", 1);
   int wait = opt_boolean(L, "wait", 1);
-  r.verbose = opt_boolean(L, "verbose", 0);
   r.classical = opt_boolean(L, "classical", 0);
   r.redirect_protocols = opt_redirect_protocols(L, r.url);
   r.max_redirects = opt_integer(L, "max_redirects", 10, MAX_REDIRECTS);

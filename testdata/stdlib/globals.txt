@@ -92,10 +92,8 @@ global math record
   field acos: function(number): number
   field asin: function(number): number
   field atan: function(number, p2?: number): number
-  field atan2: function(number, number): number
   field ceil: function(number): integer
   field cos: function(number): number
-  field cosh: function(number): number
   field deg: function(number): number
   field exp: function(number): number
   field floor: function(number): integer
@@ -105,7 +103,6 @@ global math record
   field huge: number
   field ldexp: function(number, integer): number
   field log: function(number, p2?: number): number
-  field log10: function(number): number
   field max: function<T is Numeric>(T, ...: T): T
   field maxinteger: integer
   field min: function<T is Numeric>(T, ...: T): T
@@ -113,16 +110,13 @@ global math record
   field modf: function(integer): integer, number
   field modf: function(number): number, number
   field pi: number
-  field pow: function(number, number): number
   field rad: function(number): number
   field random: function(integer, p2?: integer): integer
   field random: function(): number
   field randomseed: function(p1?: integer, p2?: integer): integer, integer
   field sin: function(number): number
-  field sinh: function(number): number
   field sqrt: function(number): number
   field tan: function(number): number
-  field tanh: function(number): number
   field tointeger: function(any): integer?
   field type: function(any): math.NumberType?
   field ult: function(integer, integer): boolean
@@ -173,7 +167,6 @@ global package record
   field cpath: string
   field loaded: {string: any}
   field loadlib: function(string, string): ((function(...: any): any...)?, string?, string?)
-  field loaders: {function(string): ((function(p1?: string, p2?: any): any), any)}
   field path: string
   field preload: {string: function(p1?: string, p2?: any): any}
   field searchers: {function(string): ((function(p1?: string, p2?: any): any), any)}

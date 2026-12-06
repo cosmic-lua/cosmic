@@ -261,7 +261,7 @@ end
 --- The spans of `processes`, added up by path, each under the span it stood in, in the order they first appear.
 --- The module a span path's own span loaded (`...;[require:cosmic.json]` is cosmic.json), or nil for a span of
 --- another kind.
-function verb.module_of(path: string): string?
+local function module_of(path: string): string?
   return path:match("%[require:([^%]]+)%]$")
 end
 
@@ -270,7 +270,7 @@ function verb.loaded(processes: {verb.Process}): {string: boolean}
   local out: mut {string: boolean} = {}
   for _, p in ipairs(processes) do
     for _, s in ipairs(p.spans) do
-      local module = verb.module_of(s.path)
+      local module = module_of(s.path)
       if module ~= nil then out[module] = true end
     end
   end
@@ -285,7 +285,7 @@ local function require_lines(processes: {verb.Process}, top: integer): {string}
   local names: mut {string} = {}
   for _, p in ipairs(processes) do
     for _, s in ipairs(p.spans) do
-      local module = verb.module_of(s.path)
+      local module = module_of(s.path)
       if module ~= nil then
         if wall[module] == nil then names[#names + 1] = module end
         wall[module] = (wall[module] or 0) + s.wall_ns
@@ -314,7 +314,7 @@ local function span_totals(processes: {verb.Process}, requires: boolean): {strin
   for _, p in ipairs(processes) do
     for _, s in ipairs(p.spans) do
       local t = totals[s.path]
-      if not requires and verb.module_of(s.path) ~= nil then
+      if not requires and module_of(s.path) ~= nil then
         -- A module's load, which `--by require` lists.
       elseif t == nil then
         order[#order + 1] = s.path
