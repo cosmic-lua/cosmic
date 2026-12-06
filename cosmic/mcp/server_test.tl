@@ -236,7 +236,7 @@ local function test_a_schema_it_cannot_check_raises()
   local call = function(_: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
     return Mcp.result({})
   end
-  local patterned = Mcp.object_schema({ s = { type = "string", pattern = "^a" } })
+  local patterned = Mcp.object_schema({ s = { type = "string", pattern = "(?=a)" } })
   Test.raises(function()
     Server.new{ info = { name = "x", version = "1" }, tools = { { tool = { name = "a", inputSchema = patterned }, call = call } } }
   end, "inputSchema: /properties/s/pattern")
