@@ -209,7 +209,7 @@ local function test_e_takes_the_last_expression_as_its_value(tmp: string)
   assert(early.code == 4 and says(early, "not a statement"), tostring(early.stderr))
 end
 
---- A `load` with no mode is text alone in a project, by the core and not by this check alone (core/surface.c's `load_with`
+--- A `load` with no mode is text alone in a project, by the core and not by this check alone (core/surface.c's `surface_load`
 --- forces the mode "t" and a chunk's own environment where none is passed): the bytecode of a function does not load.
 local function test_e_load_with_no_mode_does_not_load_bytecode(tmp: string)
   local dumped = evaluate(tmp, 'local f, why = load((string.dump(function(...: any): any return (...) end))) ' ..

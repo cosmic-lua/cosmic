@@ -475,37 +475,37 @@ static int surface_getmetatable (lua_State *L) {
   return 1;
 }
 
-/* TODO: refuse a binary chunk to the `load` a program calls, once the
- * tree's own loads of bytecode (build.lua_tail's checks of what it
- * dumped, the coverage and class form tests) go through a loader of their
- * own as its loads of text do through cosmic.internal.compiled: Lua
- * checks no bytecode, so a hand-made chunk reaches OP_CLASSOF, and
- * anything else an instruction can do, through an environment named. */
-
-/* Lua's `load` (upvalue 1), except that a chunk given no environment
- * gets a fresh copy of the template above rather than the globals, and
- * is loaded as text: a binary chunk is code no checker has seen, and
- * only a caller that names its environment may load one. With
- * `always_text` the mode is text whatever the environment, as for the
- * `load` a chunk itself reaches. An environment passed as the fourth
- * argument, nil included, is Lua's own rule. A mode that holds 'c', which
- * reads the class forms, is refused whatever else is passed: only
- * compiled_load below reads them as text. */
-static int load_with (lua_State *L, bool always_text) {
+/* Lua's `load` (upvalue 1), except that it reads text alone, and that a
+ * chunk given no environment gets a fresh copy of the template above
+ * rather than the globals. A binary chunk is code no checker read, and
+ * Lua checks no bytecode: a hand-made one reaches OP_CLASSOF, and
+ * anything else an instruction can do, through any environment. So a
+ * mode that holds 'b' is refused, as is one that holds 'c', which reads
+ * the class forms; the tree loads its own bytecode through
+ * cosmic.internal.compiled's `load_binary`, and the Lua the compiler
+ * writes through its `load`. A binary chunk passed with no mode, or the
+ * mode "t", is refused by Lua itself ("attempt to load a binary chunk").
+ * An environment passed as the fourth argument, nil included, is Lua's
+ * own rule. */
+static int surface_load (lua_State *L) {
   int count = lua_gettop(L);
-  if (lua_type(L, 3) == LUA_TSTRING &&
-      strchr(lua_tostring(L, 3), 'c') != NULL) {
-    return luaL_argerror(L, 3,
-                         "mode 'c' is the compiler's (cosmic.internal.compiled)");
+  if (lua_type(L, 3) == LUA_TSTRING) {
+    const char *mode = lua_tostring(L, 3);
+    if (strchr(mode, 'c') != NULL)
+      return luaL_argerror(L, 3,
+                           "mode 'c' is the compiler's (cosmic.internal.compiled)");
+    if (strchr(mode, 'b') != NULL)
+      return luaL_argerror(L, 3,
+                           "mode 'b' is refused: a binary chunk is code no checker "
+                           "read, which Lua does not check either; load the "
+                           "source text instead");
   }
-  if (count < 4 || always_text) {
-    if (count < 3) {
-      lua_settop(L, 3);
-      count = 3;
-    }
-    lua_pushliteral(L, "t");
-    lua_replace(L, 3);
+  if (count < 3) {
+    lua_settop(L, 3);
+    count = 3;
   }
+  lua_pushliteral(L, "t");
+  lua_replace(L, 3);
   if (count < 4) {
     lua_getfield(L, LUA_REGISTRYINDEX, COSMIC_LOAD_ENV);
     copy_table(L, -1, true);
@@ -518,23 +518,15 @@ static int load_with (lua_State *L, bool always_text) {
   return lua_gettop(L);
 }
 
-static int surface_load (lua_State *L) {
-  return load_with(L, false);
-}
-
-static int surface_load_text (lua_State *L) {
-  return load_with(L, true);
-}
-
 /* `load` for the Lua the compiler writes: the text at argument 1, as the
  * chunk named by argument 2, with the table at argument 3 as its
  * environment, read in the mode that takes the class forms of
  * patch/lua/ (`{ ... } @ C` and `@v`). The `load` above refuses that mode
  * and every other loader of text leaves it out, so no text but what is
  * loaded here spells `@v`, which reads a metatable whatever `__metatable`
- * says. A binary chunk is no text: a caller of `load` that names an
- * environment may still load hand-made bytecode, OP_CLASSOF among it.
- * The chunk, or nil and Lua's message, as `load` returns. */
+ * says. A binary chunk is no text, and the global `load` refuses one
+ * (surface_load): only `load_binary` below reads bytecode. The chunk, or
+ * nil and Lua's message, as `load` returns. */
 static int compiled_load (lua_State *L) {
   size_t length;
   const char *text = luaL_checklstring(L, 1, &length);
@@ -551,21 +543,49 @@ static int compiled_load (lua_State *L) {
   return 1;
 }
 
+/* `load` for bytecode the tree dumped itself (build.lua_tail's checks of
+ * what it wrote, and the tests of the dump format and the class forms):
+ * the binary chunk at argument 1, as the chunk named by argument 2, with
+ * the table at argument 3 as its environment. Lua checks no bytecode, so
+ * this is the one way to load it, and only the modules the tree check
+ * `requirers` names may require this module. The chunk, or nil and
+ * Lua's message, as `load` returns. */
+static int compiled_load_binary (lua_State *L) {
+  size_t length;
+  const char *bytes = luaL_checklstring(L, 1, &length);
+  const char *name = luaL_checkstring(L, 2);
+  luaL_checktype(L, 3, LUA_TTABLE);
+  lua_settop(L, 3);
+  if (luaL_loadbufferx(L, bytes, length, name, "b") != LUA_OK) {
+    lua_pushnil(L);
+    lua_insert(L, -2);
+    return 2;
+  }
+  /* A main chunk's first upvalue is _ENV; a dumped function may have
+   * none, and then the table is left to pop, as `load` sets it only where
+   * there is one. */
+  lua_pushvalue(L, 3);
+  if (lua_setupvalue(L, -2, 1) == NULL) lua_pop(L, 1);
+  return 1;
+}
+
 static int open_compiled (lua_State *L) {
-  lua_createtable(L, 0, 1);
+  lua_createtable(L, 0, 2);
   lua_pushcfunction(L, compiled_load);
   lua_setfield(L, -2, "load");
+  lua_pushcfunction(L, compiled_load_binary);
+  lua_setfield(L, -2, "load_binary");
   return 1;
 }
 
 /* Replaces the global `load` with surface_load, and makes the template
  * of the environment it gives a chunk, whose libraries are copies made
  * now, so that a later change to the host's does not reach it. The
- * `load` in the template is the text-only one. */
+ * `load` in the template is the same text-only one. */
 static void install_load (lua_State *L) {
   lua_getglobal(L, "load");
   lua_pushvalue(L, -1);
-  lua_pushcclosure(L, surface_load_text, 1);
+  lua_pushcclosure(L, surface_load, 1);
   lua_createtable(L, 0, 32);
   for (const char *const *name = load_env_names; *name != NULL; name++) {
     lua_getglobal(L, *name);

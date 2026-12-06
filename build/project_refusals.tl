@@ -33,12 +33,15 @@
 --- build (`project` is set for any other root, for `-e` and for a standalone file), so the check runs when the build says
 --- `project` and a tree check ([`build.tree_checks.readers`]'s `package_readers` and `text_loaders`) holds the tree itself.
 ---
---- This is a check of the program the checker read, not a wall: it holds a program that is checked, and a program
---- no checker read (a binary chunk) is held by the runtime alone.
+--- This is a check of the program the checker read, not a wall: it holds a program that is checked, and a chunk no
+--- checker read is held by the runtime alone. The core closes `load` as this check does: its `load` takes text alone,
+--- refusing the mode 'b' by name whatever environment it is given (core/surface.c), so no program loads bytecode, which
+--- Lua does not check.
 ---
---- TODO: close these in the core as well, so that a chunk no checker read cannot reach them, once the core carries a gate
---- on `require` and on `load` of its own (core/boot.c); this check then reports in the words of the checker what the core
---- refuses at run time.
+--- TODO: close the rest in the core as well -- `require` of `cosmic.internal`, and `package` -- so that a chunk of text a
+--- program loads with an environment of its own holding `require` cannot reach them, once the core carries a gate on
+--- `require` of its own (core/boot.c) that tells a project's chunk from the tree's; this check then reports in the words
+--- of the checker what the core refuses at run time.
 local Ast = require("lang.ast")
 local Node = require("build.syntax_node")
 local Scopes = require("lang.scopes")

@@ -121,24 +121,29 @@ local function test_a_default_environment_holds_no_state_of_the_host_and_no_way_
   assert(run("return type(math.floor) == 'function' and type(string.rep) == 'function'") == true)
 end
 
-local function test_no_load_without_an_environment_loads_a_binary_chunk()
+--- No `load` loads a binary chunk, with an environment or without one, in a chunk or in the host: Lua checks no bytecode,
+--- so a hand-made chunk reaches anything an instruction can. The mode 'b' is refused by name, and a binary chunk given
+--- the mode "t" or none is refused by Lua.
+local function test_no_load_loads_a_binary_chunk()
   local made = assert(load("return string.dump(load('return 1'))", "=made", "t", Globals.table()))
   local binary: any = made()
-  local chunk = assert(load("local binary = ... return load(binary, '=b', 'b')", "=inner", "t"))
-  -- A chunk with no environment: the `load` it reaches takes text alone, with the mode it names or none.
-  local from_chunk: any = chunk(binary)
-  assert(from_chunk == nil, "a default-environment chunk loaded a binary chunk")
-  local named = assert(load("local binary = ... return load(binary, '=b', 'b', {})", "=named", "t"))
-  local with_env: any = named(binary)
-  assert(with_env == nil, "its load loaded a binary chunk into an environment of its own")
-  local plain = assert(load("local binary = ... return load(binary)", "=plain", "t"))
-  local without: any = plain(binary)
-  assert(without == nil, "its load loaded a binary chunk with no mode")
-  -- The host's `load` takes none with no environment either, and takes one where it names the environment.
-  local host_none = assert(load("local binary = ... return load(binary, '=host', 'b')", "=none", "t", Globals.table()))
-  local refused: any = host_none(binary)
-  assert(refused == nil, "load with no environment took a binary chunk")
-  local host_named = assert(load("local binary = ... return load(binary, '=host', 'b', {})", "=named", "t", Globals.table()))
-  local taken: any = host_named(binary)
-  assert(taken ~= nil, "load with an environment refused a binary chunk")
+  for _, call in ipairs({
+      "return load(b, '=b', 'b')", "return load(b, '=b', 'b', {})", "return load(b, '=b', 'bt', {})",
+  }) do
+    local in_chunk = assert(load("local b = ... local ok, why = pcall(function() " .. call .. " end) return ok, why", "=inner", "t"))
+    local ok_chunk, why_chunk: any, any = in_chunk(binary)
+    assert(ok_chunk == false and tostring(why_chunk):find("mode 'b' is refused", 1, true) ~= nil, call .. ": " ..
+        tostring(why_chunk))
+    local in_host = assert(load("local b = ... local ok, why = pcall(function() " .. call .. " end) return ok, why", "=host", "t",
+      Globals.table()))
+    local ok_host, why_host: any, any = in_host(binary)
+    assert(ok_host == false and tostring(why_host):find("mode 'b' is refused", 1, true) ~= nil, call .. ": " ..
+        tostring(why_host))
+  end
+  for _, call in ipairs({ "return load(...)", "return load(..., '=b')", "return load(..., '=b', 't', {})" }) do
+    local plain = assert(load(call, "=plain", "t", Globals.table()))
+    local chunk, why: any, any = plain(binary)
+    assert(chunk == nil and tostring(why):find("attempt to load a binary chunk", 1, true) ~= nil, call .. ": " ..
+        tostring(why))
+  end
 end
