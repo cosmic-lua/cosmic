@@ -6,8 +6,8 @@
 --- means.
 ---
 --- Each sees the model's tool calls and a snippet's calls of the agent
---- (`caller` "code", named history, store.get, store.put, mcp.servers,
---- mcp.tools or mcp.call) alike: name a snippet's calls too where it is
+--- (`caller` "code", named history, mcp.servers, mcp.tools
+--- or mcp.call) alike: name a snippet's calls too where it is
 --- to make them.
 ---
 ---     agent.before = Check.all({

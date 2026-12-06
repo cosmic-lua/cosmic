@@ -28,7 +28,7 @@
 ---
 --- "output" is at most 64KB, its last part, as UTF-8 (a byte that begins no character is U+FFFD), and "cut": true
 --- says where more was written; "value" is at most 64KB of JSON, and a note where it is more. A snippet sets no
---- global, which the checker refuses; what it keeps for the next it keeps with Host.store, or writes to a file. It ends at the end of standard
+--- global, which the checker refuses; what it keeps for the next it writes to a file. It ends at the end of standard
 --- input.
 ---
 --- While a snippet runs, each call it makes of the agent ([`cosmic.agent.host`]) goes out as a line too, the request's
