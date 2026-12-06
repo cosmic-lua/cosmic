@@ -798,7 +798,7 @@ local function test_read_fails_with_the_stream_and_past_its_limit()
     function(_: string): (boolean) | (nil, Failure) return true end)
   assert(ok == nil and why == reset)
   local _, long, long_why = read_events({ "data: " .. string.rep("a", 64), "\n\n" }, nil, nil, { max_bytes = 32 })
-  assert(long == nil and long_why!.message == "sse: an event is longer than 32 bytes", tostring(long_why))
+  assert(long == nil and long_why!.message == "sse: an event is longer than max_bytes, 32", tostring(long_why))
   Test.raises(function()
     local _, _ = Sse.read(function(): (string | false) | (nil, Failure) return false end,
       function(_: string): (boolean) | (nil, Failure) return true end, { max_bytes = 0 })

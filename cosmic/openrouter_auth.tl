@@ -8,7 +8,8 @@
 ---     -- the browser comes back to the callback with ?code=...
 ---     local key = assert(OpenrouterAuth.exchange(code, verifier, { timeout_ns = Clock.seconds(30) }))
 ---
---- No error names a key, a code or a verifier.
+--- No error names a key, a code or a verifier, but for what OpenRouter's own error message may quote.
+--- `callback` should be an https:// URL or a loopback one: the code comes back to it.
 --- @public
 
 local Codec = require("cosmic.codec")
