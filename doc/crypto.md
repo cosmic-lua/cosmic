@@ -50,16 +50,19 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones.
   `COSMIC_TLS_GROUPS` adds X25519, P-256 and P-384 after them, and a
   peer that offers only those gets one, which is not quantum-safe.
 - **TLS 1.3 ciphers**: `COSMIC_TLS13_CIPHERS`, AES-256-GCM and
-  ChaCha20-Poly1305 first, then AES-128-GCM, which TLS 1.3 requires a
-  peer to have. a cosmic server follows a TLS 1.3 client's order, so a
-  client that lists AES-128 first gets it; [`Tls.Info`]'s `cipher` says
-  which one a connection used. quantum-safe: Grover's search halves a
-  key's bits at most, and NIST rates AES-128 at its lowest post-quantum
-  category; the 256-bit ciphers keep more margin.
-- **TLS 1.2 ciphers**: only with `classical`. ECDHE with AES-GCM or
+  ChaCha20-Poly1305 only. AES-128-GCM, which RFC 8446 has every peer
+  implement, is left out, so a peer that offers only it is refused.
+  [`Tls.Info`]'s `cipher` says which one a connection used.
+  quantum-safe: Grover's search halves a key's bits at most, and a
+  256-bit key keeps 128 bits of margin.
+- **TLS 1.2 ciphers**: only with `classical`. ECDHE with AES-256-GCM or
   ChaCha20-Poly1305 only (`COSMIC_TLS12_CIPHERS` in [`core/http.h`]),
   for curl and [`core/tls.c`] alike. ECDHE is classical key exchange:
   not quantum-safe.
+- **signature algorithms**: AWS-LC's defaults less SHA-1
+  (rsa_pkcs1_sha1, ecdsa_sha1), to sign with and to verify a peer's.
+  SHA-1's collisions are practical. TLS 1.3 never agrees on SHA-1, so
+  this matters for TLS 1.2.
 - **certificates**: the peer's chain is checked against Mozilla's root
   bundle in the binary's own database. the signatures in a chain are
   ECDSA or RSA, as the certificate authority chose. not quantum-safe,
@@ -100,9 +103,11 @@ for its certificate, with a P-256 or RSA key.
 algorithm below. [`cosmic.http`] checks a download's digest with any of
 them.
 
-- `md5` and `sha1`: for checksums and formats that name them.
-  collisions are found for both today, so neither protects anything an
-  attacker can choose.
+- `unsafe-md5` and `unsafe-sha1`: for checksums and formats that name
+  them, such as git's object ids. collisions are found for both today,
+  so neither protects anything an attacker can choose, and the name
+  says so: the plain `md5` and `sha1` are refused, the error naming
+  the unsafe one. `cosmic hash` takes them by the same names.
 - `sha224`, `sha256`, `sha384`, `sha512`: SHA-2. quantum-safe.
 - `sha3-224`, `sha3-256`, `sha3-384`, `sha3-512`: SHA-3. quantum-safe.
 
@@ -112,7 +117,10 @@ authentication.
 
 where cosmic itself uses them:
 
-- [`cosmic.web.session`]'s signed cookies: HMAC-SHA-256. its SQLite
+- `cosmic hash`'s default: SHA-512, for margin. `cosmic hash check`
+  takes the SHA-2 algorithm a sums file's digests are as long as.
+- [`cosmic.web.session`]'s signed cookies: HMAC-SHA-512, for margin;
+  a cookie signed with HMAC-SHA-256 before is refused once. its SQLite
   store keeps the SHA-256 of each session id, not the id. quantum-safe.
 - OAuth PKCE (`S256`) in [`cosmic.web.oidc`](../cosmic/web/oidc.tl) and [`cosmic.mcp`]'s OAuth
   client, the ACME dns-01 record value, and the WebAuthn relying party

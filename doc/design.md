@@ -1588,10 +1588,11 @@ names `classical = true`. that option, on a [`cosmic.http`] request or
 a [`cosmic.tls`] configuration, also takes TLS 1.2 and the classical
 groups after the hybrid ones (`COSMIC_TLS_GROUPS`). curl keys its
 connection reuse on the groups and versions, so a classical request
-never shares a strict one's connection. the 256-bit ciphers come first
-(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-GCM or
-ChaCha20-Poly1305 (`COSMIC_TLS12_CIPHERS`): AWS-LC's default list also
-takes static RSA, which has no forward secrecy, and CBC. a server takes
+never shares a strict one's connection. only 256-bit ciphers are taken
+(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-256-GCM
+or ChaCha20-Poly1305 (`COSMIC_TLS12_CIPHERS`): AWS-LC's default list
+also takes static RSA, which has no forward secrecy, CBC and AES-128.
+no SHA-1 signature algorithm is offered or taken. a server takes
 its own order of groups and TLS 1.2 suites over the client's, so a
 client that lists a classical group first still gets a hybrid one where
 it offers one. a TLS 1.3 suite follows the client's order. its libcrypto
@@ -1599,7 +1600,7 @@ is C. its libssl is C++,
 compiled with no exceptions, RTTI or guarded statics, so no C++
 runtime is linked.
 
-libcrypto serves digests and HMAC through the EVP API: MD5, SHA-1, and
+libcrypto serves digests and HMAC through the EVP API: MD5 and SHA-1 (named `unsafe-md5` and `unsafe-sha1`), and
 the SHA-2 and SHA-3 sizes. the library seeds its own generator from
 the OS. [`cosmic.hash`] is the Teal face of it. the raw
 [`cosmic.internal.hash`] table's `digest`, `hmac` and streaming hasher

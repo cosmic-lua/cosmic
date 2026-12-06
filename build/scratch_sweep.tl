@@ -16,7 +16,7 @@
 --- - it is a directory (not a link) of this user's;
 --- - it was last modified over a day ago. Its modification time is when
 ---   its worker made it, not its last use, so this holds only while no
----   worker runs for a day (a test's limit is 30 s by default; a run
+---   worker runs for a day (a test's limit is 10 s by default; a run
 ---   given a far longer `--timeout`, or a host suspended for a day, can
 ---   lose a directory it still uses).
 ---

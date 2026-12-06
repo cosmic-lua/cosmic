@@ -6,7 +6,7 @@
 --- A test runs in a worker, [`build.test_worker`]: this binary again,
 --- started with the test's module, name, and temporary directory, in a
 --- process group of its own, with its standard streams captured and a
---- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 30 by
+--- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 10 by
 --- default, or at least ten times `FUZZ_SECONDS` where that is set -- past which
 --- the whole group is ended and the test fails.
 --- Up to `--jobs N` workers run at once, one more than the processors by default.
@@ -231,8 +231,10 @@ local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
 --- A test's deadline when neither the command line nor the
 --- environment names one, in seconds: the slowest test in this tree
 --- takes about a second, so this leaves a loaded CI host ample room
---- while still ending a hung test well inside any whole-run budget.
-local default_timeout_s = 30
+--- while still ending a hung test well inside any whole-run budget. It is
+--- the limit CI's suites run under too, so a test that outgrows it fails
+--- here before it fails there.
+local default_timeout_s = 10
 --- The variable a fuzz property's seconds of drawing are read from
 --- (cosmic/fuzz.tl).
 local fuzz_seconds_variable <const>: Env.Name = "FUZZ_SECONDS"

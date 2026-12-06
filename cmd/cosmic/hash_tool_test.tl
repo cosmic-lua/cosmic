@@ -15,10 +15,10 @@ Test.policy{ cpu_features = true, profiles = { "cosmic" }, grants = { { path = "
 local ABC <const> = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 local function test_it_reads_standard_input_and_prints_no_summary(tmp: string)
-  local ran = tool_fixture.cosmic(tmp, { "hash" }, "abc")
+  local ran = tool_fixture.cosmic(tmp, { "hash", "-a", "sha256" }, "abc")
   assert(ran.code == 0, ran.err)
   assert(ran.out == ABC .. "  -\n" and ran.err == "", ran.out .. ran.err)
-  local dash = tool_fixture.cosmic(tmp, { "hash", "-a", "sha1", "-" }, "abc")
+  local dash = tool_fixture.cosmic(tmp, { "hash", "-a", "unsafe-sha1", "-" }, "abc")
   assert(dash.out == "a9993e364706816aba3e25717850c26c9cd0d89d  -\n", dash.out)
 end
 
@@ -32,6 +32,8 @@ local function test_check_has_its_own_help(tmp: string)
   assert(moved.code == 2 and moved.err:find("`cosmic hash check <sums>` checks a sums file", 1, true) ~= nil, moved.err)
   local switch = tool_fixture.cosmic(tmp, { "hash", "--sha512" }, "abc")
   assert(switch.code == 2 and switch.err:find("name the algorithm with -a sha512", 1, true) ~= nil, switch.err)
+  local broken = tool_fixture.cosmic(tmp, { "hash", "--md5" }, "abc")
+  assert(broken.code == 2 and broken.err:find("name the algorithm with -a unsafe-md5", 1, true) ~= nil, broken.err)
 end
 
 local function test_check_exits_1_on_a_failure_and_2_on_a_usage_error(tmp: string)
@@ -54,9 +56,9 @@ local function test_a_large_file_streams(tmp: string)
     assert(writer:write(chunk))
   end
   assert(writer:close())
-  local ran = tool_fixture.cosmic(tmp, { "hash", "-a", "md5", "big" })
+  local ran = tool_fixture.cosmic(tmp, { "hash", "-a", "unsafe-md5", "big" })
   assert(ran.code == 0, ran.err)
-  local expected = (assert(Stream.hashing("md5")))
+  local expected = (assert(Stream.hashing("unsafe-md5")))
   for _ = 1, 16 do
     assert(expected:write(chunk))
   end
@@ -82,7 +84,7 @@ local function test_a_hash_loads_no_tree_root_and_no_json(tmp: string)
   assert(Fs.write(tmp .. "/a", "abc"))
   local env = Test.environment()
   env["COSMIC_PROFILE"] = tmp .. "/prof"
-  local started = Test.cosmic({ "hash", "a" }, { env = env, cwd = tmp, stdout = "capture",
+  local started = Test.cosmic({ "hash", "-a", "sha256", "a" }, { env = env, cwd = tmp, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(30) })
   local r = assert(Child.run(started.argv, started.options))
   assert(r.ok and r.stdout == ABC .. "  a\n", tostring(r.stdout) .. tostring(r.stderr))

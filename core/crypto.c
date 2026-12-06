@@ -37,7 +37,7 @@ static const struct algorithm {
   const char *name;
   const EVP_MD *(*md) (void);
 } algorithms[] = {
-  {"md5", EVP_md5},           {"sha1", EVP_sha1},
+  {"unsafe-md5", EVP_md5},    {"unsafe-sha1", EVP_sha1},
   {"sha224", EVP_sha224},     {"sha256", EVP_sha256},
   {"sha384", EVP_sha384},     {"sha512", EVP_sha512},
   {"sha3-224", EVP_sha3_224}, {"sha3-256", EVP_sha3_256},

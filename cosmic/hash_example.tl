@@ -30,9 +30,9 @@ end
 --- A raw digest under any algorithm the core knows, as bytes:
 --- [`Codec.hex`] spells it for a person.
 function Example.digest()
-  local raw = Hash.digest("sha1", "cosmic")
+  local raw = Hash.digest("sha3-256", "cosmic")
   print(#raw, Codec.hex(raw))
-  assert(#raw == 20)
+  assert(#raw == 32)
   assert(Hash.digest("sha256", "cosmic") == Hash.sha256("cosmic"))
 end
 

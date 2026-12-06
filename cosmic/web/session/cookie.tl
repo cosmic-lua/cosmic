@@ -1,5 +1,5 @@
 --- The signed-cookie store of [`cosmic.web.session`]: the whole session
---- travels in the cookie, signed with HMAC-SHA-256, so the server keeps
+--- travels in the cookie, signed with HMAC-SHA-512, so the server keeps
 --- nothing and reads no database.
 ---
 ---     local store = SessionCookie.store{ keys = assert(Secret.keys_from_env("SESSION_KEYS")) }
@@ -70,7 +70,7 @@ function SessionCookie.store(opts: SessionCookie.Options): Session.Store
   local context = opts.context or "cosmic.web.session"
 
   local function mac(key: string, cookie: string, payload: string): string
-    return Hash.hmac("sha256", key, context .. "\0" .. cookie .. "\0" .. payload)
+    return Hash.hmac("sha512", key, context .. "\0" .. cookie .. "\0" .. payload)
   end
 
   local store: Session.Store = { revocable = false,

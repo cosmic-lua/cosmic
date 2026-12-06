@@ -20,7 +20,7 @@ local PERSON <const>: Git.Person = { name = "Fuzz", email = "fuzz@example.com", 
 
 --- An object's name: the SHA-1 of its header and data, in hex.
 local function oid_of(kind: string, data: string): string
-  return Codec.hex(Hash.digest("sha1", kind .. " " .. tostring(#data) .. "\0" .. data))
+  return Codec.hex(Hash.digest("unsafe-sha1", kind .. " " .. tostring(#data) .. "\0" .. data))
 end
 
 --- Writes `text` at `path`, making its directories.
@@ -86,7 +86,7 @@ local function write_pack(root: string, base: string, delta: string, by_name: bo
   local link = if by_name then Codec.unhex(base_oid)! else offset_bytes(second_at - 12) end
   local second = entry_header((if by_name then 7 else 6 end), #delta) .. link .. assert(Compress.encode("zlib", delta))
   local body = "PACK" .. string.pack(">I4I4", 2, 2) .. first .. second
-  local pack = body .. Hash.digest("sha1", body)
+  local pack = body .. Hash.digest("unsafe-sha1", body)
   local listed: mut {{string}} = { { Codec.unhex(base_oid)!, "12" }, { Codec.unhex(result_oid)!, tostring(second_at) } }
   table.sort(listed, function(a: {string}, b: {string}): boolean return a[1]! < b[1]! end)
   local fanout: mut {string} = {}
@@ -104,8 +104,8 @@ local function write_pack(root: string, base: string, delta: string, by_name: bo
     offsets = offsets .. string.pack(">I4", math.tointeger(tonumber(row[2]!))!)
   end
   local idx = "\255tOc" .. string.pack(">I4", 2) .. table.concat(fanout) .. oids .. crcs .. offsets ..
-    Hash.digest("sha1", body)
-  idx = idx .. Hash.digest("sha1", idx)
+    Hash.digest("unsafe-sha1", body)
+  idx = idx .. Hash.digest("unsafe-sha1", idx)
   put(root .. "/.git/objects/pack/pack-fuzz.pack", pack)
   put(root .. "/.git/objects/pack/pack-fuzz.idx", idx)
 end
@@ -355,7 +355,7 @@ local function fuzz_every_call_is_total_over_a_damaged_repository(tmp: string): 
       -- re-signed reaches the entries.
       if fields[3] == "signed" and #bytes >= 20 then
         Fuzz.label("index re-signed")
-        bytes = bytes:sub(1, -21) .. Hash.digest("sha1", bytes:sub(1, -21))
+        bytes = bytes:sub(1, -21) .. Hash.digest("unsafe-sha1", bytes:sub(1, -21))
       end
       assert(Fs.write(root .. "/" .. fields[1]!, bytes))
       return exercise(root)
