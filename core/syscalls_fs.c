@@ -1433,6 +1433,26 @@ COSMIC_SYSCALL(chmodat, 3) {
 #endif
 }
 
+COSMIC_SYSCALL(lock_holder, 3) {
+  int fd = cosmic_checkfd(L, 1);
+  lua_Integer start = luaL_checkinteger(L, 2);
+  lua_Integer length = luaL_checkinteger(L, 3);
+  if (start < 0 || length < 0) return cosmic_fail(L, EINVAL);
+  struct flock ask;
+  memset(&ask, 0, sizeof ask);
+  ask.l_type = F_WRLCK;
+  ask.l_whence = SEEK_SET;
+  ask.l_start = (off_t)start;
+  ask.l_len = (off_t)length;
+  if ((lua_Integer)ask.l_start != start || (lua_Integer)ask.l_len != length)
+    return cosmic_fail(L, EINVAL);
+  int got;
+  do got = fcntl(fd, F_GETLK, &ask); while (got != 0 && errno == EINTR);
+  if (got != 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, ask.l_type == F_UNLCK ? 0 : (lua_Integer)ask.l_pid);
+  return 1;
+}
+
 COSMIC_SYSCALL(flock, 3) {
   int fd = cosmic_checkfd(L, 1);
   static const char *const names[] = {"exclusive", "shared", "unlock", NULL};

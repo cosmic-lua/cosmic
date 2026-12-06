@@ -1,5 +1,6 @@
 --- The process's environment.
 
+local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 
 local record Env
@@ -123,6 +124,31 @@ end
 --- in [`Env.Name`] is a checker error.
 function Env.read(name: Env.Name): string?
   return sys.getenv(name)
+end
+
+--- Sets the variable `name` of this process to `value`, or unsets it
+--- where `value` is nil; C's `setenv` and `unsetenv`. A child started
+--- after with no environment of its own is handed it, and [`Env.get`]
+--- reads it. A name that is empty or holds "=" fails, EINVAL.
+function Env.set(name: string, value?: string): (true) | (nil, Failure)
+  local ok, _, number = sys.setenv(name, value)
+  if not ok then return nil, Failure.system(number, name) end
+  return true
+end
+
+--- Runs `f` with the variable `name` of this process set to `value`, or
+--- unset where `value` is nil, and puts back what it was after, though
+--- `f` raises; what `f` raised is raised again. A test sets a variable
+--- for one call this way. Fails as [`Env.set`] does, before `f` runs.
+function Env.with(name: string, value: string?, f: function()): (true) | (nil, Failure)
+  local before = sys.getenv(name)
+  local set, why = Env.set(name, value)
+  if not set then return nil, why end
+  local ran, raised = pcall(f)
+  local restored, restore_why = Env.set(name, before)
+  if not ran then error(raised, 0) end
+  if not restored then return nil, restore_why end
+  return true
 end
 
 --- Every variable the process has, in a table of the caller's own: it may be changed (a child's environment is built that

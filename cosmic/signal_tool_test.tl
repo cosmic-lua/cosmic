@@ -186,3 +186,41 @@ end
   assert(got == tostring(sys.SIGTERM) .. "|0", tostring(got) .. " " .. tostring(r.stderr))
   assert(r.signal == sys.SIGTERM, "code=" .. tostring(r.code) .. " " .. tostring(r.stderr))
 end
+
+--- A signal this process ignores -- `cosmic test &` from a script, whose
+--- shell ignores SIGINT for it -- is not the guard's to catch, and its
+--- disposition is not the caller's to change while a guard is open; a
+--- signal the core keeps for itself (SIGPIPE) is not the caller's at all.
+local function test_guard_leaves_an_ignored_signal_ignored(tmp: string)
+  local report = tmp .. "/report"
+  local fixture = tmp .. "/ignoring.tl"
+  assert(Fs.write(fixture, [[
+local Fs = require("cosmic.fs")
+local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
+return function(argv: {string}): integer
+  local answers: mut {string} = {}
+  answers[#answers + 1] = assert(sys.disposition(sys.SIGINT, "ignore"))
+  answers[#answers + 1] = assert(sys.disposition(sys.SIGINT))
+  local guard = assert(Signal.guard())
+  local _, _, busy = sys.disposition(sys.SIGINT, "default")
+  answers[#answers + 1] = tostring(sys.errno_name(busy))
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  answers[#answers + 1] = tostring(guard:cancelled())
+  assert(guard:close())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local _, _, kept = sys.disposition(sys.SIGPIPE, "ignore")
+  answers[#answers + 1] = tostring(sys.errno_name(kept))
+  answers[#answers + 1] = assert(sys.disposition(sys.SIGINT, "default"))
+  assert(Fs.write((argv[1] or ""), table.concat(answers, "|")))
+  return 0
+end
+]]))
+  local started = Test.cosmic({ fixture, report },
+    { stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local r = assert(Child.run(started.argv, started.options))
+  assert(r.ok, "code=" .. tostring(r.code) .. " signal=" .. tostring(r.signal) ..
+      " " .. tostring(r.stderr))
+  local got, _ = Fs.read(report)
+  assert(got == "default|ignore|EBUSY|0|EINVAL|ignore", tostring(got))
+end

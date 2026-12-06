@@ -2219,8 +2219,8 @@ local function fork_tests(names: {string}, tested: function(string): (worker.Rep
   local clean = written(root, kept)
   outbox[#outbox + 1] = FORKS .. "\n"
   for index, name in ipairs(names) do
-    local output, output_trouble = process.pipe()
-    local report, report_trouble = process.pipe()
+    local output, output_trouble = sys.pipe()
+    local report, report_trouble = sys.pipe()
     if output == nil or report == nil then
       table.insert(outbox, "retire " .. hex("a pipe: " .. output_trouble .. report_trouble) .. "\n")
       send_all()

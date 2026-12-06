@@ -16,7 +16,7 @@ local process = require("cosmic.internal.process")
 --- 0 where its write failed instead (EPIPE), as one that ignores
 --- SIGPIPE's does.
 local function writing_to_a_closed_pipe(probe: string): integer
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   sys.close(ends.reader)
   local pid = assert(process.spawn(probe, { probe, "write-fd", "3", "lost" }, nil, nil, nil, nil, nil,
     false, { [3] = ends.writer }))

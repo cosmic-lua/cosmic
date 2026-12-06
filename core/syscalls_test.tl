@@ -35,6 +35,7 @@ Test.policy{
 }
 
 local process = require("cosmic.internal.process")
+local fork_status_of = require("build.fork_fixture").status_of
 local cipher = require("cosmic.internal.cipher")
 local hash = require("cosmic.internal.hash")
 
@@ -532,7 +533,7 @@ local function test_a_read_of_a_huge_count_answers_what_there_is(tmp: string)
   assert(sys.read(fd, 1 << 50) == "")
   sys.close(fd)
 
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   assert(sys.write(ends.writer, "piped") == 5)
   assert(sys.read(ends.reader, 1 << 50) == "piped")
   sys.close(ends.reader)
@@ -575,7 +576,7 @@ end
 --- over its own standard output for a while: what `print` writes from C
 --- lands there too, and the descriptor stays open across exec.
 local function test_dup_and_dup2_redirect_a_descriptor(tmp: string)
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local copy = assert(sys.dup(ends.writer))
   assert(copy ~= ends.writer)
   assert(sys.write(copy, "copied") == 6)
@@ -1222,20 +1223,20 @@ end
 --- public [`cosmic.sys`]'s: a public `waitpid(-1)` would take the status
 --- of a child a `Child` handle owns from under it, and a public signal
 --- guard would be a second one beside [`Signal.guard`]'s. `poll` and
---- `set_nonblocking`, which wait on any descriptor, are the public
---- table's alone.
+--- `set_nonblocking`, which wait on any descriptor, and `pipe`, which
+--- starts nothing, are the public table's alone.
 local function test_the_process_calls_are_off_the_public_table()
   local public: {string: any} = sys as {string: any} -- cast: to look a member up by name -- checked: cast_refused
   local raw: {string: any} = process as {string: any} -- cast: to look a member up by name -- checked: cast_refused
   for _, name in ipairs({ "spawn", "waitpid", "subreaper", "sandbox_inits", "children", "maps_id",
-      "may_map_ids", "own_proc", "sandbox_platform", "relaunch", "pipe",
+      "may_map_ids", "own_proc", "sandbox_platform", "relaunch",
       "ignore_sigpipe", "landlock_abi", "exit_watch",
       "landlock_restrict_execute", "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
     assert(type(raw[name]) == "function", name .. " is not in the raw process table")
   end
-  for _, name in ipairs({ "poll", "set_nonblocking", "POLLIN", "POLLOUT", "POLLERR", "POLLHUP",
+  for _, name in ipairs({ "poll", "set_nonblocking", "pipe", "POLLIN", "POLLOUT", "POLLERR", "POLLHUP",
       "POLLNVAL" }) do
     assert(public[name] ~= nil, "cosmic.sys." .. name .. " is not public")
     assert(raw[name] == nil, name .. " is in the raw process table too")
@@ -1250,7 +1251,7 @@ end
 --- with only the events that entry asked for, as Linux reports it:
 --- macOS, left to itself, reports only one entry of such a descriptor.
 local function test_poll_answers_every_entry_of_a_descriptor_given_twice()
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   assert(sys.write(ends.writer, "x") == 1)
   local revents = assert(sys.poll(
     { ends.writer, ends.reader, ends.writer, -1, ends.reader, ends.writer },
@@ -1270,7 +1271,7 @@ end
 --- A hangup and a descriptor not open are reported in every entry of a
 --- descriptor given twice, whatever each asked for.
 local function test_poll_answers_a_hangup_and_a_closed_descriptor_in_every_entry()
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   sys.close(ends.writer)
   local closed = assert(sys.dup(ends.reader))
   sys.close(closed)
@@ -1310,7 +1311,7 @@ local function test_poll_watches_past_a_thousand_descriptors()
   -- Room for the copies beside whatever the worker holds open already.
   local room = math.min(wanted + 256, limits.hard)
   if limits.soft < room then assert(sys.setrlimit(sys.RLIMIT_NOFILE, room, limits.hard)) end
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   held.fds[#held.fds + 1] = ends.reader
   held.fds[#held.fds + 1] = ends.writer
   assert(sys.write(ends.writer, "x") == 1)
@@ -1822,4 +1823,62 @@ local function test_the_c_functions_refuse_what_is_no_string_or_count()
   local vector = require("cosmic.internal.vector")
   raises(corpus, vector, 1.5)
   raises(corpus, vector, nil)
+end
+
+--- `lock_holder` names no holder of a byte nobody locks, nor this
+--- process for a lock of its own, which excludes nothing of its own; a
+--- negative range is refused.
+local function test_lock_holder_names_no_lock_of_this_process(tmp: string)
+  local path = tmp .. "/locked"
+  assert(Fs.write(path, "x"))
+  local db = assert(Sqlite.open(path .. ".db", { writable = true }))
+  assert(db:exec("CREATE TABLE t (x); BEGIN IMMEDIATE; INSERT INTO t VALUES (1)"))
+  local fd = assert(sys.open(path .. ".db", sys.O_RDONLY, 0))
+  assert(sys.lock_holder(fd, 1073741825, 1) == 0, "this process's own lock was named")
+  local plain = assert(sys.open(path, sys.O_RDONLY, 0))
+  assert(sys.lock_holder(plain, 0, 0) == 0)
+  local none, _, number = sys.lock_holder(plain, -1, 1)
+  assert(none == nil and number == sys.EINVAL)
+  assert(sys.close(plain))
+  assert(db:exec("COMMIT"))
+  -- The descriptor is closed after the connection's last lock is let go,
+  -- since closing it drops every fcntl lock this process holds on the file.
+  assert(sys.close(fd))
+  assert(db:close())
+end
+
+--- `lock_holder` names the process that holds a lock over the byte
+--- asked: a copy of this one that took SQLite's RESERVED lock in rollback
+--- mode, until it lets the lock go and ends.
+local function test_lock_holder_names_another_process_holding_a_lock(tmp: string)
+  local path = tmp .. "/held.db"
+  local setup = assert(Sqlite.open(path, { writable = true }))
+  assert(setup:exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x)"))
+  assert(setup:close())
+  local ready = assert(sys.pipe())
+  local go = assert(sys.pipe())
+  local pid, why = process.fork(false)
+  if pid == 0 then
+    local _, _ = sys.close(go.writer)
+    local _, _ = sys.close(ready.reader)
+    local db = Sqlite.open(path, { writable = true })
+    local held = false
+    if db ~= nil then held = db:exec("BEGIN IMMEDIATE; INSERT INTO t VALUES (1)") == true end
+    local _, _ = sys.write(ready.writer, if held then "y" else "n" end)
+    local _, _ = sys.read(go.reader, 1)
+    sys.exit(0)
+  end
+  assert(pid ~= nil, why)
+  assert(sys.close(ready.writer))
+  assert(sys.close(go.reader))
+  local said = sys.read(ready.reader, 1)
+  local fd = assert(sys.open(path, sys.O_RDONLY, 0))
+  local holder = sys.lock_holder(fd, 1073741825, 1)
+  assert(sys.close(go.writer))
+  assert(fork_status_of(pid) == 0)
+  assert(sys.close(ready.reader))
+  assert(said == "y", "the copy took no lock")
+  assert(holder == pid, "the holder was " .. tostring(holder) .. ", not " .. tostring(pid))
+  assert(sys.lock_holder(fd, 1073741825, 1) == 0, "a lock outlived the process that held it")
+  assert(sys.close(fd))
 end

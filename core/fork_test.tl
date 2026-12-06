@@ -11,7 +11,7 @@ local status_of = require("build.fork_fixture").status_of
 --- values, gets 0 from the call, has a pid of its own, and what it writes
 --- to a pipe made before the fork the parent reads.
 local function test_a_fork_runs_on_in_a_copy()
-  local pipe = assert(process.pipe())
+  local pipe = assert(sys.pipe())
   local before = sys.getpid()
   local carried = "made before the fork"
   local pid, why = process.fork(false)

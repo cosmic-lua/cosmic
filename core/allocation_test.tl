@@ -175,10 +175,10 @@ local function test_pipe_leaves_no_end_open_whenever_an_allocation_fails(tmp: st
   local before = AllocationFixture.next_descriptor(tmp)
   -- Taken on the line that makes the call, and released in `settle`, so
   -- a refused coverage hook cannot fall between the two.
-  local received: raw_process.Pipe? = nil
+  local received: sys.Pipe? = nil
   local made = 0
   local ended = AllocationFixture.under_every_failure(function()
-    received = process.pipe()
+    received = sys.pipe()
   end, function()
     local pipe = received
     if pipe ~= nil then

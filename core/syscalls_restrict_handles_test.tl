@@ -16,7 +16,7 @@ local function test_a_forked_restriction_leaves_open_a_file_put_in_its_parents_h
   local process = require("cosmic.internal.process")
   local restriction: raw_process.Restriction = { promises = {}, grants = {}, rlimits = {} }
   -- An end not named in fds, so each restriction here is refused, after it inspects /proc.
-  local held = assert(process.pipe())
+  local held = assert(sys.pipe())
   local refused, why = process.restrict_self(restriction, {})
   assert(not refused, why)
   local parent = sys.getpid()

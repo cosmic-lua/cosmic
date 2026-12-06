@@ -7,8 +7,6 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
 
-local process = require("cosmic.internal.process")
-
 --- A wait's failure in the words it once returned: "" for none.
 local function words(why?: Failure): string
   if why == nil then return "" end
@@ -271,7 +269,7 @@ end
 --- read then says which. The hang-up is a pipe's: macOS's poll never
 --- reports a named pipe's writer gone.
 local function test_a_hang_up_or_a_closed_descriptor_ends_a_wait(tmp: string)
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local reader, writer = ends.reader, ends.writer
   assert(sys.set_nonblocking(reader, true))
   local closed_reader, closed_writer = fifo(tmp, "q")

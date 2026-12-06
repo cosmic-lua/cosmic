@@ -100,6 +100,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   fchmod = function(_: integer, fd: integer) sys.fchmod(fd, 384) end,
   flock = function(_: integer, fd: integer) sys.flock(fd, "exclusive") end,
   flock_kind = function(_: integer, fd: integer) sys.flock_kind(fd) end,
+  lock_holder = function(_: integer, fd: integer) sys.lock_holder(fd, 0, 1) end,
   set_nonblocking = function(_: integer, fd: integer) sys.set_nonblocking(fd, false) end,
   fd_status = function(_: integer, fd: integer) sys.fd_status(fd) end,
   accept = function(_: integer, fd: integer) socket.accept(fd) end,

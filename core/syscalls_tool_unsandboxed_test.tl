@@ -113,7 +113,7 @@ end
 --- end: it exits once this process closes the other end.
 local function test_an_exit_watch_is_readable_once_its_child_exits()
   Test.raises(function() process.exit_watch(0) end, "pid is out of range")
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local started = Test.cosmic({ "-e",
     'local Fs = require("cosmic.fs") while assert(Fs.take(0, 4096)) ~= "" do end' })
   local pid = process.spawn(assert(started.argv[1], "Test.cosmic puts the executable first"), started.argv, started.options.env, nil,

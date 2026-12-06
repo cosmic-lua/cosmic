@@ -191,6 +191,25 @@ COSMIC_SYSCALL(getenv, 1) {
   return 1;
 }
 
+/* setenv and unsetenv copy what they are given, so the value Lua owns
+ * may be collected after. A name that is empty, or holds "=" or a NUL,
+ * names no variable: EINVAL, before anything is changed. */
+COSMIC_SYSCALL(setenv, 2) {
+  size_t length;
+  const char *name = luaL_checklstring(L, 1, &length);
+  if (length == 0 || memchr(name, '=', length) != NULL || strlen(name) != length)
+    return cosmic_fail_effect(L, EINVAL);
+  if (lua_isnoneornil(L, 2)) {
+    if (unsetenv(name) != 0) return cosmic_fail_effect(L, errno);
+    return cosmic_ok(L);
+  }
+  size_t value_length;
+  const char *value = luaL_checklstring(L, 2, &value_length);
+  if (strlen(value) != value_length) return cosmic_fail_effect(L, EINVAL);
+  if (setenv(name, value, 1) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(environ, 0) {
   lua_newtable(L);
   char **at = COSMIC_ENVIRON;

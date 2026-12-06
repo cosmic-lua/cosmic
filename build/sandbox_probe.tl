@@ -131,7 +131,7 @@ end
 --- (`filters`), and have no network interface but lo.
 local function tried_from_outside(tmp: string, script: string, filters: string?,
                                   sandbox: raw_process.Sandbox): boolean, string
-  local ends, pipe_trouble = process.pipe()
+  local ends, pipe_trouble = sys.pipe()
   if ends == nil then return false, pipe_trouble end
   local output, open_trouble = sys.open(tmp .. "/said", sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC,
     0x180)

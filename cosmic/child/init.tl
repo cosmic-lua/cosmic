@@ -2267,7 +2267,7 @@ end
 --- as `child_fd`; the stream records it, as the caller's to read when
 --- `streamed`.
 local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean): integer?, string
-  local ends, trouble = raw.pipe()
+  local ends, trouble = sys.pipe()
   if ends == nil then return nil, trouble end
   wiring.child_ends[#wiring.child_ends + 1] = ends.writer
   wiring.ours[#wiring.ours + 1] = ends.reader
@@ -2310,7 +2310,7 @@ local function wire(opts: Options, wiring: Wiring, pty?: Pty): {integer:integer}
   if pty ~= nil and pty.streams[0] == true then
     slots[0] = pty.slave
   elseif opts.input ~= nil or stdin == "stream" then
-    local ends, trouble = raw.pipe()
+    local ends, trouble = sys.pipe()
     if ends == nil then return nil, trouble end
     wiring.child_ends[#wiring.child_ends + 1] = ends.reader
     wiring.ours[#wiring.ours + 1] = ends.writer

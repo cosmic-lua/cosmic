@@ -375,21 +375,6 @@ COSMIC_SYSCALL(exit_watch, 1);
 COSMIC_SYSCALL(relaunch, 2);
 
 /*
- * --- The two ends of a new pipe, each closed on exec.
- * ---@class Pipe
- * ---@field reader integer the end to read from
- * ---@field writer integer the end to write to
- */
-
-/*
- * --- Makes a pipe whose ends are both closed on exec.
- * ---@return Pipe|nil pipe the two ends, or nil on failure
- * ---@return string error what went wrong, when pipe is nil
- * ---@return integer errno the error number, when pipe is nil
- */
-COSMIC_SYSCALL(pipe, 0);
-
-/*
  * --- Makes this process adopt the orphaned descendants of its children, so it can reap them; Linux only.
  * ---@return boolean ok false on failure, with ENOSYS where there is no such thing
  * ---@return string error what went wrong, when ok is false
