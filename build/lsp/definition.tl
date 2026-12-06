@@ -86,9 +86,7 @@ end
 local type Site = definition.Site
 local type Request = definition.Request
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 --- The site of the token `token` of the chunk the document's check read.
 local function site_of_token(request: Request, token: integer): Site

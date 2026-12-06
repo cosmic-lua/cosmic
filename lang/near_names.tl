@@ -10,25 +10,48 @@ end
 NearNames.TYPED = 4
 NearNames.NAMED = 40
 
---- How far apart `a` and `b` are by edits, up to `limit`: `limit + 1` for more.
+--- How far apart `a` and `b` are by edits, up to `limit`: `limit + 1` for more. It stops at the first row past `limit`.
 ---
 ---     print(NearNames.distance("fz", "fs", 2)) -- 1
 function NearNames.distance(a: string, b: string, limit: integer): integer
-  if math.abs(#a - #b) > limit then return limit + 1 end
+  local la, lb = #a, #b
+  if math.abs(la - lb) > limit then return limit + 1 end
   local previous: mut {integer} = {}
-  for j = 0, #b do
+  for j = 0, lb do
     previous[#previous + 1] = j
   end
-  for i = 1, #a do
+  for i = 1, la do
     local row: mut {integer} = { i }
-    for j = 1, #b do
-      local cost = if a:byte(i) == b:byte(j) then 0 else 1 end
-      local best = math.min((previous[j] or 0) + cost, (previous[j + 1] or 0) + 1, (row[j] or 0) + 1)
+    local least = i
+    local ca = a:byte(i)
+    for j = 1, lb do
+      local cost = if ca == b:byte(j) then 0 else 1 end
+      local best = (previous[j] or 0) + cost
+      local up = (previous[j + 1] or 0) + 1
+      if up < best then best = up end
+      local left = (row[j] or 0) + 1
+      if left < best then best = left end
       row[#row + 1] = best
+      if best < least then least = best end
     end
+    if least > limit then return limit + 1 end
     previous = row
   end
-  return previous[#b + 1] or (limit + 1)
+  return previous[lb + 1] or (limit + 1)
+end
+
+--- How many edits from `name` another name may be and still be taken for what was meant: none for a name of two letters or
+--- fewer, one up to five, else two.
+---
+---     print(NearNames.allowed("read_file")) -- 2
+function NearNames.allowed(name: string): integer
+  local n = #name
+  if n <= 2 then
+    return 0
+  elseif n <= 5 then
+    return 1
+  end
+  return 2
 end
 
 --- The names of `names` that the unknown `name` may mean, beyond the one nearest it: those it begins with or that begin

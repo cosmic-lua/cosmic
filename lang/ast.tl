@@ -1040,6 +1040,9 @@ local record Ast
   --- Calls `visit` with each child node of `node`, in source order.
   children: function(node: Node, visit: function(Node))
 
+  --- `node` as a [`Base`], to read or write the fields every kind has.
+  base: function(node: Node): Base
+
   --- The place of `node`: its first byte and its last. A node of no token, which
   --- a failed production leaves, is empty at the token it stands before: `xend` is `x - 1`.
   span: function(chunk: Chunk, node: Node): Span
@@ -1568,6 +1571,10 @@ function Ast.children(node: Ast.Node, visit: function(Ast.Node))
 end
 
 local children = Ast.children
+
+function Ast.base(node: Ast.Node): Ast.Base
+  return node
+end
 
 local function number_node(node: Ast.Base, id: integer)
   node.id = id

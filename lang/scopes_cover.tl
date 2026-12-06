@@ -20,9 +20,7 @@ local record Cover
   check: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, declared: {string: Scopes.Global}): boolean, string
 end
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 --- What one pass over the tree finds.
 local record Found

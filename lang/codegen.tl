@@ -205,9 +205,7 @@ local G: State = {
   checks = {}, spreads = {}, lists = {},
 }
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 -- Output ----------------------------------------------------------------------------------------------------------
 

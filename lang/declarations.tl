@@ -615,9 +615,7 @@ Declarations.catalog = {
 
 -- Helpers -----------------------------------------------------------------------------
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 local function quoted(name: string): string
   return "`" .. name .. "`"
