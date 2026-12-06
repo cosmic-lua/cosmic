@@ -52,6 +52,7 @@
 #include "lauxlib.h"
 #include "process.h"
 #include "portable.h"
+#include "retry.h"
 #include "store.h"
 #include "syscalls.h"
 
@@ -462,9 +463,7 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
                                const struct cosmic_artifact *artifact) {
   int truncating = flags & O_TRUNC;
   int fd;
-  do {
-    fd = open(path, (flags & ~truncating) | O_CLOEXEC, (mode_t)mode);
-  } while (fd < 0 && errno == EINTR);
+  COSMIC_RETRY(fd, open(path, (flags & ~truncating) | O_CLOEXEC, (mode_t)mode));
   if (fd < 0) return cosmic_fail(L, errno);
   struct stat st;
   if (fstat(fd, &st) != 0) {
@@ -491,9 +490,7 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
     return cosmic_fail(L, ENAMETOOLONG);
   }
   int reopen = flags & ~(O_CREAT | O_EXCL | O_NOFOLLOW | O_TRUNC);
-  do {
-    fd = open(name, reopen | O_CLOEXEC);
-  } while (fd < 0 && errno == EINTR);
+  COSMIC_RETRY(fd, open(name, reopen | O_CLOEXEC));
   int number = errno;
   close(held);
   if (fd < 0) return cosmic_fail(L, number);
@@ -531,11 +528,9 @@ COSMIC_SYSCALL(open, 3) {
   if (artifact != NULL) truncating = flags & O_TRUNC;
 #endif
   int fd;
-  do {
-    /* Every descriptor this table opens is close-on-exec: a child
-     * process is never handed a file it was not given on purpose. */
-    fd = open(path, (flags & ~truncating) | O_CLOEXEC, (mode_t)mode);
-  } while (fd < 0 && errno == EINTR);
+  /* Every descriptor this table opens is close-on-exec: a child
+   * process is never handed a file it was not given on purpose. */
+  COSMIC_RETRY(fd, open(path, (flags & ~truncating) | O_CLOEXEC, (mode_t)mode));
   if (fd < 0) {
     return cosmic_fail(L, errno);
   }
@@ -576,10 +571,7 @@ COSMIC_SYSCALL(open_temporary, 2) {
     lua_pushstring(L, temporary);
     lua_setfield(L, -2, "path");
     int fd;
-    do {
-      fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
-                (mode_t)mode);
-    } while (fd < 0 && errno == EINTR);
+    COSMIC_RETRY(fd, open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (mode_t)mode));
     if (fd >= 0) {
       push_field(L, "fd", (lua_Integer)fd);
       return 1;
@@ -638,9 +630,7 @@ COSMIC_SYSCALL(read, 2) {
   luaL_Buffer buffer;
   char *into = luaL_buffinitsize(L, &buffer, room);
   ssize_t got;
-  do {
-    got = read(fd, into, room);
-  } while (got < 0 && errno == EINTR);
+  COSMIC_RETRY(got, read(fd, into, room));
   if (got < 0) {
     int number = errno;
     luaL_pushresultsize(&buffer, 0);
@@ -665,9 +655,7 @@ COSMIC_SYSCALL(pread, 3) {
   luaL_Buffer buffer;
   char *into = luaL_buffinitsize(L, &buffer, room);
   ssize_t got;
-  do {
-    got = pread(fd, into, room, (off_t)offset);
-  } while (got < 0 && errno == EINTR);
+  COSMIC_RETRY(got, pread(fd, into, room, (off_t)offset));
   if (got < 0) {
     int number = errno;
     luaL_pushresultsize(&buffer, 0);
@@ -683,9 +671,7 @@ COSMIC_SYSCALL(write, 2) {
   size_t len;
   const char *data = luaL_checklstring(L, 2, &len);
   ssize_t put;
-  do {
-    put = write(fd, data, len);
-  } while (put < 0 && errno == EINTR);
+  COSMIC_RETRY(put, write(fd, data, len));
   if (put < 0) {
     return cosmic_fail(L, errno);
   }
@@ -825,9 +811,7 @@ static int open_dir_unlinked (const char *path, int *found) {
 #define O_NOFOLLOW_ANY 0x20000000
 #endif
   int fd;
-  do {
-    fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
-  } while (fd < 0 && errno == EINTR);
+  COSMIC_RETRY(fd, open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC));
   if (fd < 0) return errno;
   *found = fd;
   return 0;
@@ -863,9 +847,7 @@ COSMIC_SYSCALL(openat, 4) {
    * asking may raise. */
   const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
   int fd;
-  do {
-    fd = openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, (mode_t)mode);
-  } while (fd < 0 && errno == EINTR);
+  COSMIC_RETRY(fd, openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, (mode_t)mode));
   if (fd < 0) return cosmic_fail(L, errno);
   if (artifact != NULL) {
     struct stat st;
@@ -899,9 +881,7 @@ COSMIC_SYSCALL(open_dir_at, 2) {
   }
 #else
   int fd;
-  do {
-    fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  } while (fd < 0 && errno == EINTR);
+  COSMIC_RETRY(fd, openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
   if (fd < 0) {
     /* macOS fails with ENOTDIR for a link when O_DIRECTORY is asked; a link
      * is ELOOP here, as on Linux. Only the errno is read again: nothing
@@ -1416,9 +1396,7 @@ COSMIC_SYSCALL(chmodat, 3) {
   /* The name is opened for no access (O_PATH), which a file without
    * read permission allows, and its mode set through that descriptor. */
   int fd;
-  do {
-    fd = openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-  } while (fd < 0 && errno == EINTR);
+  COSMIC_RETRY(fd, openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC));
   if (fd < 0) return cosmic_fail_effect(L, errno);
   int number = fstat(fd, &st) != 0 ? errno : 0;
   if (number == 0 && S_ISLNK(st.st_mode)) number = ELOOP;
@@ -1465,7 +1443,7 @@ COSMIC_SYSCALL(lock_holder, 3) {
   if ((lua_Integer)ask.l_start != start || (lua_Integer)ask.l_len != length)
     return cosmic_fail(L, EINVAL);
   int got;
-  do got = fcntl(fd, F_GETLK, &ask); while (got != 0 && errno == EINTR);
+  COSMIC_RETRY(got, fcntl(fd, F_GETLK, &ask));
   if (got != 0) return cosmic_fail(L, errno);
   lua_pushinteger(L, ask.l_type == F_UNLCK ? 0 : (lua_Integer)ask.l_pid);
   return 1;

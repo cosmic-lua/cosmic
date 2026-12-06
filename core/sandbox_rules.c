@@ -78,6 +78,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "portable.h"
 #include "process.h"
 #include "rand.h"
+#include "retry.h"
 #include "startup.h"
 #include "store.h"
 
@@ -181,15 +182,7 @@ bool cosmic_trampoline_asked (int argc, char **argv) {
 
 /* Writes the whole of `bytes` to `fd`, as far as it can be. */
 static bool trampoline_write (int fd, const void *bytes, size_t length) {
-  const char *at = bytes;
-  while (length > 0) {
-    ssize_t put = write(fd, at, length);
-    if (put < 0 && errno == EINTR) continue;
-    if (put <= 0) return false;
-    at += put;
-    length -= (size_t)put;
-  }
-  return true;
+  return cosmic_write_whole(fd, bytes, length) == 0;
 }
 
 /* A trampoline's failure, which ends it: the errno and then, where there
@@ -1073,7 +1066,7 @@ static int thread_count (int *error) {
 static long first_child (int *error) {
   char text[32];
   ssize_t got;
-  do { got = pread(inspected.children, text, sizeof text - 1, 0); } while (got < 0 && errno == EINTR);
+  COSMIC_RETRY(got, pread(inspected.children, text, sizeof text - 1, 0));
   if (got < 0) {
     *error = errno;
     return -1;
@@ -1576,7 +1569,7 @@ static _Noreturn int try_own_proc (void *argument) {
   if (mounter < 0) _exit(errno & 0xff);
   int status = 0;
   pid_t reaped;
-  while ((reaped = waitpid(mounter, &status, 0)) < 0 && errno == EINTR) {}
+  COSMIC_RETRY(reaped, waitpid(mounter, &status, 0));
   if (reaped < 0) _exit(errno & 0xff);
   _exit(WIFEXITED(status) ? WEXITSTATUS(status) : ECHILD);
 }
@@ -1614,7 +1607,7 @@ COSMIC_SYSCALL(own_proc, 0) {
   if (failure) return cosmic_fail_effect(L, failure);
   int status = 0;
   pid_t reaped;
-  while ((reaped = waitpid(child, &status, 0)) < 0 && errno == EINTR) {}
+  COSMIC_RETRY(reaped, waitpid(child, &status, 0));
   if (reaped < 0) return cosmic_fail_effect(L, errno);
   if (!WIFEXITED(status)) return cosmic_fail_effect(L, ECHILD);
   if (WEXITSTATUS(status) != 0) return cosmic_fail_effect(L, WEXITSTATUS(status));
