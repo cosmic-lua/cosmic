@@ -225,11 +225,8 @@ end
 local function count(input: Tools.Object, name: string): integer?, string
   local v = input[name]
   if v == nil then return nil, "" end
-  if v is integer then return v, "" end
-  if v is number and v == math.floor(v) then
-    local n = math.tointeger(v)
-    if n ~= nil then return n, "" end
-  end
+  local n = Json.integer_of(v)
+  if n ~= nil then return n, "" end
   return nil, name .. " must be an integer"
 end
 
