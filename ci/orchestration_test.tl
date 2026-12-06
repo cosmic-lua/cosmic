@@ -811,8 +811,8 @@ local function declared_reads(source: string): {string:boolean}
   return out
 end
 
---- A fixture module whose steps are bounded above the 30 s default test
---- limit must give its test a limit that covers at least the longest bound, or a
+--- A fixture module whose steps are bounded above the 30 s the driver gives
+--- a fixture's tests (`fixture_test_timeout_s`) must give its test a limit that covers at least the longest bound, or a
 --- cold run (a cache miss on a slow runner) fails the test on the clock
 --- while its own steps are still inside their bounds. The module declares
 --- it as `timeout` in its [`Test.policy`]; these four instead have the driver
