@@ -522,6 +522,13 @@ static void sha256_function (sqlite3_context *ctx, int argc,
   finish_digest(ctx, "sha256", status, digest, digest_len);
 }
 
+/* Whether `name`, the text of `value`, holds a NUL before its end: such
+ * a name is no algorithm, though the lookup stops at the first NUL and
+ * would read "sha256\0x" as "sha256". */
+static bool holds_nul (sqlite3_value *value, const char *name) {
+  return strlen(name) != (size_t)sqlite3_value_bytes(value);
+}
+
 static void digest_function (sqlite3_context *ctx, int argc,
                              sqlite3_value **argv) {
   if (cosmic_any_null(argc, argv)) {
@@ -529,6 +536,10 @@ static void digest_function (sqlite3_context *ctx, int argc,
     return;
   }
   const char *name = (const char *)sqlite3_value_text(argv[0]);
+  if (holds_nul(argv[0], name)) {
+    sqlite3_result_error(ctx, "no such digest algorithm", -1);
+    return;
+  }
   size_t len;
   const void *data = bytes_of(argv[1], &len);
   unsigned char digest[COSMIC_DIGEST_MAX];
@@ -544,6 +555,10 @@ static void hmac_function (sqlite3_context *ctx, int argc,
     return;
   }
   const char *name = (const char *)sqlite3_value_text(argv[0]);
+  if (holds_nul(argv[0], name)) {
+    sqlite3_result_error(ctx, "no such digest algorithm", -1);
+    return;
+  }
   size_t key_len;
   const void *key = bytes_of(argv[1], &key_len);
   size_t len;
