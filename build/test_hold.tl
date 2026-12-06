@@ -312,15 +312,16 @@ end
 
 --- Holds this process, and all it starts, for good to the hold `text`
 --- (`encode`), keeping open `fds` above 2. `x` is taken off this
---- program's files ([`own_files`]), and a grant at one of them or at a
---- path of `dropped` is left out whatever its letters: those are the
---- runner's own reads, which only the start needed, and which the worker
---- now reads through descriptors it holds. The process must be one a
+--- program's files ([`own_files`]), which stay readable: a test that lays
+--- out a program reads the running core's bytes. A grant at a path of
+--- `dropped` is left out whatever its letters: those are the runner's own
+--- reads, which only the start needed, and which the worker now reads
+--- through descriptors it holds. The process must be one a
 --- policy started, with a pid namespace of its own and, where the hold
 --- leaves sockets to the start, a network namespace too.
 --- @param text the hold, as `--hold` carries it
 --- @param fds the descriptors above 2 it keeps
---- @param dropped the paths no longer granted, beside this program's files
+--- @param dropped the paths no longer granted
 --- @return true, or false and why
 --- @return why, where it fails
 -- TODO: let build/confine_tool_test.tl declare `nests` alone,
@@ -343,9 +344,6 @@ function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): b
   end
   local own = test_hold.own_files()
   local gone: mut {string:boolean} = {}
-  for _, path in ipairs(own) do
-    gone[path] = true
-  end
   for _, path in ipairs(dropped or {}) do
     gone[path] = true
   end

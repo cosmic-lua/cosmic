@@ -34,8 +34,8 @@
 ---   field.
 ---
 --- A worker whose module does not declare `tool` then holds itself to
---- this policy but for the runner's own reads, the store and the core,
---- which only its start needed ([`build.test_hold`]).
+--- this policy but for the runner's own read of the store, which only
+--- its start needed ([`build.test_hold`]).
 
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")

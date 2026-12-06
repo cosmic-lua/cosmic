@@ -2362,7 +2362,7 @@ end
 --- `--worker-no-tool` in place of `--worker` holds the worker, once its
 --- store is attached and before anything of the test loads, to the
 --- restriction `--hold` gives, with `x` taken off this very program and
---- no grant left at the store or the core ([`build.test_hold`]). That is a
+--- no grant left at the store ([`build.test_hold`]). That is a
 --- sandboxed worker whose module does not declare `tool`, so what the
 --- program would run, the tool's own modules, which no key of the test
 --- holds, is none of its test's ([`Hold`]).
@@ -2453,8 +2453,9 @@ function worker.run(argv: {string}): integer
     return 2
   end
   -- Held once the store is attached, whose descriptor the worker keeps,
-  -- so the hold need not grant the store by its name: the runner's own
-  -- reads, the store and the program's core, are the start's alone.
+  -- so the hold need not grant the store by its name: that read is the
+  -- start's alone. The core stays readable: a test that lays out a
+  -- program reads its bytes.
   if holding == "--worker-no-tool" and hold_text ~= nil then
     local held, hold_trouble = test_hold.restrict(hold_text, { worker.report_fd }, { db_path })
     if not held then
