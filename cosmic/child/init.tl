@@ -1834,6 +1834,13 @@ local class Handle
   --- `capture_limit`, waits forever -- read the outputs as the input
   --- goes in, or bound the child with a timeout.
   stdin_stream: Stream.Writer?
+  --- Under a policy held by Landlock, each grant whose name led elsewhere
+  --- when the start opened it -- through a link, `..` or a doubled slash --
+  --- by the name the start was given, to the path the grant's rule is on:
+  --- the one resolution that made the rule. Empty where every grant is
+  --- where it is named; nil for a start held by no grants (no policy,
+  --- `nest`, or macOS).
+  resolved: {string:string}?
   mut _feed_fd: integer?
   --- A descriptor readable once the child has exited (`exit_watch`),
   --- until its status is claimed; -1 where there is none, so that
@@ -2015,13 +2022,13 @@ end
 
 --- A handle for `pid`, owning it until it settles.
 local function make_handle(pid: integer, process_group: boolean, limit: integer,
-                           deadline: integer?): Handle
+                           deadline: integer?, resolved?: {string:string}): Handle
   local h: Handle = {
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
     _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _relay = nil, _handover = nil,
-    _seatbelt = nil,
+    _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
   owned[pid] = true
@@ -3026,7 +3033,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- Under `nest` no ruleset holds the paths: the kernel refuses a mount to
   -- a process Landlock holds, so the root, which only the grants are bound
   -- into, does ([`nest_unheld`]).
-  local sandbox: raw_process.Sandbox = { grants = if not nest then grants else nil end, promises = promises,
+  -- `resolved` is the table spawn fills with the grants' resolutions.
+  local sandbox: raw_process.Sandbox = { grants = if not nest then grants else nil end,
+    resolved = if not nest then {} else nil end, promises = promises,
     rlimits = rlimits,
     sockets = sockets, offline = inet or unix, online = online, strict = file or proc or inet or unix,
     proc = proc and not file, user = if user ~= nil and drop == nil then user.uid else nil end,
@@ -3769,7 +3778,8 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local deadline: integer?
   local timeout = opts.timeout_ns
   if timeout ~= Child.FOREVER then deadline = now() + timeout end
-  local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline)
+  local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
+    if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
   if held ~= nil and held.seatbelt == true then h._seatbelt = held.sandbox.seatbelt end -- checked: field_fixed
   if #wiring.streams > 0 then h._streams = wiring.streams end -- checked: field_fixed
