@@ -2407,7 +2407,9 @@ end
 --- its start but no further than the hard one. "" where the limit
 --- leaves them room.
 local function descriptor_limit_hint(slots: {integer:integer}): string
-  local top, count = 2, 0
+  -- Where a root binds the database from a descriptor the start copies
+  -- that one above too: one more counted, as for one handed.
+  local top, count = 2, 1
   for number in pairs(slots) do
     count = count + 1
     if number > top then top = number end
@@ -2891,6 +2893,19 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     end
     local made, root_trouble = root_of(merged, base, idmap, nest, tmp_exec, held)
     if made == nil then return nil, "sandbox: " .. root_trouble end
+    -- The hash below is of that descriptor, so the root must bind from it.
+    if database_bound ~= nil then
+      local from_it = false
+      for _, bind in ipairs(made.binds or {}) do
+        if bind.fd == database_bound then from_it = true end
+      end
+      if not from_it then
+        local named_db = if relaunch ~= nil then relaunch.argv[3] else nil end
+        return nil, "sandbox: the database " .. tostring(named_db) .. " is not bound " ..
+          "from the descriptor it was checked through: grant it at its own real path, with no " ..
+          "`from`, and not idmapped"
+      end
+    end
     root = made
   end
   -- Under `isolate` file the program runs from where the host has it, so

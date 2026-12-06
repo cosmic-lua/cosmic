@@ -107,8 +107,10 @@ end
 --- is, naming it, where stat-ing it raised.
 local function test_nest_refuses_the_runtimes_own_descriptors_rather_than_raising(tmp: string)
   local launched, _ = Proc.relaunch()
-  if launched == nil or next(launched.fds) == nil then
-    Test.skip("this start retains no descriptor of the runtime's own to refuse")
+  -- A core on a database hands on its database's descriptor alone, which
+  -- a nest start binds instead of handing (cosmic/child_policy_database_test.tl).
+  if launched == nil or launched.argv[2] ~= "--artifact" then
+    Test.skip("this start retains no artifact or core descriptor of the runtime's own to refuse")
     return
   end
   local at = ChildPolicy.nest_placed(tmp)

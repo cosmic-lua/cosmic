@@ -754,7 +754,11 @@ local database_fds: mut {string:integer} = {}
 --- reads the file through it whatever the file's mode
 --- says of that user: as it reads the artifact and core descriptors a
 --- relaunch hands it ([`Hold.relaunch_of`]). The policy's `database` names
---- the file, so the parent hands only what the policy grants.
+--- the file, so the parent hands only what the policy grants. A policy
+--- with no `database` that runs this program, itself a core on a
+--- database, hands the child that core's own descriptor on the database
+--- ([`Proc.relaunch`]), read the same way: the child runs the program the
+--- parent runs.
 function Hold.database_fd(real: string): integer?, string
   local fd = database_fds[real]
   if fd ~= nil then

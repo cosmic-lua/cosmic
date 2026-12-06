@@ -583,6 +583,12 @@ static int place_proc (const char *target, int *own, int strict) {
  * does a socket that `unix_ok` (one flag a path) does not name, a `u`
  * grant's. It fails as STAGE_KIND, the path having changed kind since the
  * caller looked, so a path swapped for one in between is not the sandbox's.
+ * A path with a descriptor in `bound_fds` (not -1) is bound from the file
+ * that descriptor holds, reopened by the descriptor's own name here, in
+ * the child's mount namespace, whose binds a mount of the parent's refuses;
+ * both that name and the path must still be that file (device and inode),
+ * or the start fails (ESTALE), so the root shows the file the caller
+ * holds, at the name it gave, or nothing.
  * TODO: remove the directory an unmapped child's root is built on once
  * the child ends: its root and its /tmp are that directory, in its
  * parent's TMPDIR, which `spawn`, returning at the child's exec, leaves
@@ -678,6 +684,11 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       if ((size_t)got >= sizeof named) return ENAMETOOLONG;
       named[got] = '\0';
       if (fstat(bound_fd, &was) != 0) return errno;
+      /* The path too, so the file is placed at the name the caller gave
+       * and at no other a link swapped in since leads to. */
+      struct stat at_path;
+      if (stat(paths[i], &at_path) != 0) return errno;
+      if (at_path.st_dev != was.st_dev || at_path.st_ino != was.st_ino) return ESTALE;
       reopened = open(named, O_PATH | O_CLOEXEC);
       if (reopened < 0) return errno;
       if (fstat(reopened, &st) != 0 || st.st_dev != was.st_dev || st.st_ino != was.st_ino) {

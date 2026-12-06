@@ -193,8 +193,18 @@ return function(args)
   say("artifact", Store.meta("artifact"))
   say("executable", Proc.executable())
   say("relaunch", table.concat(relaunch.argv, "|"))
-  say("relaunch_env", next(relaunch.env) == nil)
-  say("relaunch_fds", next(relaunch.fds) == nil)
+  -- A relaunch hands on the descriptor this core reads its database
+  -- through, at 253, and names it so, and nothing else.
+  local only_env = relaunch.env["COSMIC_PORTABLE_DATABASE_FD"] == "253"
+  for name, _ in pairs(relaunch.env) do
+    if name ~= "COSMIC_PORTABLE_DATABASE_FD" then only_env = false end
+  end
+  local only_fd = relaunch.fds[253] ~= nil
+  for number, _ in pairs(relaunch.fds) do
+    if number ~= 253 then only_fd = false end
+  end
+  say("relaunch_env", only_env)
+  say("relaunch_fds", only_fd)
   if args[1] == "sandboxed" then
     -- This program's own file is the core, which the start runs with no grant of it.
     local result, why = Child.run({ Proc.executable(), "child", "z" },
