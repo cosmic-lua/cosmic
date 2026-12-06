@@ -907,8 +907,9 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   r.status, r.headers, r.request_id = got.status, kept_headers(got.headers), got.headers["request-id"]
   local reader = got.body
   if got.status ~= 200 then
-    local said = Stream.read_all(reader) or ""
+    local read, read_why = Stream.read_all(reader)
     local _, _ = reader:close()
+    local said = read or ("the body could not be read: " .. tostring(read_why))
     -- An id the API will not diagnose against (another model's, or one
     -- gone) is no reason to fail: the request goes again naming none.
     local named = s.last_reply
