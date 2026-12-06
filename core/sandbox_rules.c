@@ -1251,6 +1251,9 @@ COSMIC_SYSCALL(restrict_self, 2) {
                          "macOS a restriction is a Seatbelt profile");
   if (grant_count > 0 || promise_bits != 0)
     return luaL_argerror(L, 1, "grants and promises are the seatbelt profile's on macOS");
+  if (sockets_kept || pids_kept)
+    return luaL_argerror(L, 1, "sockets and pids defer to a Linux start's namespaces; on macOS "
+                         "the seatbelt profile holds both");
   int seatbelt = lua_gettop(L);
   lua_pushliteral(L, "profile");
   lua_rawget(L, seatbelt);
