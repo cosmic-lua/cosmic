@@ -237,27 +237,6 @@ function Host.call(name: string, args: Json.Value): (Json.Value) | (nil, Failure
   return through(name, args)
 end
 
---- The rows of one read-only SQLite statement on the agent's sessions.db (its tables are in
---- [`cosmic.agent.sessions`]; `?1` is the session's id), or why there are none. The agent replies with at most 512KB of JSON, and a
---- query of more fails: narrow it with LIMIT and OFFSET, or substr() for a long text.
-local function history_of(query: string): ({Host.Row}) | (nil, Failure)
-  local answer, why = Host.call("history", { query = query })
-  if answer == nil then return nil, why end
-  local list, list_why = Json.to_array(answer)
-  if list == nil then
-    return nil, Failure.new("host: history: the agent's reply is no list of rows: " .. tostring(list_why))
-  end
-  local rows: mut {Host.Row} = {}
-  for _, item in ipairs(list) do
-    local row, row_why = Json.to_object(item)
-    if row == nil then
-      return nil, Failure.new("host: history: a row of the agent's reply is no object: " .. tostring(row_why))
-    end
-    rows[#rows + 1] = row
-  end
-  return rows
-end
-
 --- The agent's reply to `name` with `args` as a list of objects, or why there is none.
 local function objects(name: string, args: Json.Value): ({{string: Json.Value}}) | (nil, Failure)
   local answer, why = Host.call(name, args)
@@ -277,6 +256,16 @@ local function objects(name: string, args: Json.Value): ({{string: Json.Value}})
   return out
 end
 
+-- Every Host call but those that return a string to print raises where it fails, so a snippet needs no assert: what
+-- raises ends the snippet, and the error is what it gives back. A failure whose message already names its call
+-- ("host: ...", "mcp: ...") is raised with `!`.
+
+--- Raises `why` as the failure of the call `name`, at the line of the snippet that called the Host function that
+--- calls this.
+local function raise(name: string, why: Failure | string): never
+  error("host: " .. name .. ": " .. tostring(why), 3)
+end
+
 --- The MCP servers the agent was given: each one's `name`, `reached` ("sandboxed", "unsandboxed" or "http") and
 --- `description` where the config gives one. None where it was given none.
 local function servers_of(): ({{string: Json.Value}}) | (nil, Failure)
@@ -287,19 +276,6 @@ end
 --- more. The first call to a server starts it.
 local function tools_of(server: string): ({{string: Json.Value}}) | (nil, Failure)
   return objects("mcp.tools", { server = server })
-end
-
---- What the MCP server `server` replied for the tool `tool` called with `arguments`: its `content` (a list of blocks, a text one
---- `{type = "text", text = ...}`), its `structuredContent` where it gives one, and `isError` true where the tool ran
---- and failed. A call the server refused, or one that got no reply, is a failure. The agent replies with at most 512KB.
-local function mcp_of(server: string, tool: string, arguments?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
-  local answer, why = Host.call("mcp.call", { server = server, tool = tool, arguments = arguments or {} })
-  if answer == nil then return nil, why end
-  local result, result_why = Json.to_object(answer)
-  if result == nil then
-    return nil, Failure.new("host: mcp.call: the agent's reply is no object: " .. tostring(result_why))
-  end
-  return result
 end
 
 --- `value` with each null member taken out, as the client reads a null: absent.
@@ -327,8 +303,12 @@ end
 --- its `structuredContent`. A tool that ran and failed (`isError`) is a failure, its text the message, as is a call the
 --- server refused or one that got no reply. The functions of `require("mcp.<server>")` call it ([`cosmic.agent.mcp_module`]).
 local function tool_of(server: string, tool: string, arguments?: {string: Json.Value}): (Host.Result) | (nil, Failure)
-  local answer, why = mcp_of(server, tool, arguments)
-  if answer == nil then return nil, why end
+  local reply, why = Host.call("mcp.call", { server = server, tool = tool, arguments = arguments or {} })
+  if reply == nil then return nil, why end
+  local answer, answer_why = Json.to_object(reply)
+  if answer == nil then
+    return nil, Failure.new("host: mcp.call: the agent's reply is no object: " .. tostring(answer_why))
+  end
   local content: mut {{string: Json.Value}} = {}
   local texts: mut {string} = {}
   for _, item in ipairs(Json.array_of(answer["content"]) or {}) do
@@ -348,19 +328,6 @@ local function tool_of(server: string, tool: string, arguments?: {string: Json.V
   return { text = text, content = content, structured = without_nulls(structured) }
 end
 
---- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its null members taken out,
---- as [`Host.tool`] calls it: for a tool that lists an `outputSchema`, which the client holds its result to. A result
---- with none is a failure.
-local function structured_of(server: string, tool: string, arguments?: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  local result, why = tool_of(server, tool, arguments)
-  if result == nil then return nil, why end
-  local structured = result.structured
-  if structured == nil then
-    return nil, Failure.new("mcp: " .. server .. "." .. tool .. ": the tool answered no structuredContent")
-  end
-  return structured
-end
-
 --- How many bytes of a tool's description a found tool holds.
 local ABOUT <const> = 160
 
@@ -373,38 +340,36 @@ end
 --- The tools of the MCP servers that best fit `query`, best first, ranked by BM25 over each tool's name, description
 --- and server, each word of the query matched as a stem or a word's start: a word in none is let go. A server that
 --- cannot list its tools is passed over and named in `skipped`; the search fails where none could, or none is
---- configured. Each server it searches is started, as [`Host.tools`] starts it.
-local function search_of(query: string, options?: Host.SearchOptions): (Host.Searched) | (nil, Failure)
+--- configured. Each server it searches is started, as [`Host.tools`] starts it. Raises where it fails, as "host: search: ...".
+function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
   local words: mut {string} = {}
   -- What is no space and no ASCII punctuation is a word's, so a letter beyond ASCII stays one.
   for word in query:gmatch("[^%s%p]+") do
     words[#words + 1] = "\"" .. word .. "\"*"
   end
-  if #words == 0 then return nil, Failure.new("host: search: the query has no word to look for") end
+  if #words == 0 then raise("search", "the query has no word to look for") end
   local opts: Host.SearchOptions = options or {}
   local limit = opts.limit or 8
   if limit < 1 then
-    return nil, Failure.new("host: search: limit is " .. tostring(limit) .. ", below 1")
+    raise("search", "limit is " .. tostring(limit) .. ", below 1")
   end
   local names: mut {string} = {}
   if opts.server ~= nil then
     names[1] = opts.server
   else
-    local servers, why = servers_of()
-    if servers == nil then return nil, why end
-    for _, server in ipairs(servers) do
+    for _, server in ipairs(servers_of()!) do
       local name = server["name"]
       if name is string then names[#names + 1] = name end
     end
     if #names == 0 then
-      return nil, Failure.new("host: search: the agent was given no MCP server")
+      raise("search", "the agent was given no MCP server")
     end
   end
   local db, db_why = Sqlite.memory()
-  if db == nil then return nil, Failure.new("host: search: " .. tostring(db_why)) end
+  if db == nil then raise("search", db_why) end
   local made, made_why = db:exec("CREATE VIRTUAL TABLE tools USING fts5(name, description, server, " ..
       "tool UNINDEXED, fn UNINDEXED, about UNINDEXED, teal UNINDEXED, tokenize = 'porter unicode61')")
-  if not made then return nil, Failure.new("host: search: " .. tostring(made_why)) end
+  if not made then raise("search", made_why) end
   local skipped: mut {string} = {}
   -- TODO: keep each server's tools for the session, until it says they changed (notifications/tools/list_changed):
   -- each search lists every server's anew.
@@ -419,16 +384,16 @@ local function search_of(query: string, options?: Host.SearchOptions): (Host.Sea
         local put, put_why = db:run("INSERT INTO tools (name, description, server, tool, fn, about, teal) " ..
             "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", { { text = spoken(fn.tool) }, { text = description },
               { text = server }, { text = fn.tool }, { text = fn.name }, { text = about }, { text = fn.teal } })
-        if not put then return nil, Failure.new("host: search: " .. tostring(put_why)) end
+        if not put then raise("search", put_why) end
       end
     end
   end
   if #skipped == #names then
-    return nil, Failure.new("host: search: no server listed its tools: " .. table.concat(skipped, "; "))
+    raise("search", "no server listed its tools: " .. table.concat(skipped, "; "))
   end
   local rows, why = db:rows("SELECT server, tool, fn, about, teal FROM tools WHERE tools MATCH ?1 " ..
       "ORDER BY bm25(tools, 5.0, 1.0, 2.0) LIMIT ?2", { { text = table.concat(words, " OR ") }, { integer = limit } })
-  if rows == nil then return nil, Failure.new("host: search: " .. tostring(why)) end
+  if rows == nil then raise("search", why) end
   local found: mut {Host.Found} = {}
   for _, row in ipairs(rows) do
     found[#found + 1] = { server = row:text(1), tool = row:text(2), name = row:text(3), about = row:text(4),
@@ -454,17 +419,17 @@ local MOST_SECONDS <const> = 24 * 24 * 60 * 60
 
 --- Runs `command` with bash, or sh where there is none, in the snippet's own sandbox and directory: what it wrote to standard output and standard error, together, and how it ended. A command that exits other
 --- than 0 still gives a result, `ok` false; a call fails for a command that could not start, or for a timeout
---- outside 1 to 24 days. A command still running when the snippet ends ends with its worker.
-local function bash_of(command: string, options?: Host.BashOptions): (Host.Ran) | (nil, Failure)
+--- outside 1 to 24 days, which raise as "host: bash: ...". A command still running when the snippet ends ends with its
+--- worker. It runs only where the session has commands (--commands).
+function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local seconds = if options ~= nil then options.timeout else nil end
   if seconds ~= nil and (seconds < 1 or seconds > MOST_SECONDS) then
-    return nil, Failure.new("host: bash: timeout is " .. tostring(seconds) .. ": give 1 to " ..
-        String.counted(MOST_SECONDS, "second"))
+    raise("bash", "timeout is " .. tostring(seconds) .. ": give 1 to " .. String.counted(MOST_SECONDS, "second"))
   end
   local found, _ = Proc.find("bash")
   local res, why = Child.run({ found or "/bin/sh", "-c", command }, { stdin = "null", stdout = "capture",
     stderr = "stdout", timeout_ns = if seconds ~= nil then Clock.seconds(seconds) else Child.FOREVER end })
-  if res == nil then return nil, Failure.new("host: bash: " .. tostring(why)) end
+  if res == nil then raise("bash", why) end
   return { output = String.as_utf8(res.stdout or ""), cut = res.truncated, code = res.code, signal = res.signal,
     ok = res.ok, timed_out = res.timed_out }
 end
@@ -512,14 +477,6 @@ function Host.docs(query: string): string
   return text
 end
 
--- The helpers below raise where they fail, so a snippet needs no assert: what raises ends the snippet, and the
--- error is what it gives back.
-
---- Raises `why` as the failure of the call `name`, at the snippet's line.
-local function raise(name: string, why: Failure): never
-  error("host: " .. name .. ": " .. tostring(why), 3)
-end
-
 --- Every file under `dir` ([`Shell.find`]); raises where `dir` cannot be walked.
 function Host.find(dir: string, suffix?: string): mut {string}
   local found, why = Shell.find(dir, suffix)
@@ -530,7 +487,7 @@ end
 --- The text of the file `path`, whole. Raises where it cannot be read.
 function Host.read(path: string): string
   local text, why = Fs.read(path)
-  if text == nil then error("host: read: " .. tostring(why), 2) end
+  if text == nil then raise("read", why) end
   return text
 end
 
@@ -582,7 +539,7 @@ end
 function Host.edit(path: string, edits: {Host.Replacement}): integer
   refuse_git("edit", path, linked(path))
   local made, why = Edit.file(path, edits)
-  if made == nil then error("host: edit: " .. tostring(why), 2) end
+  if made == nil then raise("edit", why) end
   local hears = noted
   if hears ~= nil then
     -- A copy, so a list the snippet changes after the call shows what was written.
@@ -696,7 +653,7 @@ end
 --- directory is in no repository.
 function Host.git_status(): Git.Status
   local status, why = repo_here("git_status"):status()
-  if status == nil then error("host: git_status: " .. tostring(why), 2) end
+  if status == nil then raise("git_status", why) end
   return status
 end
 
@@ -704,7 +661,7 @@ end
 --- as [`Git.Commit`]: `message`, `author.name`, `parents`. Raises where there is no such revision.
 function Host.git_log(limit?: integer, from?: string): {Git.Commit}
   local commits, why = repo_here("git_log"):log({ limit = limit, from = from })
-  if commits == nil then error("host: git_log: " .. tostring(why), 2) end
+  if commits == nil then raise("git_log", why) end
   return commits
 end
 
@@ -715,7 +672,7 @@ end
 --- directory is in no repository.
 function Host.git_diff(paths?: {string}): string
   local text, why = repo_here("git_diff"):diff(paths)
-  if text == nil then error("host: git_diff: " .. tostring(why), 2) end
+  if text == nil then raise("git_diff", why) end
   return text
 end
 
@@ -725,7 +682,7 @@ end
 --- Raises where it refuses, and then stages nothing.
 function Host.git_add(paths: {string})
   local _, why = Host.call("git.add", { paths = Json.array(paths) })
-  if why ~= nil then error("host: git_add: " .. tostring(why), 2) end
+  if why ~= nil then raise("git_add", why) end
 end
 
 --- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, as the identity of the
@@ -795,7 +752,7 @@ function Host.write(path: string, text: string | {string})
         "from Hash.sha256 is raw bytes: Hash.hex_sha256 spells it as sha256sum does; Fs.write writes bytes)", 2)
   end
   local ok, why = Fs.write(path, body)
-  if not ok then error("host: write: " .. tostring(why), 2) end
+  if not ok then raise("write", why) end
   local hears = noted
   if hears ~= nil then
     local _, newlines = body:gsub("\n", "")
@@ -822,9 +779,7 @@ end
 --- The rows of one read-only SQLite statement on the agent's sessions.db, whose tables [`cosmic.agent.sessions`]
 --- names (`?1` is the session's id); at most 512KB of JSON, so narrow a large one with LIMIT and OFFSET. Raises where it fails, as "host: ...".
 function Host.history(query: string): {Host.Row}
-  local value, why = history_of(query)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  return objects("history", { query = query })!
 end
 
 --- The characters of a kept output one history call reads: JSON takes a control character as six bytes, so a part
@@ -837,7 +792,7 @@ local OUTPUT_PART <const> = 64 * 1024
 --- name the outputs of the session it was copied from. Raises where it fails, as "host: output: ...".
 function Host.output(id: integer): string
   local function rows_of(query: string): {Host.Row}
-    local rows, why = history_of(query)
+    local rows, why = objects("history", { query = query })
     if rows == nil then error("host: output: " .. tostring(why):gsub("^host: history: ", ""), 3) end
     return rows
   end
@@ -864,49 +819,31 @@ end
 --- code. Raises where the call is refused or the tool's result is an error, as "host: use: ...".
 function Host.use(name: string, input?: {string: Json.Value}): string
   local none: {string: Json.Value} = {}
-  local answer, why = Host.call("use", { name = name, input = input or none })
-  if answer == nil then error(tostring(why), 2) end
+  local answer = Host.call("use", { name = name, input = input or none })!
   if not (answer is string) then error("host: use: the agent's reply is no text", 2) end
   return answer
 end
 
 --- The tools the MCP server `server` offers, as it lists them; the first call to a server starts it. Raises where it fails, as "host: ...".
 function Host.tools(server: string): {{string: Json.Value}}
-  local value, why = tools_of(server)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  return tools_of(server)!
 end
 
 --- What the MCP server `server` replied for the tool `tool` called with `arguments`, read: its text, blocks and
 --- `structuredContent`; a tool that ran and failed (`isError`) raises with its text. Raises where it fails, as "host: ...".
 function Host.tool(server: string, tool: string, arguments?: {string: Json.Value}): Host.Result
-  local value, why = tool_of(server, tool, arguments)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  return tool_of(server, tool, arguments)!
 end
 
---- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its nulls
---- taken out; a result with none raises. Raises where it fails, as "host: ...".
+--- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its null
+--- members taken out, as [`Host.tool`] calls it: for a tool that lists an `outputSchema`, which the client holds its
+--- result to. A result with none raises, as does a call that fails, as [`Host.tool`] does.
 function Host.structured(server: string, tool: string, arguments?: {string: Json.Value}): Json.Value
-  local value, why = structured_of(server, tool, arguments)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
---- The MCP tools that best fit `query`, best first, across the servers (or `options.server`), with the
---- servers that could not list theirs in `skipped`. Raises where it fails, as "host: ...".
-function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
-  local value, why = search_of(query, options)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
---- Runs `command` with bash in the snippet's sandbox and directory, where the session has commands: its output and how it
---- ended. A command that exits other than 0 still gives a result, `ok` false; one that cannot start raises. Raises where it fails, as "host: ...".
-function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
-  local value, why = bash_of(command, options)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  local structured = tool_of(server, tool, arguments)!.structured
+  if structured == nil then
+    error("mcp: " .. server .. "." .. tool .. ": the tool answered no structuredContent", 2)
+  end
+  return structured
 end
 
 --- Ends the turn with `text` as the reply to the user, once the snippet has run to its end: no request asks the model

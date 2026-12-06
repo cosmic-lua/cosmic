@@ -52,7 +52,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     if event == nil then return false, "a streamed event is not JSON: " .. tostring(bad) end
     local kind = event["type"]
     local at = event["index"]
-    local index = if at is integer then at elseif at is number then math.tointeger(at) or -1 else -1 end
+    local index = Json.integer_of(at) or -1
     if kind == "message_start" then
       message = copy(event["message"])
       for k, v in pairs(copy(message["usage"])) do

@@ -804,12 +804,6 @@ local function kept_headers(h: {string: string}): string
   return text or "{}"
 end
 
-local function count_of(v?: Json.Value): integer?
-  if v is integer then return v end
-  if v is number then return math.tointeger(v) end
-  return nil
-end
-
 --- Opens a request with Http.open.
 local function open(url: string, opts: Http.OpenOptions): Agent.Reply?, string
   local res, why = Http.open(url, opts)
@@ -830,15 +824,15 @@ end
 local function counted(s: Agent.Session, r: Sessions.Request, reply: {string: Json.Value})
   local usage, _ = Json.to_object(reply["usage"])
   if usage == nil then return end
-  r.input_tokens = count_of(usage["input_tokens"]) or 0
-  r.output_tokens = count_of(usage["output_tokens"]) or 0
-  r.cache_read = count_of(usage["cache_read_input_tokens"]) or 0
-  local write = count_of(usage["cache_creation_input_tokens"]) or 0
+  r.input_tokens = Json.integer_of(usage["input_tokens"]) or 0
+  r.output_tokens = Json.integer_of(usage["output_tokens"]) or 0
+  r.cache_read = Json.integer_of(usage["cache_read_input_tokens"]) or 0
+  local write = Json.integer_of(usage["cache_creation_input_tokens"]) or 0
   r.cache_write_5m, r.cache_write_1h = write, 0
   local split, _ = Json.to_object(usage["cache_creation"])
   if split ~= nil then
-    r.cache_write_5m = count_of(split["ephemeral_5m_input_tokens"]) or 0
-    r.cache_write_1h = count_of(split["ephemeral_1h_input_tokens"]) or 0
+    r.cache_write_5m = Json.integer_of(split["ephemeral_5m_input_tokens"]) or 0
+    r.cache_write_1h = Json.integer_of(split["ephemeral_1h_input_tokens"]) or 0
   end
   -- A provider that reports the cost of a request (OpenRouter) has no price table here.
   local reported = usage["cost"]

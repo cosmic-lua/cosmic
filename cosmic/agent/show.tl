@@ -211,7 +211,7 @@ function Show.call(name: string, input: Tools.Object, layout?: Show.Arrange): {s
     put(written(path, if content is string then #lines_of(content) else 0 end))
   elseif name == "read" and path is string then
     local offset = input["offset"]
-    local at = if offset is number then math.tointeger(offset) else nil end
+    local at = Json.integer_of(offset)
     local from = if at ~= nil then ", from line " .. tostring(at) else "" end
     put("read " .. path .. from)
   else
