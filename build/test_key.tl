@@ -818,7 +818,9 @@ end
 --- one; a slower host (CI's macOS and linux-aarch64 legs, ci.orchestration's
 --- `slowdowns`) multiplies them all, a declared limit too, so a test that
 --- takes 2 s here is not ended at 10 s there, and every limit
---- still says the test's cost on one host.
+--- still says the test's cost on one host. A `cosmic test` a test starts
+--- is not given it ([`Test.environment`] passes no COSMIC_TEST_SLOWDOWN):
+--- a test that runs one names the limits it holds that run to.
 local function timeout_ns_of(rec: Recording, m: Module): integer
   local inputs = m.inputs
   local own = if inputs ~= nil then inputs.timeout else nil end
