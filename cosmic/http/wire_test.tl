@@ -7,7 +7,7 @@ local type Failure = require("cosmic.failure")
 
 local DATE <const> = "Thu, 01 Jan 1970 00:00:00 GMT"
 
-local LIMITS <const>: wire.Limits = { head_bytes = 1024, body_bytes = 100 }
+local LIMITS <const>: wire.Limits = { head_bytes = 1024, body_bytes = 100, line_bytes = 1024, max_headers = 100 }
 
 --- Why [`wire.check`] refuses `reply`, "" where it does not.
 local function trouble_of(reply: wire.Reply): string
@@ -136,7 +136,7 @@ end
 
 --- A head past head_bytes is 431, counted with the blank lines before it.
 local function test_a_head_past_its_limit_is_431()
-  local limits: wire.Limits = { head_bytes = 64, body_bytes = 100 }
+  local limits: wire.Limits = { head_bytes = 64, body_bytes = 100, line_bytes = 64, max_headers = 100 }
   local request = "GET / HTTP/1.1\r\nHost: h\r\n\r\n"
   assert(read(request, limits).head ~= nil)
   assert(refusal(string.rep("\r\n", 20) .. request, limits) == 431)
@@ -199,7 +199,7 @@ end
 local function body_of(text: string, limits?: wire.Limits): string, string
   local input = wire.input(Stream.from_string(text))
   local head = assert(wire.read_head(input, limits or LIMITS).head)
-  local body = wire.body(input, head, limits or LIMITS)
+  local body = wire.body(input, head)
   local got, _ = Stream.read_all(body)
   return got or "", body.state
 end
@@ -241,7 +241,7 @@ end
 --- The framing every chunk has counts against no limit but the body's:
 --- many small chunks are taken as one large one is.
 local function test_many_small_chunks_pass_as_one_large_one()
-  local limits: wire.Limits = { head_bytes = 1024, body_bytes = 50000 }
+  local limits: wire.Limits = { head_bytes = 1024, body_bytes = 50000, line_bytes = 1024, max_headers = 100 }
   local parts: mut {string} = { "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" }
   for _ = 1, 20000 do
     parts[#parts + 1] = "1\r\nx\r\n"
@@ -399,7 +399,7 @@ end
 --- -- seconds at 64 KiB, past the test's timeout at this size -- and one
 --- name repeated through the head.
 local function test_a_head_of_spaces_or_repeats_is_read_in_linear_time()
-  local limits: wire.Limits = { head_bytes = 1024 * 1024, body_bytes = 100 }
+  local limits: wire.Limits = { head_bytes = 1024 * 1024, body_bytes = 100, line_bytes = 1024 * 1024, max_headers = 100000 }
   local inside = "x" .. string.rep(" ", 1000000) .. "y"
   local spaces = assert(read("GET / HTTP/1.1\r\nHost: h\r\nX:  " .. inside .. " \t\r\n\r\n", limits).head)
   assert(spaces.headers["x"] == inside)
@@ -531,4 +531,34 @@ local function test_a_parser_finishes_empty_only_before_a_message()
   assert(q:feed("GET / HT", 1).step == "more")
   local event = q:finish()
   assert(event.step == "refused" and event.code == 400, event.step)
+end
+
+--- A line past line_bytes, or a header past max_headers, is 431; a
+--- chunked body's size line or trailer past line_bytes fails the body
+--- as over its limit.
+local function test_a_line_or_a_count_of_headers_past_its_limit_is_431()
+  local limits: wire.Limits = { head_bytes = 1024, body_bytes = 100, line_bytes = 32, max_headers = 3 }
+  assert(read("GET / HTTP/1.1\r\nHost: h\r\nX: " .. string.rep("a", 27) .. "\r\n\r\n", limits).head ~= nil)
+  assert(refusal("GET / HTTP/1.1\r\nHost: h\r\nX: " .. string.rep("a", 28) .. "\r\n\r\n", limits) == 431)
+  assert(refusal("GET /" .. string.rep("a", 40) .. " HTTP/1.1\r\nHost: h\r\n\r\n", limits) == 431)
+  assert(read("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\n\r\n", limits).head ~= nil)
+  assert(refusal("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n", limits) == 431)
+  local chunked = "PUT / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
+  local _, long_size = body_of(chunked .. "1;" .. string.rep("x", 40) .. "\r\na\r\n0\r\n\r\n", limits)
+  assert(long_size == "over", long_size)
+  local _, long_trailer = body_of(chunked .. "0\r\nT: " .. string.rep("v", 40) .. "\r\n\r\n", limits)
+  assert(long_trailer == "over", long_trailer)
+end
+
+--- A CRLF split across two reads ends a line; an LF alone, split from
+--- the line before it, is refused all the same.
+local function test_a_line_end_split_across_reads_is_held_to_crlf()
+  local p = request_parser()
+  assert(p:feed("GET / HTTP/1.1\r", 1).step == "more")
+  assert(p:feed("\nHost: h\r\n\r\n", 1).step == "head")
+  local q = request_parser()
+  assert(q:feed("GET / HTTP/1.1", 1).step == "more")
+  local event = q:feed("\nHost: h\r\n\r\n", 1)
+  assert(event.step == "refused" and event.reason == "a line ends in a bare LF", event.reason)
+  assert(refusal("GET / HTTP/1.1\r\nHost: h\n\r\n") == 400)
 end

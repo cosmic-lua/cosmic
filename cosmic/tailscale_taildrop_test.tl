@@ -163,7 +163,7 @@ local function test_send_file_puts_the_bytes_under_the_escaped_name(tmp: string)
     'tailscale: no file may be named "../x"',
     "tailscale: /localapi/v0/file-put/nNONE/x: no peer found with StableID",
     -- The stand-in's server refuses so large a body before it reads it.
-    "tailscale: /localapi/v0/file-put/nNONE/big: 413 Content Too Large: the body is longer than limits.body_bytes",
+    "tailscale: /localapi/v0/file-put/nNONE/big: 413 Content Too Large: the body is longer than 1048576 bytes",
     'tailscale: no file may be named "a.partial"',
   }, "\n"), table.concat(said, "\n"))
 end

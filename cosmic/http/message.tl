@@ -362,6 +362,15 @@ local record Machine
   finish: function(): Outcome
 end
 
+--- Each header's values in `head`, each line's apart.
+local function values_of(head: wire.Parsed): {string:{string}}
+  local values: mut {string:{string}} = {}
+  for name, value in pairs(head.headers) do
+    values[name] = head.repeated[name] or { value }
+  end
+  return values
+end
+
 --- A reader held to `g`: [`wire.parser`]'s steps, the body gathered.
 local function machine(g: wire.Grammar): Machine
   local parser = wire.parser(g)
@@ -377,7 +386,7 @@ local function machine(g: wire.Grammar): Machine
     return {
       status = "done", consumed = parser:taken(), next = event.next, reason = "", kind = head.kind,
       first = head.first, second = head.second, third = head.third, headers = head.headers,
-      values = head.values, body = table.concat(body),
+      values = values_of(head), body = table.concat(body),
     }
   end
 
