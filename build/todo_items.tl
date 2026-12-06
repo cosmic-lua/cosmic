@@ -775,6 +775,40 @@ function Todos.stamp(db: Sqlite.Handle, dir: string, title: string, which: strin
   return count
 end
 
+--- Clears the pick of an open item whose thread let it go, so `rank` offers
+--- it again, and keeps who held it and why it was let go in `notes`. Returns
+--- how many items it changed: 0 when none has the title or it is not picked,
+--- or is done or dropped.
+--- @param db the database
+--- @param dir the log's folder
+--- @param title the item's title
+--- @param why why the pick is let go, 10 to 300 bytes
+function Todos.unpick(db: Sqlite.Handle, dir: string, title: string, why: string): (integer) | (nil, Failure)
+  if #why < 10 or #why > 300 or why:find("\n", 1, true) ~= nil then
+    return nil, Failure.new("--why is " .. plural.count(#why, "byte") ..
+        "; say in one line of 10 to 300 of them why the pick is let go")
+  end
+  local rows, bad = db:rows("SELECT picked_by, notes FROM todo WHERE title = ?1 AND picked_at IS NOT NULL " ..
+      "AND done_at IS NULL AND dropped_at IS NULL", { title })
+  if rows == nil then return nil, Failure.new(tostring(bad)) end
+  local row = rows[1]
+  if row == nil then return 0 end
+  local by, notes = optional(row, 1) or "", row:text(2)
+  if #by > 200 then by = by:sub(1, 200) .. "..." end
+  local line = "Unpicked " .. Todos.now() .. " (held by " .. (if by ~= "" then by else "nobody named" end) .. "): " .. why
+  local joined = (if notes ~= "" then notes .. "\n" .. line else line end)
+  if #joined > 2000 then
+    return nil, Failure.new(title .. ": its notes would pass 2000 bytes; shorten them with `cosmic todos edit --notes` first")
+  end
+  local ok, why_not = db:run("UPDATE todo SET picked_at = NULL, picked_by = NULL, notes = ?2 WHERE title = ?1 " ..
+      "AND picked_at IS NOT NULL AND done_at IS NULL AND dropped_at IS NULL", { title, joined })
+  if not ok then return nil, why_not end
+  if db:changes() ~= 1 then return 0 end
+  local saved, save_why = Todos.save(db, dir, title)
+  if not saved then return nil, Failure.new(tostring(save_why)) end
+  return 1
+end
+
 --- Records what a check of the code found: sets `verified_at`, `verified_as` and
 --- `verified_evidence`, replacing an earlier verdict. It does not set `done_at`:
 --- for a fixed item, also `cosmic todos done`. Returns how many items it changed (0 when

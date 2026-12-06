@@ -145,6 +145,7 @@ dropped, then done, then picked, else open.
   cosmic todos pick --by "<thread or PR>" <title>
   cosmic todos done --ref "#1234" <title>
   cosmic todos drop --why "<reason>" <title>
+  cosmic todos unpick --why "<reason>" <title>   a pick no thread works any more
 
 When your PR fixes an item, run `cosmic todos done --ref "#1234" <title>` in the
 same session. Find items with `cosmic todos search <words>`.
@@ -153,9 +154,10 @@ A check of the code is not a stamp of work: `cosmic todos verify --as
 fixed|open|obsolete --evidence "..." <title>` records the verdict and when,
 and replaces an earlier one. For a fixed item, also run `cosmic todos done`.
 
-A stamp is set once; a second try says so. To change what an item says, use
+A stamp is set once; a second try says so. The one stamp that comes off is
+a pick: a thread that ends without finishing an item runs `unpick`. To change what an item says, use
 `cosmic todos edit`; to add a sighting of a flake or friction, `cosmic todos seen`.]],
-    see = { "pick", "done", "drop", "verify", "edit", "seen" },
+    see = { "pick", "unpick", "done", "drop", "verify", "edit", "seen" },
   },
   finding = {
     about = "find and read items",
@@ -572,6 +574,16 @@ local commands: {string:Flags.Command} = {
     run = function(got: Flags.Parsed): integer
       return on_title(got, "pick", "picked", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
         return Todos.stamp(db, dir_of(got), title, "picked", got.values["--by"])
+      end)
+    end,
+  },
+  unpick = {
+    about = "Clear the pick of an item no thread works any more, so `rank` offers it again.",
+    usage = "--why <reason> <title>",
+    spec = { ["--overlay"] = DIR, ["--why"] = { value = "reason", required = true, about = "why the pick is let go (kept in notes, with who held it)" } },
+    run = function(got: Flags.Parsed): integer
+      return on_title(got, "unpick", "unpicked", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
+        return Todos.unpick(db, dir_of(got), title, got.values["--why"] or "")
       end)
     end,
   },
