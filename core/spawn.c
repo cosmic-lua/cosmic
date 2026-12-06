@@ -644,6 +644,9 @@ struct spawn_options {
   int *unveiled_writable;
   int *unveiled_noexec;
   int *unveiled_idmap;
+  /* Each path's descriptor, which the root binds in place of the path
+   * resolved again, or -1 (a bind's `fd`). */
+  int *unveiled_fd;
   int idmapping;
   int offline;
   int online;
@@ -708,13 +711,14 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   }
   if (wanted > UNVEIL_MAX) luaL_argerror(L, 10, "too many unveiled paths");
   size_t room = (size_t)wanted + 1;
-  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 3 * sizeof(int)), 0);
+  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 4 * sizeof(int)), 0);
   lua_replace(L, o->unveil_anchor);
   o->unveiled = (const char **)block;
   o->unveiled_at = o->unveiled + room;
   o->unveiled_writable = (int *)(o->unveiled_at + room);
   o->unveiled_noexec = o->unveiled_writable + room;
   o->unveiled_idmap = o->unveiled_noexec + room;
+  o->unveiled_fd = o->unveiled_idmap + room;
   o->unveil_room = (int)room;
   for (int w = 0; w < 2; w++) {
     lua_pushstring(L, w == 0 ? "reads" : "writes");
@@ -732,6 +736,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
         o->unveiled_writable[o->unveil_count] = w;
         o->unveiled_noexec[o->unveil_count] = 0;
         o->unveiled_idmap[o->unveil_count] = 0;
+        o->unveiled_fd[o->unveil_count] = -1;
         o->unveil_count++;
         lua_pop(L, 1);
       }
@@ -771,10 +776,26 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       lua_rawget(L, -6);
       o->unveiled_idmap[at] = lua_toboolean(L, -1);
       if (o->unveiled_idmap[at]) o->idmapping = 1;
+      /* A descriptor this process holds on the file: the root binds what
+       * it holds, which this process may have checked, not what the path
+       * names by the time the child resolves it. */
+      lua_pushliteral(L, "fd");
+      lua_rawget(L, -7);
+      o->unveiled_fd[at] = -1;
+      if (!lua_isnil(L, -1)) {
+        if (!lua_isinteger(L, -1)) luaL_argerror(L, 10, "a bind's fd must be a descriptor");
+        lua_Integer given = lua_tointeger(L, -1);
+        if (given < 0 || given > INT_MAX) luaL_argerror(L, 10, "a bind's fd must be a descriptor");
+        cosmic_argfd(L, 10, given);
+        int bind_fd = (int)given;
+        if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 10, "a bind's fd must be open");
+        if (o->unveiled_idmap[at]) luaL_argerror(L, 10, "a bind with an fd cannot be idmapped");
+        o->unveiled_fd[at] = bind_fd;
+      }
       o->unveiled[at] = bind_path;
       o->unveiled_at[at] = bind_at;
       o->unveil_count++;
-      lua_pop(L, 6);
+      lua_pop(L, 7);
     }
   }
   lua_pop(L, 1);
@@ -1218,6 +1239,9 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
         int m = o->unveiled_idmap[j];
         o->unveiled_idmap[j] = o->unveiled_idmap[j - 1];
         o->unveiled_idmap[j - 1] = m;
+        int d = o->unveiled_fd[j];
+        o->unveiled_fd[j] = o->unveiled_fd[j - 1];
+        o->unveiled_fd[j - 1] = d;
       }
     }
   }
@@ -1414,12 +1438,15 @@ COSMIC_SYSCALL(spawn, 13) {
   if (!lua_isnoneornil(L, 11)) read_credentials(L, &o);
   /* What each unveiled path needs of the start itself. */
   size_t unveiled_room = (size_t)o.unveil_count + 1;
-  char *tail = lua_newuserdatauv(L, unveiled_room * (2 * sizeof(char *) + 2 * sizeof(int)), 0);
+  char *tail = lua_newuserdatauv(L, unveiled_room * (2 * sizeof(char *) + 3 * sizeof(int)), 0);
   lua_replace(L, tail_anchor);
   char **tail_resolved = (char **)tail;
   char **tail_given = tail_resolved + unveiled_room;
   int *idmap_fds = (int *)(tail_given + unveiled_room);
   int *unveiled_unix = idmap_fds + unveiled_room;
+  /* The child's copies of the binds' descriptors, which it pins above
+   * its own (core/sandbox_root.c's `spawn_child`). */
+  int *bind_fds = unveiled_unix + unveiled_room;
   /* The Landlock ruleset `grants` make, built below, or -1. */
   int confine = -1;
   /* An idmapped bind's mount descriptors, and the index of the path whose
@@ -1688,6 +1715,7 @@ COSMIC_SYSCALL(spawn, 13) {
     .unveiled_writable = o.unveiled_writable, .unveil_count = o.unveil_count,
     .unveiled_idmap = o.idmapping ? o.unveiled_idmap : NULL, .idmap_fds = o.idmapping ? idmap_fds : NULL,
     .idmap_failed = &idmap_failed,
+    .unveiled_fd = o.unveiled_fd, .bind_fds = bind_fds,
     .uid_map = uid_map, .gid_map = gid_map, .unmap_root = unmap_root,
     .dropping = o.dropping, .drop_uid = o.drop_uid, .drop_gid = o.drop_gid,
     .outer_uid_map = outer_uid_map, .outer_gid_map = outer_gid_map,
@@ -1890,13 +1918,18 @@ COSMIC_SYSCALL(relaunch, 2) {
   }
   if (artifact->split) {
     /* A core run against a database starts again as it was: the core and
-     * the database's absolute path, with no descriptor and no environment
-     * to hand on. */
-    lua_createtable(L, 0, 3);
+     * the database's absolute path, and the descriptor this process reads
+     * the database through, which the child reads in place of opening the
+     * path again (core/startup.c's `cosmic_startup_database`). */
+    lua_createtable(L, 0, 4);
     lua_pushstring(L, physical);
     lua_setfield(L, -2, "path");
     lua_pushstring(L, artifact->logical_path);
     lua_setfield(L, -2, "database");
+    if (artifact->database_held) {
+      lua_pushinteger(L, artifact->database_fd);
+      lua_setfield(L, -2, "database_fd");
+    }
     set_cwd(L);
     return 1;
   }

@@ -52,6 +52,10 @@ end
 -- high, so they stay clear of any a caller hands it.
 local ARTIFACT_FD <const> = 254
 local CORE_FD <const> = 255
+-- The descriptor a relaunched core on a database sees that database as,
+-- and the variable that names it (core/startup.h).
+local DATABASE_FD <const> = 253
+local DATABASE_FD_NAME <const> = "COSMIC_PORTABLE_DATABASE_FD"
 
 local record Cached
   mut relaunch?: Proc.Relaunch
@@ -119,7 +123,14 @@ local function started(): Proc.Relaunch?, string
   if found == nil then return nil, trouble end
   local database = found.database
   if database ~= nil then
-    return { argv = { found.path, "--database", database }, env = {}, fds = {}, cwd = found.cwd }, ""
+    -- The descriptor this core reads its database through, which it
+    -- checked: the child reads that file and never opens the path again.
+    local held = found.database_fd
+    if held == nil then
+      return { argv = { found.path, "--database", database }, env = {}, fds = {}, cwd = found.cwd }, ""
+    end
+    return { argv = { found.path, "--database", database }, env = { [DATABASE_FD_NAME] = tostring(DATABASE_FD) },
+      fds = { [DATABASE_FD] = held }, cwd = found.cwd }, ""
   end
   if found.host == true then
     return { argv = { found.path }, env = {}, fds = {}, cwd = found.cwd }, ""
@@ -142,7 +153,9 @@ end
 --- is: `argv` is just its path, and `env` and `fds` are empty. A core run
 --- against a database (`core --database <path>`) is started again on that
 --- database: `argv` is the core, `--database` and the database's absolute
---- path, and `env` and `fds` are empty, so a child stays on it. Append the
+--- path, and `fds` hands the child the descriptor this process reads that
+--- database through, which `env` names, so a child stays on the file this
+--- process checked and never opens the path again. Append the
 --- child's own arguments to `argv`, add `env` to its environment, and pass
 --- `fds` to [`Child.start`]. Returns nil and a [`Failure`] when this
 --- process has no artifact to start again, or its executable or core

@@ -241,6 +241,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@field at string|nil the absolute name it is bound at in the child's root instead of its own, as `Unveil`'s `at` says (and not a name another bind is at); nil for its own, with a link there for a name it was given through
  * ---@field writable boolean|nil whether the child may change it; read-only otherwise
  * ---@field noexec boolean|nil whether the mount is noexec, so nothing there executes, nor maps executable, through any alias of it
+ * ---@field fd integer|nil a descriptor this process holds on the file, which the root binds in place of the file `path` names when the child starts, so what the child sees there is what this process opened (and may have checked), whatever the path names by then; `path` still says where it is placed. Not with `idmap`. The child copies it above its own descriptors, closed on exec, as it does each it hands
  * ---@field idmap boolean with `Sandbox`'s `user`, whether the mount is idmapped: the user and group that own the path -- and no other -- are the user and group the child runs as, so it reads and writes what only the owner may, and what it creates the owner owns on the host. Made by this process before the child's namespaces, so it needs CAP_SYS_ADMIN where the file system is mounted, Linux 5.12 and a file system that supports idmapped mounts (ext4, xfs, btrfs, tmpfs); a start that fails to make one fails with a message naming the path (`strict`)
  */
 
@@ -356,7 +357,8 @@ COSMIC_SYSCALL(exit_watch, 1);
  * ---@class Relaunch
  * ---@field path string the running core's own path, to execute
  * ---@field host boolean|nil true for a host program, which needs nothing but its path; the fields below are then absent
- * ---@field database string|nil the absolute path of the database a core started with `--database` runs against, which with `path` is all that is needed; the fields below are then absent
+ * ---@field database string|nil the absolute path of the database a core started with `--database` runs against, which with `path` and `database_fd` is all that is needed; the fields below are then absent
+ * ---@field database_fd integer|nil with `database`, this process's descriptor on that database, which it checked and reads through: hand it to the child as its database descriptor (COSMIC_PORTABLE_DATABASE_FD), so the child reads that file and never opens the path again
  * ---@field artifact string|nil the artifact's logical path, the core's `--artifact` argument
  * ---@field artifact_fd integer|nil this process's retained artifact descriptor, for the child's artifact descriptor
  * ---@field core_fd integer|nil a new descriptor on the running core, closed on exec, for the child's core descriptor
@@ -548,7 +550,7 @@ COSMIC_SYSCALL(promise_filter, 3);
  * ---@class Constants
  * ---@field UNVEIL_MAX integer the most paths a sandbox unveils, its reads and writes together
  * ---@field SIGNAL_STAMP_UNIT integer what a stamp counts each caught signal as, above the last one's number
- * ---@field SPAWN_PLACED_ABOVE integer how many descriptors `spawn` places above the highest it hands a child, besides a copy of each it hands
+ * ---@field SPAWN_PLACED_ABOVE integer how many descriptors `spawn` places above the highest it hands a child, besides a copy of each it hands and of each bind's `fd`
  * ---@field SEATBELT_PARAMETER_MAX integer the most parameters a `seatbelt` profile takes
  * ---@field PROMISE_CALLS_REVIEWED integer one past the highest system call number the promises' tables have been reviewed to: a call above it fails with ENOSYS
  * ---@field PROMISE_CALLS_HEADERS integer one past the highest number the headers this core was built with name, or 0 where they name no count: past PROMISE_CALLS_REVIEWED, they name calls no one has judged

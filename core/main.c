@@ -519,6 +519,8 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
               trouble);
       return 2;
     }
+    artifact.database_held = 1;
+    artifact.database_fd = database_fd;
   } else if (startup->kind != COSMIC_STARTUP_NATIVE) {
     db = open_artifact(self, artifact.fd,
                        (int64_t)artifact.portable.database_offset,

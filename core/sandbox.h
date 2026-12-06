@@ -124,6 +124,13 @@ struct spawn_plan {
   const int *unveiled_idmap;
   int *idmap_fds;
   int *idmap_failed;
+  /* Each path's descriptor, which the root binds in place of the path
+   * (a mount of /proc/self/fd/N), or -1; NULL where none has one. The
+   * child pins each above its own descriptors into `bind_fds` before it
+   * places any (core/sandbox_root.c's [`spawn_child`]), so no placing lands
+   * on one, and the copies close on exec. */
+  const int *unveiled_fd;
+  int *bind_fds;
   int unveil_count;
   const char *uid_map;
   const char *gid_map;
