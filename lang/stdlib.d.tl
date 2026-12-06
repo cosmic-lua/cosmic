@@ -399,9 +399,19 @@ do
       "restart"
     end
 
-    enum CollectGarbageSetValue
-      "setpause"
-      "setstepmul"
+    -- Lua 5.5's "param" option reads (and with a value, sets) one of the collector's parameters, and answers its value
+    -- before the call. 5.4's "setpause" and "setstepmul" are gone, and a mode takes no parameters.
+    enum CollectGarbageParamOption
+      "param"
+    end
+
+    enum CollectGarbageParam
+      "minormul"
+      "majorminor"
+      "minormajor"
+      "pause"
+      "stepmul"
+      "stepsize"
     end
 
     enum CollectGarbageStep
@@ -444,8 +454,8 @@ do
 
     collectgarbage: function(opt?: CollectGarbageCommand): number
     collectgarbage: function(opt: CollectGarbageStep, arg?: integer): boolean
-    collectgarbage: function(opt: CollectGarbageMode, pause?: integer, stepmul?: integer, stepsize?: integer): string
-    collectgarbage: function(opt: CollectGarbageSetValue, value: integer): number
+    collectgarbage: function(opt: CollectGarbageMode): string
+    collectgarbage: function(opt: CollectGarbageParamOption, param: CollectGarbageParam, value?: integer): integer
     collectgarbage: function(opt: CollectGarbageIsRunning): boolean
     collectgarbage: function(opt: string, arg?: number): (boolean | number | string)
 
