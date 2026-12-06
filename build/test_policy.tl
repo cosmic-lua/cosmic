@@ -32,12 +32,10 @@
 --- - `lua` and `standalone` say what the worker holds the processes of
 ---   its test to (a hold of the store, not of the sandbox) and need no
 ---   field.
-
--- TODO: let a worker hold itself with [`Sandbox.restrict`] to what its
--- module declares, with the runner's own reads (the store, the core, the
--- report) granted only to the start: today the worker is held from its
--- first instruction by the whole policy it is started under, which is all
--- that it and its test may reach.
+---
+--- A worker whose module does not declare `tool` then holds itself to
+--- this policy but for the runner's own reads, the store and the core,
+--- which only its start needed ([`build.test_hold`]).
 
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")

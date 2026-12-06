@@ -303,12 +303,16 @@ local function start_unheld(hold: test_hold.Hold): string
 end
 
 --- Holds this process, and all it starts, for good to the hold `text`
---- (`encode`) with `x` taken off this program ([`own_files`]), keeping open
---- `fds` above 2. The process must be one a policy started, with a pid
---- namespace of its own and, where the hold leaves sockets to the start,
---- a network namespace too.
+--- (`encode`), keeping open `fds` above 2. `x` is taken off this
+--- program's files ([`own_files`]), and a grant at one of them or at a
+--- path of `dropped` is left out whatever its letters: those are the
+--- runner's own reads, which only the start needed, and which the worker
+--- now reads through descriptors it holds. The process must be one a
+--- policy started, with a pid namespace of its own and, where the hold
+--- leaves sockets to the start, a network namespace too.
 --- @param text the hold, as `--hold` carries it
 --- @param fds the descriptors above 2 it keeps
+--- @param dropped the paths no longer granted, beside this program's files
 --- @return true, or false and why
 --- @return why, where it fails
 -- TODO: let build/confine_tool_test.tl declare `nests` alone,
@@ -322,7 +326,7 @@ end
 -- by exec -- once a ruleset can name a file by its contents: today a
 -- test that copies the program into its own directory runs it
 -- undeclared.
-function test_hold.restrict(text: string, fds: {integer}): boolean, string
+function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): boolean, string
   local hold, why = test_hold.decode(text)
   if hold == nil then return false, why end
   local unheld = start_unheld(hold)
@@ -330,6 +334,13 @@ function test_hold.restrict(text: string, fds: {integer}): boolean, string
     return false, "the start does not hold what the restriction leaves to it: " .. unheld
   end
   local own = test_hold.own_files()
+  local gone: mut {string:boolean} = {}
+  for _, path in ipairs(own) do
+    gone[path] = true
+  end
+  for _, path in ipairs(dropped or {}) do
+    gone[path] = true
+  end
   local grants: mut {process.Grant} = {}
   for _, grant in ipairs(test_hold.without(hold.paths, own)) do
     -- A grant left that runs one of this program's files would let the
@@ -341,7 +352,9 @@ function test_hold.restrict(text: string, fds: {integer}): boolean, string
         end
       end
     end
-    grants[#grants + 1] = { path = grant.path, access = grant.letters }
+    if gone[grant.path] ~= true then
+      grants[#grants + 1] = { path = grant.path, access = grant.letters }
+    end
   end
   local done, trouble = process.restrict_self({ grants = grants, promises = hold.promises,
     rlimits = hold.rlimits, sockets = hold.sockets, pids = true }, fds)
