@@ -279,7 +279,7 @@ local function apply_docs_marker_edit(tree: string)
   local lines = split_lines(Fixture.read(path))
   lines = insert_after(lines,
     TreeMarkers.docs_run.line,
-    { "  local _, _ = Fs.put(Fs.stdout, \"step8-docs-marker\\n\")" })
+    { "  local _, _ = log:say(\"step8-docs-marker\")" })
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end
 
