@@ -6,7 +6,7 @@ local Launch = require("ci.launch")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local Signal = require("cosmic.signal")
 local Shape = require("cosmic.shape")
 
@@ -284,7 +284,7 @@ local function trim(guard: Signal.Guard, request: CacheTrim.Request, env: {strin
     local after_bytes = file.after_bytes
     local before_bytes = file.before_bytes
     if before_bytes ~= nil and after_bytes ~= nil then
-      line = line .. "; " .. tostring(before_bytes) .. " -> " .. Plural.count(after_bytes, "byte")
+      line = line .. "; " .. tostring(before_bytes) .. " -> " .. String.counted(after_bytes, "byte")
     end
     lines[#lines + 1] = line .. "\n"
     if #file.removed_set_aside > 0 then

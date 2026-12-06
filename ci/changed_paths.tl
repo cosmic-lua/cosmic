@@ -30,7 +30,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Github = require("ci.github")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local Proc = require("cosmic.proc")
 local StepEnv = require("ci.step_env")
 
@@ -147,14 +147,14 @@ function ChangedPaths.changed_paths(env: {string:string}, host: Github.Host, git
   if listed:find("\n", 1, true) then return whole_tree("a path changed holds a line break") end
   local _, paths = listed:gsub("\0", "\n")
   if paths > limit then
-    return whole_tree(Plural.count(paths, "path") .. " changed, more than " .. tostring(limit))
+    return whole_tree(String.counted(paths, "path") .. " changed, more than " .. tostring(limit))
   end
   local written, _ = Fs.write(out, (listed:gsub("\0", "\n")))
   if not written then
     return whole_tree("could not write " .. out)
   end
   host.output("paths=" .. out)
-  host.print("the format check lays out the " .. Plural.count(paths, "path") .. " changed since " .. base)
+  host.print("the format check lays out the " .. String.counted(paths, "path") .. " changed since " .. base)
   local reached = ChangedPaths.reaching_fixtures(listed)
   if reached == nil then
     host.output("fixtures=skip")

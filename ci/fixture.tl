@@ -8,7 +8,7 @@ local Project = require("cosmic.project")
 local ArtifactRow = require("ci.artifact_row")
 local Sqlite = require("cosmic.sqlite")
 local Runner = require("ci.runner")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 -- Candidate scripts, applications, and decoder executions normally finish in
@@ -194,7 +194,7 @@ end
 
 function Fixture.small(path: string, limit: integer): string
   local size = assert(Fs.stat(path)).size
-  assert(size <= limit, path .. ": expected at most " .. Plural.count(limit, "byte") ..
+  assert(size <= limit, path .. ": expected at most " .. String.counted(limit, "byte") ..
       ", found " .. tostring(size))
   return Fixture.read(path)
 end

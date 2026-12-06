@@ -25,9 +25,9 @@
 --- gets no response fails the job.
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local Shape = require("cosmic.shape")
+local StepEnv = require("ci.step_env")
 
 local record ReleasePromote
   --- What `promote` needs to find the release and edit it.
@@ -150,16 +150,9 @@ end
 
 --- `driver.tl release-promote`.
 function ReleasePromote.command(argv: {string}, context?: ReleasePromote.Context): integer
-  local ran, answer = pcall(function(): string
-    assert(argv[1] == nil, "usage: driver.tl release-promote")
+  return StepEnv.run_command("release-promote", argv, function(): string
     return ReleasePromote.promote(context or ReleasePromote.context(Env.all()))
   end)
-  if not ran then
-    local _, _ = Fs.put(Fs.stderr, "release-promote: " .. tostring(answer) .. "\n")
-    return 1
-  end
-  assert(Fs.put(Fs.stdout, tostring(answer) .. "\n"))
-  return 0
 end
 
 return ReleasePromote

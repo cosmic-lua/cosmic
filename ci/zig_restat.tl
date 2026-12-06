@@ -32,7 +32,7 @@
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local Maps = require("ci.maps")
 local ZigPrune = require("ci.zig_prune")
 local sys = require("cosmic.sys")
@@ -193,10 +193,10 @@ function ZigRestat.command(project: string, shared: string?, root: string,
   if result == nil then
     return { code = 0, out = "", err = "zig-restat: left as restored: " .. trouble .. "\n" }
   end
-  return { code = 0, out = "zig-restat: " .. Plural.count(result.records, "file") .. " listed: " ..
+  return { code = 0, out = "zig-restat: " .. String.counted(result.records, "file") .. " listed: " ..
       tostring(result.adopted) .. " given their new inode, " .. tostring(result.rehashed) ..
       " re-hashed and taken, " .. tostring(result.left) .. " left; " ..
-      Plural.count(result.manifests, "manifest") .. " rewritten\n", err = "" }
+      String.counted(result.manifests, "manifest") .. " rewritten\n", err = "" }
 end
 
 --- [`ZigRestat.command`] for the tree at `root`, asking its `bin/zig

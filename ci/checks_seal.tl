@@ -15,7 +15,7 @@
 --- with no row, or no such table, is refused: a save of it would be the
 --- newest, and the next runs would check from cold.
 local Fs = require("cosmic.fs")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
 
 local record ChecksSeal
@@ -72,8 +72,8 @@ function ChecksSeal.seal(path: string, since_s?: integer): ChecksSeal.Said
   end
   local stat, _ = Fs.stat(path)
   local bytes = if stat ~= nil then stat.size else 0 end
-  return { code = 0, out = "checks-seal: " .. path .. ": " .. Plural.count(rows, "row") .. ", " ..
-      Plural.count(bytes, "byte") .. "\n", err = "" }
+  return { code = 0, out = "checks-seal: " .. path .. ": " .. String.counted(rows, "row") .. ", " ..
+      String.counted(bytes, "byte") .. "\n", err = "" }
 end
 
 --- `driver.tl checks-seal PATH [SINCE]`.

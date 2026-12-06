@@ -40,7 +40,7 @@ local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 
 --- A list of names, kept where it can be added to as the plan is made.
 local record Names
@@ -413,9 +413,9 @@ function ZigPrune.command(env: {string:string}): ZigPrune.Command
   if not ok then
     return { code = 0, out = "", err = "zig-prune: stopped: " .. apply_trouble .. "\n" }
   end
-  return { code = 0, out = "zig-prune: removed " .. Plural.count(#plan.manifests, "manifest") .. " of " ..
-      tostring(plan.manifests_seen) .. " and " .. Plural.count(#plan.outputs, "output") .. " of " ..
-      tostring(plan.outputs_seen) .. " (" .. Plural.count(plan.orphans, "orphan") .. ", " ..
+  return { code = 0, out = "zig-prune: removed " .. String.counted(#plan.manifests, "manifest") .. " of " ..
+      tostring(plan.manifests_seen) .. " and " .. String.counted(#plan.outputs, "output") .. " of " ..
+      tostring(plan.outputs_seen) .. " (" .. String.counted(plan.orphans, "orphan") .. ", " ..
       tostring(plan.orphans_kept) .. " kept)\n", err = "" }
 end
 
