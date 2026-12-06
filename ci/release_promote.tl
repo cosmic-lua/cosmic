@@ -1,0 +1,165 @@
+--- What promote.yml's `promote` job does each Monday (`driver.tl
+--- release-promote`): it makes the newest `<YYYYMMDD>-<commit>`
+--- prerelease the repository's latest release, so a reader of
+--- `releases/latest` (and the releases page's "Latest" badge) gets the
+--- newest prerelease of that day.
+---
+--- The candidates are the releases on the first page of 100 that
+--- prerelease.yml's `publish` makes: a tag of the UTC day of its commit
+--- and the commit's 40 hex digits, published (a draft is a prerelease
+--- still being uploaded, or one a run gave up on), holding exactly the
+--- three assets `cosmic`, `SHA256SUMS` and `source.json`, each uploaded.
+--- `publish` makes a release only from a ci run on main that tested all
+--- four legs and passed, so a candidate is a green one; a run still going
+--- has no release yet, and the newest published one is taken. The newest
+--- candidate is the one of the latest day, and of a day's the one
+--- published last. Where it is a prerelease, it is edited to no longer be
+--- one and to be the latest release, and `releases/latest` is read back to
+--- check it is. Where it is no prerelease, an earlier promotion made it
+--- one, and nothing is done. Where there is no candidate, nothing is done.
+---
+--- With DRY_RUN=true it says what it would promote and edits nothing.
+---
+--- It reads REPOSITORY and DRY_RUN from its environment, with the client
+--- GH_TOKEN makes. A missing input, a request GitHub refuses or one that
+--- gets no response fails the job.
+local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local GithubApi = require("ci.github_api")
+local Shape = require("cosmic.shape")
+
+local record ReleasePromote
+  --- What `promote` needs to find the release and edit it.
+  record Context
+    client: GithubApi.Client
+    repository: string
+    --- Whether to say what would be promoted and edit nothing.
+    dry_run: boolean
+    --- Waits between reads of `releases/latest`, in nanoseconds;
+    --- [`Clock.sleep`] where nil. A test passes one that returns at once.
+    sleep?: function(ns: integer)
+  end
+end
+
+--- What `promote` reads of an asset and a release in a `.../releases` response.
+local record AssetItem
+  name: string
+  state?: string
+end
+local record ReleaseItem
+  id: integer
+  tag_name: string
+  draft: boolean
+  prerelease: boolean
+  published_at?: string
+  assets: {AssetItem}
+end
+local RELEASE <const> = Shape.record_of("ReleaseItem")
+
+--- The assets a published prerelease holds, and no others.
+local required_assets <const>: {string:boolean} = { cosmic = true, SHA256SUMS = true, ["source.json"] = true }
+
+--- The UTC day `tag` names, where it is `<YYYYMMDD>-<40 lowercase hex>`; nil otherwise.
+function ReleasePromote.tag_day(tag: string): string?
+  local day, commit = tag:match("^(%d%d%d%d%d%d%d%d)%-(%x+)$")
+  if day == nil or commit == nil or #commit ~= 40 or commit:find("[A-F]") ~= nil then return nil end
+  return day
+end
+
+--- Whether `release` is one `publish` made and finished: a tag of its
+--- form, published, holding the three assets and no others, each uploaded.
+local function finished(release: ReleaseItem): boolean
+  if release.draft or release.published_at == nil or ReleasePromote.tag_day(release.tag_name) == nil then
+    return false
+  end
+  if #release.assets ~= 3 then return false end
+  local seen: mut {string:boolean} = {}
+  for _, asset in ipairs(release.assets) do
+    if required_assets[asset.name] ~= true or seen[asset.name] == true then return false end
+    if asset.state ~= nil and asset.state ~= "uploaded" then return false end
+    seen[asset.name] = true
+  end
+  return true
+end
+
+--- Whether `a` is newer than `b`: of a later day, or of the same day and
+--- published later (RFC 3339 UTC times compare as strings).
+local function newer(a: ReleaseItem, b: ReleaseItem): boolean
+  local a_day, b_day = ReleasePromote.tag_day(a.tag_name) or "", ReleasePromote.tag_day(b.tag_name) or ""
+  if a_day ~= b_day then return a_day > b_day end
+  return (a.published_at or "") > (b.published_at or "")
+end
+
+--- The newest finished release on the first page of the releases list,
+--- prerelease or not; nil where there is none.
+local function newest(c: ReleasePromote.Context): ReleaseItem?
+  local text = assert(GithubApi.get(c.client, "repos/" .. c.repository .. "/releases?per_page=100"))
+  local releases = assert(Shape.decode_into(text, Shape.list(RELEASE.spec)))
+  local best: ReleaseItem? = nil
+  for _, release in ipairs(releases) do
+    if finished(release) and (best == nil or newer(release, best)) then best = release end
+  end
+  return best
+end
+
+--- What `releases/latest` is read for: its tag.
+local record LatestItem
+  tag_name: string
+end
+local LATEST <const> = Shape.record_of("LatestItem")
+
+--- Promotes the newest prerelease, and says what it did, for the log.
+function ReleasePromote.promote(c: ReleasePromote.Context): string
+  local release = newest(c)
+  if release == nil then
+    return "no published prerelease on the first page of releases: nothing to do"
+  end
+  local tag = release.tag_name
+  if not release.prerelease then
+    return tag .. " is the newest release and no prerelease: nothing to do"
+  end
+  if c.dry_run then
+    return tag .. " is the newest prerelease: a run without DRY_RUN would promote it"
+  end
+  local path = "repos/" .. c.repository .. "/releases/" .. tostring(release.id)
+  assert(GithubApi.object(c.client, "PATCH", path, { prerelease = false, make_latest = "true" }))
+  -- GitHub may serve the earlier latest release for a moment after the
+  -- edit, so it is read up to three times, five seconds apart.
+  local seen = ""
+  for attempt = 1, 3 do
+    if attempt > 1 then
+      local wait = c.sleep
+      if wait ~= nil then wait(Clock.seconds(5)) else assert(Clock.sleep(Clock.seconds(5))) end
+    end
+    local latest_text = assert(GithubApi.get(c.client, "repos/" .. c.repository .. "/releases/latest"))
+    seen = assert(LATEST:decode_into(latest_text)).tag_name
+    if seen == tag then return tag .. " is promoted: it is the latest release" end
+  end
+  error("promoted " .. tag .. ", but the latest release is " .. seen, 0)
+end
+
+--- The context the job's environment `env` gives.
+function ReleasePromote.context(env: {string:string}): ReleasePromote.Context
+  local repository = env["REPOSITORY"] or ""
+  assert(repository ~= "", "REPOSITORY is not set")
+  local dry = env["DRY_RUN"] or ""
+  assert(dry == "" or dry == "true" or dry == "false", "DRY_RUN is " .. dry .. ", not true or false")
+  return { client = assert(GithubApi.live(env)), repository = repository, dry_run = dry == "true" }
+end
+
+--- `driver.tl release-promote`.
+function ReleasePromote.command(argv: {string}, context?: ReleasePromote.Context): integer
+  local ran, answer = pcall(function(): string
+    assert(argv[1] == nil, "usage: driver.tl release-promote")
+    return ReleasePromote.promote(context or ReleasePromote.context(Env.all()))
+  end)
+  if not ran then
+    local _, _ = Fs.put(Fs.stderr, "release-promote: " .. tostring(answer) .. "\n")
+    return 1
+  end
+  assert(Fs.put(Fs.stdout, tostring(answer) .. "\n"))
+  return 0
+end
+
+return ReleasePromote

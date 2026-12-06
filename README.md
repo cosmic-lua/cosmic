@@ -33,8 +33,8 @@ runs on every target, `cosmic build` needs every release core.
 
 cosmic publishes a prerelease for most commits on main after CI passes
 on them. A commit has none when its run was cancelled or GitHub did not
-let the job tag it. There are no version numbers and no `latest`: a
-release is promoted by hand. Pick a release
+let the job tag it. There are no version numbers. Each Monday the newest
+prerelease is promoted to the latest release (`releases/latest`). Pick a release
 from the [releases page](https://github.com/cosmic-lua/cosmic/releases)
 or with
 

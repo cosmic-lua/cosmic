@@ -161,6 +161,18 @@ local function test_a_dated_release_prints_as_a_pin()
   assert(tostring(ran.asked[3]):find("/releases/tags/20261018-" .. newest, 1, true) ~= nil, tostring(ran.asked[3]))
 end
 
+--- A release promote.yml made the latest is no prerelease, and is found
+--- as a prerelease is.
+local function test_a_promoted_release_is_found()
+  local ran = run({}, {
+    refs(dated(newest), older), history(newest, older),
+    ok(string.format('{"tag_name":"%s","draft":false,"prerelease":false,"published_at":"%s","assets":%s}',
+      dated(newest), "2026-10-18T10:00:00Z", all_assets)),
+    sums(), source(newest) })
+  assert(ran.code == 0, ran.err)
+  assert(ran.out == release.pin_text(dated(newest), newest, digest), ran.out)
+end
+
 --- Both forms are listed together, newest first, and a commit tagged in
 --- both is asked for under each. Tags of neither form are not releases.
 local function test_both_tag_forms_are_found_and_other_tags_are_not()
@@ -272,8 +284,8 @@ local function test_until_takes_the_latest_published_at_or_before()
 end
 
 --- An untagged commit is not asked for, and a tagged one whose release
---- is gone (404), a draft, or unlike a published prerelease is passed
---- over.
+--- is gone (404), a draft, or unlike a published release (an asset
+--- missing, or one more) is passed over.
 local function test_history_passes_over_commits_without_a_usable_release()
   local untagged = string.rep("9", 40)
   local gone = "ab" .. string.rep("e", 38)
@@ -281,8 +293,7 @@ local function test_history_passes_over_commits_without_a_usable_release()
   local ran = run({}, {
     refs(newest, gone, draft, oldest, older),
     history(untagged, newest, gone, draft, oldest, older),
-    ok(string.format('{"tag_name":"next-%s","draft":false,"prerelease":false,"published_at":"%s","assets":%s}',
-      newest, "2026-10-18T10:00:00Z", all_assets)),
+    ok(entry(newest, "2026-10-18T10:00:00Z", false, '[{"name":"cosmic"},{"name":"SHA256SUMS"}]')),
     reply("404 Not Found", "{}"),
     ok(entry(draft, "2026-10-18T09:30:00Z", true)),
     ok(entry(oldest, "2026-10-18T09:00:00Z", false,
