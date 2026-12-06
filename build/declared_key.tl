@@ -1163,7 +1163,10 @@ end
 --- `avx512vl`, `avx512_vnni`, `avx_vnni`). AWS-LC and core/vector.c both
 --- keep an AVX or AVX-512 bit only where the system saves that state:
 --- `osxsave` (cpuid's OSXSAVE), `xcr0_ymm` and `xcr0_zmm` (XCR0's AVX
---- and AVX-512 state) name what they test. Then simdutf's base64 kernels
+--- and AVX-512 state) name what they test. AWS-LC also takes some
+--- code only on an Intel processor (`genuine_intel`, cpuid's vendor) and
+--- by cpuid's XSAVE bit (`xsave`), which turns ADX off and picks
+--- ChaCha20's Silvermont path. Then simdutf's base64 kernels
 --- (Haswell's by `avx2`, `bmi1` and `bmi2`; Ice Lake's by those with
 --- `avx512bw`, `avx512cd`, `avx512vl`, `avx512_vbmi2` and
 --- `avx512_vpopcntdq`). No Linux core links a libm that
@@ -1185,8 +1188,8 @@ local dispatched: {string:{string:boolean}} = {
   x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
     avx512_vnni = true, avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512dq = true,
     avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
-    osxsave = true, pclmulqdq = true, sha_ni = true, ssse3 = true, sse4_1 = true, vaes = true, vpclmulqdq = true,
-    xcr0_ymm = true, xcr0_zmm = true },
+    genuine_intel = true, osxsave = true, pclmulqdq = true, sha_ni = true, ssse3 = true, sse4_1 = true, vaes = true,
+    vpclmulqdq = true, xcr0_ymm = true, xcr0_zmm = true, xsave = true },
   aarch64 = { asimd = true, aes = true, pmull = true, crc32 = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
 }
