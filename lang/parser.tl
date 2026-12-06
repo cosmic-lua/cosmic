@@ -649,9 +649,7 @@ local function doc_of(index: integer): {Lexer.Comment}
   return doc
 end
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 local parse_expression: function(): Ast.Exp
 local parse_prefix: function(): Ast.Exp

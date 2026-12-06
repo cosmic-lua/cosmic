@@ -28,3 +28,20 @@ local function test_a_type_whose_returns_do_not_fit_or_that_is_no_function_is_cu
   check("{string: integer}", 8, "{stri...")
   check("function(path: string, mode: integer): string", 2, "")
 end
+
+local function test_distance_counts_edits_up_to_its_limit_and_one_past_it_beyond()
+  assert(NearNames.distance("fz", "fs", 2) == 1)
+  assert(NearNames.distance("kitten", "sitting", 3) == 3)
+  -- past the limit, by length or by a row whose least is over it, the answer is the limit and one
+  assert(NearNames.distance("kitten", "sitting", 2) == 3)
+  assert(NearNames.distance("a", "abcdef", 2) == 3)
+  assert(NearNames.distance("abcd", "wxyz", 1) == 2)
+  assert(NearNames.distance("", "", 0) == 0)
+  assert(NearNames.distance("", "ab", 2) == 2)
+end
+
+local function test_allowed_grows_with_the_length_of_the_name()
+  assert(NearNames.allowed("ab") == 0)
+  assert(NearNames.allowed("abcde") == 1)
+  assert(NearNames.allowed("read_file") == 2)
+end

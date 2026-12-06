@@ -33,9 +33,7 @@ local record Walk
   ids: mut {integer: boolean}
 end
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 --- Records the first problem of the node `node` and of what is below it.
 local function walk(node: Ast.Node, parent: Ast.Node, state: Walk)

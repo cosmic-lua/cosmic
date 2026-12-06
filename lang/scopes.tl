@@ -54,6 +54,7 @@
 
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local NearNames = require("lang.near_names")
 
 local record Scopes
   --- What introduced a binding.
@@ -366,9 +367,7 @@ local S: State = { -- checked: literal_missing
   enclosing = {}, nested_types = {},
 }
 
-local function base_of(node: Ast.Node): Ast.Base
-  return node
-end
+local base_of <const> = Ast.base
 
 local function reset(tokens: Lexer.Tokens, name: string, declared: {string: Scopes.Global})
   S.tokens, S.filename, S.declared = tokens, name, declared
@@ -467,57 +466,12 @@ local function lookup(name: string): Scopes.Var?
   return stack[#stack]
 end
 
--- Edit distance --------------------------------------------------------------
-
--- The edit distance between `a` and `b` if it is at most `limit`, else `limit + 1`.
-local function distance(a: string, b: string, limit: integer): integer
-  local la, lb = #a, #b
-  if la - lb > limit or lb - la > limit then
-    return limit + 1
-  end
-  local previous: mut {integer: integer} = {}
-  for j = 0, lb do
-    previous[j] = j
-  end
-  for i = 1, la do
-    local row: mut {integer: integer} = { [0] = i }
-    local least = i
-    local ca = a:byte(i)
-    for j = 1, lb do
-      local cost = if ca == b:byte(j) then 0 else 1 end
-      local best = previous[j - 1] + cost -- checked: nil_not_allowed
-      local up = previous[j] + 1 -- checked: nil_not_allowed
-      if up < best then best = up end
-      local left = row[j - 1] + 1 -- checked: nil_not_allowed
-      if left < best then best = left end
-      row[j] = best
-      if best < least then least = best end
-    end
-    if least > limit then
-      return limit + 1
-    end
-    previous = row
-  end
-  return previous[lb] -- checked: index_may_be_nil
-end
-
--- How far from a name another may be to be taken for what was meant.
-local function allowed(name: string): integer
-  local n = #name
-  if n <= 2 then
-    return 0
-  elseif n <= 5 then
-    return 1
-  end
-  return 2
-end
-
 -- Whether `other` is near enough to `name` to be what was meant.
 local function near(name: string, other: string, limit: integer): integer
   if other == name then
     return limit + 1
   end
-  local d = distance(name, other, limit)
+  local d = NearNames.distance(name, other, limit)
   if d > limit and other:lower() == name:lower() then
     return 1
   end
@@ -558,7 +512,7 @@ local function nearest(name: string, types: boolean): string, Scopes.Place?
     return "", nil
   end
   S.guessed = S.guessed + 1
-  local limit = allowed(name)
+  local limit = NearNames.allowed(name)
   local best, best_distance = "", limit + 1
   local best_at: Scopes.Place? = nil
   local seen: mut {string: boolean} = {}

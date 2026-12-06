@@ -8,6 +8,7 @@ local Flow = require("lang.flow")
 local Generics = require("lang.generics")
 local Lexer = require("lang.lexer")
 local LoadOrder = require("lang.load_order")
+local NearNames = require("lang.near_names")
 local Relation = require("lang.relation")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
@@ -698,37 +699,11 @@ end
 
 --- The name of `names` nearest to `name`, within an edit or two, or "".
 function Context.nearest(name: string, names: {string}): string
-  --- How far apart two names are, up to `limit`: `limit + 1` for more.
-  local function distance(a: string, b: string, limit: integer): integer
-    local la, lb = #a, #b
-    if la - lb > limit or lb - la > limit then
-      return limit + 1
-    end
-    local previous: mut {integer: integer} = {}
-    for j = 0, lb do
-      previous[j] = j
-    end
-    for i = 1, la do
-      local row: mut {integer: integer} = { [0] = i }
-      local least = i
-      for j = 1, lb do
-        local cost = if a:byte(i) == b:byte(j) then 0 else 1 end
-        local best = math.min(previous[j - 1] + cost, previous[j] + 1, row[j - 1] + 1) -- checked: nil_not_allowed*3
-        row[j] = best
-        least = math.min(least, best)
-      end
-      if least > limit then
-        return limit + 1
-      end
-      previous = row
-    end
-    return previous[lb] -- checked: index_may_be_nil
-  end
-  local limit = if #name <= 2 then 0 elseif #name <= 5 then 1 else 2 end
+  local limit = NearNames.allowed(name)
   local best, found = limit + 1, ""
   for _, other in ipairs(names) do
     if other ~= name then
-      local d = distance(name, other, limit)
+      local d = NearNames.distance(name, other, limit)
       if d < best or (d == best and found ~= "" and other < found) then
         best, found = d, other
       end
