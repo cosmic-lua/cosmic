@@ -85,9 +85,10 @@
 --- https.
 ---
 --- It prints no summary: its output is data for a pipe. Exits 0 when it
---- did what was asked, 1 when it could not (no connection, no matching
---- release, a release that fails verification), 2 for a command line it
---- refused, 5 for a write to standard output that failed.
+--- did what was asked; 1 when the releases could not be listed, none
+--- matches, or one fails verification; 2 for a command line it refused;
+--- 5 when a file of the release could not be fetched, or a file or its
+--- output could not be written.
 ---
 --- The repository is cosmic-lua/cosmic, fixed: a fork's releases are
 --- not the ones the pin and bin/cosmic-bootstrap name.
@@ -169,6 +170,12 @@ local max_small <const> = 65536
 --- The most a binary written in place is held to in memory, while its
 --- digest is checked: many times a release's size.
 local max_binary <const> = 256 * 1024 * 1024
+
+--- Why a download stops, and the exit code the run stops with.
+local record Miss
+  code: integer
+  why: string
+end
 
 --- One asset of a release, as the API lists it.
 local record Asset
@@ -296,6 +303,10 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local function fail(why: string): integer
     complain(why)
     return bare.failed
+  end
+  local function undone(why: string): integer
+    complain(why)
+    return bare.undone
   end
   local function getenv(name: string): string
     local env = to.env
@@ -617,10 +628,14 @@ function verb.run(argv: {string}, io?: verb.Io): integer
         " and " .. second.commit .. "; give more of it")
   end
 
-  local function small(name: string): string?, string
+  --- The release's file `name`, whole, or nil and a [`Miss`]: [`bare.undone`] when it could not be
+  --- fetched, [`bare.failed`] when it is larger than a release's own file can be.
+  local function small(name: string): string?, Miss
     local url = assets_url .. release.tag .. "/" .. name
     local response, open_trouble = Http.open(url, opening())
-    if response == nil then return nil, url .. ": " .. tostring(open_trouble) end
+    if response == nil then
+      return nil, { code = bare.undone, why = url .. ": " .. tostring(open_trouble) }
+    end
     local body, read_trouble: string?, string = nil, ""
     if response.status >= 200 and response.status < 300 then
       -- One byte past the cap tells a body at it from one over it.
@@ -629,21 +644,27 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     local _, _ = response:close()
     if response.status < 200 or response.status >= 300 then
-      return nil, url .. ": HTTP " .. tostring(response.status)
+      return nil, { code = bare.undone, why = url .. ": HTTP " .. tostring(response.status) }
     end
-    if body == nil then return nil, url .. ": " .. read_trouble end
+    if body == nil then return nil, { code = bare.undone, why = url .. ": " .. read_trouble } end
     if #body > max_small then
-      return nil, url .. ": more than " .. plural.count(max_small, "byte")
+      return nil, { code = bare.failed, why = url .. ": more than " .. plural.count(max_small, "byte") }
     end
-    return body, ""
+    return body, { code = bare.ok, why = "" }
   end
-  local sums, sums_trouble = small("SHA256SUMS")
-  if sums == nil then return fail(sums_trouble) end
+  local sums, sums_miss = small("SHA256SUMS")
+  if sums == nil then
+    complain(sums_miss.why)
+    return sums_miss.code
+  end
   local summed, digest_trouble = verb.sums_digest(sums)
   if summed == nil then return fail(release.tag .. ": " .. digest_trouble) end
   local digest: string = summed
-  local source_text, source_trouble = small("source.json")
-  if source_text == nil then return fail(source_trouble) end
+  local source_text, source_miss = small("source.json")
+  if source_text == nil then
+    complain(source_miss.why)
+    return source_miss.code
+  end
   local source, decode_trouble = Shape.decode_into(source_text, SOURCE.spec)
   if source == nil then
     return fail(release.tag .. ": source.json is no source record: " .. decode_trouble)
@@ -665,28 +686,30 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
 
   local binary = assets_url .. release.tag .. "/cosmic"
-  local function download_until(path: string, cancelled: function(): boolean): boolean, string
+  local function download_until(path: string, cancelled: function(): boolean): Miss?
     local done, failed = Http.download(binary, path, downloading(digest, cancelled))
     if done then
       local changed, mode_why = Fs.chmod(path, 0x1ed)
-      if not changed then return false, tostring(mode_why) end
-      return true, ""
+      if not changed then return { code = bare.undone, why = tostring(mode_why) } end
+      return nil
     end
     local status = failed.code
     if failed.kind == "library" and status ~= nil then
-      return false, binary .. ": HTTP " .. tostring(status)
+      return { code = bare.undone, why = binary .. ": HTTP " .. tostring(status) }
     end
     if failed.kind == "mismatch" then
-      return false, binary .. ": " .. failed.message
+      return { code = bare.failed, why = binary .. ": " .. failed.message }
     end
-    return false, binary .. ": " .. tostring(failed)
+    return { code = bare.undone, why = binary .. ": " .. tostring(failed) }
   end
   --- Downloads the binary to `path`, renamed into place once verified.
   --- Held for the download and closed however it leaves, a guard ends it
   --- on SIGINT or SIGTERM with no temporary file left, and closing it
   --- delivers the signal again, so the process still dies of it. A guard
-  --- that cannot be had leaves the download uninterruptible.
-  local function download(path: string): boolean, string
+  --- that cannot be had leaves the download uninterruptible. Nil when it
+  --- is in place, else a [`Miss`]: [`bare.failed`] for a binary that does
+  --- not match its digest, [`bare.undone`] for any other failure.
+  local function download(path: string): Miss?
     local held, _ = Signal.guard()
     if held == nil then return download_until(path, never) end
     local guard <close> = held
@@ -697,7 +720,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local in_place = false
   if target ~= nil then
     local looked, look_trouble = Fs.in_place(target)
-    if looked == nil then return fail(tostring(look_trouble)) end
+    if looked == nil then return undone(tostring(look_trouble)) end
     in_place = looked
   end
   if target ~= nil and in_place then
@@ -706,14 +729,14 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     -- would put a regular file where it was. Nothing reaches it until
     -- the whole binary is in memory and matches its digest.
     local response, open_trouble = Http.open(binary, opening())
-    if response == nil then return fail(binary .. ": " .. tostring(open_trouble)) end
+    if response == nil then return undone(binary .. ": " .. tostring(open_trouble)) end
     if response.status < 200 or response.status >= 300 then
       local _, _ = response:close()
-      return fail(binary .. ": HTTP " .. tostring(response.status))
+      return undone(binary .. ": HTTP " .. tostring(response.status))
     end
     local body, read_trouble = Stream.read_all(Stream.limit(response, max_binary + 1))
     local _, _ = response:close()
-    if body == nil then return fail(binary .. ": " .. tostring(read_trouble)) end
+    if body == nil then return undone(binary .. ": " .. tostring(read_trouble)) end
     if #body > max_binary then
       return fail(binary .. ": more than " .. plural.count(max_binary, "byte"))
     end
@@ -723,27 +746,33 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     -- 0755 where the target turned into a file since the look.
     local ok, write_trouble = Fs.write_output(target, body, 0x1ed)
-    if not ok then return fail(tostring(write_trouble)) end
+    if not ok then return undone(tostring(write_trouble)) end
   elseif target ~= nil then
-    local ok, download_trouble = download(target)
-    if not ok then return fail(download_trouble) end
+    local miss = download(target)
+    if miss ~= nil then
+      complain(miss.why)
+      return miss.code
+    end
   elseif to_cache then
     local dir, dir_trouble = Fs.cache_dir("bootstrap", { environment = to.env })
-    if dir == nil then return fail(tostring(dir_trouble)) end
+    if dir == nil then return undone(tostring(dir_trouble)) end
     local path = dir .. "/cosmic-" .. digest
     local have, _ = Fs.read(path)
     if have == nil or Hash.hex_sha256(have) ~= digest then
-      local ok, download_trouble = download(path)
-      if not ok then return fail(download_trouble) end
+      local miss = download(path)
+      if miss ~= nil then
+        complain(miss.why)
+        return miss.code
+      end
     else
       local ok, chmod_trouble = Fs.chmod(path, 0x1ed)
-      if not ok then return fail(tostring(chmod_trouble)) end
+      if not ok then return undone(tostring(chmod_trouble)) end
     end
     kept = path
   else
     -- Only the pin is kept, so the bytes are hashed as they arrive.
     local response, open_trouble = Http.open(binary, opening())
-    if response == nil then return fail(binary .. ": " .. tostring(open_trouble)) end
+    if response == nil then return undone(binary .. ": " .. tostring(open_trouble)) end
     local hashing = assert(Stream.hashing("sha256"))
     local copied, copy_trouble: integer?, string = nil, ""
     if response.status >= 200 and response.status < 300 then
@@ -752,9 +781,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     local _, _ = response:close()
     if response.status < 200 or response.status >= 300 then
-      return fail(binary .. ": HTTP " .. tostring(response.status))
+      return undone(binary .. ": HTTP " .. tostring(response.status))
     end
-    if copied == nil then return fail(binary .. ": " .. copy_trouble) end
+    if copied == nil then return undone(binary .. ": " .. copy_trouble) end
     local got = Codec.hex((assert(hashing:digest())))
     if got ~= digest then
       return fail(binary .. ": sha256 mismatch: want " .. digest .. ", got " .. got)
@@ -766,11 +795,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     if status ~= bare.ok then return status end
   elseif pin ~= nil then
     local ok, write_trouble = Fs.write_output(pin, verb.pin_text(release.tag, release.commit, digest))
-    if not ok then return fail(tostring(write_trouble)) end
+    if not ok then return undone(tostring(write_trouble)) end
   end
   if launcher ~= nil and launcher_text ~= nil then
     local ok, write_trouble = Fs.write(launcher, launcher_text, 0x1ed)
-    if not ok then return fail(tostring(write_trouble)) end
+    if not ok then return undone(tostring(write_trouble)) end
   end
   if kept ~= nil then return written(to.out(kept .. "\n")) end
   return bare.ok
@@ -787,7 +816,9 @@ verb.spec = {
   bare = true,
   takes = "the criteria a release must meet",
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..
-    "did what was asked, 1 when it could not, 2 for a command line it refused, 5 when its output could not be written.",
+    "did what was asked, 1 when the releases could not be listed, none matches or one fails verification, 2 " ..
+    "for a command line it refused, 5 when a file of the release could not be fetched or a file or its output " ..
+    "could not be written.",
   passthrough = "every case reaches GitHub's API, so cmd/cosmic/release_test.tl holds it over a scripted transport",
 }
 

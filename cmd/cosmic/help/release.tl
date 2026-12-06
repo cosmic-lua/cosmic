@@ -56,9 +56,10 @@
 --- redirect must stay on https.
 ---
 --- It prints no summary. It exits 0 when it did what was asked. It exits
---- 1 when it could not: no connection, no matching release, or a release
---- that fails verification. It exits 2 for a command line that it
---- refused, and 5 when its output could not be written.
+--- 1 when the releases could not be listed, none matches, or one fails
+--- verification. It exits 2 for a command line that it refused, and 5 when
+--- a file of the release could not be fetched, or a file or its output
+--- could not be written.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -20,7 +20,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local complain = bare.complainer("cache", to.err)
   local function refuse(why: string): integer
     complain(why .. "; " .. Flags.usage(Verb, "cosmic cache", { argv[2] or "", argv[3] or "" }))
-    return 2
+    return bare.refused
   end
   if argv[2] ~= "trim" then return refuse("give the trim operation") end
   local family = argv[3]
@@ -91,14 +91,14 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     if fresh ~= nil then lines[#lines + 1] = "fresh " .. tostring(fresh) end
     output = table.concat(lines, "\n") .. "\n"
   end
-  if not bare.delivered(complain, to.out(output)) then return 1 end
-  return if complete then 0 else 1 end
+  if not bare.delivered(complain, to.out(output)) then return bare.undone end
+  return if complete then bare.ok else bare.failed end
 end
 
 verb.spec = {
   name = "cache", run = verb.run, bare = true,
   takes = "trim, compiles or verdicts, and explicit absolute cache paths",
-  exits = "`cache` prints maintenance results, or one JSON report, and exits 0 when complete, 1 when incomplete, and 2 for an invalid command line.",
+  exits = "`cache` prints maintenance results, or one JSON report, and exits 0 when complete, 1 when incomplete, 2 for an invalid command line, and 5 when its output could not be written.",
   passthrough = "its report is data for CI; exit status says whether maintenance completed (cmd/cosmic/cache_test.tl)",
   guide = "none: shared-cache maintenance for CI, independent of a candidate project",
   tests = { "cmd.cosmic.cache_test", "cmd.cosmic.cache_tool_test" },

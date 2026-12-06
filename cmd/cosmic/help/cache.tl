@@ -11,8 +11,8 @@
 --- and the fresh compile count when requested and established.
 --- Writers must remain stopped through maintenance and the caller's save.
 --- An incomplete WAL checkpoint, read or write suppresses the save digest.
---- Exit 0 means complete, 1 incomplete maintenance, and 2 a refused command
---- line. Diagnostics go to stderr; no summary is printed.
+--- Exit 0 means complete, 1 incomplete maintenance, 2 a refused command
+--- line, and 5 output that could not be written. Diagnostics go to stderr; no summary is printed.
 --- @public
 
 local Flags = require("cosmic.flags")

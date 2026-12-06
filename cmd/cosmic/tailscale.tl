@@ -55,10 +55,11 @@
 --- that are not UTF-8 written as `\xHH`; `--json` writes each of those
 --- characters as a `\uXXXX` escape.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a daemon that
---- could not be asked or refused, a node that is not running, or an
---- address or name no node has, 2 a command
---- line it refuses, 5 a write that failed. Complaints go to standard error as
+--- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a node that is
+--- not running, an address or name no node has, a node with no name for a
+--- certificate, or a file that waits on a name already there, 2 a command
+--- line it refuses, 5 a daemon that could not be asked or refused, or a
+--- read or a write that failed. Complaints go to standard error as
 --- `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
@@ -185,6 +186,12 @@ local function shown(text: string): string
   return if text == "" then "-" else text end
 end
 
+--- Why a run stops, and the exit code it stops with.
+local record Miss
+  code: integer
+  why: string
+end
+
 --- Whether `word` is an IP address, alone or with a port, as the
 --- LocalAPI takes one: digits and dots, or a colon in it.
 local function numeric(word: string): boolean
@@ -193,11 +200,15 @@ end
 
 --- The address `word` names: itself where it is an IP address, else the
 --- first address of the peer (or this node) whose MagicDNS name, its
---- first label or its host name it is. Nil and why for no such node.
-local function address_of(ts: Tailscale.Client, word: string): string?, string
-  if numeric(word) then return word, "" end
+--- first label or its host name it is. Nil and a [`Miss`] otherwise:
+--- [`bare.failed`] for no such node, [`bare.undone`] when the daemon could
+--- not be asked.
+local function address_of(ts: Tailscale.Client, word: string): string?, Miss
+  if numeric(word) then return word, { code = bare.ok, why = "" } end
   local status, why = ts:status()
-  if status == nil then return nil, (tostring(why):gsub("^tailscale: ", "")) end
+  if status == nil then
+    return nil, { code = bare.undone, why = (tostring(why):gsub("^tailscale: ", "")) }
+  end
   local wanted = word:lower():gsub("%.$", "")
   local nodes: mut {Tailscale.Peer} = {}
   local me = status.self
@@ -209,11 +220,13 @@ local function address_of(ts: Tailscale.Client, word: string): string?, string
     local name = node.dns_name:lower()
     if name == wanted or name:match("^[^.]*") == wanted or node.host_name:lower() == wanted then
       local first = node.addresses[1]
-      if first == nil then return nil, "the node " .. word .. " has no address" end
-      return first, ""
+      if first == nil then
+        return nil, { code = bare.failed, why = "the node " .. word .. " has no address" }
+      end
+      return first, { code = bare.ok, why = "" }
     end
   end
-  return nil, "no node of the tailnet is named " .. word
+  return nil, { code = bare.failed, why = "no node of the tailnet is named " .. word }
 end
 
 --- `value` as one line of JSON and a newline, each [`bare.spoofing`]
@@ -363,7 +376,7 @@ local function show_status(to: verb.Io, complain: function(line: string), ts: Ta
   local status, why = ts:status()
   if status == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   -- A node that is not running exits 1, as `tailscale status` does, so a
   -- script can tell.
@@ -400,8 +413,8 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
   end
   local address, unknown = address_of(ts, assert(parsed.words[1]))
   if address == nil then
-    complain(unknown)
-    return bare.failed
+    complain(unknown.why)
+    return unknown.code
   end
   local who, why = ts:whois(address)
   if who == false then
@@ -410,7 +423,7 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
   end
   if who == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   if parsed.set["--json"] == true then
     local caps: mut {string: Json.Value} = {}
@@ -519,7 +532,7 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
     local status, why = ts:status()
     if status == nil then
       complain((tostring(why):gsub("^tailscale: ", "")))
-      return bare.failed
+      return bare.undone
     end
     domain = status.cert_domains[1]
     if domain == nil then
@@ -537,7 +550,7 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
   local pair, why = ts:cert(name, { min_validity_ns = min_validity })
   if pair == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   -- Each file is written beside itself first and renamed over its name
   -- only once both are written, so a write that fails leaves a key and a
@@ -553,7 +566,7 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
       local ok, trouble = to.write(path .. ".new", file.data, file.mode)
       if not ok then
         complain(trouble .. "; nothing was written over")
-        return bare.refused
+        return bare.undone
       end
       staged[#staged + 1] = path
     end
@@ -562,13 +575,13 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
     local ok, trouble = to.rename(path .. ".new", path)
     if not ok then
       complain(trouble)
-      return bare.refused
+      return bare.undone
     end
   end
   -- The key first, then the chain, where both go to standard output.
   for _, file in ipairs(files) do
     if file.path == "-" and not bare.delivered(complain, to.out(file.data)) then
-      return bare.refused
+      return bare.undone
     end
   end
   return bare.ok
@@ -585,13 +598,13 @@ local function show_ping(to: verb.Io, complain: function(line: string), ts: Tail
   local kind = assert(KINDS[parsed.values["--kind"] or "disco"], "--kind takes only its choices")
   local address, unknown = address_of(ts, assert(parsed.words[1]))
   if address == nil then
-    complain(unknown)
-    return bare.failed
+    complain(unknown.why)
+    return unknown.code
   end
   local ping, why = ts:ping(address, kind)
   if ping == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   if parsed.set["--json"] == true then
     local value: mut {string: Json.Value} = { latency_ns = ping.latency_ns }
@@ -642,7 +655,7 @@ local function file_targets(to: verb.Io, complain: function(line: string), ts: T
   local targets, why = ts:file_targets()
   if targets == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   if parsed.set["--json"] == true then
     local list: mut {Json.Value} = {}
@@ -699,7 +712,7 @@ local function file_send(to: verb.Io, complain: function(line: string), ts: Tail
     local opened, why = to.open(path)
     if opened == nil then
       complain(why)
-      return bare.refused
+      return bare.undone
     end
     body, size = opened.reader, opened.size
   end
@@ -707,7 +720,7 @@ local function file_send(to: verb.Io, complain: function(line: string), ts: Tail
   if targets == nil then
     local _, _ = body:close()
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   local target, unknown = target_of(targets, word)
   if target == nil then
@@ -719,7 +732,7 @@ local function file_send(to: verb.Io, complain: function(line: string), ts: Tail
   local _, _ = body:close()
   if not sent then
     complain((tostring(trouble):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   return bare.ok
 end
@@ -734,7 +747,7 @@ local function file_list(to: verb.Io, complain: function(line: string), ts: Tail
   local files, why = ts:waiting_files()
   if files == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   if parsed.set["--json"] == true then
     local list: mut {Json.Value} = {}
@@ -783,7 +796,7 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
     local got, why = ts:waiting_files({ wait_ns = if parsed.set["--wait"] == true then WAIT_NS else nil end })
     if got == nil then
       complain((tostring(why):gsub("^tailscale: ", "")))
-      return bare.failed
+      return bare.undone
     end
     files = got
     if #files > 0 or parsed.set["--wait"] ~= true then break end
@@ -801,7 +814,7 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
     local skip = false
     if there == nil then
       complain(unknown)
-      code = bare.failed
+      code = bare.undone
       skip = true
     elseif there and conflict == "skip" then
       complain(path .. ": there already, so " .. file.name .. " waits on (--conflict overwrite or rename takes it)")
@@ -839,17 +852,17 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
       if writer ~= nil and copied == nil then local _, _ = writer:abort() end
       if copied == nil then
         complain(file.name .. ": " .. (tostring(trouble):gsub("^tailscale: ", "")))
-        code = bare.failed
+        code = bare.undone
       else
         if parsed.set["--keep"] ~= true then
           local deleted, lost = ts:delete_file(file.name)
           if not deleted then
             complain(file.name .. ": written to " .. path .. ", but " .. (tostring(lost):gsub("^tailscale: ", "")))
-            code = bare.failed
+            code = bare.undone
           end
         end
         if not bare.delivered(complain, to.out(prefix .. "/" .. safe(path:sub(#prefix + 2)) .. "\n")) then
-          return bare.refused
+          return bare.undone
         end
       end
     end
@@ -905,8 +918,9 @@ local SUBCOMMANDS <const>: {string: function(verb.Io, function(string), Tailscal
 }
 
 --- `cosmic tailscale <status|whois|cert|ping> ...`: asks the daemon and
---- returns the exit code: 0 ok, 1 a daemon that failed or refused, or
---- an address no node has, 2 a command line it refuses, 5 a write that failed.
+--- returns the exit code as the module's header says: 0 ok, 1 a fault in
+--- what it asked about, 2 a command line it refuses, 5 a daemon that could
+--- not be asked or refused, or a read or a write that failed.
 --- @param argv the command line, `tailscale` at slot 1
 --- @param io where output goes and which daemon is asked; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -929,7 +943,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local ts, why = to.connect({ socket = socket })
   if ts == nil then
     complain((tostring(why):gsub("^tailscale: ", "")))
-    return bare.failed
+    return bare.undone
   end
   if line.action ~= "" then return file_action(to, complain, ts, line) end
   return assert(SUBCOMMANDS[line.command])(to, complain, ts, parsed)
@@ -944,7 +958,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "status, whois, cert, ping or file, and its options",
-  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the daemon could not be asked or refused, the node is not running, or no node has the address or name, 2 when it refuses its command line, 5 when a write failed.",
+  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed.",
   passthrough = "its output is the daemon's answer, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl)",
 }
 
