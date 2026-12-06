@@ -35,8 +35,8 @@
 --- - a line that does not end in CRLF, and a bare CR;
 --- - a first line that is not `method target protocol` or `protocol
 ---   status reason`, a method that is no token, a target that holds a
----   byte outside visible ASCII, a status that is not three digits from
----   100, and a protocol other than those asked for;
+---   byte outside visible ASCII or a `#`, a status that is not three
+---   digits from 100, and a protocol other than those asked for;
 --- - a header line that is folded, has no `:`, has a name that is no
 ---   token (a space before the `:` too) or a value that holds a control
 ---   byte other than a tab;
@@ -48,8 +48,10 @@
 --- - a head, a line, a count of headers or a body past its limit.
 ---
 --- A list's empty members are dropped, as RFC 9110 5.6.1.2 has a
---- recipient do: `Transfer-Encoding: chunked,` is chunked, and
---- `Content-Length: 3,` is 3.
+--- recipient do: `Content-Length: 3,` is 3. A `Transfer-Encoding`'s
+--- are not: `chunked,` is refused, as [`cosmic.http.server`] refuses
+--- it, since one reader before another may drop the empty coding and
+--- the other not.
 ---
 --- A message's body is the `Content-Length` bytes after its head, or
 --- its chunks decoded (the trailers checked and dropped). With neither,
@@ -253,7 +255,7 @@ local record Message
   record RequestParts
     --- A token: `GET`, `DESCRIBE`.
     method: string
-    --- Visible ASCII with no space: `/a?b`, `*`, `rtsp://host/stream`.
+    --- Visible ASCII with no space or `#`: `/a?b`, `*`, `rtsp://host/stream`.
     target: string
     --- "HTTP/1.1" when nil.
     protocol?: string
@@ -304,8 +306,10 @@ local KIB <const> = 1024
 --- A protocol's name and version: `HTTP/1.1`, `RTSP/1.0`.
 local PROTOCOL <const> = "^%u+/%d%.%d$"
 
---- A request target: visible ASCII.
-local TARGET <const> = "^[!-~]+$"
+--- A request target: visible ASCII but `#`, which starts a fragment, a
+--- part of a URL never sent (RFC 9112 3.2): a reader that cut the
+--- target there and one that did not would read two targets.
+local TARGET <const> = "^[!-\"$-~]+$"
 
 --- A reader's bounds, and what it reads, settled from its
 --- [`Message.Options`].
@@ -533,7 +537,7 @@ local function machine(set: Settings): Machine
       end
       if not Fields.token(method) then return refuse("the method is no token") end
       if not target:find(TARGET) then
-        return refuse("the target holds a byte outside visible ASCII")
+        return refuse("the target holds a byte outside visible ASCII, or a '#'")
       end
       protocol = name
       st.first, st.second, st.third = method, target, name
@@ -564,6 +568,16 @@ local function machine(set: Settings): Machine
     if te ~= nil then
       if protocol ~= "HTTP/1.1" then
         return refuse("a message that is not HTTP/1.1 holds Transfer-Encoding")
+      end
+      -- An empty member, or an empty line, is no coding, and is refused
+      -- rather than passed over, as the server refuses it: a front end
+      -- may read "chunked, " and "chunked" apart.
+      for _, value in ipairs(te) do
+        for member in (value .. ","):gmatch("([^,]*),") do
+          if not member:find("[^ \t]") then
+            return refuse("a Transfer-Encoding names an empty coding")
+          end
+        end
       end
       local codings = wire.members(table.concat(te, ", "):lower())
       if #codings ~= 1 or codings[1] ~= "chunked" then
@@ -936,7 +950,7 @@ function Message.format_request(parts: Message.RequestParts): (string) | (nil, F
   end
   if not Fields.token(parts.method) then return nil, Failure.new("the method is no token") end
   if not parts.target:find(TARGET) then
-    return nil, Failure.new("the target holds a byte outside visible ASCII")
+    return nil, Failure.new("the target holds a byte outside visible ASCII, or a '#'")
   end
   return written(parts.method .. " " .. parts.target .. " " .. protocol, parts.fields or {}, parts.headers or {},
     parts.body, false, protocol == "HTTP/1.1")
