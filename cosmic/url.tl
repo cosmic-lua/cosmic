@@ -22,6 +22,7 @@
 --- and why, under the module's name.
 
 local Failure = require("cosmic.failure")
+local Ip = require("cosmic.internal.ip")
 local String = require("cosmic.string")
 
 local record Url
@@ -356,51 +357,6 @@ local function unescaped_byte(text: string): string
     format(what, at)
 end
 
---- Whether `text` is an IPv6 address (RFC 4291's text form): eight
---- groups of one to four hex digits, a `::` standing in for one or more
---- of them at most once, and the last two may be a dotted IPv4 address,
---- each part without a leading zero (RFC 3986's dec-octet), as curl reads it.
---- A zone (`%25eth0`, RFC 6874) is not taken: no caller here dials a
---- link-local address by its interface.
-local function is_ipv6(text: string): boolean
-  local groups = 8
-  local v4 = text:match(":(%d+%.%d+%.%d+%.%d+)$")
-  if v4 ~= nil then
-    for octet in v4:gmatch("%d+") do
-      if octet:find("^0%d") ~= nil or (math.tointeger(tonumber(octet)) or 256) > 255 then
-        return false
-      end
-    end
-    text, groups = text:sub(1, #text - #v4 - 1) .. ":", 6
-    if text:sub(-2) ~= "::" then
-      text = text:sub(1, -2)
-    end
-  end
-  local head, tail = text, ""
-  local gap = text:find("::", 1, true)
-  if gap ~= nil then
-    head, tail = text:sub(1, gap - 1), text:sub(gap + 2)
-    if tail:find("::", 1, true) then
-      return false
-    end
-  end
-  local count = 0
-  for _, side in ipairs({ head, tail }) do
-    if side ~= "" then
-      for group in (side .. ":"):gmatch("([^:]*):") do
-        if not group:find("^%x%x?%x?%x?$") then
-          return false
-        end
-        count = count + 1
-      end
-    end
-  end
-  if gap ~= nil then
-    return count < groups
-  end
-  return count == groups
-end
-
 --- Sets `parts`' host, lowercased, and port from an authority past its
 --- user info; false and why when it is malformed.
 local function read_host(parts: Url.Parts, text: string): boolean, string
@@ -414,7 +370,9 @@ local function read_host(parts: Url.Parts, text: string): boolean, string
       return bad("an IPv6 host is missing its closing ']'")
     end
     host, rest = inner, tail
-    if not is_ipv6(host) then
+    -- A zone (`%25eth0`, RFC 6874) is not taken: no caller here dials a
+    -- link-local address by its interface.
+    if Ip.ipv6(host) == nil then
       return bad("the host in brackets is not an IPv6 address")
     end
   else

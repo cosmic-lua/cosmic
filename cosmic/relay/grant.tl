@@ -23,8 +23,9 @@
 --- refused. Every host a target accepts, but `*`, is one the relay's CONNECT
 --- and SOCKS readers can carry as a request's.
 ---
---- The numeric and name grammars are this module's alone: the relay's
---- readers and its address checks read through it, so a host the policy
+--- The name grammar is this module's alone, and the numeric one is the
+--- strict grammar every cosmic module reads an address by: the relay's
+--- readers and its address checks read through both, so a host the policy
 --- accepts is read the same way wherever it is met. Everything here is a
 --- pure function of its argument and never raises.
 ---
@@ -33,6 +34,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
+local Ip = require("cosmic.internal.ip")
 
 local record Grant
   --- What a target's host is.
@@ -86,167 +88,9 @@ local record Grant
   end
 end
 
---- The longest text of an IPv6 address, "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255".
-local MAX_ADDRESS <const> = 45
-
 --- The longest DNS name, and its longest label, in bytes.
 local MAX_NAME <const> = 253
 local MAX_LABEL <const> = 63
-
---- The IPv4 octets of `text` (four decimal numbers, none with a leading
---- zero), or nil.
-local function parse4(text: string): {integer}?
-  local a, b, c, d = text:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if a == nil then return nil end
-  local out: mut {integer} = {}
-  for _, part in ipairs({ a, b, c, d }) do -- checked: array_of_optional
-    if #part > 3 or (#part > 1 and part:sub(1, 1) == "0") then return nil end -- untyped: call
-    local n = math.tointeger(tonumber(part))
-    if n == nil or n > 255 then return nil end
-    out[#out + 1] = n
-  end
-  return out
-end
-
---- The 16-bit groups of `list`, colon-separated, as numbers, with an
---- IPv4 tail (when `tail4`, and only as the last part) as its two. Nil
---- for an empty part, one of more than four digits or that is no hex.
-local function groups(list: string, tail4: boolean): {integer}?
-  local parts: mut {string} = {}
-  local out: mut {integer} = {}
-  if list == "" then return out end
-  for part in (list .. ":"):gmatch("([^:]*):") do
-    parts[#parts + 1] = part
-  end
-  for i, part in ipairs(parts) do
-    if part:find(".", 1, true) then
-      local v4: {integer}? = nil
-      if tail4 and i == #parts then v4 = parse4(part) end
-      if v4 == nil then return nil end
-      local o1, o2, o3, o4 = v4[1], v4[2], v4[3], v4[4]
-      if o1 == nil or o2 == nil or o3 == nil or o4 == nil then return nil end
-      out[#out + 1] = o1 * 256 + o2
-      out[#out + 1] = o3 * 256 + o4
-    else
-      if #part < 1 or #part > 4 or part:find("%X") ~= nil then return nil end
-      local group = tonumber(part, 16)
-      if group == nil then return nil end
-      out[#out + 1] = group
-    end
-  end
-  return out
-end
-
---- The 16 bytes of the IPv6 address `text`, or nil.
-local function parse6(text: string): {integer}?
-  if text:find("[^%x:%.]") or text:find(":::", 1, true) then return nil end
-  local start = text:find("::", 1, true)
-  local head, tail, elided: string, string, boolean
-  if start then
-    if text:find("::", start + 1, true) then return nil end
-    head, tail, elided = text:sub(1, start - 1), text:sub(start + 2), true
-  else
-    head, tail, elided = text, "", false
-  end
-  -- Without "::" the address is one list whose last group may be the
-  -- IPv4 tail; with it the head has none, and the tail's last group may.
-  local first = groups(head, not elided)
-  local second = groups(tail, true)
-  if first == nil or second == nil then return nil end
-  local all: mut {integer} = {}
-  for _, g in ipairs(first) do
-    all[#all + 1] = g
-  end
-  local gap = 8 - #first - #second
-  if elided then
-    if gap < 1 then return nil end
-    for _ = 1, gap do
-      all[#all + 1] = 0
-    end
-  elseif gap ~= 0 then
-    return nil
-  end
-  for _, g in ipairs(second) do
-    all[#all + 1] = g
-  end
-  local out: mut {integer} = {}
-  for _, g in ipairs(all) do
-    out[#out + 1] = g >> 8
-    out[#out + 1] = g & 0xff
-  end
-  return out
-end
-
---- The bytes of the numeric address `text`, most significant first: 4 for
---- an IPv4 address (four decimal octets, none with a leading zero), 16 for
---- an IPv6 one (hex groups of one to four digits, at most one "::", an
---- IPv4 tail, no brackets or zone). Nil for anything else.
---- @param text string The text to read
---- @return {integer}|nil The bytes
-function Grant.address(text: string): {integer}?
-  if type(text) ~= "string" or text == "" or #text > MAX_ADDRESS then
-    return nil
-  end
-  if text:find(":", 1, true) then return parse6(text) end
-  return parse4(text)
-end
-
---- The four bytes of the IPv4 address an IPv4-mapped IPv6 address
---- (::ffff:0:0/96) carries, or the table `bytes` itself for any other address.
----
----     local bytes = assert(Grant.address("::ffff:192.0.2.7"))
----     print(table.concat(Grant.unmapped(bytes), ".")) -- 192.0.2.7
---- @param bytes {integer} An address's 4 or 16 bytes
---- @return {integer} The bytes, unmapped
-function Grant.unmapped(bytes: {integer}): {integer}
-  if #bytes ~= 16 or bytes[11] ~= 0xff or bytes[12] ~= 0xff then return bytes end
-  for i = 1, 10 do
-    if bytes[i] ~= 0 then return bytes end
-  end
-  return { bytes[13], bytes[14], bytes[15], bytes[16] }
-end
-
---- The 16 `bytes` of an IPv6 address in RFC 5952's form: lower-case hex
---- groups without leading zeros, the longest run of two or more zero groups
---- (the first, on a tie) as "::".
---- @param bytes {integer} The sixteen bytes
---- @return string The address text, without brackets
-function Grant.ipv6_text(bytes: {integer}): string
-  local all: mut {integer} = {}
-  for i = 1, 16, 2 do
-    local high, low = bytes[i], bytes[i + 1]
-    if high == nil or low == nil then
-      error("relay: ipv6_text takes the sixteen bytes of an address, not " .. tostring(#bytes), 2)
-    end
-    all[#all + 1] = high << 8 | low
-  end
-  local best_at, best_len, at = 0, 1, 1
-  while at <= 8 do
-    if all[at] == 0 then
-      local stop = at
-      while stop < 8 and all[stop + 1] == 0 do stop = stop + 1 end
-      if stop - at + 1 > best_len then best_at, best_len = at, stop - at + 1 end
-      at = stop + 1
-    else
-      at = at + 1
-    end
-  end
-  local parts: mut {string} = {}
-  local i = 1
-  while i <= 8 do
-    if i == best_at then
-      if best_len == 8 then return "::" end
-      parts[#parts + 1] = ""
-      if i == 1 or i + best_len > 8 then parts[#parts + 1] = "" end
-      i = i + best_len
-    else
-      local group = assert(all[i], "all holds the eight groups")
-      parts[#parts + 1] = ("%x"):format(group)
-      i = i + 1
-    end
-  end
-  return table.concat(parts, ":")
-end
 
 --- Whether `label`, the last of a name's, is one a resolver may read as a
 --- number: all digits, or `0x` and hex digits (`inet_aton`'s forms).
@@ -329,11 +173,11 @@ function Grant.parse(text: string): (Grant.Target) | (nil, Failure)
   end
   local inner = host:match("^%[(.*)%]$")
   if inner ~= nil then
-    local bytes = inner:find(":", 1, true) and Grant.address(inner) or nil
+    local bytes = inner:find(":", 1, true) and Ip.address(inner) or nil
     if bytes == nil or #bytes ~= 16 then
       return nil, Failure.new("brackets hold an IPv6 address and nothing else")
     end
-    local canonical = Grant.ipv6_text(bytes)
+    local canonical = Ip.ipv6_text(bytes)
     return { kind = "ipv6", host = canonical, bytes = bytes, port = port,
       text = text_of("ipv6", canonical, port) }
   end
@@ -349,7 +193,7 @@ function Grant.parse(text: string): (Grant.Target) | (nil, Failure)
   if host:find("[%[%]]") then
     return nil, Failure.new("brackets hold an IPv6 address and nothing else")
   end
-  local bytes = Grant.address(host)
+  local bytes = Ip.address(host)
   if bytes ~= nil then
     return { kind = "ipv4", host = host, bytes = bytes, port = port,
       text = text_of("ipv4", host, port) }

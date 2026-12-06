@@ -1,4 +1,5 @@
 local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 local Sandbox = require("cosmic.sandbox")
 local Address = require("cosmic.relay.address")
 
@@ -111,9 +112,9 @@ end
 
 local function test_unmapped_reduces_only_an_ipv4_mapped_address()
   local function unmapped(text: string): string
-    local bytes = Grant.unmapped(assert(Grant.address(text)))
+    local bytes = Ip.unmapped(assert(Ip.address(text)))
     if #bytes == 4 then return table.concat(bytes, ".") end
-    return Grant.ipv6_text(bytes)
+    return Ip.ipv6_text(bytes)
   end
   assert(unmapped("::ffff:192.0.2.7") == "192.0.2.7")
   assert(unmapped("::FFFF:c000:0207") == "192.0.2.7")

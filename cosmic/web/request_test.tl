@@ -183,6 +183,7 @@ local function test_a_host_header_is_valid_whole_or_it_is_a_400()
     "good.com:@evil.com", "good.com:x/y", "good.com:80\\@evil.com", "good.com@evil.com", "good.com:",
     "good.com:80:80", "good.com:65536", "good.com:123456", "good.com/x", "good.com evil.com",
     "good.com#x", "good.com?x", "[::1]@evil.com", "[good.com]", "[::1", "[::g]", "", "good.com\\evil.com",
+    "010.0.0.1", "256.0.0.1", "1.2.3", "[::ffff:1.2.3.04]",
   }
   for _, host in ipairs(bad) do
     local res = client:get("/items/1", { headers = { host = host } })

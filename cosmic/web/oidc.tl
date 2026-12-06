@@ -92,7 +92,7 @@ local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
-local Loopback = require("cosmic.internal.loopback")
+local Ip = require("cosmic.internal.ip")
 local Rand = require("cosmic.rand")
 local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
@@ -246,7 +246,7 @@ local function secure_url(url: string): boolean
   if parts == nil then return false end
   if parts.scheme == "https" then return true end
   local host = parts.host
-  return parts.scheme == "http" and (host == "localhost" or host == "::1" or Loopback.ipv4(host))
+  return parts.scheme == "http" and (host == "localhost" or Ip.loopback(host))
 end
 
 --- The member `name` of `object` when it is a string.

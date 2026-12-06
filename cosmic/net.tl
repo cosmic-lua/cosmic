@@ -67,7 +67,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Loopback = require("cosmic.internal.loopback")
+local Ip = require("cosmic.internal.ip")
 local Poll = require("cosmic.poll")
 local errors = require("cosmic.internal.errors")
 local Resolv = require("cosmic.internal.relay_resolv")
@@ -620,8 +620,7 @@ function Net.is_loopback(address: Net.Address | string): boolean
     if address.kind == "unix" then return true end
     host = address.host or ""
   end
-  host = host:match("^::[Ff][Ff][Ff][Ff]:(%d+%.%d+%.%d+%.%d+)$") or host
-  return host == "::1" or Loopback.ipv4(host)
+  return Ip.loopback(host)
 end
 
 --- What a failed call says: its own words for a deadline or a signal, the

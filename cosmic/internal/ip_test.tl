@@ -1,0 +1,64 @@
+local Ip = require("cosmic.internal.ip")
+
+--- 127/8 in its one spelling is loopback; a name, ::1, a port or another
+--- spelling of the same number is not.
+local function test_only_the_dotted_decimal_spelling_of_127_8_is_loopback()
+  for _, host in ipairs({ "127.0.0.1", "127.255.255.255", "127.1.20.3" }) do
+    assert(Ip.loopback4(host), host)
+  end
+  for _, host in ipairs({ "localhost", "::1", "127.0.0.01", "127.0.0.256", "127.1", "0177.0.0.1", "128.0.0.1",
+      "127.0.0.1:8080", "127.0.0.1.example", "*", "", "127.0.0.0001",
+      "127.0.0.1 ", " 127.0.0.1", "127.0.0.1\n", "127.0.0.99999999999999999999" }) do
+    assert(not Ip.loopback4(host), host)
+  end
+end
+
+--- An IPv4 address is four decimal octets of 0 to 255, none with a leading
+--- zero: `010.0.0.1` is refused, as `inet_aton` would read it as octal,
+--- and so is every shortened, hex or padded spelling.
+local function test_ipv4_refuses_leading_zeros_and_other_spellings()
+  local octets = assert(Ip.ipv4("192.0.2.7"))
+  assert(table.concat(octets, ",") == "192,0,2,7")
+  assert(table.concat(assert(Ip.ipv4("0.0.0.0")), ".") == "0.0.0.0")
+  for _, text in ipairs({ "010.0.0.1", "10.0.0.01", "00.0.0.0", "1.2.3.004", "0x7f.0.0.1", "256.0.0.1",
+      "1.2.3", "1.2.3.4.5", "1.2.3.4 ", "+1.2.3.4", "-1.2.3.4", "1..2.3", "", "::1", "1.2.3.4/32" }) do
+    assert(Ip.ipv4(text) == nil, text)
+    assert(Ip.address(text) == nil or text == "::1", text)
+  end
+end
+
+--- An IPv6 address takes RFC 4291's text: `::` once at most, groups of one
+--- to four hex digits, an IPv4 tail held to the strict IPv4 grammar.
+local function test_ipv6_reads_rfc_4291_text()
+  assert(#assert(Ip.ipv6("::1")) == 16)
+  assert(#assert(Ip.ipv6("2001:db8::7")) == 16)
+  assert(#assert(Ip.ipv6("::ffff:192.0.2.7")) == 16)
+  assert(Ip.ipv6_text(assert(Ip.ipv6("2001:0db8:0:0:0:0:0:7"))) == "2001:db8::7")
+  for _, text in ipairs({ "::ffff:192.0.2.07", "1:::2", "1::2::3", "12345::", "fe80::1%eth0", "[::1]",
+      "1:2:3:4:5:6:7:8:9", "g::1", "127.0.0.1", "" }) do
+    assert(Ip.ipv6(text) == nil, text)
+  end
+end
+
+--- An IPv4-mapped IPv6 address comes back as its IPv4 address, in either
+--- spelling of its tail; any other text comes back as it is.
+local function test_unmap_text_writes_a_mapped_address_as_ipv4()
+  assert(Ip.unmap_text("::ffff:192.0.2.7") == "192.0.2.7")
+  assert(Ip.unmap_text("::FFFF:7f00:1") == "127.0.0.1")
+  for _, text in ipairs({ "::1", "2001:db8::7", "192.0.2.7", "example.com", "::ffff:192.0.2.07" }) do
+    assert(Ip.unmap_text(text) == text, text)
+  end
+end
+
+--- Loopback is 127/8, ::1 or 127/8 mapped into IPv6, in any spelling the
+--- strict grammar reads, and never a name.
+local function test_loopback_reads_every_spelling_of_the_loopback()
+  for _, host in ipairs({ "127.0.0.1", "127.9.9.9", "::1", "0:0:0:0:0:0:0:1", "::0:1", "::ffff:127.0.0.1",
+      "::ffff:7f00:1" }) do
+    assert(Ip.loopback(host), host)
+  end
+  for _, host in ipairs({ "localhost", "::", "::2", "1::1", "::ffff:10.0.0.1", "127.0.0.01", "::ffff:127.0.0.01",
+      "[::1]", "" }) do
+    assert(not Ip.loopback(host), host)
+  end
+end

@@ -45,6 +45,7 @@
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 
 local record relay_wire
   --- What a reader has decided so far.
@@ -312,21 +313,11 @@ end
 
 local lower <const> = relay_wire.lower
 
---- The four decimal octets of `text`, or nil.
-local function octets(text: string): {integer}?
-  local bytes = Grant.address(text)
-  return if bytes ~= nil and #bytes == 4 then bytes else nil end
-end
-
-local function ipv4(text: string): boolean
-  return octets(text) ~= nil
-end
-
 --- The sixteen bytes of `text`, an IPv6 address without brackets or a zone,
 --- or nil and a Failure.
 local function ipv6_bytes(text: string): ({integer}) | (nil, Failure)
-  local bytes = text:find(":", 1, true) and Grant.address(text) or nil
-  if bytes == nil or #bytes ~= 16 then
+  local bytes = Ip.ipv6(text)
+  if bytes == nil then
     if text:find("[^%x:%.]") ~= nil or text:find(":", 1, true) == nil then
       return nil, Failure.new("not an IPv6 address (a zone, or a character an address does not hold)")
     end
@@ -342,7 +333,7 @@ local function ipv6(text: string): (string) | (nil, Failure)
   if bytes == nil then
     return nil, bad
   end
-  return Grant.ipv6_text(bytes)
+  return Ip.ipv6_text(bytes)
 end
 
 --- A `host:port` authority taken apart.
@@ -382,7 +373,7 @@ local function authority(text: string): (Authority) | (nil, Failure)
       return nil, Failure.new("an IPv6 address needs brackets in a CONNECT target")
     end
     local host = text:sub(1, colon - 1)
-    if ipv4(host) then
+    if Ip.ipv4(host) ~= nil then
       out.host, out.kind = host, "ipv4"
     else
       local name, why = Grant.name(host)
@@ -1020,7 +1011,7 @@ function relay_wire.socks_client_request(host: string, port: integer): (string) 
     return nil, Failure.new("the port is not a number from 1 to 65535")
   end
   local tail = string.pack(">I2", port)
-  local four = octets(host)
+  local four = Ip.ipv4(host)
   if four ~= nil then
     local a, b, c, d = four[1], four[2], four[3], four[4]
     if a ~= nil and b ~= nil and c ~= nil and d ~= nil then

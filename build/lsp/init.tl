@@ -35,6 +35,7 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Ip = require("cosmic.internal.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -57,55 +58,14 @@ local spec = Verb.spec or {}
 
 local usage = "usage: cosmic lsp [--stdio] [--listen [host:]port] [--socket path]"
 
---- Whether `host` is a numeric IPv4 address, four decimal octets.
-local function ipv4(host: string): boolean
-  if host:match("^%d+%.%d+%.%d+%.%d+$") == nil then return false end
-  for octet in host:gmatch("%d+") do
-    local value = math.tointeger(tonumber(octet))
-    if #octet > 3 or value == nil or value > 255 then return false end
-  end
-  return true
-end
-
---- Whether `host` is a numeric IPv6 address: eight groups of up to four
---- hex digits, a run of them written `::` once at most, the last two an
---- IPv4 address where one ends it.
-local function ipv6(host: string): boolean
-  local text = host
-  local groups = 0
-  local tail = text:match(":(%d+%.%d+%.%d+%.%d+)$")
-  if tail ~= nil then
-    if not ipv4(tail) then return false end
-    text = text:sub(1, #text - #tail) .. "0:0"
-  end
-  local first, last = text:find("::", 1, true)
-  if first ~= nil and text:find("::", last, true) ~= nil then return false end
-  local parts: {string} = {}
-  if first ~= nil and last ~= nil then
-    parts = { text:sub(1, first - 1), text:sub(last + 1) }
-  else
-    parts = { text }
-  end
-  for _, part in ipairs(parts) do
-    if part ~= "" then
-      for group in (part .. ":"):gmatch("([^:]*):") do
-        if group:match("^%x%x?%x?%x?$") == nil then return false end
-        groups = groups + 1
-      end
-    end
-  end
-  if first ~= nil then return groups < 8 end
-  return groups == 8
-end
-
 --- The address `--listen` names: `port` alone is the loopback's, and a
 --- host is a numeric IPv4 address or an IPv6 one in brackets.
 local function listen_address(word: string): Net.Address?
   local host, port = word:match("^%[(.+)%]:(%d+)$")
-  if host ~= nil and not ipv6(host) then return nil end
+  if host ~= nil and Ip.ipv6(host) == nil then return nil end
   if host == nil then
     host, port = word:match("^([^:]+):(%d+)$")
-    if host ~= nil and not ipv4(host) then return nil end
+    if host ~= nil and Ip.ipv4(host) == nil then return nil end
   end
   if host == nil then host, port = "127.0.0.1", word:match("^(%d+)$") end
   if port == nil then return nil end
