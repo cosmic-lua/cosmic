@@ -1671,12 +1671,9 @@ end
 --- each C function (build/test.tl): that check
 --- is held on this core by the linux-x86_64 leg's whole native suite in every
 --- run, since a checked run enters no C function a plain one does not:
---- the tests that run differently in a checked run only skip there
---- (build/type_watch.tl's `checked`), and the ones that need it
---- (`TypeWatch.during`) skip in every run until the compile writes the checks
---- of returns and fields.
---- That holds while build/type_watch.tl's `during` skips a checked run (the TODO
---- there).
+--- the tests that run differently in a checked run only skip there.
+--- A test that runs in a checked run and no plain one would end that, and this
+--- phase must then make the check itself.
 local function phase_checked_narrowing(p: PlatformContext): integer
   if p.target ~= "x86_64-linux-musl" then return 0 end
   local c = p.operation
