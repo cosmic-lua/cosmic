@@ -1,4 +1,4 @@
---- What the databases say about a symbol, for `cosmic docs` and `cosmic uses` ([`cmd/cosmic/docs.tl`]), as [`cosmic.doc`] reads the shipped
+--- What the databases say about a symbol, for `cosmic docs` and `cosmic uses` ([`cmd/cosmic/docs.tl`], [`cmd/cosmic/uses.tl`]), as [`cosmic.doc`] reads the shipped
 --- `docs`, `uses` and `links` tables, asked of every database the store searches and of a project's own
 --- `cosmic.db` when the working directory holds one. What is the tool's alone is here: which databases those are,
 --- the tool's verbs as the commands a page shows the options of, and who may require a module of the tree.
