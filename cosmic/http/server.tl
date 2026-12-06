@@ -178,6 +178,12 @@ local record Server
       --- gets 431, and of the head with a chunked body's chunk
       --- extensions and trailers, past which 413.
       head_bytes?: integer
+      --- The most bytes of one line of a head (8 KiB), its CRLF
+      --- included, past which 431; and of a chunked body's size line or
+      --- trailer, past which 413.
+      line_bytes?: integer
+      --- The most header lines of a head (100), past which 431.
+      max_headers?: integer
       --- The most bytes of a request's body (1 MiB); past it, 413.
       -- TODO: let a request's route choose its own limit
       -- (`ServeSpec.body_limit(method, path)`). A lower one needs only exchange to consult it before
@@ -314,7 +320,7 @@ local SPEC_FIELDS <const>: {string:boolean} = {
 }
 
 local LIMIT_FIELDS <const>: {string:boolean} = {
-  connections = true, head_bytes = true, body_bytes = true,
+  connections = true, head_bytes = true, body_bytes = true, line_bytes = true, max_headers = true,
 }
 
 local REPLY_FIELDS <const>: {string:boolean} = {
@@ -833,7 +839,7 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   end
   -- The body's deadline starts at the handler's first read, so the
   -- handler's own time before it is the client's no more.
-  local body = wire.body(input, head, s.limits, function()
+  local body = wire.body(input, head, function()
     timed.deadline = Clock.monotonic_ns() + s.body_ns
     go_on()
   end)
@@ -1084,7 +1090,8 @@ end
 --- port, a request holding both Content-Length and Transfer-Encoding, an
 --- empty transfer coding, or a transfer coding other than a last chunked
 --- (400, or 501 for a coding it does not decode); a version but 1.0 or
---- 1.1 (505); a head past `limits.head_bytes` (431); a head slower than
+--- 1.1 (505); a head past `limits.head_bytes`, a line past
+--- `limits.line_bytes` or more than `limits.max_headers` headers (431); a head slower than
 --- `head_ns` (408), or a body slower than `body_ns` or one of its reads
 --- slower than `timeout_ns` (408); a body past `limits.body_bytes` (413, at once where the Content-Length
 --- says so, before a client waiting with `Expect: 100-continue` sends
@@ -1147,7 +1154,8 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
   end
   local s: Serving = {
     spec = spec,
-    limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB },
+    limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB,
+      line_bytes = limits.line_bytes or 8 * KIB, max_headers = limits.max_headers or 100 },
     timeout_ns = spec.timeout_ns or Clock.seconds(30),
     idle_ns = spec.idle_ns or Clock.seconds(5),
     head_ns = spec.head_ns or Clock.seconds(30),

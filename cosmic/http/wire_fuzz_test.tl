@@ -13,7 +13,7 @@ local Stream = require("cosmic.stream")
 local wire = require("cosmic.http.wire")
 local type Failure = require("cosmic.failure")
 
-local LIMITS <const>: wire.Limits = { head_bytes = 512, body_bytes = 256 }
+local LIMITS <const>: wire.Limits = { head_bytes = 512, body_bytes = 256, line_bytes = 128, max_headers = 8 }
 
 --- The statuses a request may be refused with.
 local REFUSALS <const>: {integer:boolean} = { [400] = true, [413] = true, [417] = true,
@@ -223,7 +223,7 @@ local function transcript(data: string, sizes: {integer}): string
       fields[#fields + 1] = name .. "=" .. value
     end
     out[#out + 1] = table.concat(fields, "|")
-    local body = wire.body(input, head, LIMITS)
+    local body = wire.body(input, head)
     local got, _ = Stream.read_all(body)
     assert(got == nil or #got <= LIMITS.body_bytes, "a body past its limit")
     out[#out + 1] = "body " .. body.state .. " " .. (got or "")
@@ -369,7 +369,7 @@ local function fuzz_a_written_request_reads_back(): Fuzz.Target
       for name in pairs(head.headers) do
         if expected[name] == nil then return false, "header " .. name .. " was never sent" end
       end
-      local got, why = Stream.read_all(wire.body(in_put, head, LIMITS))
+      local got, why = Stream.read_all(wire.body(in_put, head))
       if got ~= (if framing == "none" then "" else body end) then
         return false, "the body differs: " .. (if why ~= nil then tostring(why) else "" end)
       end
