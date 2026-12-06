@@ -91,7 +91,7 @@ local function refuse(why: string): nil, Failure
   return nil, Failure.new("github: " .. why)
 end
 
---- POSTs `body` as JSON to `path` of github.com (or `opts.api`'s web root for a test) and reads a JSON object back.
+--- POSTs `body` as JSON to `path` of github.com (or `opts.web`, for a test) and reads a JSON object back.
 local function post(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): ({string: Json.Value}) | (nil, Failure)
   local send: Github.Request = opts.request or Http.request
   local text, etrouble = Json.encode(body)
@@ -222,7 +222,8 @@ local function api(method: string, path: string, token: string, opts: GithubDevi
   return object
 end
 
---- Each object of the array `field` of every page of `path` (100 a page, at most 10 pages).
+--- Each object of the array `field` of every page of `path` (100 a page), or a failure past 10 pages: a list cut
+--- short would read as one without what was cut.
 local function pages(path: string, field: string, token: string, opts: GithubDevice.Options):
     ({{string: Json.Value}}) | (nil, Failure)
   local out: mut {{string: Json.Value}} = {}
@@ -234,9 +235,9 @@ local function pages(path: string, field: string, token: string, opts: GithubDev
       local object = Json.object_of(v)
       if object ~= nil then out[#out + 1] = object end
     end
-    if #list < 100 then break end
+    if #list < 100 then return out end
   end
-  return out
+  return refuse("GET " .. path .. ": more than 10 pages")
 end
 
 --- Whether `token`, a user token of the App whose install page is `install`

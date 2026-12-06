@@ -119,6 +119,9 @@ local function test_patterns_are_ecmascripts()
   holds([[{"pattern":"^\\s$"}]], { '" "', '"\\t"', '"\\u00a0"', '"\\u3000"' }, { '"x"', '""' })
   holds([[{"pattern":"^\\S+$"}]], { '"ab"' }, { '"a b"', '"a\\u00a0b"' })
   holds([[{"pattern":"^[\\s,]+$"}]], { '" , "' }, { '"x"' })
+  -- A character at a time, as with ECMAScript's u flag; a - after a set at the end of a class is a member.
+  holds([[{"pattern":"^.$"}]], { '"\\ud83d\\ude00"', '"x"' }, { '"xy"' })
+  holds([[{"pattern":"^[\\d-]+$"}]], { '"1-2"' }, { '"a"' })
   holds([[{"pattern":"^\\u00e9\\u{1F600}?$"}]], { '"\\u00e9"' }, { '"e"' })
   holds([[{"pattern":"^\\d{2}(?:-(?<n>\\w+))?$"}]], { '"12"', '"12-ab_3"' }, { '"1"', '"12-"' })
   -- A name a pattern matches is checked by its schema, and is no longer additional.
@@ -126,7 +129,7 @@ local function test_patterns_are_ecmascripts()
     "additionalProperties":false}]], { '{"id":1,"x-a":"b"}', "{}" }, { '{"x-a":1}', '{"y":1}', '{"id":"1"}' })
   -- What reads otherwise in ECMAScript and cosmic.regex, or needs backtracking, is refused.
   for _, source in ipairs({ [[(a)\1]], "(?=a)", "(?<!a)b", "(?i)a", [[\A]], [[\z]], [[\cA]], [[\p{L}]],
-      "[[:alpha:]]", "[]", "[^]", "[a", "[\\S]", [[\01]] }) do
+      "[[:alpha:]]", "[]", "[^]", "[a", "[\\S]", [[\01]], [=[[\s-\u{ffff}]]=], [=[[a-\d]]=], [[\uD83D]], [[\u{dc00}]] }) do
     local s, why = JsonSchema.compile(decoded('{"pattern":' .. assert(Json.encode(source)) .. '}'))
     assert(s == nil and why.path == "/pattern", source .. " was allowed")
   end

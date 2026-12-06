@@ -193,9 +193,9 @@ local record Sse
     --- fails.
     max_bytes?: integer
     --- Hand on an event the stream ends inside, with no blank line
-    --- after it, which the format drops: some streams end so. Such an
-    --- event was cut short, so a failure `act` returns for it is
-    --- ignored.
+    --- after it, which the format drops: some streams end so. `act`
+    --- sees it as any other, but it was cut short, so a failure or a
+    --- stop `act` returns for it is ignored.
     partial?: boolean
   end
 
@@ -1024,7 +1024,7 @@ function Sse.read(read: function(): (string | false) | (nil, Failure),
     if chunk == false then break end
     local datas = split.feed(chunk)
     if datas == nil then
-      return nil, Failure.new("sse: an event is longer than " .. tostring(most) .. " bytes")
+      return nil, Failure.new("sse: an event is longer than max_bytes, " .. tostring(most))
     end
     local more, bad = each(datas)
     if more == nil then return nil, bad end

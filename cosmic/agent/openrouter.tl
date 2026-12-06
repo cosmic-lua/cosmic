@@ -344,7 +344,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local fine, act_why = act(data)
     if not fine then return nil, Failure.new(act_why) end
     return not done
-  end, { partial = true })
+  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
   if ok == nil then return nil, why.message end
   if not started then return nil, "the stream ended before its message began" end
   if not done and finish == nil then return nil, "the stream ended before its message did" end
