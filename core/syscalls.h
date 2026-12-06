@@ -287,7 +287,7 @@ COSMIC_SYSCALL(remove_tree, 1);
 COSMIC_SYSCALL(rename, 2);
 
 /*
- * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
+ * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`, `rmdirat`, `symlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
  * ---@param path string the directory
  * ---@return integer|nil fd the descriptor, or nil on failure
  * ---@return string error what went wrong, when fd is nil
@@ -358,6 +358,27 @@ COSMIC_SYSCALL(renameat, 3);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(unlinkat, 2);
+
+/*
+ * --- Removes the empty directory `name` from the directory `dir` holds, never a link or a file (ENOTDIR). A name with "/", or "." or "..", is EINVAL.
+ * ---@param dir integer a directory's descriptor, from `open_dir`
+ * ---@param name string one name in it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(rmdirat, 2);
+
+/*
+ * --- Makes `name`, in the directory `dir` holds, a symbolic link holding `target`. A name with "/", or "." or "..", is EINVAL.
+ * ---@param target string the link's contents
+ * ---@param dir integer a directory's descriptor, from `open_dir`
+ * ---@param name string one name in it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(symlinkat, 3);
 
 /*
  * --- Sets a path's permission bits. The program's own file named through a

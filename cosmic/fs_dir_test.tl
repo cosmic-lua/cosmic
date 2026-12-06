@@ -117,6 +117,27 @@ local function test_unlinkat_removes_one_name(tmp: string)
   assert(sys.close(dir))
 end
 
+--- A held directory removes an empty directory, never a link to one, and
+--- makes a link at one name; a name of more than one part is EINVAL.
+local function test_a_dir_removes_directories_and_makes_links(tmp: string)
+  local root = real(tmp)
+  assert(Fs.mkdirs(root .. "/empty"))
+  assert(Fs.mkdirs(root .. "/outside/inner"))
+  assert(Fs.symlink(root .. "/outside/inner", root .. "/link"))
+  local d <close> = assert(Fs.dir(root))
+  assert(d:rmdir("empty"))
+  assert(not assert(Fs.status(root .. "/empty")).exists)
+  local refused, why = d:rmdir("link")
+  assert(refused == nil and why.errno == sys.ENOTDIR, tostring(why))
+  assert(assert(Fs.status(root .. "/outside/inner")).is_dir)
+  assert(d:symlink("to/somewhere", "made"))
+  assert(Fs.readlink(root .. "/made") == "to/somewhere")
+  local _, _, errno = sys.symlinkat("x", d.fd, "a/b")
+  assert(errno == sys.EINVAL, tostring(errno))
+  local _, _, rerrno = sys.rmdirat(d.fd, "../x")
+  assert(rerrno == sys.EINVAL, tostring(rerrno))
+end
+
 --- A held directory removes one name, a link as itself, and changes the mode of a file through the descriptor of that file.
 local function test_a_dir_removes_and_changes_modes(tmp: string)
   local root = real(tmp)
