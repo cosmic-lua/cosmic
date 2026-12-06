@@ -389,9 +389,13 @@ end
 
 --- The modules a snippet may use with no require that are the agent's own, each by the name it is given (the standard
 --- library's, `Fs` and `Json` among them, are bound by the checker: [`Pipeline.implied`]): where a snippet reads a field of one
---- ([`Host.read`], `Fs:...`), the require goes before its first line, on that line, so the lines the checker tells of
---- stay the snippet's own.
-local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" } }
+--- ([`Host.edit`], [`Fs.read`]), the require goes before its first line, on that line, so the lines the checker tells of
+--- stay the snippet's own. Fs and Shell, a snippet's way to read files, are bound so even where it may load no other
+--- module of the standard library (`--modules none`); where it may, the checker binds them as it binds the rest.
+local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" }, { "Fs", "cosmic.fs" }, { "Shell", "cosmic.shell" } }
+
+--- The modules a snippet may require whatever its modules: the agent's own, and those it reads files with.
+local ALWAYS <const>: {string: boolean} = { ["cosmic.agent.host"] = true, ["cosmic.fs"] = true, ["cosmic.shell"] = true }
 
 --- Whether `code` binds `name` itself, as a local (`local Json = ...`, `local A, Json = ...`) or a local function.
 local function binds(code: string, name: string): boolean
@@ -407,8 +411,9 @@ local function prelude_of(code: string, whole?: boolean, cosmic?: boolean): stri
   local bound: mut {string} = {}
   for _, entry in ipairs(PRELUDE) do
     local name, module = entry[1] or "", entry[2] or ""
-    -- Host is the agent's own; the others are the standard library's, which a snippet may be let load none of.
-    local let = cosmic ~= false or name == "Host"
+    -- Host is the agent's own; Fs and Shell are bound here only where the checker binds no module of the standard
+    -- library.
+    local let = name == "Host" or cosmic == false
     if let and code:find("%f[%w_]" .. name .. "%s*[%.:]") ~= nil and (whole == true or not binds(code, name)) then
       bound[#bound + 1] = "local " .. name .. " = require(\"" .. module .. "\") "
     end
@@ -502,17 +507,17 @@ local function stale(line: string): boolean
   return message ~= nil and message["call_id"] ~= nil and message["code"] == nil
 end
 
---- Whether a snippet loading as `loading` says may require `name`: Host and an MCP server's module always, a
---- `cosmic.*` module where it may load the standard library, and a module of one of its trees.
+--- Whether a snippet loading as `loading` says may require `name`: Host, Fs, Shell and an MCP server's module always,
+--- any other `cosmic.*` module where it may load the standard library, and a module of one of its trees.
 local function may_require(loading: Loading, name: string): boolean
-  if name == "cosmic.agent.host" or name:find("^mcp%.[%w_]+$") ~= nil then return true end
+  if ALWAYS[name] == true or name:find("^mcp%.[%w_]+$") ~= nil then return true end
   if name == "cosmic" or name:sub(1, 7) == "cosmic." then return loading.cosmic end
   return #loading.roots > 0 and Nearby.find(loading.roots, name) ~= nil
 end
 
 --- What snippets may load code from, as a refusal says it.
 local function loads_of(loading: Loading): string
-  local words: mut {string} = { "Host", "the MCP servers' modules" }
+  local words: mut {string} = { "Host", "Fs", "Shell", "the MCP servers' modules" }
   if loading.cosmic then words[#words + 1] = "the standard library (cosmic.*)" end
   for _, root in ipairs(loading.roots) do
     words[#words + 1] = "the modules of " .. (if root == "." then "the working directory" else root end)

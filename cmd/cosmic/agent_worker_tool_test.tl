@@ -470,45 +470,45 @@ print(tostring(long))
   local shown_example = tools_run("run", { code = example }, context)
   assert(not shown_example.is_error and shown_example.text:find("^tl 1\ntxt 2\n") ~= nil, shown_example.text)
   -- Host, Fs and Json need no require; a snippet's own local of the name is its own, and the lines stay its own.
-  local bare = tools_run("run", { code = "print(#Host.find(\".\"), Json.quote(\"x\"), Fs.basename(\"/a/b\"))" }, context)
+  local bare = tools_run("run", { code = "print(#Shell.find(\".\")!, Json.quote(\"x\"), Fs.basename(\"/a/b\"))" }, context)
   assert(not bare.is_error and bare.text:find("^3\t\"x\"\tb\n") ~= nil, bare.text)
   local own = tools_run("run", { code = "local Host = 7\nprint(Host + 1)" }, context)
   assert(not own.is_error and own.text:find("^8\n") ~= nil, own.text)
   -- A snippet that requires one of the prelude's modules itself still has the others.
-  local mixed = tools_run("run", { code = "local Json = require(\"cosmic.json\")\nprint(Json.encode({ Host.read(\"one.tl\") })!)" },
+  local mixed = tools_run("run", { code = "local Json = require(\"cosmic.json\")\nprint(Json.encode({ Fs.read(\"one.tl\")! })!)" },
     context)
   assert(not mixed.is_error and mixed.text:find('^%["x') ~= nil, mixed.text)
-  for _, code in ipairs({ "local Json: integer = 3\nprint(Host.read(\"one.tl\"), Json + 1)",
+  for _, code in ipairs({ "local Json: integer = 3\nprint(Fs.read(\"one.tl\")!, Json + 1)",
       -- A `local` in a comment or a string binds nothing.
       "-- local Json = 1\nprint(Json.quote(\"q\"))", "print(\"local Json = 1\", Json.quote(\"q\"))" }) do
     local r = tools_run("run", { code = code }, context)
     assert(not r.is_error, code .. ": " .. r.text)
   end
   -- A refusal of its own is told as it is, with the other prelude names bound.
-  local own_error = tools_run("run", { code = "local Json = require(\"cosmic.json\")\nlocal n: integer = Host.read(\"one.tl\")" },
+  local own_error = tools_run("run", { code = "local Json = require(\"cosmic.json\")\nlocal n: integer = Fs.read(\"one.tl\")!" },
     context)
   assert(own_error.is_error and own_error.text:find("not_assignable", 1, true) ~= nil and
       own_error.text:find("not declared", 1, true) == nil, own_error.text)
-  local wrong = tools_run("run", { code = "print(Host.find(\".\"))\nlocal n: integer = \"x\"\nprint(n)" }, context)
+  local wrong = tools_run("run", { code = "print(Shell.find(\".\")!)\nlocal n: integer = \"x\"\nprint(n)" }, context)
   assert(wrong.is_error and wrong.text:find(":2:", 1, true) ~= nil, wrong.text)
   -- A name in a string or a comment, a binding of the name, and a first line that begins with `(` all run.
   for code, said in pairs({ ["print(\"Host\") -- Fs.read is slow"] = "^Host\n",
       ["local function Host(): integer return 2 end\nprint(Host())"] = "^2\n",
-      ["for _, Fs in ipairs({ 3 }) do print(Fs) end"] = "^3\n", ["(print)(Host.read(\"one.tl\"))"] = "^x\n\n" }) do
+      ["for _, Fs in ipairs({ 3 }) do print(Fs) end"] = "^3\n", ["(print)(Fs.read(\"one.tl\")!)"] = "^x\n\n" }) do
     local r = tools_run("run", { code = code }, context)
     assert(not r.is_error and r.text:find(said) ~= nil, code .. ": " .. r.text)
   end
-  local commented = tools_run("run", { code = "-- a note\n(print)(Host.read(\"one.tl\"))" }, context)
+  local commented = tools_run("run", { code = "-- a note\n(print)(Fs.read(\"one.tl\")!)" }, context)
   assert(not commented.is_error and commented.text:find("^x\n") ~= nil, commented.text)
   -- A hint that names a snippet's own line-1 local is the snippet's refusal, not the bare one's.
-  local typo = tools_run("run", { code = "local count = #Host.lines(\"one.tl\")\nprint(cuont)" }, context)
+  local typo = tools_run("run", { code = "local count = #Shell.lines(\"one.tl\")!\nprint(cuont)" }, context)
   assert(typo.is_error and typo.text:find("cuont", 1, true) ~= nil and typo.text:find("`Host`", 1, true) == nil, typo.text)
   -- Beside a type error on its line, a `;` is no refusal.
   local both = tools_run("run", { code = "local n: integer = \"x\"; print(n)" }, context)
   assert(both.is_error and both.text:find("(semicolon)", 1, true) == nil and
       both.text:find("(not_assignable)", 1, true) ~= nil, both.text)
   -- A refusal on line 1 tells the snippet's own column, not one the prelude moved.
-  local first = tools_run("run", { code = "local n: integer = Host.read(\"one.tl\")" }, context)
+  local first = tools_run("run", { code = "local n: integer = Fs.read(\"one.tl\")!" }, context)
   assert(first.is_error and first.text:find("run.tl:1:20:", 1, true) ~= nil, first.text)
   -- A timeout past the most a snippet may take is refused before it runs.
   local huge = tools_run("run", { code = "print(1)", timeout = 10000000000 }, context)
@@ -921,7 +921,7 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   assert(Fs.write(dir .. "/a.md", "one teh\ntwo\n"))
   local context: Tools.Context = { cwd = dir, worker = w }
   local ran = tools_run("run", { code = "print(Host.edit(\"a.md\", { { old = \"teh\", new = \"the\" } }))\n" ..
-      "print(Host.read(\"a.md\"))\n" }, context)
+      "print(Fs.read(\"a.md\")!)\n" }, context)
   assert(not ran.is_error and ran.text:find("^1\none the\ntwo\n") ~= nil, ran.text)
   -- What it changed comes back for a person to see: the edit's replacements, and a write's lines.
   local changes = assert(ran.changes)
@@ -942,7 +942,7 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   -- An edit of a long text carries the lines it changes, with one of context, not the first 4KB of each side.
   local long = string.rep("same line\n", 1000)
   assert(Fs.write(dir .. "/e.md", long .. "old tail\n"))
-  local far = tools_run("run", { code = "local text = Host.read(\"e.md\")\n" ..
+  local far = tools_run("run", { code = "local text = Fs.read(\"e.md\")!\n" ..
       "Host.edit(\"e.md\", { { old = text, new = text:gsub(\"old tail\", \"new tail\") } })\n" }, context)
   local shown_edit = assert(assert(assert(far.changes)[1]).edits)
   local first_edit = assert(shown_edit[1])
@@ -1076,15 +1076,19 @@ local function test_a_snippet_loads_no_code_its_modules_do_not_name()
   local function under(modules: {string}, code: string): Worker.Answer
     return assert(worker_run(w, code, { cwd = dir, seconds = 60, modules = modules }))
   end
-  local fs = under({}, "local Fs = require(\"cosmic.fs\")\nreturn { ok = Fs.exists(\".\") }\n")
+  local fs = under({}, "local Json = require(\"cosmic.json\")\nreturn { ok = Json.quote(\"x\") }\n")
   local refused = Json.to_array(fs["refused"])!
-  assert(tostring(refused[1]):find("require(\"cosmic.fs\"): a snippet here loads code only from Host", 1, true) ~= nil,
-    shown(fs))
+  assert(tostring(refused[1]):find("require(\"cosmic.json\"): a snippet here loads code only from Host, Fs, Shell", 1,
+    true) ~= nil, shown(fs))
+  -- Fs and Shell read files under any modules, with a require or without.
+  local reads = under({}, "local Shell = require(\"cosmic.shell\")\nreturn { n = #Shell.lines(\"util.tl\")!, " ..
+      "same = Fs.read(\"util.tl\")! ~= \"\" }\n")
+  assert(reads["ok"] == true and value_text(reads) == "{\"n\":4,\"same\":true}", shown(reads))
   local tree = under({ "cosmic" }, "local U = require(\"util\")\nreturn { n = U.one() }\n")
   assert(tree["refused"] ~= nil, shown(tree))
   local loads = under({}, "local f = load(\"return 1\")\nreturn { f = f ~= nil }\n")
   assert(loads["ok"] == false and tostring(loads["error"]):find("load: this chunk loads no code", 1, true) ~= nil, shown(loads))
-  local host = under({}, "return { here = Host.read(\"util.tl\") ~= \"\" }\n")
+  local host = under({}, "return { here = Fs.read(\"util.tl\")! ~= \"\" }\n")
   assert(host["ok"] == true and value_text(host) == "{\"here\":true}", shown(host))
   local both = under({ "." }, "local U = require(\"util\")\nreturn { n = U.one() }\n")
   assert(both["ok"] == true and value_text(both) == "{\"n\":1}", shown(both))

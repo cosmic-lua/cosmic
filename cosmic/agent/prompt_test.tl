@@ -55,7 +55,7 @@ end
 --- Code mode adds no section to the system prompt: what a snippet may do is in the run tool's description.
 local function test_code_mode_adds_no_section_to_the_prompt()
   local p = Prompt.build("/", {})
-  assert(p:find("<stdlib>", 1, true) == nil and p:find("Host.find", 1, true) == nil, p)
+  assert(p:find("<stdlib>", 1, true) == nil and p:find("Shell.find", 1, true) == nil, p)
 end
 
 --- A tool of one's own is named with its rules; where a snippet may run programs, the rules say Host.bash runs them

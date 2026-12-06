@@ -109,7 +109,7 @@ cosmic agent ask 'what does this repository do? keep it short'
 ```
 
 > ```teal
-> for _, p in ipairs(Host.find(".")) do print(p) end
+> for _, p in ipairs(Shell.find(".")!) do print(p) end
 > local text = Fs.read("README.md") if text ~= nil then print(text:sub(1, 1500)) end
 > ```
 > ```output
@@ -170,7 +170,7 @@ cosmic agent ask 'fix the broken links. for the #undo link, add a short Undo sec
 > ```teal
 > for _, p in ipairs({ "README.md", "docs/install.md", "docs/usage.md", "docs/configuration.md", "docs/faq.md" }) do
 >   print("== " .. p)
->   for i, l in ipairs(Host.lines(p)) do print(tostring(i) .. ": " .. l) end
+>   for i, l in ipairs(Shell.lines(p)!) do print(tostring(i) .. ": " .. l) end
 > end
 > ```
 > ```output
@@ -186,7 +186,7 @@ cosmic agent ask 'fix the broken links. for the #undo link, add a short Undo sec
 > Host.edit("README.md", { { old = "(docs/config.md)", new = "(docs/configuration.md)" } })
 > Host.edit("docs/faq.md", { { old = "(instal.md)", new = "(install.md)" } })
 > Host.edit("docs/usage.md", { { old = "See the [FAQ](faq.md).\n", new = "See the [FAQ](faq.md).\n\n## Undo\n\nRun `tid...
-> print(Host.read("docs/usage.md"))
+> print(Fs.read("docs/usage.md")!)
 > ```
 > ```output
 > # Usage
@@ -236,7 +236,7 @@ cosmic agent ask 'now check every relative link in every .md file, including #an
 > cosmic: agent: going on with session 1 (10 messages, claude-haiku-5-5); --new starts a fresh one
 > ```teal
 > local mds = {}
-> for _, p in ipairs(Host.find(".", ".md")) do
+> for _, p in ipairs(Shell.find(".", ".md")!) do
 >   if not p:find("^%./%.git/") then mds[#mds + 1] = p end
 > end
 > local function slug(h: string): string
@@ -282,14 +282,16 @@ environment, in a worker kept for the session. One program does the
 work of many tool calls and prints only what the model needs. The
 agent type-checks it first: a refusal runs nothing and names the fix.
 
-A `run` program reaches the directory through [`Host`]. Its calls do
-as the commands they are named for, but give values in place of text,
-and raise where they fail:
+A `run` program reads the directory with the standard library, each
+call taken with `!`, which raises where it fails, and changes it
+through [`Host`], whose calls do as the commands they are named for,
+give values in place of text, and raise where they fail:
 
-- `Host.find(dir, suffix?)`: every file under `dir`, sorted.
-- [`Host.read`], [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once), [`Host.lines`], [`Host.write`].
-- `Host.grep(pattern, paths, plain?)`: the lines that hold a pattern,
+- `Shell.find(dir, suffix?)!`: every file under `dir`, sorted.
+- `Fs.read(path)!` and `Shell.lines(path)!`: a file's text, or its lines.
+- `Shell.grep(pattern, paths, plain?)!`: the lines that hold a pattern,
   each as `{path, line, text}`.
+- [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
 - [`Fetch.request`] (`url, options?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
   redirect.
@@ -497,12 +499,12 @@ cosmic agent ask --new --budget turns=2 'document the [ignore] table in docs/con
 ```
 
 > ```teal
-> print(Host.read("docs/configuration.md"))
+> print(Fs.read("docs/configuration.md")!)
 > print("---")
-> for _, h in ipairs(Host.grep("ignore", Host.find(".", ".tl"), true)) do
+> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".tl")!, true)!) do
 >   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
 > end
-> for _, h in ipairs(Host.grep("ignore", Host.find(".", ".toml"), true)) do
+> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".toml")!, true)!) do
 >   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
 > end
 > ```
@@ -527,7 +529,7 @@ cosmic agent ask --budget turns=6 'go on'
 > ...
 > ```teal
 > Host.edit("docs/configuration.md", { { old = "The [ignore] table is not documented yet.\n", new = "## [ignore]\n\nThe...
-> print(Host.read("docs/configuration.md"))
+> print(Fs.read("docs/configuration.md")!)
 > ```
 > ```output
 > # Configuration
@@ -619,8 +621,6 @@ written before it is shown.
 [`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl
-[`Host.lines`]: ../../cosmic/agent/host.tl
 [`Host.modules()`]: ../../cosmic/agent/host.tl
-[`Host.read`]: ../../cosmic/agent/host.tl
 [`Host.write`]: ../../cosmic/agent/host.tl
 [`Host`]: ../../cosmic/agent/host.tl

@@ -212,7 +212,7 @@ local function test_ask_and_chat()
   assert(r.code == Flags.REFUSED and r.err:find("--effort") ~= nil, r.err)
   r = cli({ "ask", "x" }, KEYED, { text_reply("no", "refusal") })
   assert(r.code == Flags.FAILED and r.err:find("refused") ~= nil, r.err)
-  r = cli({ "ask", "x" }, KEYED, { { content = { run_call("t", "print(Host.read(\"/no/such/file\"))") },
+  r = cli({ "ask", "x" }, KEYED, { { content = { run_call("t", "print(Fs.read(\"/no/such/file\")!)") },
     stop_reason = "tool_use" }, text_reply("gone") })
   assert(r.code == 0 and r.err:find("```error\n", 1, true) ~= nil, r.err)
   -- run is the one tool, and it names Host.bash only with --commands.

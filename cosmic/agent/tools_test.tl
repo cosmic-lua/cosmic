@@ -58,8 +58,8 @@ local function test_a_bullet_is_dropped_from_the_run_text_by_its_prefix()
   assert(Tools.without_bullets(text, "sed").text == text)
   -- The real text has the bullet COSMIC_RUN_TEXT_DROP would take out.
   local run = assert(Tools.find(Tools.all(), "run"), "run is a tool")
-  local without = Tools.without_bullets(run.description, "Host.grep(").text
-  assert(run.description:find("\n- Host.grep(", 1, true) ~= nil and without:find("\n- Host.grep(", 1, true) == nil)
+  local without = Tools.without_bullets(run.description, "Shell.grep(").text
+  assert(run.description:find("\n- Shell.grep(", 1, true) ~= nil and without:find("\n- Shell.grep(", 1, true) == nil)
 end
 
 local function test_tools_are_values_to_pick_and_make()

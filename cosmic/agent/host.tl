@@ -62,10 +62,11 @@
 ---     Host.git_push("agent/trim")
 ---     print(Host.github_pr({ branch = "agent/trim", title = "Trim lines" }).url)
 ---
---- [`Host.find`], [`Host.grep`] and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
---- raising where they fail. For the rest of what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), a snippet
---- requires the module of the same work: [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is read with
---- [`Host.read`] and changed with [`Host.edit`] (exact text) or [`Host.write`] (the whole of it).
+--- A snippet reads files with the standard library, in its own process: [`Fs.read`], and [`Shell.find`], [`Shell.lines`]
+--- and [`Shell.grep`], each taken with `!` (`local text = Fs.read(path)!`), which raises where it fails. For the rest of
+--- what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), it requires the module of the same work:
+--- [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is changed with [`Host.edit`] (exact text) or
+--- [`Host.write`] (the whole of it), which tell the agent what changed.
 ---
 --- Outside a worker no agent replies, and each call raises so.
 
@@ -167,10 +168,10 @@ local record Host
     url: string
   end
 
-  --- A line [`Host.grep`] found ([`Shell.Hit`]).
   --- One replacement of [`Host.edit`]: `old`, which the file holds once, becomes `new`.
   type Replacement = Edit.Replacement
 
+  --- A line [`Host.uses`] found ([`Shell.Hit`]).
   type Hit = Shell.Hit
 
   --- What [`Host.search`] found.
@@ -477,20 +478,6 @@ function Host.docs(query: string): string
   return text
 end
 
---- Every file under `dir` ([`Shell.find`]); raises where `dir` cannot be walked.
-function Host.find(dir: string, suffix?: string): mut {string}
-  local found, why = Shell.find(dir, suffix)
-  if found == nil then raise("find", why) end
-  return found
-end
-
---- The text of the file `path`, whole. Raises where it cannot be read.
-function Host.read(path: string): string
-  local text, why = Fs.read(path)
-  if text == nil then raise("read", why) end
-  return text
-end
-
 --- Raises where `path` (or the file `file` a link at it names) is inside a `.git` directory: the agent changes a
 --- repository through [`Host.git_add`] and [`Host.git_commit`], never by writing its files, so it cannot set a
 --- hook, a filter or an identity (`.git/config`, `.git/hooks`) that a git program run later would obey. This
@@ -583,7 +570,7 @@ end
 --- Every place under `paths` (all of the tree where none) that refers to `symbol`, as `cosmic uses` finds them: a
 --- name as declared (`Money.format`) or by its last part (`format`), or a file (`doc/a.md`), which only links name.
 --- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
---- use; a comment's link to it is. Each is a line of [`Host.grep`]'s shape, the file's line as `text`. None where
+--- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
 --- nothing refers to it; raises where the tree does not build. `uses` builds the tree first where no build has.
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   local args: mut {string} = { symbol }
@@ -734,13 +721,6 @@ function Host.test(paths?: {string}): Host.Ran
   return ran
 end
 
---- The lines of the file `path` ([`Shell.lines`]); raises where it cannot be read.
-function Host.lines(path: string): mut {string}
-  local lines, why = Shell.lines(path)
-  if lines == nil then raise("lines", why) end
-  return lines
-end
-
 --- Writes `text` to the file `path`, in place of what it held, as `>` does; a list of lines is written one a line, each ending
 --- in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
 --- is not, and writes nothing; Fs.write writes any bytes. Raises too where it cannot be written.
@@ -759,14 +739,6 @@ function Host.write(path: string, text: string | {string})
     local _, newlines = body:gsub("\n", "")
     hears({ path = path, lines = newlines + (if body ~= "" and body:sub(-1) ~= "\n" then 1 else 0 end) })
   end
-end
-
---- The lines of `paths` that hold `pattern` ([`Shell.grep`]); raises where a file cannot
---- be read or the pattern is malformed.
-function Host.grep(pattern: string, paths: {string}, plain?: boolean): mut {Host.Hit}
-  local hits, why = Shell.grep(pattern, paths, plain)
-  if hits == nil then raise("grep", why) end
-  return hits
 end
 
 --- The Teal of `require("mcp." .. server)`: the records and functions a snippet calls the server's tools by
