@@ -38,12 +38,14 @@ local function test_await_ready_fails_when_the_child_exits_first(tmp: string)
     why)
 end
 
--- A child still running at the bound of its finish is sampled beside its streams, then ended, timed out.
+-- A child still running at the bound of its finish is sampled beside its streams, then ended, timed out. The shell
+-- execs its sleep: a child is started in no group of its own, so ending a shell that forked one left the sleep
+-- running past the test, whose worker then retired.
 local function test_a_child_past_its_finish_bound_is_sampled_then_ended(tmp: string)
   local diagnostics = tmp .. "/logs"
   Fixture.mkdir(diagnostics)
   Process.supervised(function(active: Process.Fleet)
-    local child = Process.start("slow", { "/bin/sh", "-c", "sleep 30" }, tmp, Fixture.environment(), diagnostics)
+    local child = Process.start("slow", { "/bin/sh", "-c", "exec sleep 30" }, tmp, Fixture.environment(), diagnostics)
     Process.adopt(active, child)
     local result = Process.finish(child, 200 * 1000000)
     assert(result.timed_out and not result.ok, "the child was not ended for its bound")
