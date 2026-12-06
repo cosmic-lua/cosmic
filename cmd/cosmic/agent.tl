@@ -117,7 +117,7 @@ local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local Url = require("cosmic.url")
-local TermRelay = require("cosmic.sandbox.term_relay")
+local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -1228,9 +1228,6 @@ end
 --- The subcommands that run a session, which run held ([`held`]).
 local SESSIONS <const>: {string: boolean} = { ask = true, chat = true, resume = true, rpc = true }
 
---- How often a held run looks for its child's end and a signal to pass on.
-local HELD_POLL_NS <const> = 20 * 1000000
-
 --- `url`'s host and port as a connect target, or nil where it names neither.
 local function target_of(url: string): string?
   local parts, _ = Url.parse(url)
@@ -1337,108 +1334,12 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   return { policy = held_to, why = why, unheld = false }
 end
 
---- Whether this process's descriptor `fd` may be handed as it is to a
---- child that promises nest: not a regular file opened for less than
---- reading and writing, which the child could open again for more
---- through /proc/self/fd ([`Child.start`] refuses one).
-local function handable(fd: integer): boolean
-  local st, _ = sys.fstat(fd)
-  if st == nil or st.kind ~= "file" then return true end
-  local info, _ = Fs.read("/proc/self/fdinfo/" .. tostring(fd))
-  local flags = if info ~= nil then info:match("flags:%s*(%d+)") else nil end
-  local mode = if flags ~= nil then (math.tointeger(tonumber(flags, 8)) or 0) & 3 else 0 end
-  return mode == 2
-end
-
---- The chunk a pump runs: it copies its standard input to its standard
---- output, to the end of the input or until the output is gone.
-local PUMP <const> = 'local Stream = require("cosmic.stream") ' ..
-  'local _, _ = Stream.copy(Stream.from_fd(0), Stream.to_fd(1))'
-
---- A FIFO at `path`, made and opened at both ends, each blocking: its
---- reader and its writer, or nil and why.
-local function fifo(path: string): {integer}?, string
-  local made, make_why = sys.mkfifo(path, 0x180)
-  if not made then return nil, path .. ": " .. tostring(make_why) end
-  -- The writer opens at once only where a reader is open, and the reader
-  -- does without blocking only where it is told not to: the first reader
-  -- holds the FIFO open while the two blocking ends are opened.
-  local first, first_why = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK, 0)
-  if first == nil then return nil, path .. ": " .. tostring(first_why) end
-  local writer, writer_why = sys.open(path, sys.O_WRONLY, 0)
-  local reader, reader_why: integer?, string = nil, ""
-  if writer ~= nil then reader, reader_why = sys.open(path, sys.O_RDONLY, 0) end
-  local _, _ = sys.close(first)
-  if writer == nil then return nil, path .. ": " .. tostring(writer_why) end
-  if reader == nil then
-    local _, _ = sys.close(writer)
-    return nil, path .. ": " .. tostring(reader_why)
-  end
-  return { reader, writer }, ""
-end
-
---- The plumbing of a held run: what its child is given for each of its
---- standard streams, the pumps that copy between a FIFO and a stream that
---- a child that nests may not hold, and the ends this process keeps until
---- the child has ended.
-local record Plumbing
-  streams: mut {integer: integer}
-  pumps: mut {Child.Handle}
-  kept: mut {integer}
-end
-
---- Ends `plumbing`'s pumps' input, so they finish, and waits for them.
-local function unplumb(plumbing: Plumbing)
-  for _, fd in ipairs(plumbing.kept) do
-    local _, _ = sys.close(fd)
-  end
-  for _, pump in ipairs(plumbing.pumps) do
-    local _, _ = pump:wait()
-  end
-end
-
---- The plumbing of a held run of `program`: each standard stream that
---- is a file open for reading or writing alone ([`handable`]) goes
---- through a FIFO in `dir`, a pump of this program copying it; the rest,
---- terminals among them, are the child's as they are. Nil and why where
---- a pump cannot start.
-local function plumbed(program: string, dir: string): Plumbing?, string
-  local plumbing: Plumbing = { streams = {}, pumps = {}, kept = {} }
-  for number = 0, 2 do
-    if not handable(number) then
-      local ends, why = fifo(dir .. "/" .. tostring(number))
-      if ends == nil then
-        unplumb(plumbing)
-        return nil, why
-      end
-      local reader, writer = assert(ends[1]), assert(ends[2])
-      local inward = number == 0
-      local pump, pump_why = Child.start({ program, "-e", PUMP }, { timeout_ns = Child.FOREVER,
-        stdin = if inward then 0 else reader end, stdout = if inward then writer else number end })
-      -- The pump holds its end now: this process keeps the child's own
-      -- until the child has it, and closes the pump's, so the pump of
-      -- standard input ends the FIFO when it is done, and the child's
-      -- writes fail once the pump of an output is gone.
-      local _, _ = sys.close(if inward then writer else reader end)
-      local child_end = if inward then reader else writer end
-      plumbing.kept[#plumbing.kept + 1] = child_end
-      if pump == nil then
-        unplumb(plumbing)
-        return nil, "a pump of standard stream " .. tostring(number) .. ": " .. tostring(pump_why)
-      end
-      plumbing.pumps[#plumbing.pumps + 1] = pump
-      plumbing.streams[number] = child_end
-    end
-  end
-  return plumbing, ""
-end
-
 --- Runs `argv`, a session's command line, again in a child held to the
 --- session's own policy: its exit code, or nil where the session runs
---- here (held already, or on macOS, which has no nest). A terminal among
---- the standard streams is relayed through a pty of the child's own
---- ([`cosmic.sandbox.term_relay`]), which passes SIGINT and SIGTERM on; else this
---- passes them on itself. Where the session cannot be held it runs
+--- here (held already, or on macOS, which has no nest). Its standard
+--- streams are relayed where a child that nests may not hold them (a
+--- terminal, a file open for writing alone), and SIGINT and SIGTERM are
+--- passed on ([`cosmic.sandbox.held_run`]). Where the session cannot be held it runs
 --- unheld for --sandbox off and an MCP server that runs unsandboxed
 --- (saying why for the server), and is refused otherwise.
 local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
@@ -1459,57 +1360,18 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: this program: " .. tostring(missing))
     return bare.refused
   end
-  local dir, dir_why = Fs.mkdtemp("agent-held-")
-  if dir == nil then
-    r.complain("the session's sandbox: " .. tostring(dir_why))
+  local result, trouble = HeldRun.run({ program, table.unpack(argv) }, { policy = held_to, cwd = here })
+  if result == nil then
+    local said = tostring(trouble)
+    -- A wait that failed is of a session that started: not a refusal of its sandbox.
+    if said:find("held run: wait", 1, true) == 1 then
+      r.complain("the session: " .. said)
+      return 1
+    end
+    r.complain("the session's sandbox: " .. said)
     return bare.refused
   end
-  local plumbing, plumb_why = plumbed(program, dir)
-  local _, _ = Fs.remove_tree(dir)
-  if plumbing == nil then
-    r.complain("the session's sandbox: " .. plumb_why)
-    return bare.refused
-  end
-  local command: {string} = { program, table.unpack(argv) }
-  local options: Child.Options = { policy = held_to, cwd = here, timeout_ns = Child.FOREVER,
-    stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
-  local code = 1
-  if sys.isatty(0) or sys.isatty(1) or sys.isatty(2) then
-    local result, trouble = TermRelay.run(command, options)
-    unplumb(plumbing)
-    if result == nil then
-      r.complain("the session's sandbox: " .. trouble)
-      return bare.refused
-    end
-    return result.code or (128 + (result.signal or 0))
-  end
-  local guard, _ = Signal.guard()
-  local handle, trouble = Child.start(command, options)
-  if handle == nil then
-    if guard ~= nil then local _, _ = guard:close() end
-    unplumb(plumbing)
-    r.complain("the session's sandbox: " .. tostring(trouble))
-    return bare.refused
-  end
-  while true do
-    local state, wait_trouble = handle:try_wait()
-    if state == nil then
-      r.complain("the session: " .. tostring(wait_trouble))
-      local _, _ = handle:close()
-      break
-    end
-    local result = state.result
-    if state.finished and result ~= nil then
-      code = result.code or (128 + (result.signal or 0))
-      break
-    end
-    local taken = if guard ~= nil then guard:take() else 0 end
-    if taken ~= 0 then local _, _ = handle:stop(taken) end
-    local _, _ = sys.nanosleep(HELD_POLL_NS)
-  end
-  if guard ~= nil then local _, _ = guard:release() end
-  unplumb(plumbing)
-  return code
+  return result.code or (128 + (result.signal or 0))
 end
 
 --- `serve`: the page of one rpc session ([`cmd.cosmic.agent_serve`]). The session is

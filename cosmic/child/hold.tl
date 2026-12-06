@@ -1206,7 +1206,7 @@ function Hold.nest_descriptors(slots: {integer:integer}): string
         return what .. " is a file not open for reading and writing, which promises " ..
           "\"nest\" cannot hand a program: with Landlock given up, /proc/self/fd/" ..
           string.format("%d", number) .. " reopens it for what it was not opened for wherever its owner may; " ..
-          "open it O_RDWR, or pass a pipe"
+          "open it O_RDWR, pass a pipe, or run it with HeldRun.run (cosmic.sandbox.held_run), which pumps it"
       end
     end
   end
