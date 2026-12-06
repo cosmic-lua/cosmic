@@ -1164,11 +1164,41 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
   local last = assert(teardown_steps[#teardown_steps])
   assert((last.run or ""):find("cosmic-ci place-tree --restore", 1, true) ~= nil and
       last["if"] == "always() && inputs.setup == 'success'", "leg-teardown puts the tree back otherwise")
+  assert(step_named(teardown_steps, "say again what failed")["if"] ==
+      "always() && inputs.status != 'success' && inputs.setup == 'success'",
+    "leg-teardown says again what failed otherwise, or not on a cancelled job")
   for _, step in ipairs(teardown_steps) do
     -- A composite action's status functions see only its own steps.
     local condition = step["if"] or ""
     assert(condition:find("always()", 1, true) == 1 and condition:find("failure()", 1, true) == nil and
         condition:find("cancelled()", 1, true) == nil, "leg-teardown reads its own status: " .. tostring(step.name))
+  end
+end
+
+--- Each leg job passes its leg actions the shell its own steps run
+--- under and one image: a container shell left out runs the driver as
+--- the host's user, and an image the teardown is not given leaves the
+--- container running.
+local function test_a_leg_job_gives_its_leg_actions_one_shell_and_image()
+  local workflow = ci_workflow()
+  for _, name in ipairs(LEG_JOBS) do
+    local job = job_of(workflow.jobs, name)
+    local shell = assert(assert(run_defaults(job, workflow)[1])["shell"])
+    local images: mut {string: boolean} = {}
+    local used = 0
+    for _, step in ipairs(job.steps) do
+      if step.uses == LEG_SETUP or step.uses == LEG_VERDICTS or step.uses == LEG_TEARDOWN then
+        used = used + 1
+        assert(param(step, "shell") == shell, name .. " passes " .. tostring(step.uses) .. " another shell")
+        images[param(step, "image")] = true
+      end
+    end
+    local count = 0
+    for _ in pairs(images) do
+      count = count + 1
+    end
+    assert(used == 3 and count == 1, name .. " uses its leg actions " .. tostring(used) .. " times, with " ..
+        tostring(count) .. " images")
   end
 end
 
@@ -2052,13 +2082,20 @@ end
 --- A merge-queue run whose own ref holds a cache runs no job that
 --- restores one: each waits on `queue-ref`, which restores none and fails
 --- on such a cache, and runs only where it did not fail.
+--- Whether a step that uses `uses` restores a cache: actions/cache, or
+--- a local action that does (the driver's, and the leg actions').
+local function restores_cache(uses: string): boolean
+  return uses:find("actions/cache", 1, true) ~= nil or uses:find("cosmic-driver", 1, true) ~= nil or
+    uses == LEG_SETUP or uses == LEG_VERDICTS
+end
+
 local function test_a_queue_run_refuses_its_own_refs_caches()
   local jobs = ci_workflow().jobs
   local gate = job_of(jobs, "queue-ref")
   assert(gate["if"] == "github.event_name == 'merge_group'", "the queue ref's check runs otherwise")
   local checked_at = 0
   for at, step in ipairs(gate.steps) do
-    assert((step.uses or ""):find("actions/cache", 1, true) == nil and (step.uses or ""):find("cosmic-driver", 1, true) == nil,
+    assert(not restores_cache(step.uses or ""),
       "the queue ref's check restores a cache: " .. tostring(step.name))
     if (step.run or ""):find("cosmic-ci queue-ref-caches", 1, true) ~= nil then
       checked_at = at
@@ -2071,7 +2108,7 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
     local restores = false
     for _, step in ipairs(job.steps) do
       local uses = step.uses or ""
-      restores = restores or uses:find("actions/cache", 1, true) ~= nil or uses:find("cosmic-driver", 1, true) ~= nil
+      restores = restores or restores_cache(uses)
     end
     -- The gate restores only outside the merge queue (below).
     if restores and name ~= "ci" then
@@ -2105,7 +2142,7 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
   -- In the queue the gate restores nothing: each restore it has runs on other events alone.
   for _, step in ipairs(ci.steps) do
     local uses = step.uses or ""
-    if uses:find("actions/cache", 1, true) ~= nil or uses:find("cosmic-driver", 1, true) ~= nil then
+    if restores_cache(uses) then
       assert((step["if"] or ""):find("github.event_name != 'merge_group'", 1, true) ~= nil and
           (step["if"] or ""):find("||", 1, true) == nil, "the gate restores in the merge queue: " .. tostring(step.name))
     end
