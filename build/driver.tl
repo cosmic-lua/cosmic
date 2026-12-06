@@ -1083,10 +1083,17 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
     -- The modules that do not require the one replaced keep what the program lowered of them; it forgets the others, which
     -- are lowered again when they are next asked for.
-    -- The ids of the types forgotten are not given again, and each forgetting reads every id: once the dead are more than the
-    -- live the program begins again, so that the store's size and the cost of an edit stay within twice what is live.
-    local store = build.program.store
-    if store.dead <= store.count - store.dead and not declares_globals(held) and forget_dependents(held, fresh, dependents(old.module)) then
+    -- The store holds its types weakly, so a forgotten type goes once nothing keeps it, and each forgetting reads every type
+    -- held: once the dead types something keeps are more than the store's own live ones (a store layered on the library's
+    -- counts only its own) the program begins again, so that the store's size and the cost of an edit stay within twice
+    -- what is live. Dead types the collector has not yet swept count too, so a full collection settles the count before a
+    -- new program, which costs far more, is begun for them.
+    local held_types = Types.held(build.program.store)
+    if held_types.dead > held_types.live then
+      collectgarbage("collect")
+      held_types = Types.held(build.program.store)
+    end
+    if held_types.dead <= held_types.live and not declares_globals(held) and forget_dependents(held, fresh, dependents(old.module)) then
       return fresh.result
     end
     begin_again(held, fresh)

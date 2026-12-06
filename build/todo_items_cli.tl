@@ -219,7 +219,12 @@ Impact 5 blocks everyone, 4 costs every thread minutes, 3 costs some threads,
     text = [[
 Each item is one JSON file in <dir>/items/ (the folder is --overlay or $TODO_DIR). Every run loads the files into an in-memory
 SQLite database, so there is no shared database file to lock; two threads
-add different files. Write only through this program.]],
+add different files. Write only through this program, on the shared folder
+itself: never copy the items elsewhere and back, since a copy-back rewrites
+every file and loses what other threads wrote in between. `<dir>/items.cache.json`
+caches the files (size, time and body), so a run on a network mount reads the
+cache and the items changed in the last 5 minutes, not every item; any run may
+rewrite it, and deleting it costs only speed.]],
     see = { "add", "index" },
   },
 }

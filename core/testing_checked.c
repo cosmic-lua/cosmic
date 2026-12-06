@@ -445,6 +445,7 @@ static const luaL_Reg instruments[] = {
 int cosmic_open_testing (lua_State *L) {
   luaL_newlib(L, instruments);
   cosmic_add_namespace_calls(L);
+  cosmic_add_test_thread(L);
   cosmic_add_vector_kernel(L);
   lua_pushliteral(L, COSMIC_CONFIGURATION_NAME);
   lua_setfield(L, -2, "configuration");

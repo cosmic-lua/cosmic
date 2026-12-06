@@ -483,3 +483,40 @@ local function test_udp_dropped_unclosed_is_closed_by_the_collector(tmp: string)
   collectgarbage("collect")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a dropped UDP socket left a descriptor open")
 end
+
+--- A connection reset before it is taken does not fail the listener's
+--- accept: macOS passes over it for the next one waiting (ECONNABORTED,
+--- or EINVAL from the option every accepted socket is given),
+--- and Linux hands it over, its first read failing ECONNRESET, which shows
+--- the close was a reset and no plain end. Either way the connection
+--- behind it is taken, and reads what it sent.
+local function test_a_connection_reset_before_it_is_taken_is_passed_over()
+  local listener <close> = assert(raw.listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 4))
+  local bound = assert(raw.bound(listener:fd()))
+  local reset = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+  assert(raw.reset_on_close(reset:fd()))
+  assert(reset:close())
+  local kept <close> = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+  assert(assert(raw.send(kept:fd(), "kept")) == 4)
+  local taken = 0
+  local said: string? = nil
+  while said == nil and taken < 2 do
+    assert(raw.wait(listener:fd(), false, 5000))
+    local taking, why = raw.accept(listener:fd())
+    assert(taking ~= nil, "accept failed: " .. tostring(why))
+    local accepted <close> = taking
+    taken = taken + 1
+    assert(raw.wait(accepted:fd(), false, 5000))
+    local chunk, _, number = sys.read(accepted:fd(), 16)
+    if chunk ~= nil and chunk ~= "" then
+      said = chunk
+    else
+      assert(chunk == nil and sys.errno_name(number) == "ECONNRESET",
+        "the closed connection ended with " .. tostring(sys.errno_name(number) or "no reset"))
+    end
+  end
+  assert(said == "kept", "the connection behind the reset one was not taken: " .. tostring(said))
+  if assert(sys.uname()).sysname == "Linux" then
+    assert(taken == 2, "Linux handed over no reset connection")
+  end
+end

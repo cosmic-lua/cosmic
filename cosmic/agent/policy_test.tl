@@ -308,6 +308,34 @@ local function test_a_checkouts_rebuild_sources_are_held()
   assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = dir .. "/cosmic/agent", letters = "r" } } }))
 end
 
+--- A run holds an absent .git empty and takes it away at its end: the last of the runs in one directory removes it,
+--- whichever made it, where it is still empty; one that was there before, or now holds anything, stays.
+local function test_a_held_dot_git_goes_with_the_last_run()
+  local dir, locks = scratch(), scratch()
+  local first = assert(Policy.hold_git(dir, locks))
+  assert(Fs.status(dir .. "/.git")!.is_dir)
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  assert(allows(p, dir .. "/.git", "r") and not allows(p, dir .. "/.git/config", "c"))
+  local second = assert(Policy.hold_git(dir, locks))
+  Policy.release_git(first)
+  assert(Fs.status(dir .. "/.git")!.is_dir, "another run still holds it")
+  Policy.release_git(second)
+  assert(not Fs.status(dir .. "/.git")!.exists, "the last run removes it")
+  -- One of the person's own, empty or not, stays.
+  assert(Fs.mkdirs(dir .. "/.git"))
+  Policy.release_git((assert(Policy.hold_git(dir, locks))))
+  assert(Fs.status(dir .. "/.git")!.is_dir, "an empty .git that was there stays")
+  local filled = scratch()
+  local held = assert(Policy.hold_git(filled, locks))
+  assert(Fs.write(filled .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  Policy.release_git(held)
+  assert(Fs.status(filled .. "/.git/HEAD")!.exists, "a .git that holds anything stays")
+  -- Its marker went with it: emptied later, it is the person's, and a later run leaves it.
+  assert(Fs.remove(filled .. "/.git/HEAD"))
+  Policy.release_git((assert(Policy.hold_git(filled, locks))))
+  assert(Fs.status(filled .. "/.git")!.is_dir)
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()

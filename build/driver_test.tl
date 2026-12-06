@@ -783,33 +783,58 @@ local function test_a_cycle_of_modules_is_forgotten_together_and_a_bystander_is_
   assert(got[4] == "uses:not_assignable", table.concat(got, " "))
 end
 
-local function test_many_replacements_keep_the_store_bounded_by_beginning_a_new_program()
+--- A record with many fields whose text is replaced `n` times: each replacement forgets the types of the last.
+local function boxed(n: integer): string
   local fields: mut {string} = {}
-  for n = 1, 30 do
-    local field = ("  f%d: %sBox%s"):format(n, ("{"):rep(n), ("}"):rep(n))
-    fields[#fields + 1] = field
+  for f = 1, 30 do
+    fields[#fields + 1] = ("  f%d: %sBox%s"):format(f, ("{"):rep(f), ("}"):rep(f))
   end
-  local function boxed(n: integer): string
-    return "local record Box\n  n: integer\n" .. table.concat(fields, "\n") .. "\nend\n-- " .. tostring(n) .. "\nreturn Box\n"
-  end
+  return "local record Box\n  n: integer\n" .. table.concat(fields, "\n") .. "\nend\n-- " .. tostring(n) .. "\nreturn Box\n"
+end
+
+--- A build of a module that requires the record of [`boxed`].
+local function boxed_build(): Driver.Build
   local build = build_of({ { "box.tl", boxed(0) }, { "use.tl", "local Box = require(\"box\")\nlocal b: Box? = nil\nreturn b\n" } })
   assert(#assert(build:result("use", true)).errors == 0)
+  return build
+end
+
+--- The store holds its types weakly: the types a replacement forgets go once nothing keeps them, so many replacements
+--- keep the store within what is live, and the program goes on.
+local function test_many_replacements_keep_the_store_bounded_by_what_is_live()
+  local build = boxed_build()
   local first = build.program
-  local largest = 0
-  local restarted = false
-  for n = 1, 400 do
+  for n = 1, 200 do
     assert(build:replace("box", boxed(n)) ~= nil)
     assert(#assert(build:result("use", true)).errors == 0)
-    local store = build.program.store
-    largest = math.max(largest, store.count)
+  end
+  collectgarbage("collect")
+  local held = Types.held(build.program.store)
+  assert(build.program == first, "the program began again with nothing keeping the forgotten types")
+  assert(held.dead == 0, tostring(held.dead) .. " forgotten types were kept for " .. tostring(held.live) .. " live")
+end
+
+--- Where something keeps the types a replacement forgets, the program begins again once those dead types are more than
+--- the live, so the store stays within twice what is live.
+local function test_many_replacements_whose_dead_types_are_kept_begin_a_new_program()
+  local build = boxed_build()
+  local first = build.program
+  local kept: mut {integer: Types.Type} = {}
+  local restarted = false
+  for n = 1, 200 do
+    for _, t in pairs(build.program.store.types) do
+      kept[t.id] = t
+    end
+    assert(build:replace("box", boxed(n)) ~= nil)
+    assert(#assert(build:result("use", true)).errors == 0)
     if build.program ~= first then
       restarted = true
       break
     end
-    assert(store.dead <= store.count - store.dead + 100, "the dead types are more than the live")
+    local held = Types.held(build.program.store)
+    assert(held.dead > 0, "the forgotten types kept are not counted dead")
   end
-  assert(restarted, "a new program was begun once the dead types were more than the live")
-  assert(largest < 3 * build.program.store.count + 200, "the store stays within a few times what is live")
+  assert(restarted, "a new program was begun once the dead types kept were more than the live")
 end
 
 local function test_a_module_that_declares_a_global_is_not_forgotten_and_the_program_begins_again_for_it()

@@ -699,7 +699,7 @@ COSMIC_SYSCALL(cpu_count, 0);
 COSMIC_SYSCALL(memory_available, 0);
 
 /*
- * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list; on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
+ * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list, "xsave" (cpuid's XSAVE) and "genuine_intel" (cpuid's vendor GenuineIntel, which /proc/cpuinfo writes as its vendor_id); on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
  * ---@return {string} features the features this processor has
  */
 COSMIC_SYSCALL(cpu_features, 0);

@@ -202,7 +202,8 @@ local darwin_features: {string:string} = {
 
 --- The names core/syscalls.c's `cpu_features` gives the vector state an
 --- x86 system saves, by the flag Linux lists only where it holds, which
---- ci/host_id.tl adds to /proc/cpuinfo's flags alike.
+--- ci/host_id.tl adds to /proc/cpuinfo's flags alike. Both add
+--- `genuine_intel` where the vendor_id line says GenuineIntel.
 local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
 --- Each recorded host, as ci/testdata/host_features holds it -- x86_64,
@@ -237,6 +238,9 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
         features[#features + 1] = flag
         local state = if vector.machine == "x86_64" then saved_state[flag] else nil end
         if state ~= nil then features[#features + 1] = state end
+      end
+      if vector.machine == "x86_64" and ("\n" .. (vector.cpuinfo or "")):find("\nvendor_id%s*:%s*GenuineIntel") ~= nil then
+        features[#features + 1] = "genuine_intel"
       end
     end
     local sources: declared_key.HostSources = {

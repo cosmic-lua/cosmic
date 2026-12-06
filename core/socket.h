@@ -285,6 +285,15 @@ COSMIC_SYSCALL(peer_gone, 1);
 COSMIC_SYSCALL(bound, 1);
 
 /*
+ * --- Makes the close of the connected TCP socket `fd` a reset: SO_LINGER on, with no time to linger, so the close sends RST at once and discards what was not yet sent, and the peer, once it has read what came before, is told ECONNRESET (or EPIPE on a write) rather than reading the end of the stream. A socket of another kind has no reset; what its close does then is the system's.
+ * ---@param fd integer the connected descriptor
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(reset_on_close, 1);
+
+/*
  * --- Ends one direction of a connection, or both: after "write" the peer reads the end of what was sent.
  * ---@param fd integer the connected descriptor
  * ---@param how string "read", "write" or "both"
