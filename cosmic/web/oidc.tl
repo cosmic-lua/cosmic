@@ -58,7 +58,10 @@
 --- not check against them, as one signed by a key the provider has just
 --- rolled to does not. A fetch follows no redirect and waits at most 5
 --- seconds, through the server's run, so other requests are served
---- meanwhile. Where the provider cannot be reached the request gets 503,
+--- meanwhile. The token endpoint's reply must grant a Bearer
+--- `access_token` with the `id_token`, as OpenID Connect Core (3.1.3.3)
+--- says, in at most 64 KiB ([`Oauth.tokens`]): one that does not refuses
+--- the login, 401. Where the provider cannot be reached the request gets 503,
 --- and why is written to the app's sink. A discovery or fetch of the keys
 --- that fails is not tried again for 10 seconds: the requests in between
 --- get 503 at once. Since a stranger can start a trade of a code for

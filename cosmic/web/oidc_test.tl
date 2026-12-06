@@ -64,6 +64,8 @@ local record Provider
   --- Whether its discovery document, and its keys, cannot be reached.
   mut discovery_down: boolean
   mut keys_down: boolean
+  --- The body its token endpoint answers 200 with, in place of a grant, where given.
+  mut token_body?: string
   --- What its token endpoint waits on before it returns, where given.
   mut hold?: Poll.Notifier
   --- The time, in seconds since the epoch.
@@ -131,6 +133,8 @@ local function fetch_of(p: Provider): Web.OidcFetch
       if p.token_status ~= 200 then
         return { status = p.token_status, body = "{}", headers = {} }
       end
+      local token_body = p.token_body
+      if token_body ~= nil then return { status = 200, body = token_body, headers = {} } end
       local claims: mut {string: Json.Value} = {
         iss = ISSUER, sub = "user-1", aud = CLIENT, exp = p.now + 300, iat = p.now, nonce = p.nonce,
         email = "ada@example.com", email_verified = true, name = "Ada", groups = Json.array({ "admins" }),
@@ -362,6 +366,18 @@ local function test_the_provider_refusing_the_login()
   local again = start(client, p)
   p.token_status = 400
   assert(callback(client, again).status == 401)
+end
+
+--- A 200 that grants no token is a refusal too: an error, no access_token, a token_type not Bearer, or no JSON.
+local function test_a_reply_that_grants_no_token_is_refused()
+  local p = provider_new()
+  local client = browser(app_of(p))
+  for _, body in ipairs({ '{"error":"invalid_grant"}', '{"id_token":"x","token_type":"Bearer"}',
+      '{"id_token":"x","access_token":"a","token_type":"N_A"}', "not json" }) do
+    p.token_body = body
+    local res = callback(client, start(client, p))
+    assert(res.status == 401, body .. ": " .. tostring(res.status))
+  end
 end
 
 local function test_an_answer_from_another_issuer_is_refused()
