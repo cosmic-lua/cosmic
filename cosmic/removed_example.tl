@@ -204,9 +204,9 @@ end
 --- radians; math.rad/math.deg convert. math.sqrt, math.exp and
 --- math.log(x[, base]) operate on floats. math.frexp/math.ldexp split/rebuild binary exponents. Constants
 --- are math.pi, math.huge, math.maxinteger, math.mininteger; math.ult compares
---- unsigned integers. math.log defaults to the natural logarithm.
---- Compatibility math.atan2, math.cosh, math.sinh, math.tanh,
---- math.pow and math.log10 are declared by Teal but absent from this runtime.
+--- unsigned integers. math.log defaults to the natural logarithm. There is
+--- no math.atan2, math.cosh, math.sinh, math.tanh, math.pow or math.log10:
+--- math.atan(y, x), x ^ y and math.log(x, 10) do their work.
 --- math.random(), math.random(upper), and math.random(lower, upper) return a
 --- float in [0,1), integers in inclusive ranges, or with upper=0 all bits of
 --- a pseudo-random integer. Empty/reversed ranges raise. math.randomseed(x, y)

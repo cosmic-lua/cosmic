@@ -26,8 +26,6 @@ local record GithubFake
   --- fail it with a 500. An array is a listing: each element is one
   --- page, linked to the next as GitHub's `Link` header does.
   type Answer = function(path: string, nth: integer): string?
-  --- The time a fake starts at, in seconds since the epoch.
-  start: function(): integer
   --- A fake that takes its JSON from `answer`; `refuse` names the cache
   --- ids a DELETE fails for.
   new: function(answer: Answer, refuse?: {string}): Fake
@@ -39,10 +37,6 @@ local record GithubFake
 end
 
 local START <const> = 1790000000
-
-function GithubFake.start(): integer
-  return START
-end
 
 function GithubFake.text(lines: {string}): string
   if #lines == 0 then return "" end

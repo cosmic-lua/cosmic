@@ -208,14 +208,6 @@ function PluralSites.of_chunk(chunk: Ast.Chunk): {{string}}
   return sites
 end
 
-function PluralSites.lines(sites: {{string}}, lined: boolean): {string}
-  local out: mut {string} = {}
-  for _, site in ipairs(sites) do
-    out[#out + 1] = (if lined then assert(site[1]) .. " " else "" end) .. assert(site[2]) .. ": " .. assert(site[3])
-  end
-  return out
-end
-
 function PluralSites.read_by_check(file: string): boolean
   return file:match("%.tl$") ~= nil and file:match("_test%.tl$") == nil and file:match("%.d%.tl$") == nil and
     (file:match("^build/") ~= nil or file:match("^cmd/") ~= nil or file:match("^cosmic/") ~= nil or
