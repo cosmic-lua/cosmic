@@ -235,6 +235,129 @@ local function fuzz_a_delta_reads_back_as_git_applies_it(tmp: string): Fuzz.Targ
   })
 end
 
+--- A delta that copies all of `base` (1 to 65535 bytes) and adds `more`
+--- (1 to 127 bytes).
+local function append_delta(base: string, more: string): string
+  return size_bytes(#base) .. size_bytes(#base + #more) .. string.char(0xB0, #base & 0xFF, #base >> 8) ..
+    string.char(#more) .. more
+end
+
+--- A pack of distinct blobs, each whole or a delta on an earlier one by offset or
+--- by name, in order or reversed (every delta then by name), perhaps
+--- damaged and sealed again: as [`Fuzz.pack`] fields, the pack, whether
+--- it was damaged, and the blobs' texts packed.
+local function gen_pack(src: Fuzz.Source): string
+  local texts: mut {string} = {}
+  local bases: mut {integer} = {}
+  local count = 0
+  while count == 0 or Fuzz.more(src, count, 8) do
+    count = count + 1
+    -- Each text ends with its own number, so no object is made twice.
+    local more = Fuzz.bytes(src, 30) .. tostring(count)
+    if count > 1 and src:int(0, 2) > 0 then
+      local base = src:int(1, count - 1)
+      bases[#bases + 1] = base
+      local v = texts[base]! .. more
+      texts[#texts + 1] = v
+    else
+      bases[#bases + 1] = 0
+      texts[#texts + 1] = more
+    end
+  end
+  local reversed = src:int(0, 2) == 0
+  local by_name: mut {boolean} = {}
+  for _ = 1, count do
+    by_name[#by_name + 1] = reversed or src:int(0, 1) == 0
+  end
+  local order: mut {integer} = {}
+  for i = 1, count do
+    order[#order + 1] = if reversed then count + 1 - i else i end
+  end
+  local at: mut {integer:integer} = {}
+  local parts: mut {string} = {}
+  local offset = 12
+  for _, i in ipairs(order) do
+    local b = bases[i]!
+    local entry: string
+    if b == 0 then
+      entry = entry_header(3, #texts[i]!) .. assert(Compress.encode("zlib", texts[i]!))
+    else
+      local d = append_delta(texts[b]!, texts[i]!:sub(#texts[b]! + 1))
+      local link = if by_name[i] == true then Codec.unhex(oid_of("blob", texts[b]!))! else offset_bytes(offset - at[b]!) end
+      entry = entry_header(if by_name[i] == true then 7 else 6 end, #d) .. link .. assert(Compress.encode("zlib", d))
+    end
+    at[i] = offset
+    parts[#parts + 1] = entry
+    offset = offset + #entry
+  end
+  local body = "PACK" .. string.pack(">I4I4", 2, count) .. table.concat(parts)
+  local damaged = src:int(0, 2) == 0
+  if damaged then body = Fuzz.mutate(src, body, 3) end
+  return Fuzz.pack({ body .. Hash.digest("unsafe-sha1", body), if damaged then "damaged" else "whole" end,
+    Fuzz.pack(texts) })
+end
+
+local function fuzz_index_pack_keeps_what_it_names(tmp: string): Fuzz.Target
+  local case = 0
+  return Fuzz.target({
+    name = "git index_pack",
+    gen = gen_pack,
+    requires = { "kept", "refused", "damaged and kept" },
+    shares = { kept = 0.3 },
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local pack, how, texts = fields[1]!, fields[2]!, Fuzz.unpack(fields[3]!)
+      case = case + 1
+      local root = tmp .. "/index" .. tostring(case)
+      init(root)
+      local repo = assert(Git.open(root))
+      local n, why = repo:index_pack(pack)
+      local seen: mut {string:boolean} = {}
+      local twice = false
+      for _, text in ipairs(texts) do
+        if seen[text] == true then twice = true end
+        seen[text] = true
+      end
+      if n == nil then
+        Fuzz.label("refused")
+        if how == "whole" and not twice then
+          return false, "refused a whole pack: " .. tostring(why)
+        end
+        return true, ""
+      end
+      Fuzz.label("kept")
+      if how == "whole" and twice then return false, "kept a pack that holds an object twice" end
+      if how == "whole" then
+        for _, text in ipairs(texts) do
+          local got = repo:read(oid_of("blob", text))
+          if got == nil or got.data ~= text then
+            return false, "a blob of the pack reads back differently"
+          end
+        end
+        return true, ""
+      end
+      Fuzz.label("damaged and kept")
+      -- Each object the index names reads back from a store opened anew,
+      -- and hashes to its name.
+      local idx = assert(Fs.read(root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20)) .. ".idx"))
+      local total = string.unpack(">I4", idx, 8 + 255 * 4 + 1)
+      if total > n then return false, "the index names more objects than the pack holds" end
+      local fresh = assert(Git.open(root))
+      for i = 0, total - 1 do
+        local oid = Codec.hex(idx:sub(8 + 1024 + i * 20 + 1, 8 + 1024 + i * 20 + 20))
+        local object, rwhy = fresh:read(oid)
+        if object == nil then
+          return false, "an indexed object does not read back: " .. tostring(rwhy)
+        end
+        if oid_of(object.kind, object.data) ~= oid then
+          return false, "an indexed object hashes to another name"
+        end
+      end
+      return true, ""
+    end,
+  })
+end
+
 --- The worktree files every damaged repository starts from.
 local FILES <const>: {string: string} = { ["a.txt"] = "one\n", ["dir/b.txt"] = "two\n", ["dir-x/c"] = "three\n" }
 
