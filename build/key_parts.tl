@@ -177,7 +177,7 @@ local meta_readers <const>: {string:key_parts.MetaReaders} = {
     },
   },
   image_hash = {
-    keys = { "image_hash" }, readers = { "build.reboot", "build.run_stamp" },
+    keys = { "image_hash" }, readers = { "build.identity", "build.reboot", "build.run_stamp" },
     carriers = { "build.importer_boot_test", "build.shared_parses_test", "build.test_key",
       "cosmic.store", "cosmic.web.assets_test" },
   },
