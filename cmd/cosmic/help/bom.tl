@@ -3,11 +3,13 @@
 --- and database carry, one line each: name, version, license, and
 --- how many patches cosmic applies to it, or the files of the tree that
 --- stand in for it (`modified:`) -- or, for data (the CA
---- roots, the time zones), that `cosmic refresh` updates it. `cosmic bom
+--- roots, the time zones), that `cosmic pack --refresh` updates it. `cosmic bom
 --- list` is the same. `licenses` prints the notices those licenses ask a
 --- copy to travel with; `cyclonedx` prints the list as a CycloneDX
 --- document instead, or writes it to the path `-o` names. An executable `cosmic
 --- build` writes carries the same rows
+--- `cosmic pack <file> --bom list|licenses|cyclonedx` shows the same of
+--- any binary.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -76,7 +76,7 @@ local record embed
 
   --- What a build of a portable program asks of the running tool, which a test supplies in its place.
   record Portable
-    --- The tool's prefix ([`artifact.trusted_prefix`]).
+    --- The tool's prefix ([`artifact.portable_prefix`]: the retained one, or the one a host program pack wrote keeps).
     prefix: function(): string?, string
     --- Boots every core and re-enters `argv` ([`reboot.every_core_into`]).
     every_core: function(argv: {string}): string?
@@ -84,6 +84,11 @@ local record embed
 
   --- What [`embed.tree`] and the `build` verb ask of the running tool.
   mut portable: Portable
+
+  --- A core as the zstd frame a release stores it as ([`artifact.zstd_level`]).
+  zstd_frame: function(core: string): string?, string
+  --- The `length` bytes a zstd frame decodes to.
+  zstd_expand: function(frame: string, length: integer): string?, string
 end
 
 local text = bind.text
@@ -141,8 +146,31 @@ local module_column_list = table.concat(module_columns, ", ")
 local catalog_columns = { "kind", "module", "symbol", "message", "text",
   "file", "line" }
 
+function embed.zstd_frame(core: string): string?, string
+  local frame, why = Compress.encode("zstd", core, { level = artifact.zstd_level() })
+  if frame == nil then return nil, tostring(why) end
+  return frame, ""
+end
+
+function embed.zstd_expand(frame: string, length: integer): string?, string
+  local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
+  if bytes == nil then return nil, tostring(why) end
+  return bytes, ""
+end
+
+-- The running tool's prefix, once found: a host program `cosmic pack` wrote
+-- gives its kept one back with its core compressed again, which is slow.
+local found_prefix: string? = nil
+
 embed.portable = {
-  prefix = artifact.trusted_prefix,
+  prefix = function(): string?, string
+    local found = found_prefix
+    if found ~= nil then return found, "" end
+    local prefix, trouble = artifact.portable_prefix(embed.zstd_frame)
+    if prefix == nil then return nil, trouble end
+    found_prefix = prefix
+    return prefix, ""
+  end,
   -- Required when asked, as a build that boots nothing never needs it.
   every_core = function(argv: {string}): string?
     return require("build.reboot").every_core_into(argv)
@@ -158,11 +186,7 @@ function embed.arch_core(name: string): raw_store.Core?, string
   if prefix == nil then
     return nil, "--arch " .. name .. ": " .. trouble
   end
-  local core, core_trouble = artifact.core_of(prefix, name, function(frame: string, length: integer): string?, string
-    local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
-    if bytes == nil then return nil, tostring(why) end
-    return bytes, ""
-  end)
+  local core, core_trouble = artifact.core_of(prefix, name, embed.zstd_expand)
   if core == nil then
     return nil, "--arch " .. name .. ": " .. core_trouble
   end
@@ -182,7 +206,7 @@ end
 --- say nothing of it, so it refuses and names the boot that renews it, which
 --- the `build` verb then runs itself where the tool is one that boots
 --- ([`reboot.every_core_into`]). `--host` needs no other core.
---- @param prefix what [`artifact.trusted_prefix`] returned, or nil
+--- @param prefix what [`artifact.portable_prefix`] returned, or nil
 --- @param trouble and why not, where it returned none
 function embed.portable_prefix(prefix: string?, trouble: string): string?, string
   if prefix == nil then return nil, trouble end
@@ -1246,59 +1270,6 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   return 0
 end
 
---- `cosmic build --host --from program --out dir`: the native form of a program already built, of either
---- kind: this tool's core and the program's database, written to `dir/<name of program>`. Needs no tree.
---- @param from the program's path
---- @param out the directory to write it to
-local function run_from(from: string, out: string, started: integer, arch?: string): integer
-  local target = out .. "/" .. (from:match("([^/]+)$") or from)
-  -- Never write over the program being read: by name, through a link, or as the same file by another name.
-  local source = Fs.stat(from)
-  local there = Fs.stat(target)
-  if source ~= nil and there ~= nil and source.dev == there.dev and source.ino == there.ino then
-    log:complain("build: --out " .. out .. " would overwrite " .. from .. ": write to another directory")
-    return 2
-  end
-  local bytes, read_trouble = Fs.read(from)
-  if bytes == nil then
-    log:complain("build: --from " .. from .. ": " .. tostring(read_trouble))
-    return 1
-  end
-  local parts, split_trouble = artifact.split(bytes)
-  if parts == nil then
-    log:complain("build: --from " .. from .. ": " .. split_trouble)
-    return 1
-  end
-  local core, core_trouble: raw_store.Core?, string
-  if arch ~= nil then
-    core, core_trouble = embed.arch_core(arch)
-  else
-    core, core_trouble = artifact.trusted_core()
-  end
-  if core == nil then
-    log:complain("build: " .. core_trouble)
-    return 1
-  end
-  local program, program_trouble = artifact.host_program(core, parts.database)
-  if program == nil then
-    log:complain("build: " .. program_trouble)
-    return 1
-  end
-  local made, made_trouble = Fs.mkdirs(out)
-  if not made then
-    log:complain("build: --out " .. out .. " cannot be created: " .. tostring(made_trouble))
-    return 1
-  end
-  local written, write_trouble = Fs.write(target, program, 0x1ed)
-  if not written then
-    log:complain("build: " .. tostring(write_trouble))
-    return 1
-  end
-  log:say(target)
-  local _, _ = logger.summary("build", target .. " (" .. (arch or "host") .. ", from " .. from .. "), " .. clock.took(started))
-  return 0
-end
-
 --- `cosmic build [--host] [--roots minimal|mozilla] [--out dir] [path...]`: the tree in the working directory,
 --- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
 --- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
@@ -1323,25 +1294,6 @@ function embed.run(argv: {string}, at?: string, carried?: string): integer
   if roots ~= nil and roots ~= "minimal" and roots ~= "mozilla" then
     log:complain("build: --roots takes minimal or mozilla, not " .. roots:sub(1, 40))
     return 2
-  end
-  local from = parsed.values["--from"]
-  if from ~= nil then
-    local given_out = parsed.values["--out"]
-    if not host or #parsed.words > 0 or roots ~= nil or given_out == nil then
-      log:complain("build: --from takes --host (or --arch) and --out, and no --roots or path")
-      return 2
-    end
-    local out_root, out_root_trouble = Fs.absolute(at or ".")
-    if out_root == nil then
-      log:complain("build: " .. tostring(out_root_trouble))
-      return 1
-    end
-    local out_dir, out_trouble = out_directory(out_root, given_out)
-    if out_dir == nil then
-      log:complain("build: " .. out_trouble)
-      return 2
-    end
-    return run_from(from, out_dir, started, arch)
   end
   local root, root_trouble = Fs.absolute(at or ".")
   if root == nil then

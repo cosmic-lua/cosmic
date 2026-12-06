@@ -402,7 +402,7 @@ end
 
 --- One line per component: name, version, license, and whether cosmic
 --- patches it or carries a modified descendant of it -- or, for data upstream releases on its own schedule (the
---- CA roots, the time zones), that `cosmic refresh` updates it.
+--- CA roots, the time zones), that `cosmic pack --refresh` updates it.
 function bom.lines(rows: {bom.Row}): {string}?, string
   local lines: mut {string} = {}
   for _, row in ipairs(rows) do
@@ -424,7 +424,7 @@ function bom.lines(rows: {bom.Row}): {string}?, string
         line = line .. "  (modified: " .. table.concat(modified, ", ") .. ")"
       end
     elseif row.kind == "data" then
-      line = line .. "  (data: `cosmic refresh` updates it)"
+      line = line .. "  (data: `cosmic pack --refresh` updates it)"
     end
     lines[#lines + 1] = line
   end

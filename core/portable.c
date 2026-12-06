@@ -209,14 +209,17 @@ static bool decode_blocks (int fd, const char *trailer_magic, uint64_t first_cor
     if (entry->target_id == 0 || entry->configuration_id == 0)
       return reject(out, error, "manifest entry identity is zero");
     if (entry->kind != COSMIC_PORTABLE_KIND_CORE &&
-        entry->kind != COSMIC_PORTABLE_KIND_STUB)
+        entry->kind != COSMIC_PORTABLE_KIND_STUB &&
+        (entry->kind != COSMIC_PORTABLE_KIND_KEPT || first_core != 0))
       return reject(out, error, "manifest entry kind is unknown");
     if (entry->codec != COSMIC_PORTABLE_CODEC_RAW &&
         entry->codec != COSMIC_PORTABLE_CODEC_ZSTD)
       return reject(out, error, "manifest entry codec is unknown");
-    if (entry->kind == COSMIC_PORTABLE_KIND_STUB &&
+    if (entry->kind != COSMIC_PORTABLE_KIND_CORE &&
         entry->codec != COSMIC_PORTABLE_CODEC_RAW)
-      return reject(out, error, "a decoder stub is stored raw");
+      return reject(out, error, entry->kind == COSMIC_PORTABLE_KIND_STUB
+                                    ? "a decoder stub is stored raw"
+                                    : "a kept prefix is stored raw");
     if (entry->codec == COSMIC_PORTABLE_CODEC_RAW &&
         (entry->stored_length != entry->length ||
          memcmp(entry->stored_sha256, entry->sha256,
@@ -242,18 +245,35 @@ static bool decode_host (int fd, struct cosmic_portable *out,
   memset(&decoded, 0, sizeof decoded);
   if (!decode_blocks(fd, COSMIC_HOST_TRAILER_MAGIC, 0, &decoded, out, error))
     return false;
-  if (decoded.entry_count != 1)
-    return reject(out, error, "a host program carries exactly one core");
+  if (decoded.entry_count != 1 && decoded.entry_count != 2)
+    return reject(out, error, "a host program carries one core and at most a kept prefix");
   const struct cosmic_portable_entry *entry = &decoded.entries[0];
   uint64_t expected;
   if (entry->kind != COSMIC_PORTABLE_KIND_CORE ||
       entry->codec != COSMIC_PORTABLE_CODEC_RAW)
     return reject(out, error, "a host program carries one raw core");
-  if (entry->offset != 0 || !align_core(entry->length, &expected) ||
-      decoded.manifest_offset != expected)
+  if (entry->offset != 0 || !align_core(entry->length, &expected))
     return reject(out, error, "host program core does not start the file");
+  if (expected > decoded.manifest_offset)
+    return reject(out, error, "host program manifest does not follow its ranges");
   if (!zero_range(fd, entry->length, expected - entry->length))
     return reject(out, error, "host program core padding is not zero");
+  if (decoded.entry_count == 2) {
+    /* The kept portable prefix, right behind the core's padding. */
+    const struct cosmic_portable_entry *kept = &decoded.entries[1];
+    if (kept->kind != COSMIC_PORTABLE_KIND_KEPT ||
+        kept->offset != expected)
+      return reject(out, error, "a host program's second entry is its kept prefix, after its core");
+    uint64_t after = kept->offset + kept->stored_length;
+    if (!align_core(after, &expected))
+      return reject(out, error, "host program kept prefix does not fit");
+    if (expected > decoded.manifest_offset)
+      return reject(out, error, "host program manifest does not follow its ranges");
+    if (!zero_range(fd, after, expected - after))
+      return reject(out, error, "host program kept prefix padding is not zero");
+  }
+  if (decoded.manifest_offset != expected)
+    return reject(out, error, "host program manifest does not follow its ranges");
   *out = decoded;
   return true;
 }

@@ -57,6 +57,39 @@ local record artifact
     host: boolean
   end
 
+  --- What a host program holds ([`artifact.host_parts`]).
+  record HostParts
+    core: raw_store.Core
+    --- The portable prefix it keeps, less its host core's stored range, or
+    --- nil for a host program that keeps none.
+    kept: string?
+    database: string
+  end
+
+  --- What [`artifact.portable_of`] wrote.
+  record Portable
+    --- The portable program.
+    bytes: string
+    --- Whether it is, byte for byte, the program the host program was made
+    --- from: false where cores were chosen, or this cosmic's zstd framed the
+    --- host core otherwise than the kept manifest's digest says (the program
+    --- is the same: every core it carries decodes to the same digest).
+    identical: boolean
+  end
+
+  --- One part of a program, as [`artifact.parts`] names it.
+  record Part
+    --- `launcher`, or a system's name ([`artifact.systems`]).
+    name: string
+    --- Where it is: `runs` (the core a host program starts, or a portable
+    --- program's launcher), `carried` (a portable program's core), `kept` (a
+    --- host program keeps it to add the launcher back), or `placeholder` (no
+    --- core: a host-only boot's stand-in).
+    state: string
+    --- Its stored bytes.
+    size: integer
+  end
+
   --- The database an artifact carries and where it lies ([`database_in`]).
   record Carried
     --- The SQLite database the artifact carries.
@@ -112,11 +145,26 @@ local placeholder_head = "#!/bin/sh\n# cosmic-host-only-placeholder-v1\n"
 --- like any, so the artifact is the portable layout the core accepts (which
 --- holds a core for every required target); [`artifact.host_only`] tells the
 --- tool it makes from one that is no portable program for that target.
-function artifact.placeholder(target: string): string
-  return placeholder_head ..
-    "echo 'cosmic: this tool was booted for the host it was built on alone, so it carries " ..
-    "no core for " .. target .. "; run bin/zig build boot -Dboot-cores=all in its checkout' >&2\n" ..
+---
+--- `why` says why it has none, where a host-only boot is not the reason
+--- (`cosmic pack --without`); it holds no single quote.
+function artifact.placeholder(target: string, why?: string): string
+  local reason = why or "this tool was booted for the host it was built on alone; " ..
+    "run bin/zig build boot -Dboot-cores=all in its checkout"
+  return placeholder_head .. "echo 'cosmic: no core for " .. target .. ": " .. reason .. "' >&2\n" ..
     "exit 1\n"
+end
+
+--- Why a placeholder's core is missing: the words its script prints after
+--- "no core for <target>: ", or nil for bytes that are no placeholder.
+local function placeholder_reason(bytes: string): string?
+  if bytes:sub(1, #placeholder_head) ~= placeholder_head then return nil end
+  return bytes:match("echo 'cosmic: no core for [^:]+: (.-)' >&2")
+end
+
+--- The reason a placeholder `cosmic pack` writes gives.
+local function packed_without(target: string): string
+  return "it was packed without it (cosmic pack --without " .. target .. ")"
 end
 
 --- Whether `prefix`, an artifact's bytes ahead of its database
@@ -154,6 +202,7 @@ local sqlite_header = layout.sqlite_header
 -- its target and configuration. Its codec: how its bytes are stored.
 local kind_core = layout.kind_core
 local kind_stub = layout.kind_stub
+local kind_kept = layout.kind_kept
 local codec_raw = layout.codec_raw
 local codec_zstd = layout.codec_zstd
 
@@ -356,16 +405,13 @@ local function entry_bytes(piece: Piece): string
     piece.offset, piece.stored, piece.stored_digest, piece.length, piece.digest)
 end
 
-local function compose(records: string, cores: {string:string},
-                       selected_configuration?: integer, packing?: artifact.Packing,
-                       test_hooks?: boolean): string?, string
-  local targets, trouble = parse(records, cores, packing)
-  if targets == nil then
-    return nil, trouble
-  end
+--- The prefix of `targets`, each placed ([`place`]): the launcher, every
+--- stored range on the core alignment, and the manifest that names them.
+local function assemble(targets: {Target}, test_hooks: boolean,
+                        selected_configuration?: integer): string?, string
   local manifest_offset = place(targets)
   local prefix_length = manifest_offset + manifest_length
-  local shell, shell_trouble = launcher(targets, test_hooks == true, selected_configuration)
+  local shell, shell_trouble = launcher(targets, test_hooks, selected_configuration)
   if shell == nil then
     return nil, shell_trouble
   end
@@ -403,6 +449,16 @@ local function compose(records: string, cores: {string:string},
   local prefix = table.concat(parts)
   assert(#prefix == prefix_length)
   return prefix, ""
+end
+
+local function compose(records: string, cores: {string:string},
+                       selected_configuration?: integer, packing?: artifact.Packing,
+                       test_hooks?: boolean): string?, string
+  local targets, trouble = parse(records, cores, packing)
+  if targets == nil then
+    return nil, trouble
+  end
+  return assemble(targets, test_hooks == true, selected_configuration)
 end
 
 --- Builds reusable prefix bytes from build.zig's generated TSV and exact raw
@@ -682,12 +738,111 @@ local function system_name(uname_os: string, uname_arch: string): string
   return name .. "-" .. uname_arch
 end
 
+--- One entry of a manifest, read back.
+local record Entry
+  target_id: integer
+  configuration_id: integer
+  kind: integer
+  codec: integer
+  offset: integer
+  stored_length: integer
+  stored_digest: string
+  length: integer
+  digest: string
+end
+
+--- A manifest, read back: its entries, and the prefix length it encodes
+--- (which is #head but for a kept prefix, which lacks its host core's range).
+local record Manifest
+  entries: {Entry}
+  prefix_length: integer
+end
+
+--- The manifest that ends `head`.
+local function entries_of(head: string): Manifest?, string
+  if #head < manifest_length then return nil, "too short for a manifest" end
+  local manifest_at = #head - manifest_length + 1
+  if head:sub(manifest_at, manifest_at + 7) ~= manifest_magic then
+    return nil, "no manifest where it ends"
+  end
+  local manifest_version, encoded_length, prefix_length, count, size, at =
+    string.unpack(">I4I4I8I4I4", head, manifest_at + 8)
+  if manifest_version ~= version then return nil, version_refusal(manifest_version) end
+  if encoded_length ~= manifest_length or count < 1 or count > max_entries or size ~= entry_length or
+      prefix_length < manifest_length then
+    return nil, "its manifest is not this version's"
+  end
+  local out: mut {Entry} = {}
+  for _ = 1, count do
+    local target, configuration, kind, codec, offset, stored_length:
+      integer, integer, integer, integer, integer, integer
+    target, configuration, kind, codec, offset, stored_length, at =
+      string.unpack(">I4I4I4I4I8I8", head, at)
+    local stored_digest = head:sub(at, at + 31)
+    local length: integer
+    length, at = string.unpack(">I8", head, at + 32)
+    local digest = head:sub(at, at + 31)
+    at = at + 32
+    -- Every range lies ahead of the manifest (an unsigned 64-bit field past
+    -- math.maxinteger reads as negative).
+    if offset < 0 or stored_length <= 0 or length <= 0 or offset > prefix_length - manifest_length - stored_length then
+      return nil, "its manifest has an entry out of range"
+    end
+    out[#out + 1] = {
+      target_id = target, configuration_id = configuration, kind = kind, codec = codec,
+      offset = offset, stored_length = stored_length, stored_digest = stored_digest,
+      length = length, digest = digest,
+    }
+  end
+  return { entries = out, prefix_length = prefix_length }, ""
+end
+
+--- One launcher arm, read back: the system it starts and the core it names.
+local record Arm
+  name: string
+  uname_os: string
+  uname_arch: string
+  target_id: integer
+  configuration_id: integer
+end
+
+local function arms_of(shell: string): {Arm}
+  local arms: mut {Arm} = {}
+  for os_name, machine, target_text, configuration_text in shell:gmatch(
+      "\n  '(%S+) (%S+)'%) cosmic_os=%S+; cosmic_target_id=(%d+); cosmic_configuration_id=(%d+);") do
+    arms[#arms + 1] = {
+      name = system_name(os_name, machine), uname_os = os_name, uname_arch = machine,
+      target_id = math.tointeger(tonumber(target_text)) or 0,
+      configuration_id = math.tointeger(tonumber(configuration_text)) or 0,
+    }
+  end
+  return arms
+end
+
+--- The arm of `arms` that names the core of `target_id` and `configuration_id`.
+local function arm_for(arms: {Arm}, target_id: integer, configuration_id: integer): Arm?
+  for _, arm in ipairs(arms) do
+    if arm.target_id == target_id and arm.configuration_id == configuration_id then return arm end
+  end
+  return nil
+end
+
+--- The entry of `entries` of `kind` for the core of `target_id` and `configuration_id`.
+local function entry_for(entries: {Entry}, kind: integer, target_id: integer, configuration_id: integer): Entry?
+  for _, entry in ipairs(entries) do
+    if entry.kind == kind and entry.target_id == target_id and entry.configuration_id == configuration_id then
+      return entry
+    end
+  end
+  return nil
+end
+
 --- The systems a portable `prefix` (what [`artifact.trusted_prefix`] gives, or
 --- the head of a portable program) has an arm for, by [`artifact.core_of`]'s names.
 function artifact.systems(prefix: string): {string}
   local names: mut {string} = {}
-  for os_name, machine in prefix:sub(1, shell_length):gmatch("\n  '(%S+) (%S+)'%) cosmic_os=") do
-    names[#names + 1] = system_name(os_name, machine)
+  for _, arm in ipairs(arms_of(prefix:sub(1, shell_length))) do
+    names[#names + 1] = arm.name
   end
   return names
 end
@@ -704,68 +859,46 @@ function artifact.core_of(prefix: string, name: string,
   if #prefix < manifest_length + shell_length then
     return nil, "not a portable program's prefix"
   end
-  local manifest_at = #prefix - manifest_length + 1
-  if prefix:sub(manifest_at, manifest_at + 7) ~= manifest_magic then
-    return nil, "the prefix has no manifest where it ends"
-  end
-  local manifest_version, encoded_length, prefix_length, count, size, at =
-    string.unpack(">I4I4I8I4I4", prefix, manifest_at + 8)
-  if manifest_version ~= version or encoded_length ~= manifest_length or
-      prefix_length ~= #prefix or count < 1 or count > max_entries or size ~= entry_length then
+  local manifest, trouble = entries_of(prefix)
+  if manifest == nil then return nil, "the prefix's manifest: " .. trouble end
+  if manifest.prefix_length ~= #prefix then
     return nil, "the prefix's manifest is not this version's"
   end
-  local target_id, configuration_id: integer?, integer?
+  local arm: Arm? = nil
   local known: mut {string} = {}
-  local shell = prefix:sub(1, shell_length)
-  for os_name, machine, target_text, configuration_text in shell:gmatch(
-      "\n  '(%S+) (%S+)'%) cosmic_os=%S+; cosmic_target_id=(%d+); cosmic_configuration_id=(%d+);") do
-    local arm = system_name(os_name, machine)
-    known[#known + 1] = arm
-    if arm == name then
-      target_id = math.tointeger(tonumber(target_text))
-      configuration_id = math.tointeger(tonumber(configuration_text))
-    end
+  for _, each in ipairs(arms_of(prefix:sub(1, shell_length))) do
+    known[#known + 1] = each.name
+    if each.name == name then arm = each end
   end
-  if target_id == nil or configuration_id == nil then
+  if arm == nil then
     return nil, "no core for " .. name .. "; this one carries " .. table.concat(known, ", ")
   end
-  for _ = 1, count do
-    local target, configuration, kind, codec, offset, stored_length:
-      integer, integer, integer, integer, integer, integer
-    target, configuration, kind, codec, offset, stored_length, at =
-      string.unpack(">I4I4I4I4I8I8", prefix, at)
-    local stored_digest = prefix:sub(at, at + 31)
-    local length: integer
-    length, at = string.unpack(">I8", prefix, at + 32)
-    local digest = prefix:sub(at, at + 31)
-    at = at + 32
-    if kind == kind_core and target == target_id and configuration == configuration_id then
-      if (codec ~= codec_raw and codec ~= codec_zstd) or offset < 0 or stored_length <= 0 or length <= 0 or
-          offset > manifest_at - 1 - stored_length then
+  for _, entry in ipairs(manifest.entries) do
+    if entry.kind == kind_core and entry.target_id == arm.target_id and
+        entry.configuration_id == arm.configuration_id then
+      if entry.codec ~= codec_raw and entry.codec ~= codec_zstd then
         return nil, "the prefix's entry for " .. name .. " is out of range"
       end
-      local stored = prefix:sub(offset + 1, offset + stored_length)
-      if sha256(stored) ~= stored_digest then
+      local stored = prefix:sub(entry.offset + 1, entry.offset + entry.stored_length)
+      if sha256(stored) ~= entry.stored_digest then
         return nil, "the stored core for " .. name .. " does not match its digest"
       end
-      local bytes: string?
-      if codec == codec_raw then
-        bytes = stored
-      else
-        local decoded, trouble = decode(stored, length)
+      local bytes = stored
+      if entry.codec == codec_zstd then
+        local decoded, decode_trouble = decode(stored, entry.length)
         if decoded == nil then
-          return nil, "the core for " .. name .. " cannot be decoded: " .. trouble
+          return nil, "the core for " .. name .. " cannot be decoded: " .. decode_trouble
         end
         bytes = decoded
       end
-      if #bytes ~= length or sha256(bytes) ~= digest then
+      if #bytes ~= entry.length or sha256(bytes) ~= entry.digest then
         return nil, "the decoded core for " .. name .. " does not match its digest"
       end
       if bytes:sub(1, #placeholder_head) == placeholder_head then
-        return nil, "this tool carries no core for " .. name .. ": it was booted for its host alone; " ..
-          "bin/zig build boot -Dboot-cores=all carries every core"
+        return nil, "no core for " .. name .. ": " .. (placeholder_reason(bytes) or "it holds a placeholder")
       end
-      return { bytes = bytes, target_id = target, configuration_id = configuration, digest = digest }, ""
+      return { bytes = bytes, target_id = entry.target_id, configuration_id = entry.configuration_id,
+        digest = entry.digest }, ""
     end
   end
   return nil, "the prefix's manifest has no core for " .. name
@@ -783,6 +916,314 @@ function artifact.rejoin(parts: artifact.Split, database: string): string?, stri
     string.pack(">I4I4I8I8I8I8", version, trailer_length, manifest_offset,
       manifest_length, #parts.head, #database)
   return parts.head .. database .. trailer, ""
+end
+
+--- The system ([`artifact.systems`]) whose launcher arm names the core of
+--- `target_id` and `configuration_id`, in `prefix` (a portable prefix, or a
+--- kept one), or nil.
+function artifact.system_of(prefix: string, target_id: integer, configuration_id: integer): string?
+  local arm = arm_for(arms_of(prefix:sub(1, shell_length)), target_id, configuration_id)
+  return if arm ~= nil then arm.name else nil end
+end
+
+--- The core, kept prefix and database of a host program's bytes, each
+--- checked against the digest its manifest names.
+function artifact.host_parts(bytes: string): artifact.HostParts?, string
+  local parts, trouble = artifact.split(bytes)
+  if parts == nil then return nil, trouble end
+  if not parts.host then return nil, "not a host program: it has a launcher" end
+  local manifest, entries_trouble = entries_of(parts.head)
+  if manifest == nil then return nil, entries_trouble end
+  local entries = manifest.entries
+  local first = entries[1]
+  if first == nil or first.kind ~= kind_core or first.codec ~= codec_raw or first.offset ~= 0 or #entries > 2 then
+    return nil, "not a host program's manifest"
+  end
+  local head = parts.head
+  local core = head:sub(1, first.length)
+  if #core ~= first.length or first.stored_length ~= first.length or first.stored_digest ~= first.digest or
+      sha256(core) ~= first.digest then
+    return nil, "its core does not match its digest"
+  end
+  -- The layout core/portable.c reads: zero padding after each range, the
+  -- kept prefix at the core's aligned end, the manifest at the next.
+  local function zero(from: integer, to: integer): boolean
+    return head:sub(from + 1, to):find("[^\0]") == nil
+  end
+  local manifest_at = #head - manifest_length
+  local ends = align(first.length, core_alignment)
+  if ends > manifest_at or not zero(first.length, ends) then
+    return nil, "its core's padding is not the host layout's"
+  end
+  local kept: string? = nil
+  local second = entries[2]
+  if second ~= nil then
+    if second.kind ~= kind_kept or second.codec ~= codec_raw or second.offset ~= ends or
+        second.length ~= second.stored_length or second.digest ~= second.stored_digest then
+      return nil, "its second entry is not a kept prefix after its core"
+    end
+    local blob = head:sub(second.offset + 1, second.offset + second.stored_length)
+    if #blob ~= second.stored_length or sha256(blob) ~= second.stored_digest then
+      return nil, "its kept prefix does not match its digest"
+    end
+    kept = blob
+    local blob_end = second.offset + second.stored_length
+    ends = align(blob_end, core_alignment)
+    if ends > manifest_at or not zero(blob_end, ends) then
+      return nil, "its kept prefix's padding is not the host layout's"
+    end
+  end
+  if ends ~= manifest_at then
+    return nil, "its manifest does not follow its ranges"
+  end
+  return {
+    core = { bytes = core, target_id = first.target_id,
+      configuration_id = first.configuration_id, digest = first.digest },
+    kept = kept,
+    database = parts.database,
+  }, ""
+end
+
+--- The host program of the portable program `bytes` for the system `name`
+--- ([`artifact.systems`]): that system's core, decoded by `decode` as for
+--- [`artifact.core_of`], at offset 0 and run by the kernel with no launcher.
+--- It keeps the portable prefix too, less that core's stored range (the
+--- core is there raw already), so that [`artifact.portable_of`] can add the
+--- launcher back.
+function artifact.host_of(bytes: string, name: string,
+                          decode: function(frame: string, length: integer): string?, string): string?, string
+  local parts, trouble = artifact.split(bytes)
+  if parts == nil then return nil, trouble end
+  if parts.host then return nil, "already a host program" end
+  local prefix = parts.head
+  local core, core_trouble = artifact.core_of(prefix, name, decode)
+  if core == nil then return nil, core_trouble end
+  local manifest, entries_trouble = entries_of(prefix)
+  if manifest == nil then return nil, entries_trouble end
+  local entry = entry_for(manifest.entries, kind_core, core.target_id, core.configuration_id)
+  if entry == nil then return nil, "the prefix's manifest has no core for " .. name end
+  local kept = prefix:sub(1, entry.offset) .. prefix:sub(entry.offset + entry.stored_length + 1)
+  return layout.host_program(core, parts.database, kept, sha256(kept))
+end
+
+--- The manifest of a host program's kept prefix `blob`, and the entry of
+--- the core it cut out (the "hole"), which must be `core`, the one it runs.
+local function hole_of(blob: string, core: raw_store.Core): Manifest?, Entry?, string
+  local manifest, entries_trouble = entries_of(blob)
+  if manifest == nil then return nil, nil, "its kept prefix: " .. entries_trouble end
+  local hole = entry_for(manifest.entries, kind_core, core.target_id, core.configuration_id)
+  if hole == nil then return nil, nil, "its kept prefix names no core for its own" end
+  if hole.length ~= #core.bytes or hole.digest ~= core.digest then
+    return nil, nil, "its kept prefix names another core than the one it runs"
+  end
+  if #blob + hole.stored_length ~= manifest.prefix_length or hole.offset < shell_length or
+      hole.offset > #blob - manifest_length then
+    return nil, nil, "its kept prefix does not fit its manifest"
+  end
+  return manifest, hole, ""
+end
+
+--- What a host program's kept prefix gives back (`restore`).
+local record Restored
+  prefix: string
+  identical: boolean
+  database: string
+end
+
+local function restore(bytes: string, compress: function(string): string?, string,
+                       cores?: {string}): Restored?, string
+  local host, trouble = artifact.host_parts(bytes)
+  if host == nil then return nil, trouble end
+  local blob = host.kept
+  if blob == nil then
+    return nil, "it keeps no launcher: it was written as a host program alone"
+  end
+  local manifest, hole, hole_trouble = hole_of(blob, host.core)
+  if manifest == nil or hole == nil then return nil, hole_trouble end
+  local entries = manifest.entries
+  if hole.codec ~= codec_zstd and hole.codec ~= codec_raw then
+    return nil, "its kept prefix stores its core by an unknown codec"
+  end
+  -- Every other range is checked before any is copied: the kept prefix's
+  -- own digest is in the same file, so it names only what was written.
+  local function stored_at(entry: Entry): string
+    local at = if entry.offset > hole.offset then entry.offset - hole.stored_length else entry.offset end
+    return blob:sub(at + 1, at + entry.stored_length)
+  end
+  for _, entry in ipairs(entries) do
+    if entry ~= hole and sha256(stored_at(entry)) ~= entry.stored_digest then
+      return nil, "its kept range " .. tostring(entry.target_id) .. ":" .. tostring(entry.configuration_id) ..
+        " does not match its digest"
+    end
+  end
+  local arms = arms_of(blob:sub(1, shell_length))
+  local wanted: mut {string:boolean} = {}
+  if cores ~= nil then
+    local known: mut {string:boolean} = {}
+    local names: mut {string} = {}
+    for _, arm in ipairs(arms) do
+      known[arm.name] = true
+      names[#names + 1] = arm.name
+    end
+    for _, name in ipairs(cores) do
+      if known[name] ~= true then
+        return nil, "no core for " .. name .. "; it carries " .. table.concat(names, ", ")
+      end
+      wanted[name] = true
+    end
+  end
+  local function kept_core(entry: Entry): boolean
+    if cores == nil then return true end
+    local arm = arm_for(arms, entry.target_id, entry.configuration_id)
+    return arm ~= nil and wanted[arm.name] == true
+  end
+  -- The host core as its range stored it, where the copy carries it.
+  local frame = host.core.bytes
+  if hole.codec == codec_zstd and kept_core(hole) then
+    local framed, why = compress(host.core.bytes)
+    if framed == nil then return nil, "cannot compress its core: " .. why end
+    frame = framed
+  end
+  local frame_digest = sha256(frame)
+  if cores == nil and frame_digest == hole.stored_digest then
+    local prefix = blob:sub(1, hole.offset) .. frame .. blob:sub(hole.offset + 1)
+    return { prefix = prefix, identical = true, database = host.database }, ""
+  end
+  -- Lay the prefix out again from its parts.
+  local targets: mut {Target} = {}
+  for _, entry in ipairs(entries) do
+    if entry.kind == kind_core then
+      local arm = arm_for(arms, entry.target_id, entry.configuration_id)
+      if arm == nil then
+        return nil, "its kept launcher has no arm for a core its manifest names"
+      end
+      local core: Piece
+      local stub: Piece? = nil
+      if not kept_core(entry) then
+        local text = artifact.placeholder(arm.name, packed_without(arm.name))
+        local digest = sha256(text)
+        core = { target_id = entry.target_id, configuration_id = entry.configuration_id,
+          kind = kind_core, codec = codec_raw, offset = 0, stored = text,
+          stored_digest = digest, length = #text, digest = digest }
+      else
+        local stored = if entry == hole then frame else stored_at(entry) end
+        local stored_digest = if entry == hole then frame_digest else entry.stored_digest end
+        core = { target_id = entry.target_id, configuration_id = entry.configuration_id,
+          kind = kind_core, codec = entry.codec, offset = 0, stored = stored,
+          stored_digest = stored_digest, length = entry.length, digest = entry.digest }
+        if entry.codec == codec_zstd then
+          local other = entry_for(entries, kind_stub, entry.target_id, entry.configuration_id)
+          if other == nil then
+            return nil, "its kept core for " .. arm.name .. " has no decoder stub"
+          end
+          stub = { target_id = other.target_id, configuration_id = other.configuration_id,
+            kind = kind_stub, codec = codec_raw, offset = 0, stored = stored_at(other),
+            stored_digest = other.stored_digest, length = other.length, digest = other.digest }
+        end
+      end
+      targets[#targets + 1] = {
+        target_id = entry.target_id, configuration_id = entry.configuration_id,
+        configuration = "", target = arm.name, uname_os = arm.uname_os,
+        uname_arch = arm.uname_arch, core = core, stub = stub,
+      }
+    end
+  end
+  local prefix, assemble_trouble = assemble(targets, false)
+  if prefix == nil then return nil, assemble_trouble end
+  return { prefix = prefix, identical = false, database = host.database }, ""
+end
+
+--- The portable program a host program made by [`artifact.host_of`] came
+--- from: its kept prefix with the host core put back, `compress`ed as
+--- [`artifact.Packing`]'s is where the kept manifest stores it compressed.
+--- With `cores`, the systems ([`artifact.systems`]) whose cores to carry: each
+--- other is a placeholder ([`artifact.placeholder`]), and the launcher is
+--- written anew.
+function artifact.portable_of(bytes: string, compress: function(string): string?, string,
+                              cores?: {string}): artifact.Portable?, string
+  local restored, trouble = restore(bytes, compress, cores)
+  if restored == nil then return nil, trouble end
+  local program, program_trouble = artifact.program(restored.prefix, restored.database)
+  if program == nil then return nil, program_trouble end
+  return { bytes = program, identical = restored.identical }, ""
+end
+
+--- The portable prefix a host program that `pack` wrote keeps
+--- ([`artifact.host_of`]), with its host core put back as
+--- [`artifact.portable_of`] puts it: what a program made portable from
+--- `bytes` starts with.
+function artifact.kept_prefix(bytes: string, compress: function(string): string?, string): string?, string
+  local restored, trouble = restore(bytes, compress)
+  if restored == nil then return nil, trouble end
+  return restored.prefix, ""
+end
+
+--- The prefix a portable program is made of: the one startup retained, or,
+--- for a host program that keeps one ([`artifact.host_of`]), that kept
+--- prefix with its host core put back ([`artifact.kept_prefix`]).
+function artifact.portable_prefix(compress: function(string): string?, string): string?, string
+  local prefix, trouble = artifact.trusted_prefix()
+  if prefix ~= nil then return prefix, "" end
+  local file, _ = artifact.trusted_file(true)
+  if file == nil then return nil, trouble end
+  local kept, kept_trouble = artifact.kept_prefix(file.bytes, compress)
+  if kept == nil then return nil, trouble .. "; " .. kept_trouble end
+  return kept, ""
+end
+
+--- The launcher and cores of a program's bytes, portable or host, in
+--- manifest order, for a person to read.
+function artifact.parts(bytes: string): {artifact.Part}?, string
+  local split, trouble = artifact.split(bytes)
+  if split == nil then return nil, trouble end
+  local out: mut {artifact.Part} = {}
+  local function list(prefix: string, manifest: Manifest, launcher_state: string, core_state: string,
+                      hole?: Entry): string?
+    local entries = manifest.entries
+    out[#out + 1] = { name = "launcher", state = launcher_state, size = shell_length }
+    local arms = arms_of(prefix:sub(1, shell_length))
+    for _, entry in ipairs(entries) do
+      if entry.kind == kind_core then
+        local arm = arm_for(arms, entry.target_id, entry.configuration_id)
+        local name = if arm ~= nil then arm.name else
+          "core " .. tostring(entry.target_id) .. ":" .. tostring(entry.configuration_id) end
+        local state = core_state
+        local stored = entry.stored_length
+        if entry == hole then
+          -- The host core, which the host program holds raw.
+          state = "runs"
+          stored = entry.length
+        else
+          local at = entry.offset
+          if hole ~= nil and at > hole.offset then at = at - hole.stored_length end
+          if entry.codec == codec_raw and prefix:sub(at + 1, at + #placeholder_head) == placeholder_head then
+            state = "placeholder"
+          end
+        end
+        out[#out + 1] = { name = name, state = state, size = stored }
+      end
+    end
+    return nil
+  end
+  if not split.host then
+    local manifest, manifest_trouble = entries_of(split.head)
+    if manifest == nil then return nil, manifest_trouble end
+    local why = list(split.head, manifest, "runs", "carried")
+    if why ~= nil then return nil, why end
+    return out, ""
+  end
+  local host, host_trouble = artifact.host_parts(bytes)
+  if host == nil then return nil, host_trouble end
+  local kept = host.kept
+  if kept == nil then
+    return { { name = "core " .. tostring(host.core.target_id) .. ":" .. tostring(host.core.configuration_id),
+      state = "runs", size = #host.core.bytes } }, ""
+  end
+  local kept_manifest, hole, hole_trouble = hole_of(kept, host.core)
+  if kept_manifest == nil or hole == nil then return nil, hole_trouble end
+  local why = list(kept, kept_manifest, "kept", "kept", hole)
+  if why ~= nil then return nil, why end
+  return out, ""
 end
 
 return artifact

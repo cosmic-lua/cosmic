@@ -57,6 +57,8 @@ local plural = require("build.plural")
 local record refresh
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
+  --- Whether `a` and `b` name the same file: never true when either is missing.
+  same_file: function(a: string, b: string): boolean
 
   --- A release of a dataset, as a file on disk.
   record Source
@@ -573,7 +575,7 @@ end
 
 --- Whether `a` and `b` name the same file: never true when either is
 --- missing.
-local function same_file(a: string, b: string): boolean
+function refresh.same_file(a: string, b: string): boolean
   local sa, _ = Fs.stat(a)
   local sb, _ = Fs.stat(b)
   return sa ~= nil and sb ~= nil and sa.dev == sb.dev and sa.ino == sb.ino
@@ -827,7 +829,7 @@ local function run(argv: {string}): integer
     local file, _ = artifact.trusted_file(true)
     held = file
   end
-  if same_file(binary, out) then
+  if refresh.same_file(binary, out) then
     log:complain("refresh: " .. out .. " is the binary it refreshes, which is never written")
     return 1
   end

@@ -17,6 +17,8 @@
 --- fetched. Every row is checked before anything is written, the
 --- bill of materials records the release each came from, and the
 --- binary it reads is never written
+--- `cosmic pack <file> -o <path> --refresh all` does the same, and can
+--- change the launcher and cores in the same pass.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -261,8 +261,17 @@ static int structural_cases (void) {
   memcpy(first + COSMIC_PORTABLE_ENTRY_LENGTH, first, COSMIC_PORTABLE_ENTRY_LENGTH);
   result = decode_as(multiple, length, COSMIC_ARTIFACT_HOST, 1, 0, 0, &decoded, &error);
   if (result != 0 || !all_zero(&decoded, sizeof decoded) || error == NULL ||
-      strcmp(error, "a host program carries exactly one core") != 0) {
+      strcmp(error, "a host program's second entry is its kept prefix, after its core") != 0) {
     fprintf(stderr, "host inspection accepted multiple cores\n");
+    ok = 0;
+  }
+  /* A third entry: a host program keeps one prefix at most. */
+  put32(multiple + manifest + 24, 3);
+  memcpy(first + 2 * COSMIC_PORTABLE_ENTRY_LENGTH, first, COSMIC_PORTABLE_ENTRY_LENGTH);
+  result = decode_as(multiple, length, COSMIC_ARTIFACT_HOST, 1, 0, 0, &decoded, &error);
+  if (result != 0 || !all_zero(&decoded, sizeof decoded) || error == NULL ||
+      strcmp(error, "a host program carries one core and at most a kept prefix") != 0) {
+    fprintf(stderr, "host inspection accepted three entries\n");
     ok = 0;
   }
   free(multiple);
@@ -285,6 +294,92 @@ static int structural_cases (void) {
     }
     free(host);
   }
+  return ok;
+}
+
+/* A host program that keeps a portable prefix: its core at 0, the kept
+ * range (raw, kind KEPT) at the next alignment, the manifest at the one
+ * after, as `cosmic pack --without launcher` writes it. */
+static unsigned char *with_kept (size_t *length) {
+  uint64_t kept = COSMIC_PORTABLE_CORE_ALIGNMENT;
+  uint64_t manifest = 2 * COSMIC_PORTABLE_CORE_ALIGNMENT;
+  uint64_t database = manifest + COSMIC_PORTABLE_MANIFEST_LENGTH;
+  uint64_t trailer = database + 16;
+  *length = (size_t)(trailer + COSMIC_PORTABLE_TRAILER_LENGTH);
+  unsigned char *data = calloc(1, *length);
+  if (data == NULL) return NULL;
+  memset(data, 'x', 32);
+  memset(data + kept, 'k', 40);
+  memcpy(data + manifest, COSMIC_PORTABLE_MANIFEST_MAGIC, 8);
+  put32(data + manifest + 8, COSMIC_PORTABLE_VERSION);
+  put32(data + manifest + 12, (uint32_t)COSMIC_PORTABLE_MANIFEST_LENGTH);
+  put64(data + manifest + 16, database);
+  put32(data + manifest + 24, 2);
+  put32(data + manifest + 28, COSMIC_PORTABLE_ENTRY_LENGTH);
+  unsigned char *entry = data + manifest + COSMIC_PORTABLE_MANIFEST_HEADER_LENGTH;
+  const struct { uint32_t kind; uint64_t offset, length; } ranges[] = {
+    { COSMIC_PORTABLE_KIND_CORE, 0, 32 },
+    { COSMIC_PORTABLE_KIND_KEPT, kept, 40 },
+  };
+  for (size_t i = 0; i < 2; i++, entry += COSMIC_PORTABLE_ENTRY_LENGTH) {
+    put32(entry, PORTABLE_TEST_TARGET_ID);
+    put32(entry + 4, PORTABLE_TEST_CONFIGURATION_ID);
+    put32(entry + ENTRY_KIND, ranges[i].kind);
+    put32(entry + ENTRY_CODEC, COSMIC_PORTABLE_CODEC_RAW);
+    put64(entry + ENTRY_OFFSET, ranges[i].offset);
+    put64(entry + ENTRY_STORED, ranges[i].length);
+    memset(entry + ENTRY_STORED_SHA, 0xa5, COSMIC_PORTABLE_SHA256_LENGTH);
+    put64(entry + ENTRY_LENGTH, ranges[i].length);
+    memset(entry + ENTRY_SHA, 0xa5, COSMIC_PORTABLE_SHA256_LENGTH);
+  }
+  memcpy(data + database, "SQLite format 3\0", 16);
+  memcpy(data + trailer, COSMIC_HOST_TRAILER_MAGIC, 8);
+  put32(data + trailer + 8, COSMIC_PORTABLE_VERSION);
+  put32(data + trailer + 12, (uint32_t)COSMIC_PORTABLE_TRAILER_LENGTH);
+  put64(data + trailer + 16, manifest);
+  put64(data + trailer + 24, COSMIC_PORTABLE_MANIFEST_LENGTH);
+  put64(data + trailer + 32, database);
+  put64(data + trailer + 40, 16);
+  return data;
+}
+
+/* A host program keeps one portable prefix behind its core; a portable
+ * program keeps none, and the kept range's padding is zero. */
+static int kept_cases (void) {
+  size_t length;
+  struct cosmic_portable decoded;
+  const char *error = "stale failure";
+  int ok = 1;
+  unsigned char *host = with_kept(&length);
+  if (host == NULL) return 0;
+  int result = decode_as(host, length, COSMIC_ARTIFACT_HOST, 0, PORTABLE_TEST_TARGET_ID,
+                         PORTABLE_TEST_CONFIGURATION_ID, &decoded, &error);
+  if (result != 1 || error != NULL || decoded.entry_count != 2 ||
+      decoded.entries[1].kind != COSMIC_PORTABLE_KIND_KEPT ||
+      decoded.selected.target_id != PORTABLE_TEST_TARGET_ID) {
+    fprintf(stderr, "a host program with a kept prefix was refused: %s\n", error ? error : "");
+    ok = 0;
+  }
+  host[COSMIC_PORTABLE_CORE_ALIGNMENT + 40] = 1;
+  result = decode_as(host, length, COSMIC_ARTIFACT_HOST, 1, 0, 0, &decoded, &error);
+  if (result != 0 || !all_zero(&decoded, sizeof decoded) || error == NULL ||
+      strcmp(error, "host program kept prefix padding is not zero") != 0) {
+    fprintf(stderr, "host inspection accepted kept padding that is not zero\n");
+    ok = 0;
+  }
+  free(host);
+  unsigned char *portable = one_core(COSMIC_ARTIFACT_PORTABLE, PORTABLE_TEST_TARGET_ID,
+                                     PORTABLE_TEST_CONFIGURATION_ID, &length);
+  if (portable == NULL) return 0;
+  put32(portable + COSMIC_PORTABLE_SHELL_LENGTH + COSMIC_PORTABLE_CORE_ALIGNMENT +
+            COSMIC_PORTABLE_MANIFEST_HEADER_LENGTH + ENTRY_KIND,
+        COSMIC_PORTABLE_KIND_KEPT);
+  result = decode_as(portable, length, COSMIC_ARTIFACT_PORTABLE, 1, 0, 0, &decoded, &error);
+  if (result != 0 || error == NULL || strcmp(error, "manifest entry kind is unknown") != 0) {
+    fprintf(stderr, "portable inspection accepted a kept prefix\n");
+    ok = 0;
+  }
+  free(portable);
   return ok;
 }
 
@@ -453,6 +548,7 @@ static int self_test (const char *path) {
   uint64_t second_stub = entry_at[stub_of[1]];
   uint64_t third_stub = entry_at[stub_of[2]];
   int ok = structural_cases();
+  ok &= kept_cases();
   unsigned char four[4];
   unsigned char eight[8];
 

@@ -58,7 +58,7 @@ verb_list.groups = {
   { "Project", "test", "fix", "build", "db", "lsp" },
   { "Quick tools", "sql", "cache", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
-  { "This binary", "bom", "refresh", "release" },
+  { "This binary", "pack", "bom", "refresh", "release" },
 }
 
 --- The verbs of `groups` in turn: slot 1 of a group is its title, and its verbs follow.
@@ -195,6 +195,10 @@ verb_list.verbs = {
     command = function(): Flags.Command return require("cmd.cosmic.help.help") end,
   },
   -- This binary
+  pack = {
+    command = function(): Flags.Command return require("cmd.cosmic.help.pack") end,
+    spec = function(): verb_spec.Spec return require("cmd.cosmic.pack").spec end,
+  },
   bom = {
     command = function(): Flags.Command return require("cmd.cosmic.help.bom") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.bom").spec end,

@@ -50,7 +50,20 @@
  *   SQLite database
  *   48-byte trailer whose magic is COSMIC_HOST_TRAILER_MAGIC
  *
- * It runs only where its core does, and cannot make portable programs.
+ * It runs only where its core does.  It may keep one more range, a whole
+ * portable prefix (launcher, stored cores and stubs, and their manifest), so
+ * that the launcher can be added back:
+ *
+ *   exact raw core, zero-filled to a 16 KiB boundary
+ *   kept portable prefix, zero-filled to a 16 KiB boundary
+ *   one 4 KiB manifest block with two entries: the core at offset 0, then
+ *   the kept prefix (COSMIC_PORTABLE_KIND_KEPT, raw) right after it
+ *   SQLite database
+ *   48-byte trailer whose magic is COSMIC_HOST_TRAILER_MAGIC
+ *
+ * Startup never reads the kept prefix: it is bytes to copy, which the
+ * writer that adds the launcher back checks against the entry's digest.
+ * A portable artifact carries no kept range.
  *
  * build.zig is the authority on targets.  It compiles the release target
  * mask and release configuration id into portable.c; they are not repeated
@@ -83,6 +96,7 @@
 
 #define COSMIC_PORTABLE_KIND_CORE 1u
 #define COSMIC_PORTABLE_KIND_STUB 2u
+#define COSMIC_PORTABLE_KIND_KEPT 3u
 #define COSMIC_PORTABLE_CODEC_RAW 0u
 #define COSMIC_PORTABLE_CODEC_ZSTD 1u
 

@@ -142,7 +142,9 @@ cached copy of the raw core. a program `cosmic build` writes has the
 same portable prefix and its own database suffix. `cosmic build
 --host` writes the running core itself instead, with the program's
 database appended. that program starts with no launcher, and runs
-only where that core does.
+only where that core does. `cosmic pack` takes the launcher out of a
+portable program, keeping the other cores beside the host one, and
+puts it back, byte for byte.
 
 a target exists when three things hold. zig links it. a CI lane runs
 its full suite on it. intended: the sandbox conformance matrix runs on
