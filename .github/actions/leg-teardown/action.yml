@@ -1,0 +1,114 @@
+# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+#
+# What each of ci.yml's leg jobs does after its suites, before its
+# saves: summarize the driver's work, keep its database and a failed
+# run's diagnostics, remove a Linux leg's container, say again what
+# failed and move the tree back. A job uses it as one step with
+# `if: always()`, passing `job.status` as `status` and
+# `steps.setup.outcome` (leg-setup's) as `setup`: a composite action's
+# status functions see only its own steps, so each step here reads the
+# job's status from `status`, under `always()`.
+#
+# Neither a job's `defaults.run` nor its `working-directory` reaches a
+# composite action's steps (cosmic-driver's header), so the job passes
+# its shell as `shell`, and the driver's steps say `ci`.
+{
+  name: "leg-teardown",
+  description: "Keep a CI leg's records, remove its container and move its tree back",
+
+  inputs: {
+    status: {description: "The job's status so far (job.status)", required: true},
+    setup: {description: "leg-setup's outcome: success where the CI driver is there", required: true},
+    name: {description: "The job's name, which its artifacts carry", required: true},
+    diagnostics: {description: "The diagnostics directories a failed run keeps, one a line", required: true},
+    image: {
+      description: "The Linux leg's container image; empty for none (macOS)",
+      required: false,
+      default: "",
+    },
+    shell: {
+      description: "The shell the job's steps run under (`leg-shell {0}` in a container, else sh)",
+      required: false,
+      default: "sh",
+    },
+  },
+
+  runs: {
+    using: "composite",
+    steps: [
+      {
+        name: "summarize worker operations",
+        if: "always() && inputs.setup == 'success'",
+        "working-directory": "ci",
+        shell: "${{ inputs.shell }}",
+        run: "cosmic-ci summarize",
+      },
+      # The run's operations and suite rows, for `driver.tl report`. A
+      # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
+      # job whose tests passed.
+      {
+        name: "preserve CI driver database",
+        if: "always()",
+        "continue-on-error": true,
+        uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+        with: {
+          name: "ci-driver-${{ inputs.name }}",
+          path: "${{ runner.temp }}/cosmic-ci/operations.db",
+          "if-no-files-found": "ignore",
+          "retention-days": 7,
+        },
+      },
+      {
+        name: "preserve failure diagnostics",
+        if: "always() && inputs.status == 'failure'",
+        "continue-on-error": true,
+        uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+        with: {
+          name: "platform-diagnostics-${{ inputs.name }}",
+          path: "${{ inputs.diagnostics }}",
+          "if-no-files-found": "ignore",
+          "retention-days": 7,
+        },
+      },
+      {
+        name: "describe the leg's container",
+        if: "always() && inputs.status == 'failure' && inputs.image != ''",
+        "working-directory": "/",
+        shell: "sh",
+        run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
+      },
+      # Whatever came before, so nothing left running there writes to
+      # the tree the last step moves back.
+      {
+        name: "remove the leg's container",
+        if: "always() && inputs.image != ''",
+        "working-directory": "/",
+        shell: "sh",
+        run: "docker rm -f cosmic-leg || :",
+      },
+      # As late as the tree is in place, so that a failed job's log ends
+      # near why it failed: the lines its failed commands said of that
+      # (ci/failures.tl), and where the job was ended under a
+      # command, the end of what that command said. On the runner, since a
+      # leg's container is gone by now.
+      {
+        name: "say again what failed",
+        if: "always() && inputs.status != 'success' && inputs.setup == 'success'",
+        "working-directory": "ci",
+        shell: "sh",
+        run: "cosmic-ci failures",
+      },
+      # Before checkout's post step, whose git refuses the repository at
+      # another path, and before the saves, whose paths actions/cache
+      # names relative to the workspace (driver.tl place-tree).
+      {
+        name: "move the tree back to where it was checked out",
+        if: "always() && inputs.setup == 'success'",
+        "working-directory": "ci",
+        shell: "sh",
+        run: "cosmic-ci place-tree --restore",
+      },
+    ],
+  },
+}

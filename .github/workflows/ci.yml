@@ -226,121 +226,21 @@
           # The queue's or a pull request's merge and its parents, for the format check's base.
           with: {"fetch-depth": "${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && 2 || 1 }}"},
         },
-        # A Linux leg's container, started by a step (not `container:`) so
-        # the host can be set up for spawn's sandbox first
-        # (.github/scripts/leg-container.sh, ci/README.md's "the Linux
-        # legs' container").
-        # TODO: run the container under an AppArmor profile of
-        # docker-default's with mount allowed in place of
-        # apparmor=unconfined, if the runner lets a step load one
-        # (apparmor_parser, as root, before the container starts) and
-        # the probe finds every part holds under it.
+        # A Linux leg's container, the pinned zig, the leg's zig build
+        # outputs and the CI driver (.github/actions/leg-setup).
         {
-          name: "start the leg's container",
-          if: "matrix.image",
-          "working-directory": ".",
-          shell: "sh",
-          env: {IMAGE: "${{ matrix.image }}", TOKEN: "${{ secrets.GITHUB_TOKEN }}", ACTOR: "${{ github.actor }}"},
-          run: "sh .github/scripts/leg-container.sh start \"$IMAGE\"",
+          name: "set up the leg",
+          id: "setup",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
         },
-        # As root in the container: `runner` takes the workspace's owner's
-        # uid, so it owns what the host's actions write. The ubuntu image
-        # has useradd (-o: its own `ubuntu` user may hold the uid), the
-        # alpine image busybox's adduser.
+        # The host's name and the verdicts its suites stand on
+        # (.github/actions/leg-verdicts).
         {
-          name: "create the unprivileged builder",
-          if: "matrix.image",
-          "working-directory": "/",
-          shell: "leg-shell --root {0}",
-          run: "uid=\"$(stat -c %u \"$GITHUB_WORKSPACE\")\"; if command -v useradd >/dev/null; then useradd -m -o -u \"$uid\" runner; else adduser -D -u \"$uid\" runner; fi",
-        },
-        {
-          name: "restore the pinned zig",
-          id: "zig-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/cache/cosmic/zig",
-            key: "zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/zig.pin', 'patch/zig-lib/**') }}",
-          },
-        },
-        {
-          name: "name the zig build cache, and the run's start",
-          id: "names",
-          uses: "./.github/actions/cache-names",
-          with: {leg: "${{ matrix.leg }}"},
-        },
-        # TODO: find what a run adds to the cache when its inputs match
-        # the entry it restored, and compiles again on every such run:
-        # linux-x86_64's grew 323 -> 347 -> 369 -> 388 MB over runs
-        # 36317996933 to 36325134876, all with one input hash, where a
-        # checkout at a new path, built from the same entry (even through
-        # a tar round trip), writes nothing. What zig builds for the
-        # runner's detected CPU is the likeliest: its maker (11 MB, in
-        # the global cache) and the configurer compiled from build.zig
-        # (22 MB, in the project cache, beside its configuration under
-        # `c/`). A second boot of an unchanged tree on one machine writes
-        # only dependencies.zig, and the maker and configurer are built
-        # for the detected CPU with no flag, variable or library file to
-        # name another (zig 0.17 compiles them inside its binary), so
-        # that stays unverified here and unfixed until a zig that builds
-        # them for a baseline CPU is pinned. Once bin/zig.pin names a zig that builds them for
-        # the baseline CPU, or the writes name another cause, replace
-        # this TODO.
-        # The newest of this leg's entries main saved for this vendor part:
-        # of this core part (whole, a boot's, then one a failed assemble
-        # left), else any. The weekly run restores nothing and
-        # builds cold, which bounds what an entry carries; the daily ones
-        # restore as a push does.
-        {
-          name: "restore zig build outputs",
-          id: "zig-cache-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/zig-build",
-            key: "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}",
-            "restore-keys": "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}boot-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}part-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}full-\n${{ steps.names.outputs.vendor }}\n",
-            "lookup-only": "${{ github.event.schedule == '41 3 * * 0' }}",
-          },
-        },
-        # Off main, the leg's newest entry of any vendor part; a second
-        # step, since a ref's own entries are searched before main's.
-        {
-          name: "restore zig build outputs of another vendor part",
-          if: "github.ref != 'refs/heads/main' && steps.zig-cache-restore.outputs.cache-matched-key == ''",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/zig-build",
-            key: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}",
-            "restore-keys": "zig-build-${{ matrix.leg }}-\n",
-          },
-        },
-        {
-          name: "bootstrap the pinned CI driver",
-          id: "driver",
-          uses: "./.github/actions/cosmic-driver",
-          with: {"zig-cache": true, shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
-        },
-        # What of the host every declared-key verdict's key holds
-        # (COSMIC_HOST_ID), and the verdict cache's name.
-        {
-          name: "name the leg's host",
-          id: "host-id",
-          shell: "sh",
-          env: {STARTED: "${{ hashFiles('.github/seccomp/**', '.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}"},
-          run: "cosmic-ci leg-host-id \"${{ matrix.leg }}\" \"${{ matrix.image }}\" \"${{ matrix.runner }}\" \"$STARTED\"",
-        },
-        # Main's newest verdicts and compiles for this host; only main
-        # saves. A restore decides how many tests stand, never whether a
-        # verdict is right.
-        {
-          name: "restore test verdicts",
-          id: "verdicts-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/verdicts",
-            key: "${{ steps.host-id.outputs.verdicts }}",
-            "restore-keys": "${{ steps.host-id.outputs.verdicts }}\n",
-          },
+          name: "restore the leg's verdicts",
+          id: "verdicts",
+          uses: "./.github/actions/leg-verdicts",
+          with: {host: "${{ matrix.leg }}", image: "${{ matrix.image }}", runner: "${{ matrix.runner }}", tried: "queue-tried-verdicts-${{ matrix.name }}", passed: "${{ matrix.part == 'suite' && format('queue-verdicts-{0}', matrix.leg) || '' }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
         },
         # Main's push of the commit the merge queue just passed takes the
         # verdicts that run reached, so its suites run only the tests
@@ -350,6 +250,8 @@
         # A key holds everything its verdict was reached under, so these
         # decide how many tests stand, never whether one is right; none of
         # the three fails the leg.
+        # A push only, so never beside leg-verdicts' take-in of a failed
+        # try, which runs only in the merge queue.
         {
           name: "find the merge queue's run of this commit",
           id: "queue-run",
@@ -377,41 +279,6 @@
           if: "steps.queue-download.outcome == 'success'",
           "continue-on-error": true,
           run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/queue-verdicts\"",
-        },
-        # A merge-queue run takes in what the last failed try of its pull
-        # request, built on main with the same change, reached (ci/queue_verdicts.tl's
-        # `find_tried`): the queue keeps no cache, so this is all a try
-        # the deadline stopped keeps. None of the three fails the job.
-        {
-          name: "find this pull request's last failed try in the merge queue",
-          id: "tried-run",
-          if: "github.event_name == 'merge_group'",
-          shell: "sh",
-          "continue-on-error": true,
-          env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "queue-tried-verdicts-${{ matrix.name }}", PASSED_ARTIFACT: "${{ matrix.part == 'suite' && format('queue-verdicts-{0}', matrix.leg) || '' }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-ci queue-tried-run",
-        },
-        {
-          name: "download the last failed try's verdicts",
-          id: "tried-download",
-          # By the id the lookup checked: a run attempted again holds a
-          # newer artifact of the same name.
-          if: "steps.tried-run.outputs.artifact != ''",
-          "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
-          with: {
-            "artifact-ids": "${{ steps.tried-run.outputs.artifact }}",
-            "merge-multiple": true,
-            path: "${{ runner.temp }}/tried-verdicts",
-            "run-id": "${{ steps.tried-run.outputs.run }}",
-            "github-token": "${{ github.token }}",
-          },
-        },
-        {
-          name: "take in the last failed try's verdicts",
-          if: "steps.tried-download.outcome == 'success'",
-          "continue-on-error": true,
-          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
         },
         {
           name: "restore compiles and parses",
@@ -618,7 +485,7 @@
         # reads (ci/zig_prune.tl): only before main's save.
         {
           name: "prune the zig build outputs no step vouches for",
-          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && (matrix.part == 'suite' || steps.assemble.outcome == 'failure' && !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}part-{1}-', steps.names.outputs.vendor, steps.names.outputs.core)))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}full-', steps.names.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}boot-', steps.names.outputs.vendor)))",
+          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && (matrix.part == 'suite' || steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core)))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}boot-', steps.setup.outputs.vendor)))",
           run: "cosmic-ci zig-prune",
         },
         {
@@ -682,8 +549,8 @@
         {
           name: "keep only this run's compiles and parses",
           id: "compiles-trim",
-          if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-ci compiles-trim \"${{ steps.names.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
+          if: "always() && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
+          run: "cosmic-ci compiles-trim \"${{ steps.setup.outputs.since }}\" \"${{ runner.temp }}/compiles-restored.db\"",
         },
         # A run that failed keeps what it restored too (`whole`), but in
         # the merge queue, which saves no cache, only what it used. Cut to
@@ -693,8 +560,8 @@
         {
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
-          if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
+          if: "always() && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
+          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.setup.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue ("find
         # this pull request's last failed try"): the rows a failed try
@@ -718,7 +585,7 @@
           id: "verdicts-named",
           if: "github.event_name == 'merge_group' && job.status == 'success' && steps.release-suite.outcome == 'success' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
-          env: {VERDICTS: "${{ steps.host-id.outputs.verdicts }}"},
+          env: {VERDICTS: "${{ steps.verdicts.outputs.key }}"},
           run: "cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"",
         },
         # Read by the relay (relay.yml) and main's push of this commit
@@ -758,7 +625,7 @@
           id: "checks-seal",
           if: "github.event_name == 'merge_group' && steps.format.outcome == 'success'",
           "continue-on-error": true,
-          run: "cosmic-ci checks-seal \"${{ runner.temp }}/cache/cosmic/build/checks.db\" \"${{ steps.names.outputs.since }}\"",
+          run: "cosmic-ci checks-seal \"${{ runner.temp }}/cache/cosmic/build/checks.db\" \"${{ steps.setup.outputs.since }}\"",
         },
         {
           name: "upload the merge queue's tree checks memo",
@@ -772,54 +639,6 @@
             "retention-days": 1,
           },
         },
-        {
-          name: "summarize worker operations",
-          if: "always() && steps.driver.outcome == 'success'",
-          run: "cosmic-ci summarize",
-        },
-        # The run's operations and suite rows, for `driver.tl report`. A
-        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
-        # job whose tests passed.
-        {
-          name: "preserve CI driver database",
-          if: "always()",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
-          with: {
-            name: "ci-driver-${{ matrix.name }}",
-            path: "${{ runner.temp }}/cosmic-ci/operations.db",
-            "if-no-files-found": "ignore",
-            "retention-days": 7,
-          },
-        },
-        {
-          name: "preserve failure diagnostics",
-          if: "failure()",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
-          with: {
-            name: "platform-diagnostics-${{ matrix.name }}",
-            path: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/portable-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/checked-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/fixture-test-diagnostics\n",
-            "if-no-files-found": "ignore",
-            "retention-days": 7,
-          },
-        },
-        {
-          name: "describe the leg's container",
-          if: "failure() && matrix.image",
-          "working-directory": "/",
-          shell: "sh",
-          run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
-        },
-        # Whatever came before, so nothing left running there writes to
-        # the tree the next step moves back.
-        {
-          name: "remove the leg's container",
-          if: "always() && matrix.image",
-          "working-directory": "/",
-          shell: "sh",
-          run: "docker rm -f cosmic-leg || :",
-        },
         # Main's push of a commit main has moved past leaves its verdicts
         # and compiles to the newer commit's relay (relay.yml), saved a
         # minute after that merge: a save of this run's, made later, would
@@ -829,31 +648,26 @@
         {
           name: "ask whether main moved past this commit",
           id: "main-newest",
-          if: "always() && steps.queue-run.outcome != 'skipped' && steps.driver.outcome == 'success'",
+          if: "always() && steps.queue-run.outcome != 'skipped' && steps.setup.outcome == 'success'",
           shell: "sh",
           "continue-on-error": true,
           env: {SHA: "${{ github.sha }}", GH_TOKEN: "${{ github.token }}"},
           run: "cosmic-ci main-newest",
         },
-        # As late as the tree is in place, so that a failed job's log ends
-        # near why it failed: the lines its failed commands said of that
-        # (ci/failures.tl), and where the job was ended under a
-        # command, the end of what that command said. On the runner, since a
-        # leg's container is gone by now.
+        # The driver's records, the container's removal and the tree's
+        # move back (.github/actions/leg-teardown).
         {
-          name: "say again what failed",
-          if: "(failure() || cancelled()) && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-ci failures",
-        },
-        # Before checkout's post step, whose git refuses the repository at
-        # another path, and before the saves, whose paths actions/cache
-        # names relative to the workspace (driver.tl place-tree).
-        {
-          name: "move the tree back to where it was checked out",
-          if: "always() && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-ci place-tree --restore",
+          name: "tear down the leg",
+          if: "always()",
+          uses: "./.github/actions/leg-teardown",
+          with: {
+            status: "${{ job.status }}",
+            setup: "${{ steps.setup.outcome }}",
+            name: "${{ matrix.name }}",
+            diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/portable-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/checked-diagnostics\n${{ runner.temp }}/cosmic-ci/platform/fixture-test-diagnostics\n",
+            image: "${{ matrix.image }}",
+            shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}",
+          },
         },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
@@ -862,11 +676,11 @@
         # match no other run.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && (matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false') && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts-restore.outputs.cache-matched-key != format('{0}{1}', steps.host-id.outputs.verdicts, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && (matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false') && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
-            key: "${{ steps.host-id.outputs.verdicts }}${{ steps.verdicts-trim.outputs.digest }}",
+            key: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}",
           },
         },
         # Main's alone, where the native build and suite passed: a run that
@@ -900,20 +714,20 @@
         # suite restores first.
         {
           name: "save zig build outputs",
-          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && (matrix.part == 'suite' || steps.assemble.outcome == 'failure' && !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}part-{1}-', steps.names.outputs.vendor, steps.names.outputs.core)))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}full-', steps.names.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}boot-', steps.names.outputs.vendor)))",
+          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && (matrix.part == 'suite' || steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core)))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}boot-', steps.setup.outputs.vendor)))",
           uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
           with: {
             path: "${{ runner.temp }}/zig-build",
-            key: "${{ matrix.part == 'suite' && format('{0}boot-{1}-{2}-{3}', steps.names.outputs.vendor, steps.names.outputs.core, github.run_id, github.run_attempt) || steps.assemble.outcome == 'failure' && format('{0}part-{1}-{2}-{3}', steps.names.outputs.vendor, steps.names.outputs.core, github.run_id, github.run_attempt) || steps.zig-cache-restore.outputs.cache-primary-key }}",
+            key: "${{ matrix.part == 'suite' && format('{0}boot-{1}-{2}-{3}', steps.setup.outputs.vendor, steps.setup.outputs.core, github.run_id, github.run_attempt) || steps.assemble.outcome == 'failure' && format('{0}part-{1}-{2}-{3}', steps.setup.outputs.vendor, steps.setup.outputs.core, github.run_id, github.run_attempt) || steps.setup.outputs.build-key }}",
           },
         },
         {
           name: "save the pinned zig",
-          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success') && env.COSMIC_CI_SAVES == 'true' && steps.zig-restore.outputs.cache-hit != 'true'",
+          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success') && env.COSMIC_CI_SAVES == 'true' && steps.setup.outputs.zig-hit != 'true'",
           uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
           with: {
             path: "${{ runner.temp }}/cache/cosmic/zig",
-            key: "${{ steps.zig-restore.outputs.cache-primary-key }}",
+            key: "${{ steps.setup.outputs.zig-key }}",
           },
         },
       ],
@@ -964,127 +778,21 @@
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
         },
-        # A Linux leg's container, started by a step (not `container:`) so
-        # the host can be set up for spawn's sandbox first
-        # (.github/scripts/leg-container.sh, ci/README.md's "the Linux
-        # legs' container").
+        # A Linux leg's container, the pinned zig, the leg's zig build
+        # outputs and the CI driver (.github/actions/leg-setup).
         {
-          name: "start the leg's container",
-          "working-directory": ".",
-          shell: "sh",
-          env: {IMAGE: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", TOKEN: "${{ secrets.GITHUB_TOKEN }}", ACTOR: "${{ github.actor }}"},
-          run: "sh .github/scripts/leg-container.sh start \"$IMAGE\"",
+          name: "set up the leg",
+          id: "setup",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
         },
-        # As root in the container: `runner` takes the workspace's owner's
-        # uid, so it owns what the host's actions write. The ubuntu image
-        # has useradd (-o: its own `ubuntu` user may hold the uid), the
-        # alpine image busybox's adduser.
+        # The host's name and the verdicts its suites stand on
+        # (.github/actions/leg-verdicts).
         {
-          name: "create the unprivileged builder",
-          "working-directory": "/",
-          shell: "leg-shell --root {0}",
-          run: "uid=\"$(stat -c %u \"$GITHUB_WORKSPACE\")\"; if command -v useradd >/dev/null; then useradd -m -o -u \"$uid\" runner; else adduser -D -u \"$uid\" runner; fi",
-        },
-        {
-          name: "restore the pinned zig",
-          id: "zig-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/cache/cosmic/zig",
-            key: "zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/zig.pin', 'patch/zig-lib/**') }}",
-          },
-        },
-        {
-          name: "name the zig build cache, and the run's start",
-          id: "names",
-          uses: "./.github/actions/cache-names",
-          with: {leg: "linux-x86_64"},
-        },
-        # The newest of this leg's entries main saved for this vendor part:
-        # of this core part, else any. The weekly run restores nothing and
-        # builds cold, which bounds what an entry carries; the daily ones
-        # restore as a push does.
-        {
-          name: "restore zig build outputs",
-          id: "zig-cache-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/zig-build",
-            key: "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}",
-            "restore-keys": "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}full-\n${{ steps.names.outputs.vendor }}\n",
-            "lookup-only": "${{ github.event.schedule == '41 3 * * 0' }}",
-          },
-        },
-        # Off main, the leg's newest entry of any vendor part; a second
-        # step, since a ref's own entries are searched before main's.
-        {
-          name: "restore zig build outputs of another vendor part",
-          if: "github.ref != 'refs/heads/main' && steps.zig-cache-restore.outputs.cache-matched-key == ''",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/zig-build",
-            key: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}",
-            "restore-keys": "zig-build-linux-x86_64-\n",
-          },
-        },
-        {
-          name: "bootstrap the pinned CI driver",
-          id: "driver",
-          uses: "./.github/actions/cosmic-driver",
-          with: {"zig-cache": true, shell: "leg-shell {0}"},
-        },
-        # What of the host every declared-key verdict's key holds
-        # (COSMIC_HOST_ID), and the verdict cache's name.
-        {
-          name: "name the leg's host",
-          id: "host-id",
-          shell: "sh",
-          env: {STARTED: "${{ hashFiles('.github/seccomp/**', '.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}"},
-          run: "cosmic-ci leg-host-id \"linux-x86_64-checked\" \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\" \"ubuntu-24.04\" \"$STARTED\"",
-        },
-        # Main's newest verdicts and compiles for this host; only main
-        # saves. A restore decides how many tests stand, never whether a
-        # verdict is right.
-        {
-          name: "restore test verdicts",
-          id: "verdicts-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/verdicts",
-            key: "${{ steps.host-id.outputs.verdicts }}",
-            "restore-keys": "${{ steps.host-id.outputs.verdicts }}\n",
-          },
-        },
-        # As the platform job's: what this pull request's last failed try
-        # in the merge queue reached.
-        {
-          name: "find this pull request's last failed try in the merge queue",
-          id: "tried-run",
-          if: "github.event_name == 'merge_group'",
-          shell: "sh",
-          "continue-on-error": true,
-          env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "queue-tried-verdicts-${{ matrix.name }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-ci queue-tried-run",
-        },
-        {
-          name: "download the last failed try's verdicts",
-          id: "tried-download",
-          if: "steps.tried-run.outputs.artifact != ''",
-          "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
-          with: {
-            "artifact-ids": "${{ steps.tried-run.outputs.artifact }}",
-            "merge-multiple": true,
-            path: "${{ runner.temp }}/tried-verdicts",
-            "run-id": "${{ steps.tried-run.outputs.run }}",
-            "github-token": "${{ github.token }}",
-          },
-        },
-        {
-          name: "take in the last failed try's verdicts",
-          if: "steps.tried-download.outcome == 'success'",
-          "continue-on-error": true,
-          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
+          name: "restore the leg's verdicts",
+          id: "verdicts",
+          uses: "./.github/actions/leg-verdicts",
+          with: {host: "linux-x86_64-checked", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", tried: "queue-tried-verdicts-${{ matrix.name }}", shell: "leg-shell {0}"},
         },
         {
           name: "restore compiles and parses",
@@ -1144,8 +852,8 @@
         {
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
-          if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
+          if: "always() && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
+          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.setup.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue where
         # the run fails, whether this job passed or failed: no other step
@@ -1162,73 +870,20 @@
             "retention-days": 1,
           },
         },
+        # The driver's records, the container's removal and the tree's
+        # move back (.github/actions/leg-teardown).
         {
-          name: "summarize worker operations",
-          if: "always() && steps.driver.outcome == 'success'",
-          run: "cosmic-ci summarize",
-        },
-        # The run's operations and suite rows, for `driver.tl report`. A
-        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
-        # job whose tests passed.
-        {
-          name: "preserve CI driver database",
+          name: "tear down the leg",
           if: "always()",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "./.github/actions/leg-teardown",
           with: {
-            name: "ci-driver-${{ matrix.name }}",
-            path: "${{ runner.temp }}/cosmic-ci/operations.db",
-            "if-no-files-found": "ignore",
-            "retention-days": 7,
+            status: "${{ job.status }}",
+            setup: "${{ steps.setup.outcome }}",
+            name: "${{ matrix.name }}",
+            diagnostics: "${{ runner.temp }}/cosmic-ci/platform/checked-diagnostics",
+            image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a",
+            shell: "leg-shell {0}",
           },
-        },
-        {
-          name: "preserve failure diagnostics",
-          if: "failure()",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
-          with: {
-            name: "platform-diagnostics-${{ matrix.name }}",
-            path: "${{ runner.temp }}/cosmic-ci/platform/checked-diagnostics",
-            "if-no-files-found": "ignore",
-            "retention-days": 7,
-          },
-        },
-        {
-          name: "describe the leg's container",
-          if: "failure()",
-          "working-directory": "/",
-          shell: "sh",
-          run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
-        },
-        # Whatever came before, so nothing left running there writes to
-        # the tree the next step moves back.
-        {
-          name: "remove the leg's container",
-          if: "always()",
-          "working-directory": "/",
-          shell: "sh",
-          run: "docker rm -f cosmic-leg || :",
-        },
-        # As late as the tree is in place, so that a failed job's log ends
-        # near why it failed: the lines its failed commands said of that
-        # (ci/failures.tl), and where the job was ended under a
-        # command, the end of what that command said. On the runner, since a
-        # leg's container is gone by now.
-        {
-          name: "say again what failed",
-          if: "(failure() || cancelled()) && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-ci failures",
-        },
-        # Before checkout's post step, whose git refuses the repository at
-        # another path, and before the saves, whose paths actions/cache
-        # names relative to the workspace (driver.tl place-tree).
-        {
-          name: "move the tree back to where it was checked out",
-          if: "always() && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-ci place-tree --restore",
         },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
@@ -1237,11 +892,11 @@
         # would match no other run.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts-restore.outputs.cache-matched-key != format('{0}{1}', steps.host-id.outputs.verdicts, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
-            key: "${{ steps.host-id.outputs.verdicts }}${{ steps.verdicts-trim.outputs.digest }}",
+            key: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}",
           },
         },
       ],
@@ -1283,127 +938,21 @@
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
         },
-        # A Linux leg's container, started by a step (not `container:`) so
-        # the host can be set up for spawn's sandbox first
-        # (.github/scripts/leg-container.sh, ci/README.md's "the Linux
-        # legs' container").
+        # A Linux leg's container, the pinned zig, the leg's zig build
+        # outputs and the CI driver (.github/actions/leg-setup).
         {
-          name: "start the leg's container",
-          "working-directory": ".",
-          shell: "sh",
-          env: {IMAGE: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", TOKEN: "${{ secrets.GITHUB_TOKEN }}", ACTOR: "${{ github.actor }}"},
-          run: "sh .github/scripts/leg-container.sh start \"$IMAGE\"",
+          name: "set up the leg",
+          id: "setup",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
         },
-        # As root in the container: `runner` takes the workspace's owner's
-        # uid, so it owns what the host's actions write. The ubuntu image
-        # has useradd (-o: its own `ubuntu` user may hold the uid), the
-        # alpine image busybox's adduser.
+        # The host's name and the verdicts its suites stand on
+        # (.github/actions/leg-verdicts).
         {
-          name: "create the unprivileged builder",
-          "working-directory": "/",
-          shell: "leg-shell --root {0}",
-          run: "uid=\"$(stat -c %u \"$GITHUB_WORKSPACE\")\"; if command -v useradd >/dev/null; then useradd -m -o -u \"$uid\" runner; else adduser -D -u \"$uid\" runner; fi",
-        },
-        {
-          name: "restore the pinned zig",
-          id: "zig-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/cache/cosmic/zig",
-            key: "zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/zig.pin', 'patch/zig-lib/**') }}",
-          },
-        },
-        {
-          name: "name the zig build cache, and the run's start",
-          id: "names",
-          uses: "./.github/actions/cache-names",
-          with: {leg: "linux-x86_64"},
-        },
-        # The newest of this leg's entries main saved for this vendor part:
-        # of this core part, else any. The weekly run restores nothing and
-        # builds cold, which bounds what an entry carries; the daily ones
-        # restore as a push does.
-        {
-          name: "restore zig build outputs",
-          id: "zig-cache-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/zig-build",
-            key: "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}",
-            "restore-keys": "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}full-\n${{ steps.names.outputs.vendor }}\n",
-            "lookup-only": "${{ github.event.schedule == '41 3 * * 0' }}",
-          },
-        },
-        # Off main, the leg's newest entry of any vendor part; a second
-        # step, since a ref's own entries are searched before main's.
-        {
-          name: "restore zig build outputs of another vendor part",
-          if: "github.ref != 'refs/heads/main' && steps.zig-cache-restore.outputs.cache-matched-key == ''",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/zig-build",
-            key: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}",
-            "restore-keys": "zig-build-linux-x86_64-\n",
-          },
-        },
-        {
-          name: "bootstrap the pinned CI driver",
-          id: "driver",
-          uses: "./.github/actions/cosmic-driver",
-          with: {"zig-cache": true, shell: "leg-shell {0}"},
-        },
-        # What of the host every declared-key verdict's key holds
-        # (COSMIC_HOST_ID), and the verdict cache's name.
-        {
-          name: "name the leg's host",
-          id: "host-id",
-          shell: "sh",
-          env: {STARTED: "${{ hashFiles('.github/seccomp/**', '.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}"},
-          run: "cosmic-ci leg-host-id \"linux-x86_64-checked-narrowing\" \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\" \"ubuntu-24.04\" \"$STARTED\"",
-        },
-        # Main's newest verdicts and compiles for this host; only main
-        # saves. A restore decides how many tests stand, never whether a
-        # verdict is right.
-        {
-          name: "restore test verdicts",
-          id: "verdicts-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/verdicts",
-            key: "${{ steps.host-id.outputs.verdicts }}",
-            "restore-keys": "${{ steps.host-id.outputs.verdicts }}\n",
-          },
-        },
-        # As the platform job's: what this pull request's last failed try
-        # in the merge queue reached.
-        {
-          name: "find this pull request's last failed try in the merge queue",
-          id: "tried-run",
-          if: "github.event_name == 'merge_group'",
-          shell: "sh",
-          "continue-on-error": true,
-          env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "queue-tried-verdicts-${{ matrix.name }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-ci queue-tried-run",
-        },
-        {
-          name: "download the last failed try's verdicts",
-          id: "tried-download",
-          if: "steps.tried-run.outputs.artifact != ''",
-          "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
-          with: {
-            "artifact-ids": "${{ steps.tried-run.outputs.artifact }}",
-            "merge-multiple": true,
-            path: "${{ runner.temp }}/tried-verdicts",
-            "run-id": "${{ steps.tried-run.outputs.run }}",
-            "github-token": "${{ github.token }}",
-          },
-        },
-        {
-          name: "take in the last failed try's verdicts",
-          if: "steps.tried-download.outcome == 'success'",
-          "continue-on-error": true,
-          run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
+          name: "restore the leg's verdicts",
+          id: "verdicts",
+          uses: "./.github/actions/leg-verdicts",
+          with: {host: "linux-x86_64-checked-narrowing", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", tried: "queue-tried-verdicts-${{ matrix.name }}", shell: "leg-shell {0}"},
         },
         {
           name: "restore compiles and parses",
@@ -1438,8 +987,8 @@
         {
           name: "keep only this run's test verdicts",
           id: "verdicts-trim",
-          if: "always() && steps.driver.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
-          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.names.outputs.since || 'whole' }}",
+          if: "always() && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')",
+          run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.setup.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue where
         # the run fails, whether this job passed or failed: no other step
@@ -1456,73 +1005,20 @@
             "retention-days": 1,
           },
         },
+        # The driver's records, the container's removal and the tree's
+        # move back (.github/actions/leg-teardown).
         {
-          name: "summarize worker operations",
-          if: "always() && steps.driver.outcome == 'success'",
-          run: "cosmic-ci summarize",
-        },
-        # The run's operations and suite rows, for `driver.tl report`. A
-        # diagnostic: an artifact-service reset (ECONNRESET) must not fail a
-        # job whose tests passed.
-        {
-          name: "preserve CI driver database",
+          name: "tear down the leg",
           if: "always()",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "./.github/actions/leg-teardown",
           with: {
-            name: "ci-driver-${{ matrix.name }}",
-            path: "${{ runner.temp }}/cosmic-ci/operations.db",
-            "if-no-files-found": "ignore",
-            "retention-days": 7,
+            status: "${{ job.status }}",
+            setup: "${{ steps.setup.outcome }}",
+            name: "${{ matrix.name }}",
+            diagnostics: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics",
+            image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a",
+            shell: "leg-shell {0}",
           },
-        },
-        {
-          name: "preserve failure diagnostics",
-          if: "failure()",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
-          with: {
-            name: "platform-diagnostics-${{ matrix.name }}",
-            path: "${{ runner.temp }}/cosmic-ci/platform/local-diagnostics",
-            "if-no-files-found": "ignore",
-            "retention-days": 7,
-          },
-        },
-        {
-          name: "describe the leg's container",
-          if: "failure()",
-          "working-directory": "/",
-          shell: "sh",
-          run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
-        },
-        # Whatever came before, so nothing left running there writes to
-        # the tree the next step moves back.
-        {
-          name: "remove the leg's container",
-          if: "always()",
-          "working-directory": "/",
-          shell: "sh",
-          run: "docker rm -f cosmic-leg || :",
-        },
-        # As late as the tree is in place, so that a failed job's log ends
-        # near why it failed: the lines its failed commands said of that
-        # (ci/failures.tl), and where the job was ended under a
-        # command, the end of what that command said. On the runner, since a
-        # leg's container is gone by now.
-        {
-          name: "say again what failed",
-          if: "(failure() || cancelled()) && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-ci failures",
-        },
-        # Before checkout's post step, whose git refuses the repository at
-        # another path, and before the saves, whose paths actions/cache
-        # names relative to the workspace (driver.tl place-tree).
-        {
-          name: "move the tree back to where it was checked out",
-          if: "always() && steps.driver.outcome == 'success'",
-          shell: "sh",
-          run: "cosmic-ci place-tree --restore",
         },
         # Whatever failed (a failing verdict takes a passing one out),
         # where the rows differ from the entry restored. Not the macOS
@@ -1531,11 +1027,11 @@
         # would match no other run.
         {
           name: "save test verdicts",
-          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts-restore.outputs.cache-matched-key != format('{0}{1}', steps.host-id.outputs.verdicts, steps.verdicts-trim.outputs.digest)",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
           uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
-            key: "${{ steps.host-id.outputs.verdicts }}${{ steps.verdicts-trim.outputs.digest }}",
+            key: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}",
           },
         },
       ],

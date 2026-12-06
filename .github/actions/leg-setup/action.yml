@@ -1,0 +1,143 @@
+# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+#
+# What each of ci.yml's leg jobs (platform, checked, narrowing) does
+# before its verdicts: start a Linux leg's container, restore the pinned
+# zig and the leg's zig build outputs, and bootstrap the pinned CI
+# driver. A job uses it after its checkout, as one step with
+# `id: setup`, and asks `steps.setup.outcome` where it asks whether
+# the driver is there: the bootstrap is the last step, and the restores
+# before it do not fail. Its outputs are the cache names and restores
+# the job's saves read.
+#
+# Neither a job's `defaults.run` nor its `working-directory` reaches a
+# composite action's steps (cosmic-driver's header), so the job passes
+# its shell as `shell`.
+{
+  name: "leg-setup",
+  description: "Start a CI leg's container, restore its zig and build outputs, and bootstrap the CI driver",
+
+  inputs: {
+    leg: {description: "The platform leg whose build caches the job uses", required: true},
+    image: {
+      description: "The Linux leg's container image, pinned by digest; empty for none (macOS)",
+      required: false,
+      default: "",
+    },
+    shell: {
+      description: "The shell the job's steps run under (`leg-shell {0}` in a container, else sh)",
+      required: false,
+      default: "sh",
+    },
+  },
+
+  outputs: {
+    vendor: {description: "Zig build cache prefix for this leg and vendor inputs", value: "${{ steps.names.outputs.vendor }}"},
+    core: {description: "Core inputs hash", value: "${{ steps.names.outputs.core }}"},
+    since: {description: "Run start in Unix seconds for cache trimming", value: "${{ steps.names.outputs.since }}"},
+    "zig-hit": {description: "Whether the pinned zig was restored whole", value: "${{ steps.zig-restore.outputs.cache-hit }}"},
+    "zig-key": {description: "The pinned zig's cache key", value: "${{ steps.zig-restore.outputs.cache-primary-key }}"},
+    "build-matched-key": {description: "The key of the zig build outputs restored, empty for none", value: "${{ steps.zig-cache-restore.outputs.cache-matched-key }}"},
+    "build-key": {description: "The key a save of this run's zig build outputs takes", value: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}"},
+  },
+
+  runs: {
+    using: "composite",
+    steps: [
+      # A Linux leg's container, started by a step (not `container:`) so
+      # the host can be set up for spawn's sandbox first
+      # (.github/scripts/leg-container.sh, ci/README.md's "the Linux
+      # legs' container").
+      # TODO: run the container under an AppArmor profile of
+      # docker-default's with mount allowed in place of
+      # apparmor=unconfined, if the runner lets a step load one
+      # (apparmor_parser, as root, before the container starts) and
+      # the probe finds every part holds under it.
+      {
+        name: "start the leg's container",
+        if: "inputs.image != ''",
+        "working-directory": ".",
+        shell: "sh",
+        env: {IMAGE: "${{ inputs.image }}", TOKEN: "${{ github.token }}", ACTOR: "${{ github.actor }}"},
+        run: "sh .github/scripts/leg-container.sh start \"$IMAGE\"",
+      },
+      # As root in the container: `runner` takes the workspace's owner's
+      # uid, so it owns what the host's actions write. The ubuntu image
+      # has useradd (-o: its own `ubuntu` user may hold the uid), the
+      # alpine image busybox's adduser.
+      {
+        name: "create the unprivileged builder",
+        if: "inputs.image != ''",
+        "working-directory": "/",
+        shell: "leg-shell --root {0}",
+        run: "uid=\"$(stat -c %u \"$GITHUB_WORKSPACE\")\"; if command -v useradd >/dev/null; then useradd -m -o -u \"$uid\" runner; else adduser -D -u \"$uid\" runner; fi",
+      },
+      {
+        name: "restore the pinned zig",
+        id: "zig-restore",
+        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+        with: {
+          path: "${{ runner.temp }}/cache/cosmic/zig",
+          key: "zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/zig.pin', 'patch/zig-lib/**') }}",
+        },
+      },
+      {
+        name: "name the zig build cache, and the run's start",
+        id: "names",
+        uses: "./.github/actions/cache-names",
+        with: {leg: "${{ inputs.leg }}"},
+      },
+      # TODO: find what a run adds to the cache when its inputs match
+      # the entry it restored, and compiles again on every such run:
+      # linux-x86_64's grew 323 -> 347 -> 369 -> 388 MB over runs
+      # 36317996933 to 36325134876, all with one input hash, where a
+      # checkout at a new path, built from the same entry (even through
+      # a tar round trip), writes nothing. What zig builds for the
+      # runner's detected CPU is the likeliest: its maker (11 MB, in
+      # the global cache) and the configurer compiled from build.zig
+      # (22 MB, in the project cache, beside its configuration under
+      # `c/`). A second boot of an unchanged tree on one machine writes
+      # only dependencies.zig, and the maker and configurer are built
+      # for the detected CPU with no flag, variable or library file to
+      # name another (zig 0.17 compiles them inside its binary), so
+      # that stays unverified here and unfixed until a zig that builds
+      # them for a baseline CPU is pinned. Once bin/zig.pin names a zig that builds them for
+      # the baseline CPU, or the writes name another cause, replace
+      # this TODO.
+      # The newest of this leg's entries main saved for this vendor part:
+      # of this core part (whole, a boot's, then one a failed assemble
+      # left), else any. Only the platform job saves them. The weekly
+      # run restores nothing and builds cold, which bounds what an entry
+      # carries; the daily ones restore as a push does.
+      {
+        name: "restore zig build outputs",
+        id: "zig-cache-restore",
+        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+        with: {
+          path: "${{ runner.temp }}/zig-build",
+          key: "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-${{ github.run_id }}-${{ github.run_attempt }}",
+          "restore-keys": "${{ steps.names.outputs.vendor }}full-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}boot-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}part-${{ steps.names.outputs.core }}-\n${{ steps.names.outputs.vendor }}full-\n${{ steps.names.outputs.vendor }}\n",
+          "lookup-only": "${{ github.event.schedule == '41 3 * * 0' }}",
+        },
+      },
+      # Off main, the leg's newest entry of any vendor part; a second
+      # step, since a ref's own entries are searched before main's.
+      {
+        name: "restore zig build outputs of another vendor part",
+        if: "github.ref != 'refs/heads/main' && steps.zig-cache-restore.outputs.cache-matched-key == ''",
+        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+        with: {
+          path: "${{ runner.temp }}/zig-build",
+          key: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}",
+          "restore-keys": "zig-build-${{ inputs.leg }}-\n",
+        },
+      },
+      {
+        name: "bootstrap the pinned CI driver",
+        id: "driver",
+        uses: "./.github/actions/cosmic-driver",
+        with: {"zig-cache": true, shell: "${{ inputs.shell }}"},
+      },
+    ],
+  },
+}

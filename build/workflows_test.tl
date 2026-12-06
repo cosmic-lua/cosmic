@@ -335,6 +335,18 @@ local function job_of(jobs: {string: Job}, name: string): Job
   return (assert(jobs[name], "no job " .. name))
 end
 
+--- ci.yml's leg jobs (platform, checked, narrowing) share their setup,
+--- their verdicts' restore and their teardown through these actions.
+local LEG_JOBS <const> = { "platform", "checked", "narrowing" }
+local LEG_SETUP <const> = "./.github/actions/leg-setup"
+local LEG_VERDICTS <const> = "./.github/actions/leg-verdicts"
+local LEG_TEARDOWN <const> = "./.github/actions/leg-teardown"
+
+--- The local action in `dir` (`./.github/actions/<name>`).
+local function local_action(dir: string): Action
+  return read_as(ACTION, dir, (assert(Fs.read(dir .. "/action.yml"))))
+end
+
 local function with_of(step: Step): {string: any}
   return step.with or {}
 end
@@ -1010,36 +1022,45 @@ end
 --- cache named by the container alone could restore another host's
 --- verdicts, none of which would stand.
 local function test_the_verdict_cache_is_named_by_the_host_too()
-  local ci = ci_workflow()
-  local jobs = ci.jobs
-  local named, bootstrapped, cached = false, false, 0
-  for _, step in ipairs(job_of(jobs, "platform").steps) do
-    if step.id == "driver" then bootstrapped = true end
-    if step.id == "host-id" then
-      local run = assert(step.run)
-      assert(run:find("cosmic-ci leg-host-id ", 1, true) == 1, run)
-      assert(run:find("host-features", 1, true) == nil, "the features are no argument: " .. run)
-      assert(step["working-directory"] == nil, "the driver runs in ci/, the job's own directory")
-      assert(bootstrapped, "the host is named before the driver is bootstrapped")
-      -- STARTED is what names the container's options inside every
-      -- verdict key: an input moved renames every verdict cache.
-      assert(map_of(step.env)["STARTED"] == "${{ hashFiles('.github/seccomp/**', " ..
-          "'.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}", run)
-      assert(run:find('"$STARTED"', 1, true) ~= nil, run)
-      named = true
+  local action = local_action(LEG_VERDICTS)
+  local steps = action.runs.steps
+  local host = step_with_id(steps, "host-id")
+  local run = assert(host.run)
+  assert(run:find("cosmic-ci leg-host-id ", 1, true) == 1, run)
+  assert(run:find("host-features", 1, true) == nil, "the features are no argument: " .. run)
+  assert(host["working-directory"] == "ci", "the driver runs in ci/")
+  -- STARTED is what names the container's options inside every
+  -- verdict key: an input moved renames every verdict cache.
+  assert(map_of(host.env)["STARTED"] == "${{ hashFiles('.github/seccomp/**', " ..
+      "'.github/scripts/leg-container.sh', '.github/scripts/seccomp-profile.sh') }}", run)
+  assert(run:find('"$STARTED"', 1, true) ~= nil, run)
+  local restore = step_with_id(steps, "verdicts-restore")
+  assert(param(restore, "path") == "${{ runner.temp }}/verdicts" and
+      param(restore, "key") == "${{ steps.host-id.outputs.verdicts }}" and
+      param(restore, "restore-keys") == "${{ steps.host-id.outputs.verdicts }}\n",
+    "a verdict cache restored by its container alone")
+  local outputs = assert(action.outputs)
+  assert(assert(outputs["key"])["value"] == "${{ steps.host-id.outputs.verdicts }}" and
+      assert(outputs["matched-key"])["value"] == "${{ steps.verdicts-restore.outputs.cache-matched-key }}",
+    "the action forwards another cache name")
+  local jobs = ci_workflow().jobs
+  for _, name in ipairs(LEG_JOBS) do
+    local job_steps = job_of(jobs, name).steps
+    local _, setup_at = step_with_id(job_steps, "setup")
+    local verdicts, verdicts_at = step_with_id(job_steps, "verdicts")
+    assert(verdicts.uses == LEG_VERDICTS and setup_at < verdicts_at,
+      name .. " names its host before the driver is bootstrapped")
+    local saved = 0
+    for _, step in ipairs(job_steps) do
+      local with = with_of(step)
+      if step.with ~= nil and (with["path"] == "${{ runner.temp }}/verdicts" or with["path"] == "${{ runner.temp }}/verdicts-commit") then
+        saved = saved + 1
+        assert(param(step, "key"):find("steps.verdicts.outputs.key", 1, true) ~= nil,
+          "a verdict cache named by its container alone: " .. param(step, "key"))
+      end
     end
-    local with = with_of(step)
-    if step.with ~= nil and (with["path"] == "${{ runner.temp }}/verdicts" or with["path"] == "${{ runner.temp }}/verdicts-commit") then
-      cached = cached + 1
-      assert(param(step, "key"):find("steps.host-id.outputs.verdicts", 1, true) ~= nil,
-        "a verdict cache named by its container alone: " .. param(step, "key"))
-      local restore = with["restore-keys"]
-      assert(restore == nil or restore is string and restore:find("steps.host-id.outputs.verdicts", 1, true) ~= nil,
-        "a verdict cache restored by its container alone: " .. tostring(restore))
-    end
+    assert(saved == 1, name .. " saves its verdicts " .. tostring(saved) .. " times")
   end
-  assert(named, "the host-id step is gone")
-  assert(cached == 2, "the restore and the save: " .. tostring(cached))
 end
 
 --- The condition on which a push to main and the scheduled run, and
@@ -1092,7 +1113,8 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
             last_driver = i
           end
         end
-        if step.uses == DRIVER then last_driver = i end
+        if step.uses == DRIVER or step.uses == LEG_SETUP then last_driver = i end
+        if step.uses == LEG_TEARDOWN then backs[#backs + 1] = i end
       end
       if #moves > 0 or #backs > 0 then
         placed = placed + 1
@@ -1101,13 +1123,22 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
         local move, back = moves[1], backs[1]
         assert(move < back, where .. " puts its tree back before it moves it")
         assert(last_driver < back, where .. " runs the CI driver after it puts its tree back")
-        assert(assert(steps[back])["if"] == "always() && steps.driver.outcome == 'success'",
-          where .. " puts its tree back only where the job has not failed, or without a driver: " ..
-            tostring(assert(steps[back])["if"]))
-        -- The bootstrap is the step with id "driver", and comes first.
+        local back_step = assert(steps[back])
+        if back_step.uses == LEG_TEARDOWN then
+          assert(back_step["if"] == "always()" and param(back_step, "setup") == "${{ steps.setup.outcome }}",
+            where .. " tears its leg down otherwise: " .. tostring(back_step["if"]))
+        else
+          assert(back_step["if"] == "always() && steps.driver.outcome == 'success'",
+            where .. " puts its tree back only where the job has not failed, or without a driver: " ..
+              tostring(back_step["if"]))
+        end
+        -- The bootstrap (the step with id "driver", or leg-setup, whose
+        -- last step it is) comes first.
         local bootstrap = 0
         for i, step in ipairs(steps) do
-          if step.id == "driver" and step.uses == DRIVER then bootstrap = i end
+          if step.id == "driver" and step.uses == DRIVER or step.id == "setup" and step.uses == LEG_SETUP then
+            bootstrap = i
+          end
         end
         assert(bootstrap > 0 and bootstrap < move, where .. " moves its tree before it bootstraps the driver")
         assert(assert(steps[move])["working-directory"] ~= ".", where .. " runs the driver outside ci/")
@@ -1123,6 +1154,22 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
     end
   end
   assert(placed >= 3, "only " .. tostring(placed) .. " jobs move their tree")
+  -- leg-setup's last step bootstraps the driver, so its outcome says the
+  -- driver is there; leg-teardown's last step puts the tree back, where
+  -- it is.
+  local setup_steps = local_action(LEG_SETUP).runs.steps
+  local last_setup = assert(setup_steps[#setup_steps])
+  assert(last_setup.id == "driver" and last_setup.uses == DRIVER, "leg-setup ends otherwise than with the driver")
+  local teardown_steps = local_action(LEG_TEARDOWN).runs.steps
+  local last = assert(teardown_steps[#teardown_steps])
+  assert((last.run or ""):find("cosmic-ci place-tree --restore", 1, true) ~= nil and
+      last["if"] == "always() && inputs.setup == 'success'", "leg-teardown puts the tree back otherwise")
+  for _, step in ipairs(teardown_steps) do
+    -- A composite action's status functions see only its own steps.
+    local condition = step["if"] or ""
+    assert(condition:find("always()", 1, true) == 1 and condition:find("failure()", 1, true) == nil and
+        condition:find("cancelled()", 1, true) == nil, "leg-teardown reads its own status: " .. tostring(step.name))
+  end
 end
 
 --- A job whose steps drop to an unprivileged user (a `setpriv` default
@@ -1436,20 +1483,30 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
     assert(assert(outputs[name])["value"] == "${{ steps.names.outputs." .. name .. " }}",
       "the action does not forward " .. name)
   end
+  local named = false
+  for _, step in ipairs(local_action(LEG_SETUP).runs.steps) do
+    if step.id == "names" then
+      assert(step.uses == CACHE_NAMES and step["if"] == nil, "leg-setup does not always name its caches")
+      named = true
+    end
+    if step.id == "zig-cache-restore" then
+      assert(named, "leg-setup names its caches after restoring them")
+    end
+  end
+  assert(named, "leg-setup has no cache names")
   local jobs = ci_workflow().jobs
-  for _, job in ipairs({ "platform", "checked" }) do
-    local named = false
+  for _, job in ipairs(LEG_JOBS) do
+    local set_up = false
     for _, step in ipairs(job_of(jobs, job).steps) do
-      if step.id == "names" then
-        assert(step.uses == CACHE_NAMES and step["if"] == nil, job .. " does not always name its caches")
-        named = true
+      if step.id == "setup" then
+        assert(step.uses == LEG_SETUP and step["if"] == nil, job .. " does not always set its leg up")
+        set_up = true
       end
-      if step.id == "zig-cache-restore" or step.id == "compiles-restore" or
-          step.name == "move the tree to a path of its own" then
-        assert(named, job .. " names its caches after restoring them or moving the tree")
+      if step.id == "compiles-restore" or step.name == "move the tree to a path of its own" then
+        assert(set_up, job .. " names its caches after restoring them or moving the tree")
       end
     end
-    assert(named, job .. " has no cache names")
+    assert(set_up, job .. " has no cache names")
   end
 end
 
@@ -1660,20 +1717,20 @@ local function test_each_kind_of_run_has_its_legs()
   -- assembles the whole leg, still saves the leg's `<vendor>full-` entry.
   local zig_save = step_named(job_of(ci_workflow().jobs, "platform").steps, "save zig build outputs")
   assert(tostring(with_of(zig_save)["key"]):find("matrix.part == 'suite' && format('{0}boot-", 1, true) ~= nil and
-      (zig_save["if"] or ""):find("format('{0}boot-', steps.names.outputs.vendor)", 1, true) ~= nil,
+      (zig_save["if"] or ""):find("format('{0}boot-', steps.setup.outputs.vendor)", 1, true) ~= nil,
     "a suite job saves its boot as the leg's whole entry")
   -- A leg whose assemble fails after its boot (a fixture's limit, #4776) still saves what zig built, apart
   -- (`<vendor>part-`), and a later run restores it and saves the whole entry: else a cold-cache failure repeats on
   -- every run, as linux-aarch64's format-contract did on 20+ pushes.
   -- A run that restored such an entry of its core part and fails again saves none: one entry for a leg red for days.
   assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && (matrix.part == 'suite' || " ..
-      "steps.assemble.outcome == 'failure' && !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, " ..
-      "format('{0}part-{1}-', steps.names.outputs.vendor, steps.names.outputs.core)))", 1, true) ~= nil,
+      "steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, " ..
+      "format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core)))", 1, true) ~= nil,
     "a leg whose assemble failed after its boot saves no zig build outputs, or saves them again on every red run: " ..
       tostring(zig_save["if"]))
   assert(tostring(with_of(zig_save)["key"]):find("|| steps.assemble.outcome == 'failure' && format('{0}part-", 1, true) ~=
       nil, "a failed assemble's zig build outputs are saved as the leg's whole entry")
-  local zig_restore = step_named(job_of(ci_workflow().jobs, "platform").steps, "restore zig build outputs")
+  local zig_restore = step_named(local_action(LEG_SETUP).runs.steps, "restore zig build outputs")
   local restore_keys = tostring(with_of(zig_restore)["restore-keys"])
   local whole_at = restore_keys:find("}}full-${{ steps.names.outputs.core }}-", 1, true)
   local part_at = restore_keys:find("}}part-${{ steps.names.outputs.core }}-", 1, true)
@@ -1938,40 +1995,18 @@ local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
       { "narrowing", "checked-narrowing", "queue-tried-verdicts-${{ matrix.name }}", "", "" } }) do
     local job_name, suite, name, waits, passed = leg[1]!, leg[2]!, leg[3]!, leg[4]!, leg[5]!
     local steps = job_of(ci_workflow().jobs, job_name).steps
-    local find, find_at = step_with_id(steps, "tried-run")
-    local download, download_at = step_with_id(steps, "tried-download")
-    local taken, taken_at = step_named(steps, "take in the last failed try's verdicts")
-    local _, restore_at = step_with_id(steps, "verdicts-restore")
+    local verdicts, verdicts_at = step_with_id(steps, "verdicts")
     local _, suite_at = step_with_id(steps, suite)
     local trim, trim_at = step_with_id(steps, "verdicts-trim")
     local upload, upload_at = step_named(steps, if waits == "" then "upload what this try in the merge queue reached"
       else "upload what this failed try in the merge queue reached" end)
-    assert(restore_at < find_at and find_at < download_at and download_at < taken_at and taken_at < suite_at and
-        trim_at < upload_at, "the tried verdicts are taken in out of order")
-    local env = map_of(find.env)
-    -- On the runner's own shell: a leg's container takes in only some of the step's env.
-    assert(find["if"] == "github.event_name == 'merge_group'" and find["continue-on-error"] == true and find.shell == "sh" and
-        env["ARTIFACT"] == name and env["HEAD_REF"] == "${{ github.event.merge_group.head_ref }}" and
-        env["RUN_ID"] == "${{ github.run_id }}" and env["BASE_SHA"] == "${{ github.event.merge_group.base_sha }}" and
-        env["SHA"] == "${{ github.sha }}" and env["GH_TOKEN"] == "${{ github.token }}" and
-        (env["PASSED_ARTIFACT"] or "") == passed and
-        (find.run or ""):find("cosmic-ci queue-tried-run", 1, true) ~= nil,
-      "the tried run's lookup")
-    -- By the artifact's id, which the lookup checked, not its name: an
-    -- attempt again uploads another of the same name.
-    assert(download["if"] == "steps.tried-run.outputs.artifact != ''" and download["continue-on-error"] == true and
-        with_of(download)["name"] == nil and with_of(download)["pattern"] == nil and
-        param(download, "artifact-ids") == "${{ steps.tried-run.outputs.artifact }}" and
-        with_of(download)["merge-multiple"] == true and param(download, "run-id") == "${{ steps.tried-run.outputs.run }}",
-      "the tried verdicts' download")
-    -- A failed try in the queue keeps only the rows it used, as a passing one does.
-    assert(trim["if"] == "always() && steps.driver.outcome == 'success' && " ..
+    assert(verdicts_at < suite_at and trim_at < upload_at, "the tried verdicts are taken in out of order")
+    assert(verdicts.uses == LEG_VERDICTS and param(verdicts, "tried") == name and
+        (passed == "" and with_of(verdicts)["passed"] == nil or with_of(verdicts)["passed"] == passed), job_name .. " looks for another try's verdicts")
+    assert(trim["if"] == "always() && steps.setup.outcome == 'success' && " ..
         "(env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')", job_name .. "'s trim: " .. tostring(trim["if"]))
     assert((trim.run or ""):find("(job.status == 'success' || github.event_name == 'merge_group') && " ..
-        "steps.names.outputs.since || 'whole'", 1, true) ~= nil, "a failed try uploads the rows it restored")
-    assert(taken["if"] == "steps.tried-download.outcome == 'success'" and taken["continue-on-error"] == true and
-        (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
-      "the tried verdicts are taken in otherwise")
+        "steps.setup.outputs.since || 'whole'", 1, true) ~= nil, "a failed try uploads the rows it restored")
     assert(upload["if"] == "always() && github.event_name == 'merge_group' && " .. waits ..
         "steps.verdicts-trim.outputs.digest != ''" and upload["continue-on-error"] == true and
         param(upload, "name") == name and param(upload, "path") == "${{ runner.temp }}/verdicts/*.db" and
@@ -1979,6 +2014,32 @@ local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
       "the tried verdicts' upload: " .. tostring(upload["if"]))
     assert(map_of(job_of(ci_workflow().jobs, job_name).permissions)["actions"] == "read", job_name .. " cannot read the runs")
   end
+  local steps = local_action(LEG_VERDICTS).runs.steps
+  local find, find_at = step_with_id(steps, "tried-run")
+  local download, download_at = step_with_id(steps, "tried-download")
+  local taken, taken_at = step_named(steps, "take in the last failed try's verdicts")
+  local _, restore_at = step_with_id(steps, "verdicts-restore")
+  assert(restore_at < find_at and find_at < download_at and download_at < taken_at,
+    "the tried verdicts are taken in out of order")
+  local env = map_of(find.env)
+  -- On the runner's own shell: a leg's container takes in only some of the step's env.
+  assert(find["if"] == "github.event_name == 'merge_group'" and find["continue-on-error"] == true and find.shell == "sh" and
+      env["ARTIFACT"] == "${{ inputs.tried }}" and env["HEAD_REF"] == "${{ github.event.merge_group.head_ref }}" and
+      env["RUN_ID"] == "${{ github.run_id }}" and env["BASE_SHA"] == "${{ github.event.merge_group.base_sha }}" and
+      env["SHA"] == "${{ github.sha }}" and env["GH_TOKEN"] == "${{ github.token }}" and
+      env["PASSED_ARTIFACT"] == "${{ inputs.passed }}" and
+      (find.run or ""):find("cosmic-ci queue-tried-run", 1, true) ~= nil,
+    "the tried run's lookup")
+  -- By the artifact's id, which the lookup checked, not its name: an
+  -- attempt again uploads another of the same name.
+  assert(download["if"] == "steps.tried-run.outputs.artifact != ''" and download["continue-on-error"] == true and
+      with_of(download)["name"] == nil and with_of(download)["pattern"] == nil and
+      param(download, "artifact-ids") == "${{ steps.tried-run.outputs.artifact }}" and
+      with_of(download)["merge-multiple"] == true and param(download, "run-id") == "${{ steps.tried-run.outputs.run }}",
+    "the tried verdicts' download")
+  assert(taken["if"] == "steps.tried-download.outcome == 'success'" and taken["continue-on-error"] == true and
+      (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
+    "the tried verdicts are taken in otherwise")
   -- The lookup reads a tried run's ref checks by these names
   -- (QueueVerdicts.REF_JOB, GATE_JOB, the key of a job with no name, and
   -- RECHECK_STEP); a name changed here turns the lookup off.
@@ -2086,7 +2147,7 @@ local function test_the_format_check_takes_the_queues_memo_through_main()
   -- The memo is apart from the compiles, whose save takes their whole directory.
   assert(param(step_named(steps, "save compiles and parses"), "path") == "${{ runner.temp }}/build-cache")
   assert(seal["if"] == "github.event_name == 'merge_group' && steps.format.outcome == 'success'" and
-      seal["continue-on-error"] == true and (seal.run or ""):find("cosmic-ci checks-seal \"" .. file .. "\" \"${{ steps.names.outputs.since }}\"", 1, true) ~= nil,
+      seal["continue-on-error"] == true and (seal.run or ""):find("cosmic-ci checks-seal \"" .. file .. "\" \"${{ steps.setup.outputs.since }}\"", 1, true) ~= nil,
     "the queue seals its memo otherwise: " .. tostring(seal.run))
   assert(restore["if"] == FORMAT_RUNS and param(restore, "path") == file and
       param(restore, "key") == "checks-${{ matrix.leg }}-", "the memo's restore: " .. tostring(restore["if"]))
@@ -2135,7 +2196,7 @@ local function test_mains_push_saves_the_queues_compiles_at_once()
     "the compiles' download")
   assert(taken["if"] == "steps.queue-compiles.outcome == 'success'" and taken["continue-on-error"] == true,
     "the compiles are taken in otherwise")
-  assert(trim["if"] == "always() && steps.driver.outcome == 'success' && (" .. SAVES .. " || github.event_name == 'merge_group')",
+  assert(trim["if"] == "always() && steps.setup.outcome == 'success' && (" .. SAVES .. " || github.event_name == 'merge_group')",
     "the compiles' trim: " .. tostring(trim["if"]))
   assert(upload["if"] == "github.event_name == 'merge_group' && job.status == 'success' && " ..
       "steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != ''" and
@@ -2154,9 +2215,9 @@ local function test_mains_push_saves_the_queues_compiles_at_once()
   local newest, newest_at = step_with_id(steps, "main-newest")
   local _, late_at = step_named(steps, "save compiles and parses")
   local _, verdicts_at = step_named(steps, "save test verdicts")
-  local _, moved_at = step_named(steps, "move the tree back to where it was checked out")
+  local _, moved_at = step_named(steps, "tear down the leg")
   assert(newest_at < moved_at and moved_at < late_at and moved_at < verdicts_at and
-      newest["if"] == "always() && steps.queue-run.outcome != 'skipped' && steps.driver.outcome == 'success'" and
+      newest["if"] == "always() && steps.queue-run.outcome != 'skipped' && steps.setup.outcome == 'success'" and
       newest["continue-on-error"] == true and map_of(newest.env)["SHA"] == "${{ github.sha }}" and
       (newest.run or ""):find("cosmic-ci main-newest", 1, true) ~= nil, "a push asks otherwise whether main moved")
   assert((step_named(steps, "save test verdicts")["if"] or ""):find("(matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false')", 1, true) ~= nil,
@@ -2247,7 +2308,7 @@ local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
   local platform = job_of(ci_workflow().jobs, "platform").steps
   local named_step, named_at = step_with_id(platform, "verdicts-named")
   local upload, upload_at = step_named(platform, "upload the merge queue's verdicts")
-  assert(named_at < upload_at and map_of(named_step.env)["VERDICTS"] == "${{ steps.host-id.outputs.verdicts }}" and
+  assert(named_at < upload_at and map_of(named_step.env)["VERDICTS"] == "${{ steps.verdicts.outputs.key }}" and
       (named_step.run or ""):find("cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"", 1, true) ~= nil and
       named_step["if"] == upload["if"] and named_step["continue-on-error"] == true, "the queue names its cache otherwise")
   assert(param(upload, "path") == "${{ runner.temp }}/verdicts/*.db\n${{ runner.temp }}/verdicts/cache-key",
@@ -2260,7 +2321,7 @@ end
 --- cache and before its suites. The relay never fails the leg.
 local function test_mains_push_takes_the_queues_verdicts_before_its_suites()
   local steps = job_of(ci_workflow().jobs, "platform").steps
-  local _, restore_at = step_with_id(steps, "verdicts-restore")
+  local _, restore_at = step_with_id(steps, "verdicts")
   local find, find_at = step_with_id(steps, "queue-run")
   local download, download_at = step_with_id(steps, "queue-download")
   local merge, merge_at = step_named(steps, "take in the merge queue's verdicts")
