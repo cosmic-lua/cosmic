@@ -1437,16 +1437,16 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   return true
 end
 
--- TODO: keep what `cp -a` also keeps -- hard links as links (Stat has
--- ino, dev and nlink; it needs a map from (dev, ino) to the first copy
--- and a binding for link(2)), and the owner when run as root (once
--- cosmic.sys carries lchown).
-
 --- Copies the tree at `from` to a new `to`, as `cp -Rp` does: each
---- regular file's bytes, each directory, and each symbolic link as a link to the
---- same target, never followed. Every permission bit is kept, the umask
---- not applied, except setuid and setgid: the copy belongs to whoever
---- makes it, so they are dropped. Each access and modification time is
+--- regular file's bytes, each directory, and each symbolic link as a
+--- link to the same target, never followed. A regular file that has
+--- several names in the tree (hard links) is one file in the copy, linked
+--- as it was; a symbolic link is copied apart for each name. Every
+--- permission bit is kept, the umask not applied, except setuid and
+--- setgid, which are dropped. The copy belongs to whoever makes it, but
+--- that one made by root (effective user 0) gives each entry the owner
+--- and group the source has, where the system lets it: root of a user
+--- namespace, or without CAP_CHOWN, keeps the copy as its own. Each access and modification time is
 --- kept to the nanosecond, as the source's own `lstat` read it before
 --- the copy. `to` must not exist yet; each listing is read before its copy
 --- is made, so a tree copied into itself is not copied again. Anything
@@ -1460,18 +1460,48 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
   elseif number ~= sys.ENOENT then
     return nil, Failure.system(number, to)
   end
+  -- The first copy of each file with more than one name, by its source's
+  -- device and inode, which a later name of it links to.
+  local copied_as: mut {string: string} = {}
+  local as_root = sys.geteuid() == 0
+  -- Gives `target` the owner of `st`, as root may; one refused EPERM or
+  -- EINVAL (an id the namespace does not map) gives no later entry one.
+  local function own(target: string, st: sys.Stat): (true) | (nil, Failure)
+    if not as_root then return true end
+    local owned, _, own_errno = sys.lchown(target, st.uid, st.gid)
+    if owned then return true end
+    if own_errno == sys.EPERM or own_errno == sys.EINVAL then
+      as_root = false
+      return true
+    end
+    return nil, Failure.system(own_errno, target)
+  end
   local function copy(source: string, target: string): (true) | (nil, Failure)
     local st, _, stat_errno = sys.lstat(source)
     if st == nil then return nil, Failure.system(stat_errno, source) end
     local permissions = st.mode & 0x3ff
+    local identity = tostring(st.dev) .. ":" .. tostring(st.ino)
+    local first = if st.kind == "file" and st.nlink > 1 then copied_as[identity] else nil end
+    if first ~= nil then
+      -- Its owner, mode and times are the first copy's already.
+      local linked, _, link_errno = sys.link(first, target)
+      if not linked then return nil, Failure.system(link_errno, target) end
+      return true
+    end
     if st.kind == "link" then
       local target_of, link_why = Fs.readlink(source)
       if target_of == nil then return nil, link_why end
       local linked, symlink_why = Fs.symlink(target_of, target)
       if not linked then return nil, symlink_why end
+      local owned, own_why = own(target, st)
+      if not owned then return nil, own_why end
     elseif st.kind == "file" then
       local copied, copy_why = copy_bytes(source, target)
       if not copied then return nil, copy_why end
+      if st.nlink > 1 then copied_as[identity] = target end
+      -- The owner before the mode: a change of owner may clear mode bits.
+      local owned, own_why = own(target, st)
+      if not owned then return nil, own_why end
       local changed, chmod_why = Fs.chmod(target, permissions)
       if not changed then return nil, chmod_why end
     elseif st.kind == "dir" then
@@ -1483,6 +1513,8 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
         local copied, why = copy(source .. "/" .. name, target .. "/" .. name)
         if not copied then return nil, why end
       end
+      local owned, own_why = own(target, st)
+      if not owned then return nil, own_why end
       -- The directory's own mode last, so a read-only one still took
       -- its entries.
       local changed, chmod_why = Fs.chmod(target, permissions)
