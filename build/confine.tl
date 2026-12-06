@@ -2,8 +2,8 @@
 --- processes it starts need (`confine`, [`must_confine`]); the stand-in
 --- for the process table's `spawn` that holds each process it starts to
 --- that (`enter`); and what a sandboxed worker of this very
---- program is given and held to ([`worker_unveil`], [`forbid_running`],
---- `itself`), with the system's paths a sandbox gives
+--- program is given ([`worker_unveil`], `itself`; [`build.test_hold`]
+--- holds it), with the system's paths a sandbox gives
 --- (`system_paths`) and where a path leads as one binds it
 --- (`resolution`).
 
@@ -14,7 +14,7 @@ local sys = require("cosmic.sys")
 
 --- The raw process table, whose `spawn` [`cosmic.child`] starts every
 --- child with: this module stands in for that call, to confine each child a
---- test starts, and for the Landlock ruleset [`forbid_running`] puts up.
+--- test starts.
 local type raw_process = require("cosmic.internal.process")
 
 local process = require("cosmic.internal.process")
@@ -199,7 +199,7 @@ local function must_everywhere(): boolean
 end
 
 --- The variable a sandboxed worker held by a Landlock ruleset is
---- started with ([`forbid_running`]), naming its module: every process it
+--- started with ([`build.test_hold`]), naming its module: every process it
 --- starts inherits the hold, and, through [`Test.environment`],
 --- the variable, so a `cosmic test` one of them runs refuses to sandbox
 --- its workers ([`build.test`]) as a spawn here refuses a root of its own
@@ -554,97 +554,6 @@ function confine.worker_unveil(cwd: string?, scratch: string,
   if projection ~= nil then add(projection) end
   if cwd ~= nil then add(cwd) end
   return { reads = reads, writes = { scratch } }
-end
-
---- Holds this process, and every process it starts, to running
---- anything but `programs` -- this very program (`itself`), for a
---- sandboxed worker whose test does not declare `tool` -- through a
---- Landlock ruleset that handles running a file alone
---- (core/process.h's `landlock_restrict_execute`): every entry of
---- every directory above one of them, down from /, may be run beneath
---- it -- or, with `within`, each of those paths, where this process may
---- not list / -- but for the ones on the way to them, and those are walked the same
---- way, so each program alone is left out -- by where it resolves, so a
---- link to it, /proc/self/exe among them, runs nothing either. A link
---- on the way that leads above one of them is left out too. For good:
---- nothing lets it off, and it may not confine a process of its own in a
---- root of its own after: the kernel refuses every mount under a
---- Landlock domain, and a root of its own is made of mounts. With no
---- `programs`, it forbids running nothing, and holds the process only
---- to that: a sandboxed worker whose module declares `tool` but not
---- `nests` ([`cosmic.test`]). False and why where there is no Landlock.
--- TODO: replace this with [`Sandbox.restrict`] ([`cosmic.sandbox`]), which
--- holds the running process to a policy's grants, promises and limits for
--- good, and hold the worker by the policy its test declares
--- ([`Test.policy`]), as the TODO on [`Sandbox.restrict`] in
--- build/test_policy.tl has it: this holds a worker by a ruleset of its own
--- making, which only the harness uses.
--- TODO: let build/confine_tool_test.tl declare `nests` alone,
--- dropping the `tool` it declares only to start what it confines,
--- once a confined process is given only what its worker has, `confine`
--- narrowing its worker's inputs rather than adding to them: today
--- `itself` is given to the process it confines, and a worker without
--- the program fails the start EACCES.
--- TODO: hold a copy of the program as the program -- one a test copies
--- or links elsewhere and runs, or a core it loads some other way than
--- by exec -- once a ruleset can name a file by its contents: today a
--- test that copies the program into its own directory runs it
--- undeclared.
-function confine.forbid_running(programs: {string}, within?: {string}): boolean, string
-  local now = asked
-  local held: mut {string:boolean} = {}
-  local above: mut {string:boolean} = {}
-  for _, program in ipairs(programs) do
-    local real, _ = now.realpath(program)
-    for _, path in ipairs({ program, real or program }) do
-      held[path] = true
-      local dir = path:match("^(.*)/[^/]*$")
-      while dir ~= nil and dir ~= "" do
-        above[dir] = true
-        dir = dir:match("^(.*)/[^/]*$")
-      end
-    end
-  end
-  local allowed: mut {string} = {}
-  local walk: function(dir: string)
-  local function visit(path: string) -- checked: not_assigned
-    local real, _ = now.realpath(path)
-    if held[path] == true or (real ~= nil and held[real] == true) then
-      -- The program, or a link to it.
-    elseif above[path] == true then
-      walk(path)
-    elseif real ~= nil and above[real] == true then
-      -- A link to a directory above it.
-    else
-      allowed[#allowed + 1] = path
-    end
-  end
-  walk = function(dir: string)
-    -- A directory above a program that cannot be listed is run nothing
-    -- beneath: the safe way to be wrong.
-    local listed, _ = now.readdir(if dir == "" then "/" else dir end)
-    if listed == nil then return end
-    local names: mut {string} = {}
-    for name in pairs(listed) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
-    for _, name in ipairs(names) do
-      visit(dir .. "/" .. name)
-    end
-  end
-  if within ~= nil then
-    -- A process a policy holds to its grants cannot list /: it is told the
-    -- paths it may run, and what the grants leave beneath them is theirs.
-    for _, path in ipairs(within) do
-      visit(path)
-    end
-  else
-    walk("")
-  end
-  local held_now, trouble = process.landlock_restrict_execute(allowed)
-  if not held_now then return false, trouble end
-  return true, ""
 end
 
 --- What an absolute path resolves to, links and all, when it is read:

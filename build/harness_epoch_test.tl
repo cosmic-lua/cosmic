@@ -378,8 +378,8 @@ end
 
 --- The modules split off one of the harness that it does not hold, and why.
 -- TODO: hold cosmic.sandbox.seatbelt too, and drop its entry, once macOS's
--- workers are held by Sandbox.restrict (the TODO at build/confine.tl's
--- forbid_running): its reason holds only while no macOS worker is.
+-- workers are held by a restriction, as Linux's are (build/test_hold.tl):
+-- its reason holds only while no macOS worker is.
 local unheld_split: {string:string} = {
   ["cosmic.internal.relay_start"] = "it serves the network relay of a policy's `connect`, which no " ..
     "worker's policy has (a test reaches loopback alone), so it decides no worker's hold",

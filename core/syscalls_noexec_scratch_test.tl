@@ -9,7 +9,7 @@ local process = require("cosmic.internal.process")
 
 --- `nests`, since a worker held by a Landlock ruleset is refused a start
 --- that unveils a root before the start reads its arguments
---- (build.confine's `forbid_running`).
+--- (build/test_hold.tl).
 Test.policy{
   grants = { { calls = "nest" } },
   requires = { "os:linux" },
