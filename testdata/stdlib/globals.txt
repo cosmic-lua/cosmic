@@ -228,8 +228,8 @@ value assert: function<T>(T?): T
 value assert: function<T, U>(T?, U, ...: any): T, U, any...
 value collectgarbage: function(p1?: StandardLibrary.CollectGarbageCommand): number
 value collectgarbage: function(StandardLibrary.CollectGarbageStep, p2?: integer): boolean
-value collectgarbage: function(StandardLibrary.CollectGarbageMode, p2?: integer, p3?: integer, p4?: integer): string
-value collectgarbage: function(StandardLibrary.CollectGarbageSetValue, integer): number
+value collectgarbage: function(StandardLibrary.CollectGarbageMode): string
+value collectgarbage: function(StandardLibrary.CollectGarbageParamOption, StandardLibrary.CollectGarbageParam, p3?: integer): integer
 value collectgarbage: function(StandardLibrary.CollectGarbageIsRunning): boolean
 value collectgarbage: function(string, p2?: number): number | string | boolean
 value dofile: function(p1?: string): any...
