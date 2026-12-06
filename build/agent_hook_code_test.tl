@@ -1,4 +1,4 @@
---- A snippet's calls of the agent (history, store, mcp) go through the agent's guard and amend, as `before` and `after`
+--- A snippet's calls of the agent (history, mcp) go through the agent's guard and amend, as `before` and `after`
 --- see the model's calls: a blocked one raises in the snippet, and an amended result is what it reads.
 local Agent = require("cosmic.agent")
 local Clock = require("cosmic.clock")
@@ -32,8 +32,8 @@ local function test_a_snippets_calls_of_the_agent_are_guarded_and_amended()
       return nil
     end,
     amend = function(name: string, _: Tools.Object, result: Tools.Result): Tools.Result
-      if name == "store.get" and result.text:find("42", 1, true) ~= nil then
-        return { text = '"[redacted]"', is_error = false }
+      if name == "history" and result.text:find("42", 1, true) ~= nil then
+        return { text = '[{"s":"[redacted]"}]', is_error = false }
       end
       if result.is_error then
         return { text = "failed: " .. result.text:gsub("nosuch", "[table]"), is_error = true }
@@ -42,19 +42,19 @@ local function test_a_snippets_calls_of_the_agent_are_guarded_and_amended()
     end }
   local code = "local Host = require(\"cosmic.agent.host\")\n" ..
     "local ran, why = pcall(Host.history, \"SELECT 1 AS n\")\n" ..
-    "Host.store(\"k\", \"the secret is 42\")\n" ..
+    "local secret = Host.history(\"SELECT 'the secret is 42' AS s\")[1]![\"s\"]\n" ..
     "local _, odd = Host.call(\"edit\", { path = \"x\" })\n" ..
     "local _, bad = pcall(Host.history, \"SELECT * FROM nosuch\")\n" ..
-    "return { ran = ran, why = tostring(why), loaded = Host.load(\"k\").value, odd = tostring(odd), bad = tostring(bad) }\n"
+    "return { ran = ran, why = tostring(why), loaded = secret, odd = tostring(odd), bad = tostring(bad) }\n"
   local r = Tools.run("run", { code = code }, context)
   assert(not r.is_error, r.text)
   assert(r.text:find('"ran":false', 1, true) ~= nil and r.text:find("Blocked: no history for snippets", 1, true) ~= nil, r.text)
   assert(r.text:find('"loaded":"[redacted]"', 1, true) ~= nil, r.text)
   -- Each call is asked by its own name; one the agent serves not is refused before any hook is asked.
   local seen = table.concat(asked, " | ")
-  assert(#asked == 4 and asked[1] == 'history {"query":"SELECT 1 AS n"}' and
-      asked[2] == 'store.put {"key":"k","value":"the secret is 42"}' and asked[3] == 'history {"query":"SELECT * FROM nosuch"}' and
-      asked[4] == 'store.get {"key":"k"}', seen)
+  assert(#asked == 3 and asked[1] == 'history {"query":"SELECT 1 AS n"}' and
+      asked[2] == 'history {"query":"SELECT \'the secret is 42\' AS s"}' and
+      asked[3] == 'history {"query":"SELECT * FROM nosuch"}', seen)
   assert(r.text:find("serves no call", 1, true) ~= nil, r.text)
   -- A failed call goes through amend too.
   assert(r.text:find("failed: ", 1, true) ~= nil and r.text:find("nosuch", 1, true) == nil, r.text)
@@ -92,8 +92,8 @@ end
 
 local function test_an_agents_after_sees_a_snippets_answers()
   local dir = assert(Fs.mkdtemp("agent-hook-"))
-  local code = "local Host = require(\"cosmic.agent.host\")\nHost.store(\"k\", \"token ghp_123\")\n" ..
-    "return Host.load(\"k\").value"
+  local code = "local Host = require(\"cosmic.agent.host\")\n" ..
+    "return Host.history(\"SELECT 'token ghp_123' AS s\")[1]![\"s\"]"
   local a = agent_fixture.api({ { content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } },
     stop_reason = "tool_use" }, { content = { { type = "text", text = "done" } }, stop_reason = "end_turn" } })
   local w = Worker.new()
@@ -105,15 +105,15 @@ local function test_an_agents_after_sees_a_snippets_answers()
   s.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
     callers[#callers + 1] = call.name .. ":" .. call.caller
     if call.caller == "code" and result.text:find("ghp_", 1, true) ~= nil then
-      return { text = '"[redacted]"', is_error = false }
+      return { text = '[{"s":"[redacted]"}]', is_error = false }
     end
     return nil
   end
   assert(s:prompt("go"))
   local answer = agent_fixture.said(a, 2)
-  -- The snippet read what after made of the store's result, and returned it.
+  -- The snippet read what after made of the history call's result, and returned it.
   assert(answer:find("[redacted]", 1, true) ~= nil, answer)
-  assert(table.concat(callers, " ") == "store.put:code store.get:code run:model", table.concat(callers, " "))
+  assert(table.concat(callers, " ") == "history:code run:model", table.concat(callers, " "))
   s:close()
   local _, _ = db:close()
 end
