@@ -22,7 +22,7 @@
 local Fs = require("cosmic.fs")
 local Env = require("cosmic.env")
 local Github = require("ci.github")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
 
@@ -715,7 +715,7 @@ function QueueVerdicts.merge(from: string, into: string): QueueVerdicts.Said
     else
       local taken, why = merged(target, source)
       if taken ~= nil then
-        out[#out + 1] = "verdicts-merge: " .. name .. ": took " .. Plural.count(taken, "row") .. " from the merge queue"
+        out[#out + 1] = "verdicts-merge: " .. name .. ": took " .. String.counted(taken, "row") .. " from the merge queue"
       else
         err[#err + 1] = "verdicts-merge: " .. name .. ": left as restored: " .. why
       end
@@ -840,7 +840,7 @@ function QueueVerdicts.ref_caches(env: {string:string}, host: Github.Host): inte
     return 1
   end
   if count > 0 then
-    local _, _ = Fs.put(Fs.stderr, "queue-ref-caches: " .. ref .. " holds " .. Plural.count(count, "cache") ..
+    local _, _ = Fs.put(Fs.stderr, "queue-ref-caches: " .. ref .. " holds " .. String.counted(count, "cache") ..
         ", which no merge-queue run saves: a run of this ref saved it, so this run takes none of its caches; " ..
         "delete them (gh cache delete --ref " .. ref .. " --all) and queue the pull request again\n")
     return 1

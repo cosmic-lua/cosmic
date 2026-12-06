@@ -39,10 +39,10 @@
 -- a person.
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local Shape = require("cosmic.shape")
+local StepEnv = require("ci.step_env")
 
 local record Requeue
   --- The triggering run, and what `follow` needs to act on it.
@@ -156,7 +156,7 @@ local function kept_out(events: {Event}, c: Requeue.Context): string?, string
   end
   if pushed then return "it was force-pushed since it was last added", "" end
   if put_back >= most then
-    return "this job put it back " .. Plural.count(put_back, "time") .. " already", ""
+    return "this job put it back " .. String.counted(put_back, "time") .. " already", ""
   end
   return nil, added_at
 end
@@ -269,19 +269,14 @@ end
 --- The context the job's environment `env` gives.
 function Requeue.context(env: {string:string}): Requeue.Context
   local client = assert(GithubApi.live(env))
-  local function need(name: string): string
-    local value = env[name] or ""
-    assert(value ~= "", name .. " is not set")
-    return value
-  end
   return {
     client = client,
-    repository = need("REPOSITORY"),
-    event = need("EVENT"),
-    conclusion = need("CONCLUSION"),
-    branch = need("BRANCH"),
-    started = need("STARTED"),
-    bot = need("BOT"),
+    repository = StepEnv.required(env, "REPOSITORY"),
+    event = StepEnv.required(env, "EVENT"),
+    conclusion = StepEnv.required(env, "CONCLUSION"),
+    branch = StepEnv.required(env, "BRANCH"),
+    started = StepEnv.required(env, "STARTED"),
+    bot = StepEnv.required(env, "BOT"),
     sleep = function(seconds: integer)
       local _, _ = Clock.sleep(Clock.seconds(seconds))
     end,
@@ -290,16 +285,9 @@ end
 
 --- `driver.tl requeue`.
 function Requeue.command(argv: {string}, context?: Requeue.Context): integer
-  local ran, answer = pcall(function(): string
-    assert(argv[1] == nil, "usage: driver.tl requeue")
+  return StepEnv.run_command("requeue", argv, function(): string
     return Requeue.follow(context or Requeue.context(Env.all()))
   end)
-  if not ran then
-    local _, _ = Fs.put(Fs.stderr, "requeue: " .. tostring(answer) .. "\n")
-    return 1
-  end
-  assert(Fs.put(Fs.stdout, tostring(answer) .. "\n"))
-  return 0
 end
 
 return Requeue

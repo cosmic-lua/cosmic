@@ -26,6 +26,7 @@ local GithubApi = require("ci.github_api")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local Clock = require("cosmic.clock")
+local StepEnv = require("ci.step_env")
 
 local record PrereleaseSweep
   --- What `sweep` needs to look for the run and act on it.
@@ -209,31 +210,19 @@ end
 
 --- The context the job's environment `env` gives.
 function PrereleaseSweep.context(env: {string:string}): PrereleaseSweep.Context
-  local function need(name: string): string
-    local value = env[name] or ""
-    assert(value ~= "", name .. " is not set")
-    return value
-  end
   return {
     client = assert(GithubApi.live(env)),
-    repository = need("REPOSITORY"),
-    output = need("GITHUB_OUTPUT"),
+    repository = StepEnv.required(env, "REPOSITORY"),
+    output = StepEnv.required(env, "GITHUB_OUTPUT"),
     now = Clock.now_ns() // 1000000000,
   }
 end
 
 --- `driver.tl prerelease-sweep`.
 function PrereleaseSweep.command(argv: {string}, context?: PrereleaseSweep.Context): integer
-  local ran, answer = pcall(function(): string
-    assert(argv[1] == nil, "usage: driver.tl prerelease-sweep")
+  return StepEnv.run_command("prerelease-sweep", argv, function(): string
     return PrereleaseSweep.sweep(context or PrereleaseSweep.context(Env.all()))
   end)
-  if not ran then
-    local _, _ = Fs.put(Fs.stderr, "prerelease-sweep: " .. tostring(answer) .. "\n")
-    return 1
-  end
-  assert(Fs.put(Fs.stdout, tostring(answer) .. "\n"))
-  return 0
 end
 
 return PrereleaseSweep

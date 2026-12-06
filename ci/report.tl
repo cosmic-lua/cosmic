@@ -33,7 +33,7 @@ local Stream = require("cosmic.stream")
 local State = require("ci.state")
 local SuiteOutput = require("ci.suite_output")
 local Zip = require("cosmic.zip")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 
 local record Report
   record Step
@@ -341,10 +341,10 @@ local function matched_restored(now: {string:string}, held: string): string, str
   end
   if not named then return "unnamed", "" end
   if matched > 0 then
-    return "matched", string.format("%d of %s", matched, Plural.count(rows, "row"))
+    return "matched", string.format("%d of %s", matched, String.counted(rows, "row"))
   end
   return "moved", string.format("runtime or harness not among the restored cache's " ..
-      "(%s)", Plural.count(rows, "row"))
+      "(%s)", String.counted(rows, "row"))
 end
 
 --- Sets `qualifies` and `why` of each of the first `shown` of `runs`,

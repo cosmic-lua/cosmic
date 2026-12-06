@@ -24,7 +24,6 @@ local RuntimeSetup = require("ci.runtime_setup")
 local State = require("ci.state")
 local SuiteOutput = require("ci.suite_output")
 local ZigRestat = require("ci.zig_restat")
-local Plural = require("ci.plural")
 local String = require("cosmic.string")
 
 local record Orchestration
@@ -1708,8 +1707,8 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
   if status == 0 and (wraps == nil or wraps == "0" or checks == "0") then
     local _, _ = Fs.put(Fs.stderr, "checked narrowing: the compile wrote " ..
-        Plural.count(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
-        Plural.count(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
+        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
+        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
     return 1
   end
   return status
@@ -2488,7 +2487,7 @@ local function provenance_impl(c: Context, products: string, expected: integer):
     end
   end
   assert(count > 0, "no product to compare")
-  assert(count == expected, "expected " .. Plural.count(expected, "product") .. ", found " .. tostring(count))
+  assert(count == expected, "expected " .. String.counted(expected, "product") .. ", found " .. tostring(count))
   return step(c, "provenance comparison", function(): boolean, string
     return true, ""
   end)

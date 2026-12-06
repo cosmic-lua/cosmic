@@ -24,12 +24,12 @@
 --- and REPOSITORY, with the client GH_TOKEN makes. A missing input, a
 --- request GitHub refuses or one that gets no response fails the job.
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local GithubApi = require("ci.github_api")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local Clock = require("cosmic.clock")
+local StepEnv = require("ci.step_env")
 
 local record PrereleaseFollow
   --- The triggering run, and what `follow` needs to act on it.
@@ -180,11 +180,11 @@ local function start_full(c: PrereleaseFollow.Context, base: string): string
   end
   local newest = newest_full(runs)
   if newest ~= nil and c.now - newest < c.window then
-    return "a full run of main started " .. Plural.count((c.now - newest) // 60, "minute") .. " ago: none is started"
+    return "a full run of main started " .. String.counted((c.now - newest) // 60, "minute") .. " ago: none is started"
   end
   local reply = assert(GithubApi.request(c.client, "POST", base .. "/workflows/ci.yml/dispatches", { ref = "main" }))
   assert(reply.status == 204, "dispatching ci.yml on main answered " .. tostring(reply.status) .. ": " .. reply.body)
-  return "no full run of main in the last " .. Plural.count(c.window // 3600, "hour") .. ": one is started"
+  return "no full run of main in the last " .. String.counted(c.window // 3600, "hour") .. ": one is started"
 end
 
 --- Acts on the run `c` names, and says what it did, for the log.
@@ -214,20 +214,15 @@ end
 --- The context the job's environment `env` gives.
 function PrereleaseFollow.context(env: {string:string}): PrereleaseFollow.Context
   local client = assert(GithubApi.live(env))
-  local function need(name: string): string
-    local value = env[name] or ""
-    assert(value ~= "", name .. " is not set")
-    return value
-  end
   return {
     client = client,
-    repository = need("REPOSITORY"),
-    event = need("EVENT"),
-    conclusion = need("CONCLUSION"),
-    attempt = assert(math.tointeger(tonumber(need("ATTEMPT"))), "ATTEMPT is not a whole number"),
-    run_id = need("RUN_ID"),
-    branch = need("BRANCH"),
-    head_sha = need("HEAD_SHA"),
+    repository = StepEnv.required(env, "REPOSITORY"),
+    event = StepEnv.required(env, "EVENT"),
+    conclusion = StepEnv.required(env, "CONCLUSION"),
+    attempt = assert(math.tointeger(tonumber(StepEnv.required(env, "ATTEMPT"))), "ATTEMPT is not a whole number"),
+    run_id = StepEnv.required(env, "RUN_ID"),
+    branch = StepEnv.required(env, "BRANCH"),
+    head_sha = StepEnv.required(env, "HEAD_SHA"),
     now = Clock.now_ns() // 1000000000,
     window = default_window,
   }
@@ -235,16 +230,9 @@ end
 
 --- `driver.tl prerelease-follow`.
 function PrereleaseFollow.command(argv: {string}, context?: PrereleaseFollow.Context): integer
-  local ran, answer = pcall(function(): string
-    assert(argv[1] == nil, "usage: driver.tl prerelease-follow")
+  return StepEnv.run_command("prerelease-follow", argv, function(): string
     return PrereleaseFollow.follow(context or PrereleaseFollow.context(Env.all()))
   end)
-  if not ran then
-    local _, _ = Fs.put(Fs.stderr, "prerelease-follow: " .. tostring(answer) .. "\n")
-    return 1
-  end
-  assert(Fs.put(Fs.stdout, tostring(answer) .. "\n"))
-  return 0
 end
 
 return PrereleaseFollow

@@ -33,7 +33,6 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Plural = require("ci.plural")
 local String = require("cosmic.string")
 
 local record Islands
@@ -235,12 +234,12 @@ function Islands.verdict(root: string): integer
   if #complaints > 0 then
     -- A complaint holds the compiler's lines: each is indented under its file.
     local indented = table.concat(complaints, "\n"):gsub("\n", "\n  ")
-    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. Plural.count(#complaints, "island") ..
+    local _, _ = Fs.put(Fs.stderr, "check-islands: " .. String.counted(#complaints, "island") ..
         " not clean under the pinned cosmic-driver (ci/cosmic-driver.pin, release " .. pin:sub(1, 12) ..
         "):\n  " .. indented .. "\n")
     return 1
   end
-  local _, _ = Fs.put(Fs.stdout, "check-islands: " .. Plural.count(checked, "file") ..
+  local _, _ = Fs.put(Fs.stdout, "check-islands: " .. String.counted(checked, "file") ..
       " type-check under the pinned cosmic-driver\n")
   return 0
 end

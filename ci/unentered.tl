@@ -15,7 +15,7 @@
 --- DIR holds each share's file, one each of 1 to N; a missing or second
 --- one fails the join, since it cannot tell then.
 local Fs = require("cosmic.fs")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 
 local record Unentered
   --- One share's file, read.
@@ -122,12 +122,12 @@ function Unentered.command(argv: {string}): integer
   end
   local count = assert(shares[1]).count
   if #keys == 0 then
-    say("unentered-join: every C function is entered by a test of one of " .. Plural.count(count, "share"))
+    say("unentered-join: every C function is entered by a test of one of " .. String.counted(count, "share"))
     return 0
   end
   for _, key in ipairs(keys) do
     say("test: FAIL  " .. key .. ": a C function no test enters (in none of the checked suite's " ..
-        Plural.count(count, "share") .. ")")
+        String.counted(count, "share") .. ")")
   end
   return 1
 end

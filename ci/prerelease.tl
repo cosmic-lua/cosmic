@@ -14,7 +14,6 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
-local Plural = require("ci.plural")
 local String = require("cosmic.string")
 local StepEnv = require("ci.step_env")
 
@@ -184,7 +183,7 @@ end
 --- published prerelease holds.
 function Prerelease.complete_assets(names: {string}): boolean, string
   if #names ~= #ASSETS then
-    return false, "the release holds " .. Plural.count(#names, "asset") .. ", not " .. tostring(#ASSETS)
+    return false, "the release holds " .. String.counted(#names, "asset") .. ", not " .. tostring(#ASSETS)
   end
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(names) do
@@ -333,7 +332,7 @@ end
 --- published. Raises on the first product that fails a check.
 function Prerelease.stage(s: Prerelease.Stage)
   local found = product_directories(s.products)
-  assert(#found == #LANES, "expected " .. Plural.count(#LANES, "product directory", "product directories") ..
+  assert(#found == #LANES, "expected " .. String.counted(#LANES, "product directory", "product directories") ..
       ", found " .. tostring(#found))
   for i, lane in ipairs(LANES) do
     assert(found[i] == "portable-product-" .. lane,
@@ -748,7 +747,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
   local tag = tag_of(p)
   local digest = Hash.hex_sha256(read(p.release .. "/cosmic"))
   local ids = release_ids(p)
-  assert(#ids <= 1, Plural.count(#ids, "release") .. (if #ids == 1 then " is" else " are" end) .. " tagged " .. tag)
+  assert(#ids <= 1, String.counted(#ids, "release") .. (if #ids == 1 then " is" else " are" end) .. " tagged " .. tag)
   local release: integer
   if #ids == 1 then
     release = assert(ids[1])
@@ -860,8 +859,8 @@ function Prerelease.vendor_assets(dir: string, repository: string, commit: strin
   end
   assert(key ~= nil and #names > 1, vendor_pin .. " names no bundle")
   local listed = assert(Fs.list(dir))
-  assert(#listed == #names + 1, dir .. " holds " .. Plural.count(#listed, "file") .. ", not " ..
-      vendor_source .. " and the " .. Plural.count(#names, "file") .. " " .. vendor_pin .. " names")
+  assert(#listed == #names + 1, dir .. " holds " .. String.counted(#listed, "file") .. ", not " ..
+      vendor_source .. " and the " .. String.counted(#names, "file") .. " " .. vendor_pin .. " names")
   table.sort(names)
   return { key = key, names = names }
 end
@@ -973,22 +972,8 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
   return "vendor libraries published and verified: " .. tag
 end
 
---- Runs `action`; a failure is named on stderr and exits 1.
-local function command(name: string, argv: {string}, action: function(): string): integer
-  local called, answer = pcall(function(): string
-    assert(argv[1] == nil, "usage: driver.tl " .. name)
-    return action()
-  end)
-  if not called then
-    local _, _ = Fs.put(Fs.stderr, name .. ": " .. tostring(answer) .. "\n")
-    return 1
-  end
-  if answer is string and answer ~= "" then assert(Fs.put(Fs.stdout, answer .. "\n")) end
-  return 0
-end
-
 function Prerelease.stage_command(argv: {string}): integer
-  return command("prerelease-stage", argv, function(): string
+  return StepEnv.run_command("prerelease-stage", argv, function(): string
     Prerelease.stage(Prerelease.stage_context(Env.all()))
     return ""
   end)
@@ -998,14 +983,14 @@ end
 --- [`Prerelease.publish_vendor_libs`] does, with the context `publish`
 --- reads.
 function Prerelease.vendor_libs_command(argv: {string}, context?: Prerelease.Publish, dir?: string): integer
-  return command("prerelease-vendor-libs", argv, function(): string
+  return StepEnv.run_command("prerelease-vendor-libs", argv, function(): string
     local env = Env.all()
     return Prerelease.publish_vendor_libs(context or Prerelease.publish_context(env), dir or required(env, "VENDOR_LIBS"))
   end)
 end
 
 function Prerelease.publish_command(argv: {string}, context?: Prerelease.Publish): integer
-  return command("prerelease-publish", argv, function(): string
+  return StepEnv.run_command("prerelease-publish", argv, function(): string
     return Prerelease.publish(context or Prerelease.publish_context(Env.all()))
   end)
 end

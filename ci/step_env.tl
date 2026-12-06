@@ -1,4 +1,7 @@
---- Reads of a workflow step's environment that the steps share.
+--- Reads of a workflow step's environment that the steps share, and
+--- the shape of a driver command that runs one.
+local Fs = require("cosmic.fs")
+
 local record StepEnv
 end
 
@@ -18,6 +21,22 @@ function StepEnv.whole(env: {string:string}, name: string, default: integer): in
   local value = math.tointeger(tonumber(text))
   if value == nil or value < 0 then return nil, name .. " is no whole number: " .. text end
   return value, ""
+end
+
+--- Runs `action` as `driver.tl NAME`, which takes no arguments (`argv`
+--- must be empty): what it returns, unless empty, goes to stdout and the
+--- status is 0; what it raises is named on stderr and the status is 1.
+function StepEnv.run_command(name: string, argv: {string}, action: function(): string): integer
+  local called, answer = pcall(function(): string
+    assert(argv[1] == nil, "usage: driver.tl " .. name)
+    return action()
+  end)
+  if not called then
+    local _, _ = Fs.put(Fs.stderr, name .. ": " .. tostring(answer) .. "\n")
+    return 1
+  end
+  if answer is string and answer ~= "" then assert(Fs.put(Fs.stdout, answer .. "\n")) end
+  return 0
 end
 
 return StepEnv
