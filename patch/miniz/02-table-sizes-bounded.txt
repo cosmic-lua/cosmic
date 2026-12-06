@@ -1,0 +1,13 @@
+file: miniz.c
+note: A dynamic block's header gives HLIT and HDIST in five bits each, so up to 288 literal/length and 32 distance code lengths, where deflate has 286 and 30 symbols. tinfl reads them all; zlib refuses the header ("too many length or distance symbols"), and so does this. State 70 is its failing state, clear of every index tinfl uses (1 to 54) and of 01's (100 and up); core/compress.c names it.
+--- find
+                        r->m_table_sizes[counter] += s_min_table_sizes[counter];
+                    }
+--- replace
+                        r->m_table_sizes[counter] += s_min_table_sizes[counter];
+                    }
+                    if ((r->m_table_sizes[0] > 286) || (r->m_table_sizes[1] > 30))
+                    {
+                        TINFL_CR_RETURN_FOREVER(70, TINFL_STATUS_FAILED);
+                    }
+--- end

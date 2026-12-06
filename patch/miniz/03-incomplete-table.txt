@@ -1,0 +1,17 @@
+file: miniz.c
+note: tinfl refuses an over-subscribed or incomplete Huffman table of two or more codes, but takes a table of one code of any length, and reads the branches a long one leaves empty as symbol 0 or, with 01, fails only once one is met. zlib refuses such a table where it is built ("invalid code lengths set", "invalid literal/lengths set", "invalid distances set") unless the one code is one bit long, and always for the code-length table; this does the same. A table of one code of length L leaves total at 2^(16-L), so 32768 is a one-bit code. State 71 is its failing state.
+--- find
+                    if ((65536 != total) && (used_syms > 1))
+                    {
+                        TINFL_CR_RETURN_FOREVER(35, TINFL_STATUS_FAILED);
+                    }
+--- replace
+                    if ((65536 != total) && (used_syms > 1))
+                    {
+                        TINFL_CR_RETURN_FOREVER(35, TINFL_STATUS_FAILED);
+                    }
+                    if ((used_syms == 1) && ((r->m_type == 2) || (total != 32768)))
+                    {
+                        TINFL_CR_RETURN_FOREVER(71, TINFL_STATUS_FAILED);
+                    }
+--- end

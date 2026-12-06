@@ -1,0 +1,11 @@
+file: miniz.c
+note: The fixed distance table codes symbols 30 and 31, which deflate never uses. tinfl reads them as distance 0 (s_dist_base holds 0 there), which only a non-wrapping output buffer refuses, so a stream decoded through a window copies from the byte it is writing; zlib refuses them ("invalid distance code"), and so does this. A dynamic table cannot code them once 02 holds HDIST to 30. State 74 is its failing state.
+--- find
+                    TINFL_HUFF_DECODE(26, dist, r->m_look_up[1], r->m_tree_1);
+--- replace
+                    TINFL_HUFF_DECODE(26, dist, r->m_look_up[1], r->m_tree_1);
+                    if (dist > 29)
+                    {
+                        TINFL_CR_RETURN_FOREVER(74, TINFL_STATUS_FAILED);
+                    }
+--- end
