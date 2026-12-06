@@ -288,7 +288,101 @@ function Todos.items(dir: string): string
   return dir .. "/items"
 end
 
---- An in-memory database of the items in `<dir>/items/*.json`.
+--- The cache of the item files: `<dir>/items.cache.json`.
+--- @param dir the log's folder
+function Todos.cache(dir: string): string
+  return dir .. "/items.cache.json"
+end
+
+local CACHE_VERSION = 1
+
+--- A file younger than this many seconds is read every time and kept out
+--- of the cache, so a rewrite with the same size within the clock's step is
+--- never missed. The file's time is the writer's clock and the cutoff the
+--- reader's, so the margin also covers clocks that disagree by minutes.
+local CACHE_SETTLE = 300
+
+--- One item file as the cache holds it.
+local record Held
+  size: integer
+  mtime: integer
+  mtime_ns: integer
+  body: string
+end
+
+--- The cached item files by name; empty where there is no cache, or it is
+--- unreadable or of another version.
+local function read_cache(dir: string): {string: Held}
+  local out: mut {string: Held} = {}
+  local body, _ = Fs.read(Todos.cache(dir))
+  if body == nil then return out end
+  local object, _ = Json.decode_object(body)
+  if object == nil or object["version"] ~= CACHE_VERSION then return out end
+  local files = Json.object_of(object["files"])
+  if files == nil then return out end
+  for name, value in pairs(files) do
+    local held = Json.object_of(value)
+    if held ~= nil then
+      local size, mtime = Json.integer_of(held["size"]), Json.integer_of(held["mtime"])
+      local mtime_ns, text = Json.integer_of(held["mtime_ns"]), Json.string_of(held["body"])
+      if size ~= nil and mtime ~= nil and mtime_ns ~= nil and text ~= nil then
+        out[name] = { size = size, mtime = mtime, mtime_ns = mtime_ns, body = text }
+      end
+    end
+  end
+  return out
+end
+
+--- The bodies of the item files `names`, in order. A file whose size and
+--- modification time match the cache's entry is not read: on a network
+--- mount each first read of a file costs a round trip, and one read of the
+--- cache replaces about a thousand. The cache is written again when any
+--- file was read; a failure to write it costs only speed.
+--- @param dir the log's folder
+--- @param names the item files' names
+local function read_items(dir: string, names: {string}): ({string}) | (nil, Failure)
+  local held = read_cache(dir)
+  local now = Clock.now_ns() // 1000000000
+  local bodies: mut {string} = {}
+  local keep: mut {string: Json.Value} = {}
+  local stale = false
+  local kept = 0
+  for _, name in ipairs(names) do
+    local path = Todos.items(dir) .. "/" .. name
+    local st, _ = Fs.stat(path)
+    local entry = held[name]
+    local body: string? = nil
+    if st ~= nil and entry ~= nil and entry.size == st.size and entry.mtime == st.mtime and
+        entry.mtime_ns == st.mtime_ns then
+      body = entry.body
+    else
+      local read, read_why = Fs.read(path)
+      if read == nil then return nil, read_why end
+      body = read
+      stale = true
+    end
+    bodies[#bodies + 1] = body
+    if st ~= nil and st.mtime < now - CACHE_SETTLE then
+      keep[name] = { size = st.size, mtime = st.mtime, mtime_ns = st.mtime_ns, body = body }
+      kept = kept + 1
+    end
+  end
+  local cached = 0
+  for _ in pairs(held) do
+    cached = cached + 1
+  end
+  if stale or kept ~= cached then
+    local whole: {string: Json.Value} = { version = CACHE_VERSION, files = keep }
+    local encoded, _ = Json.encode(whole)
+    if encoded ~= nil then
+      local _, _ = Fs.write(Todos.cache(dir), encoded .. "\n")
+    end
+  end
+  return bodies
+end
+
+--- An in-memory database of the items in `<dir>/items/*.json`, read
+--- through the cache ([`Todos.cache`]).
 --- @param dir the log's folder
 function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
   local db, why = Sqlite.memory()
@@ -306,9 +400,10 @@ function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
     if name:sub(-5) == ".json" then sorted[#sorted + 1] = name end
   end
   table.sort(sorted, function(a: string, b: string): boolean return a < b end)
-  for _, name in ipairs(sorted) do
-    local body, read_why = Fs.read(Todos.items(dir) .. "/" .. name)
-    if body == nil then return nil, read_why end
+  local bodies, read_why = read_items(dir, sorted)
+  if bodies == nil then return nil, read_why end
+  for index, name in ipairs(sorted) do
+    local body = assert(bodies[index], "every item file has a body")
     local object, bad_json = Json.decode_object(body)
     if object == nil then return nil, Failure.new(name .. ": " .. tostring(bad_json)) end
     local todo: Todos.Todo = {

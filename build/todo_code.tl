@@ -41,8 +41,8 @@ local record Code
 
   --- What the tree says about one key.
   record Found
-    --- "present", "changed" (the file has a TODO that reads alike under
-    --- another key) or "gone".
+    --- "present", "moved" (another file has the same TODO), "changed" (a
+    --- TODO reads alike under another key) or "gone".
     state: string
     row: Row?
   end
@@ -173,12 +173,36 @@ function Code.find(rows: {Code.Row}, key: string): Code.Row?
   return nil
 end
 
---- What the tree says about a key an item holds.
+--- The name a file goes by for a moved TODO: its base name without the
+--- extension, or, for an `init` file, the directory's name.
+local function stem(path: string): string
+  local dir, base = path:match("^(.-)/?([^/]*)$")
+  local name = (base or path):gsub("%.[^.]*$", "")
+  if name == "init" and dir ~= nil and dir ~= "" then
+    name = dir:match("([^/]*)$") or name
+  end
+  return name
+end
+
+--- The least word share for a TODO in the same file to count as the
+--- item's TODO after a change; one in another file needs more.
+local SAME_FILE_ALIKE = 0.5
+local OTHER_FILE_ALIKE = 0.8
+
+--- How far the best TODO in another file must read closer than the next.
+local OTHER_FILE_MARGIN = 0.1
+
+--- What the tree says about a key an item holds. A TODO is found under its
+--- key; else reading like the item's text in its own file ("changed"); else
+--- with the same text in another file (a moved file: "moved"); else reading
+--- closer still like it in one other file ("changed").
 --- @param rows the TODOs
 --- @param key the key
 --- @param alike the word-share function of two texts, 0 to 1
 --- @param said the text the item holds, to find a changed TODO; "" for none
-function Code.state(rows: {Code.Row}, key: string, alike: function(string, string): number, said: string): Code.Found
+--- @param taken keys other items hold, which are never this item's TODO; nil for none
+function Code.state(rows: {Code.Row}, key: string, alike: function(string, string): number, said: string,
+                    taken?: {string: boolean}): Code.Found
   local row = Code.find(rows, key)
   if row ~= nil then return { state = "present", row = row } end
   -- A repeated TODO's key ends in what follows it; with its twins gone it
@@ -188,18 +212,65 @@ function Code.state(rows: {Code.Row}, key: string, alike: function(string, strin
     local sole = Code.find(rows, plain)
     if sole ~= nil then return { state = "present", row = sole } end
   end
-  local path = key:match("^(.-)#")
+  local function free(other: Code.Row): boolean
+    return taken == nil or taken[other.key] ~= true
+  end
+  local path, tail = key:match("^(.-)#(%x%x%x%x%x%x%x%x%x%x.*)$")
+  -- A TODO edited in its own file comes first: the same old text in
+  -- another file is then a copy, not this TODO.
   local best: Code.Row? = nil
   local best_score = 0.0
-  if path ~= nil and said ~= "" then
+  local elsewhere: Code.Row? = nil
+  local elsewhere_score = 0.0
+  local runner_up = 0.0
+  if said ~= "" then
     for _, other in ipairs(rows) do
-      if other.path == path then
+      if free(other) then
         local score = alike(said, other.text)
-        if score > best_score then best, best_score = other, score end
+        if other.path == path then
+          if score > best_score then best, best_score = other, score end
+        elseif score > elsewhere_score then
+          elsewhere, elsewhere_score, runner_up = other, score, elsewhere_score
+        elseif score > runner_up then
+          runner_up = score
+        end
       end
     end
   end
-  if best ~= nil and best_score >= 0.5 then return { state = "changed", row = best } end
+  if best ~= nil and best_score >= SAME_FILE_ALIKE then
+    return { state = "changed", row = best }
+  end
+  if path ~= nil and tail ~= nil then
+    -- The same text in another file: the key's hash, with or without what
+    -- told twins apart. Where several files have it, the one named like
+    -- the old file is it; else none is.
+    local hash = tail:sub(1, 10)
+    local same: mut {Code.Row} = {}
+    for _, other in ipairs(rows) do
+      if other.path ~= path and free(other) then
+        local other_tail = other.key:match("#(%x%x%x%x%x%x%x%x%x%x.*)$")
+        if other_tail ~= nil and other_tail:sub(1, 10) == hash then same[#same + 1] = other end
+      end
+    end
+    local exact: mut {Code.Row} = {}
+    for _, other in ipairs(same) do
+      if other.key:match("#(%x%x%x%x%x%x%x%x%x%x.*)$") == tail then exact[#exact + 1] = other end
+    end
+    local pool: {Code.Row} = (if #exact > 0 then exact else same end)
+    if #pool == 1 then return { state = "moved", row = pool[1] } end
+    if #pool > 1 then
+      local named: mut {Code.Row} = {}
+      for _, other in ipairs(pool) do
+        if stem(other.path) == stem(path) then named[#named + 1] = other end
+      end
+      if #named == 1 then return { state = "moved", row = named[1] } end
+    end
+  end
+  -- Another file's TODO that reads alike counts only past the higher bar,
+  -- and only where no second one comes close.
+  if elsewhere ~= nil and elsewhere_score >= OTHER_FILE_ALIKE and elsewhere_score - runner_up >= OTHER_FILE_MARGIN then
+    return { state = "changed", row = elsewhere }
+  end
   return { state = "gone", row = nil }
 end
 

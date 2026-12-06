@@ -94,6 +94,26 @@ local function test_relink_follows_a_changed_todo_and_triage_unblocks()
   assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == 0)
 end
 
+local function test_relink_follows_a_todo_to_another_file()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  local first = a_tree()()
+  assert(first ~= nil and first[1] ~= nil and first[2] ~= nil)
+  local tree = a_tree()
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot", "--area", "build", first[1]!.key }, tree) == 0)
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-tidy-other", "--area", "build", "--distinct", "another TODO", first[2]!.key }, tree) == 0)
+  -- Both files moved; the text stayed.
+  local moved = function(): ({Code.Row}) | (nil, string)
+    return Code.rows({
+      { path = "cmd/cosmic/x.tl", line = 4, text = first[1]!.text, date = "2026-01-01", commit = "abc" },
+      { path = "ci/y.tl", line = 9, text = first[2]!.text, date = "2026-02-01", commit = "def" },
+    })
+  end
+  assert(Items({ "code", "--overlay", dir, "--check" }, moved) ~= 0)
+  assert(Items({ "relink", "--overlay", dir, "build-split-boot" }, moved) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check", "--relink" }, moved) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check" }, moved) == 0)
+end
+
 local function test_two_items_never_follow_one_todo()
   local dir = assert(Fs.mkdtemp("items-cli-"))
   local first = a_tree()()

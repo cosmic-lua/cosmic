@@ -175,12 +175,12 @@ The TODO comments of the tree are a second set. `code`, `search` and `show`
 read them live from the checkout the command runs in, so there is no
 snapshot to forget. A TODO's key (`path#hash`, printed in braces) survives
 line moves. `promote <key>` logs an item with code_ref set; `code --check`
-lists items whose TODO is gone or changed, done items whose TODO remains,
-and the oldest TODOs with no item. Identical TODOs in one file are told apart
-by the line after each, so deleting one keeps the keys of the others; where a
-TODO changed, `relink <title>` (or `code --check --relink`, for every
-item) points its item at it. For a TODO moved to another file, give its key:
-`relink --to <key> <title>`.]],
+lists items whose TODO is gone, moved or changed, done items whose TODO
+remains, and the oldest TODOs with no item. Identical TODOs in one file are
+told apart by the line after each, so deleting one keeps the keys of the
+others. Where a TODO moved to another file (the same text) or changed (text
+that reads alike), `relink <title>` (or `code --check --relink`, for every
+item) points its item at it; `relink --to <key> <title>` names the TODO.]],
     see = { "items", "search", "show", "index", "code", "promote", "relink" },
   },
   ranking = {
@@ -244,7 +244,7 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
     local key = todo.code_ref
     if key ~= nil and key ~= "" then
       local state = Todos.state(todo)
-      local at = Code.state(rows, key, Todos.alike, todo.what)
+      local at = Code.state(rows, key, Todos.alike, todo.what, claimed)
       local live = state == "open" or state == "picked"
       local at_row = at.row
       if at.state == "present" and at_row ~= nil and at_row.key ~= key and claimed[at_row.key] == true then
@@ -253,7 +253,8 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
       end
       -- A repeated TODO whose twins went keeps its item: it is the one the item means.
       tracked[if at.state == "present" and at_row ~= nil then at_row.key else key end] = true
-      if live and at.state == "changed" and relink and at_row ~= nil and tracked[at_row.key] ~= true and
+      local followed = at.state == "moved" or at.state == "changed"
+      if live and followed and relink and at_row ~= nil and tracked[at_row.key] ~= true and
           claimed[at_row.key] ~= true then
         local moved, moved_why = Todos.relink(db, dir, todo.title, at_row.key)
         if moved == nil then
@@ -267,7 +268,7 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
         drift = drift + 1
         local row = at.row
         print(todo.title .. " [" .. state .. "]: its TODO " .. key .. " is " .. at.state ..
-            (if row ~= nil then "; the file now has " .. row.key .. " at line " .. tostring(row.line) else "" end) ..
+            (if row ~= nil then "; the tree now has " .. row.key .. " at line " .. tostring(row.line) else "" end) ..
             "; `cosmic todos relink " .. todo.title .. "` follows it, or `done` the item")
       elseif state == "done" and at.state == "present" then
         drift = drift + 1
@@ -797,14 +798,14 @@ local commands: {string:Flags.Command} = {
       ["--pin"] = { about = "only TODOs that mention the pin, a prerelease or a release" },
       ["--path"] = { value = "pattern", about = "only files whose path contains this text" },
       ["--top"] = { value = "n", default = "40", about = "how many to show" },
-      ["--check"] = { about = "reconcile: items whose TODO is gone or changed, done items whose TODO remains, and the oldest unlogged TODOs" },
-      ["--relink"] = { about = "with --check: point each item whose TODO changed at the changed TODO (see `relink`)" },
+      ["--check"] = { about = "reconcile: items whose TODO is gone, moved or changed, done items whose TODO remains, and the oldest unlogged TODOs" },
+      ["--relink"] = { about = "with --check: point each item whose TODO moved or changed at the TODO it is now (see `relink`)" },
       ["--full"] = { about = "show the whole text of each TODO" },
     },
     examples = {
       { line = "--unlogged --oldest --top 20", about = "the oldest TODOs nobody tracks" },
       { line = "--pin", about = "TODOs that wait on a pin move or a release" },
-      { line = "--check --relink", about = "follow TODOs that changed in their file (a TODO moved to another file needs `relink --to`)" },
+      { line = "--check --relink", about = "follow TODOs that moved to another file or changed" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
@@ -933,7 +934,7 @@ local commands: {string:Flags.Command} = {
     usage = "[--to <key>] <title>",
     spec = {
       ["--overlay"] = DIR,
-      ["--to"] = { value = "key", about = "the TODO's key, as `code` prints it in braces (default: the TODO that reads like the item's)" },
+      ["--to"] = { value = "key", about = "the TODO's key, as `code` prints it in braces (default: the same TODO in another file, else the one that reads like the item's)" },
     },
     examples = {
       { line = "build-split-boot", about = "follow the TODO to where it reads alike now" },
@@ -967,14 +968,18 @@ local commands: {string:Flags.Command} = {
       end
       local target = got.values["--to"]
       if target == nil then
-        local at = Code.state(rows, old, Todos.alike, item.what)
+        local taken: mut {string: boolean} = {}
+        for other_key, other_title in pairs(logged) do
+          if other_title ~= title then taken[other_key] = true end
+        end
+        local at = Code.state(rows, old, Todos.alike, item.what, taken)
         local row = at.row
         if at.state == "present" then
           local _, _ = db:close()
           log:complain(title .. " already follows " .. old .. ", which is in the tree")
           return Flags.UNDONE
         end
-        if at.state ~= "changed" or row == nil then
+        if (at.state ~= "moved" and at.state ~= "changed") or row == nil then
           local _, _ = db:close()
           log:complain("no TODO reads like " .. title .. " any more; name the one it tracks with --to <key>, or `cosmic todos done` it")
           return Flags.UNDONE
