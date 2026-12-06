@@ -272,9 +272,12 @@ local function test_a_malformed_first_line_is_refused()
   assert(refusal(" GET / HTTP/1.1\r\n\r\n") == why)
   assert(refusal("GET /a b HTTP/1.1\r\n\r\n") == why)
   assert(refusal("G(T / HTTP/1.1\r\n\r\n") == "the method is no token")
-  assert(refusal("GET /\1 HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII")
-  assert(refusal("GET /\xc3\xa9 HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII")
-  assert(refusal("GET /\t HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII")
+  assert(refusal("GET /\1 HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
+  assert(refusal("GET /\xc3\xa9 HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
+  assert(refusal("GET /\t HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
+  -- A fragment is never sent: a target holding one is refused, as the
+  -- server refuses it.
+  assert(refusal("GET /a#b HTTP/1.1\r\n\r\n") == "the target holds a byte outside visible ASCII, or a '#'")
 end
 
 local function test_a_line_end_that_is_not_crlf_is_refused()
@@ -325,7 +328,14 @@ local function test_request_smuggling_shapes_are_refused()
   assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") == coding)
   assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: xchunked\r\n\r\n0\r\n\r\n") == coding)
   assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: identity\r\n\r\n") == coding)
-  assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding:\r\n\r\n") == coding)
+  -- An empty coding is refused, not dropped, as the server refuses it.
+  local empty = "a Transfer-Encoding names an empty coding"
+  assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding:\r\n\r\n") == empty)
+  for _, value in ipairs({ "chunked,", "chunked, ", ", chunked", "chunked,,chunked", "chunked, \t,", " \t" }) do
+    assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: " .. value .. "\r\n\r\n0\r\n\r\n") == empty, value)
+  end
+  assert(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding:\r\n\r\n0\r\n\r\n") == empty)
+  assert(response_refusal("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked,\r\n\r\n0\r\n\r\n") == empty)
   assert(response_refusal("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n") == coding)
   local version = "a message that is not HTTP/1.1 holds Transfer-Encoding"
   assert(refusal("POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") == version)
@@ -725,9 +735,10 @@ local function test_parts_a_reader_would_refuse_are_not_written()
   end
   assert(request_why({ method = "G T", target = "/" }) == "the method is no token")
   assert(request_why({ method = "", target = "/" }) == "the method is no token")
-  assert(request_why({ method = "GET", target = "/a b" }) == "the target holds a byte outside visible ASCII")
-  assert(request_why({ method = "GET", target = "" }) == "the target holds a byte outside visible ASCII")
-  assert(request_why({ method = "GET", target = "/\r\nX: y" }) == "the target holds a byte outside visible ASCII")
+  assert(request_why({ method = "GET", target = "/a b" }) == "the target holds a byte outside visible ASCII, or a '#'")
+  assert(request_why({ method = "GET", target = "/#f" }) == "the target holds a byte outside visible ASCII, or a '#'")
+  assert(request_why({ method = "GET", target = "" }) == "the target holds a byte outside visible ASCII, or a '#'")
+  assert(request_why({ method = "GET", target = "/\r\nX: y" }) == "the target holds a byte outside visible ASCII, or a '#'")
   assert(request_why({ method = "GET", target = "/", protocol = "HTTP/1.1\r\nX: y" }):find("name and version", 1, true))
   assert(request_why({ method = "GET", target = "/", headers = { ["A B"] = "1" } }):find("its name is no token", 1, true))
   assert(request_why({ method = "GET", target = "/", headers = { A = "1\r\nB: 2" } }):find("control byte", 1, true))
