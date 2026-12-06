@@ -90,19 +90,13 @@ local record Message
     "empty"
   end
 
-  --- How a response that names neither a length nor chunks is framed.
-  enum Lengthless
-    --- It has no body: its head is all of it.
-    "empty"
-    --- Its body is every byte up to the end of the stream.
-    "to close"
-  end
+  --- How a response that names neither a length nor chunks is framed:
+  --- `empty`, it has no body; `to close`, its body is every byte up to
+  --- the end of the stream.
+  type Lengthless = wire.Lengthless
 
-  --- Which kind of message was read.
-  enum Kind
-    "request"
-    "response"
-  end
+  --- Which kind of message was read: `request` or `response`.
+  type Kind = wire.Kind
 
   --- What a reader is made with.
   record Options
@@ -303,29 +297,6 @@ end
 
 local KIB <const> = 1024
 
---- A protocol's name and version: `HTTP/1.1`, `RTSP/1.0`.
-local PROTOCOL <const> = "^%u+/%d%.%d$"
-
---- A request target: visible ASCII but `#`, which starts a fragment, a
---- part of a URL never sent (RFC 9112 3.2): a reader that cut the
---- target there and one that did not would read two targets.
-local TARGET <const> = "^[!-\"$-~]+$"
-
---- A reader's bounds, and what it reads, settled from its
---- [`Message.Options`].
-local record Settings
-  --- The protocols a first line may name.
-  accepted: {string:boolean}
-  head_bytes: integer
-  line_bytes: integer
-  max_headers: integer
-  body_bytes: integer
-  head_only: boolean
-  lengthless?: Message.Lengthless
-  --- The kind of message read; nil reads either, as its first line says.
-  kind?: Message.Kind
-end
-
 --- What any reader's `feed` and `finish` return, before it is a
 --- [`Message.RequestRead`], a [`Message.ResponseRead`] or a
 --- [`Message.Read`].
@@ -345,56 +316,6 @@ local record Outcome
   body?: string
 end
 
---- Where a reader is in its message. A line phase reads to the next LF;
---- "length", "data" and "end" take body bytes.
-local enum Phase
-  "start"
-  "headers"
-  "length"
-  "size"
-  "data"
-  "data end"
-  "trailers"
-  "end"
-end
-
-local LINE_PHASE <const>: {Phase:boolean} = {
-  start = true, headers = true, size = true, ["data end"] = true, trailers = true,
-}
-
---- A reader's state.
-local record State
-  mut final?: Outcome
-  mut phase: Phase
-  --- Whether the message is a response, which the first line settles.
-  mut response: boolean
-  --- Bytes of the message taken so far.
-  mut taken: integer
-  --- The unfinished line's pieces, and their bytes.
-  mut pieces: mut {string}
-  mut line_size: integer
-  --- Most bytes the line being read may take, and why a longer one is
-  --- refused. Both are settled where the line starts, so that where the
-  --- feeds split decides neither.
-  mut budget: integer
-  mut budget_reason: string
-  --- Bytes counted against `head_bytes`: the head, then a chunked body's
-  --- extensions and trailers.
-  mut spent: integer
-  mut first: string
-  mut second: string
-  mut third: string
-  --- Each header's values by lowercased name, and the names in the
-  --- order first sent.
-  values: mut {string: mut {string}}
-  names: mut {string}
-  mut count: integer
-  --- Bytes left of the Content-Length, or of the chunk being read.
-  mut left: integer
-  body: mut {string}
-  mut body_size: integer
-end
-
 local MORE <const>: Outcome = { status = "more", consumed = 0, next = 1, reason = "" }
 
 --- The integer `value` of the option `name`, or `default`; raises where
@@ -405,10 +326,10 @@ local function bound(name: string, value: integer?, default: integer): integer
   return value
 end
 
---- `opts` as [`Settings`] of a reader of `kind`; raises on a protocol
+--- `opts` as a [`wire.Grammar`] of a reader of `kind`; raises on a protocol
 --- that is no name and version, on `protocol` and `protocols` both or
 --- an empty list, and on a limit below 1.
-local function settings(opts: Message.Options?, kind: Message.Kind?): Settings
+local function settings(opts: Message.Options?, kind: Message.Kind?): wire.Grammar
   local o: Message.Options = opts or {}
   local protocols = o.protocols or { o.protocol or "HTTP/1.1" }
   if o.protocols ~= nil and o.protocol ~= nil then
@@ -417,7 +338,7 @@ local function settings(opts: Message.Options?, kind: Message.Kind?): Settings
   if #protocols == 0 then error("http: protocols is empty", 3) end
   local accepted: mut {string:boolean} = {}
   for _, protocol in ipairs(protocols) do
-    if not protocol:find(PROTOCOL) then
+    if not wire.protocol(protocol) then
       error(("http: the protocol %q is not a name and version, as HTTP/1.1 is"):format(protocol), 3)
     end
     accepted[protocol] = true
@@ -435,298 +356,50 @@ local function settings(opts: Message.Options?, kind: Message.Kind?): Settings
   }
 end
 
---- The reader under all three: of `set.kind`, or of either kind.
+--- The reader under all three: of `g.kind`, or of either kind.
 local record Machine
   feed: function(chunk: string, from: integer): Outcome
   finish: function(): Outcome
 end
 
---- A reader held to `set`.
-local function machine(set: Settings): Machine
-  local st: State = {
-    phase = "start", response = set.kind == "response", taken = 0, pieces = {}, line_size = 0, budget = 0, budget_reason = "", spent = 0,
-    first = "", second = "", third = "", values = {}, names = {}, count = 0, left = 0, body = {},
-    body_size = 0,
-  }
+--- A reader held to `g`: [`wire.parser`]'s steps, the body gathered.
+local function machine(g: wire.Grammar): Machine
+  local parser = wire.parser(g)
+  local body: mut {string} = {}
 
-  local function settle(answer: Outcome): Outcome
-    st.final = answer
-    st.pieces = {}
-    return answer
+  --- `event`, a final step, as an outcome.
+  local function outcome(event: wire.Event): Outcome
+    local head = parser:message()
+    if event.step ~= "done" or head == nil then
+      local status: Message.Status = if event.step == "empty" then "empty" else "refused" end
+      return { status = status, consumed = 0, next = 1, reason = event.reason }
+    end
+    return {
+      status = "done", consumed = parser:taken(), next = event.next, reason = "", kind = head.kind,
+      first = head.first, second = head.second, third = head.third, headers = head.headers,
+      values = head.values, body = table.concat(body),
+    }
   end
-
-  local function refuse(why: string): Outcome
-    return settle({ status = "refused", consumed = 0, next = 1, reason = why })
-  end
-
-  --- The message, read whole, the bytes after it at `after` of the
-  --- chunk fed.
-  local function done(after: integer): Outcome
-    local headers: mut {string:string} = {}
-    for _, name in ipairs(st.names) do
-      local list = st.values[name]
-      if list ~= nil then
-        headers[name] = table.concat(list, if name == "cookie" then "; " else ", " end)
-      end
-    end
-    return settle({
-      status = "done", consumed = st.taken, next = after, reason = "",
-      kind = if st.response then "response" else "request" end, first = st.first, second = st.second,
-      third = st.third, headers = headers, values = st.values, body = table.concat(st.body),
-    })
-  end
-
-  --- Sets the budget of a line of the head that starts here.
-  local function head_line()
-    local left = set.head_bytes - st.taken
-    if left < set.line_bytes then
-      st.budget, st.budget_reason = left, "the head is longer than " .. String.counted(set.head_bytes, "byte")
-    else
-      st.budget, st.budget_reason = set.line_bytes, "a line is longer than " .. String.counted(set.line_bytes, "byte")
-    end
-  end
-
-  --- Sets the budget of a chunked body's line that starts here.
-  local function meta_line(phase: Phase)
-    st.phase = phase
-    if phase == "data end" then
-      st.budget, st.budget_reason = 2, "a chunk's data is not followed by CRLF"
-    else
-      st.budget, st.budget_reason = set.line_bytes, "a line is longer than " .. String.counted(set.line_bytes, "byte")
-    end
-  end
-
-  --- Counts `bytes` of a chunked body's framing against the head's
-  --- limit: whether they fit.
-  local function spend(bytes: integer): boolean
-    st.spent = st.spent + bytes
-    return st.spent <= set.head_bytes
-  end
-
-  local OVER_HEAD <const> = "a chunked body's extensions and trailers pass " ..
-    String.counted(set.head_bytes, "byte")
-  local OVER_BODY <const> = "the body is longer than " .. String.counted(set.body_bytes, "byte")
-
-  --- What the first line decides: a refusal, or nil to go on.
-  local function first_line(text: string): Outcome?
-    local protocol: string
-    if set.kind == nil then
-      -- A status line starts with a protocol, which holds a `/` that no
-      -- method may: the first word tells the kinds apart.
-      st.response = (text:match("^[^ ]*") or ""):find(PROTOCOL) ~= nil
-    end
-    if st.response then
-      local name, status, rest = text:match("^([^ ]+) (%d%d%d)(.*)$")
-      if name == nil or status == nil or rest == nil or (rest ~= "" and rest:sub(1, 1) ~= " ") then
-        return refuse("the status line is not protocol, status and reason")
-      end
-      if status < "100" then return refuse("the status is below 100") end
-      if wire.controls(rest) then return refuse("the reason phrase holds a control byte") end
-      protocol = name
-      st.first, st.second, st.third = name, status, rest:sub(2)
-    else
-      -- A reader of either kind whose first word is no method has met
-      -- neither kind: describing the request line would mislead, as for
-      -- `HTTP/2 200 OK`.
-      if set.kind == nil and not Fields.token(text:match("^[^ ]*") or "") then
-        return refuse("the first line is neither a request line nor a status line")
-      end
-      local method, target, name = text:match("^([^ ]+) ([^ ]+) ([^ ]+)$")
-      if method == nil or target == nil or name == nil then
-        return refuse("the request line is not method, target and protocol")
-      end
-      if not Fields.token(method) then return refuse("the method is no token") end
-      if not target:find(TARGET) then
-        return refuse("the target holds a byte outside visible ASCII, or a '#'")
-      end
-      protocol = name
-      st.first, st.second, st.third = method, target, name
-    end
-    if set.accepted[protocol] ~= true then
-      local names: mut {string} = {}
-      for accepted in pairs(set.accepted) do
-        names[#names + 1] = accepted
-      end
-      table.sort(names)
-      return refuse("the protocol is not " .. table.concat(names, " or "))
-    end
-    st.phase = "headers"
-    return nil
-  end
-
-  --- What the head, read whole, says of the body: an outcome, or nil
-  --- where a body follows, `phase` set for it. `after` is where the
-  --- chunk fed goes on after the head.
-  local function framed(after: integer): Outcome?
-    st.spent = st.taken
-    local te, cl = st.values["transfer-encoding"], st.values["content-length"]
-    if te ~= nil and cl ~= nil then
-      return refuse("a message holds both Content-Length and Transfer-Encoding")
-    end
-    local protocol = if st.response then st.first else st.third end
-    local length: integer? = nil
-    if te ~= nil then
-      if protocol ~= "HTTP/1.1" then
-        return refuse("a message that is not HTTP/1.1 holds Transfer-Encoding")
-      end
-      -- An empty member, or an empty line, is no coding, and is refused
-      -- rather than passed over, as the server refuses it: a front end
-      -- may read "chunked, " and "chunked" apart.
-      for _, value in ipairs(te) do
-        for member in (value .. ","):gmatch("([^,]*),") do
-          if not member:find("[^ \t]") then
-            return refuse("a Transfer-Encoding names an empty coding")
-          end
-        end
-      end
-      local codings = wire.members(table.concat(te, ", "):lower())
-      if #codings ~= 1 or codings[1] ~= "chunked" then
-        return refuse("the transfer coding is not chunked alone")
-      end
-    elseif cl ~= nil then
-      local size, why = wire.content_length(table.concat(cl, ", "))
-      if size == nil then return refuse(tostring(why)) end
-      length = size
-    end
-    if st.response then
-      local status = st.second
-      if set.head_only or status < "200" or status == "204" or status == "304" then
-        return done(after)
-      end
-    end
-    if te ~= nil then
-      meta_line("size")
-      return nil
-    end
-    if length == nil then
-      if not st.response then return done(after) end
-      local framing = set.lengthless or (if protocol:sub(1, 5) == "HTTP/" then "to close" else "empty" end)
-      if framing == "empty" then return done(after) end
-      st.phase = "end"
-      return nil
-    end
-    if length > set.body_bytes then return refuse(OVER_BODY) end
-    if length == 0 then return done(after) end
-    st.left, st.phase = length, "length"
-    return nil
-  end
-
-  --- What a whole line, without its LF, decides: an outcome, or nil to
-  --- go on. `after` is where the chunk fed goes on after the line.
-  local function line(raw: string, after: integer): Outcome?
-    if raw:sub(-1) ~= "\r" then return refuse("a line ends in a bare LF") end
-    local text = raw:sub(1, -2)
-    if text:find("\r", 1, true) then return refuse("a line holds a bare CR") end
-    local phase = st.phase
-    if phase == "start" then
-      if text == "" then
-        head_line()
-        return nil
-      end
-      local answer = first_line(text)
-      if answer == nil then head_line() end
-      return answer
-    elseif phase == "headers" then
-      if text == "" then return framed(after) end
-      st.count = st.count + 1
-      if st.count > set.max_headers then
-        return refuse("more than " .. String.counted(set.max_headers, "header"))
-      end
-      local got, why = wire.field(text)
-      if got == nil then return refuse(tostring(why)) end
-      if st.values[got.name] == nil then
-        st.values[got.name] = {}
-        st.names[#st.names + 1] = got.name
-      end
-      local list = assert(st.values[got.name])
-      list[#list + 1] = got.value
-      head_line()
-      return nil
-    elseif phase == "size" then
-      local chunk, why = wire.chunk_size(text)
-      if chunk == nil then return refuse(tostring(why)) end
-      if not spend(chunk.extra) then return refuse(OVER_HEAD) end
-      if chunk.huge then return refuse(OVER_BODY) end
-      if chunk.size == 0 then
-        meta_line("trailers")
-        return nil
-      end
-      if chunk.size > set.body_bytes - st.body_size then return refuse(OVER_BODY) end
-      st.left, st.phase = chunk.size, "data"
-      return nil
-    elseif phase == "data end" then
-      if text ~= "" then return refuse("a chunk's data is not followed by CRLF") end
-      meta_line("size")
-      return nil
-    end
-    if text == "" then return done(after) end
-    if not spend(#text + 2) then return refuse(OVER_HEAD) end
-    local got, why = wire.field(text)
-    if got == nil then return refuse("a trailer is malformed: " .. tostring(why)) end
-    meta_line("trailers")
-    return nil
-  end
-
-  head_line()
 
   local function feed(chunk: string, from: integer): Outcome
-    local final = st.final
-    if final ~= nil then return final end
-    local size = #chunk
-    local pos = math.max(from, 1)
-    while pos <= size do
-      local phase = st.phase
-      if LINE_PHASE[phase] == true then
-        local lf = chunk:find("\n", pos, true)
-        local stop = lf or size + 1
-        local got = stop - pos + (if lf ~= nil then 1 else 0 end)
-        if st.line_size + got > st.budget then return refuse(st.budget_reason) end
-        st.taken = st.taken + got
-        if stop > pos then
-          local piece = chunk:sub(pos, stop - 1)
-          st.pieces[#st.pieces + 1] = piece
-        end
-        if lf == nil then
-          st.line_size = st.line_size + got
-          return MORE
-        end
-        local raw = table.concat(st.pieces)
-        st.pieces, st.line_size = {}, 0
-        pos = lf + 1
-        local answer = line(raw, pos)
-        if answer ~= nil then return answer end
-      elseif phase == "end" then
-        local got = size - pos + 1
-        if got > set.body_bytes - st.body_size then return refuse(OVER_BODY) end
-        local piece = chunk:sub(pos)
-        st.body[#st.body + 1] = piece
-        st.body_size = st.body_size + got
-        st.taken = st.taken + got
-        return MORE
+    local pos = from
+    while true do
+      local event = parser:feed(chunk, pos)
+      local step = event.step
+      if step == "more" then return MORE end
+      if step == "data" then
+        body[#body + 1] = event.piece or ""
+        pos = event.next
+      elseif step == "head" then
+        pos = event.next
       else
-        local piece = chunk:sub(pos, pos + st.left - 1)
-        pos = pos + #piece
-        st.body[#st.body + 1] = piece
-        st.body_size = st.body_size + #piece
-        st.taken = st.taken + #piece
-        st.left = st.left - #piece
-        if st.left == 0 then
-          if phase == "length" then return done(pos) end
-          meta_line("data end")
-        end
+        return outcome(event)
       end
     end
-    return MORE
   end
 
   local function finish(): Outcome
-    local final = st.final
-    if final ~= nil then return final end
-    if st.phase == "end" then return done(1) end
-    if st.phase == "start" and st.line_size == 0 then
-      return settle({ status = "empty", consumed = 0, next = 1, reason = "" })
-    end
-    return refuse("the stream ended within a message")
+    return outcome(parser:finish())
   end
 
   return { feed = feed, finish = finish }
@@ -945,11 +618,11 @@ end
 --- what is written here as too long.
 function Message.format_request(parts: Message.RequestParts): (string) | (nil, Failure)
   local protocol = parts.protocol or "HTTP/1.1"
-  if not protocol:find(PROTOCOL) then
+  if not wire.protocol(protocol) then
     return nil, Failure.new("the protocol is not a name and version, as HTTP/1.1 is")
   end
   if not Fields.token(parts.method) then return nil, Failure.new("the method is no token") end
-  if not parts.target:find(TARGET) then
+  if not wire.target(parts.target) then
     return nil, Failure.new("the target holds a byte outside visible ASCII, or a '#'")
   end
   return written(parts.method .. " " .. parts.target .. " " .. protocol, parts.fields or {}, parts.headers or {},
@@ -963,7 +636,7 @@ end
 --- `Content-Length` and a `Transfer-Encoding`.
 function Message.format_response(parts: Message.ResponseParts): (string) | (nil, Failure)
   local protocol = parts.protocol or "HTTP/1.1"
-  if not protocol:find(PROTOCOL) then
+  if not wire.protocol(protocol) then
     return nil, Failure.new("the protocol is not a name and version, as HTTP/1.1 is")
   end
   local status = parts.status

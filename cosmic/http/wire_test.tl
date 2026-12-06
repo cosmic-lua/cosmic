@@ -447,3 +447,88 @@ local function test_a_reader_breaking_its_contract_cuts_the_reply_short()
     assert(not sink:result():find("200 OK\r\n\r\n$"), sink:result())
   end
 end
+
+--- A parser of HTTP/1.1 requests, held to small limits.
+local function request_parser(): wire.Parser
+  return wire.parser({ accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = 256,
+    line_bytes = 64, max_headers = 4, body_bytes = 16, head_only = false, kind = "request" })
+end
+
+--- The code a request parser refuses `text` with, failing where it does
+--- not.
+local function parser_code(text: string): integer
+  local p = request_parser()
+  local pos = 1
+  while true do
+    local event = p:feed(text, pos)
+    if event.step == "refused" then return event.code end
+    assert(event.step ~= "done" and event.step ~= "more", "taken: " .. text)
+    pos = event.next
+  end
+end
+
+local function test_a_parser_steps_to_the_head_then_the_body_in_pieces_of_at_most_most()
+  local text = "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhelloGET"
+  local p = request_parser()
+  local event = p:feed(text, 1)
+  assert(event.step == "head" and text:sub(event.next, event.next) == "h", event.step)
+  local head = assert(p:message())
+  assert(head.first == "POST" and head.second == "/a" and head.protocol == "HTTP/1.1")
+  assert(head.length == 5 and head.bodied and not head.chunked and head.headers["host"] == "h")
+  local pieces: mut {string} = {}
+  local pos = event.next
+  while true do
+    event = p:feed(text, pos, 2)
+    pos = event.next
+    if event.step ~= "data" then break end
+    local piece = assert(event.piece)
+    assert(#piece <= 2, piece)
+    pieces[#pieces + 1] = piece
+  end
+  assert(event.step == "done" and table.concat(pieces) == "hello", event.step)
+  assert(text:sub(event.next) == "GET" and p:taken() == #text - 3)
+  -- A final step is given again.
+  assert(p:feed("more", 1).step == "done")
+end
+
+local function test_a_chunked_body_steps_across_any_split()
+  local text = "PUT / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3;x=y\r\nabc\r\n2\r\nde\r\n0\r\nT: v\r\n\r\n"
+  for size = 1, 7 do
+    local p = request_parser()
+    local body: mut {string} = {}
+    local last: wire.Step = "more"
+    for at = 1, #text, size do
+      local chunk = text:sub(at, at + size - 1)
+      local pos = 1
+      while true do
+        local event = p:feed(chunk, pos)
+        last, pos = event.step, event.next
+        if last == "data" then body[#body + 1] = assert(event.piece) end
+        if last ~= "data" and last ~= "head" then break end
+      end
+    end
+    assert(last == "done" and table.concat(body) == "abcde", last)
+  end
+end
+
+local function test_a_parser_refuses_with_the_status_a_server_sends()
+  assert(parser_code("GET / HTTP/1.1\r\nX: " .. ("a"):rep(80) .. "\r\n\r\n") == 431)
+  assert(parser_code("GET / HTTP/1.1\r\nA: 1\r\nB: 1\r\nC: 1\r\nD: 1\r\nE: 1\r\n\r\n") == 431)
+  assert(parser_code("POST / HTTP/1.1\r\nContent-Length: 17\r\n\r\n") == 413)
+  assert(parser_code("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n11\r\n") == 413)
+  assert(parser_code("POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n") == 501)
+  assert(parser_code("POST / HTTP/1.1\r\nTransfer-Encoding: chunked, chunked\r\n\r\n") == 400)
+  assert(parser_code("POST / HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n") == 400)
+  assert(parser_code("GET / HTTP/2.0\r\n\r\n") == 505)
+  assert(parser_code("GET / RTSP/1.0\r\n\r\n") == 400)
+  assert(parser_code("GET /#f HTTP/1.1\r\n\r\n") == 400)
+end
+
+local function test_a_parser_finishes_empty_only_before_a_message()
+  local p = request_parser()
+  assert(p:feed("\r\n\r\n", 1).step == "more" and p:finish().step == "empty")
+  local q = request_parser()
+  assert(q:feed("GET / HT", 1).step == "more")
+  local event = q:finish()
+  assert(event.step == "refused" and event.code == 400, event.step)
+end
