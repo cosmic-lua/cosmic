@@ -30,6 +30,7 @@
 --- table in another shape) is reported and done without: it never fails
 --- a run.
 
+local compress = require("cosmic.internal.compress")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -506,6 +507,25 @@ function shared_verdicts.unmatched(path: string, looked: integer,
     why, shared_verdicts.named(parts))
 end
 
+--- How hard a row's hits are deflated: the fastest level. The packed text is one small distance a line, mostly `1`,
+--- which the default level (6) took about 1.5 ms a row to deflate, the most of a run's settle (about 6 s of a warm
+--- `cosmic test --all build`, 3200 rows, and a serial 20 s of a whole run); level 1 takes a sixth of that and writes
+--- about a fifth more bytes. Any level reads back through SQL's `inflate`.
+local hits_level <const> = 1
+
+--- `data` raw-deflated at [`hits_level`], through the core's codec: the harness reaches the host through raw bindings
+--- (build/harness_epoch.tl's `library`), and cosmic.compress would bring its stream library along. Nil and why where
+--- the codec fails.
+local function deflate(data: string): string?, string
+  local stream <close>, trouble = compress.deflater("raw", hits_level)
+  if stream == nil then return nil, trouble end
+  local head, update_trouble = stream:update(data)
+  if head == nil then return nil, update_trouble end
+  local tail, finish_trouble = stream:finish()
+  if tail == nil then return nil, finish_trouble end
+  return head .. tail, ""
+end
+
 --- Writes what a run owes the cache, at `now_ns`, and drops what it no
 --- longer keeps, in one transaction. `origin` names the checkout
 --- writing each row, and `owed.parts` its key parts: a row stood on
@@ -531,10 +551,12 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
     end
     local known: mut {string:string} = {}
     for _, kept in ipairs(owed.kept) do
+      local deflated, deflate_trouble = deflate(packed(kept.hits, known, rows))
+      if deflated == nil then return false, deflate_trouble end
       local ok, trouble = db:run(
         "INSERT OR REPLACE INTO " .. declared .. " (key, test, hits, elapsed_ns, used_ns, " ..
-          "origin, parts) VALUES (?1, ?2, deflate(?3), ?4, ?5, ?6, ?7)",
-        { text(kept.key), text(kept.test), text(packed(kept.hits, known, rows)),
+          "origin, parts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        { text(kept.key), text(kept.test), { blob = deflated },
           { integer = kept.elapsed_ns }, { integer = now_ns }, text(origin), text(parts) })
       if not ok then return false, tostring(trouble) end
     end
