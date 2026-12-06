@@ -19,7 +19,9 @@ build.
   ```
 
   macOS also needs `-DDISABLE_CPU_JITTER_ENTROPY=ON` (the jitter entropy
-  source includes `CoreServices.h`, which zig's macOS headers lack) and
+  source includes `CoreServices.h`, which zig's macOS headers lack; the
+  cosmic build turns it off on every target, so the kernel seeds the
+  DRBG, as the section on entropy below says) and
   `-DCMAKE_INSTALL_NAME_TOOL=/bin/true`. The compiler wrapper adds
   `-fno-sanitize=undefined`, drops the `-Wp,` prefix that zig rejects,
   and spells AWS-LC's `-march=armv8.4-a+sha3` (set on its SHA-3 files
@@ -150,3 +152,25 @@ slower. Neither changes the post-quantum speed. These speeds are for
 x86_64 only; the arm64 speeds were not measured.
 
 [`bin/zig.pin`]: ../../bin/zig.pin
+
+## Entropy
+
+cosmic compiles AWS-LC with `DISABLE_CPU_JITTER_ENTROPY` on every
+target. AWS-LC then takes its opt-out entropy source
+(`crypto/fipsmodule/rand/entropy/entropy_sources.c`), the one it also
+takes on virtual machines that can be cloned:
+
+- The DRBG's seed comes from `CRYPTO_sysrand`: `getrandom()` on Linux
+  and `getentropy()` on macOS, the kernel's CSPRNG.
+- The second source, which AWS-LC needs for its rule of two, is RDRAND
+  (x86_64) or RNDR (arm64) where the CPU has it. Elsewhere it is
+  `CRYPTO_sysrand` again.
+
+CPU jitter entropy is the root AWS-LC's FIPS design wants; cosmic is
+not a FIPS build, and the kernel's generator is the seed BoringSSL and
+OpenSSL use too, so jitter stays off. [`testing.entropy_source()`]
+names the source the library chose, and [`core/instrument_test.tl`] checks
+that every core, on every target the suite runs on, says `"os"`.
+
+[`core/instrument_test.tl`]: ../../core/instrument_test.tl
+[`testing.entropy_source()`]: ../../cosmic/internal/testing.d.tl

@@ -16,6 +16,25 @@
 
 #include <openssl/crypto.h>
 
+#include "lua.h"
+
+/* AWS-LC seeds its generator from the operating system, not from CPU
+ * jitter: build.zig compiles it with DISABLE_CPU_JITTER_ENTROPY, so
+ * vendor/aws-lc/crypto/fipsmodule/rand/entropy/entropy_sources.c takes
+ * its opt-out source, whose seed is CRYPTO_sysrand (getrandom on Linux,
+ * getentropy on macOS) and whose extra entropy is RDRAND or RNDR where
+ * the CPU has it, else CRYPTO_sysrand again. This names the source the
+ * library chose, so a test holds every core to the kernel's. */
+static int entropy_source (lua_State *L) {
+  lua_pushstring(L, FIPS_is_entropy_cpu_jitter() ? "cpu jitter" : "os");
+  return 1;
+}
+
+void cosmic_add_entropy_source (lua_State *L) {
+  lua_pushcfunction(L, entropy_source);
+  lua_setfield(L, -2, "entropy_source");
+}
+
 int cosmic_entropy (void *out, size_t len) {
   unsigned char *bytes = out;
   size_t got = 0;
