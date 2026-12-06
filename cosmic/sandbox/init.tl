@@ -150,9 +150,7 @@ end
 
 --- What a function returns for a failure of this module: nil and `why`
 --- under its name.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("sandbox: " .. why)
-end
+local refuse <const> = Failure.refuser("sandbox")
 
 --- Whether the values of `p` are ones a policy may hold: `true`, or
 --- `false` and why, naming the field by its path

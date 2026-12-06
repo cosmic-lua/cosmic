@@ -20,9 +20,7 @@ local String = require("cosmic.string")
 --- read or was asked: nil and a Failure of `why` under the module's
 --- name. A failure it met (an open's, a read's, a write's) is passed on
 --- as it is.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("archive: " .. why)
-end
+local refuse <const> = Failure.refuser("archive")
 
 local record Archive
   --- One entry of an archive, whichever format it came from: the

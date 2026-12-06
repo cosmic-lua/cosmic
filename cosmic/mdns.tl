@@ -944,12 +944,6 @@ local function service_of(service: string): Service?, string
   return { written = service, name = name, suffix = { application:lower(), kind:lower(), "local" } }, ""
 end
 
---- `why` as a Failure: of kind "cancelled" where a wait was cancelled.
-local function failure_of(why: string): Failure
-  if why == Poll.CANCELLED then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 -- Mdns.browse, its failure in words.
 local function browse_text(service: string | {string}, opts?: Mdns.Options): {Mdns.Instance}?, string
   local written: {string}
@@ -1029,7 +1023,7 @@ end
 --- listed. The socket is closed however the search ends. Raises for an option out of range.
 function Mdns.browse(service: string | {string}, opts?: Mdns.Options): ({Mdns.Instance}) | (nil, Failure)
   local value, why = browse_text(service, opts)
-  if value == nil then return nil, failure_of(why) end
+  if value == nil then return nil, Failure.of_words(why) end
   return value
 end
 
@@ -1088,7 +1082,7 @@ end
 --- be made, as [`Mdns.browse`] says. Raises for an option out of range.
 function Mdns.resolve(name: string, opts?: Mdns.Options): ({Net.Resolved}) | (nil, Failure)
   local value, why = resolve_text(name, opts)
-  if value == nil then return nil, failure_of(why) end
+  if value == nil then return nil, Failure.of_words(why) end
   return value
 end
 

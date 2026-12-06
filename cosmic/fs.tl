@@ -68,12 +68,6 @@ local record Status
   stat?: sys.Stat
 end
 
---- The failure of a call on `path` that returned `why` and `errno`.
-local function dir_failure(errno: integer, why: string, path: string): Failure
-  if errno ~= 0 then return Failure.system(errno, path) end
-  return Failure.new(why, path)
-end
-
 --- How many temporary files [`Fs.Dir`]'s `write` made, to name the next one.
 local dir_writes = 0
 
@@ -97,11 +91,11 @@ local class Dir
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     -- Opened not to wait, so a pipe swapped in at the name is refused, not waited on: only a file is read.
     local fd, why, errno = sys.openat(self.fd, name, sys.O_RDONLY | sys.O_NONBLOCK)
-    if fd == nil then return nil, dir_failure(errno, why, named) end
+    if fd == nil then return nil, Failure.of_errno(errno, why, named) end
     local st, st_why, st_errno = sys.fstat(fd)
     if st == nil or st.kind ~= "file" then
       local _, _ = sys.close(fd)
-      if st == nil then return nil, dir_failure(st_errno, st_why, named) end
+      if st == nil then return nil, Failure.of_errno(st_errno, st_why, named) end
       return nil, Failure.new("no file (" .. st.kind .. "): a Dir reads files", named)
     end
     local parts: mut {string} = {}
@@ -135,7 +129,7 @@ local class Dir
       fd, why, errno = sys.openat(self.fd, temporary, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 0x1a4)
       if fd ~= nil or errno ~= sys.EEXIST then break end
     end
-    if fd == nil then return nil, dir_failure(errno, why, named) end
+    if fd == nil then return nil, Failure.of_errno(errno, why, named) end
     local wrote, write_why, write_errno = true, "", 0
     if mode ~= nil then
       if mode < 0 or mode > 0xfff then
@@ -169,7 +163,7 @@ local class Dir
       failed_why, failed_errno = move_why, move_errno
     end
     local _, _ = sys.unlinkat(self.fd, temporary)
-    return nil, dir_failure(failed_errno, failed_why, named)
+    return nil, Failure.of_errno(failed_errno, failed_why, named)
   end
 
   --- Removes the file or link `name` from this directory, a link as
@@ -182,7 +176,7 @@ local class Dir
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     local gone, why, errno = sys.unlinkat(self.fd, name)
-    if not gone then return nil, dir_failure(errno, why, named) end
+    if not gone then return nil, Failure.of_errno(errno, why, named) end
     return true
   end
 
@@ -192,7 +186,7 @@ local class Dir
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     local gone, why, errno = sys.rmdirat(self.fd, name)
-    if not gone then return nil, dir_failure(errno, why, named) end
+    if not gone then return nil, Failure.of_errno(errno, why, named) end
     return true
   end
 
@@ -202,7 +196,7 @@ local class Dir
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     local made, why, errno = sys.symlinkat(target, self.fd, name)
-    if not made then return nil, dir_failure(errno, why, named) end
+    if not made then return nil, Failure.of_errno(errno, why, named) end
     return true
   end
 
@@ -225,7 +219,7 @@ local class Dir
         return nil, Failure.new("no file (" .. st.kind .. "): a Dir changes the mode of files", named)
       end
     end
-    return nil, dir_failure(errno, why, named)
+    return nil, Failure.of_errno(errno, why, named)
   end
 
   --- What is at `name`, a link as itself, as [`Fs.status`] returns it.
@@ -235,7 +229,7 @@ local class Dir
     local st, why, errno = sys.fstatat(self.fd, name)
     if st ~= nil then return { exists = true, is_dir = st.kind == "dir", stat = st } end
     if errno == sys.ENOENT then return { exists = false, is_dir = false } end
-    return nil, dir_failure(errno, why, named)
+    return nil, Failure.of_errno(errno, why, named)
   end
 
   --- Makes the directory `name`; `mode` defaults to 0755, less the umask.
@@ -243,7 +237,7 @@ local class Dir
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     local made, why, errno = sys.mkdirat(self.fd, name, mode or 0x1ed)
-    if not made then return nil, dir_failure(errno, why, named) end
+    if not made then return nil, Failure.of_errno(errno, why, named) end
     return true
   end
 
@@ -252,7 +246,7 @@ local class Dir
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     local fd, why, errno = sys.open_dir_at(self.fd, name)
-    if fd == nil then return nil, dir_failure(errno, why, named) end
+    if fd == nil then return nil, Failure.of_errno(errno, why, named) end
     local held: Dir = { path = named, fd = fd }
     return held
   end
@@ -409,13 +403,6 @@ function Fs.read(path: string, limit?: integer): (string) | (nil, Failure)
   return table.concat(parts)
 end
 
---- The failure of a call that returned `why` and `errno`: the errno's
---- own words where one is set, `why` where none is (0).
-local function failure_of(errno: integer, why: string, path?: string): Failure
-  if errno ~= 0 then return Failure.system(errno, path) end
-  return Failure.new(why, path)
-end
-
 --- Writes all of `data` to `fd`; a write that moves nothing fails
 --- "`blame`write made no progress", `blame` being "fs: " where no caller
 --- names the file.
@@ -445,7 +432,7 @@ end
 --- failure is sticky, and never names the temporary file, which the
 --- caller never chose and which is gone when it reads the message.
 local function failing(self: StagedFile, why: string, errno: integer): Failure
-  local failure = failure_of(errno, why, self.path)
+  local failure = Failure.of_errno(errno, why, self.path)
   self.failure = failure
   return failure
 end
@@ -560,7 +547,7 @@ local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, F
   local refused = replaces_special(path)
   if refused ~= nil then return nil, refused end
   local temporary, why, errno = sys.open_temporary(path, mode or 0x1a4)
-  if temporary == nil then return nil, failure_of(errno, why, path) end
+  if temporary == nil then return nil, Failure.of_errno(errno, why, path) end
   local staged: StagedFile = {
     path = path, temporary = temporary, failure = nil, closed = false,
   }
@@ -612,13 +599,13 @@ end
 --- system with no hard link; the name is removed if the write fails.
 local function exclusive_write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 420)
-  if fd == nil then return nil, failure_of(errno, why, path) end
+  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   local wrote, write_why, write_errno = write_all(fd, data, "")
   local closed, close_why, close_errno = sys.close(fd)
   if not wrote or not closed then
     local _, _ = sys.unlink(path)
-    if not wrote then return nil, failure_of(write_errno, write_why, path) end
-    return nil, failure_of(close_errno, close_why, path)
+    if not wrote then return nil, Failure.of_errno(write_errno, write_why, path) end
+    return nil, Failure.of_errno(close_errno, close_why, path)
   end
   return true
 end
@@ -657,7 +644,7 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
     end
   end
   local _, _ = sys.unlink(temporary.path)
-  return nil, failure_of(errno, why, path)
+  return nil, Failure.of_errno(errno, why, path)
 end
 
 --- What [`Fs.output`] returns for a path written in place (a device, a
@@ -676,7 +663,7 @@ local class InPlaceFile is Fs.Staged
     if failed ~= nil then return nil, failed end
     local ok, why, errno = write_all(self.fd, data, "")
     if not ok then
-      local failure = failure_of(errno, why, self.path)
+      local failure = Failure.of_errno(errno, why, self.path)
       self.failure = failure
       return nil, failure
     end
@@ -691,7 +678,7 @@ local class InPlaceFile is Fs.Staged
     if failed ~= nil then return nil, failed end
     local ok, why, errno = sys.fsync(self.fd)
     if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
-    local failure = failure_of(errno, why, self.path)
+    local failure = Failure.of_errno(errno, why, self.path)
     self.failure = failure
     return nil, failure
   end
@@ -712,7 +699,7 @@ local class InPlaceFile is Fs.Staged
     local closed, why, errno = sys.close(self.fd)
     if failed ~= nil then return nil, failed end
     if not closed then
-      local failure = failure_of(errno, why, self.path)
+      local failure = Failure.of_errno(errno, why, self.path)
       self.failure = failure
       return nil, failure
     end
@@ -730,7 +717,7 @@ function Fs.in_place(path: string): (boolean) | (nil, Failure)
   local st, why, errno = sys.lstat(path)
   if st == nil then
     if errno == sys.ENOENT then return false end
-    return nil, failure_of(errno, why, path)
+    return nil, Failure.of_errno(errno, why, path)
   end
   return in_place_kind(st.kind) or (st.kind == "link" and descriptor_name(path))
 end
@@ -754,12 +741,12 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   local flags = sys.O_WRONLY | sys.O_NOCTTY
   if not named then flags = flags | sys.O_NOFOLLOW end
   local fd, why, errno = sys.open(path, flags)
-  if fd == nil then return nil, failure_of(errno, why, path) end
+  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   local st, stat_why, stat_errno = sys.fstat(fd)
   local fits = st ~= nil and (in_place_kind(st.kind) or (named and st.kind == "file"))
   if st == nil or not fits then
     local _, _ = sys.close(fd)
-    if st == nil then return nil, failure_of(stat_errno, stat_why, path) end
+    if st == nil then return nil, Failure.of_errno(stat_errno, stat_why, path) end
     return nil, Failure.new("a " .. (KIND_WORDS[st.kind] or st.kind) .. ", not a device or a FIFO", path)
   end
   if st.kind == "file" then
@@ -767,7 +754,7 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
     -- are lost: appending keeps what a `>>` redirection kept.
     local _, _ = sys.close(fd)
     fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_NOCTTY | sys.O_APPEND)
-    if fd == nil then return nil, failure_of(errno, why, path) end
+    if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   end
   local file: InPlaceFile = { path = path, fd = fd, failure = nil, closed = false }
   return file
@@ -809,14 +796,14 @@ end
 function Fs.append(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file <close>: AppendFile = { fd = -1 }
   local fd, open_why, open_errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND, mode or 0x1a4)
-  if fd == nil then return nil, failure_of(open_errno, open_why, path) end
+  if fd == nil then return nil, Failure.of_errno(open_errno, open_why, path) end
   file.fd = fd
   local ok, why, errno = write_all(fd, data, "")
   -- close can report failure after releasing the descriptor: never retry it.
   file.fd = -1
   local closed, close_why, close_errno = sys.close(fd)
-  if not ok then return nil, failure_of(errno, why, path) end
-  if not closed then return nil, failure_of(close_errno, close_why, path) end
+  if not ok then return nil, Failure.of_errno(errno, why, path) end
+  if not closed then return nil, Failure.of_errno(close_errno, close_why, path) end
   return true
 end
 
@@ -842,7 +829,7 @@ function Fs.status(path: string): (Fs.Status) | (nil, Failure)
   if number == sys.ENOENT or number == sys.ENOTDIR then
     return { exists = false, is_dir = false }
   end
-  return nil, failure_of(number, trouble, path)
+  return nil, Failure.of_errno(number, trouble, path)
 end
 
 --- `path` without its trailing slashes, scanned back from the end: a
@@ -864,7 +851,7 @@ end
 ---     print(assert(d:read("note.txt"))) -- kept
 function Fs.dir(path: string): (Fs.Dir) | (nil, Failure)
   local fd, why, errno = sys.open_dir(path)
-  if fd == nil then return nil, failure_of(errno, why, path) end
+  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   local held: Dir = { path = unslashed(path), fd = fd }
   return held
 end
@@ -944,11 +931,11 @@ end
 local function private_dir(path: string): (true) | (nil, Failure)
   local made, why, number = sys.mkdir(path, 0x1c0)
   if not made and number ~= sys.EEXIST then
-    return nil, failure_of(number, why, path)
+    return nil, Failure.of_errno(number, why, path)
   end
   local st, trouble, errno = sys.stat(path)
   if st == nil then
-    return nil, failure_of(errno, trouble, path)
+    return nil, Failure.of_errno(errno, trouble, path)
   end
   if st.kind ~= "dir" then
     return nil, Failure.new("not a directory", path)
@@ -1156,7 +1143,7 @@ local function walk(root: string, follow: boolean,
     if follow then
       local st, stat_why, stat_errno = sys.stat(directory)
       if st == nil then
-        return nil, failure_of(stat_errno, stat_why, directory)
+        return nil, Failure.of_errno(stat_errno, stat_why, directory)
       end
       local key = tostring(st.dev) .. ":" .. tostring(st.ino)
       local up = above
@@ -1170,7 +1157,7 @@ local function walk(root: string, follow: boolean,
     if inside then
       local listed, list_why, list_errno = sys.readdir(directory)
       if listed == nil then
-        return nil, failure_of(list_errno, list_why, directory)
+        return nil, Failure.of_errno(list_errno, list_why, directory)
       end
       entries = listed
     end
@@ -1238,10 +1225,10 @@ end
 --- scratch directory: calls under it sweep each other's.
 function Fs.scratch(parent: string): (Fs.Scratch) | (nil, Failure)
   local fd, gate_why, gate_errno = sys.open(parent .. "/.scratch-gate", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
-  if fd == nil then return nil, failure_of(gate_errno, gate_why, parent) end
+  if fd == nil then return nil, Failure.of_errno(gate_errno, gate_why, parent) end
   local gate <close>: Descriptor = { fd = fd }
   local locked, lock_why, lock_errno = sys.flock(gate.fd, "exclusive", -1)
-  if not locked then return nil, failure_of(lock_errno, lock_why, parent) end
+  if not locked then return nil, Failure.of_errno(lock_errno, lock_why, parent) end
   local names, list_why = Fs.list(parent)
   if names == nil then return nil, list_why end
   for _, name in ipairs(names) do
@@ -1262,17 +1249,17 @@ function Fs.scratch(parent: string): (Fs.Scratch) | (nil, Failure)
     end
   end
   local path, create_why, create_errno = sys.mkdtemp(parent .. "/.scratch.XXXXXX")
-  if path == nil then return nil, failure_of(create_errno, create_why, parent) end
+  if path == nil then return nil, Failure.of_errno(create_errno, create_why, parent) end
   local owner, owner_why, owner_errno = sys.open(path .. "/owner", sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, 0x180)
   if owner == nil then
     local _, _ = Fs.remove_tree(path)
-    return nil, failure_of(owner_errno, owner_why, path .. "/owner")
+    return nil, Failure.of_errno(owner_errno, owner_why, path .. "/owner")
   end
   local holding: Fs.Scratch = { path = path, owner = owner }
   local held, hold_why, hold_errno = sys.flock(owner, "exclusive", 0)
   if not held then
     local _cleanup <close> = holding
-    return nil, failure_of(hold_errno, hold_why, path .. "/owner")
+    return nil, Failure.of_errno(hold_errno, hold_why, path .. "/owner")
   end
   return holding
 end
@@ -1322,7 +1309,7 @@ function Fs.open_read(path: string): (integer) | (nil, Failure)
   -- integer, which `<close>` refuses.
   local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
-    return nil, failure_of(errno, why, path)
+    return nil, Failure.of_errno(errno, why, path)
   end
   return fd
 end
@@ -1337,7 +1324,7 @@ function Fs.open_write(path: string, mode?: integer): (integer) | (nil, Failure)
   local flags = sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC
   local fd, why, errno = sys.open(path, flags, mode or 0x1a4)
   if fd == nil then
-    return nil, failure_of(errno, why, path)
+    return nil, Failure.of_errno(errno, why, path)
   end
   return fd
 end
@@ -1347,7 +1334,7 @@ end
 function Fs.take(fd: integer, count: integer): (string) | (nil, Failure)
   local data, why, errno = sys.read(fd, count)
   if data == nil then
-    return nil, failure_of(errno, why)
+    return nil, Failure.of_errno(errno, why)
   end
   return data
 end
@@ -1357,7 +1344,7 @@ end
 function Fs.close(fd: integer): (true) | (nil, Failure)
   local ok, why, errno = sys.close(fd)
   if not ok then
-    return nil, failure_of(errno, why)
+    return nil, Failure.of_errno(errno, why)
   end
   return true
 end
@@ -1366,7 +1353,7 @@ end
 --- are the standard-stream descriptors used instead of io.write/io.output.
 function Fs.put(fd: integer, data: string): (true) | (nil, Failure)
   local ok, why, errno = write_all(fd, data, "fs: ")
-  if not ok then return nil, failure_of(errno, why) end
+  if not ok then return nil, Failure.of_errno(errno, why) end
   return true
 end
 
@@ -1407,7 +1394,7 @@ end
 function Fs.fsync(fd: integer): (true) | (nil, Failure)
   local ok, why, errno = sys.fsync(fd)
   if not ok then
-    return nil, failure_of(errno, why)
+    return nil, Failure.of_errno(errno, why)
   end
   return true
 end
@@ -1445,7 +1432,7 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
     if chunk == "" then break end
     local put, put_why, put_errno = write_all(output, chunk, "")
     if not put then
-      failure = failure_of(put_errno, put_why, to)
+      failure = Failure.of_errno(put_errno, put_why, to)
       break
     end
   end
@@ -1453,7 +1440,7 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   local _, _ = Fs.close(input)
   local closed, close_why = Fs.close(output)
   if failure ~= nil then return nil, failure end
-  if not closed then return nil, failure_of(close_why.errno, close_why.message, to) end
+  if not closed then return nil, Failure.of_errno(close_why.errno, close_why.message, to) end
   return true
 end
 

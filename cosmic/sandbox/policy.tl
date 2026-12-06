@@ -325,9 +325,7 @@ end
 
 --- What a function returns for a failure of this module: nil and `why`
 --- under the name "sandbox", as [`cosmic.sandbox`]'s own failures are.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("sandbox: " .. why)
-end
+local refuse <const> = Failure.refuser("sandbox")
 
 local LETTERS <const> = "rwxcu"
 

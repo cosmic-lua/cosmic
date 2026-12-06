@@ -13,15 +13,6 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.mcp.wire")
 
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 local function add(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
   local a, b = math.tointeger(args["a"]), math.tointeger(args["b"])
   if a == nil or b == nil then return nil, Failure.new("a and b must be integers") end
@@ -497,7 +488,7 @@ local class DuctReader is Stream.Reader
     while self.duct.held == "" do
       if self.duct.closed then return false end
       local ok, why = self.duct.notifier:wait()
-      if not ok then return nil, failure_of(why.message) end
+      if not ok then return nil, Failure.of_words(why.message) end
     end
     local out = self.duct.held
     self.duct.held = ""
@@ -735,7 +726,7 @@ end
 
 local class FailingWriter is Stream.Writer
   function write(self, _: string): (true) | (nil, Failure)
-    return nil, failure_of("the pipe is broken")
+    return nil, Failure.of_words("the pipe is broken")
   end
   function close(self): (true) | (nil, Failure) return true end
   function abort(self): (true) | (nil, Failure) return true end

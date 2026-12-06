@@ -20,6 +20,12 @@ local function fifo(dir: string, name: string): integer, integer
   return ends.reader, ends.writer
 end
 
+--- The words of a wait are the ones [`Failure.of_words`] knows.
+local function test_the_wait_words_are_the_failure_kinds()
+  assert(Failure.of_words(Poll.TIMEOUT).kind == "timeout")
+  assert(Failure.of_words(Poll.CANCELLED).kind == "cancelled")
+end
+
 local function test_milliseconds_round_a_timeout_up_and_no_limit_is_minus_one()
   assert(Poll.milliseconds(nil) == -1)
   assert(Poll.milliseconds(0) == 0)

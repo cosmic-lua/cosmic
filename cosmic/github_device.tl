@@ -87,9 +87,7 @@ end
 --- Where the device flow's endpoints are.
 local WEB <const> = "https://github.com"
 
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("github: " .. why)
-end
+local refuse <const> = Failure.refuser("github")
 
 --- POSTs `body` as JSON to `path` of github.com (or `opts.web`, for a test) and reads a JSON object back.
 local function post(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): ({string: Json.Value}) | (nil, Failure)

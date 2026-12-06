@@ -200,9 +200,7 @@ local LINK_LIMIT <const> = 4096
 --- What a function of this module returns when it refuses what it
 --- read or was asked: nil and a Failure of `why` under the module's
 --- name. A failure it met (a read's, a write's) is passed on as it is.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("zip: " .. why)
-end
+local refuse <const> = Failure.refuser("zip")
 
 ------------------------------------------------------------------
 -- DOS date/time, Unix epoch seconds; no timezone -- both sides are UTC

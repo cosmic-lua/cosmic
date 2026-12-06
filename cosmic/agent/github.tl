@@ -80,9 +80,7 @@ local TIMEOUT_NS <const> = Clock.seconds(30)
 --- How long an installation token is used: GitHub's last an hour, so one is made again ten minutes before.
 local TOKEN_NS <const> = Clock.seconds(50 * 60)
 
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("github: " .. why)
-end
+local refuse <const> = Failure.refuser("github")
 
 --- Why `name` is no branch name git and GitHub take, or nil where it is one.
 local function bad_branch(name: string): string?

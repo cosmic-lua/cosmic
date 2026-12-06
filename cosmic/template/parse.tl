@@ -64,11 +64,6 @@ end
 local INLINE_HEADER <const> = "a template given to Template.text takes the value it is given, as dot, and makes text: " ..
   "it has no {{type}}, {{mode}}, {{use}} or {{define}}"
 
---- `name:line:col: reason`.
-local function refuse(p: Parser, line: integer, col: integer, reason: string): Failure
-  return Failure.at(reason, line, col, p.name)
-end
-
 --- Whether `s` is a dotted run of identifiers, `min` names at least.
 local function dotted(s: string, min: integer): boolean
   local count = 0
@@ -118,8 +113,8 @@ local function path_of(p: Parser, token: types.Token): (types.Pipeline) | (nil, 
     local name = token.value:match("^%$([%a_][%w_]*)") or ""
     local rest = token.value:sub(2 + #name)
     if rest ~= "" and (rest:sub(1, 1) ~= "." or not dotted(rest:sub(2), 1)) then
-      return nil, refuse(p, token.line, token.col,
-        "'" .. token.value .. "' is not a variable such as $, $.a, $x or $x.a")
+      return nil, Failure.at("'" .. token.value .. "' is not a variable such as $, $.a, $x or $x.a",
+        token.line, token.col, p.name)
     end
     result.head = if name == "" then "root" else "variable" end
     result.name = name
@@ -127,9 +122,9 @@ local function path_of(p: Parser, token: types.Token): (types.Pipeline) | (nil, 
   elseif token.kind == "field" and (token.value == "." or dotted(token.value:sub(2), 1)) then
     result.path = fields(token.value:sub(2))
   else
-    return nil, refuse(p, token.line, token.col, if token.kind == "string" then STRING_ALONE else
+    return nil, Failure.at(if token.kind == "string" then STRING_ALONE else
       "'" .. token.value .. "' is not a field path such as . or .a.b, nor a variable such as $ or $x.a" ..
-        trim_hint(token) end)
+        trim_hint(token) end, token.line, token.col, p.name)
   end
   return result
 end
@@ -138,8 +133,8 @@ end
 --- here, or nil.
 local function unseen(p: Parser, path: types.Pipeline, token: types.Token): Failure?
   if path.head == "variable" and p.visible[path.name] == nil then
-    return refuse(p, token.line, token.col, "'$" .. path.name .. "' is not declared here: a variable is seen only in the body of " ..
-        "the {{range}} that binds it, as {{range $x := .list}}")
+    return Failure.at("'$" .. path.name .. "' is not declared here: a variable is seen only in the body of " ..
+        "the {{range}} that binds it, as {{range $x := .list}}", token.line, token.col, p.name)
   end
   return nil
 end
@@ -156,8 +151,9 @@ local function argument(p: Parser, token: types.Token): (types.Arg) | (nil, Fail
     if (whole and math.tointeger(tonumber(v)) ~= nil) or v:find("^%-?%d+%.%d+$") ~= nil then
       return { kind = "number", text = v }
     end
-    return nil, refuse(p, token.line, token.col, "'" .. v .. "' is not an argument: a stage takes strings (\"x\"), " ..
-        "numbers (2, -1, 0.5) and paths (.a, $, $x.a) after the value piped to it" .. trim_hint(token))
+    return nil, Failure.at("'" .. v .. "' is not an argument: a stage takes strings (\"x\"), " ..
+        "numbers (2, -1, 0.5) and paths (.a, $, $x.a) after the value piped to it" .. trim_hint(token),
+      token.line, token.col, p.name)
   end
   local path, why = path_of(p, token)
   if path == nil then
@@ -176,7 +172,8 @@ local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boo
   local tokens = item.tokens
   local head = tokens[first]
   if head == nil then
-    return nil, refuse(p, item.line, item.col, "expected a value: a field path such as . or .name, or $ or $x.name")
+    return nil, Failure.at("expected a value: a field path such as . or .name, or $ or $x.name",
+      item.line, item.col, p.name)
   end
   local result, hwhy = path_of(p, head)
   if result == nil then
@@ -198,7 +195,7 @@ local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boo
       why = if ranged then BINDS_ONCE else BINDS_ALONE end
     end
     if why ~= "" then
-      return nil, refuse(p, token.line, token.col, why)
+      return nil, Failure.at(why, token.line, token.col, p.name)
     end
   end
   local hidden = unseen(p, result, head)
@@ -210,15 +207,15 @@ local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boo
   local pipe = tokens[at]
   while pipe ~= nil do
     if pipe.kind ~= "pipe" then
-      return nil, refuse(p, pipe.line, pipe.col, "expected | before '" .. pipe.value .. "'")
+      return nil, Failure.at("expected | before '" .. pipe.value .. "'", pipe.line, pipe.col, p.name)
     end
     local stage = tokens[at + 1]
     if stage == nil then
-      return nil, refuse(p, pipe.line, pipe.col, "expected a function after |, as module.path.func")
+      return nil, Failure.at("expected a function after |, as module.path.func", pipe.line, pipe.col, p.name)
     end
     if stage.kind == "string" then
-      return nil, refuse(p, stage.line, stage.col, "a string is not a function: write the stage's name bare, " ..
-          "as | module.path.func")
+      return nil, Failure.at("a string is not a function: write the stage's name bare, " ..
+          "as | module.path.func", stage.line, stage.col, p.name)
     end
     -- The stage's name is checked before its arguments, so a refusal names
     -- what goes wrong first.
@@ -227,18 +224,20 @@ local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boo
     if stage.kind == "word" and dotted(stage.value, 1) and not dotted(stage.value, 2) then
       -- One name is a `{{define}}` of this template, which the parse checks once it has read them all.
       if after ~= nil and after.kind ~= "pipe" then
-        return nil, refuse(p, stage.line, stage.col, "'" .. stage.value .. "' is one name, as only a {{define}} is " ..
-            "called, and a {{define}} takes no arguments: a function that takes them is written module.path.func")
+        return nil, Failure.at("'" .. stage.value .. "' is one name, as only a {{define}} is " ..
+            "called, and a {{define}} takes no arguments: a function that takes them is written module.path.func",
+          stage.line, stage.col, p.name)
       end
     else
       if stage.kind ~= "word" or not dotted(stage.value, 2) then
-        return nil, refuse(p, stage.line, stage.col,
-          "'" .. stage.value .. "' is not a function reached by import path, as module.path.func, nor a {{define}}'s name")
+        return nil, Failure.at(
+          "'" .. stage.value .. "' is not a function reached by import path, as module.path.func, nor a {{define}}'s name",
+          stage.line, stage.col, p.name)
       end
       local path, name = stage.value:match("^(.+)%.([^.]+)$")
       if path == nil or name == nil then
-        return nil, refuse(p, stage.line, stage.col,
-          "'" .. stage.value .. "' is not a function reached by import path, as module.path.func")
+        return nil, Failure.at("'" .. stage.value .. "' is not a function reached by import path, as module.path.func",
+          stage.line, stage.col, p.name)
       end
       module_path, func = path, name
     end
@@ -274,7 +273,8 @@ local function bindings(p: Parser, item: types.Item): (Bound) | (nil, Failure)
   local tokens = item.tokens
   local one, after = tokens[2], tokens[3]
   if one ~= nil and one.kind == "variable" and after ~= nil and (after.kind == "field" or after.kind == "variable") then
-    return nil, refuse(p, after.line, after.col, "expected := after " .. one.value .. ", as {{range $x := .list}}")
+    return nil, Failure.at("expected := after " .. one.value .. ", as {{range $x := .list}}",
+      after.line, after.col, p.name)
   end
   if one == nil or one.kind ~= "variable" or after == nil or (after.kind ~= "comma" and after.kind ~= "declare") then
     return { first = 2 }
@@ -284,26 +284,28 @@ local function bindings(p: Parser, item: types.Item): (Bound) | (nil, Failure)
     local two = tokens[4]
     if two == nil or two.kind ~= "variable" then
       local at = two or after
-      return nil, refuse(p, at.line, at.col, "expected a variable to bind after ',', as {{range $i, $x := .list}}")
+      return nil, Failure.at("expected a variable to bind after ',', as {{range $i, $x := .list}}",
+        at.line, at.col, p.name)
     end
     names[#names + 1] = two
     local declare = tokens[5]
     if declare == nil or declare.kind ~= "declare" then
       local at = declare or two
-      return nil, refuse(p, at.line, at.col, "expected := after " .. two.value .. ", as {{range $i, $x := .list}}")
+      return nil, Failure.at("expected := after " .. two.value .. ", as {{range $i, $x := .list}}",
+        at.line, at.col, p.name)
     end
   end
   local here: mut {string: types.Token} = {}
   for _, word in ipairs(names) do
     local name = word.value:sub(2)
     if not name:find("^[%a_][%w_]*$") then
-      return nil, refuse(p, word.line, word.col,
-        "'" .. word.value .. "' is not a name to bind: write $ and an identifier, as $x")
+      return nil, Failure.at("'" .. word.value .. "' is not a name to bind: write $ and an identifier, as $x",
+        word.line, word.col, p.name)
     end
     local seen = p.visible[name] or here[name]
     if seen ~= nil then
-      return nil, refuse(p, word.line, word.col, "'" .. word.value .. "' is already declared at " .. tostring(seen.line) ..
-          ":" .. tostring(seen.col) .. ": bind another name, so that each names one value")
+      return nil, Failure.at("'" .. word.value .. "' is already declared at " .. tostring(seen.line) ..
+          ":" .. tostring(seen.col) .. ": bind another name, so that each names one value", word.line, word.col, p.name)
     end
     here[name] = word
   end
@@ -377,19 +379,19 @@ local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure)
     end
     local close = p.items[p.pos]
     if close == nil then
-      return nil, refuse(p, open.line, open.col, "{{" .. word .. "}} is never closed: missing {{end}}")
+      return nil, Failure.at("{{" .. word .. "}} is never closed: missing {{end}}", open.line, open.col, p.name)
     end
     p.pos = p.pos + 1
     if keyword(close) == "end" then
       if #close.tokens ~= 1 then
-        return nil, refuse(p, close.line, close.col, "{{end}} takes nothing")
+        return nil, Failure.at("{{end}} takes nothing", close.line, close.col, p.name)
       end
       node.close_line = close.line
       p.depth = p.depth - 1
       return node
     end
     if seen_else then
-      return nil, refuse(p, close.line, close.col, "{{else}} after {{else}}")
+      return nil, Failure.at("{{else}} after {{else}}", close.line, close.col, p.name)
     end
     local second = close.tokens[2]
     if second == nil then
@@ -402,9 +404,8 @@ local function block(p: Parser, open: types.Item): (types.Node) | (nil, Failure)
       end
       cond = next_cond
     else
-      return nil, refuse(p, second.line, second.col,
-        if kind ~= "if" then "{{else}} in a {{" .. kind .. "}} takes nothing: nest an {{if}}" else
-          "{{else}} takes nothing, or 'if' and a condition" end)
+      return nil, Failure.at(if kind ~= "if" then "{{else}} in a {{" .. kind .. "}} takes nothing: nest an {{if}}" else
+        "{{else}} takes nothing, or 'if' and a condition" end, second.line, second.col, p.name)
     end
     arm = close
   end
@@ -425,10 +426,11 @@ nodes = function(p: Parser): ({types.Node}) | (nil, Failure)
       if word == "else" or word == "end" then
         return out
       elseif p.inline and (word == "define" or word == "type" or word == "mode" or word == "use") then
-        return nil, refuse(p, item.line, item.col, INLINE_HEADER)
+        return nil, Failure.at(INLINE_HEADER, item.line, item.col, p.name)
       elseif word == "define" then
         if p.depth > 0 then
-          return nil, refuse(p, item.line, item.col, "{{define}} stands at the top level, after the body, in no block")
+          return nil, Failure.at("{{define}} stands at the top level, after the body, in no block",
+            item.line, item.col, p.name)
         end
         return out
       elseif word == "if" or word == "range" or word == "with" then
@@ -438,16 +440,15 @@ nodes = function(p: Parser): ({types.Node}) | (nil, Failure)
         end
         out[#out + 1] = node
       elseif word == "type" or word == "mode" or word == "use" then
-        return nil, refuse(p, item.line, item.col, if word == "type" then
+        return nil, Failure.at(if word == "type" then
           "{{type}} must be the first action" else "{{" .. word .. "}} must directly follow {{type}}" ..
-            (if word == "use" then " or {{mode}}" else "" end) end)
+            (if word == "use" then " or {{mode}}" else "" end) end, item.line, item.col, p.name)
       elseif first_token ~= nil and first_token.kind == "string" then
         local literal = first_token
         local extra = item.tokens[2]
         if extra ~= nil then
-          return nil, refuse(p, extra.line, extra.col,
-            "a string stands alone in its action: {{\"...\"}} writes its bytes and takes nothing after them" ..
-              trim_hint(extra))
+          return nil, Failure.at("a string stands alone in its action: {{\"...\"}} writes its bytes and takes nothing after them" ..
+              trim_hint(extra), extra.line, extra.col, p.name)
         end
         -- An empty string writes nothing: no node, as the lexer makes none
         -- for an empty run of text. The text's first byte stands just past
@@ -489,13 +490,13 @@ local function declaration(p: Parser, item: types.Item): (Declared) | (nil, Fail
   local tokens = item.tokens
   local name, from, path = tokens[2], tokens[3], tokens[4]
   if #tokens ~= 4 or name == nil or from == nil or path == nil or from.kind ~= "word" or from.value ~= "from" then
-    return nil, refuse(p, item.line, item.col, "write {{type Name from import.path}}")
+    return nil, Failure.at("write {{type Name from import.path}}", item.line, item.col, p.name)
   end
   if name.kind ~= "word" or not name.value:find("^[%a_][%w_]*$") or types.keywords[name.value] == true then
-    return nil, refuse(p, name.line, name.col, "'" .. name.value .. "' is not a type name")
+    return nil, Failure.at("'" .. name.value .. "' is not a type name", name.line, name.col, p.name)
   end
   if path.kind ~= "word" or not dotted(path.value, 1) then
-    return nil, refuse(p, path.line, path.col, "'" .. path.value .. "' is not an import path")
+    return nil, Failure.at("'" .. path.value .. "' is not an import path", path.line, path.col, p.name)
   end
   return { name = name.value, import_path = path.value }
 end
@@ -510,18 +511,20 @@ local function definitions(p: Parser): ({types.Define}) | (nil, Failure)
     local tokens = open.tokens
     local name, type_name = tokens[2], tokens[3]
     if #tokens ~= 3 or name == nil or type_name == nil or name.kind ~= "word" or type_name.kind ~= "word" then
-      return nil, refuse(p, open.line, open.col, "write {{define name Type}}, Type a record of the {{type}}'s module")
+      return nil, Failure.at("write {{define name Type}}, Type a record of the {{type}}'s module",
+        open.line, open.col, p.name)
     end
     if not name.value:find("^[%a_][%w_]*$") or types.keywords[name.value] == true or name.value == "render" or
         name.value:sub(1, 2) == "__" then
-      return nil, refuse(p, name.line, name.col, "'" .. name.value .. "' is not a name for a {{define}}: write an " ..
-          "identifier other than render, which the module exports for the body, that starts with no __")
+      return nil, Failure.at("'" .. name.value .. "' is not a name for a {{define}}: write an " ..
+          "identifier other than render, which the module exports for the body, that starts with no __",
+        name.line, name.col, p.name)
     end
     if seen[name.value] == true then
-      return nil, refuse(p, name.line, name.col, "'" .. name.value .. "' is defined twice")
+      return nil, Failure.at("'" .. name.value .. "' is defined twice", name.line, name.col, p.name)
     end
     if not type_name.value:find("^[%a_][%w_]*$") or types.keywords[type_name.value] == true then
-      return nil, refuse(p, type_name.line, type_name.col, "'" .. type_name.value .. "' is not a type name")
+      return nil, Failure.at("'" .. type_name.value .. "' is not a type name", type_name.line, type_name.col, p.name)
     end
     seen[name.value] = true
     p.pos = p.pos + 1
@@ -531,13 +534,13 @@ local function definitions(p: Parser): ({types.Define}) | (nil, Failure)
     end
     local close = p.items[p.pos]
     if close == nil then
-      return nil, refuse(p, open.line, open.col, "{{define}} is never closed: missing {{end}}")
+      return nil, Failure.at("{{define}} is never closed: missing {{end}}", open.line, open.col, p.name)
     elseif keyword(close) ~= "end" then
-      return nil, refuse(p, close.line, close.col, "{{" .. keyword(close) .. "}} inside a {{define}}: " ..
+      return nil, Failure.at("{{" .. keyword(close) .. "}} inside a {{define}}: " ..
           (if keyword(close) == "define" then "close the one before with {{end}} first" else
-            "it has no block to belong to" end))
+            "it has no block to belong to" end), close.line, close.col, p.name)
     elseif #close.tokens ~= 1 then
-      return nil, refuse(p, close.line, close.col, "{{end}} takes nothing")
+      return nil, Failure.at("{{end}} takes nothing", close.line, close.col, p.name)
     end
     defines[#defines + 1] = { name = name.value, type_name = type_name.value, body = body, line = open.line,
       col = open.col, end_line = close.line, end_col = close.col }
@@ -561,8 +564,8 @@ local function called_defines(p: Parser, body: {types.Node}, defines: {types.Def
     if pipe == nil then return nil end
     for _, stage in ipairs(pipe.stages) do
       if stage.module_path == "" and named[stage.func] == nil then
-        return refuse(p, stage.line, stage.col, "'" .. stage.func .. "' names no {{define}} of this template, " ..
-            "and a function of a module is reached by its path, as module.path.func")
+        return Failure.at("'" .. stage.func .. "' names no {{define}} of this template, " ..
+            "and a function of a module is reached by its path, as module.path.func", stage.line, stage.col, p.name)
       end
     end
     return nil
@@ -611,7 +614,7 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
   if head == nil or not head.action or keyword(head) ~= "type" then
     local line = if head ~= nil then head.line else 1 end
     local col = if head ~= nil then head.col else 1 end
-    return nil, refuse(p, line, col, "a template starts with {{type Name from import.path}}")
+    return nil, Failure.at("a template starts with {{type Name from import.path}}", line, col, p.name)
   end
   local declared, terr = declaration(p, head)
   if declared == nil then
@@ -636,16 +639,16 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
     if word == "mode" then
       local value = decl.tokens[2]
       if #decl.tokens ~= 2 or value == nil or value.kind ~= "word" or (value.value ~= "html" and value.value ~= "text") then
-        return nil, refuse(p, decl.line, decl.col, "write {{mode html}} or {{mode text}}")
+        return nil, Failure.at("write {{mode html}} or {{mode text}}", decl.line, decl.col, p.name)
       elseif seen_mode then
-        return nil, refuse(p, decl.line, decl.col, "{{mode}} is given once")
+        return nil, Failure.at("{{mode}} is given once", decl.line, decl.col, p.name)
       end
       seen_mode = true
       mode = if value.value == "text" then "text" else "html" end
     elseif word == "use" then
       local value = decl.tokens[2]
       if #decl.tokens ~= 2 or value == nil or value.kind ~= "word" or not value.value:find("^[%a][%w_]*$") then
-        return nil, refuse(p, decl.line, decl.col, "write {{use name}}, as {{use htmx}}")
+        return nil, Failure.at("write {{use name}}, as {{use htmx}}", decl.line, decl.col, p.name)
       end
       if registry[value.value] == nil then
         local names: mut {string} = {}
@@ -653,10 +656,10 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
           names[#names + 1] = dialect
         end
         table.sort(names)
-        return nil, refuse(p, value.line, value.col, "unknown dialect '" .. value.value .. "' (known: " ..
-            table.concat(names, ", ") .. ")")
+        return nil, Failure.at("unknown dialect '" .. value.value .. "' (known: " ..
+            table.concat(names, ", ") .. ")", value.line, value.col, p.name)
       elseif uses[value.value] == true then
-        return nil, refuse(p, decl.line, decl.col, "{{use " .. value.value .. "}} is given once")
+        return nil, Failure.at("{{use " .. value.value .. "}} is given once", decl.line, decl.col, p.name)
       end
       uses[value.value] = true
       dialects[#dialects + 1] = value.value
@@ -667,7 +670,8 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
     p.pos = at + 1
   end
   if mode == "text" and first_use ~= nil then
-    return nil, refuse(p, first_use.line, first_use.col, "a text template has no attributes: {{use}} is for an html template")
+    return nil, Failure.at("a text template has no attributes: {{use}} is for an html template",
+      first_use.line, first_use.col, p.name)
   end
   local body, berr = nodes(p)
   if body == nil then
@@ -687,10 +691,11 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
   local stray = p.items[p.pos]
   if stray ~= nil then
     if #defines > 0 and (not stray.action or (keyword(stray) ~= "else" and keyword(stray) ~= "end")) then
-      return nil, refuse(p, stray.line, stray.col, (if stray.action then "an action" else "text" end) ..
-          " after a {{define}}: after the first, only blank text and other {{define}}s follow")
+      return nil, Failure.at((if stray.action then "an action" else "text" end) ..
+          " after a {{define}}: after the first, only blank text and other {{define}}s follow",
+        stray.line, stray.col, p.name)
     end
-    return nil, refuse(p, stray.line, stray.col, "{{" .. keyword(stray) .. "}} without a block to close")
+    return nil, Failure.at("{{" .. keyword(stray) .. "}} without a block to close", stray.line, stray.col, p.name)
   end
   local called = called_defines(p, body, defines)
   if called ~= nil then
@@ -715,7 +720,7 @@ function Parse.inline(src: string, name: string): (types.Template) | (nil, Failu
   end
   local stray = p.items[p.pos]
   if stray ~= nil then
-    return nil, refuse(p, stray.line, stray.col, "{{" .. keyword(stray) .. "}} without a block to close")
+    return nil, Failure.at("{{" .. keyword(stray) .. "}} without a block to close", stray.line, stray.col, p.name)
   end
   local called = called_defines(p, body, {})
   if called ~= nil then

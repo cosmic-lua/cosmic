@@ -369,9 +369,7 @@ end
 --- What a function of this module returns when it refuses what it
 --- read or was asked: nil and a Failure of `why` under the module's
 --- name. A failure it met (a read's, a write's) is passed on as it is.
-local function refuse(why: string, path?: string): nil, Failure
-  return nil, Failure.new("git: " .. why, path)
-end
+local refuse <const> = Failure.refuser("git")
 
 local ZERO_OID <const> = string.rep("0", 40)
 --- The most deltas one object may stand on: git's own default depth is

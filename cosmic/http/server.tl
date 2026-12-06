@@ -30,15 +30,6 @@ local type Tls = require("cosmic.tls")
 local errors = require("cosmic.internal.errors")
 local wire = require("cosmic.http.wire")
 
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 local record Server
   --- One request [`Server.serve`] hands its handler. Its head is read
   --- whole; its body is not read yet.
@@ -394,7 +385,7 @@ local class Timed is Stream.Reader
     local deadline = self.deadline
     if deadline ~= nil then
       local left = deadline - Clock.monotonic_ns()
-      if left <= 0 then return nil, failure_of(Poll.TIMEOUT) end
+      if left <= 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
       if wait == nil or left < wait then wait = left end -- checked: compare_disjoint
     end
     self.conn:set_timeout(wait)

@@ -77,11 +77,6 @@ local function trimmed_end(text: string): string
   return text:sub(1, at)
 end
 
---- `name:line:col: reason`.
-local function refuse(name: string, line: integer, col: integer, reason: string): Failure
-  return Failure.at(reason, line, col, name)
-end
-
 --- Reads the string whose opening `"` is at `cur`, moving `cur` past its
 --- closing one: its value, or nil and the reason it is refused.
 local function quoted(src: string, cur: Cursor, name: string): (string) | (nil, Failure)
@@ -91,11 +86,11 @@ local function quoted(src: string, cur: Cursor, name: string): (string) | (nil, 
   while true do
     local stop = src:find('[\\"\n]', at)
     if stop == nil or (stop == #src and src:byte(stop) == 92) then
-      return nil, refuse(name, cur.line, col, "unterminated string: no closing \"")
+      return nil, Failure.at("unterminated string: no closing \"", cur.line, col, name)
     end
     local b = src:byte(stop)
     if b == 10 or (b == 92 and src:byte(stop + 1) == 10) then
-      return nil, refuse(name, cur.line, col, "unterminated string: a newline before its closing \"")
+      return nil, Failure.at("unterminated string: a newline before its closing \"", cur.line, col, name)
     end
     out[#out + 1] = src:sub(at, stop - 1)
     if b == 34 then
@@ -104,8 +99,8 @@ local function quoted(src: string, cur: Cursor, name: string): (string) | (nil, 
     end
     local escaped = src:sub(stop + 1, stop + 1)
     if escaped ~= '"' and escaped ~= "\\" then
-      return nil, refuse(name, cur.line, stop - cur.start + 1,
-        "unknown escape '\\" .. escaped .. "' in a string: only \\\" and \\\\ are escapes")
+      return nil, Failure.at("unknown escape '\\" .. escaped .. "' in a string: only \\\" and \\\\ are escapes",
+        cur.line, stop - cur.start + 1, name)
     end
     out[#out + 1] = escaped
     at = stop + 2
@@ -169,7 +164,7 @@ local function words(src: string, cur: Cursor, tokens: mut {types.Token}, name: 
       cur.pos = stop
     end
   end
-  return nil, refuse(name, open_line, open_col, "unterminated action: no closing }}")
+  return nil, Failure.at("unterminated action: no closing }}", open_line, open_col, name)
 end
 
 local record Lex
