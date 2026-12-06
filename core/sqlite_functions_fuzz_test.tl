@@ -237,7 +237,9 @@ local function fuzz_ieee754_is_total_and_round_trips(): Fuzz.Target
     name = "sqlite ieee754 total",
     gen = function(src: Fuzz.Source): string
       local eight: mut {string} = {}
-      for i = 1, 8 do eight[i] = string.char(src:int(0, 255)) end
+      for i = 1, 8 do
+        eight[i] = string.char(src:int(0, 255))
+      end
       local edges = { 0, 1, -1, 52, 53, 1023, 1024, 1074, 1075, 2000, -1074, -1075, -2000, 10001 }
       local e = src:int(0, 1) == 0 and Fuzz.pick(src, edges) or src:int(-3000, 3000) -- checked: and_ternary
       local m = if src:int(0, 2) == 0 then src:int(-8, 8)
@@ -514,7 +516,9 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
           "UPDATE b_parent SET parentnode = ?1 WHERE nodeno = ?2" end,
           { { integer = pick % 7 - 2 }, { integer = nodeno } }
       elseif damage == "wide" then
-        local cells, padding = 4096 + pick % 61440, 1000 + (pick >> 16) % 19000
+        -- 4096 cells or more read each node 4096 times or more where a check reads one more than once: minutes. More
+        -- (up to 65535 once) cost seconds a run, past a loaded host's 10 s, and found nothing more.
+        local cells, padding = 4096 + pick % 12288, 1000 + (pick >> 16) % 4000
         -- The root's cells point at itself, or each at its own row: node
         -- numbers 2^32 apart, or multiples of the inverse of the golden
         -- ratio multiplier mod 2^64, which that hash sends to one slot.

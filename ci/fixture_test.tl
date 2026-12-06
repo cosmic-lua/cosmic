@@ -7,16 +7,16 @@ local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "system" } }
 
--- The bound leaves the shell time to print on a slow or loaded runner;
--- the elapsed check, well short of the `sleep` and of the 30 s a test
--- of ci gets (ci.yml's "check the pinned CI driver" sets no
--- COSMIC_TEST_TIMEOUT), shows the bound is what ended the child.
+-- The bound, 2 s, leaves the shell time to print on a slow or loaded
+-- runner, and the test, which waits it out, well inside its own 10 s
+-- (macos-aarch64 ran a 5 s bound past them, loaded); the elapsed check,
+-- well short of the `sleep`, shows the bound is what ended the child.
 local function test_child_timeout_retains_diagnostics(tmp: string)
   local diagnostics = tmp .. "/timeout-logs"
   local started = Clock.monotonic_ns()
   local called, failure = pcall(Fixture.run, "timeout",
     { "/bin/sh", "-c", "printf 'before timeout\\n'; exec sleep 60" },
-    tmp, diagnostics, nil, Clock.seconds(5))
+    tmp, diagnostics, nil, Clock.seconds(2))
   local elapsed = Clock.monotonic_ns() - started
   assert(not called and elapsed < Clock.seconds(25),
     "fixture timeout did not remain bounded")

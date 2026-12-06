@@ -410,8 +410,12 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
   Fixture.contains(ended.out, ": signal")
   lacks(ended.out, "was ended while")
   -- A job ended while the build runs (the driver killed under it) has the
-  -- end of what the build said printed by the failures step.
-  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\necho 'compiling still'\nkill -KILL $PPID\nsleep 1\n", 493)
+  -- end of what the build said printed by the failures step. The build
+  -- ends at once after: the kill is pending on the driver before the build
+  -- exits, so the driver never sees it end, and a build that slept on
+  -- outlived the test, whose worker then retired as one that left a
+  -- process running.
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\necho 'compiling still'\nkill -KILL $PPID\n", 493)
   local cut_temp = tmp .. "/cut-temp"
   assert(Fs.mkdirs(cut_temp))
   local cut = context(fake, cut_temp, { TARGET = "x86_64-linux-musl" })
@@ -1953,6 +1957,25 @@ local function test_a_leg_is_given_the_requirements_it_promises()
   local chosen: {string:string} = { COSMIC_WORKER = "linux-x86_64", COSMIC_TEST_PROMISES = "proc" }
   chosen = Orchestration.promise(chosen)
   assert(chosen["COSMIC_TEST_PROMISES"] == "proc" and chosen["COSMIC_TEST_LEG"] == nil)
+end
+
+--- A suite on a slow leg is given the leg's slowdown, which multiplies each test's limit; the reference leg, the
+--- checked ones (their own limit) and a worker that is no leg's are given none, and a slowdown the caller set is
+--- left alone.
+local function test_a_slow_leg_is_given_its_slowdown()
+  local Orchestration = require("ci.orchestration")
+  for _, worker in ipairs({ "macos-aarch64", "linux-aarch64" }) do
+    local slowed = Orchestration.slowdown({ COSMIC_WORKER = worker })
+    assert(slowed["COSMIC_TEST_SLOWDOWN"] == "3", worker)
+  end
+  for _, worker in ipairs({ "linux-x86_64", "alpine-x86_64", "linux-x86_64-checked", "provenance", "" }) do
+    local plain = Orchestration.slowdown({ COSMIC_WORKER = worker })
+    assert(plain["COSMIC_TEST_SLOWDOWN"] == nil, worker)
+  end
+  local chosen = Orchestration.slowdown({ COSMIC_WORKER = "macos-aarch64", COSMIC_TEST_SLOWDOWN = "5" })
+  assert(chosen["COSMIC_TEST_SLOWDOWN"] == "5")
+  local suite = Orchestration.suite_run({ COSMIC_WORKER = "linux-aarch64" })
+  assert(suite.env["COSMIC_TEST_SLOWDOWN"] == "3")
 end
 
 --- A fixture runner is given its leg's promises as a candidate

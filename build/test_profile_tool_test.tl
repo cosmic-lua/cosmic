@@ -43,6 +43,9 @@ local function invoke(root: string, output: string, words: {string}): (integer, 
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_PROFILE_HZ"] = "2000"
+  -- The nested run's test, profiled, on the checked core took past the default 10 s on a loaded runner; this test's
+  -- own bound (below) is what ends a hung one.
+  env["COSMIC_TEST_TIMEOUT"] = "90"
   env["TMPDIR"] = Fs.dirname(output)
   local started = Test.cosmic(words, {
     cwd = root, env = env, stdout = fd, stderr = fd,
