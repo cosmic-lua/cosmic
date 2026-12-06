@@ -70,8 +70,16 @@ local record Tests
   plain: function(ctx: Ctx, t: Type): boolean
   --- Whether the call of `callee` (nil for a method call) names a function of the standard library that runs code of the
   --- program only through a value or a function it is given: `tostring`, `tonumber`, `select`, `rawlen`, `print`, `string.*`,
-  --- `math.*`, `utf8.*`, `table.concat` and `table.unpack`. A name a program declares is never one.
+  --- `math.*`, `utf8.*`, `table.concat` and `table.unpack`, and the walkers of a table ([`Tests.table_walker`]). A name
+  --- a program declares is never one.
   inert_callee: function(callee: Ast.Exp?): boolean
+  --- Whether the call of `callee` names `ipairs`, `pairs` or `table.insert` of the library: given a table with no
+  --- metatable (an array or a map), each runs no code of the program, whatever the table holds, and none takes a key
+  --- out. `ipairs` and `pairs` return C iterators (`ipairs`'s own and `next`) that read it; `table.insert` adds an
+  --- element and moves those after it up, so the table keeps every key it had. An array or a map has no metatable:
+  --- `setmetatable_call` refuses `setmetatable`, and a weak map's has `__mode` alone. core/surface.c names them, and the
+  --- iterators, to the VM as running no pending finalizer.
+  table_walker: function(callee: Ast.Exp?): boolean
   --- Whether the code of `node` holds a call that is not inert (the `inert` of the context, set where the call is checked).
   --- It reads the tree with a list, so that a chain of any depth is read without recursion.
   has_call: function(ctx: Ctx, node: Ast.Node): boolean
@@ -561,11 +569,22 @@ function Tests.inert_callee(callee: Ast.Exp?): boolean
   elseif (callee.kind == "Name") then
     local name = callee.text
     return callee.binding == nil and (name == "tostring" or name == "tonumber" or name == "select" or name == "rawlen" or
-      name == "print")
+      name == "print") or Tests.table_walker(callee)
   elseif (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.binding == nil then
     local library = callee.object.text
     return library == "string" or library == "math" or library == "utf8" or
-      (library == "table" and (callee.name == "concat" or callee.name == "unpack"))
+      (library == "table" and (callee.name == "concat" or callee.name == "unpack")) or Tests.table_walker(callee)
+  end
+  return false
+end
+
+function Tests.table_walker(callee: Ast.Exp?): boolean
+  if callee == nil then
+    return false
+  elseif (callee.kind == "Name") then
+    return callee.binding == nil and (callee.text == "ipairs" or callee.text == "pairs")
+  elseif (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.binding == nil then
+    return callee.object.text == "table" and callee.name == "insert"
   end
   return false
 end

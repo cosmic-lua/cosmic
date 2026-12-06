@@ -141,6 +141,17 @@ local record Grow
   arrays: {integer: boolean}
 end
 
+--- What stopped a numeric loop over `#t` from counting the keys of `t` ([`Writes.length_breaker`]).
+local record Lost
+  --- The id of the binding of the loop's index.
+  var: integer
+  --- The local `t`.
+  object: Ast.Exp
+  --- The first code of the body found that may change `t` or the index: a call, a comparison, a generic `for`, a
+  --- `<close>` local or an assignment.
+  node: Ast.Node
+end
+
 --- A loop being walked: where its `break`s and `continue`s leave from.
 local record Loop
   --- The states at the `break`s, met: nil where none.
@@ -153,6 +164,9 @@ local record Loop
   grow: Grow?
   --- What the loop knows of the keys around its index, where it counts keys of an array by 1.
   span: Span?
+  --- Where the loop has the form of one that counts the keys of an array but its body may change the array: what stopped
+  --- the proof, which the hint of a read at its index names.
+  lost?: Lost
 end
 
 --- A call that tests a value: the argument it narrows, and the type it takes it to ([`Types.Narrows`]).
@@ -431,6 +445,7 @@ local record Context
   type Span = Span
   type Grow = Grow
   type Loop = Loop
+  type Lost = Lost
   type Guarded = Guarded
   type Edges = Edges
   type TieSlot = TieSlot
