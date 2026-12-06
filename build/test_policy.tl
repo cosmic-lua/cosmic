@@ -208,6 +208,14 @@ end
 function test_policy.held(policy: Sandbox.Policy): string
   local merged, why = Sandbox.union(policy)
   if merged == nil then return tostring(why) end
+  return test_policy.held_merged(merged)
+end
+
+--- [`test_policy.held`] of a policy [`Sandbox.union`] has merged already: the runner merges a worker's policy once
+--- for this and [`test_policy.runs_merged`] both.
+--- @param merged the policy of a worker as [`Sandbox.union`] returned it: an unmerged one's profiles are not counted
+--- @return why, "" for nothing
+function test_policy.held_merged(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local file = false
   for _, kind in ipairs(merged.isolate or {}) do
@@ -231,11 +239,18 @@ end
 function test_policy.runs(policy: Sandbox.Policy): {string}?, string
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, tostring(why) end
+  return test_policy.runs_merged(merged), ""
+end
+
+--- [`test_policy.runs`] of a policy [`Sandbox.union`] has merged already.
+--- @param merged the merged policy of a worker
+--- @return the paths, in the merged policy's order
+function test_policy.runs_merged(merged: Sandbox.Policy): {string}
   local out: mut {string} = {}
   for _, grant in ipairs(Sandbox.paths(merged)) do
     if grant.letters:find("x", 1, true) then out[#out + 1] = grant.path end
   end
-  return out, ""
+  return out
 end
 
 return test_policy

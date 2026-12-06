@@ -2137,7 +2137,8 @@ local function validate(argv: {string}, opts: Options)
     error("child: opts is required, with timeout_ns: a limit, or Child.FOREVER for none", 3)
   end
   for i, value in ipairs(argv) do
-    without_nul(value, "argv[" .. tostring(i) .. "]")
+    -- The name is spelled only for a word that holds a NUL: a runner starts thousands of children.
+    if value:find("\0", 1, true) then without_nul(value, "argv[" .. tostring(i) .. "]") end
   end
   local cwd = opts.cwd
   if cwd == "" then

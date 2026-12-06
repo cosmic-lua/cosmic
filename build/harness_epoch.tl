@@ -101,10 +101,10 @@ harness_epoch.library = {
   ["cosmic.project"] = "`build.paths` asks its `directory` where a project's build " ..
     "directory is, where the worker finds its tree's and builds its own",
   ["cosmic.sandbox"] = "`merge` resolves a policy's profiles into the grants a worker " ..
-    "is held to (`build.test_policy`'s `runs`); held alone, what it requires is not walked",
+    "is held to (`build.test_key`'s `police`); held alone, what it requires is not walked",
   ["cosmic.sandbox.policy"] = "the policy layer cosmic.sandbox answers under its own " ..
     "name: its `merge` and the profiles it joins decide the grants a worker is held to " ..
-    "(`build.test_policy`'s `runs`); held alone, what it requires is not walked",
+    "(`build.test_key`'s `police`); held alone, what it requires is not walked",
   -- Kept, though an edit to it moves every key: the harness reads rows
   -- through its typed row accessors (`text`, `blob`) and binds through
   -- its checked values, in some 90 places across build.test_key,
