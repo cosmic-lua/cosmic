@@ -40,6 +40,13 @@ local record HeldRun
     cwd?: string
     --- Its environment, exactly; this process's where nil.
     env?: {string: string}
+    --- Called at each turn of the run's loop: where a standard stream is a terminal, what it returns is written to the
+    --- terminal beside the program's output ([`TermRelay.Terminal`] `tick`); where none is, it is called every 20 ms
+    --- while the program runs, and what it returns is dropped, there being no terminal to speak to. Nil for none.
+    tick?: function(): string
+    --- False to start the program's pty with canonical input and echo off, keys reaching it at once
+    --- ([`TermRelay.Terminal`] `cooked`); a terminal's run only.
+    cooked?: boolean
   end
 end
 
@@ -158,7 +165,8 @@ function HeldRun.run(argv: {string}, opts: HeldRun.Options): (Child.Result) | (n
   local options: Child.Options = { policy = opts.policy, cwd = opts.cwd, env = opts.env, timeout_ns = Child.FOREVER,
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
   if sys.isatty(0) or sys.isatty(1) or sys.isatty(2) then
-    local result, trouble = TermRelay.run(argv, options)
+    local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, tick = opts.tick,
+      cooked = opts.cooked })
     unplumb(plumbing)
     if result == nil then return nil, Failure.new("held run: start: " .. trouble) end
     return result
@@ -183,6 +191,8 @@ function HeldRun.run(argv: {string}, opts: HeldRun.Options): (Child.Result) | (n
       result = state.result
       break
     end
+    local tick = opts.tick
+    if tick ~= nil then local _ = tick() end
     local taken = if guard ~= nil then guard:take() else 0 end
     if taken ~= 0 then local _, _ = handle:stop(taken) end
     local _, _ = sys.nanosleep(POLL_NS)
