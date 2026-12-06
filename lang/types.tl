@@ -447,8 +447,6 @@ local record Types
     --- decodes are open.
     mut depth: integer
     mut transactions: integer
-    --- How many of the types are dead, forgotten by [`Types.forget`] and counted still: their ids are not given again.
-    mut dead: integer
 
     integer: Type
     number: Type
@@ -523,6 +521,18 @@ local record Types
   --- forgotten one is dead, and a constructor refuses it as a type of another store. The ids of the types forgotten are not
   --- given again, so a judge's memory of them is unreachable and no more. Raises while a decode is open.
   forget: function(store: Store, decls: {Decl})
+
+  --- What [`Types.held`] counts.
+  record Held
+    live: integer
+    dead: integer
+  end
+
+  --- How many types the store holds still: those it owns (live), and those [`Types.forget`] took out that something else
+  --- keeps from the collector, or that it has not yet swept (dead). The store holds its types weakly, so a type nothing
+  --- keeps is in neither count once it is collected. A store layered on another counts only its own types. Reads each
+  --- type held, as [`Types.forget`] does.
+  held: function(store: Store): Held
 
   --- The types `t` is made of, in the order its text writes them: the arguments of a named type,
   --- the element, key and value of a collection, the members of a union, and for a function the
@@ -1721,6 +1731,20 @@ local function set_arity(store: Store, decl: Decl, arity: integer)
   decl.arity = arity
 end
 
+function Types.held(self: Store): Types.Held
+  local live, dead = 0, 0
+  for id, t in pairs(self.types) do
+    if id > #ATOMS then
+      if t.owner == self.owner then
+        live = live + 1
+      else
+        dead = dead + 1
+      end
+    end
+  end
+  return { live = live, dead = dead }
+end
+
 function Types.forget(self: Store, decls: {Decl})
   if self.transactions > 0 then
     error("types: a decode is open", 2)
@@ -1764,12 +1788,21 @@ function Types.forget(self: Store, decls: {Decl})
       end
     end
   end
-  -- A type is made after its parts, so one pass in the order of the ids finds every type that names a declaration.
+  -- A type is made after its parts, so one pass in the order of the ids finds every type that names a declaration. The
+  -- store holds its types weakly: the pass reads the ids held, not every id ever given, so an edit's cost follows what
+  -- is live.
+  local ids: mut {integer} = {}
+  for id, t in pairs(self.types) do
+    if id > #ATOMS and t.owner == self.owner then
+      ids[#ids + 1] = id
+    end
+  end
+  table.sort(ids)
   local gone: mut {integer: boolean} = {}
   local forgotten: mut {Type} = {}
-  for id = #ATOMS + 1, self.count do
+  for _, id in ipairs(ids) do
     local t = self.types[id]
-    if t ~= nil and t.owner == self.owner then
+    if t ~= nil then
       local names = t.tag == "named" and dead[t.decl] == true
       if not names then
         for _, part in ipairs(Types.parts(t)) do
@@ -1785,7 +1818,6 @@ function Types.forget(self: Store, decls: {Decl})
       end
     end
   end
-  self.dead = self.dead + #forgotten
   for _, t in ipairs(forgotten) do
     self.interned[render(t, id_text)] = nil
     set_owner(t, 0)
@@ -2943,7 +2975,7 @@ function Types.new(loader?: Loader): Store
   local store: Made = {
     owner = counter.stores, base = 0, under = nil, count = #ATOMS, types = types, interned = interned, declared = {}, list = {},
     atoms = atoms, loader = loader, pending = {}, journal = {}, building = {}, building_order = {}, depth = 0,
-    transactions = 0, dead = 0,
+    transactions = 0,
     integer = assert(atoms["integer"]), number = assert(atoms["number"]), string = assert(atoms["string"]),
     boolean = assert(atoms["boolean"]),
     never = assert(atoms["never"]), any = assert(atoms["any"]), invalid = assert(atoms["invalid"]),
@@ -2968,7 +3000,7 @@ function Types.layer(base: Store): Store
   local store: Made = {
     owner = counter.stores, base = base.owner, under = base, count = base.count, types = types, interned = interned,
     declared = declared, list = {}, atoms = base.atoms, loader = base.loader, pending = {}, journal = {}, building = {},
-    building_order = {}, depth = 0, transactions = 0, dead = 0,
+    building_order = {}, depth = 0, transactions = 0,
     integer = base.integer, number = base.number, string = base.string, boolean = base.boolean, never = base.never,
     any = base.any, invalid = base.invalid,
   }
