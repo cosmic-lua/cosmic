@@ -522,6 +522,14 @@ function Calls.shown(ctx: Ctx, declared: Fn, t: Type): string
 end
 
 function Calls.note_plain(ctx: Ctx, node: Ast.Node, recv: Type?, types: {Type}, tail: Type?, lists: {Alt}?)
+  -- `ipairs`, `pairs` and `table.insert` call nothing they are given: a table with no metatable is enough
+  -- ([`Tests.table_walker`]).
+  local first = types[1]
+  if lists == nil and recv == nil and (node.kind == "Call") and Tests.table_walker(node.callee) and first ~= nil and
+      (first.tag == "array" or first.tag == "map") then
+    ctx.inert[base_of(node).id] = true
+    return
+  end
   if lists ~= nil or (recv ~= nil and recv ~= ctx.store.string) or (tail ~= nil and not Tests.plain(ctx, tail)) then
     return
   end

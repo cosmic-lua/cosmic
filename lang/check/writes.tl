@@ -204,9 +204,11 @@ end
 --- revisited if any of the three is relaxed; lang/check_test.tl pins them beside the loop tests. [`Writes.length_limit`]
 --- also relies on `math.min` taking only `Numeric` values (lang/stdlib.d.tl), so that its comparisons call no `__lt`.
 ---
---- With `pending`, a call that is no [`Writes.scalar_math`] is not refused here but put in `pending`: whether it runs code
---- of the program depends on the types of what it is given, which the walk of the body finds (`ctx.inert`, set where
---- the call is checked). The caller walks the body quietly with the proof and keeps the proof only if each call there
+--- With `pending`, a call that is no [`Writes.scalar_math`], and a comparison that is no [`Writes.plain_compare`], is not
+--- refused here but put in `pending`: whether it runs code of the program depends on the types of what it is given, which
+--- the walk of the body finds (`ctx.inert`, set where the call is checked, and `ctx.runs`, where the comparison is). So
+--- does the call of `ipairs` or `pairs` that a generic `for` loops over ([`Writes.walks_table`]): where it is inert, the
+--- C iterator it returns runs no code of the program either. The caller walks the body quietly with the proof and keeps the proof only if each call there
 --- was inert (lang/check/init.tl's `for_numeric` and `if_statement`).
 function Writes.scalar_math(call: Ast.Call, var: integer): boolean
   local callee = call.callee
@@ -254,51 +256,79 @@ function Writes.scalar(e: Ast.Exp, var: integer): boolean
   return at.kind == "Integer" or at.kind == "Float" or at.kind == "String" or at.kind == "Boolean"
 end
 
+--- Whether the generic `for` `s` loops over one call of `ipairs` or `pairs` of the library, with one argument: where that
+--- call is inert ([`Tests.table_walker`]), so is each call of the iterator it returns.
+function Writes.walks_table(s: Ast.ForIn): boolean
+  local only = s.iterators[1]
+  if #s.iterators ~= 1 or only == nil then
+    return false
+  end
+  local call = peel(only)
+  if call.kind ~= "Call" or #call.args ~= 1 then
+    return false
+  end
+  local callee = peel(call.callee)
+  return callee.kind == "Name" and callee.binding == nil and (callee.text == "ipairs" or callee.text == "pairs")
+end
+
 function Writes.keeps_length(body: Ast.Node, array: integer, var: integer, pending?: mut {Ast.Node}): boolean
+  return Writes.length_breaker(body, array, var, pending) == nil
+end
+
+--- A node of `body` that [`Writes.keeps_length`] finds may change the length of the array held by the local `array` or
+--- assign `var`; nil where it finds none (calls and comparisons waiting in `pending` are not found here). With `whole`,
+--- it reads all of `body` and gives the earliest such node in the source, which the hint of a read the loop could not
+--- prove names; without, the first it meets.
+function Writes.length_breaker(body: Ast.Node, array: integer, var: integer, pending?: mut {Ast.Node}, whole?: boolean):
+    Ast.Node?
   -- A closure may not assign a local of its function, so a way the body may change the length is a mark in a list. The
   -- statements wait in a list too, so that a body of any depth is read without recursion.
-  local marks: mut {boolean} = {}
+  local marks: mut {Ast.Node} = {}
   local waiting: mut {Ast.Node} = { body }
   local function wait(child: Ast.Node)
     waiting[#waiting + 1] = child
   end
-  while #waiting > 0 and #marks == 0 do
+  while #waiting > 0 and (whole == true or #marks == 0) do
     local node = assert(waiting[#waiting])
     waiting[#waiting] = nil
-    if pending ~= nil and ((node.kind == "Call" and not Writes.scalar_math(node, var)) or (node.kind == "MethodCall")) then
-      -- Whether the call runs code of the program is known once its arguments are typed.
+    if pending ~= nil and ((node.kind == "Call" and not Writes.scalar_math(node, var)) or (node.kind == "MethodCall") or
+        ((node.kind == "Binary") and not Writes.plain_compare(node, var))) then
+      -- Whether the call or the comparison runs code of the program is known once its operands are typed.
       pending[#pending + 1] = node
+    elseif pending ~= nil and (node.kind == "ForIn") and Writes.walks_table(node) then
+      -- Its iterator is a C function that runs no code of the program where the call of `ipairs` or `pairs` is inert,
+      -- which waits in `pending` as a child of the loop.
     elseif (node.kind == "Call" and not Writes.scalar_math(node, var)) or (node.kind == "MethodCall") or (node.kind == "ForIn") or
         ((node.kind == "Binary") and not Writes.plain_compare(node, var)) then
-      marks[#marks + 1] = true
+      marks[#marks + 1] = node
     elseif (node.kind == "Local") then
       for _, binding in ipairs(node.bindings) do
         if binding.attr == "close" then
-          marks[#marks + 1] = true
+          marks[#marks + 1] = node
         end
       end
     elseif (node.kind == "Assign") then
       -- A target with no value of its own is given nil.
       if #node.values < #node.targets then
-        marks[#marks + 1] = true
+        marks[#marks + 1] = node
       end
       for i, target in ipairs(node.targets) do
         local value = node.values[i]
         if (target.kind == "Name") then
           -- `t = {}` is another table, and the index of the loop is not assigned.
           if target.binding == array or target.binding == var then
-            marks[#marks + 1] = true
+            marks[#marks + 1] = node
           end
         elseif (target.kind == "Index") then
           local object = peel(target.object)
           if value ~= nil and peel(value).kind == "Nil" then
             -- Any table may be the array under another name.
-            marks[#marks + 1] = true
+            marks[#marks + 1] = node
           elseif (object.kind == "Name") and object.binding == array then
             -- The write at the index of the loop overwrites; any other write may append or leave a hole.
             local key = peel(target.key)
             if not ((key.kind == "Name") and key.binding == var) then
-              marks[#marks + 1] = true
+              marks[#marks + 1] = node
             end
           end
         end
@@ -306,7 +336,13 @@ function Writes.keeps_length(body: Ast.Node, array: integer, var: integer, pendi
     end
     Ast.children(node, wait)
   end
-  return #marks == 0
+  local earliest: Ast.Node? = nil
+  for _, mark in ipairs(marks) do
+    if earliest == nil or mark.first < earliest.first then
+      earliest = mark
+    end
+  end
+  return earliest
 end
 
 --- The local `t` whose length the limit `to` of a numeric loop with the index `var` is at most, and the literal `b`
@@ -360,6 +396,37 @@ function Writes.length_limit(to: Ast.Exp, var: integer, pending?: mut {Ast.Node}
     end
   end
   return found, inner
+end
+
+--- The local `t` whose keys the numeric loop `s` counts by its form, whatever its body does: from a literal of 1 or more,
+--- with no step or a literal step of 1 or more, to a limit of at most `#t` ([`Writes.length_limit`]); nil for another form.
+--- The hint of a read the loop could not prove names what in the body stopped it ([`Writes.length_breaker`]).
+function Writes.counted_array(s: Ast.ForNum): Ast.Exp?
+  local from = peel(s.from)
+  local step = s.step
+  if not ((from.kind == "Integer") and from.value >= 1) then
+    return nil
+  elseif step ~= nil then
+    local given = peel(step)
+    if not ((given.kind == "Integer") and given.value >= 1) then
+      return nil
+    end
+  end
+  local object, slack = Writes.length_limit(s.to, s.var.id, nil)
+  if object == nil or not (object.kind == "Name") or object.binding == nil then
+    return nil
+  end
+  -- A step past 1 counts the keys only to the length itself ([`Writes.fill_of`]); a shorter limit only by 1
+  -- ([`Writes.span_of`]).
+  local unit = true
+  if step ~= nil then
+    local given = peel(step)
+    unit = given.kind == "Integer" and given.value == 1
+  end
+  if not unit and slack ~= 0 then
+    return nil
+  end
+  return object
 end
 
 --- What the numeric loop `s` knows of its index, if it counts the keys of an array: `for i = 1, #t do` (or a limit
@@ -527,7 +594,8 @@ end
 ---
 --- A body may call the functions of the standard library that run no code of the program, given plain values
 --- ([`Writes.keeps_length`] with `pending`): `print`, `tostring`, `string.*`, a string's methods and the rest of
---- [`Tests.inert_callee`].
+--- [`Tests.inert_callee`]; loop over `ipairs` or `pairs` of an array or a map and append with `table.insert`
+--- ([`Tests.table_walker`]); and compare numbers or strings.
 ---
 --- TODO: read the index of a loop whose body calls a function of the program, once the checker can show that no code the
 --- call runs names the array ([`Writes.unreachable`] shows it only for a local made `{}`): such a body keeps the read `T?`

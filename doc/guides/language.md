@@ -400,13 +400,17 @@ literal of 1 or more, steps by 1 or not at all, and runs to `#xs` of a local `xs
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
   `print`, `tostring`, `tonumber`, `select`, `rawlen`, `string.*`, `math.*`, `utf8.*`, `table.concat`,
   `table.unpack` and a string's methods run none when given strings, numbers, booleans, enums or arrays and maps of
-  them. A function or a class value may run code (a class's `__tostring` runs in `tostring`), so a call given one ends
-  it. So does any other call: a function the program declares, `table.insert`, `table.remove`, `pcall`, `ipairs`, or
-  a method of a record.
-- It compares with `<`, `<=`, `>` or `>=` only where one side is a literal, the loop variable, a unary operation or
-  an operation other than a comparison, `and` or `or`: a metamethod may run in `v > best`, but not in `v > 0`.
-- It has no `for ... in` loop and no `<close>` local. It assigns neither `xs` nor `i`, writes `xs` only at `xs[i]`,
-  writes nil to no table (any table may be `xs` under another name), and gives each target of an assignment a value.
+  them. `ipairs`, `pairs` and `table.insert` run none when given an array or a map, whatever it holds: `table.insert`
+  adds a key and takes none out. A function or a class value may run code (a class's `__tostring` runs in
+  `tostring`), so a call given one ends it. So does any other call: a function the program declares,
+  `table.remove`, `table.sort`, `pcall`, or a method of a record.
+- It compares with `<`, `<=`, `>` or `>=` only numbers or strings: a class's `__lt` may run in `a < b`.
+- It loops with `for ... in` only over `ipairs` or `pairs` of an array or a map, and has no `<close>` local. It
+  assigns neither `xs` nor `i`, writes `xs` only at `xs[i]`, writes nil to no table (any table may be `xs` under
+  another name), and gives each target of an assignment a value.
+
+Where the body stops the loop from counting, the error at a read of `xs[i]` names the earliest code in the body that may
+shorten `xs`, and its line.
 
 A function made in the body may run later, when `xs` is shorter, so a read inside one is still `T?`. `xs` is a name,
 not a field: `r.items` is not counted, so copy it to a local. `ipairs` gives a `T` as well.

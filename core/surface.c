@@ -623,8 +623,10 @@ LUA_API int lua_setinert (lua_State *L, int idx);
  * [`Tests.inert_callee`] and [`Tests.quiet_callee`]), so a Lua function's
  * call of one runs no pending finalizer, which a call of any other C
  * function does (patch/lua/31-finalizers-at-c-calls-run-call.txt). Every
- * function of `string`, `math` and `utf8`; `table.concat` and
- * `table.unpack`; the base functions below; and `print`, which writes
+ * function of `string`, `math` and `utf8`; `table.concat`,
+ * `table.unpack` and `table.insert`; the base functions below, and the
+ * iterators `ipairs` and `pairs` return (`ipairs`'s own and `next`,
+ * which a generic for calls at each step); and `print`, which writes
  * the strings of plain values (surface_print). `math.random` and
  * `math.randomseed` are closures, named by their C function. False when the VM's
  * list is full, which a new function of one of those libraries could
@@ -636,11 +638,12 @@ bool cosmic_surface_set_inert (lua_State *L, int idx) {
 static bool mark_inert (lua_State *L) {
   static const char *const base[] = {
     "assert", "must", "type", "tostring", "tonumber", "select", "rawlen",
+    "ipairs", "pairs", "next",
   };
   static const char *const libraries[] = {
     LUA_STRLIBNAME, LUA_MATHLIBNAME, LUA_UTF8LIBNAME,
   };
-  static const char *const table[] = {"concat", "unpack"};
+  static const char *const table[] = {"concat", "unpack", "insert"};
   bool full = false;
   for (size_t i = 0; i < sizeof base / sizeof base[0]; i++) {
     lua_getglobal(L, base[i]);
@@ -666,6 +669,13 @@ static bool mark_inert (lua_State *L) {
   lua_pushcfunction(L, surface_print);
   full |= !lua_setinert(L, -1);
   lua_pop(L, 1);
+  /* `ipairs`'s iterator is static to lbaselib.c: the first value it
+   * returns for an empty table. */
+  lua_getglobal(L, "ipairs");
+  lua_newtable(L);
+  lua_call(L, 1, 3);
+  full |= !lua_setinert(L, -3);
+  lua_pop(L, 3);
   return !full;
 }
 

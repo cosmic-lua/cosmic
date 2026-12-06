@@ -1502,9 +1502,9 @@ local function settle(v: Scopes.Var)
   local holding: mut {integer: boolean} = {}
   for i = 1, #loops do
     local loop = loops[i]
-    while loop ~= 0 and level[loop] > floor and holding[loop] ~= true do -- checked: nil_not_allowed*3
-      holding[loop] = true -- checked: nil_not_allowed
-      loop = assert(parent[loop]) -- checked: nil_not_allowed
+    while loop ~= 0 and level[loop] > floor and holding[loop] ~= true do -- checked: nil_not_allowed
+      holding[loop] = true
+      loop = assert(parent[loop])
     end
   end
   for _, c in ipairs(v.captures) do

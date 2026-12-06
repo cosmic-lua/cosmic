@@ -2,6 +2,7 @@
 
 local Ast = require("lang.ast")
 local Codes = require("lang.check_codes")
+local Lexer = require("lang.lexer")
 local Relation = require("lang.relation")
 local Types = require("lang.types")
 local Context = require("lang.check.context")
@@ -68,6 +69,35 @@ function Refusals.holds_boolean(ctx: Ctx, t: Type): boolean
 end
 local holds_boolean = Refusals.holds_boolean
 
+--- The loop around the read `xs[i]` whose index is `i`, of the form of one that counts the keys of `xs`, that its body
+--- stopped from counting them ([`Context.Lost`]), innermost first; nil for none.
+local function lost_loop(ctx: Ctx, xs: Ast.Name, i: Ast.Name): Context.Lost?
+  for k = #ctx.loops, 1, -1 do
+    local lost = assert(ctx.loops[k]).lost
+    local object = if lost ~= nil then peel(lost.object) else nil end
+    if lost ~= nil and object ~= nil and (object.kind == "Name") and object.binding ~= nil and
+        object.binding == xs.binding and lost.var == i.binding then
+      return lost
+    end
+  end
+  return nil
+end
+
+--- Why the code `node` in the body of a loop over `#xs` with the index `i` may shorten `xs` ([`Writes.length_breaker`]).
+local function lost_reason(node: Ast.Node, xs: string, i: string): string
+  if (node.kind == "Call") or (node.kind == "MethodCall") then
+    return "it calls a function that may run code of the program (one the program declares or the library's that may, " ..
+      "or one given a function or a class value), so move the call out of the loop or read the element once with `!`"
+  elseif (node.kind == "Binary") then
+    return "it compares values whose `__lt` or `__le` may run code of the program"
+  elseif (node.kind == "ForIn") then
+    return "it loops over an iterator that may run code of the program (`ipairs` and `pairs` of a table do not)"
+  elseif (node.kind == "Local") then
+    return "the handler of its `<close>` local runs code of the program"
+  end
+  return "it assigns " .. quoted(xs) .. " or " .. quoted(i) .. ", writes " .. quoted(xs) .. " at another key, or writes a nil"
+end
+
 --- The fix for a read `e` of an index that may be nil. A map's key may be missing, so its read is tested, taken with
 --- `!` (`e!`, which is `must(e)` and raises at nil alone) or given a default. For an array, the counted loop and the range
 --- test are offered only where they could apply: an array that is a local name, read at a name. [`Array.at`] and `!` take
@@ -88,14 +118,28 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
   end
   local object, at = peel(e.object), peel(e.key)
   local parts = "iterate with `for _, v in ipairs(" .. xs .. ")`, "
+  local lost = if object.kind == "Name" and at.kind == "Name" then lost_loop(ctx, object, at) else nil end
+  if lost ~= nil then
+    -- The first line of the code, cut at a character to at most 60.
+    local loop = text_of(ctx, lost.node):match("^[^\n]*") or ""
+    if utf8.len(loop) ~= nil and (utf8.len(loop) or 0) > 60 then
+      loop = loop:sub(1, (utf8.offset(loop, 58) or 58) - 1) .. "..."
+    elseif #loop > 60 then
+      loop = loop:sub(1, 57) .. "..."
+    end
+    return parts .. "or read it with `" .. read .. "!` (raises where it is missing): the loop over `#" .. xs .. "` reads " ..
+      quoted(read) .. " as a value only while nothing in its body may shorten " .. quoted(xs) .. ", and " ..
+      quoted(loop) .. " (line " .. tostring(Lexer.y(ctx.tokens, lost.node.first)) .. ") may: " .. lost_reason(lost.node, xs, key)
+  end
   if object.kind == "Name" and at.kind == "Name" then
     parts = parts .. "count the keys with `for " .. key .. " = 1, #" .. xs .. " do` or test the index with `if " .. key ..
       " >= 1 and " .. key .. " <= #" .. xs .. " then`, which read " .. quoted(read) .. " as a value only where nothing " ..
       "in the body, before the read or after it, calls a function that may run code of the program: one it declares, " ..
-      "one of the library that may (`table.insert`, `pcall`, `ipairs`), or one given a function or a class value " ..
-      "(`print`, `tostring`, `string.*`, `math.*` and a string's methods, given strings, numbers or arrays of them, do " ..
-      "not count), compares two locals with `<`, `<=`, `>` or `>=` (`v > best` counts; `v > 0` does not), loops " ..
-      "with `for ... in`, or assigns " .. quoted(xs) .. " or " .. quoted(key) .. "; else "
+      "one of the library that may (`table.remove`, `pcall`), or one given a function or a class value " ..
+      "(`print`, `tostring`, `string.*`, `math.*`, `table.insert`, `ipairs`, `pairs` and a string's methods, given " ..
+      "strings, numbers or tables of them, do not count), compares values of a class with `<`, `<=`, `>` or `>=`, " ..
+      "loops with `for ... in` over other than `ipairs` or `pairs`, or assigns " .. quoted(xs) .. " or " .. quoted(key) ..
+      "; else "
   end
   return parts .. "read it with `Array.at(" .. xs .. ", " .. key .. ")` (`cosmic.array`: raises when missing)" ..
     " or `" .. read .. "!`, or test it (`local v = " .. read .. " if v ~= nil then ... end`); `or <default>` turns an out-of-range " ..
