@@ -45,7 +45,44 @@ local function test_state_tells_present_changed_and_gone()
   assert(Code.state(rows, row.key, alike, "").state == "present")
   assert(Code.state(rows, "a.tl#0000000000", alike, "").state == "gone")
   assert(Code.state(rows, "a.tl#0000000000", alike, "wait for the pin").state == "changed")
-  assert(Code.state(rows, "b.tl#0000000000", alike, "wait for the pin").state == "gone")
+  -- Text that reads alike in another file counts only past the higher bar.
+  local half = function(_: string, _: string): number return 0.6 end
+  assert(Code.state(rows, "b.tl#0000000000", half, "wait for the pin").state == "gone")
+  assert(Code.state(rows, "b.tl#0000000000", alike, "wait for the pin").state == "changed")
+  -- A key another item holds is never this item's TODO.
+  assert(Code.state(rows, "a.tl#0000000000", alike, "wait for the pin", { [row.key] = true }).state == "gone")
+end
+
+local function test_a_moved_todo_is_found_by_its_hash_in_another_file()
+  local old = Code.rows({ source("build/lsp/init.tl", 4, "split the server"), source("build/x.tl", 2, "tidy") })
+  local new = Code.rows({ source("cmd/cosmic/lsp.tl", 9, "split the server"), source("ci/x.tl", 2, "tidy") })
+  local at = Code.state(new, old[1]!.key, alike, "")
+  assert(at.state == "moved" and at.row!.path == "cmd/cosmic/lsp.tl", at.state)
+  assert(Code.state(new, old[2]!.key, alike, "").row!.path == "ci/x.tl")
+  -- Two files with the text: the one named like the old file, else none.
+  local two = Code.rows({ source("ci/x.tl", 2, "tidy"), source("ci/y.tl", 2, "tidy") })
+  assert(Code.state(two, old[2]!.key, alike, "").row!.path == "ci/x.tl")
+  local neither = Code.rows({ source("ci/y.tl", 2, "tidy"), source("ci/z.tl", 2, "tidy") })
+  assert(Code.state(neither, old[2]!.key, alike, "").state == "gone")
+  -- A taken key is skipped, so the other copy is the one.
+  assert(Code.state(neither, old[2]!.key, alike, "", { [neither[1]!.key] = true }).row!.path == "ci/z.tl")
+  -- A TODO edited in its own file beats a copy of its old text elsewhere.
+  local edited = Code.rows({ source("build/x.tl", 2, "tidy up"), source("ci/x.tl", 2, "tidy") })
+  local close = function(a: string, b: string): number
+    return (if a == b or b == "tidy up" then 1.0 else 0.0 end)
+  end
+  local kept = Code.state(edited, old[2]!.key, close, "tidy")
+  assert(kept.state == "changed" and kept.row!.path == "build/x.tl", kept.state)
+  -- Two other files that read alike as closely: neither is it.
+  local tie = Code.rows({ source("c.tl", 1, "wait for the pin"), source("d.tl", 1, "wait for the pin") })
+  assert(Code.state(tie, "b.tl#0000000000", alike, "wait for the pin").state == "gone")
+  -- A twin that moved alone keeps its hash, without what told the twins apart.
+  local function twin(line: integer, after: string): Code.Source
+    return { path = "a.tl", line = line, text = "same", date = "", commit = "", after = after }
+  end
+  local twins = Code.rows({ twin(1, "local x = 1"), twin(5, "local y = 2") })
+  local alone = Code.rows({ source("b.tl", 1, "same") })
+  assert(Code.state(alone, twins[2]!.key, alike, "").state == "moved")
 end
 
 local function test_pinned_and_oldest_and_match()

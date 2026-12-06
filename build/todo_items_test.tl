@@ -1,3 +1,4 @@
+local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -129,4 +130,40 @@ local function test_verify_records_a_verdict_in_the_file()
   assert(found.verified_as == "fixed" and found.verified_at ~= nil and found.done_at == nil, "a verdict is not a done stamp")
   assert(again:close())
   assert(Fs.remove_tree(dir))
+end
+
+local function test_open_reads_through_the_cache_and_sees_every_change()
+  local db, dir = a_db()
+  local added, why = Todos.add(db, dir, an_entry("agent-cache-one", "Open reads a settled item from the cache."), nil)
+  assert(added ~= nil, tostring(why))
+  assert(db:close())
+  local path = Todos.items(dir) .. "/agent-cache-one.json"
+  -- A fresh file is read every time and kept out of the cache.
+  assert(assert(Todos.open(dir)):close())
+  local young = assert(Fs.read(Todos.cache(dir)))
+  assert(young:find("agent-cache-one", 1, true) == nil, young)
+  -- A settled file is cached, and then served from the cache.
+  assert(Fs.set_mtime(path, Clock.now_ns() // 1000000000 - 600, 5))
+  assert(assert(Todos.open(dir)):close())
+  assert(assert(Fs.read(Todos.cache(dir))):find("agent-cache-one", 1, true) ~= nil)
+  local body = assert(Fs.read(path))
+  local cached = assert(Fs.read(Todos.cache(dir)))
+  assert(Fs.write(Todos.cache(dir), (cached:gsub("Open reads a settled", "Open reads a CACHED"))))
+  local again = assert(Todos.open(dir))
+  local found = assert(Todos.find(again, "agent-cache-one"))
+  assert(found[1]!.what:find("CACHED", 1, true) ~= nil, found[1]!.what)
+  assert(again:close())
+  -- A change to the file (a new size or time) is read, not the cache.
+  assert(Fs.write(path, (body:gsub("Open reads a settled", "Open reads an edited"))))
+  assert(Fs.set_mtime(path, Clock.now_ns() // 1000000000 - 500, 7))
+  local edited = assert(Todos.open(dir))
+  local now = assert(Todos.find(edited, "agent-cache-one"))
+  assert(now[1]!.what:find("edited", 1, true) ~= nil, now[1]!.what)
+  assert(edited:close())
+  -- A removed file leaves the cache; a broken cache is ignored.
+  assert(Fs.remove(path))
+  assert(Fs.write(Todos.cache(dir), "{not json"))
+  local empty = assert(Todos.open(dir))
+  assert(#assert(Todos.find(empty, "agent-cache-one")) == 0)
+  assert(empty:close())
 end
