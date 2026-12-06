@@ -14,10 +14,11 @@ local function accepted(method: string, path: string): integer
 end
 
 --- A client whose `send` returns `runs` for the list of ci.yml's runs,
---- `issues` (none where nil) for the list of open issues, `status` for
+--- `issues` (none where nil) for the list of open issues, `tip` (where
+--- nil, the commit [`context`] names) for main's tip, `status` for
 --- anything else (where nil, the status GitHub responds with where it
 --- takes it), and records each request as "METHOD path body".
-local function fake(runs: string, status?: integer, issues?: string): GithubApi.Client, {string}
+local function fake(runs: string, status?: integer, issues?: string, tip?: string): GithubApi.Client, {string}
   local calls: mut {string} = {}
   return {
     base = "https://api.test",
@@ -26,6 +27,9 @@ local function fake(runs: string, status?: integer, issues?: string): GithubApi.
       calls[#calls + 1] = request.method .. " " .. path .. " " .. (request.body or "")
       if request.method == "GET" and path:find("^/issues") ~= nil then
         return { status = 200, headers = {}, body = issues or "[]" }, ""
+      end
+      if request.method == "GET" and path == "/commits/main" then
+        return { status = 200, headers = {}, body = '{"sha":"' .. (tip or "abc123") .. '"}' }, ""
       end
       if request.method == "GET" then return { status = 200, headers = {}, body = runs }, "" end
       return { status = status or accepted(request.method, path), headers = {}, body = "" }, ""
@@ -135,9 +139,9 @@ local function test_a_red_push_opens_the_issue_once()
   local client, calls = fake(runs_text(), nil, '[{"number":7,"title":"something else"}]')
   local said = PrereleaseFollow.follow(context(client, "push", "failure"))
   assert(said == "main is red: an issue is opened", said)
-  assert(#calls == 2 and calls[1] == "GET /issues?state=open&creator=github-actions%5Bbot%5D&per_page=100 ",
-    table.concat(calls, "|"))
-  local opened = assert(calls[2])
+  assert(#calls == 3 and calls[1] == "GET /issues?state=open&creator=github-actions%5Bbot%5D&per_page=100 " and
+      calls[2] == "GET /commits/main ", table.concat(calls, "|"))
+  local opened = assert(calls[3])
   assert(opened:find("^POST /issues {") ~= nil, opened)
   assert(opened:find('"title":"main is red"', 1, true) ~= nil, opened)
   assert(opened:find("https://github.com/owner/repo/actions/runs/42 of abc123", 1, true) ~= nil, opened)
@@ -155,11 +159,28 @@ local function test_a_green_push_closes_the_issue()
   assert(said:find("issue #9 is closed", 1, true) and said:find("one is started", 1, true), said)
   assert(assert(calls[3]):find("/dispatches", 1, true) ~= nil, table.concat(calls, "|"))
   assert(assert(calls[4]):find("^GET /issues") ~= nil, table.concat(calls, "|"))
-  local comment = assert(calls[5])
+  assert(calls[5] == "GET /commits/main ", table.concat(calls, "|"))
+  local comment = assert(calls[6])
   assert(comment:find("^POST /issues/9/comments {") ~= nil, comment)
   assert(comment:find("runs/42 of abc123 passed", 1, true) ~= nil, comment)
-  assert(calls[6] == 'PATCH /issues/9 {"state":"closed"}', calls[6])
-  assert(#calls == 6, table.concat(calls, "|"))
+  assert(calls[7] == 'PATCH /issues/9 {"state":"closed"}', calls[7])
+  assert(#calls == 7, table.concat(calls, "|"))
+end
+
+--- A push run of a commit that is no longer main's tip, a re-run of an
+--- older run that ends out of order, neither opens nor closes the issue.
+local function test_a_push_run_behind_main_leaves_the_issue_alone()
+  local red, red_calls = fake(runs_text(), nil, "[]", "def456")
+  local said = PrereleaseFollow.follow(context(red, "push", "failure"))
+  assert(said == "main is red: the run tested abc123, not main's tip def456: the issue is left as it is", said)
+  assert(#red_calls == 2 and red_calls[2] == "GET /commits/main ", table.concat(red_calls, "|"))
+  local green, green_calls = fake(runs_text(), nil, '[{"number":9,"title":"main is red"}]', "def456")
+  said = PrereleaseFollow.follow(context(green, "push", "success"))
+  assert(said:find("main is green: the run tested abc123, not main's tip def456", 1, true) == 1, said)
+  assert(said:find("one is started", 1, true), said)
+  for _, call in ipairs(green_calls) do
+    assert(call:find("^POST /issues") == nil and call:find("^PATCH") == nil, table.concat(green_calls, "|"))
+  end
 end
 
 --- A refused issue request fails the command, naming the status; after

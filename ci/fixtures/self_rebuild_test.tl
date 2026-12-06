@@ -7,6 +7,7 @@ local Fixture = require("ci.fixture")
 local Process = require("ci.process")
 
 local Test = require("cosmic.test")
+local TreeMarkers = require("ci.tree_markers")
 
 --- Run unsandboxed and sharing nothing (ci/orchestration.tl's
 --- `fixture`), its worker is given the variables it names: what the
@@ -208,7 +209,9 @@ local function split_lines(text: string): {string}
   return lines
 end
 
--- Splices `extra` immediately after the first line that equals `marker`.
+-- Splices `extra` immediately after the first line that equals `marker`
+-- (a line of ci/tree_markers.tl, which ci/tree_markers_test.tl finds in the
+-- tree on every local run).
 -- Fails loudly if `marker` is not found, rather than silently leaving the
 -- edit unapplied.
 local function insert_after(lines: {string}, marker: string,
@@ -248,12 +251,12 @@ end
 
 -- Make the fixture runtime stale and verify argv and environment on re-entry.
 local function apply_step8_edit(tree: string)
-  local path = tree .. "/build/test.tl"
+  local path = tree .. "/" .. TreeMarkers.test_run.path
   local lines = split_lines(Fixture.read(path))
-  lines = insert_after(lines, "local Clock = require(\"cosmic.clock\")",
+  lines = insert_after(lines, TreeMarkers.test_clock.line,
     { "local step8_sys = require(\"cosmic.sys\")" })
   lines = insert_after(lines,
-    "local function run(argv: {string}): integer", {
+    TreeMarkers.test_run.line, {
       "  assert(argv[1] == \"test\")",
       "  assert(argv[2] == \"build/embed_test.tl\")",
       "  assert(argv[3] == \"argument with spaces\")",
@@ -272,10 +275,10 @@ end
 -- the runtime's own stale embedded copy -- so a self-rebuilt `docs` verb's
 -- output can be told apart from a docs table it merely read unchanged.
 local function apply_docs_marker_edit(tree: string)
-  local path = tree .. "/cmd/cosmic/docs.tl"
+  local path = tree .. "/" .. TreeMarkers.docs_run.path
   local lines = split_lines(Fixture.read(path))
   lines = insert_after(lines,
-    "local function run(argv: {string}): integer",
+    TreeMarkers.docs_run.line,
     { "  local _, _ = Fs.put(Fs.stdout, \"step8-docs-marker\\n\")" })
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end
@@ -580,10 +583,10 @@ end
 -- Marks `build/fix/init.tl`'s verb with an extra line, as the docs marker
 -- does for `docs`: a `fix` the stale tool ran itself would not print it.
 local function apply_fix_marker_edit(tree: string)
-  local path = tree .. "/build/fix/init.tl"
+  local path = tree .. "/" .. TreeMarkers.fix_run.path
   local lines = split_lines(Fixture.read(path))
   lines = insert_after(lines,
-    "function fix.run(argv: {string}): integer",
+    TreeMarkers.fix_run.line,
     { "  local _, _ = Fs.put(Fs.stdout, \"step8-fix-marker\\n\")" })
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end
@@ -591,10 +594,10 @@ end
 -- Marks `build/test.tl`'s verb with an extra line, as the fix marker does
 -- for `fix`: a `test` the stale tool ran itself would not print it.
 local function apply_test_marker_edit(tree: string)
-  local path = tree .. "/build/test.tl"
+  local path = tree .. "/" .. TreeMarkers.test_run.path
   local lines = split_lines(Fixture.read(path))
   lines = insert_after(lines,
-    "local function run(argv: {string}): integer",
+    TreeMarkers.test_run.line,
     { "  local _, _ = Fs.put(Fs.stdout, \"step8-test-marker\\n\")" })
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end

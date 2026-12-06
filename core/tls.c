@@ -777,6 +777,12 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   int stop = stop_failed;
   uint32_t code = ERR_peek_last_error();
   int error = SSL_get_error(s->ssl, ret);
+  /* A strict client's handshake that the server ended or reset with no
+   * alert: some servers drop a ClientHello they cannot answer so, which
+   * a missing hybrid group or TLS 1.3 may be the cause of. */
+  bool strict_hello = s->config->client && !s->config->classical &&
+                      !SSL_is_init_finished(s->ssl);
+  bool dropped = false;
   switch (error) {
     case SSL_ERROR_WANT_READ:
     stop = stop_read;
@@ -793,24 +799,33 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
         (error == SSL_ERROR_SYSCALL ||
          (ERR_GET_LIB(code) == ERR_LIB_SSL &&
           ERR_GET_REASON(code) == SSL_R_UNEXPECTED_EOF_WHILE_READING))) {
-      stop = stop_ended;
+      dropped = strict_hello;
+      stop = strict_hello ? stop_failed : stop_ended;
     }
     break;
   }
   if (stop != stop_failed) {
     lua_pushliteral(L, "");
+  } else if (dropped) {
+    lua_pushliteral(L, "tls: the server ended the connection during the "
+                       "handshake; " COSMIC_TLS_CLASSICAL_HINT);
   } else if (s->failure != 0) {
     int failure = s->failure;
     s->failure = 0;
-    lua_pushfstring(L, "tls: %s", cosmic_errno_describe(failure, NULL));
+    if (strict_hello && (failure == ECONNRESET || failure == EPIPE)) {
+      lua_pushfstring(L, "tls: %s; %s", cosmic_errno_describe(failure, NULL),
+                      COSMIC_TLS_CLASSICAL_HINT);
+    } else {
+      lua_pushfstring(L, "tls: %s", cosmic_errno_describe(failure, NULL));
+    }
   } else if (ERR_GET_LIB(code) == ERR_LIB_SSL &&
              ERR_GET_REASON(code) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
     push_unverified(L, s);
   } else {
     push_error(L, "the session");
     const char *words = lua_tostring(L, -1);
-    if (!s->config->classical && words != NULL &&
-        cosmic_tls_refused_classical(words)) {
+    if (!s->config->classical && !SSL_is_init_finished(s->ssl) &&
+        words != NULL && cosmic_tls_refused_classical(words)) {
       lua_pushfstring(L, "%s; %s", words, COSMIC_TLS_CLASSICAL_HINT);
       lua_replace(L, -2);
     }

@@ -2494,7 +2494,8 @@ end
 --- the queue's, boots the tree, runs its native suite and checks its format over the paths the pull request changed
 --- since its merge base with main (`fix --check --changed`, every check spanning files over the whole tree), the
 --- markers held to that base; and, where a path it changed reaches them, the
---- launcher and startup fixtures and the artifacts they run. macOS's leg runs its native suite and darwin suite. Each
+--- launcher and startup fixtures and the artifacts they run. The Linux leg probes the sandbox too, whose spawns no suite
+--- test makes, so a break there fails here and not first in the queue. macOS's leg runs its native suite and darwin suite. Each
 --- suite stands on main's verdicts, so it runs the tests the change reaches, and a failure the queue would meet there
 --- shows on the pull request first. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
@@ -2502,7 +2503,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(ci["on"]["pull_request"] ~= nil, "a pull request runs nothing")
   local steps = job_of(ci.jobs, "platform").steps
   local phases = phases_unless(steps, PR_SKIPS)
-  assert(phases == "boot local-suite local-boundary format darwin-suite", "a pull request's leg runs " .. phases)
+  assert(phases == "boot local-suite local-boundary format darwin-suite sandbox", "a pull request's leg runs " .. phases)
   -- Beside, where a path it changed reaches them, or the paths changed are not known, the launcher and startup
   -- fixtures and the artifacts they run, which the steps before them make.
   local gated: mut {string} = {}

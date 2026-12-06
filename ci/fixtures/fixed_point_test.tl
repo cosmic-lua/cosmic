@@ -5,6 +5,7 @@ local Maps = require("ci.maps")
 local sys = require("cosmic.sys")
 
 local Test = require("cosmic.test")
+local TreeMarkers = require("ci.tree_markers")
 
 --- Run unsandboxed and sharing nothing (ci/orchestration.tl's
 --- `fixture`), its worker is given the variables it names: what the
@@ -226,6 +227,18 @@ local function run_fixed_point_case(tmp: string, name: string, file: string,
       "self-rebuilds left is not the tool the boot wrote")
 end
 
+-- `source` with the line `marker` (one of ci/tree_markers.tl's, which
+-- ci/tree_markers_test.tl finds in the tree on every local run) changed
+-- to `into`, which fails where the line is not found.
+local function at_marker(source: string, marker: TreeMarkers.Marker, into: string): string
+  -- Whole lines only, as ci/tree_markers_test.tl counts them: a newline
+  -- put before the source anchors the first line too.
+  local line = "\n" .. marker.line .. "\n"
+  local at = ("\n" .. source):find(line, 1, true)
+  assert(at ~= nil, "marker line not found in " .. marker.path .. ": " .. marker.line)
+  return source:sub(1, at - 1) .. into .. "\n" .. source:sub(at + #line - 1)
+end
+
 -- A comment appended to a module's source.
 local function commented(source: string): string
   return source .. "-- a fixed-point fixture\n"
@@ -274,10 +287,9 @@ end
 -- writer and stamping code are the tree's, and each rebuild is final.
 -- build.positions, which build.tree_program requires for its hints, is in
 -- the code a compile is keyed by.
--- TODO: nothing holds this module outside the two identities, `coded` and
--- the stamping code: a require that brings it into build.pipeline's walk
--- fails this case only on Sunday's scheduled run. A test of the walks, run
--- on every change, would fail on the require itself.
+-- build/fixed_point_walks_test.tl holds it outside all four, on every
+-- change, so a require that brings it into one fails there and not only
+-- in this case, on Sunday's scheduled run.
 local function test_a_self_rebuild_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "outside", "build/todos.tl", commented, false, true)
 end
@@ -292,8 +304,8 @@ end
 -- and refuse (exit 3).
 local function test_a_redefined_compiler_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "identity", "build/identity.tl", function(source: string): string
-    return (source:gsub('"build%.tree", "build%.withheld",\n',
-      '"build.tree", "build.withheld", "build.clock",\n', 1))
+    local roots = TreeMarkers.compiler_roots_last
+    return at_marker(source, roots, roots.line .. " \"build.clock\",")
   end, true, false)
 end
 
@@ -308,13 +320,9 @@ end
 -- (exit 3).
 local function test_a_redefined_fingerprint_and_compiler_land_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "fingerprint-identity", "build/identity.tl", function(source: string): string
-    local covered, files = source:gsub('(%["build%.zig%.zon"%] = true,\n)',
-      '%1  ["README.md"] = true,\n', 1)
-    assert(files == 1, "fingerprint-identity: tool_files' build.zig.zon line was not found")
-    local redefined, roots = covered:gsub('"build%.tree", "build%.withheld",\n',
-      '"build.tree", "build.withheld", "build.clock",\n', 1)
-    assert(roots == 1, "fingerprint-identity: compiler_roots' last line was not found")
-    return redefined
+    local zon, roots = TreeMarkers.tool_files_zon, TreeMarkers.compiler_roots_last
+    local covered = at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
+    return at_marker(covered, roots, roots.line .. " \"build.clock\",")
   end, true, false)
 end
 
@@ -340,6 +348,7 @@ end
 -- refusing as still stale after a reboot.
 local function test_a_rebuilt_fingerprint_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "fingerprint", "build/identity.tl", function(source: string): string
-    return (source:gsub('(%["build%.zig%.zon"%] = true,\n)', '%1  ["README.md"] = true,\n', 1))
+    local zon = TreeMarkers.tool_files_zon
+    return at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
   end, true, true)
 end

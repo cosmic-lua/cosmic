@@ -13,10 +13,9 @@ local child_wait_timeout_ns <const> = Clock.seconds(30)
 -- A paused child reaches its hook after a cold start: a real core
 -- extracts and hashes itself first, which a sanitized core or a loaded
 -- runner makes several times slower. The bound only guards a hang, and
--- stays under the runner's default 30 s for a test, which the runtime
--- and launcher fixtures get (ci/orchestration.tl sets them no
--- COSMIC_TEST_TIMEOUT), so a hang in a test's first handshake fails
--- here, naming it.
+-- stays under the 30 s for a test the runtime and launcher fixtures get
+-- (ci/orchestration.tl's `fixture_test_timeout_s`), so a hang in a
+-- test's first handshake fails here, naming it.
 local handshake_timeout_ns <const> = Clock.seconds(20)
 
 local record Process

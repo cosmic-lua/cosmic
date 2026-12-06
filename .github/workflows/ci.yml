@@ -597,10 +597,12 @@
           run: "cosmic-ci platform darwin-suite",
         },
         # Fails where a part of spawn's sandbox a confined test needs did
-        # not hold (COSMIC_CI_REQUIRE_SANDBOX, phase_sandbox).
+        # not hold (COSMIC_CI_REQUIRE_SANDBOX, phase_sandbox). On pull
+        # requests too: the probe spawns as no suite test does (few
+        # arguments under grants), so a break there failed only in the queue.
         {
           name: "probe the sandbox a confined test runs in",
-          if: "runner.os == 'Linux' && github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'suite')",
+          if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform sandbox",
         },
         # A pull request builds them and runs the regressions only where a

@@ -312,9 +312,8 @@ local record Info
   --- "TLSv1.3", or "TLSv1.2" where the end was made `classical`.
   version: string
   --- The cipher suite the handshake agreed on, such as
-  --- "TLS_AES_256_GCM_SHA384". A client offers the 256-bit ciphers
-  --- first; a server follows a TLS 1.3 client's order, so one that
-  --- lists AES-128 first gets it.
+  --- "TLS_AES_256_GCM_SHA384": always a 256-bit cipher, as neither end
+  --- offers AES-128.
   cipher?: string
   --- The key exchange group the handshake agreed on, such as
   --- "X25519MLKEM768", post-quantum ML-KEM joined with X25519. It is
