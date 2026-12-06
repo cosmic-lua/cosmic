@@ -22,27 +22,28 @@
  * hybrid one, whose key exchange is open to a future quantum computer.
  * Such a connection takes TLS 1.2 too.
  *
- * COSMIC_TLS13_CIPHERS: the TLS 1.3 suites, the 256-bit ciphers first,
- * as Grover's search halves a key's strength: AES-256-GCM and
- * ChaCha20-Poly1305, then AES-128-GCM, which TLS 1.3 requires a peer to
- * have. The order is a client's: AWS-LC's TLS 1.3 server takes the
- * client's order among these, so a client that lists AES-128 first gets
- * it from a cosmic server too.
+ * COSMIC_TLS13_CIPHERS: the TLS 1.3 suites, 256-bit ciphers only, as
+ * Grover's search halves a key's strength: AES-256-GCM, then
+ * ChaCha20-Poly1305. AES-128-GCM, which RFC 8446 has every peer
+ * implement, is left out: a peer that offers only it is refused.
  *
  * COSMIC_TLS12_CIPHERS: the TLS 1.2 suites, in the same order: an ECDHE
- * key exchange, so a later key leak opens no recording, and an AEAD
- * cipher. AWS-LC's default adds static RSA and CBC. TLS 1.2 has no
- * post-quantum group: its key exchange is always classical, and only a
- * connection that opts in to classical key exchange takes it. */
+ * key exchange, so a later key leak opens no recording, and a 256-bit
+ * AEAD cipher. AWS-LC's default adds static RSA, CBC and AES-128. TLS
+ * 1.2 has no post-quantum group: its key exchange is always classical,
+ * and only a connection that opts in to classical key exchange takes it.
+ *
+ * AWS-LC's SSL_CTX_set_ciphersuites drops a name it does not know
+ * rather than fail, so core/tls_session_test.tl counts the suites a
+ * client offers: a typo here fails it. */
 #define COSMIC_TLS_HYBRID_GROUPS                                               \
   "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024"
 #define COSMIC_TLS_GROUPS COSMIC_TLS_HYBRID_GROUPS ":X25519:P-256:P-384"
 #define COSMIC_TLS13_CIPHERS                                                   \
-  "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+  "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
 #define COSMIC_TLS12_CIPHERS                                                   \
   "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"                 \
-  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"                 \
-  "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256"
+  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
 
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
@@ -59,11 +60,12 @@ int cosmic_open_http (lua_State *L);
 
 /* Sets cosmic's TLS policy on `ctx`: COSMIC_TLS_HYBRID_GROUPS and TLS 1.3
  * alone, or, where `classical`, COSMIC_TLS_GROUPS and TLS 1.2 or 1.3;
- * COSMIC_TLS13_CIPHERS and COSMIC_TLS12_CIPHERS; and on a server its own
- * order of groups and of TLS 1.2 suites over the client's, so that a
- * client which lists a classical group first still gets a hybrid one
- * where it offers one. (A TLS 1.3 suite follows the client's order.) False where
- * AWS-LC refused one of them, its error queued. */
+ * COSMIC_TLS13_CIPHERS and COSMIC_TLS12_CIPHERS; signature algorithms
+ * with no SHA-1, to sign with and to verify a peer's; and on a server
+ * its own order of groups and of TLS 1.2 suites over the client's, so
+ * that a client which lists a classical group first still gets a hybrid
+ * one where it offers one. (A TLS 1.3 suite follows the client's
+ * order.) False where AWS-LC refused one of them, its error queued. */
 bool cosmic_tls_policy (SSL_CTX *ctx, bool classical);
 
 /* What follows the error of a handshake that the policy without

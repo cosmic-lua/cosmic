@@ -207,18 +207,19 @@ end
 
 --- TLS 1.2, which a server takes only where it is classical, agrees
 --- only on an ECDHE key exchange, for forward secrecy, and an AEAD
---- cipher, AES-GCM or ChaCha20-Poly1305. A client that offers only
---- static RSA or CBC suites is refused.
+--- cipher with a 256-bit key, AES-256-GCM or ChaCha20-Poly1305. A
+--- client that offers only static RSA, CBC or AES-128 suites is refused.
 local function test_tls_1_2_takes_only_ecdhe_with_an_aead_cipher()
   local refused = {
     0xc009, 0xc00a, 0xc023, 0xc024, -- ECDHE-ECDSA with AES-CBC
     0xc013, 0xc014, 0xc027, -- ECDHE-RSA with AES-CBC
     0x002f, 0x0035, 0x009c, 0x009d, -- static RSA
+    0xc02b, 0xc02f, -- ECDHE with AES-128-GCM
   }
   local ok, why = server_answers(client_hello(refused), true)
   assert(not ok, "a CBC or static RSA suite was taken")
   assert(why:find("tls:", 1, true) == 1, why)
-  for _, suite in ipairs({ 0xc02b, 0xc02c, 0xcca9 }) do
+  for _, suite in ipairs({ 0xc02c, 0xcca9 }) do
     assert(server_answers(client_hello({ suite }), true), string.format("suite %04x was refused", suite))
   end
 end
@@ -248,16 +249,20 @@ local function server_hello(reply: string): string, integer
 end
 
 --- A classical server takes its own order of TLS 1.2 suites over the
---- client's: a client that lists AES-128 first gets AES-256, a 256-bit key, as
---- Grover's search halves a key's strength.
-local function test_a_server_prefers_256_bit_ciphers()
-  local _, suite = server_hello(server_reply(client_hello({ 0xc02b, 0xc02c }), true))
+--- client's: a client that lists ChaCha20-Poly1305 first gets AES-256-GCM.
+local function test_a_server_prefers_its_own_tls_1_2_order()
+  local _, suite = server_hello(server_reply(client_hello({ 0xcca9, 0xc02c }), true))
   assert(suite == 0xc02c, string.format("suite %04x", suite))
 end
 
 --- A TLS 1.3 ClientHello that lists `groups`, in order, and sends a key
---- share for X25519 alone.
-local function client_hello_13(groups: {integer}): string
+--- share for X25519 alone; it offers `suites`, or AES-256-GCM and
+--- AES-128-GCM.
+local function client_hello_13(groups: {integer}, suites?: {integer}): string
+  local offered = ""
+  for _, suite in ipairs(suites or { 0x1302, 0x1301 }) do
+    offered = offered .. string.pack(">I2", suite)
+  end
   local listed = ""
   for _, group in ipairs(groups) do
     listed = listed .. string.pack(">I2", group)
@@ -268,7 +273,7 @@ local function client_hello_13(groups: {integer}): string
     string.pack(">I2s2", 0x000d, string.pack(">s2", string.pack(">I2I2", 0x0403, 0x0804))) ..
     string.pack(">I2s2", 0x0033, string.pack(">s2", share))
   local body = string.pack(">I2", 0x0303) .. string.rep("\x2a", 32) .. "\0" ..
-    string.pack(">s2", string.pack(">I2I2", 0x1302, 0x1301)) .. "\1\0" .. string.pack(">s2", extensions)
+    string.pack(">s2", offered) .. "\1\0" .. string.pack(">s2", extensions)
   local handshake = "\1" .. string.pack(">I3", #body) .. body
   return "\x16\x03\x01" .. string.pack(">s2", handshake)
 end
@@ -292,10 +297,93 @@ end
 --- is classical: a client that offers TLS 1.2, or only X25519, is
 --- refused, and why names the opt-in.
 local function test_a_server_refuses_a_classical_client()
-  for _, hello in ipairs({ client_hello({ 0xc02b }), client_hello_13({ 0x001d }) }) do
+  for _, hello in ipairs({ client_hello({ 0xc02c }), client_hello_13({ 0x001d }) }) do
     local ok, why = server_answers(hello)
     assert(not ok, "a classical client was taken")
     assert(why:find("classical = true", 1, true) ~= nil, why)
   end
   assert(server_answers(client_hello_13({ 0x001d }), true), "a classical server refused X25519")
+end
+
+--- A server takes only 256-bit TLS 1.3 ciphers, as Grover's search
+--- halves a key's strength: a client that offers only AES-128-GCM is
+--- refused, though RFC 8446 has every peer implement it.
+local function test_a_server_refuses_an_aes_128_only_client()
+  local ok, why = server_answers(client_hello_13({ 0x11ec, 0x001d }, { 0x1301 }), true)
+  assert(not ok, "an AES-128-only client was taken")
+  assert(why:find("tls:", 1, true) == 1, why)
+  assert(server_answers(client_hello_13({ 0x11ec, 0x001d }, { 0x1301, 0x1302 }), true), "AES-256-GCM was refused")
+end
+
+--- The ClientHello a client of `client_config` sends: its cipher suites
+--- and its signature algorithms, each a list of code points.
+local function client_offer(client_config: tls.Config): {integer}, {integer}
+  local client_socket <close>, accepted = connected()
+  local server_socket <close> = accepted
+  local client = assert(tls.session(client_config, client_socket:fd(), "cosmic.test"))
+  local _, why, stop = client:handshake()
+  assert(stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
+  client:free()
+  assert(raw.wait(server_socket:fd(), false, 5000))
+  local hello = assert(sys.read(server_socket:fd(), 65536))
+  assert(hello:byte(1) == 0x16 and hello:byte(6) == 1, "not a ClientHello")
+  -- The record header (5), the handshake header (4), the version (2)
+  -- and the random (32), then the session id.
+  local at = 44
+  local session_id = assert(hello:byte(at))
+  at = at + 1 + session_id
+  local suites_size = string.unpack(">I2", hello, at)
+  local suites: mut {integer} = {}
+  for i = 0, suites_size // 2 - 1 do
+    table.insert(suites, (string.unpack(">I2", hello, at + 2 + 2 * i)))
+  end
+  at = at + 2 + suites_size
+  at = at + 1 + assert(hello:byte(at))
+  local extensions_end = at + 2 + string.unpack(">I2", hello, at)
+  at = at + 2
+  local sigalgs: mut {integer} = {}
+  while at < extensions_end do
+    local kind, size = string.unpack(">I2I2", hello, at)
+    if kind == 0x000d then
+      local listed = string.unpack(">I2", hello, at + 4)
+      for i = 0, listed // 2 - 1 do
+        table.insert(sigalgs, (string.unpack(">I2", hello, at + 6 + 2 * i)))
+      end
+    end
+    at = at + 4 + size
+  end
+  return suites, sigalgs
+end
+
+--- `list` as "%04x" words, in order.
+local function words(list: {integer}): string
+  local each: mut {string} = {}
+  for _, one in ipairs(list) do
+    table.insert(each, ("%04x"):format(one))
+  end
+  return table.concat(each, " ")
+end
+
+--- A client offers exactly the suites core/http.h names: AWS-LC drops a
+--- name it does not know rather than fail, so a typo there would drop a
+--- suite unseen. Only 256-bit ciphers, and TLS 1.2's only where it is
+--- classical.
+local function test_a_client_offers_exactly_the_configured_suites()
+  local strict = client_offer((assert(tls.client(false))))
+  assert(words(strict) == "1302 1303", words(strict))
+  local classical = client_offer((assert(tls.client(false, nil, nil, true))))
+  assert(words(classical) == "1302 1303 c02c c030 cca9 cca8", words(classical))
+end
+
+--- A client offers no SHA-1 signature algorithm (rsa_pkcs1_sha1 0x0201,
+--- ecdsa_sha1 0x0203), whose collisions are practical, even where it
+--- is classical and takes TLS 1.2.
+local function test_a_client_offers_no_sha1_signature()
+  for _, classical in ipairs({ false, true }) do
+    local _, sigalgs = client_offer((assert(tls.client(false, nil, nil, classical))))
+    assert(#sigalgs > 0, "no signature_algorithms extension")
+    for _, sigalg in ipairs(sigalgs) do
+      assert(sigalg ~= 0x0201 and sigalg ~= 0x0203, words(sigalgs))
+    end
+  end
 end
