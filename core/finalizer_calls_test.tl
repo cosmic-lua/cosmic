@@ -68,11 +68,25 @@ local function test_a_loop_of_calls_of_a_value_whose_call_is_a_c_function_runs_t
 end
 
 local function test_a_generic_for_over_a_c_iterator_runs_them()
-  -- `next` is the iterator, called at each step; the body calls only inert functions.
+  -- `string.gmatch`'s iterator is a C closure the checker does not count, called at each step; the body calls only inert
+  -- functions.
+  local seen = finalized_during([[
+    local text = string.rep("x", 200000)
+    for c in text:gmatch(".") do local s = string.rep(c, 100); s = s:upper() end
+  ]])
+  assert(seen > 0, "no finalizer ran in a generic for over string.gmatch")
+end
+
+local function test_a_generic_for_over_ipairs_or_pairs_runs_none()
+  -- `ipairs`, `pairs`, their iterators (`next` for `pairs`) and `table.insert` run no code of the program given an array or
+  -- a map, so the checker counts them inert (lang/check/tests.tl's [`Tests.table_walker`]): no finalizer runs at their
+  -- calls, nor at each step of the loop.
   local seen = finalized_during([[
     local t = {}
-    for i = 1, 200000 do t[i] = true end
+    for i = 1, 100000 do table.insert(t, true) end
+    for _, v in ipairs(t) do local s = string.rep("x", 100); s = s:upper() end
+    for _, v in pairs(t) do local s = string.rep("x", 100); s = s:upper() end
     for _ in next, t do local s = string.rep("x", 100); s = s:upper() end
   ]])
-  assert(seen > 0, "no finalizer ran in a generic for over next")
+  assert(seen == 0, tostring(seen) .. " finalizers ran in loops over ipairs, pairs and next")
 end

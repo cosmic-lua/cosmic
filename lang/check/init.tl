@@ -95,6 +95,7 @@ local type Ctx = Context.Ctx
 local type Fill = Context.Fill
 local type Grow = Context.Grow
 local type Loop = Context.Loop
+local type Lost = Context.Lost
 local type Span = Context.Span
 local type TieSlot = Context.TieSlot
 local base_of = Context.base_of
@@ -1843,8 +1844,8 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
 end
 
 --- Opens a loop: where its `break`s and `continue`s are met.
-local function open_loop(ctx: Ctx, fill?: Fill, grow?: Grow, span?: Span): Loop
-  local loop: Loop = { fill = fill, grow = grow, span = span } -- checked: literal_missing
+local function open_loop(ctx: Ctx, fill?: Fill, grow?: Grow, span?: Span, lost?: Lost): Loop
+  local loop: Loop = { fill = fill, grow = grow, span = span, lost = lost } -- checked: literal_missing
   ctx.loops[#ctx.loops + 1] = loop
   return loop
 end
@@ -1874,6 +1875,7 @@ end
 --- [`Tests.inert_callee`] or [`Tests.quiet_callee`]. A call of any other function runs code of the program, whatever it is
 --- given.
 local function may_be_inert(pending: {Ast.Node}): boolean
+  -- A comparison (`Binary`) may be inert whatever it compares: its operands' types say ([`Operators.runs`]).
   for _, node in ipairs(pending) do
     if (node.kind == "Call") and not (Tests.quiet_callee(node.callee) or Tests.inert_callee(node.callee)) then
       return false
@@ -1885,11 +1887,47 @@ end
 --- Whether the walk just made found each call in `pending` to run no code of the program ([`after_call`]).
 local function all_inert(ctx: Ctx, pending: {Ast.Node}): boolean
   for _, node in ipairs(pending) do
-    if ctx.inert[node.id] ~= true then
+    if (node.kind == "Binary") then
+      -- Two numbers or two strings compare with no metamethod; a comparison that calls one was noted as it was walked.
+      if ctx.runs[node.id] == true then
+        return false
+      end
+    elseif ctx.inert[node.id] ~= true then
       return false
     end
   end
   return true
+end
+
+--- What stopped the numeric loop `s`, of the form of one that counts the keys of a local `t`, from counting them: the
+--- earliest code in its body that [`Writes.length_breaker`] finds, or a call or comparison waiting on types that may run
+--- code of the program: by its callee ([`may_be_inert`]), or, where the quiet walk ran (`walked`), by its verdict. Nil
+--- for a loop of another form.
+local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
+  local object = Writes.counted_array(s)
+  local held = if object ~= nil and (object.kind == "Name") then object.binding else nil end
+  if object == nil or held == nil then
+    return nil
+  end
+  local waiting: mut {Ast.Node} = {}
+  local node = Writes.length_breaker(s.body, held, s.var.id, waiting, true)
+  for _, at in ipairs(waiting) do
+    local runs = false
+    if (at.kind == "Call") and not (Tests.quiet_callee(at.callee) or Tests.inert_callee(at.callee)) then
+      runs = true
+    elseif walked and (at.kind == "Binary") then
+      runs = ctx.runs[at.id] == true
+    elseif walked then
+      runs = ctx.inert[at.id] ~= true
+    end
+    if runs and (node == nil or at.first < node.first) then
+      node = at
+    end
+  end
+  if node == nil then
+    return nil
+  end
+  return { var = s.var.id, object = object, node = node }
 end
 
 local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
@@ -1916,9 +1954,11 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   if Writes.counts_from_one(s) then
     grow = Writes.grow_in(ctx, s, s.var, s.body)
   end
+  local lost: Lost? = nil
+  local walked = false
   local function walk(head: Flow.State): Flow.State, Flow.State
     ctx.flow = head
-    local loop = open_loop(ctx, fill, grow, span)
+    local loop = open_loop(ctx, fill, grow, span, lost)
     declare_local(ctx, s.var.id, false)
     ctx.walk.block(ctx, s.body)
     local back, breaks = close_loop(ctx, loop, ctx.flow)
@@ -1938,11 +1978,15 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
       local _ = run_loop(ctx, entry, walk)
       ctx.proving = ctx.proving - 1
       ctx.quiet = ctx.quiet - 1
+      walked = true
       inert = all_inert(ctx, pending)
     end
     if not inert then
       fill, span = nil, nil
     end
+  end
+  if fill == nil and span == nil then
+    lost = lost_of(ctx, s, walked)
   end
   ctx.flow = run_loop(ctx, entry, walk)
 end

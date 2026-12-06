@@ -1852,7 +1852,8 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   assert(guarded("i >= 1 and i <= #xs", "    i = i + 1\n    xs[i] = v") == "array_hole")
   assert(guarded("i >= 1 and i <= #xs", "    xs[i] = v\n    i = 2") == "array_hole")
   assert(guarded("i >= 1 and i <= #xs", "    table.remove(xs)\n    xs[i] = v") == "array_hole")
-  assert(guarded("i >= 1 and i <= #xs", "    table.insert(xs, v)\n    xs[i] = v") == "array_hole")
+  -- `table.insert` adds a key and takes none out, so `i` is still a key the array has
+  assert(guarded("i >= 1 and i <= #xs", "    table.insert(xs, v)\n    xs[i] = v") == "")
   assert(has(guarded("i >= 1 and i <= #xs", "    xs[#xs] = nil\n    xs[i] = v"), "array_hole"))
   assert(guarded("i >= 1 and i <= #xs", "    xs = {}\n    xs[i] = v") == "array_hole")
   assert(guarded("i >= 1 and i <= #xs", "    xs[i] = shrink()") == "array_hole")
@@ -2190,7 +2191,8 @@ local function test_a_call_that_may_run_code_of_the_program_ends_the_length_fact
   reads_after("  local t = (\"a\"):gsub(\"a\", function(c: string): string\n    table.remove(zs)\n    return c\n  end)\n",
     "index_may_be_nil")
   reads_after("  table.sort(zs)\n", "index_may_be_nil")
-  reads_after("  table.insert(zs, 1)\n", "index_may_be_nil")
+  -- (`table.insert` adds a key and takes none out, so the fact stands: [`Tests.table_walker`])
+  reads_after("  table.insert(zs, 1)\n", "")
   reads_after("  local _, _ = pcall(touch)\n", "index_may_be_nil")
   -- a name that is not the library's, or is it under another name, or is a method of a value that is no string
   -- a method of a value that is no string, though the call looks the library's
@@ -2267,9 +2269,27 @@ local function test_the_hint_of_an_index_read_names_the_loop_and_the_checked_rea
   local named = fix_of("local xs: {integer} = {}\nlocal i: integer = 2\nlocal n: integer = xs[i]\n", "index_may_be_nil")
   for _, part in ipairs({ "for i = 1, #xs do", "if i >= 1 and i <= #xs then", "Array.at(xs, i)", "xs[i]!", "ipairs(xs)",
       "or <default>", "a wrong value", "before the read or after it, calls a function that may run code of the program",
-      "(`v > best` counts; `v > 0` does not)" }) do
+      "compares values of a class", "over other than `ipairs` or `pairs`" }) do
     assert(has(named, part), part .. " is not in " .. named)
   end
+  -- in a loop over the length that its body stopped from counting the keys, the hint names what stopped it, and where
+  local looped = fix_of("local function other(): integer\n  return 1\nend\nlocal xs: {integer} = {}\nlocal n = 0\n" ..
+      "for i = 1, #xs do\n  n = n + other()\n  n = n + xs[i]\nend\n", "nil_not_allowed")
+  for _, part in ipairs({ "ipairs(xs)", "xs[i]!", "`other()` (line 7) may", "calls a function that may run code" }) do
+    assert(has(looped, part), part .. " is not in " .. looped)
+  end
+  assert(not has(looped, "count the keys"), looped)
+  local assigned = fix_of("local xs: mut {integer} = {}\nlocal n = 0\nfor i = 1, #xs do\n  xs[#xs] = nil\n" ..
+      "  n = xs[i]\nend\n", "index_may_be_nil")
+  assert(has(assigned, "(line 4) may") and has(assigned, "writes a nil"), assigned)
+  -- the earliest such code in the source, and the loop of the read's own index in a nest
+  local earliest = fix_of("local function other(): integer\n  return 1\nend\nlocal xs: mut {integer} = {}\nlocal n = 0\n" ..
+      "for i = 1, #xs do\n  n = n + other()\n  xs[#xs] = nil\n  n = n + xs[i]\nend\n", "nil_not_allowed")
+  assert(has(earliest, "`other()` (line 7) may"), earliest)
+  local nested = fix_of("local function other(): integer\n  return 1\nend\nlocal xs: {integer} = {}\nlocal ys: {integer} = {}\n" ..
+      "local n = 0\nfor i = 1, #xs do\n  for j = 1, #ys do\n    n = n + other()\n    n = n + ys[j]\n  end\nend\n",
+    "nil_not_allowed")
+  assert(has(nested, "the loop over `#ys`") and has(nested, "`other()` (line 9) may"), nested)
   -- the loop is offered only for a local array read at a name
   local literal = fix_of("local xs: {integer} = {}\nlocal n: integer = xs[2]\n", "index_may_be_nil")
   assert(has(literal, "Array.at(xs, 2)") and has(literal, "xs[2]!") and not has(literal, "for 2 = 1"), literal)
@@ -2285,7 +2305,8 @@ local function test_a_read_at_the_index_of_a_loop_over_the_length_of_the_array_i
   -- what the hint of an index read names: a call of a function of the program or a comparison of two locals, before
   -- the read or after it, keeps it optional, in a loop and in a test of the index alike
   assert(counted("for i = 1, #xs do\n  total = total + xs[i]\n  other(ys)\nend\n") ~= "")
-  assert(counted("for i = 1, #xs do\n  local v: integer = xs[i]\n  if v > total then total = v end\nend\n") ~= "")
+  assert(counted("local class C\n  n: integer\n  function __lt(self, o: C): boolean\n    return self.n < o.n\n  end\nend\n" ..
+      "local a: C = { n = 1 }\nlocal b: C = { n = 2 }\nfor i = 1, #xs do\n  total = xs[i]\n  if a < b then total = 0 end\nend\n") ~= "")
   assert(counted("local i = 2\nif i >= 1 and i <= #xs then\n  total = xs[i]\n  local _ = tostring(h)\nend\n") ~= "")
   local kept = counted("for i = 1, #xs do\n  total = total + xs[i]\n  if xs[i] > 0 then total = 0 end\nend\n")
   assert(kept == "", kept)
@@ -2321,6 +2342,17 @@ local function test_a_read_at_the_index_of_a_loop_over_the_length_of_the_array_i
     local got = counted("for i = 1, #xs do\n  local u = (\"a\"):upper()\n  total = xs[i] + #string.sub(u, 1, i)\nend\n")
     assert(got == "", got)
   end
+  -- a loop over `ipairs` or `pairs` of an array or a map, whatever it holds, an append with `table.insert`, and a
+  -- comparison of two numbers run no code of the program ([`Tests.table_walker`], [`Operators.runs`])
+  assert(counted("for i = 1, #xs do\n  for _, y in ipairs(ys) do\n    total = total + y\n  end\n  total = total + xs[i]\nend\n") == "")
+  assert(counted("local m: {string: integer} = {}\nfor i = 1, #xs do\n  for k, v in pairs(m) do\n    total = total + v + #k\n" ..
+      "  end\n  total = total + xs[i]\nend\n") == "")
+  assert(counted("for i = 1, #xs do\n  local n = 0\n  for _, f in ipairs(fns) do\n    n = n + 1\n  end\n  total = xs[i] + n\nend\n") == "")
+  assert(counted("for i = 1, #xs do\n  table.insert(ys, xs[i])\n  total = xs[i]\nend\n") == "")
+  assert(counted("for i = 1, #xs do\n  table.insert(xs, 1, 0)\n  total = xs[i]\nend\n") == "")
+  assert(counted("for i = 1, #xs do\n  local v: integer = xs[i]\n  if v > total then total = v end\nend\n") == "")
+  assert(codes_of("local function longest(lines: {string}): string\n  local best = \"\"\n  for i = 1, #lines do\n" ..
+      "    if lines[i] > best then best = lines[i] end\n  end\n  return best\nend\n") == "")
   assert(codes_of("local function head(lines: {string}): integer\n  local n = 0\n  for i = 1, #lines do\n" ..
       "    if lines[i]:sub(1, 3) == \"---\" then\n      n = i\n    else\n      break\n    end\n  end\n" ..
       "  for j = 1, math.min(n + 2, #lines) do\n    print(tostring(j) .. \": \" .. lines[j])\n  end\n  return n\nend\n") == "")
@@ -2370,7 +2402,6 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
   stays("for i = 1, #h.items do\n  total = h.items[i]\nend\n")
   -- the body may shorten the array, or lose it
   stays("for i = 1, #xs do\n  table.remove(xs)\n  total = xs[i]\nend\n")
-  stays("for i = 1, #xs do\n  table.insert(xs, 1)\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  local n = other(xs)\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  local f = print\n  f(i)\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  print(h)\n  total = xs[i]\nend\n")
@@ -2379,6 +2410,18 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
       "local cs: mut {C} = { {} }\nlocal function first(): C\n  local got: C = {}\n  for i = 1, #cs do\n" ..
       "    print(cs[i])\n    got = cs[i]\n  end\n  return got\nend\n") == "index_may_be_nil")
   stays("for i = 1, #xs do\n  for j = 1, #ys do\n    print(j, other(ys))\n  end\n  total = xs[i]\nend\n")
+  -- a loop over another iterator, a call of a function the loop over `ipairs` reaches, and a walker of what may be no
+  -- table of the library's
+  stays("for i = 1, #xs do\n  for w in (\"a b\"):gmatch(\"%a\") do\n    total = total + #w\n  end\n  total = xs[i]\nend\n")
+  stays("for i = 1, #xs do\n  for _, f in ipairs(fns) do\n    total = total + f()\n  end\n  total = xs[i]\nend\n")
+  stays("for i = 1, #xs do\n  for _, y in ipairs(ys) do\n    total = other(ys)\n  end\n  total = xs[i]\nend\n")
+  stays("local function walk(t: {integer}): (function(): integer?)\n  return function(): integer? return nil end\nend\n" ..
+      "for i = 1, #xs do\n  for y in walk(ys) do\n    total = y\n  end\n  total = xs[i]\nend\n")
+  -- a comparison of a type parameter that may be a class's, and `pairs` of what may be no table of the library's (a
+  -- local named `ipairs` is refused as `shadows` before the check)
+  assert(codes_of("local function top<T is Ordered>(v: {T}, best: T): T\n  for i = 1, #v do\n" ..
+      "    if best < best then best = v[i] end\n  end\n  return best\nend\n") == "index_may_be_nil")
+  stays("local a: any = {}\nfor i = 1, #xs do\n  for _, _ in pairs(a) do\n  end\n  total = xs[i]\nend\n", "literal_needs_type any_use")
   stays("for i = 1, #xs do\n  xs = {}\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  xs[#xs] = nil\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  xs[i + 1] = 1\n  total = xs[i]\nend\n", "array_hole")
@@ -2516,7 +2559,7 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   stays("i >= 1 and i <= #xs", "    i = i + 1\n    return xs[i]")
   assert(guarded("i >= 1 and i <= #xs", "    local a = xs[i]\n    i = 2\n    return a") == "nil_not_allowed")
   stays("i >= 1 and i <= #xs", "    table.remove(xs)\n    return xs[i]")
-  stays("i >= 1 and i <= #xs", "    table.insert(xs, 1)\n    return xs[i]")
+  assert(guarded("i >= 1 and i <= #xs", "    table.insert(xs, 1)\n    return xs[i]") == "")
   stays("i >= 1 and i <= #xs", "    xs[#xs] = nil\n    return xs[i]")
   stays("i >= 1 and i <= #xs", "    xs[i + 1] = 1\n    return xs[i]", "array_hole")
   stays("i >= 1 and i <= #xs", "    xs = {}\n    return xs[i]")
