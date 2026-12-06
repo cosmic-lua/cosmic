@@ -6,9 +6,9 @@ local GithubFixture = require("build.github_fixture")
 local type Sent = GithubFixture.Sent
 
 --- Options whose requests are answered by `replies`, in order, and recorded in `sent`.
-local function fake(replies: {GithubFixture.Reply}, sent: mut {Sent}): GithubDevice.Options
+local function fake(replies: {GithubFixture.Reply}, sent: mut {Sent}, add?: boolean): GithubDevice.Options
   local f = GithubFixture.fake(replies, sent)
-  return { timeout_ns = f.timeout_ns, request = f.request }
+  return { timeout_ns = f.timeout_ns, request = f.request, add = add }
 end
 
 local CLIENT <const> = "Iv23liExample"
@@ -116,16 +116,31 @@ local function test_reach_links_the_install_page_where_the_owner_has_none()
   assert(got.state == "none" and got.fix == INSTALL .. "/permissions?target_id=42", tostring(got.fix))
 end
 
-local function test_reach_adds_a_missing_repository_or_links_the_installation()
+--- Without `add`, reach only reads: a repository missing from the installation is linked to its settings, and no
+--- PUT changes the person's installation.
+local function test_reach_without_add_sends_no_put()
   local sent: mut {Sent} = {}
   local selected = '{"installations":[{"id":9,"account":{"id":42},"repository_selection":"selected"}]}'
   local opts = fake({ { status = 200, body = REPO_REPLY }, { status = 200, body = selected },
     { status = 200, body = '{"repositories":[{"id":8}]}' }, { status = 204, body = "" } }, sent)
   local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
+  assert(got.state == "account" and got.fix == "https://github.com/settings/installations/9", tostring(got.fix))
+  assert(#sent == 3, tostring(#sent))
+  for _, one in ipairs(sent) do
+    assert(one.method ~= "PUT", one.url)
+  end
+end
+
+local function test_reach_adds_a_missing_repository_or_links_the_installation()
+  local sent: mut {Sent} = {}
+  local selected = '{"installations":[{"id":9,"account":{"id":42},"repository_selection":"selected"}]}'
+  local opts = fake({ { status = 200, body = REPO_REPLY }, { status = 200, body = selected },
+    { status = 200, body = '{"repositories":[{"id":8}]}' }, { status = 204, body = "" } }, sent, true)
+  local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
   assert(got.state == "added" and got.installation == 9)
   assert(sent[4]!.method == "PUT" and sent[4]!.url == "https://api.github.com/user/installations/9/repositories/7")
   local refused = fake({ { status = 200, body = REPO_REPLY }, { status = 200, body = selected },
-    { status = 200, body = '{"repositories":[]}' }, { status = 403, body = '{"message":"Resource not accessible"}' } }, {})
+    { status = 200, body = '{"repositories":[]}' }, { status = 403, body = '{"message":"Resource not accessible"}' } }, {}, true)
   local linked = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, refused))
   assert(linked.state == "account" and linked.fix == "https://github.com/settings/installations/9", tostring(linked.fix))
 end
