@@ -27,7 +27,6 @@ local record SyntaxCodes
   --- The rule behind each code of the four stages, the lexer's first, then the parser's, the scope builder's and the
   --- generator's, each in the order of its module's list of codes.
   catalog: {Row}
-
 end
 
 local GRAMMAR <const> = "the syntactic grammar"
