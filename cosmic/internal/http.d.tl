@@ -74,8 +74,6 @@ local record http
     low_speed_bytes?: integer
     -- How many seconds it may stay under `low_speed_bytes`; 60 by default.
     low_speed_seconds?: integer
-    -- Whether curl logs the transfer to standard error.
-    verbose?: boolean
     -- Whether TLS takes a classical key exchange and TLS 1.2; false by
     -- default, which takes TLS 1.3 and the hybrid ML-KEM groups only.
     classical?: boolean

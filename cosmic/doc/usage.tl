@@ -147,11 +147,16 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
 end
 
 --- The exported functions of `db`'s own modules that no code outside their file uses, a test's left out: a module
---- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere.
+--- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere, and no `main`,
+--- which the launcher calls.
 function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
   if public then return {}, "" end
   local rows, trouble = db:rows(
-    "SELECT d.module, d.source_symbol, d.file, d.line FROM docs d WHERE d.exported = 1 AND d.kind = 'function' " ..
+    "SELECT d.module, d.source_symbol, d.file, d.line, " ..
+      "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND u.from_file = d.file), " ..
+      "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND " ..
+      "u.from_module GLOB '*_test') " ..
+      "FROM docs d WHERE d.exported = 1 AND d.kind = 'function' AND d.symbol <> 'main' " ..
       "AND d.module NOT GLOB '*_test' AND NOT EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND " ..
       "u.symbol = d.symbol AND u.from_file <> d.file AND u.from_module NOT GLOB '*_test') " ..
       "ORDER BY d.file, d.line", {})
@@ -160,7 +165,8 @@ function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
   end
   local out: mut {Unused} = {}
   for _, row in ipairs(rows) do
-    out[#out + 1] = { module = row:text(1), symbol = row:text(2), file = row:text(3), line = row:integer(4) }
+    out[#out + 1] = { module = row:text(1), symbol = row:text(2), file = row:text(3), line = row:integer(4),
+      own_file = row:integer(5) == 1, tests = row:integer(6) == 1 }
   end
   return out, ""
 end

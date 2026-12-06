@@ -221,10 +221,8 @@ do
     acos: function(x: number): number
     asin: function(x: number): number
     atan: function(y: number, x?: number): number
-    atan2: function(y: number, x: number): number
     ceil: function(x: number): integer
     cos: function(x: number): number
-    cosh: function(x: number): number
     deg: function(x: number): number
     exp: function(x: number): number
     floor: function(x: number): integer
@@ -236,7 +234,6 @@ do
     huge: number
     ldexp: function(m: number, e: integer): number
     log: function(x: number, base?: number): number
-    log10: function(x: number): number
 
     max: function<N is Numeric>(x: N, ...: N): N
 
@@ -250,7 +247,6 @@ do
     modf: function(x: integer): integer, number
     modf: function(x: number): number, number
     pi: number
-    pow: function(x: number, y: number): number
     rad: function(x: number): number
 
     random: function(m: integer, n?: integer): integer
@@ -258,10 +254,8 @@ do
 
     randomseed: function(x?: integer, y?: integer): integer, integer
     sin: function(x: number): number
-    sinh: function(x: number): number
     sqrt: function(x: number): number
     tan: function(x: number): number
-    tanh: function(x: number): number
     tointeger: function(x: any): integer?
     -- What kind of number `x` is, nil where it is no number.
     enum NumberType
@@ -311,7 +305,6 @@ do
     cpath: string
     loaded: {string:any}
     loadlib: function(libname: string, funcname: string): ((function(...: any): any...)?, string?, string?)
-    loaders: { (function(string): (function(modname?: string, extra?: any): (any), any)) }
     path: string
     preload: {string : function(modname?: string, extra?: any): (any) }
     mut searchers: { (function(string): (function(modname?: string, extra?: any): (any), any)) }

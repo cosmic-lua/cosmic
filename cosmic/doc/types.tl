@@ -209,7 +209,8 @@ local record Types
     symbol: string
   end
 
-  --- An exported function no file but its own uses, tests left out ([`cosmic.doc.unused`]).
+  --- An exported function no file but its own uses, tests and `main` left out ([`cosmic.doc.unused`]), with where
+  --- it is used.
   record Unused
     --- The module that declares it.
     module: string
@@ -219,6 +220,11 @@ local record Types
     file: string
     --- The line of `file` that declares it.
     line: integer
+    --- Whether code of its own file uses it: false and `tests` false is used nowhere, which is dead or reached by
+    --- name.
+    own_file: boolean
+    --- Whether a test uses it.
+    tests: boolean
   end
 
   --- One row of `uses`, or of `links` (`link`): a link names the

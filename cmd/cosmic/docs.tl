@@ -97,7 +97,9 @@ local function run(argv: {string}): integer
 end
 
 --- `cosmic uses --unused [path...]`: each exported function of the tree's own modules -- in a file under the paths,
---- when given -- that no code outside its own file uses, tests left out ([`Doc.unused`]), as `file:line: Module.name`.
+--- when given -- that no code outside its own file uses, tests left out ([`Doc.unused`]), as `file:line: Module.name`
+--- and where it is used: `(used nowhere)`, `(used by its own file)`, `(used by tests)` or `(used by its own file and
+--- tests)`.
 local function run_unused(words: {string}): integer
   local built, build_trouble = require("build.rebuild").here_built("uses")
   local started = Clock.monotonic_ns()
@@ -123,7 +125,11 @@ local function run_unused(words: {string}): integer
   local shown = 0
   for _, unused in ipairs(found) do
     if narrow.holds(paths, unused.file) then
-      log:say(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol)
+      local by: mut {string} = {}
+      if unused.own_file then by[#by + 1] = "its own file" end
+      if unused.tests then by[#by + 1] = "tests" end
+      local where = if #by == 0 then "used nowhere" else "used by " .. table.concat(by, " and ") end
+      log:say(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")")
       shown = shown + 1
     end
   end
