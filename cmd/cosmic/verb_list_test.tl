@@ -9,13 +9,10 @@ local Fs = require("cosmic.fs")
 local verb_list = require("cmd.cosmic.verb_list")
 local Test = require("cosmic.test")
 
---- The worker starts with every module of the tree it loads, one grant each,
---- and a start takes 512 at most: the directory of cosmic/agent stands for
---- its files, which keeps the count under that as the agent grows. The
---- quickstart, cmd/cosmic and build are read for each verb's guide and tests.
+--- The quickstart, cmd/cosmic and build are read for each verb's guide and
+--- tests.
 Test.policy{
   grants = {
-    { path = "cosmic/agent", letters = "r" },
     { path = "doc/guides/quickstart.md", letters = "r" },
     { path = "cmd/cosmic", letters = "r" },
     { path = "build", letters = "r" },

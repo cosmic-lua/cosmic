@@ -18,11 +18,12 @@ local Test = require("cosmic.test")
 local String = require("cosmic.string")
 local build_paths = require("build.paths")
 
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- This program's database, which every executable's is joined from
 --- (`store`: [`embed.database`] reads every `cosmic.*` module's rows), the
 --- vendored bundle a refresh reads, and the tool itself.
+-- TODO: drop the grant of build/, as the other verb tests did once a start
+-- took 4096 grants; it waits on a run of this test on a boot with every core
+-- (requires all_cores), which no local run has.
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" },

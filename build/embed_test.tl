@@ -12,11 +12,6 @@ local embed = require("build.embed")
 local tree = require("build.tree")
 local Clock = require("cosmic.clock")
 local support = require("build.test_support_fixture")
-local Test = require("cosmic.test")
-
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
-Test.policy{ grants = { { path = "build", letters = "r" } } }
 
 local greet_source = [[
 local record greet
