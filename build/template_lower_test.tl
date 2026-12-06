@@ -10,6 +10,7 @@ local standalone = require("build.standalone")
 -- The modules the snippets below require: the store carries their stubs for a test that names them.
 local type _ = require("cosmic.html")
 local type _ = require("cosmic.template")
+local type _ = require("cosmic.template.html")
 
 --- What `text` checked alone as `t.tl` makes.
 local function checked(text: string): Pipeline.Alone
@@ -112,11 +113,91 @@ local function test_a_function_takes_a_template_where_its_first_parameter_is_dec
     'function M.needs(text: T.Source, data: any) end\nreturn M\n'
   local chunk = Parser.parse(Lexer.lex(text, "m.tl"), "m.tl", "tl").chunk
   local takers = TemplateLower.takers("m", chunk)
-  assert(takers["say"] == true and takers["plain"] == nil and takers["more"] == nil and
+  assert(takers["say"] == "text" and takers["plain"] == nil and takers["more"] == nil and
       takers["needs"] == nil)
   -- The module of templates names its own record.
   local own = 'local record Template type Source = string end\n' ..
     'function Template.text(src: Template.Source, data?: any): string return "" end\nreturn Template\n'
   local of_own = TemplateLower.takers("cosmic.template", Parser.parse(Lexer.lex(own, "t.tl"), "t.tl", "tl").chunk)
-  assert(of_own["text"] == true)
+  assert(of_own["text"] == "text")
+end
+
+local function test_a_function_takes_an_html_template_where_its_first_parameter_is_an_html_source()
+  local text = 'local T = require("cosmic.template.html")\nlocal M = {}\n' ..
+    'function M.mark(text: T.Source, data?: any) end\nreturn M\n'
+  local takers = TemplateLower.takers("m", Parser.parse(Lexer.lex(text, "m.tl"), "m.tl", "tl").chunk)
+  assert(takers["mark"] == "html", tostring(takers["mark"]))
+end
+
+local HTML_HEAD <const> = 'local Template = require("cosmic.template.html")\nlocal Html = require("cosmic.html")\n'
+
+local function test_an_html_template_escapes_each_slot_by_its_place()
+  local made = checked(HTML_HEAD .. 'local m = Template.html(\'<a class="{{.kind}}" href="{{.url}}">{{.title}}</a>\', ' ..
+      '{ kind = "x\\"y", url = "javascript:alert(1)", title = "<b>&" })\nreturn Html.raw(m)\n')
+  local got = run(made)
+  assert(got == '<a class="x&quot;y" href="about:invalid">&lt;b&gt;&amp;</a>', tostring(got))
+end
+
+local function test_an_html_template_takes_safe_html_in_text_as_it_is()
+  local made = checked(HTML_HEAD .. 'local inner = Template.html("<b>{{.}}</b>", "1 < 2")\n' ..
+      'local outer = Template.html("<p>{{.inner}}{{if .open}} more{{end}}</p>", { inner = inner, open = true })\n' ..
+      'return Html.raw(outer)\n')
+  local got = run(made)
+  assert(got == "<p><b>1 &lt; 2</b> more</p>", tostring(got))
+end
+
+local function test_an_html_template_writes_an_attribute_by_a_condition_in_its_tag()
+  local made = checked(HTML_HEAD ..
+      'local m = Template.html(\'<details class="code"{{if .open}} open{{end}}{{if .oob}} hx-swap-oob="outerHTML"{{end}}>' ..
+      '</details>\', { open = true, oob = false })\nreturn Html.raw(m)\n')
+  local got = run(made)
+  assert(got == '<details class="code" open></details>', tostring(got))
+end
+
+local function test_an_html_template_reads_htmx_attributes()
+  local made = checked(HTML_HEAD ..
+      'local m = Template.html(\'<b hx-get="/s/{{.id}}" hx-target="#t-{{.id}}">x</b>\', { id = "a b" })\n' ..
+      'return Html.raw(m)\n')
+  local got = run(made)
+  assert(got == '<b hx-get="/s/a%20b" hx-target="#t-a\\20 b">x</b>', tostring(got))
+end
+
+local function test_an_html_template_with_no_slot_is_lowered_too()
+  local made = checked(HTML_HEAD .. 'return Html.raw(Template.html("<hr>"))\n')
+  local got = run(made)
+  assert(got == "<hr>", tostring(got))
+end
+
+local function test_an_html_template_refuses_a_slot_where_no_escaping_is_right()
+  for _, bad in ipairs({ '<a href={{.u}}>x</a>', '<b onclick="{{.u}}">x</b>', '<b hx-on:click="{{.u}}">x</b>',
+      '<b style="{{.u}}">x</b>', '<{{.u}}>' }) do
+    local made = checked(HTML_HEAD .. 'return Html.raw(Template.html(\'' .. bad .. '\', { u = "x" }))\n')
+    assert(made.code == nil, bad)
+    local told = table.concat(made.lines, "\n")
+    assert(told:find("t.tl:3:", 1, true) ~= nil, bad .. ": " .. told)
+  end
+end
+
+local function test_an_html_template_of_a_wrong_type_for_its_place_is_a_type_error()
+  -- A plain SafeHtml is no attribute value.
+  local made = checked(HTML_HEAD .. 'local h = Html.escape("x")\n' ..
+      'return Html.raw(Template.html(\'<b title="{{.h}}">x</b>\', { h = h }))\n')
+  assert(made.code == nil)
+  local told = table.concat(made.lines, "\n")
+  assert(told:find("t.tl:4:", 1, true) ~= nil, told)
+end
+
+local function test_a_template_names_nothing_that_shadows_a_local_where_it_stands()
+  local made = checked(HTML_HEAD .. 'local function f(parts: {string}, d: string, v: integer, html: string): string\n' ..
+      '  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
+      '{ d = d, v = v, parts = parts, html = html })\n  return Html.raw(p)\nend\nreturn f({ "a", "<" }, "t", 2, "h")\n')
+  local got = run(made)
+  assert(got == '<b title="t" hx-get="/x/2">a&lt;!</b>', tostring(got))
+end
+
+local function test_an_html_template_given_no_literal_is_refused()
+  local made = checked(HTML_HEAD .. 'local src = "<b>{{.}}</b>"\nreturn Html.raw(Template.html(src, "x"))\n')
+  assert(made.code == nil)
+  local told = table.concat(made.lines, "\n")
+  assert(told:find("t.tl:4:", 1, true) ~= nil and told:find("string literal", 1, true) ~= nil, told)
 end

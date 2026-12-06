@@ -27,6 +27,13 @@ end
 --- The module of templates, which declares [`Template.Source`].
 local TEMPLATE <const> = "cosmic.template"
 
+--- The modules whose `Source` a function takes a template as, each with the template's mode: a lowered call is given
+--- what the module's `fill` makes of it.
+local MODES <const>: {string: string} = { [TEMPLATE] = "text", ["cosmic.template.html"] = "html" }
+
+--- The module whose `fill` a lowered call of a template of `mode` is given.
+local FILLER <const>: {string: string} = { text = TEMPLATE, html = "cosmic.template.html" }
+
 --- The module `e` requires, where `e` is `require("...")`; nil otherwise.
 local function required(e: Ast.Exp): string?
   if not (e.kind == "Call") then return nil end
@@ -37,18 +44,20 @@ local function required(e: Ast.Exp): string?
   return nil
 end
 
---- The fields of `module`, whose tree is `chunk`, that are functions that take a template: each a top-level
---- `function M.f(p: T.Source, data?: any)`, where `T` is bound to `require("cosmic.template")` (or is the module's own
---- record, in [`cosmic.template`]). The data is optional and of any type, since a lowered call gives the function the
---- template filled and no data.
-function Lower.takers(module: string, chunk: Ast.Chunk): {string: boolean}
-  local out: mut {string: boolean} = {}
-  local templates: mut {string: boolean} = {}
+--- The fields of `module`, whose tree is `chunk`, that are functions that take a template, each with its mode: each a
+--- top-level `function M.f(p: T.Source, data?: any)`, where `T` is bound to `require("cosmic.template")` (`text`) or
+--- `require("cosmic.template.html")` (`html`), or is the module's own record in one of those. The data is optional and
+--- of any type, since a lowered call gives the function the template filled and no data.
+function Lower.takers(module: string, chunk: Ast.Chunk): {string: string}
+  local out: mut {string: string} = {}
+  local templates: mut {string: string} = {}
   for _, s in ipairs(chunk.body.stats) do
     if s.kind == "Local" then
       for i, b in ipairs(s.bindings) do
         local v = s.values[i]
-        if v ~= nil and required(v) == TEMPLATE then templates[b.name] = true end
+        local path = if v ~= nil then required(v) else nil end
+        local mode = if path ~= nil then MODES[path] else nil end
+        if mode ~= nil then templates[b.name] = mode end
       end
     elseif s.kind == "Function" and #s.path == 2 and #s.fn.params == 2 then
       local first, second = s.fn.params[1], s.fn.params[2]
@@ -56,8 +65,9 @@ function Lower.takers(module: string, chunk: Ast.Chunk): {string: boolean}
       local any = data ~= nil and data.kind == "TypeName" and #data.path == 1 and data.path[1] == "any"
       if second.optional and any and ty ~= nil and ty.kind == "TypeName" and #ty.path == 2 and ty.path[2] == "Source" then
         local t = ty.path[1]
-        if templates[t] == true or (module == TEMPLATE and t == s.path[1].text) then
-          out[s.path[2].text] = true
+        local mode = templates[t] or (if t == s.path[1].text then MODES[module] else nil end)
+        if mode ~= nil then
+          out[s.path[2].text] = mode
         end
       end
     end
@@ -110,23 +120,29 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
       end
     end
   end)
-  --- Whether a call's callee object may name a module with `field` that takes a template, by its text alone.
-  local function may_take(object: Ast.Exp, field: string): boolean
+  --- The mode of the template a call's callee object may name a module with `field` that takes, by its text alone;
+  --- nil where it names none.
+  local function may_take(object: Ast.Exp, field: string): string?
     if object.kind == "Name" then
       for _, module in ipairs(requires[object.text] or {}) do
-        if takes(module, field) then return true end
+        local mode = takes(module, field)
+        if mode ~= nil then return mode end
       end
     elseif object.kind == "Paren" then
       local module = required(object.inner)
-      return module ~= nil and takes(module, field)
+      return if module ~= nil then takes(module, field) else nil end
     end
-    return false
+    return nil
   end
+  -- An `html` taker is looked at whatever its first argument is: one given no literal is refused.
   local found = Ast.any(chunk, function(node: Ast.Node): boolean
     if not (node.kind == "Call") then return false end
     local callee, literal = node.callee, node.args[1]
-    return callee.kind == "Field" and (#node.args == 1 or #node.args == 2) and literal ~= nil and literal.kind == "String" and
-      may_take(callee.object, callee.name)
+    if not (callee.kind == "Field" and (#node.args == 1 or #node.args == 2) and literal ~= nil) then
+      return false
+    end
+    local mode = may_take(callee.object, callee.name)
+    return mode == "html" or (mode ~= nil and literal.kind == "String")
   end)
   if not found then return nil end
   Scopes.build(chunk, name, {})
@@ -141,11 +157,14 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
       end
     end
   end)
-  --- A call to lower: its literal, its data, if it has any.
+  --- A call to lower: its literal, its data, if it has any, and the mode of its template.
   local record Site
     literal: Ast.String
     data?: Ast.Exp
+    mode: string
   end
+  --- The calls of an `html` taker given no literal, by their first argument: refused.
+  local loose: mut {Ast.Exp} = {}
   local calls: mut {Site} = {}
   walk(chunk, function(node: Ast.Node)
     if not (node.kind == "Call") then return end
@@ -160,24 +179,34 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
       module = required(object.inner)
     end
     local literal = node.args[1]
-    if module ~= nil and literal ~= nil and literal.kind == "String" and takes(module, callee.name) then
-      calls[#calls + 1] = { literal = literal, data = node.args[2] }
+    local mode = if module ~= nil then takes(module, callee.name) else nil end
+    if mode ~= nil and literal ~= nil and literal.kind == "String" then
+      calls[#calls + 1] = { literal = literal, data = node.args[2], mode = mode }
+    elseif mode == "html" and literal ~= nil then
+      loose[#loose + 1] = literal
     end
   end)
-  if #calls == 0 then return nil end
+  if #calls == 0 and #loose == 0 then return nil end
   local Template = require("cosmic.template")
   local tokens = chunk.tokens
   local splices: mut {SourceParse.Splice} = {}
   local refused: mut {SourceParse.Refused} = {}
+  for _, e in ipairs(loose) do
+    local at = e.first
+    refused[#refused + 1] = { message = "an html template is a string literal written where the call stands, which " ..
+        "the build checks: this one is not", y = Lexer.y(tokens, at), x = Lexer.x(tokens, at),
+      offset = Lexer.offset(tokens, at), length = Lexer.length(tokens, at) }
+  end
   for _, call in ipairs(calls) do
     local literal = call.literal
     local data = call.data
+    local html = call.mode == "html"
     local at = literal.first
     local y = Lexer.y(tokens, at)
-    local made, why = Template.inline(literal.value, name .. ":" .. tostring(y))
-    if data == nil and literal.value:find("{{", 1, true) == nil then
+    local made, why = Template.inline(literal.value, name .. ":" .. tostring(y), call.mode)
+    if data == nil and literal.value:find("{{", 1, true) == nil and not html then
       -- No slot and no data: the text is the template as it is, and the call stays as written.
-    elseif data == nil then
+    elseif data == nil and literal.value:find("{{", 1, true) ~= nil then
       refused[#refused + 1] = { message = "the template has slots and no data: give the value its slots read " ..
           "as the second argument", y = y, x = Lexer.x(tokens, at), offset = Lexer.offset(tokens, at),
         length = Lexer.length(tokens, at) }
@@ -200,9 +229,11 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
         body = made:gsub("\n", " ") .. string.rep("\n", lines)
       end
       splices[#splices + 1] = { offset = Lexer.offset(tokens, at), length = Lexer.length(tokens, at),
-        text = 'require("' .. TEMPLATE .. '").fill(' .. body }
-      local after = Lexer.offset(tokens, data.last) + Lexer.length(tokens, data.last)
-      splices[#splices + 1] = { offset = after, length = 0, text = ")" }
+        text = 'require("' .. (FILLER[call.mode] or TEMPLATE) .. '").fill(' .. body }
+      -- An html template with no slot and no data is lowered too, given nil: unlowered, it raises.
+      local last = if data ~= nil then data.last else literal.last end
+      local after = Lexer.offset(tokens, last) + Lexer.length(tokens, last)
+      splices[#splices + 1] = { offset = after, length = 0, text = if data ~= nil then ")" else ", nil)" end }
     end
   end
   table.sort(splices, function(a: SourceParse.Splice, b: SourceParse.Splice): boolean
