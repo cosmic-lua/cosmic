@@ -10,10 +10,8 @@ local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local invoke = require("cmd.cosmic.invoke")
 
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- The tool itself, whose digest the version is.
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local function test_version_is_the_digest_of_the_binarys_own_file(tmp: string)
   local path = assert(Proc.executable())

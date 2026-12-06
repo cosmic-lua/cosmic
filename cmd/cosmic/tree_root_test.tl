@@ -9,11 +9,6 @@ local sys = require("cosmic.sys")
 local tree_root = require("cmd.cosmic.tree_root")
 local build_paths = require("build.paths")
 local support = require("build.test_support_fixture")
-local Test = require("cosmic.test")
-
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
-Test.policy{ grants = { { path = "build", letters = "r" } } }
 
 --- The move a command line gets, or nil.
 local function moved_by(argv: {string}, options: {string:boolean | Flags.Option},

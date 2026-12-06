@@ -15,11 +15,9 @@ local record Document
 end
 local DOCUMENT <const> = Shape.record_of("Document")
 
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 --- The verb reads the program's own database through a handle
 --- ([`Store.databases()`]), which reads every module's rows too.
-Test.policy{ grants = { { path = "build", letters = "r" }, { path = "o/cosmic.db", letters = "r" } } }
+Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
 --- `cosmic bom` prints the running binary's own rows: each
 --- component a line, `cyclonedx` a document naming the same components,
