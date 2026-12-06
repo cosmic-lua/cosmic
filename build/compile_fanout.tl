@@ -115,9 +115,16 @@ local unlimited <const> = 1 << 60
 --- where page cache they could give back (inactive files) is not counted
 --- as used. A v2 group says it in memory.max, memory.current and
 --- inactive_file; a v1 group in memory.limit_in_bytes,
---- memory.usage_in_bytes and total_inactive_file.
+--- memory.usage_in_bytes and total_inactive_file. A v2 group's
+--- memory.high, where it is below memory.max, is the limit: past it the
+--- kernel throttles the group with reclaim stalls, so copies made to
+--- fill memory.max thrash.
 local function cgroup_room(dir: string, v2: boolean): integer?
   local limit = cgroup_integer(dir .. (if v2 then "/memory.max" else "/memory.limit_in_bytes" end))
+  if v2 then
+    local high = cgroup_integer(dir .. "/memory.high")
+    if high ~= nil and (limit == nil or high < limit) then limit = high end
+  end
   if limit == nil or limit >= unlimited then return nil end
   local used = cgroup_integer(dir .. (if v2 then "/memory.current" else "/memory.usage_in_bytes" end))
   local cache = cgroup_stat(dir, if v2 then "inactive_file" else "total_inactive_file" end)
