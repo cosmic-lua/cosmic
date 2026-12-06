@@ -9,10 +9,7 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
   mut spec: verb_spec.Spec
-  record Io
-    out: function(string): boolean, string
-    err: function(string)
-  end
+  record Io is bare.Io end
 end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }

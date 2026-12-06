@@ -46,12 +46,7 @@ local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` writes: what a test stands in for.
-  record Io
-    --- Writes to standard output, as given: the caller adds newlines.
-    --- False and why when the bytes did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- The bytes of standard input, for "-", or nil and why: [`Flags.read`]'s of "-" when nil.
     stdin?: function(): string?, string
   end

@@ -115,12 +115,7 @@ local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
-  record Io
-    --- Writes to standard output, as given. False and why when the bytes
-    --- did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- For a test, in place of the network: the [`Http.Options.script`]
     --- of each request in turn, a request past the last given an
     --- empty result.

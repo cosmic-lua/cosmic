@@ -41,12 +41,7 @@ local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
-  record Io
-    --- Writes to standard output, as given: the caller adds newlines.
-    --- False and why when the bytes did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- A Reader over standard input, or nil and why.
     stdin: function(): Stream.Reader?, string
   end
