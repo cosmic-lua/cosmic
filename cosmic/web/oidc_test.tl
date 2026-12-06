@@ -4,6 +4,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
@@ -94,12 +95,12 @@ end
 
 --- The provider's fetch.
 local function fetch_of(p: Provider): Web.OidcFetch
-  return function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
     p.fetched[url] = (p.fetched[url] or 0) + 1
     -- A redirect would take the fetch to a URL no check has seen.
     if opts.follow ~= false then error("a fetch of " .. url .. " follows redirects") end
     if url == ISSUER .. "/.well-known/openid-configuration" then
-      if p.discovery_down then return nil, "timed out" end
+      if p.discovery_down then return nil, Failure.timeout("timed out") end
       return json_body({
         issuer = p.discovered_issuer,
         authorization_endpoint = ISSUER .. "/authorize",
@@ -107,15 +108,15 @@ local function fetch_of(p: Provider): Web.OidcFetch
         authorization_response_iss_parameter_supported = p.iss_supported,
         jwks_uri = ISSUER .. "/jwks",
         end_session_endpoint = ISSUER .. "/logout",
-      }), ""
+      })
     end
     if url == ISSUER .. "/jwks" then
-      if p.keys_down then return nil, "timed out" end
+      if p.keys_down then return nil, Failure.timeout("timed out") end
       local jwks: mut {Json.Value} = {}
       for i, s in ipairs(p.published) do
         jwks[i] = Jose.jwk(s.key.public, s.kid)
       end
-      return json_body({ keys = Json.array(jwks) }), ""
+      return json_body({ keys = Json.array(jwks) })
     end
     if url == ISSUER .. "/token" and method == "POST" then
       local hold = p.hold
@@ -128,7 +129,7 @@ local function fetch_of(p: Provider): Web.OidcFetch
       p.form = seen
       p.authorization = (opts.headers or {})["Authorization"]
       if p.token_status ~= 200 then
-        return { status = p.token_status, body = "{}", headers = {} }, ""
+        return { status = p.token_status, body = "{}", headers = {} }
       end
       local claims: mut {string: Json.Value} = {
         iss = ISSUER, sub = "user-1", aud = CLIENT, exp = p.now + 300, iat = p.now, nonce = p.nonce,
@@ -137,9 +138,9 @@ local function fetch_of(p: Provider): Web.OidcFetch
       for name, value in pairs(p.claims) do
         claims[name] = value
       end
-      return json_body({ id_token = Jose.sign(p.signer.key, claims, { kid = p.signer.kid }), token_type = "Bearer", access_token = "a" }), ""
+      return json_body({ id_token = Jose.sign(p.signer.key, claims, { kid = p.signer.kid }), token_type = "Bearer", access_token = "a" })
     end
-    return nil, "no such URL: " .. url
+    return nil, Failure.new("no such URL: " .. url)
   end
 end
 

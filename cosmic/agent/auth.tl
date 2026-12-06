@@ -37,6 +37,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Oauth = require("cosmic.oauth")
 
 local record Auth
   --- Sends one request: Http.request's shape, so a test can stand in.
@@ -86,12 +87,9 @@ local function exchange(env: function(string): string?, base: string, send: Auth
   if got.status ~= 200 then
     return nil, "federation: HTTP " .. tostring(got.status) .. ": " .. got.body
   end
-  local reply, bad = Json.decode_object(got.body)
-  if reply == nil then return nil, "federation: the reply is not JSON: " .. tostring(bad) end
-  local token, expires = reply["access_token"], reply["expires_in"]
-  if not (token is string) then return nil, "federation: the reply has no access_token" end
-  local seconds = if expires is number then math.tointeger(math.floor(expires)) or 3600 else 3600 end
-  return { token = token, until_ns = started + Clock.seconds(seconds) }, ""
+  local made, bad = Oauth.tokens(got)
+  if made == nil then return nil, "federation: " .. bad.message end
+  return { token = made.access_token, until_ns = started + Clock.seconds(made.expires_in or 3600) }, ""
 end
 
 --- What signs every request with `headers`.

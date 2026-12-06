@@ -86,14 +86,12 @@
 
 local Attempts = require("cosmic.web.attempts")
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Csrf = require("cosmic.web.csrf")
-local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Ip = require("cosmic.internal.ip")
-local Rand = require("cosmic.rand")
+local Oauth = require("cosmic.oauth")
 local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
@@ -125,7 +123,7 @@ local record Oidc
 
   --- Sends a request: [`Http.request`] by default. A test stands in for
   --- the provider with one of its own.
-  type Fetch = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  type Fetch = Oauth.Request
 
   --- What [`Web.oidc`] takes.
   record Options
@@ -280,9 +278,9 @@ local function cross_site_subresource(req: Types.Request): boolean
   return mode ~= "navigate" or dest ~= "document"
 end
 
---- 32 random bytes, base64url: a state, a nonce or a PKCE verifier.
+--- 32 random bytes, base64url: a state or a nonce.
 local function random_token(): string
-  return Codec.base64url((assert(Rand.entropy(32))))
+  return (assert(Oauth.random(32)))
 end
 
 --- The provider `doc`, a discovery document, describes, checked
@@ -397,11 +395,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   for _, name in ipairs(opts.keep_claims or {}) do
     keep[#keep + 1] = name
   end
-  local fetch: Oidc.Fetch = opts.fetch or function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
-    local body, why = Http.request(method, url, o)
-    if body == nil then return nil, tostring(why) end
-    return body, ""
-  end
+  local fetch: Oidc.Fetch = opts.fetch or Http.request
   local now = opts.now or function(): integer return Clock.now_ns() // 1000000000 end
   -- A test's clock moves the limits too.
   local now_ns: (function(): integer)? = nil
@@ -434,7 +428,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   local function discover(): Oidc.Provider?, string
     local url = opts.issuer:gsub("/$", "") .. "/.well-known/openid-configuration"
     local body, why = fetch("GET", url, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false })
-    if body == nil then return nil, "discovery: " .. why end
+    if body == nil then return nil, "discovery: " .. why.message end
     if body.status ~= 200 then
       return nil, ("discovery: %s answered %d"):format(url, body.status)
     end
@@ -469,7 +463,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   --- The provider's keys, fetched.
   local function fetch_keys(p: Oidc.Provider): {Jose.Jwk}?, string
     local body, why = fetch("GET", p.jwks_uri, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false })
-    if body == nil then return nil, "keys: " .. why end
+    if body == nil then return nil, "keys: " .. why.message end
     if body.status ~= 200 then
       return nil, ("keys: %s answered %d"):format(p.jwks_uri, body.status)
     end
@@ -571,8 +565,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       if at is integer and at < oldest_at then oldest, oldest_at = state, at end
     end
     if count >= MAX_PENDING and oldest ~= nil then under_way[oldest] = nil end
-    local state, nonce, verifier = random_token(), random_token(), random_token()
-    under_way[state] = { nonce = nonce, verifier = verifier, next = next_path, at = now() }
+    local state, nonce, pkce = random_token(), random_token(), assert(Oauth.pkce())
+    under_way[state] = { nonce = nonce, verifier = pkce.verifier, next = next_path, at = now() }
     session:set(PENDING, under_way)
     local params: mut {Url.Pair} = {
       { name = "response_type", value = "code" },
@@ -581,7 +575,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       { name = "scope", value = scope },
       { name = "state", value = state },
       { name = "nonce", value = nonce },
-      { name = "code_challenge", value = Codec.base64url(Hash.sha256(verifier)) },
+      { name = "code_challenge", value = pkce.challenge },
       { name = "code_challenge_method", value = "S256" },
     }
     local extra: mut {string} = {}
@@ -600,38 +594,22 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   --- refuses the login.
   local function exchange(req: Types.Request, p: Oidc.Provider, entry: {string: Json.Value},
                           code: string): {string: Json.Value}?, Types.Response?
-    local form: mut {Url.Pair} = {
+    local body, trouble = Oauth.post(p.token_endpoint, {
       { name = "grant_type", value = "authorization_code" },
       { name = "code", value = code },
       { name = "redirect_uri", value = opts.redirect_uri },
       { name = "code_verifier", value = assert(text(entry, "verifier")) },
-    }
-    local headers: mut {string: string} = {
-      ["Content-Type"] = "application/x-www-form-urlencoded",
-      Accept = "application/json",
-    }
-    local secret = opts.client_secret
-    if secret ~= nil then
-      -- RFC 6749 section 2.3.1: each half form-encoded before it is joined.
-      local function enc(s: string): string return (Url.escape(s):gsub("%%20", "+")) end
-      headers["Authorization"] = "Basic " .. Codec.base64(enc(opts.client_id) .. ":" .. enc(secret))
-    else
-      form[#form + 1] = { name = "client_id", value = opts.client_id }
-    end
-    local body, trouble = fetch("POST", p.token_endpoint, {
-      headers = headers, body = Url.encode_query(form), timeout_ns = REQUEST_TIMEOUT, follow = false,
-    })
-    if body == nil then return nil, unreachable(req, "token: " .. trouble) end
-    if body.status ~= 200 then
+    }, { client_id = opts.client_id, client_secret = opts.client_secret, timeout_ns = REQUEST_TIMEOUT, request = fetch })
+    if body == nil then return nil, unreachable(req, "token: " .. trouble.message) end
+    local tokens, refused = Oauth.tokens(body)
+    if tokens == nil then
       local sink = req.app.spec.sink
       if sink ~= nil then
-        sink:line(("oidc: token: %s answered %d"):format(p.token_endpoint, body.status))
+        sink:line(("oidc: token: %s: %s"):format(p.token_endpoint, refused.message))
       end
       return nil, Response.problem(401, "the provider did not take the login's code")
     end
-    local tokens, wrong = Json.decode_object(body.body)
-    if tokens == nil then return nil, unreachable(req, "token: " .. tostring(wrong)) end
-    local id_token = text(tokens, "id_token")
+    local id_token = tokens.id_token
     if id_token == nil then
       return nil, Response.problem(401, "the provider answered no ID token")
     end
