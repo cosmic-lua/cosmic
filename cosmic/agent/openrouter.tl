@@ -21,9 +21,11 @@
 --- warming: the provider's cache is its own.
 
 local Auth = require("cosmic.agent.auth")
+local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
+local Sse = require("cosmic.web.sse")
 
 local record OpenRouter
   --- OpenRouter's chat completions API.
@@ -255,7 +257,6 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local finish: string? = nil
   local usage: mut {string: Json.Value} = {}
   local started, done = false, false
-  local pending = ""
 
   --- The block index of the call at `at`: the text is block 0.
   local function block_of(at: integer): integer
@@ -334,43 +335,17 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return true, ""
   end
 
-  local function events(): boolean, string
-    while true do
-      local cut, after = pending:find("\n\n", 1, true)
-      if cut == nil then return true, "" end
-      local block = pending:sub(1, cut - 1)
-      pending = pending:sub(assert(after) + 1)
-      local data: mut {string} = {}
-      -- A line that starts with a colon is a comment, such as OpenRouter's keep-alive.
-      for line in (block .. "\n"):gmatch("([^\n]*)\n") do
-        local value = line:match("^data: ?(.*)$")
-        if value ~= nil then data[#data + 1] = value end
-      end
-      if #data > 0 then
-        local ok, why = act(table.concat(data, "\n"))
-        if not ok then return false, why end
-      end
-    end
-  end
-
-  while not done do
-    local chunk, why = read()
-    if chunk == nil then
-      if why ~= "" then return nil, why end
-      break
-    end
-    pending = pending .. chunk
-    local held = pending:sub(-1) == "\r"
-    if held then pending = pending:sub(1, -2) end
-    pending = pending:gsub("\r\n", "\n"):gsub("\r", "\n")
-    if held then pending = pending .. "\r" end
-    local ok, events_why = events()
-    if not ok then return nil, events_why end
-  end
-  if not done and pending:match("^%s*$") == nil then
-    pending = pending:gsub("\r$", "") .. "\n\n"
-    local _, _ = events()
-  end
+  local ok, why = Sse.read(function(): (string | false) | (nil, Failure)
+    local chunk, read_why = read()
+    if chunk ~= nil then return chunk end
+    if read_why == "" then return false end
+    return nil, Failure.new(read_why)
+  end, function(data: string): (boolean) | (nil, Failure)
+    local fine, act_why = act(data)
+    if not fine then return nil, Failure.new(act_why) end
+    return not done
+  end, { partial = true })
+  if ok == nil then return nil, why.message end
   if not started then return nil, "the stream ended before its message began" end
   if not done and finish == nil then return nil, "the stream ended before its message did" end
   local content: mut {Json.Value} = {}
