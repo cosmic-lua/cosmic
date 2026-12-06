@@ -70,9 +70,11 @@ end
 --- first. It says the confined child's pid (or why none) and sleeps, to be ended with its parent.
 test_child.register("confined", function(args: {string}): integer
   local reads: mut {string} = {}
-  for path in (args[1] or ""):gmatch("[^:]+") do reads[#reads + 1] = path end
+  for path in (args[1] or ""):gmatch("[^:]+") do
+    reads[#reads + 1] = path
+  end
   local program = assert(reads[1])
-  local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
+  local sandbox: raw_process.Sandbox = { unveil = { reads = reads, host_proc = true }, offline = true }
   local pid, trouble = process.spawn(program, { program, "sleep", "30000" }, nil, "/", nil,
     nil, nil, false, nil, sandbox)
   if pid ~= nil then print(tostring(pid)) else print("refused " .. tostring(trouble)) end
@@ -165,7 +167,9 @@ end
 local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   local probe = probe_in(tmp)
   local inside, outside, out = tmp .. "/in", tmp .. "/out", tmp .. "/w"
-  for _, dir in ipairs({ inside, outside, out }) do assert(sys.mkdir(dir, 0x1c0)) end
+  for _, dir in ipairs({ inside, outside, out }) do
+    assert(sys.mkdir(dir, 0x1c0))
+  end
   local written = create(inside .. "/f")
   assert(sys.write(written, "in") == 2)
   sys.close(written)
@@ -176,7 +180,9 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   -- as a directory: /dev/null alone of /dev, and the program alone of
   -- the directory it is in.
   local reads: mut {string} = { tmp .. "/link" }
-  for _, path in ipairs(probe_reads(probe)) do reads[#reads + 1] = path end
+  for _, path in ipairs(probe_reads(probe)) do
+    reads[#reads + 1] = path
+  end
   local report = create(tmp .. "/report")
   local pid, trouble, errno = process.spawn(probe, { probe, "unveiled", (assert(sys.realpath(inside))) },
     nil, tmp, nil, report, report, false, nil,
@@ -199,13 +205,15 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   assert(sys.mkdir(private, 0x1c0))
   assert(sys.mkdir(private .. "/inner", 0x1ed))
   local mirrored: mut {string} = { "/proc", private .. "/inner" }
-  for _, path in ipairs(reads) do mirrored[#mirrored + 1] = path end
+  for _, path in ipairs(reads) do
+    mirrored[#mirrored + 1] = path
+  end
   -- Whether a file is writable, by opening it to append, which writes
   -- nothing (`writable`), not by its mode, which says nothing of the mount.
   local second = create(tmp .. "/second")
   local again = assert(process.spawn(probe, { probe, "mirrored", (assert(sys.realpath(private))) },
     nil, "/", nil, second, second, false, nil,
-    { unveil = { reads = mirrored }, offline = true }))
+    { unveil = { reads = mirrored, host_proc = true }, offline = true }))
   assert(assert(process.waitpid(again, false)).code == 0)
   local seen = assert(sys.pread(second, 4096, 0))
   sys.close(second)
@@ -226,7 +234,9 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
     end
   end
   local listed: mut {string} = {}
-  for name in pairs(under_tmp) do listed[#listed + 1] = name .. "\n" end
+  for name in pairs(under_tmp) do
+    listed[#listed + 1] = name .. "\n"
+  end
   table.sort(listed)
   local common = "fd\n700\n" .. table.concat(listed) .. "t\n"
   local own = confine.own_proc_given()
@@ -418,11 +428,15 @@ local function test_an_unveiled_child_takes_up_to_the_most_paths_and_no_more(tmp
   assert(sys.mkdir(many, 0x1c0))
   local first = table.concat(probe_reads(probe), "\n")
   local base = #String.split(first, "\n")
-  for i = 1, process.UNVEIL_MAX do sys.close(create(many .. "/f" .. tostring(i))) end
+  for i = 1, process.UNVEIL_MAX do
+    sys.close(create(many .. "/f" .. tostring(i)))
+  end
   --- `count` paths in all: the probe's, and a file each of the rest.
   local function paths(count: integer): {string}
     local listing = first
-    for i = 1, count - base do listing = listing .. "\n" .. many .. "/f" .. tostring(i) end
+    for i = 1, count - base do
+      listing = listing .. "\n" .. many .. "/f" .. tostring(i)
+    end
     return String.split(listing, "\n")
   end
   local function run(reads: {string}, report: integer): integer?, string, integer
@@ -463,13 +477,17 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
   local probe = probe_in(tmp)
   local reads = probe_reads(probe)
   local tree, scratch = tmp .. "/checkout", tmp .. "/scratch"
-  for _, dir in ipairs({ tree, tree .. "/sub", scratch }) do assert(sys.mkdir(dir, 0x1c0)) end
+  for _, dir in ipairs({ tree, tree .. "/sub", scratch }) do
+    assert(sys.mkdir(dir, 0x1c0))
+  end
   local written = create(tree .. "/sub/f")
   assert(sys.write(written, "in") == 2)
   sys.close(written)
   local real_tree = assert(sys.realpath(tree))
   local given: mut {string} = { tree }
-  for _, path in ipairs(reads) do given[#given + 1] = path end
+  for _, path in ipairs(reads) do
+    given[#given + 1] = path
+  end
   -- The program is bound at a name of its own: its own, beneath this
   -- test's directory, would be beneath /tmp too, where `scratch` is.
   local report = create(tmp .. "/report")
@@ -565,7 +583,9 @@ local function test_an_unveiled_child_sees_and_signals_only_its_own_processes(tm
   assert(status.code == 0, said)
   assert(alive, "the confined child killed a process outside it: " .. said)
   local lines: mut {string} = {}
-  for line in said:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for line in said:gmatch("[^\n]+") do
+    lines[#lines + 1] = line
+  end
   local pid_line = assert(lines[1], "the child printed its status")
   assert(pid_line:match("^Pid:%s*2$") ~= nil and lines[2] == "spared", said)
   if lines[4] ~= "cosmic-init" then

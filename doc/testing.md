@@ -243,6 +243,12 @@ run says so and why. It trusts the declaration. An undeclared read
 works, but its change moves no key, so the verdict goes stale. Declare
 every read anyway. A sandboxed run on another host enforces it.
 
+A container that masks parts of /proc (Docker without
+`--security-opt systempaths=unconfined`) refuses a confined process a
+procfs of its own. Such a start fails rather than show the host's
+/proc. `COSMIC_SANDBOX_HOST_PROC=1` opts in to the host's /proc,
+read-only, which a key does not hold.
+
 Unsandboxed verdicts are kept apart from sandboxed ones. Their key also
 holds the tree's path. They are shared only through a file
 `COSMIC_VERDICT_CACHE` names.

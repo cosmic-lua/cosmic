@@ -335,7 +335,9 @@ void staged_message (int stage, int number, const char *path, char *message,
              "this sandbox's own /proc was refused (%s): a container's runtime masks parts of "
              "/proc, and a user namespace may mount a procfs only where all of it is visible: "
              "run the container with --security-opt systempaths=unconfined (Docker, Podman), "
-             "or on a host with no masked /proc; a sandbox never falls back to the host's /proc",
+             "or on a host with no masked /proc; a policy's sandbox never shows the host's "
+             "/proc, and another shows it, read-only, only where its unveil asks (`host_proc`; "
+             "COSMIC_SANDBOX_HOST_PROC=1 asks it of the tests' confinement)",
              what);
   } else if (stage == STAGE_NAMESPACE) {
     snprintf(message, room,
@@ -520,6 +522,9 @@ static int drop_capabilities (void) {
  * read-only even where given to write, since what it holds to write is
  * the host's (/proc/sys, other processes' entries) -- unless `strict`,
  * a policy's sandbox, which has no fallback: a refusal is STAGE_PROC's.
+ * The host's /proc is bound only where the caller opts in (`host_proc`,
+ * unveil's): otherwise a refused procfs fails the start as STAGE_PROC
+ * too, so no sandbox shows the host's processes and state unasked.
  * `own` says whether the procfs is the child's own. 0, or an errno.
  * TODO: keep a child from setting its own audit login id
  * (/proc/self/loginuid), which it may while that is unset (the kernel
@@ -530,21 +535,16 @@ static int drop_capabilities (void) {
  * Landlock rule on /proc files, or a seccomp filter able to tell the
  * path -- or on setting it from here to the parent's own, which the
  * kernel only lets a process holding CAP_AUDIT_CONTROL do.
- * TODO: refuse the sandbox where the kernel refuses a procfs of its
- * own (EPERM, which build.confine's `unconfinable` falls back on and
- * `must_confine` fails), rather than bind the host's, as a policy's
- * (`strict`) already does, once
- * no container the tree is tested in masks /proc: CI's Linux legs run
- * with systempaths=unconfined (.github/scripts/leg-container.sh), but a
- * developer's docker may not. Meanwhile a child with the host's /proc
- * cannot confine one of its own (EROFS writing its uid_map there), and
- * sees the host's processes and state, whose pids are not the ones it
- * is in (it is pid 2 of its own namespace). */
-static int place_proc (const char *target, int *own, int strict) {
+ * A child given the host's /proc (opted in) cannot confine one of its
+ * own (EROFS writing its uid_map there), and sees the host's processes
+ * and state, whose pids are not the ones it is in (it is pid 2 of its
+ * own namespace). */
+static int place_proc (const char *target, int *own, int strict, int host_proc) {
   *own = mount("proc", target, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "subset=pid") == 0;
   if (*own) return 0;
   if (strict) return staged(STAGE_PROC, errno);
   if (errno != EPERM && errno != EINVAL) return errno;
+  if (!host_proc) return staged(STAGE_PROC, errno);
   if (mount("/proc", target, NULL, MS_BIND | MS_REC, NULL) != 0) return errno;
   struct cosmic_mount_attr attr = { COSMIC_MOUNT_ATTR_RDONLY, 0, 0, 0 };
   if (syscall(SYS_mount_setattr, AT_FDCWD, target, AT_RECURSIVE, &attr, sizeof attr) != 0)
@@ -602,7 +602,8 @@ static int build_root (const char *root, char *const *paths, char *const *names,
                        const char *const *at, const int *writable, const int *noexec,
                        const int *idmapped, const int *bound_fds, int count, int mapped,
                        int noexec_scratch, int strict,
-                       unsigned long tmp_bytes, int tmp_exec, int unix_guard, const int *unix_ok,
+                       unsigned long tmp_bytes, int tmp_exec, int host_proc, int unix_guard,
+                       const int *unix_ok,
                        int *own) {
   int number = 0;
   *own = 0;
@@ -715,7 +716,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     }
     if (at[i] == NULL && bound_fd < 0 && strcmp(paths[i], "/proc") == 0) {
       close(held);
-      number = place_proc(target, &own_proc, strict);
+      number = place_proc(target, &own_proc, strict, host_proc);
       if (number != 0) return number;
       continue;
     }
@@ -801,7 +802,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
 static int mount_proc_only (int *own) {
   *own = 0;
   if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return errno;
-  int number = place_proc("/proc", own, 1);
+  int number = place_proc("/proc", own, 1, 0);
   return number;
 }
 
@@ -1119,7 +1120,8 @@ static _Noreturn int start_program (void *argument) {
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
                                 plan->idmap_fds, plan->unveiled_fd != NULL ? plan->bind_fds : NULL,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,
-                                plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->unix_guard, plan->unveiled_unix, &own_proc));
+                                plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->host_proc,
+                                plan->unix_guard, plan->unveiled_unix, &own_proc));
   }
   if (!failure) failure = drop_capabilities();
   /* Then it gives root up for good, its groups first, while it may.

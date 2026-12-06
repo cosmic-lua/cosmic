@@ -39,6 +39,9 @@ local record Env
     "COSMIC_REBUILD_LOCK_HANDED"
     --- "must" fails a test that cannot be confined.
     "COSMIC_SANDBOX"
+    --- "1" lets a confined test's sandbox show the host's /proc, read-only,
+    --- where the kernel refuses it a procfs of its own.
+    "COSMIC_SANDBOX_HOST_PROC"
     --- "0" has the tool work out the identities its stamps hold, reading none.
     "COSMIC_STAMPS"
     --- "1" runs every test.

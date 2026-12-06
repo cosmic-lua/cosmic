@@ -671,6 +671,10 @@ struct spawn_options {
   int proc_only;
   unsigned long tmp_bytes;
   int tmp_exec;
+  /* Whether an unveiling sandbox that is not strict may show the host's
+   * /proc, read-only, where the kernel refuses a procfs of its own
+   * (unveil's `host_proc`). */
+  int host_proc;
   /* The user and group an unveiled child gives root up for. */
   int dropping;
   uid_t drop_uid;
@@ -854,6 +858,13 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   if (!lua_isnil(L, -1)) {
     if (!lua_isboolean(L, -1)) luaL_argerror(L, 10, "unveil's tmp_exec must be a boolean");
     o->tmp_exec = lua_toboolean(L, -1);
+  }
+  lua_pop(L, 1);
+  lua_pushliteral(L, "host_proc");
+  lua_rawget(L, -2);
+  if (!lua_isnil(L, -1)) {
+    if (!lua_isboolean(L, -1)) luaL_argerror(L, 10, "unveil's host_proc must be a boolean");
+    o->host_proc = lua_toboolean(L, -1);
   }
   lua_pop(L, 1);
   /* The name each path given is bound at instead of its own. */
@@ -1490,7 +1501,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
 #if defined(__linux__)
     int stage = number >> STAGE_SHIFT;
     number &= (1 << STAGE_SHIFT) - 1;
-    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_TRUNCATION) && stage != 0) {
+    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_TRUNCATION || stage == STAGE_PROC) && stage != 0) {
       char message[PATH_MAX + 512];
       staged_message(stage, number, idmap_path[0] != '\0' ? idmap_path : NULL,
                      message, sizeof message);
@@ -1874,7 +1885,7 @@ COSMIC_SYSCALL(spawn, 13) {
 #endif
     .unveiling = o.unveiling, .offline = o.offline, .noexec_scratch = o.noexec_scratch,
     .relay_channel = o.relay_channel, .relay_ports = { o.relay_ports[0], o.relay_ports[1] },
-    .strict = o.strict, .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .unix_guard = unix_guard,
+    .strict = o.strict, .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .host_proc = o.host_proc, .unix_guard = unix_guard,
     .unveiled_unix = unveiled_unix,
     .sockets = o.sockets,
     .unveiled_noexec = o.unveiled_noexec, .root_dir = root_dir,

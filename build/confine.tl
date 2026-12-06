@@ -142,11 +142,10 @@ confine.system_paths = system_paths
 --- nothing of the host's. The devices always give the same, or none
 --- a key could hold (/dev/urandom's), so the key holds them through the
 --- host's identity alone.
--- TODO: keep a confined process from the host's state where the kernel
--- refuses it a procfs of its own and it has the host's /proc (a
--- container masking parts of it: core/sandbox_root.c's `place_proc`), which
--- it can read there without that entering the key: refused, as the
--- TODO there asks, once no container the tree is tested in masks /proc.
+--- Where the kernel refuses a confined process a procfs of its own (a
+--- container masking parts of /proc), the start fails, unless
+--- COSMIC_SANDBOX_HOST_PROC=1 opts in to the host's /proc, read-only
+--- (core/sandbox_root.c's `place_proc`), which a key then does not hold.
 local runtime_paths: {string} = { "/dev/null", "/dev/zero", "/dev/full", "/dev/urandom", "/proc" }
 
 --- What a confined process has without its test naming it, each where
@@ -185,6 +184,11 @@ local declared_by: Declared = {}
 
 --- The variable that turns every `confine` into [`must_confine`].
 local SANDBOX_MODE <const> = "COSMIC_SANDBOX"
+
+--- The variable that lets a confined process see the host's /proc,
+--- read-only, where the kernel refuses it a procfs of its own (a
+--- container masking parts of /proc): "1". Unset, such a start fails.
+local HOST_PROC <const> = "COSMIC_SANDBOX_HOST_PROC"
 
 --- Whether this process runs with every `confine` a [`must_confine`]:
 --- `SANDBOX_MODE` set to "must". Unset or empty, it does not; any other
@@ -426,7 +430,9 @@ end
 --- child started to mount one (core/process.h's `own_proc`). A user
 --- namespace may mount a procfs only where one is wholly visible, which
 --- a container's masked /proc paths are not; where one is not, a
---- sandboxed process has the host's /proc, read-only.
+--- sandboxed process's start fails (stage "proc"), unless it asks for the
+--- host's /proc, read-only (unveil's `host_proc`, which
+--- COSMIC_SANDBOX_HOST_PROC=1 sets for a confined test).
 function confine.own_proc_given(): boolean
   local ok, _, _ = own_proc()
   return ok
@@ -733,6 +739,10 @@ local function cannot_confine(errno: integer, stage: string?): boolean
   -- EACCES, EINVAL or ENOSPC for that path's own sake: only a refused
   -- mount (EPERM) or a kernel without them (ENOSYS) is the kernel's.
   if stage == "root" then return errno == sys.EPERM or errno == sys.ENOSYS end
+  -- A procfs of its own refused (a container masking /proc), where the
+  -- start is not to show the host's instead (COSMIC_SANDBOX_HOST_PROC):
+  -- the kernel's refusal, which [`must_confine`] fails on.
+  if stage == "proc" then return errno == sys.EPERM or errno == sys.EINVAL end
   -- A platform with no sandbox of this kind (macOS) answers ENOSYS before
   -- any step is named: nothing was built to refuse.
   if stage == nil then return errno == sys.ENOSYS end
@@ -753,6 +763,8 @@ local function setup_trouble(trouble: string, stage: string?): string
     return "the sandbox's user, mount, pid or network namespace was refused: " .. trouble
   elseif stage == "root" then
     return "the sandbox's root could not be built: " .. trouble
+  elseif stage == "proc" then
+    return "the sandbox's own /proc was refused: " .. trouble
   end
   return trouble
 end
@@ -780,7 +792,7 @@ end
 local plain_fields <const>: {string:boolean} = {
   unveil = true, noexec_scratch = true, offline = true, user = true, group = true,
 }
-local plain_unveil_fields <const>: {string:boolean} = { reads = true, writes = true, at = true }
+local plain_unveil_fields <const>: {string:boolean} = { reads = true, writes = true, at = true, host_proc = true }
 
 --- What a policy's sandbox ([`plain_sandbox`] copies none) is, read raw as
 --- the core reads it: "rooted" where it builds a root of its own, "isolating"
@@ -822,7 +834,10 @@ local function plain_sandbox(sandbox: raw_process.Sandbox): raw_process.Sandbox?
   if unveil is {any:any} then -- declared: key_type
     local reads, writes = raw_strings(rawget(unveil, "reads")), raw_strings(rawget(unveil, "writes"))
     if reads == nil or writes == nil then return nil end
-    local plain_unveil: raw_process.Unveil = { reads = reads, writes = writes }
+    local host_proc = rawget(unveil, "host_proc")
+    if host_proc ~= nil and not host_proc is boolean then return nil end
+    local plain_unveil: raw_process.Unveil = { reads = reads, writes = writes,
+      host_proc = if host_proc is boolean then host_proc else nil end }
     plain.unveil = plain_unveil -- checked: field_fixed
     local at = rawget(unveil, "at")
     if at is {any:any} then -- declared: key_type
@@ -1207,8 +1222,8 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
           given_environment = renamed
         end
         local pid, trouble, errno, stage = spawn(path, argv, given_environment, start_in, stdin,
-          stdout, stderr, process_group, fds, { unveil = { reads = reads, writes = writes },
-            offline = true }, credentials, terminal)
+          stdout, stderr, process_group, fds, { unveil = { reads = reads, writes = writes,
+            host_proc = asked.getenv(HOST_PROC) == "1" }, offline = true }, credentials, terminal)
         if pid ~= nil or not cannot_confine(errno, stage) then
           return pid, trouble, errno, stage
         end
