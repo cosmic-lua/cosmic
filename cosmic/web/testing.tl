@@ -8,6 +8,7 @@ local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local App = require("cosmic.web.app")
@@ -15,7 +16,6 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
-local String = require("cosmic.string")
 
 local record Testing
   --- What the jar remembers about a cookie besides its value.
@@ -545,105 +545,45 @@ end
 --- server that goes silent fails the test in this long, not never.
 local IO_TIMEOUT_NS <const> = Clock.seconds(5)
 
---- Reads more of the connection into the buffer.
---- True; false where the connection ended; nil and a Failure where it failed.
-local function fill(lb: Testing.Loopback): (boolean) | (nil, Failure)
-  local piece, why = lb.conn:read()
-  if piece == nil then return nil, why end
-  if piece == false then return false end
-  lb.buf = lb.buf .. piece
-  return true
-end
+--- The bounds a reply is read under: a test's server is trusted, so
+--- they are wide, and only say that a runaway reply fails the test.
+local REPLY_LIMITS <const>: Message.Options = {
+  head_bytes = 1024 * 1024, line_bytes = 1024 * 1024, max_headers = 10000, body_bytes = 1024 * 1024 * 1024,
+}
 
---- The next line, without its CRLF; nil and a Failure where the connection ends.
-local function next_line(lb: Testing.Loopback): (string) | (nil, Failure)
-  while true do
-    local at = lb.buf:find("\r\n", 1, true)
-    if at ~= nil then
-      local found = lb.buf:sub(1, at - 1)
-      lb.buf = lb.buf:sub(at + 2)
-      return found
-    end
-    local ok, why = fill(lb)
-    if ok == nil then return nil, why end
-    if not ok then return nil, Failure.new("the connection ended within a head") end
-  end
-end
-
---- The next `n` bytes.
-local function take(lb: Testing.Loopback, n: integer): (string) | (nil, Failure)
-  while #lb.buf < n do
-    local ok, why = fill(lb)
-    if ok == nil then return nil, why end
-    if not ok then return nil, Failure.new("the connection ended within a body") end
-  end
-  local out = lb.buf:sub(1, n)
-  lb.buf = lb.buf:sub(n + 1)
-  return out
-end
-
---- The reply to a request of `method`, read off the connection.
+--- The reply to a request of `method`, read off the connection by
+--- [`Message.response_reader`]: what is read past it stays in `lb.buf`.
 local function read_reply(lb: Testing.Loopback, method: string): (Response) | (nil, Failure)
-  local status_line, why = next_line(lb)
-  if status_line == nil then return nil, why end
-  local code = status_line:match("^HTTP/1%.[01] (%d%d%d)")
-  if code == nil then return nil, Failure.new("not a status line: " .. status_line) end
-  local status = math.tointeger(tonumber(code))
-  if status == nil then return nil, Failure.new("not a status line: " .. status_line) end
-  local lines: mut {HeaderLine} = {}
-  local headers: mut {string:string} = {}
-  while true do
-    local line, line_why = next_line(lb)
-    if line == nil then return nil, line_why end
-    if line == "" then break end
-    local name, rest = line:match("^([^:]+):(.*)$")
-    if name == nil or rest == nil then return nil, Failure.new("not a header line: " .. line) end
-    local value = String.trim(rest)
-    lines[#lines + 1] = { name = name, value = value }
-    headers[name:lower()] = value
-  end
-  local body = ""
-  if method ~= "HEAD" and not bodiless(status) then
-    if (headers["transfer-encoding"] or ""):lower() == "chunked" then
-      local pieces: mut {string} = {}
-      while true do
-        local size_line, size_why = next_line(lb)
-        if size_line == nil then return nil, size_why end
-        local digits = size_line:match("^(%x+)$") or size_line:match("^(%x+);")
-        if digits == nil then return nil, Failure.new("not a chunk size: " .. size_line) end
-        local size = tonumber(digits, 16)
-        if size == nil then return nil, Failure.new("not a chunk size: " .. size_line) end
-        if size == 0 then
-          repeat
-            local trailer, trailer_why = next_line(lb)
-            if trailer == nil then return nil, trailer_why end
-          until trailer == ""
-          break
-        end
-        local count = math.tointeger(size)
-        if count == nil then return nil, Failure.new("not a chunk size: " .. size_line) end
-        local data, data_why = take(lb, count)
-        if data == nil then return nil, data_why end
-        pieces[#pieces + 1] = data
-        local crlf, crlf_why = take(lb, 2)
-        if crlf == nil then return nil, crlf_why end
-      end
-      body = table.concat(pieces)
-    elseif headers["content-length"] ~= nil then
-      local data, data_why = take(lb, math.tointeger(tonumber(headers["content-length"])) or 0)
-      if data == nil then return nil, data_why end
-      body = data
+  local reader = Message.response_reader({ ...REPLY_LIMITS, head_only = method == "HEAD" })
+  local chunk = lb.buf
+  lb.buf = ""
+  local read = reader:feed(chunk)
+  while read.status == "more" do
+    local piece, why = lb.conn:read()
+    if piece == nil then return nil, why end
+    if piece == false then
+      read = reader:finish()
+      chunk = ""
     else
-      while true do
-        local ok, fill_why = fill(lb)
-        if ok == nil then return nil, fill_why end
-        if not ok then break end
-      end
-      body = lb.buf
-      lb.buf = ""
+      chunk = piece
+      read = reader:feed(chunk)
     end
   end
-  return response_of(status, lines, body)
+  local got = read.response
+  if got == nil then
+    if read.status == "empty" then
+      return nil, Failure.new("the connection ended before a reply")
+    end
+    return nil, Failure.new("the reply is malformed: " .. read.reason)
+  end
+  lb.buf = chunk:sub(read.next)
+  local lines: mut {HeaderLine} = {}
+  for name, values in pairs(got.values) do
+    for _, value in ipairs(values) do
+      lines[#lines + 1] = { name = name, value = value }
+    end
+  end
+  return response_of(got.status, lines, got.body)
 end
 
 --- Whether `buf`, the reply read so far, holds the start of a final reply:
