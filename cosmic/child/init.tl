@@ -2741,6 +2741,64 @@ local function relaunched_argv(relaunch: Proc.Relaunch, argv: {string}, env: mut
   return run_argv
 end
 
+--- Takes out of `merged` the grants of "/tmp" with no `from`, which under
+--- `isolate` file are the sandbox's own /tmp that `tmp` makes. That /tmp is
+--- no bind of the host's, so it is no grant of the root's, and a grant of it
+--- may only give its letters: `rwc`, or `rwxc` for a /tmp that may run what
+--- is made there. Whether it may, or nil and why for other letters.
+local function own_tmp(merged: Rules.Policy): boolean?, string
+  local tmp_exec = false
+  local others: mut {Rules.Grant} = {}
+  for _, grant in ipairs(merged.grants or {}) do
+    if grant is Rules.Path and grant.from == nil and named(grant.path, "/") == "/tmp" then
+      if grant.letters ~= "rwc" and grant.letters ~= "rwxc" then
+        return nil, "sandbox: grant \"" .. grant.path .. "\" (" .. grant.letters .. ") is the " ..
+          "sandbox's own /tmp, which tmp makes: it is `rwc`, and `rwxc` where the program is to " ..
+          "run what it makes there"
+      end
+      tmp_exec = lettered(grant.letters, "x")
+    else
+      others[#others + 1] = grant
+    end
+  end
+  merged.grants = others -- checked: field_fixed
+  return tmp_exec, ""
+end
+
+--- Whether a policy that grants `core_grant`, a cosmic child's core, runs
+--- this program again from the child: a grant of `x` other than the core's
+--- that reaches this program's file, or reaches its core ([`Child.core`]),
+--- which runs this program with no `x` on its file, one that may lie where
+--- the child writes. The child starts this program as a relaunch of its own
+--- core, so such a policy keeps the core's `rx` in the boot layer too.
+local function reruns_core(merged: Rules.Policy, core_grant: Rules.Path, base?: string): boolean
+  local executable, _ = Proc.executable()
+  local own: string? = nil
+  if executable ~= nil then
+    local real, _ = sys.realpath(executable)
+    own = real
+  end
+  local runs_in: mut {Rules.Path} = {}
+  for _, grant in ipairs(Rules.paths(merged)) do
+    if grant ~= core_grant and lettered(grant.letters, "x") then runs_in[#runs_in + 1] = grant end
+  end
+  if own ~= nil and reaching(own, runs_in, base) ~= "" then return true end
+  local core = Child.core()
+  return core ~= nil and reaching(core, runs_in, base) ~= ""
+end
+
+--- Whether `chosen`, the TMPDIR a policy's `set_env` names under `tmp`,
+--- stays: a normalized path beneath /tmp, with no empty, `.` or `..`
+--- component, which the program makes in the /tmp it has. Any other value
+--- is /tmp.
+local function tmpdir_kept(chosen?: string): boolean
+  if chosen == nil or chosen:find("^/tmp/[^/]") == nil then return false end
+  for part in chosen:gmatch("[^/]*") do
+    if part == "." or part == ".." then return false end
+  end
+  return chosen:find("//", 1, true) == nil and chosen:sub(-1) ~= "/"
+end
+
 --- Makes a policy's start: merges it, refuses what is not yet available
 --- and a program its grants do not let start, then builds the
 --- environment, the limits, what isolates it and, for `tmp`, the
@@ -2760,26 +2818,11 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
   local nest = nests(merged)
-  -- Under `isolate` file, `tmp` makes the sandbox's own /tmp, which a grant
-  -- of "/tmp" with no `from` is the letters of: `rwc`, which is what it is,
-  -- or `rwxc`, a /tmp that may run what is made there. It is no bind of the
-  -- host's /tmp, so it is no grant of the root's.
   local tmp_exec = false
   if file and setup_of(merged).tmp == true then
-    local others: mut {Rules.Grant} = {}
-    for _, grant in ipairs(merged.grants or {}) do
-      if grant is Rules.Path and grant.from == nil and named(grant.path, "/") == "/tmp" then
-        if grant.letters ~= "rwc" and grant.letters ~= "rwxc" then
-          return nil, "sandbox: grant \"" .. grant.path .. "\" (" .. grant.letters .. ") is the " ..
-            "sandbox's own /tmp, which tmp makes: it is `rwc`, and `rwxc` where the program is to " ..
-            "run what it makes there"
-        end
-        tmp_exec = lettered(grant.letters, "x")
-      else
-        others[#others + 1] = grant
-      end
-    end
-    merged.grants = others -- checked: field_fixed
+    local exec, tmp_trouble = own_tmp(merged)
+    if exec == nil then return nil, tmp_trouble end
+    tmp_exec = exec
   end
   -- The directory the root of `isolate` file is built around, and the one
   -- the program starts in there: the caller's (or `cwd`'s) real path, which
@@ -3015,26 +3058,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- what the root makes of its own beside them: its /proc to read and the
   -- /tmp of `tmp`, as the first ruleset does (core/sandbox_root.c's
   -- `own_rules`). Under `nest` no ruleset holds the child.
-  -- A policy that runs this program again from the child grants its file by name: that grant is the child's. The
-  -- child starts this program as a relaunch of its own core, so such a grant keeps the core's `rx` in the layer too.
-  -- A grant of `x` on the core itself ([`Child.core`]) is such a grant too: it runs this program again with no `x`
-  -- on its file, which may lie where the child writes.
-  local reruns = false
-  if core_grant ~= nil then
-    local executable, _ = Proc.executable()
-    local own: string? = nil
-    if executable ~= nil then
-      local real, _ = sys.realpath(executable)
-      own = real
-    end
-    local runs_in: mut {Rules.Path} = {}
-    for _, grant in ipairs(Rules.paths(merged)) do
-      if grant ~= core_grant and lettered(grant.letters, "x") then runs_in[#runs_in + 1] = grant end
-    end
-    reruns = own ~= nil and reaching(own, runs_in, base) ~= ""
-    local core = Child.core()
-    if not reruns and core ~= nil then reruns = reaching(core, runs_in, base) ~= "" end
-  end
+  local reruns = core_grant ~= nil and reruns_core(merged, core_grant, base)
   local layer: mut {raw_process.Grant} = {}
   local unix = false
   for _, grant in ipairs(Rules.paths(merged)) do
@@ -3131,19 +3155,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     group = if user ~= nil and drop == nil then user.gid else nil end }
   if root ~= nil then
     sandbox.unveil = root -- checked: field_fixed
-    if setup_of(merged).tmp == true then
-      -- A normalized path beneath /tmp (no empty, `.` or `..` component)
-      -- that `set_env` names stays TMPDIR: the program makes it, in the /tmp
-      -- it has. Any other value is /tmp.
-      local chosen = (setup_of(merged).set_env or {}).TMPDIR -- checked: map_field
-      local normal = chosen ~= nil and chosen:find("^/tmp/[^/]") ~= nil -- untyped: call
-      if normal then
-        for part in chosen:gmatch("[^/]*") do -- untyped: call
-          if part == "." or part == ".." then normal = false end
-        end
-        normal = normal and chosen:find("//", 1, true) == nil and chosen:sub(-1) ~= "/" -- untyped: call*2
-      end
-      if not normal then env.TMPDIR = "/tmp" end -- checked: map_field
+    if setup_of(merged).tmp == true and not tmpdir_kept((setup_of(merged).set_env or {}).TMPDIR) then -- checked: map_field
+      env.TMPDIR = "/tmp" -- checked: map_field
     end
   end
   if relaunch ~= nil and database ~= nil then -- checked: compare_disjoint
