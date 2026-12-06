@@ -109,7 +109,7 @@ local function test_nest_refuses_the_runtimes_own_descriptors_rather_than_raisin
   local launched, _ = Proc.relaunch()
   -- A core on a database hands on its database's descriptor alone, which
   -- a nest start binds instead of handing (cosmic/child_policy_database_test.tl).
-  if launched == nil or launched.argv[2] ~= "--artifact" then
+  if launched == nil or next(launched.fds) == nil or launched.argv[2] == "--database" then
     Test.skip("this start retains no artifact or core descriptor of the runtime's own to refuse")
     return
   end
