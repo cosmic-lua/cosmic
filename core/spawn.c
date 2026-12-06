@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
@@ -66,6 +67,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <sys/utsname.h>
 
 #include "check.h"
+#include "testing.h"
 #include "coverage.h"
 #include "fail.h"
 #include "fault.h"
@@ -2448,4 +2450,49 @@ COSMIC_SYSCALL(child_signal_read, 1) {
 COSMIC_SYSCALL(child_signal_fd, 0) {
   lua_pushinteger(L, child_signal_read_end);
   return 1;
+}
+
+/* The thread [`with_thread`] starts: it waits on the read end of a pipe
+ * until its write end is closed, every signal blocked, so each still
+ * reaches the Lua thread. */
+static void *waiting_thread (void *arg) {
+  int fd = (int)(intptr_t)arg;
+  char byte;
+  while (read(fd, &byte, 1) < 0 && errno == EINTR) {
+  }
+  return NULL;
+}
+
+/* testing.with_thread(f): f's results, called while this process has a
+ * second thread, which has ended by the time this returns or raises. */
+static int with_thread (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  lua_settop(L, 1);
+  luaL_checkstack(L, 2, NULL); /* nothing below allocates once it starts */
+  int ends[2];
+  if (pipe(ends) != 0)
+    return luaL_error(L, "with_thread: %s", cosmic_errno_describe(errno, NULL));
+  sigset_t all, was;
+  sigfillset(&all);
+  pthread_sigmask(SIG_BLOCK, &all, &was);
+  pthread_t thread;
+  int started = pthread_create(&thread, NULL, waiting_thread, (void *)(intptr_t)ends[0]);
+  pthread_sigmask(SIG_SETMASK, &was, NULL);
+  if (started != 0) {
+    close(ends[0]);
+    close(ends[1]);
+    return luaL_error(L, "with_thread: %s", cosmic_errno_describe(started, NULL));
+  }
+  lua_pushvalue(L, 1);
+  int status = lua_pcall(L, 0, LUA_MULTRET, 0);
+  close(ends[1]);
+  pthread_join(thread, NULL);
+  close(ends[0]);
+  if (status != LUA_OK) return lua_error(L);
+  return lua_gettop(L) - 1;
+}
+
+void cosmic_add_test_thread (lua_State *L) {
+  lua_pushcfunction(L, with_thread);
+  lua_setfield(L, -2, "with_thread");
 }

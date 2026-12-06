@@ -127,6 +127,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   peer = function(_: integer, fd: integer) socket.peer(fd) end,
   peer_gone = function(_: integer, fd: integer) socket.peer_gone(fd) end,
   connected = function(_: integer, fd: integer) socket.connected(fd) end,
+  reset_on_close = function(_: integer, fd: integer) socket.reset_on_close(fd) end,
   shutdown = function(_: integer, fd: integer) socket.shutdown(fd, "both") end,
   wait = function(_: integer, fd: integer) socket.wait(fd, false, 0) end,
   poll = function(_: integer, fd: integer) sys.poll({ fd }, { sys.POLLIN }, 0) end,
