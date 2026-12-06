@@ -165,7 +165,7 @@ end
 --- The failure a wait's words name: kind "timeout" for "timed out"
 --- ([`Poll.TIMEOUT`]), "cancelled" for "cancelled" ([`Poll.CANCELLED`])
 --- or "interrupted" (a signal a [`Signal.guard`] caught), else "other".
---- Its message is `words`. For the code that turns a wait's or a C
+--- Its message is `words`, about `path` when one is given. For the code that turns a wait's or a C
 --- binding's words into a failure in one place.
 ---
 ---     local ok, why = sys.wait(fd, deadline)

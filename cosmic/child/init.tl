@@ -1610,8 +1610,9 @@ local class FeedWriter is Stream.Writer
     if self.child._feed_fd ~= self.fd then return nil, child_failure(EXITED) end
     local ok, why = assert(self.into):write(data)
     if ok then return true end
-    -- The words of a signal the child's guard caught come up through
-    -- the stream's wait, which knows only its own: kind them here.
+    -- The words of a signal the child's guard caught ("child: cancelled
+    -- by signal N") come up through the stream's wait, which knows only
+    -- the wait words: kind them here.
     if why.kind == "other" then return nil, child_failure(why.message) end
     return nil, why
   end
