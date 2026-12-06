@@ -18,6 +18,7 @@ local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
 local Csp = require("cosmic.web.csp")
+local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Json = require("cosmic.json")
@@ -26,6 +27,7 @@ local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
+local String = require("cosmic.string")
 local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
@@ -64,11 +66,14 @@ local record Serve
   MAX_EVENT: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
+  --- How long the session may take to write its first line before serve refuses it, where `main` is given no other.
+  START_NS: integer
 
   build: function(options: Serve.Options): Serve.Built
   --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
-  --- or a signal comes. `say` writes a line to the person.
-  main: function(command: {string}, port: integer, say: function(line: string)): integer
+  --- or a signal comes. `say` writes a line to the person. The session has `start_ns` (START_NS) to write its first
+  --- line, before which no URL is printed.
+  main: function(command: {string}, port: integer, say: function(line: string), start_ns?: integer): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
@@ -76,6 +81,7 @@ Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
+Serve.START_NS = 60 * 1000 * 1000 * 1000
 
 local INDEX <const> = [==[<!doctype html>
 <html lang="en">
@@ -423,7 +429,8 @@ function Serve.build(options: Serve.Options): Serve.Built
 end
 
 --- A new random text, which only this process knows: the token of the URL.
-function Serve.main(command: {string}, port: integer, say: function(line: string)): integer
+function Serve.main(command: {string}, port: integer, say: function(line: string), start_ns?: integer): integer
+  local start = start_ns or Serve.START_NS
   local token = random_text()
   local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   if child == nil then
@@ -431,6 +438,39 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     return 2
   end
   local stdin = assert(child.stdin_stream)
+  -- The session's first line comes once it has started: held to its sandbox, with a database and a credential. Only
+  -- then is the URL printed, so that a session that cannot start (a kernel with no Landlock) is refused before anyone
+  -- opens the page; it says why on standard error, which it shares.
+  local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
+  local read_line: string? = nil
+  local first_why: Failure? = nil
+  local waited = false
+  Poll.within(function()
+    local reading = Poll.spawn(function()
+      local line, read_why = lines:read()
+      if line is string then read_line = line elseif line == nil then first_why = read_why end
+    end)
+    local done, _ = reading:join(start)
+    if not done then
+      waited = true
+      reading:cancel()
+      local _, _ = reading:join()
+    end
+  end)
+  local opening = read_line
+  if opening == nil then
+    local _, _ = stdin:close()
+    -- A session that ended its output may still run: it is ended either way.
+    local _, _ = child:stop()
+    local result = child:wait()
+    local _, _ = child:close()
+    local ended = if result ~= nil and result.code ~= nil then ", code " .. tostring(result.code) else "" end
+    local late = if waited then "it wrote no line in " .. String.counted(start // 1000000000, "second") .. "; "
+      elseif first_why ~= nil then tostring(first_why) .. "; " else "" end
+    say("serve: the session did not start: " .. late ..
+        "the rpc process ended" .. ended .. "; no page is served")
+    return if result ~= nil and result.code ~= nil and result.code ~= 0 then result.code else 2 end
+  end
   local over = false
   local built = Serve.build{
     token = token,
@@ -449,8 +489,8 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     listeners = { Net.tcp("127.0.0.1", port) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
+      built.feed(opening)
       Poll.spawn(function()
-        local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
         for line in lines:each() do
           built.feed(line)
         end

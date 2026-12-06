@@ -90,7 +90,7 @@ end
   local set = AgentMcp.new(assert(AgentMcp.load(dir .. "/mcp.json")), dir)
   local _, why = AgentMcp.call(set, "crash", "crash", {})
   local said = tostring(why)
-  assert(said:find("the end of its standard error: [31mcrashed with key [PATH]\n", 1, true) ~= nil, said)
+  assert(said:find("the end of its standard error:\n[31mcrashed with key [PATH]\n", 1, true) ~= nil, said)
   assert(said:find("\27", 1, true) == nil, "a control byte is taken out")
   AgentMcp.close(set)
 end

@@ -449,6 +449,26 @@ local function took(output: Output, chunk: string)
   output.kept = text
 end
 
+--- How many bytes of the end of a snippet's output a failure tells, where the snippet was ended before it ended.
+local TOLD_ENDED <const> = 4096
+
+--- What a snippet ended before its end mark wrote, for a failure: its last [`TOLD_ENDED`] bytes and how many came
+--- before them, and a line that marks where it was cut off, so that the reader tells it from output that ended; "" where
+--- it wrote nothing.
+local function ended_output(output: Output): string
+  if not output.started then return "" end
+  local total = output.dropped + #output.kept
+  if total == 0 then return "; it wrote nothing" end
+  local raw = last(output.kept, TOLD_ENDED)
+  local before = total - #raw
+  -- Counted in the bytes written; shown without control bytes, which would move a terminal's cursor, nor C1 controls.
+  local tail = String.as_utf8(raw):gsub("[%z\1-\8\11-\31\127]", ""):gsub("\xC2[\x80-\x9F]", "")
+  local cut = if before > 0 then "[... " .. String.counted(before, "byte") .. " before ...]\n" else "" end
+  return "; it wrote " .. String.counted(total, "byte") .. " before it was ended" ..
+    (if before > 0 then ", the last " .. String.counted(#raw, "byte") .. " here" else "" end) .. ":\n" .. cut .. tail ..
+    (if tail:sub(-1) == "\n" then "" else "\n" end) .. "[output cut off here: the snippet was ended]"
+end
+
 --- Checks and runs `code` in the worker of `set`, starting one under `opts` where none runs: the worker's result, or
 --- why there is none. A snippet that runs past `opts.seconds` ends the worker, and the failure says so.
 function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worker.Answer) | (nil, Failure)
@@ -527,12 +547,13 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   local got = answer
   if timed_out or halted or got == nil then
     Worker.close(set)
-    if halted then return nil, Failure.new("stopped by the user; the worker was ended") end
+    if halted then
+      return nil, Failure.new("stopped by the user; the worker was ended" .. ended_output(output))
+    end
     if timed_out then
       return nil, Failure.new("the snippet ran past " .. String.counted(seconds or 0, "second") .. "; the worker was ended, " ..
-          "and the next run starts a new one")
+          "and the next run starts a new one" .. ended_output(output))
     end
-    -- TODO: tell the end of a snippet's output when it ran past its timeout or was stopped: it is in hand.
     local said = if output.before ~= "" and not output.started then "; it wrote: " ..
         (String.as_utf8(output.before):gsub("[%z\1-\8\11-\31\127]", "")) else "" end
     return nil, Failure.new("worker: " .. trouble .. said .. "; the next run starts a new one")
