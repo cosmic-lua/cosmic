@@ -71,6 +71,14 @@ function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
   local Policies = require("cosmic.sandbox")
   local merged, why = Policies.union(policy)
   if merged == nil then return nil, tostring(why) end
+  return test_hold.of_merged(merged), ""
+end
+
+--- [`test_hold.of`] of a policy [`Sandbox.union`] has merged already.
+--- @param merged the worker's merged policy
+--- @return the hold
+function test_hold.of_merged(merged: Sandbox.Policy): test_hold.Hold
+  local Policies = require("cosmic.sandbox")
   local paths: mut {test_hold.Path} = {}
   for _, grant in ipairs(Policies.paths(merged)) do
     paths[#paths + 1] = { path = grant.path, letters = grant.letters }
@@ -92,7 +100,7 @@ function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
   local runner_net, _ = sys.readlink("/proc/self/ns/net")
   return { paths = paths, promises = promises, rlimits = rlimits,
     sockets = #Policies.loopback(merged) > 0, runner_pids = runner_pids or "",
-    runner_net = runner_net or "" }, ""
+    runner_net = runner_net or "" }
 end
 
 --- `hold` as the text `--hold` carries: a line each, "path <letters>

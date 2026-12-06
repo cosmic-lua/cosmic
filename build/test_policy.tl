@@ -206,6 +206,14 @@ end
 function test_policy.held(policy: Sandbox.Policy): string
   local merged, why = Sandbox.union(policy)
   if merged == nil then return tostring(why) end
+  return test_policy.held_merged(merged)
+end
+
+--- [`test_policy.held`] of a policy [`Sandbox.union`] has merged already: the runner merges a worker's policy once
+--- for this and [`build.test_hold`]'s `of_merged` both.
+--- @param merged the policy of a worker as [`Sandbox.union`] returned it: an unmerged one's profiles are not counted
+--- @return why, "" for nothing
+function test_policy.held_merged(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local file = false
   for _, kind in ipairs(merged.isolate or {}) do

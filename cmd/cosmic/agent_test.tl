@@ -393,6 +393,7 @@ local function test_the_sandbox_on_the_command_line()
   -- starts no session.
   local held = cli({ "policy" }, { XDG_DATA_HOME = assert(Fs.absolute(".")) .. "/data" }, {})
   assert(held.code == Flags.REFUSED and held.err:find("keeps its sessions", 1, true) ~= nil, held.err)
+  assert(not assert(Fs.status(assert(Fs.absolute(".")) .. "/data/cosmic")).exists, "a refused run makes no data directory")
   local before = cli({ "sessions" }, KEYED, {})
   local refused = cli({ "ask", "--grant", "/no/such/path", "x" }, KEYED, {})
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)

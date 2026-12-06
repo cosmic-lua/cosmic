@@ -951,11 +951,21 @@ local function test_publish_refuses_another_forbidden_answer(tmp: string)
   assert(count(r, "GET repos/owner/repo/compare/") == 0, logged(r))
 end
 
-local function test_publish_refuses_a_release_that_is_no_prerelease(tmp: string)
+--- A draft that is no prerelease is no draft `publish` made.
+local function test_publish_refuses_a_draft_that_is_no_prerelease(tmp: string)
+  local r = repo(tmp)
+  seed(r, true, staged(r)).prerelease = false
+  refused("is a draft and no prerelease", function() publish(r) end)
+  assert(count(r, "UPLOAD ") == 0 and count(r, "PATCH ") == 0, logged(r))
+end
+
+--- A published release promote.yml made the latest is no prerelease, and
+--- a re-run of its commit verifies it as it would a prerelease.
+local function test_publish_verifies_a_promoted_release(tmp: string)
   local r = repo(tmp)
   seed(r, false, staged(r)).prerelease = false
-  refused("is no prerelease", function() publish(r) end)
-  assert(count(r, "GET repos/owner/repo/releases/assets/") == 0)
+  assert(publish(r) == "promoted release already published and verified: " .. tag)
+  assert(count(r, "UPLOAD ") == 0 and count(r, "PATCH ") == 0, logged(r))
 end
 
 local function test_publish_refuses_a_draft_whose_source_names_another_digest(tmp: string)

@@ -23,10 +23,12 @@ Test.policy{
   requires = { "nest" },
 }
 
---- What `cosmic agent` printed on standard error, and how it ended.
+--- What `cosmic agent` printed, how it ended, and where it ran.
 local record Ran
   code: integer
+  out: string
   err: string
+  work: string
 end
 
 --- Runs `cosmic agent` with `args` in a project of `tmp`, its home there
@@ -49,7 +51,7 @@ local function agent(tmp: string, args: {string}): Ran
   local started = Test.cosmic(argv, { env = env, cwd = work, timeout_ns = Child.FOREVER,
     stdin = "null", stdout = "capture", stderr = "capture" })
   local result = assert(Child.run(started.argv, started.options))
-  return { code = result.code or -1, err = result.stderr or "" }
+  return { code = result.code or -1, out = result.stdout or "", err = result.stderr or "", work = work }
 end
 
 --- A held session says what the run says: here, that there is no
@@ -61,6 +63,16 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   end
   assert(ran.code == 2 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
+  assert(not assert(Fs.status(ran.work .. "/.git")).exists, "the run takes its empty .git away")
+end
+
+--- `cosmic agent policy` shows the cap on the empty .git a run would hold, and leaves none behind.
+local function test_policy_leaves_no_empty_dot_git(tmp: string)
+  local ran = agent(tmp, { "policy" })
+  assert(ran.code == 0, ran.err)
+  local real = assert(Fs.absolute(ran.work))
+  assert(ran.out:find("r     " .. real .. "/.git", 1, true) ~= nil, ran.out)
+  assert(not assert(Fs.status(ran.work .. "/.git")).exists, "policy leaves no .git")
 end
 
 --- One with an MCP server that runs unsandboxed, with the agent's rights,

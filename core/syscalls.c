@@ -1018,7 +1018,7 @@ struct cpu_feature {
   const char *name;
   unsigned leaf;
   unsigned subleaf;
-  unsigned reg; /* 0 eax, 1 ebx, 2 ecx */
+  unsigned reg; /* 0 eax, 1 ebx, 2 ecx, 3 edx; CPU_VENDOR_INTEL: leaf 0 says GenuineIntel */
   unsigned bit;
   unsigned xcr0; /* nonzero: the XCR0 bits that must all be set */
 };
@@ -1043,17 +1043,26 @@ struct cpu_feature {
  * are set and XCR0 has every bit of the mask, as the kernel lists `avx`
  * and `avx512f` only then.
  * /proc/cpuinfo lists none of the three: ci/host_id.tl derives them
- * from what the kernel lists. */
+ * from what the kernel lists.
+ *
+ * AWS-LC also chooses code by two bits no feature above holds:
+ * `genuine_intel`, leaf 0's vendor "GenuineIntel", which cpu_intel.c
+ * stores as reserved bit 30 of OPENSSL_ia32cap_P (its SHA-1 and SHA-256
+ * AVX code, the AES-CBC-HMAC C and the AES-CBC-SHA1 assembly take it); and `xsave`, leaf
+ * 1's XSAVE bit (ECX bit 26), by which it turns ADX off and takes
+ * ChaCha20's Silvermont path. /proc/cpuinfo lists `xsave` as a flag, and
+ * the vendor on its vendor_id line, which ci/host_id.tl reads. */
+#define CPU_VENDOR_INTEL 4u
 static const struct cpu_feature cpu_features[] = {
   { "adx", 7, 0, 1, 19, 0 }, { "aes", 1, 0, 2, 25, 0 }, { "avx", 1, 0, 2, 28, 0 }, { "avx2", 7, 0, 1, 5, 0 },
   { "avx512_vbmi2", 7, 0, 2, 6, 0 }, { "avx512_vnni", 7, 0, 2, 11, 0 },
   { "avx512_vpopcntdq", 7, 0, 2, 14, 0 }, { "avx512bw", 7, 0, 1, 30, 0 }, { "avx512cd", 7, 0, 1, 28, 0 }, { "avx512dq", 7, 0, 1, 17, 0 },
   { "avx512f", 7, 0, 1, 16, 0 }, { "avx512ifma", 7, 0, 1, 21, 0 }, { "avx512vl", 7, 0, 1, 31, 0 },
   { "avx_vnni", 7, 1, 0, 4, 0 }, { "bmi1", 7, 0, 1, 3, 0 }, { "bmi2", 7, 0, 1, 8, 0 },
-  { "movbe", 1, 0, 2, 22, 0 }, { "osxsave", 1, 0, 2, 27, 0 }, { "pclmulqdq", 1, 0, 2, 1, 0 }, { "sha_ni", 7, 0, 1, 29, 0 },
+  { "genuine_intel", 0, 0, CPU_VENDOR_INTEL, 0, 0 }, { "movbe", 1, 0, 2, 22, 0 }, { "osxsave", 1, 0, 2, 27, 0 }, { "pclmulqdq", 1, 0, 2, 1, 0 }, { "sha_ni", 7, 0, 1, 29, 0 },
   { "sse4_1", 1, 0, 2, 19, 0 }, { "ssse3", 1, 0, 2, 9, 0 }, { "vaes", 7, 0, 2, 9, 0 },
   { "vpclmulqdq", 7, 0, 2, 10, 0 }, { "xcr0_ymm", 1, 0, 2, 28, 0x6u },
-  { "xcr0_zmm", 7, 0, 1, 16, 0xE6u },
+  { "xcr0_zmm", 7, 0, 1, 16, 0xE6u }, { "xsave", 1, 0, 2, 26, 0 },
 };
 #elif defined(__aarch64__) && defined(__linux__)
 struct cpu_feature {
@@ -1088,7 +1097,12 @@ COSMIC_SYSCALL(cpu_features, 0) {
                            &registers[1], &registers[2], &registers[3])) {
       continue;
     }
-    if (((registers[cpu_features[f].reg] >> cpu_features[f].bit) & 1) == 0) continue;
+    if (cpu_features[f].reg == CPU_VENDOR_INTEL) {
+      /* "GenuineIntel", in EBX, EDX, ECX order. */
+      if (registers[1] != 0x756e6547u || registers[3] != 0x49656e69u || registers[2] != 0x6c65746eu) continue;
+    } else if (((registers[cpu_features[f].reg] >> cpu_features[f].bit) & 1) == 0) {
+      continue;
+    }
     /* XCR0 may be asked only where OSXSAVE (leaf 1, ECX bit 27) is set. */
     if (cpu_features[f].xcr0 != 0) {
       unsigned low, high;
