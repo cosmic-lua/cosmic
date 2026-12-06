@@ -74,9 +74,12 @@ bool cosmic_tls_policy (SSL_CTX *ctx, bool classical);
   "which a connection takes by default; classical = true allows a "           \
   "classical key exchange, open to a future quantum computer"
 
-/* Whether `words`, an error's text, names a reason AWS-LC gives when a
- * peer has no group or version in common with a policy without
- * `classical`: the hint above then follows it. */
+/* Whether `words`, the error of a handshake, names a reason AWS-LC
+ * gives when a peer has no group or version in common with a policy
+ * without `classical`, or refuses such a ClientHello with an alert
+ * less apt than handshake_failure: the hint above then follows it.
+ * A server that ends or resets the connection with no alert leaves no
+ * reason to name, so each caller adds that case itself. */
 bool cosmic_tls_refused_classical (const char *words);
 
 /* What [`cosmic_roots_distrust`] refused, for a failure's words: each
