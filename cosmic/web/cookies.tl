@@ -16,6 +16,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local String = require("cosmic.string")
 local Response = require("cosmic.web.response")
 local Time = require("cosmic.time")
@@ -130,11 +131,6 @@ function Cookies.parse(header: string?): {string:string}
   return out
 end
 
---- Whether `name` is an RFC 9110 token.
-local function is_token(name: string): boolean
-  return name ~= "" and name:find("[^%w!#$%%&'*+%-.^_`|~]") == nil
-end
-
 --- Whether `value` is made of cookie-octets (RFC 6265 4.1.1): printable
 --- ASCII but not space, `"`, `,`, `;` or `\`.
 local function is_cookie_value(value: string): boolean
@@ -166,7 +162,7 @@ end
 --- @return Failure Why none
 function Cookies.format(name: string, value: string, attrs?: Cookies.Attributes): (string) | (nil, Failure)
   local a: Cookies.Attributes = attrs or {}
-  if not is_token(name) then
+  if not Fields.token(name) then
     return nil, Failure.new("cookies: the name is not a token")
   end
   if not is_cookie_value(value) then

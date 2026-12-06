@@ -172,13 +172,6 @@ local function secure(text: string, what: string, local_ok: boolean): (Url.Parts
   return parts
 end
 
---- `parts`' scheme, host and port.
-local function origin_of(parts: Url.Parts): string
-  local host = if parts.host:find(":", 1, true) ~= nil and parts.host:sub(1, 1) ~= "[" then
-    "[" .. parts.host .. "]" else parts.host end
-  return parts.scheme .. "://" .. host .. (if parts.port ~= nil then ":" .. tostring(parts.port) else "" end)
-end
-
 --- What a GET of a metadata document found: the document, or none there (a 4xx: many servers respond 401 or
 --- 403 for a path they do not serve, and the next URL is to be tried).
 local record Fetched
@@ -233,7 +226,7 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
     if at == nil then return nil, bad end
     tries[1] = named
   else
-    local origin = origin_of(parts)
+    local origin = Url.origin(parts.scheme, parts.host, parts.port)
     local path = if parts.path == "/" then "" else parts.path end
     if path ~= "" then
       tries[#tries + 1] = origin .. "/.well-known/oauth-protected-resource" .. path
@@ -276,7 +269,7 @@ local function issuer_of(issuer: string, timeout_ns: integer, local_ok: boolean)
   if parts.query ~= nil then
     return nil, Failure.new("mcp: oauth: the issuer " .. Json.quote(issuer) .. " has a query")
   end
-  local origin = origin_of(parts)
+  local origin = Url.origin(parts.scheme, parts.host, parts.port)
   local path = if parts.path == "/" then "" else parts.path end
   local tries: {string} = if path ~= "" then {
     origin .. "/.well-known/oauth-authorization-server" .. path,

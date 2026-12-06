@@ -132,6 +132,11 @@ local function test_the_handler_refuses_what_the_transport_refuses()
       ok_origin[k] = v
     end
     assert(post(url, list, ok_origin).status == 200)
+    -- Origins compare in one spelling, as the web framework's CORS and CSRF checks do.
+    ok_origin["Origin"] = "HTTPS://OK.example:443"
+    assert(post(url, list, ok_origin).status == 200, "another spelling of an allowed origin is allowed")
+    ok_origin["Origin"] = "null"
+    assert(post(url, list, ok_origin).status == 403, "an opaque origin is refused")
     local no_version = post(url, list, { ["Mcp-Method"] = "tools/list" })
     assert(no_version.status == 400 and no_version.body:find("-32020", 1, true) ~= nil, no_version.body)
     local wrong_method = post(url, list, { ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/call" })
@@ -441,4 +446,13 @@ local function test_a_quiet_call_is_cancelled_soon_after_its_client_closes()
   end)
   local at = assert(cancelled_ns, "the call was never cancelled")
   assert(at - closed_ns < Clock.seconds(1), tostring(at - closed_ns))
+end
+
+--- An allowed origin that is no origin is refused when the handler is made,
+--- not met as a 403 later.
+local function test_an_origin_that_is_no_origin_raises_when_the_handler_is_made()
+  local ok, why = pcall(function()
+    server():handler{ authorize = Server.anyone, origins = { "ok.example" } }
+  end)
+  assert(not ok and tostring(why):find("is not an http or https origin", 1, true) ~= nil, tostring(why))
 end

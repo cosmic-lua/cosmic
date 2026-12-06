@@ -5,6 +5,7 @@
 --- @public
 
 local Types = require("cosmic.web.types")
+local Url = require("cosmic.url")
 
 local record Origin
 end
@@ -35,14 +36,13 @@ local function reduce(scheme: string, authority: string): string?
       if label == "" or label:find("^%-") ~= nil or label:find("%-$") ~= nil then return nil end
     end
   end
-  local number: string? = nil
+  local number: integer? = nil
   if port ~= nil then
-    local n = tonumber(port:sub(2))
-    if n == nil or n < 1 or n > 65535 or #port > 6 then return nil end
-    number = tostring(math.tointeger(n))
+    number = math.tointeger(tonumber(port:sub(2)))
+    if number == nil or number < 1 or number > 65535 or #port > 6 then return nil end
+    if tostring(number) == DEFAULT_PORT[scheme] then number = nil end
   end
-  if number == DEFAULT_PORT[scheme] then number = nil end
-  return scheme .. "://" .. host:lower() .. (if number ~= nil then (":" .. number) else "" end)
+  return Url.origin(scheme, host:lower(), number)
 end
 
 --- `text` as an origin in one spelling: it must be exactly an origin, with

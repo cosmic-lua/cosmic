@@ -60,6 +60,7 @@
 
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
+local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Multipart = require("cosmic.http.multipart")
@@ -204,16 +205,6 @@ local function without(q: Url.Query, secret: {string}?): Url.Query
   return out
 end
 
---- `text` without the whitespace at either end, found by scanning from the
---- ends: a pattern's `^%s*(.-)%s*$` costs the square of a run of spaces.
-local function trim(text: string): string
-  local first = text:find("[^%s]")
-  if first == nil then return "" end
-  local last = #text
-  while text:sub(last, last):find("^%s") do last = last - 1 end
-  return text:sub(first, last)
-end
-
 --- Parses the Content-Type header of `req`.
 --- @param req Types.Request The request
 --- @return Input.MediaType The media type and its parameters; `essence` is "" when none was sent
@@ -226,7 +217,7 @@ function Input.media_type(req: Types.Request): Input.MediaType
   local params: mut {string:string} = {}
   local pos = 1
   while true do
-    local from, to, name = rest:find("^;[ \t]*([%w!#$%%&'*+.^_`|~-]+)=", pos)
+    local from, to, name = rest:find("^;[ \t]*(" .. Fields.TOKEN .. ")=", pos)
     if from == nil or to == nil or name == nil then break end
     pos = to + 1
     local text: string
@@ -252,11 +243,11 @@ function Input.media_type(req: Types.Request): Input.MediaType
     else
       local token = assert(rest:match("^[^;]*", pos), "the pattern ^[^;]* matches the empty text")
       pos = pos + #token
-      text = trim(token)
+      text = String.trim(token)
     end
     params[name:lower()] = text
   end
-  return { essence = (trim(head):lower()), params = params }
+  return { essence = (String.trim(head):lower()), params = params }
 end
 
 --- Whether the request has a body: a chunked one always does.
@@ -753,18 +744,9 @@ function Input.json(req: Types.Request, opts?: Types.InputOptions): Types.Parsed
   return { value = value }
 end
 
---- `text` without leading and trailing spaces and tabs.
-local function trimmed(text: string): string
-  local first = text:find("[^ \t]")
-  if first == nil then return "" end
-  local last = #text
-  while text:byte(last) == 32 or text:byte(last) == 9 do last = last - 1 end
-  return text:sub(first, last)
-end
-
 --- The integer `text` spells, or nil.
 local function parse_integer(text: string): integer?
-  local s = trimmed(text)
+  local s = Fields.trim(text)
   local sign, digits = s:match("^([+-]?)(%d+)$")
   if sign == nil or digits == nil then return nil end
   digits = digits:gsub("^0+", "")
@@ -775,7 +757,7 @@ end
 
 --- The finite number `text` spells, or nil.
 local function parse_number(text: string): number?
-  local s = trimmed(text)
+  local s = Fields.trim(text)
   local body = s:gsub("^[+-]", "", 1)
   local mantissa, exponent = body:match("^([%d.]+)[eE]([+-]?%d+)$")
   if mantissa == nil then mantissa = body end

@@ -75,6 +75,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local String = require("cosmic.string")
 local wire = require("cosmic.http.wire")
 
@@ -523,14 +524,14 @@ local function machine(set: Settings): Machine
       -- A reader of either kind whose first word is no method has met
       -- neither kind: describing the request line would mislead, as for
       -- `HTTP/2 200 OK`.
-      if set.kind == nil and not wire.token(text:match("^[^ ]*") or "") then
+      if set.kind == nil and not Fields.token(text:match("^[^ ]*") or "") then
         return refuse("the first line is neither a request line nor a status line")
       end
       local method, target, name = text:match("^([^ ]+) ([^ ]+) ([^ ]+)$")
       if method == nil or target == nil or name == nil then
         return refuse("the request line is not method, target and protocol")
       end
-      if not wire.token(method) then return refuse("the method is no token") end
+      if not Fields.token(method) then return refuse("the method is no token") end
       if not target:find(TARGET) then
         return refuse("the target holds a byte outside visible ASCII")
       end
@@ -869,7 +870,7 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   local coded = false
   for _, header in ipairs(header_lines) do
     local name, value = header.name, header.value
-    if not wire.token(name) then
+    if not Fields.token(name) then
       return nil, Failure.new(("header %q: its name is no token"):format(name))
     end
     local lower = name:lower()
@@ -933,7 +934,7 @@ function Message.format_request(parts: Message.RequestParts): (string) | (nil, F
   if not protocol:find(PROTOCOL) then
     return nil, Failure.new("the protocol is not a name and version, as HTTP/1.1 is")
   end
-  if not wire.token(parts.method) then return nil, Failure.new("the method is no token") end
+  if not Fields.token(parts.method) then return nil, Failure.new("the method is no token") end
   if not parts.target:find(TARGET) then
     return nil, Failure.new("the target holds a byte outside visible ASCII")
   end

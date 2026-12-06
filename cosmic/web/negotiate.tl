@@ -1,7 +1,7 @@
 --- Content negotiation: which of the media types a handler can make a
 --- request's Accept header likes best (RFC 9110 12.5.1).
 
-local Number = require("cosmic.number")
+local Fields = require("cosmic.http.fields")
 local String = require("cosmic.string")
 
 local record Negotiate
@@ -16,19 +16,7 @@ local record Negotiate
   end
 end
 
-local TOKEN <const> = "[%w!#$%%&'*+.^_`|~-]+"
-
---- The weight `text` (a `q` parameter's value) spells in thousandths, or
---- nil where it is no number from 0 to 1 with three decimals at most.
-local function weight_of(text: string): integer?
-  local whole, dot, fraction = text:match("^([01])(%.?)(%d*)$")
-  if whole == nil or dot == nil or fraction == nil then return nil end
-  if #fraction > 3 or (dot == "" and fraction ~= "") then return nil end
-  local thousandths = assert(Number.integer(whole)) * 1000 +
-    (if fraction == "" then 0 else assert(Number.integer(fraction .. ("0"):rep(3 - #fraction))) end)
-  if thousandths > 1000 then return nil end
-  return thousandths
-end
+local TOKEN <const> = Fields.TOKEN
 
 --- The ranges of `header`, in order, skipping any that is no media range
 --- or has a weight that is no number. Nothing here raises on its text.
@@ -43,7 +31,7 @@ local function ranges_of(header: string): {Negotiate.Range}
         local weight: integer? = 1000
         for param in params:gmatch(";%s*([^;]*)") do
           local value = param:match("^[qQ]%s*=%s*(%S+)%s*$")
-          if value ~= nil then weight = weight_of(value) end
+          if value ~= nil then weight = Fields.qvalue(value) end
         end
         if weight ~= nil then
           out[#out + 1] = { kind = kind, subtype = subtype, weight = weight }

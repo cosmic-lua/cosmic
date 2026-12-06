@@ -20,6 +20,7 @@
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Number = require("cosmic.number")
@@ -594,36 +595,10 @@ end
 -- What a handler reads of a request's Accept-Encoding, and how the
 -- server compresses a reply for it, as RFC 9110 section 12.5.3 says.
 
---- Whether byte `b` is a space or a tab, RFC 9110's OWS; nil, past
---- the text's end, is not.
-local function ows(b: integer?): boolean
-  return b == 32 or b == 9
-end
-
---- `text` from `from` to `to`, without the spaces and tabs at either
---- end. Scanned a byte at a time: a pattern anchored at `$` would retry
---- at every position of an inner run of them.
-local function stripped(text: string, from: integer, to: integer): string
-  while from <= to and ows(text:byte(from)) do from = from + 1 end
-  while to >= from and ows(text:byte(to)) do to = to - 1 end
-  return text:sub(from, to)
-end
+local ows <const> = Fields.ows
 
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
-
-local TOKEN <const> = "^[%w!#$%%&'*+%-.^_`|~]+$"
-
---- The qvalue `text` writes, in thousandths, or nil where it is none
---- (RFC 9110 12.4.2: `0` to `1`, at most three decimals).
-local function weight(text: string): integer?
-  if text == "0" then return 0 end
-  if text == "1" then return 1000 end
-  local decimals = text:match("^0%.(%d?%d?%d?)$")
-  if decimals ~= nil then return math.tointeger(tonumber((decimals .. "00"):sub(1, 3))) end
-  if text:find("^1%.0?0?0?$") ~= nil then return 1000 end
-  return nil
-end
 
 --- Chooses the content coding of a reply from the request's
 --- Accept-Encoding `header` (nil where it sent none), as RFC 9110
@@ -655,18 +630,18 @@ function Server.encoding(header: string?, offered?: {string}): string?
   local from = 1
   while true do
     local comma = header:find(",", from, true)
-    local element = stripped(header, from, if comma ~= nil then comma - 1 else #header end)
+    local element = Fields.trim(header, from, if comma ~= nil then comma - 1 else #header end)
     local semicolon = element:find(";", 1, true)
-    local name = stripped(element, 1, if semicolon ~= nil then semicolon - 1 else #element end):lower()
+    local name = Fields.trim(element, 1, if semicolon ~= nil then semicolon - 1 else #element end):lower()
     local q: integer? = 1000
     if semicolon ~= nil then
-      local given = stripped(element, semicolon + 1, #element):match("^[qQ]=(.*)$")
-      q = if given ~= nil then weight(given) else nil end
+      local given = Fields.trim(element, semicolon + 1, #element):match("^[qQ]=(.*)$")
+      q = if given ~= nil then Fields.qvalue(given) else nil end
     end
     if q ~= nil then
       if name == "*" then
         if star == nil then star = q end
-      elseif name:find(TOKEN) ~= nil then
+      elseif Fields.token(name) then
         if name == "x-gzip" then name = "gzip" end
         if named[name] == nil then named[name] = q end
       end
@@ -726,7 +701,7 @@ local COMPRESSIBLE <const>: {string: boolean} = {
 --- text but a stream of events, whose chunks must not wait on a
 --- compressor, and the structured formats above and any `+json` or `+xml`.
 local function compressible(content_type: string): boolean
-  local media = stripped(content_type:match("^[^;]*") or content_type, 1, #content_type):lower()
+  local media = Fields.trim(content_type:match("^[^;]*") or content_type):lower()
   if media == "text/event-stream" then return false end
   return media:sub(1, 5) == "text/" or COMPRESSIBLE[media] == true or
     media:find("%+json$") ~= nil or media:find("%+xml$") ~= nil
@@ -743,7 +718,7 @@ local function varied(headers: {string: string | {string}}, drop_length: boolean
     if not (drop_length and name:lower() == "content-length") then copy[name] = value end
   end
   for token in (joined(copy, "vary") .. ","):gmatch("([^,]*),") do
-    local field = stripped(token, 1, #token):lower()
+    local field = Fields.trim(token, 1, #token):lower()
     if field == "*" or field == "accept-encoding" then return copy end
   end
   local vary = named_as(copy, "vary")[1]
@@ -1302,7 +1277,7 @@ function Server.range(header: string?, size: integer): Server.Range
   end
   local unranged: Server.Range = { kind = "whole" }
   if header == nil then return unranged end
-  local value = stripped(header, 1, #header)
+  local value = Fields.trim(header, 1, #header)
   local equals = value:find("=", 1, true)
   if equals == nil or value:sub(1, equals - 1):lower() ~= "bytes" or ows(value:byte(equals + 1)) then
     return unranged
@@ -1311,7 +1286,7 @@ function Server.range(header: string?, size: integer): Server.Range
   local from = equals + 1
   while true do
     local comma = value:find(",", from, true)
-    local element = stripped(value, from, if comma ~= nil then comma - 1 else #value end)
+    local element = Fields.trim(value, from, if comma ~= nil then comma - 1 else #value end)
     if element ~= "" then
       if spec ~= nil then return unranged end
       spec = element
@@ -1377,7 +1352,7 @@ function Server.none_match(header: string?, etag: string): boolean
     error(("http: Server.none_match's etag %q is no entity tag, as \"v1\" or W/\"v1\""):format(etag), 2)
   end
   if header == nil then return false end
-  local value = stripped(header, 1, #header)
+  local value = Fields.trim(header, 1, #header)
   if value == "*" then return true end
   local at = 1
   while at <= #value do

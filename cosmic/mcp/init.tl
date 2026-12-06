@@ -28,6 +28,7 @@
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 
@@ -643,7 +644,7 @@ function Schema.walk(node: Json.Value, reachable: boolean, path: {string}, depth
     if not reachable or #path == 0 then
       return Failure.new("x-mcp-header at " .. at .. ", which is not reached by properties alone")
     end
-    if not header is string or header == "" or header:find("^[!#$%%&'*+%-.^_`|~%w]+$") == nil then
+    if not header is string or not Fields.token(header) then
       return Failure.new("x-mcp-header at " .. at .. " is not an HTTP header name")
     end
     local lower = header:lower()

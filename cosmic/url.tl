@@ -637,6 +637,22 @@ local function parse_text(text: string): Url.Parts?, string
   return parts, ""
 end
 
+--- The origin `scheme://host[:port]` of a URL's parts: an IPv6 host
+--- (one holding ":") goes in brackets, and a port is written when given.
+--- What [`Url.parse`] reads, this writes back; it checks nothing it is given.
+---
+---     assert(Url.origin("https", "::1", 8443) == "https://[::1]:8443")
+---     local parts = assert(Url.parse("http://Example.com/a"))
+---     assert(Url.origin(parts.scheme, parts.host, parts.port) == "http://example.com")
+--- @param scheme string The scheme, "https"
+--- @param host string The host: a name, an IPv4 address, or an IPv6 address with or without its brackets
+--- @param port integer | nil The port, or nil for none
+--- @return string The origin
+function Url.origin(scheme: string, host: string, port?: integer): string
+  if host:find(":", 1, true) ~= nil and host:sub(1, 1) ~= "[" then host = "[" .. host .. "]" end
+  return scheme .. "://" .. host .. (if port ~= nil then ":" .. tostring(port) else "" end)
+end
+
 --- An absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`,
 --- read into its [`Parts`]: the scheme and host lowercased, an IPv6
 --- host taken out of its brackets, the port a number from 0 to 65535,
