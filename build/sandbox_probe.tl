@@ -10,6 +10,7 @@
 --- It prints a Markdown report, and exits 0 whatever it found: what
 --- the kernel refuses is the report, not a failure.
 local Array = require("cosmic.array")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local type raw_process = require("cosmic.internal.process")
@@ -179,8 +180,9 @@ end
 --- filesystem (the last two as build.confine's `confine` holds a test's
 --- processes), then all four. For an unveiled child it also tries
 --- whether it is in a pid namespace of its own, and whether its /proc
---- is that namespace's own procfs or, where the kernel refuses one (a
---- container masking parts of its /proc), the host's.
+--- is that namespace's own procfs: where the kernel refuses one (a
+--- container masking parts of its /proc), the start fails, and a
+--- confined test is given the host's only where COSMIC_SANDBOX_HOST_PROC=1.
 function SandboxProbe.run(tmp: string): SandboxProbe.Report
   local root = assert(sys.realpath(tmp))
   local inside, outside = root .. "/in", root .. "/out"
@@ -233,7 +235,8 @@ function SandboxProbe.run(tmp: string): SandboxProbe.Report
     { unveil = { reads = reads, writes = {} } })
   add("unveil", true, held, said)
   held, said = tried(root, reads_in .. " && " .. unseen .. " && " .. lone_loopback,
-    { unveil = { reads = reads, writes = {} }, offline = true })
+    { unveil = { reads = reads, writes = {}, host_proc = Env.read("COSMIC_SANDBOX_HOST_PROC") == "1" },
+      offline = true })
   add("unveil + offline (a confined test)", true, held, said)
   held, said = tried(root, own_pids, { unveil = { reads = reads, writes = {} }, offline = true })
   add("unveiled: a pid namespace of its own", false, held, said)

@@ -58,7 +58,7 @@ test_child.register("worker", function(args: {string}): integer
   local reads = { given, probe, "/proc" }
   local report = assert(sys.open(given .. "/../report", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local pid, trouble, errno = process.spawn(probe, { probe, "given-hidden", given, hidden },
-    {}, "/", nil, report, report, false, nil, { unveil = { reads = reads }, offline = true })
+    {}, "/", nil, report, report, false, nil, { unveil = { reads = reads, host_proc = true }, offline = true })
   if pid == nil then
     said[#said + 1] = "refused " .. tostring(sys.errno_name(errno)) .. ": " .. trouble
   else

@@ -183,6 +183,11 @@ local record Unveil
   --- absolute name it is bound at in the child's root instead of its
   --- own: not /, and no link to it is made there. Nil for none.
   at?: {string:string}
+  --- Where /proc is given and the kernel refuses the child a procfs of
+  --- its own (a container masking parts of /proc), whether its root
+  --- shows the host's /proc instead, read-only: the host's processes
+  --- and state. Nil or false fails the start there.
+  host_proc?: boolean
 end
 
 --- What a child, and every process it starts, is held to from its exec
@@ -3627,7 +3632,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       noexec_scratch = opts_sandbox.noexec_scratch == true, user = opts_sandbox.user,
       group = opts_sandbox.group }
     if given ~= nil then
-      sandbox.unveil = { reads = given.reads or {}, writes = given.writes or {}, at = given.at } -- checked: condition_type, field_fixed, literal_needs_type
+      sandbox.unveil = { reads = given.reads or {}, writes = given.writes or {}, at = given.at, host_proc = given.host_proc } -- checked: condition_type, field_fixed, literal_needs_type
     end
   end
   local credentials: raw_process.Credentials?
