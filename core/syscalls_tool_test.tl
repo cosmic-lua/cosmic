@@ -418,6 +418,61 @@ local function test_an_idmapped_bind_is_the_users_where_it_is_mapped(tmp: string
   assert(assert(sys.stat(dir)).uid == sys.getuid())
 end
 
+--- A bind given `fd` places the file that descriptor holds, at the name
+--- the caller gave, or nothing: a file swapped in at the path between the
+--- caller's look (a hash, as nest's database has) and the child's bind
+--- fails the start with ESTALE (core/sandbox_root.c's build_root), and
+--- the copy of the descriptor the root was built from is not among those
+--- the child holds.
+local function test_a_bind_from_a_descriptor_fails_where_its_path_was_swapped(tmp: string)
+  local probe = probe_in(tmp)
+  local reads = probe_reads(probe)
+  local path = tmp .. "/database"
+  local kept = create(path)
+  assert(sys.write(kept, "held\n") == 5)
+  local real = assert(sys.realpath(path))
+  local held = assert(sys.open(path, sys.O_RDONLY))
+  local function start(): (string?, string, integer)
+    local sandbox: raw_process.Sandbox = { strict = true,
+      unveil = { reads = reads, writes = {}, binds = { { path = real, idmap = false, fd = held } } } }
+    local report = create(tmp .. "/report")
+    local pid, why, errno = process.spawn(probe, { probe, "bound", real },
+      nil, "/", nil, report, report, false, nil, sandbox)
+    if pid == nil then
+      sys.close(report)
+      return nil, why, errno
+    end
+    local status = assert(process.waitpid(pid, false))
+    local said = assert(sys.pread(report, 65536, 0))
+    sys.close(report)
+    assert(status.code == 0, said)
+    return said, "", 0
+  end
+  local said, why, errno = start()
+  if said == nil then
+    sys.close(kept)
+    sys.close(held)
+    refused("unveiling", why, errno)
+    return
+  end
+  assert(said:find("^held\n"), said)
+  -- The listing itself worked: it names the report the child writes to.
+  assert(said:find("\nfd 1 ", 1, true) ~= nil, said)
+  for target in said:gmatch("\nfd %d+ ([^\n]*)") do
+    assert(target ~= real, "the child holds the bound file open: " .. said)
+  end
+  -- Another file at the path: the descriptor holds the first.
+  local other = create(tmp .. "/swapped")
+  assert(sys.write(other, "swapped\n") == 8)
+  sys.close(other)
+  assert(sys.rename(tmp .. "/swapped", path))
+  local swapped, swapped_why = start()
+  sys.close(kept)
+  sys.close(held)
+  assert(swapped == nil, "a swapped path was bound: " .. tostring(swapped))
+  assert(swapped_why:find("Stale file handle", 1, true), swapped_why)
+end
+
 --- A sandbox takes a path to each file of a big closure, as a test
 --- worker's does: 400 are all there in the child, the last as the first,
 --- and `UNVEIL_MAX` is the most -- one past it raises, naming the limit,

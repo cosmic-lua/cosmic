@@ -37,6 +37,7 @@ local Sandbox = require("cosmic.sandbox")
 local Child = require("cosmic.child")
 local Net = require("cosmic.net")
 local Store = require("cosmic.store")
+local Fs = require("cosmic.fs")
 local function say(name: string, ...: any)
   local words: mut {string} = {}
   for i = 1, select("#", ...) do words[#words + 1] = tostring((select(i, ...))) end
@@ -61,7 +62,7 @@ local function limit(resource: integer): string
   if held == nil then return "none" end
   return tostring(held.soft) .. " " .. tostring(held.hard)
 end
-local _, _, _, _, _, _ = Child, Net, Store.alone, reads, writes, limit
+local _, _, _, _, _, _, _ = Child, Net, Store.alone, Fs, reads, writes, limit
 ]]
 
 --- Runs `chunk`, after `PRELUDE`, in a child of this program, and returns

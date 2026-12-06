@@ -86,6 +86,39 @@ say("create", writes(%q))
   end
 end
 
+--- A directory's descriptor removes an empty directory in it and makes a
+--- symbolic link in it (Fs.Dir:rmdir, :symlink) only where a grant gives
+--- `c` beneath it: Landlock's REMOVE_DIR and MAKE_SYM rights, which `r`
+--- and `w` leave out, refuse both with EACCES.
+local function test_c_gives_a_dirs_rmdir_and_symlink_and_r_and_w_do_not(tmp: string)
+  for _, case in ipairs({ "rw", "rwc" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. case .. "/empty"))
+    -- Fs.dir follows no link, and the test's directory is reached by one.
+    local root = assert(sys.realpath(tmp .. "/" .. case))
+    local said = Restrict.in_child(restricted(
+      string.format("{ grants = { { path = %q, letters = %q } } }", root, case),
+      string.format([[
+local d = assert(Fs.dir(%q))
+local gone, gone_why = d:rmdir("empty")
+say("rmdir", gone == true, gone_why)
+local made, made_why = d:symlink("target", "link")
+say("symlink", made == true, made_why)
+d:close()
+]], root)))
+    assert(said.lines["restrict"] == "true ", said.raw)
+    local present = assert(Fs.status(root .. "/empty")).exists
+    local linked = Fs.readlink(root .. "/link") == "target"
+    if case == "rwc" then
+      assert(said.lines["rmdir"] == "true nil" and said.lines["symlink"] == "true nil", said.raw)
+      assert(not present and linked, said.raw)
+    else
+      assert(assert(said.lines["rmdir"]):find("^false .*" .. DENIED), said.raw)
+      assert(assert(said.lines["symlink"]):find("^false .*" .. DENIED), said.raw)
+      assert(present and not linked, said.raw)
+    end
+  end
+end
+
 local function test_the_filter_refuses_a_socket_and_a_process(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", "build.sandbox_restrict_fake"))
   local said = Restrict.in_child(restricted(

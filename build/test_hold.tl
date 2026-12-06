@@ -284,6 +284,25 @@ function test_hold.own_files(): {string}
   return out
 end
 
+--- The granted paths of `paths` that are the file `path` leads to: the
+--- same device and inode, or, for a core, the same name, which holds the
+--- hash of its bytes (a root caller's sealed start runs a copy of the
+--- core made for every user, core/startup.c's /run/cosmic-sandbox-cores).
+local function same_files(paths: {test_hold.Path}, path: string): {string}
+  local out: mut {string} = {}
+  local file, _ = sys.stat(path)
+  local named, _ = sys.readlink(path)
+  local core_name = if named ~= nil then named:match("/(core%-[^/]+)$") else nil end
+  for _, grant in ipairs(paths) do
+    local there, _ = sys.stat(grant.path)
+    if there ~= nil and there.kind == "file" and (file ~= nil and there.dev == file.dev and there.ino == file.ino or
+        core_name ~= nil and grant.path:match("/(core%-[^/]+)$") == core_name) then
+      out[#out + 1] = grant.path
+    end
+  end
+  return out
+end
+
 --- Why the start's hold is not one the restriction may leave sockets and
 --- pids to, or "": this process is in a pid namespace other than the
 --- runner's (/proc/self/ns/pid) and, where it leaves sockets, a network
@@ -344,7 +363,23 @@ function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): b
   if unheld ~= "" then
     return false, "the start does not hold what the restriction leaves to it: " .. unheld
   end
-  local own = test_hold.own_files()
+  local own: mut {string} = {}
+  for _, path in ipairs(test_hold.own_files()) do
+    own[#own + 1] = path
+  end
+  -- The core is also granted at the name it has on the host, which
+  -- /proc/self/exe does not give where it names the bind or the copy the
+  -- start ran: a granted file that is the core is one of this program's
+  -- files too, as is the stamp beside it.
+  for _, path in ipairs(same_files(hold.paths, "/proc/self/exe")) do
+    own[#own + 1] = path
+    local directory, name = path:match("^(.*)/(core%-[^/]*)$")
+    if directory ~= nil and name ~= nil then
+      local stamp = directory .. "/.verified-" .. name
+      local there, _ = sys.lstat(stamp)
+      if there ~= nil and there.kind == "file" then own[#own + 1] = stamp end
+    end
+  end
   local gone: mut {string:boolean} = {}
   for _, path in ipairs(dropped or {}) do
     gone[path] = true

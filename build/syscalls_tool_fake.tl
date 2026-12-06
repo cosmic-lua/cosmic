@@ -2,7 +2,9 @@
 --- confined child runs. Its first argument names the case and the rest
 --- are that case's words.
 
+local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
+local sys = require("cosmic.sys")
 
 local int = Steps.int
 
@@ -102,6 +104,20 @@ local cases: {string:function({string}): integer} = {
     local program = words[1]!
     return Steps.run({ program, "start", program, "sleep", "100" }) or Steps.sleep(1000) or
       Steps.cat("/proc/1/comm") or Steps.list("/proc") or 0
+  end,
+  -- What file `words[1]` holds, then `fd <n> <target>` for each
+  -- descriptor it holds open, as its /proc names them.
+  bound = function(words: {string}): integer
+    local failed = Steps.cat(words[1]!)
+    if failed ~= nil then return failed end
+    local names, trouble = Fs.list("/proc/self/fd")
+    if names == nil then return Steps.fail("/proc/self/fd", tostring(trouble)) end
+    for _, name in ipairs(names) do
+      local target, _ = sys.readlink("/proc/self/fd/" .. name)
+      failed = Steps.print("fd " .. name .. " " .. (target or "?"))
+      if failed ~= nil then return failed end
+    end
+    return 0
   end,
   -- Each file of /proc that opens to write, then `done`.
   ["find-writable"] = function(_: {string}): integer
