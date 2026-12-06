@@ -40,6 +40,10 @@ local record artifact_layout
   kind_core: integer
   --- An entry's kind: the stub that decodes a compressed core.
   kind_stub: integer
+  --- An entry's kind: a portable prefix a host program keeps, so the
+  --- launcher can be added back (its host core's stored range cut out,
+  --- since the host program holds that core raw at offset 0).
+  kind_kept: integer
   --- An entry's codec: its bytes stored as they are.
   codec_raw: integer
   --- An entry's codec: its bytes stored as a zstd frame.
@@ -59,6 +63,7 @@ artifact_layout.host_trailer_magic = "CosmicH1"
 artifact_layout.sqlite_header = "SQLite format 3\0"
 artifact_layout.kind_core = 1
 artifact_layout.kind_stub = 2
+artifact_layout.kind_kept = 3
 artifact_layout.codec_raw = 0
 artifact_layout.codec_zstd = 1
 
@@ -78,9 +83,15 @@ function artifact_layout.entry(target_id: integer, configuration_id: integer, ki
 end
 
 --- A host program of `core` and `database` (see the top of this module).
+--- With `kept`, it keeps those bytes too, right behind the core's padding,
+--- as a second entry of kind `kind_kept`: the portable prefix it was cut
+--- from, less its host core's stored range ([`build.artifact`]'s `host_of`),
+--- whose SHA-256 the caller passes as `kept_digest` (32 raw bytes), so this
+--- module requires nothing.
 --- Nil and why when `database` has no SQLite header or `core` is empty
 --- or has no digest.
-function artifact_layout.host_program(core: raw_store.Core, database: string): string?, string
+function artifact_layout.host_program(core: raw_store.Core, database: string, kept?: string,
+                                      kept_digest?: string): string?, string
   local L = artifact_layout
   if #database < #L.sqlite_header or database:sub(1, #L.sqlite_header) ~= L.sqlite_header then
     return nil, "host program database has no SQLite header"
@@ -88,20 +99,35 @@ function artifact_layout.host_program(core: raw_store.Core, database: string): s
   if #core.bytes == 0 or #core.digest ~= 32 then
     return nil, "host program core is empty or has no digest"
   end
-  local manifest_offset = L.align(#core.bytes, L.core_alignment)
+  if kept ~= nil and (#kept == 0 or kept_digest == nil or #kept_digest ~= 32) then
+    return nil, "host program kept prefix is empty or has no digest"
+  end
+  local core_end = L.align(#core.bytes, L.core_alignment)
+  local manifest_offset = core_end
+  local entries = L.entry(core.target_id, core.configuration_id,
+    L.kind_core, L.codec_raw, 0, core.bytes, core.digest, #core.bytes, core.digest)
+  local count = 1
+  local parts: mut {string} = { core.bytes, string.rep("\0", core_end - #core.bytes) }
+  if kept ~= nil and kept_digest ~= nil then
+    local digest = kept_digest
+    entries = entries .. L.entry(core.target_id, core.configuration_id,
+      L.kind_kept, L.codec_raw, core_end, kept, digest, #kept, digest)
+    count = 2
+    manifest_offset = L.align(core_end + #kept, L.core_alignment)
+    parts[#parts + 1] = kept
+    parts[#parts + 1] = string.rep("\0", manifest_offset - core_end - #kept)
+  end
   local prefix_length = manifest_offset + L.manifest_length
   local manifest = L.manifest_magic .. string.pack(">I4I4I8I4I4", L.version, L.manifest_length,
-    prefix_length, 1, L.entry_length) .. L.entry(core.target_id, core.configuration_id,
-      L.kind_core, L.codec_raw, 0, core.bytes, core.digest, #core.bytes, core.digest)
+    prefix_length, count, L.entry_length) .. entries
   local trailer = L.host_trailer_magic .. string.pack(">I4I4I8I8I8I8",
     L.version, L.trailer_length, manifest_offset, L.manifest_length,
     prefix_length, #database)
-  return table.concat({
-    core.bytes,
-    string.rep("\0", manifest_offset - #core.bytes),
-    manifest, string.rep("\0", L.manifest_length - #manifest),
-    database, trailer,
-  }), ""
+  parts[#parts + 1] = manifest
+  parts[#parts + 1] = string.rep("\0", L.manifest_length - #manifest)
+  parts[#parts + 1] = database
+  parts[#parts + 1] = trailer
+  return table.concat(parts), ""
 end
 
 return artifact_layout

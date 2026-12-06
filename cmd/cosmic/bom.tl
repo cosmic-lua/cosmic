@@ -17,6 +17,64 @@ local log = logger.log
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
+  report: function(binary: build_schema.Build, command: string, out: string?, version: string, component: string,
+    name: string,
+    started: integer): integer
+end
+
+--- Prints (or, for `cyclonedx` with a path at `out`, writes) the bill of
+--- materials the database `binary` holds: `command` is `list`, `licenses`
+--- or `cyclonedx`, and `version` the binary's (its `boot_hash`), which a
+--- CycloneDX document names, with `component`, the binary's name. `name` heads its complaints and summary ("bom", or
+--- "pack" for [`cmd.cosmic.pack`]'s `--bom`), and `started` times it.
+function verb.report(binary: build_schema.Build, command: string, out: string?, version: string, component: string,
+                     name: string,
+                     started: integer): integer
+  local function passed(detail: string): integer
+    local _, _ = logger.summary(name, detail .. ", " .. clock.took(started))
+    return 0
+  end
+  local rows, trouble = bom.rows(binary)
+  if rows == nil then
+    log:complain(name .. ": " .. trouble)
+    return 1
+  end
+  if command == "licenses" then
+    local notices, notice_trouble = bom.notices(binary)
+    if notices == nil then
+      log:complain(name .. ": " .. notice_trouble)
+      return 1
+    end
+    log:say(notices)
+    return passed(plural.count(#rows, "component"))
+  end
+  if command == "cyclonedx" then
+    local document, encode_trouble = bom.cyclonedx(rows, component, version)
+    if document == nil then
+      log:complain(name .. ": " .. encode_trouble)
+      return 1
+    end
+    local path = out
+    if path == nil or path == "-" then
+      log:say(document)
+      return passed(plural.count(#rows, "component"))
+    end
+    local written, write_trouble = Fs.write_output(path, document .. "\n")
+    if not written then
+      log:complain(name .. ": " .. path .. ": " .. tostring(write_trouble))
+      return 1
+    end
+    return passed(plural.count(#rows, "component") .. " written to " .. path)
+  end
+  local lines, lines_trouble = bom.lines(rows)
+  if lines == nil then
+    log:complain(name .. ": " .. lines_trouble)
+    return 1
+  end
+  for _, line in ipairs(lines) do
+    log:say(line)
+  end
+  return passed(plural.count(#rows, "component"))
 end
 
 --- `cosmic bom [list | licenses | cyclonedx [-o <path>]]`: what the running binary's
@@ -26,11 +84,6 @@ end
 --- [`build.writer`].
 local function run(argv: {string}): integer
   local started = Clock.monotonic_ns()
-  -- A failure's complaint says why; only a run that passed is summarized.
-  local function passed(detail: string): integer
-    local _, _ = logger.summary("bom", detail .. ", " .. clock.took(started))
-    return 0
-  end
   local subcommands = assert(Verb.subcommands, "bom names its subcommands")
   -- No subcommand, or an option first, is `list`: `cosmic bom` alone prints the components.
   local first = argv[2]
@@ -68,47 +121,7 @@ local function run(argv: {string}): integer
         "run bin/zig build boot to build the tool again (" .. tostring(hold_trouble) .. ")")
     return 1
   end
-  local rows, trouble = bom.rows(binary)
-  if rows == nil then
-    log:complain("bom: " .. trouble)
-    return 1
-  end
-  if command == "licenses" then
-    local notices, notice_trouble = bom.notices(binary)
-    if notices == nil then
-      log:complain("bom: " .. notice_trouble)
-      return 1
-    end
-    log:say(notices)
-    return passed(plural.count(#rows, "component"))
-  end
-  if command == "cyclonedx" then
-    local document, encode_trouble = bom.cyclonedx(rows, "cosmic", Store.meta("boot_hash") or "")
-    if document == nil then
-      log:complain("bom: " .. encode_trouble)
-      return 1
-    end
-    local path = parsed.values["-o"]
-    if path == nil or path == "-" then
-      log:say(document)
-      return passed(plural.count(#rows, "component"))
-    end
-    local written, write_trouble = Fs.write_output(path, document .. "\n")
-    if not written then
-      log:complain("bom: " .. path .. ": " .. tostring(write_trouble))
-      return 1
-    end
-    return passed(plural.count(#rows, "component") .. " written to " .. path)
-  end
-  local lines, lines_trouble = bom.lines(rows)
-  if lines == nil then
-    log:complain("bom: " .. lines_trouble)
-    return 1
-  end
-  for _, line in ipairs(lines) do
-    log:say(line)
-  end
-  return passed(plural.count(#rows, "component"))
+  return verb.report(binary, command, parsed.values["-o"], Store.meta("boot_hash") or "", "cosmic", "bom", started)
 end
 
 --- The `bom` verb as [`cmd/cosmic/verb_list.tl`] lists it. The rows are the

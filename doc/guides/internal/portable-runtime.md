@@ -392,7 +392,24 @@ identity that digest is part of, and reports none if the manifest names another
 digest: the kernel ran these bytes, so a check at startup would prove nothing a
 changed image could not also claim. A host program runs only where its core
 does, and cannot supply the portable prefix, so `cosmic build` from one writes
-host programs only (`--host`), and refuses to write a portable one.
+host programs only (`--host`), and refuses to write a portable one, unless it
+keeps a prefix (`cosmic pack`, below).
+
+`cosmic pack` moves a program between the two layouts. `--without launcher`
+writes a host program that keeps one more range, the portable prefix less its
+own core's stored range: the manifest's second entry, of kind 3 (kept), raw,
+right behind the core's padding, with the manifest after it. Startup checks
+that range's place and padding and never reads it. `--with launcher` puts the
+host core back into that prefix, compressed again at the release level where
+the kept manifest stores it compressed, checks the frame against the kept
+digest, and appends the database and a portable trailer: the portable
+program it was made from, byte for byte. Where the frame differs (another
+zstd), it lays the prefix out again from its parts, a program of the same
+cores. `--without <system>` puts a placeholder ([`artifact.placeholder`]) in
+that core's place, as a host-only boot does, since startup needs an entry for
+every release target. `cosmic build` from such a host program makes portable programs of the kept
+prefix, its host core put back and every range checked against its digest
+([`artifact.portable_prefix`]).
 
 ## rebuild without replacing cores
 
@@ -572,6 +589,7 @@ manifest: names the running core
 
 [`artifact.host_only`]: ../../../build/artifact.tl
 [`artifact.placeholder`]: ../../../build/artifact.tl
+[`artifact.portable_prefix`]: ../../../build/artifact.tl
 [`artifact.program`]: ../../../build/artifact.tl
 [`build.artifact.trusted_prefix`]: ../../../build/artifact.tl
 [`Child.start`]: ../../../cosmic/child/init.tl

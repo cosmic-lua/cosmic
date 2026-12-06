@@ -60,6 +60,7 @@ verb_cases.surplus = {
   help = { "help", "test", "fix" },
   bom = { "bom", "extra" },
   refresh = { "refresh", "-o", "out", "nosuch" },
+  pack = { "pack", "a", "b" },
 }
 
 --- Each verb's passing and failing command lines, `refresh`'s reading
@@ -76,6 +77,7 @@ function verb_cases.cases(bundle: string): {string:verb_cases.Case}
     sql = { pass = { "sql", "SELECT 1" }, fail = { "sql", "SELECT * FROM zzqqx_no_table" } },
     help = { pass = { "help" }, fail = "help has nothing to fail on but its command line" },
     bom = { pass = { "bom" }, fail = { "bom", "cyclonedx", "-o", "no/such/directory/bom.json" } },
+    pack = { pass = { "pack" }, fail = { "pack", "no/such/binary" } },
     refresh = { pass = { "refresh", "-o", "out", "--cacert", bundle },
       fail = { "refresh", "-o", "out", "--cacert", "no/such/cacert.pem" } },
   }
