@@ -626,7 +626,7 @@ local function test_an_unveiled_child_s_status_is_its_program_s(tmp: string)
   local ended = assert(process.waitpid(sleeping, false))
   assert(ended.code == -1 and ended.signal == sys.SIGTERM,
     "a signal from outside: " .. tostring(ended.code))
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local left = assert(start_confined(probe, { "start-then-print", probe, "sleep", "30000" },
     ends.writer))
   sys.close(ends.writer)

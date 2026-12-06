@@ -613,40 +613,17 @@ local record Notes
   writer: integer
 end
 
---- Makes the pipe for [`Notes`]: [`cosmic.sys`] has no pipe, so it is a named
---- one in a directory of its own, opened at both ends and removed at once.
--- TODO: make a plain pipe, and drop the directory, once cosmic.sys or Child
--- gives a caller one whose write end can be a child's standard error (a
--- `relay_log` of "stream" read through the handle): a host whose temporary
--- directory is no place for a named pipe fails the start today.
+--- Makes the pipe for [`Notes`], its read end non-blocking.
 local function notes_pipe(): Notes?, string
-  local dir, dir_why = Fs.mkdtemp("sandbox-notes-")
-  if dir == nil then return nil, tostring(dir_why) end
-  local path = dir .. "/lines"
-  local made, make_why = sys.mkfifo(path, tonumber("600", 8))
-  local reader, writer: integer?, integer?
-  local why = make_why
-  if made then
-    local opened, open_why = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK, 0)
-    if opened ~= nil then
-      reader = opened
-      writer, open_why = sys.open(path, sys.O_WRONLY, 0)
-      why = open_why
-    else
-      why = open_why
-    end
+  local ends, why = sys.pipe()
+  if ends == nil then return nil, why end
+  local unblocked, unblock_why = sys.set_nonblocking(ends.reader, true)
+  if not unblocked then
+    local _, _ = sys.close(ends.reader)
+    local _, _ = sys.close(ends.writer)
+    return nil, unblock_why
   end
-  local removed, remove_why = Fs.remove_tree(dir)
-  if removed == true and reader ~= nil and writer ~= nil then
-    return { reader = reader, writer = writer }, ""
-  end
-  -- A pipe left on disk is no start's to go on with.
-  if reader ~= nil then local _, _ = sys.close(reader) end
-  if writer ~= nil then local _, _ = sys.close(writer) end
-  if not removed and reader ~= nil and writer ~= nil then
-    why = tostring(remove_why)
-  end
-  return nil, tostring(why)
+  return { reader = ends.reader, writer = ends.writer }, ""
 end
 
 --- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does.

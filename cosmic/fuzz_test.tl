@@ -206,18 +206,23 @@ local function test_shrink_cuts_and_lowers_draws()
 end
 
 -- A costly property caps what FUZZ_ITERS may ask of it; a count the
--- property names itself stands. FUZZ_ITERS is whatever the run set: CI
--- sets 0, a deep run more than the cap.
--- TODO: under CI's FUZZ_ITERS=0 the cap is never met, so only a local or
--- nightly run checks it; once cosmic.env can set a variable for a
--- call, set FUZZ_ITERS above the cap here.
+-- property names itself stands. FUZZ_ITERS is set here above the cap and
+-- below it, whatever the run set (CI sets 0).
 local function test_max_iters_caps_the_count_but_not_a_named_one()
   local function holds(_input: string): boolean, string return true, "" end
-  local asked = math.tointeger(tonumber(Env.get("FUZZ_ITERS") or "64")) or 64
-  local capped = Fuzz.run({ name = "capped", max_iters = 5, gen = any_bytes, check = holds })
-  assert(capped == math.min(asked, 5), "ran " .. tostring(capped))
-  local named = Fuzz.run({ name = "named", iters = 9, max_iters = 5, gen = any_bytes, check = holds })
-  assert(named == 9, "ran " .. tostring(named))
+  local record Ran
+    mut capped: integer
+    mut named: integer
+  end
+  for _, asked in ipairs({ 3, 7 }) do
+    local ran: Ran = { capped = -1, named = -1 }
+    assert(Env.with("FUZZ_ITERS", tostring(asked), function()
+      ran.capped = Fuzz.run({ name = "capped", max_iters = 5, gen = any_bytes, check = holds })
+      ran.named = Fuzz.run({ name = "named", iters = 9, max_iters = 5, gen = any_bytes, check = holds })
+    end))
+    assert(ran.capped == math.min(asked, 5), ("FUZZ_ITERS=%d ran %d"):format(asked, ran.capped))
+    assert(ran.named == 9, "ran " .. tostring(ran.named))
+  end
 end
 
 --- A count a check shares with the test that made it.

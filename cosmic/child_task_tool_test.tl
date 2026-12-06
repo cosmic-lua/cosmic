@@ -11,7 +11,6 @@ local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
 
 --- What the tests read: the program itself, which every child is,
 --- started only to run a chunk (`lua`), and /proc, for the signal
@@ -161,13 +160,12 @@ end
 --- is not measured here: a whole suite run on a macOS runner has taken
 --- some 6 ms over it.
 local function test_a_wait_in_a_task_is_woken_by_its_exit_watch()
-  local ends: raw_process.Pipe? = nil
+  local ends: sys.Pipe? = nil
   local type Watch = function(integer): integer?, string, integer
   local watch: Watch? = nil
   local module = reloaded(function(copy: {string: any})
-    local pipe = copy.pipe as function(): raw_process.Pipe, string, integer -- cast: the raw table's `pipe` -- checked: cast_refused, map_field
     watch = copy.exit_watch as Watch -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
-    local made = assert(pipe())
+    local made = assert(sys.pipe())
     ends = made
     copy.exit_watch = function(_pid: integer): integer?, string, integer -- checked: map_field
       return made.reader, "", 0

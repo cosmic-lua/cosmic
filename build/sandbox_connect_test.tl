@@ -13,7 +13,6 @@ local Test = require("cosmic.test")
 local RelayWire = require("cosmic.internal.relay_wire")
 local connect = require("build.sandbox_connect")
 local sys = require("cosmic.sys")
-local process = require("cosmic.internal.process")
 local support = require("build.test_support_fixture")
 
 Test.policy{
@@ -483,7 +482,7 @@ end
 --- socket does not hold it for one write, and its mode is put back as found
 --- where the run ends; a descriptor found non-blocking is left so.
 local function test_standard_output_is_non_blocking_for_the_run_and_restored()
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local function nonblocking(fd: integer): boolean
     return assert(sys.fd_status(fd)) & sys.O_NONBLOCK ~= 0
   end

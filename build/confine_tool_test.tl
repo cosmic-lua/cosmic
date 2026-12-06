@@ -122,34 +122,36 @@ end
 
 --- A confined process has a /tmp of its own to write in; a TMPDIR its
 --- test chose is kept, and one it inherits but may not change is the
---- test's own directory instead.
--- TODO: run the inherited-TMPDIR case wherever the host sets none, and
--- one with no environment given, once cosmic.sys can set a variable of
--- this process: today it runs only where the host's TMPDIR is set.
+--- test's own directory instead, whether handed on in an environment
+--- given or by giving none. The inherited one is set here, outside the
+--- test's directory, whatever the host set.
 local function test_a_confined_process_has_somewhere_to_write(tmp: string)
   local probe = probe_in(tmp)
   local own = tmp .. "/own"
   assert(Fs.mkdirs(own .. "/hidden"))
   if sees(probe, own, own .. "/hidden") then Test.skip("the kernel confines none") end
   local chosen = own .. "/chosen"
-  local inherited = Env.get("TMPDIR")
+  local inherited = tmp .. "/inherited"
+  assert(Fs.mkdirs(inherited))
   local said: mut {string} = {}
   local ran = confine.call(function() -- checked: not_assignable
     confine.confine({ reads = { probe } })
-    for _, environment in ipairs({ {} as {string:string}, { TMPDIR = chosen }, -- checked: cast_refused, literal_needs_type
-        if inherited ~= nil then { TMPDIR = inherited } else nil end }) do
-      local r = assert(Child.run({ probe, "tmp-write-and-env" },
-        { timeout_ns = Child.FOREVER, env = environment, stdout = "capture" }))
+    assert(Env.with("TMPDIR", inherited, function()
+      for _, environment in ipairs({ {} as {string:string}, { TMPDIR = chosen }, { TMPDIR = inherited } }) do -- checked: cast_refused, literal_needs_type
+        local r = assert(Child.run({ probe, "tmp-write-and-env" },
+          { timeout_ns = Child.FOREVER, env = environment, stdout = "capture" }))
+        table.insert(said, assert(r.stdout))
+      end
+      local r = assert(Child.run({ probe, "tmp-write-and-env" }, { timeout_ns = Child.FOREVER, stdout = "capture" }))
       table.insert(said, assert(r.stdout))
-    end
+    end))
     confine.confine(nil)
   end, nil, { own })
   assert(ran.ok, tostring(ran.produced))
   assert(said[1] == "x\nTMPDIR unset\n", said[1])
   assert(said[2] == "x\nTMPDIR=" .. chosen .. "\n", said[2])
-  if inherited ~= nil and not Fs.within(inherited, own) then
-    assert(said[3] == "x\nTMPDIR=" .. own .. "\n", said[3])
-  end
+  assert(said[3] == "x\nTMPDIR=" .. own .. "\n", said[3])
+  assert(said[4] == "x\nTMPDIR=" .. own .. "\n", said[4])
 end
 
 --- A confined process is given the portable cache its environment

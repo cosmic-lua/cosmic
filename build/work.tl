@@ -63,13 +63,11 @@ local record work
   end
 
   --- What [`work.holding`] reads of a host to name the holder of a write
-  --- lock ([`work.holder_line`]): the text of /proc/locks, the `-shm` file
-  --- and the database file, the text of the holder file and its age, and
-  --- this process's pid. A field is nil where it could not be read.
+  --- lock ([`work.holder_line`]): the pid the system says holds it, the
+  --- text of the holder file and its age, and this process's pid. A field
+  --- is nil where it could not be read.
   record Seen
-    locks?: string
-    mut shm?: Place
-    mut file?: Place
+    mut holder?: integer
     mut named?: string
     mut age_ns?: integer
     own: integer
@@ -163,34 +161,40 @@ local reminder_ns <const> = Clock.seconds(15)
 local wal_write_byte <const> = 120
 local reserved_byte <const> = 1073741825
 
---- The pid that `locks`, the text of Linux's /proc/locks, says holds a
---- POSIX write lock over byte `byte` of the file at `place`. Nil where
---- none does, and where the holder is in a pid namespace this process
---- cannot see, which the file shows as pid 0. A line of a process
---- blocked waiting for the lock (`N: -> POSIX ...`) names a waiter, not
---- the holder, and is passed over. A lock is a range, `EOF` ending one
---- that runs to the file's end: Linux merges the adjacent locks of one
---- owner, as SQLite's PENDING, RESERVED and SHARED bytes are at a
---- commit in rollback mode.
-function work.lock_holder_in(locks: string, place: work.Place, byte: integer): integer?
-  -- The file names a device by its major and minor numbers in hex, as
-  -- the kernel splits `st_dev`.
-  local dev = place.dev
-  local major = ((dev >> 8) & 0xfff) | ((dev >> 32) & ~0xfff)
-  local minor = (dev & 0xff) | ((dev >> 12) & ~0xff)
-  for line in locks:gmatch("[^\n]+") do
-    local pid, maj, min, at, from, to = line:match(
-      "^%d+: POSIX%s+%u+%s+WRITE%s+(%d+)%s+(%x+):(%x+):(%d+)%s+(%d+)%s+(%w+)")
-    local first = math.tointeger(tonumber(from))
-    local last = if to == "EOF" then math.maxinteger else math.tointeger(tonumber(to)) end
-    if pid ~= nil and math.tointeger(tonumber(at)) == place.ino and first ~= nil and last ~= nil and
-        first <= byte and byte <= last and
-        math.tointeger(tonumber(maj, 16)) == major and math.tointeger(tonumber(min, 16)) == minor then
-      local holder = math.tointeger(tonumber(pid))
-      if holder ~= nil and holder > 0 then return holder end
+--- Descriptors [`lock_holder`] asked through, by the file's device and
+--- inode, each kept open for the life of the process, one a file removed
+--- or replaced since among them: closing any descriptor of a file drops
+--- every fcntl lock this process holds on it, the locks of its own SQLite
+--- connection to the same file among them. A descriptor opened twice for
+--- one file in a race is the second left open too, for the same reason.
+local asking: mut {string:integer} = {}
+
+--- The pid the system says holds an fcntl lock over byte `byte` of the
+--- file at `path`, which a write lock there would wait for
+--- ([`sys.lock_holder`]): nil where none does, and where the file cannot
+--- be opened or the holder is not a process this one can see (another
+--- pid namespace's, or an open file description's lock).
+local function lock_holder(path: string, byte: integer): integer?
+  local st, _ = sys.stat(path)
+  if st == nil then return nil end
+  local key = tostring(st.dev) .. ":" .. tostring(st.ino)
+  local fd = asking[key]
+  if fd == nil then
+    local opened, _ = sys.open(path, sys.O_RDONLY, 0)
+    if opened == nil then return nil end
+    -- Kept by the file it opened, which a swap since the stat may have
+    -- made another: the one now at the path, asked of all the same.
+    local at, _ = sys.fstat(opened)
+    if at ~= nil then key = tostring(at.dev) .. ":" .. tostring(at.ino) end
+    fd = asking[key]
+    if fd == nil then
+      fd = opened
+      asking[key] = opened
     end
   end
-  return nil
+  local pid, _ = sys.lock_holder(fd, byte, 1)
+  if pid == nil or pid <= 0 then return nil end
+  return pid
 end
 
 --- The file beside the working database at `path` that names the last
@@ -217,19 +221,13 @@ end
 
 --- Another process holding the write lock of the working database at
 --- `path`, as a run that waits for it, or reads past it, says it, from
---- what [`work.holding`] read (`seen`). Its pid is the one /proc/locks
+--- what [`work.holding`] read (`seen`). Its pid is the one the system
 --- says holds the lock, and no other. It is named a cosmic run, and how
 --- long it has held the lock is said, only where [`holder_file`] names
 --- that pid: this tool writes the file as it takes the lock. Where the
 --- system names no holder, or names this process, none is named.
 function work.holder_line(path: string, seen: work.Seen): string
-  local locks = seen.locks
-  local pid: integer? = nil
-  if locks ~= nil then
-    local shm, file = seen.shm, seen.file
-    if shm ~= nil then pid = work.lock_holder_in(locks, shm, wal_write_byte) end
-    if pid == nil and file ~= nil then pid = work.lock_holder_in(locks, file, reserved_byte) end
-  end
+  local pid = seen.holder
   if pid == nil or pid == seen.own then
     return "another cosmic run holds the write lock of " .. path
   end
@@ -242,19 +240,14 @@ function work.holder_line(path: string, seen: work.Seen): string
 end
 
 --- Another process holding the write lock of the working database at
---- `path`, as [`work.holder_line`] says it of what this host shows:
---- Linux's /proc/locks, the database's files and [`holder_file`].
+--- `path`, as [`work.holder_line`] says it of what this host shows: the
+--- holder of the write-ahead lock of its `-shm` file, else of the
+--- RESERVED lock of the file itself, as `fcntl(F_GETLK)` names it on
+--- every system, and [`holder_file`].
 function work.holding(path: string): string
-  -- TODO: name the holder on macOS and the BSDs too, which have no
-  -- /proc/locks, by asking `fcntl(F_GETLK)` of the lock's byte, once
-  -- cosmic.sys carries F_GETLK.
-  local locks, _ = Fs.read("/proc/locks")
-  local seen: work.Seen = { locks = locks, own = sys.getpid() }
-  if locks ~= nil then
-    local shm, _ = sys.stat(path .. "-shm")
-    if shm ~= nil then seen.shm = { dev = shm.dev, ino = shm.ino } end
-    local file, _ = sys.stat(path)
-    if file ~= nil then seen.file = { dev = file.dev, ino = file.ino } end
+  local seen: work.Seen = { own = sys.getpid() }
+  seen.holder = lock_holder(path .. "-shm", wal_write_byte) or lock_holder(path, reserved_byte)
+  if seen.holder ~= nil then
     local named, _ = Fs.read(holder_file(path))
     seen.named = named
     local marked, _ = sys.stat(holder_file(path))

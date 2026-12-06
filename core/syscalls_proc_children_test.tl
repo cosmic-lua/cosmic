@@ -18,7 +18,7 @@ Test.policy{ profiles = { "proc" }, requires = { "path:/proc/thread-self/childre
 --- checked in core/children_darwin_test.tl.
 local function test_children_lists_a_running_child_until_it_is_reaped(tmp: string)
   local probe = probe_in(tmp)
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local pid = assert(process.spawn(probe, { probe, "cat" }, nil, tmp, ends.reader, nil, nil, false))
   sys.close(ends.reader)
   local running, trouble = process.children()
@@ -40,7 +40,7 @@ end
 --- what a wait is still owed for.
 local function test_children_lists_an_ended_child_until_it_is_reaped(tmp: string)
   local probe = probe_in(tmp)
-  local ends = assert(process.pipe())
+  local ends = assert(sys.pipe())
   local pid = assert(process.spawn(probe, { probe, "cat" }, nil, tmp, ends.reader, nil, nil, false))
   sys.close(ends.reader)
   local watch = assert(process.exit_watch(pid))
