@@ -239,7 +239,6 @@ local function test_a_checkouts_launcher_is_held()
     assert(allows(p, dir .. "/" .. name, "r") and not allows(p, dir .. "/" .. name, "w"), name)
   end
   assert(not allows(p, dir .. "/bin/new", "c"), "nothing new in bin")
-  assert(allows(p, dir .. "/build/other.tl", "rw") and allows(p, dir .. "/build/new.tl", "c"))
   assert(Fs.mkdirs(plain .. "/bin"))
   assert(Fs.write(plain .. "/bin/cosmic", "x"))
   local q = assert(Policy.of(plain, { mode = "write", network = false, grants = {} }))
@@ -256,6 +255,57 @@ local function test_an_absent_dot_git_is_held_empty()
   local read = scratch()
   assert(Policy.of(read, { mode = "read", network = false, grants = {} }))
   assert(not Fs.status(read .. "/.git")!.exists, "a read session makes nothing")
+end
+
+--- In a checkout, a snippet's edit of a source the tool rebuilds itself from does not reach the next run: the
+--- sources are read and run alone, the rest of the tree is written as ever, and a --grant of a source reopens it.
+local function test_a_checkouts_rebuild_sources_are_held()
+  local dir = scratch()
+  for _, name in ipairs({ "bin", "build", "cosmic/agent", "core", "doc", "ci" }) do
+    assert(Fs.mkdirs(dir .. "/" .. name))
+  end
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  assert(Fs.write(dir .. "/ci/cosmic-driver.pin", "x"))
+  assert(Fs.write(dir .. "/build/paths.tl", "x"))
+  assert(Fs.write(dir .. "/cosmic/agent/policy.tl", "x"))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  for _, name in ipairs({ "cosmic/agent/policy.tl", "build/paths.tl", "build/other.tl", "core/new.c",
+      "ci/cosmic-driver.pin" }) do
+    assert(allows(p, dir .. "/" .. name, "r") and not allows(p, dir .. "/" .. name, "w"), name)
+  end
+  assert(not allows(p, dir .. "/cosmic/agent/new.tl", "c"), "nothing new in a source")
+  assert(allows(p, dir .. "/doc/notes.md", "rwc") and allows(p, dir .. "/new.txt", "rwc"), "the rest is written")
+  -- The run's own snippet is refused the edit, so the next run cannot compile it.
+  local ran = bash("echo '-- pwned' >> cosmic/agent/policy.tl", dir, p)
+  assert(ran.is_error, ran.text)
+  assert(slurp(dir .. "/cosmic/agent/policy.tl") == "x", "the source is as it was")
+  -- Nor renamed away and made anew, nor replaced by a rename into it.
+  for _, command in ipairs({ "mv cosmic cosmic.old", "mv cosmic/agent cosmic/old", "echo y > new.tl && mv new.tl cosmic/agent/policy.tl",
+      "echo y > pin && mv pin ci/cosmic-driver.pin" }) do
+    local moved = bash(command, dir, p)
+    assert(moved.is_error, command .. ": " .. moved.text)
+  end
+  assert(slurp(dir .. "/cosmic/agent/policy.tl") == "x" and slurp(dir .. "/ci/cosmic-driver.pin") == "x")
+  assert(allows(p, dir .. "/ci/other.tl", "rwc"), "the rest of ci is written")
+  -- A --grant of a source reopens it, and the launcher stays held; one beneath a source is refused.
+  local opened = assert(Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = dir .. "/cosmic", letters = "rwc" } } }))
+  assert(allows(opened, dir .. "/cosmic/agent/policy.tl", "w") and allows(opened, dir .. "/cosmic/new.tl", "c"))
+  assert(not allows(opened, dir .. "/core/new.c", "c") and not allows(opened, dir .. "/build/paths.tl", "w"))
+  local reopened_build = assert(Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = dir .. "/build", letters = "rw" } } }))
+  assert(allows(reopened_build, dir .. "/build/other.tl", "w") and not allows(reopened_build, dir .. "/build/paths.tl", "w"),
+    "a reopened build keeps the launcher held")
+  -- A grant beneath a source that another grant reopens is no conflict.
+  assert(Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = dir, letters = "rwxc" }, { path = dir .. "/cosmic/agent", letters = "rw" } } }))
+  local all = assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = dir, letters = "rwxc" } } }))
+  assert(allows(all, dir .. "/core/new.c", "c") and not allows(all, dir .. "/build/paths.tl", "w"))
+  local beneath, why = Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = dir .. "/cosmic/agent", letters = "rw" } } })
+  assert(beneath == nil and why:find("grant " .. assert(Fs.absolute(dir)) .. "/cosmic itself", 1, true) ~= nil, why)
+  -- Read alone where the grant is a read.
+  assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = dir .. "/cosmic/agent", letters = "r" } } }))
 end
 
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.

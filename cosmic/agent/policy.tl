@@ -99,9 +99,17 @@
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
 --- capped to rx, so a snippet cannot change what the next run runs. In a
---- checkout (bin/cosmic-bootstrap is there) the launcher is held too: ./bin
---- and the file that names what the next run starts. The sources the
---- tool rebuilds itself from stay as writable as the tree.
+--- checkout of cosmic (bin/cosmic-bootstrap is there) the launcher is
+--- held too: ./bin and the file that names what the next run starts; and
+--- so are the release pin and file list bin/cosmic-bootstrap reads
+--- (ci/cosmic-driver.pin, ci/bootstrap-files.txt), and the sources the
+--- tool rebuilds itself from (build, cmd, core, cosmic, lang, patch,
+--- vendor and build.zig), read and run alone, since the next
+--- [`bin/cosmic`] compiles them and runs them outside the sandbox. The rest
+--- of the tree (doc, test, ci, eval) is as writable as ever. `--grant cosmic:rwc` (any w or c) reopens one source, and
+--- `--grant .:rwxc` all of them, for an agent working on cosmic itself;
+--- a grant beneath a source (cosmic/agent) is refused. The launcher
+--- stays held either way.
 ---
 --- A command's process group ends when it ends, times out, or the turn
 --- is stopped; on Linux, so does what it started outside the group,
@@ -152,11 +160,9 @@ local record Policy
     --- writable grant holds it, the entry beneath that grant which holds
     --- it is capped to rx, so a snippet cannot patch what the next run
     --- runs; where no grant holds it, it is granted rx, so the commands
-    --- can run `cosmic` by its path. What starts it is not held: a
-    --- launcher script in the tree (a checkout's bin/cosmic, and what it
-    --- reads) and the sources a tool rebuilds itself from stay as
-    --- writable as the tree, so an agent run on its own checkout holds
-    --- the next run no better than the tree.
+    --- can run `cosmic` by its path. In a checkout of cosmic, what starts
+    --- it is held too, whatever this is: the launcher and the sources the
+    --- tool rebuilds itself from (see the module's notes).
     executable?: string
   end
 
@@ -190,8 +196,19 @@ local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki"
 
 local darwin <const> = Sandbox.on_macos
 
---- What a checkout's launcher is, beneath its root: its `bin` and the file naming what to run.
-local LAUNCHER <const>: {string} = { "bin", "build/paths.tl" }
+--- What a checkout's launcher is, beneath its root: its `bin`, the file naming what to run, and what
+--- bin/cosmic-bootstrap reads: the pin of the release it downloads and runs, and the list of files that
+--- release may run.
+local LAUNCHER <const>: {string} = { "bin", "build/paths.tl", "ci/cosmic-driver.pin", "ci/bootstrap-files.txt" }
+--- What a checkout's tool rebuilds itself from, beneath its root: every
+--- directory that holds the tree's modules, mains, C or vendored code,
+--- and the build's own files. The rest is not what the next [`bin/cosmic`]
+--- runs: ci/ is not carried by the tool (its launcher files are held
+--- apart, [`LAUNCHER`]), and the modules of test/ and eval/, which a
+--- rebuild compiles but nothing it carries requires, run when a person
+--- runs them, as any project's tests do.
+local SOURCES <const>: {string} = { "build", "build.zig", "build.zig.zon", "cmd", "core", "cosmic", "lang", "patch",
+  "vendor" }
 
 --- Whether a file is at `path`; false where nothing is, or it cannot be looked at.
 local function is_file(path: string): boolean
@@ -454,18 +471,49 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
       if entry ~= held.path then grants[#grants + 1] = { at_most = entry, letters = "rx" } end
     end
   end
-  -- A checkout's launcher runs outside the sandbox when the person next
-  -- runs the tool: bin/cosmic, the bootstrap it starts and build/paths.tl
-  -- that names what to run. A snippet changes none of them.
+  -- A checkout's launcher, and the sources the tool rebuilds itself
+  -- from, run outside the sandbox when the person next runs the tool:
+  -- bin/cosmic, the bootstrap it starts and build/paths.tl that names
+  -- what to run, and the tree the next [`bin/cosmic`] compiles itself
+  -- from. A snippet changes none of them. A --grant of a source with w
+  -- or c (`--grant cosmic:rwc`), or of what holds it, reopens that
+  -- source, so an agent works on cosmic when the person says so; the
+  -- launcher stays held. A grant beneath a source is refused, as its cap
+  -- would cut it.
   if config.mode == "write" and is_file(root .. "/bin/cosmic-bootstrap") then
+    local function capped(at: string): boolean
+      for _, g in ipairs(grants) do
+        if g is Sandbox.Cap and Fs.within(at, g.at_most) then return true end
+      end
+      return false
+    end
+    for _, name in ipairs(SOURCES) do
+      local at = root .. "/" .. name
+      local status, _ = Fs.status(at)
+      local writes: mut {string} = {}
+      for _, g in ipairs(config.grants) do
+        local real, _ = Fs.absolute(g.path)
+        if g.letters:find("[wc]") ~= nil then writes[#writes + 1] = real or g.path end
+      end
+      local reopened = false
+      for _, path in ipairs(writes) do
+        if Fs.within(at, path) then reopened = true end
+      end
+      if status ~= nil and status.exists and not reopened then
+        for _, path in ipairs(writes) do
+          if Fs.within(path, at) then
+            return nil, "--grant " .. path .. " lies beneath " .. at .. ", which a checkout holds read-only to " ..
+              "snippets, since the next bin/cosmic rebuilds itself from it; grant " .. at .. " itself to reopen " ..
+              "it, or the checkout (--grant .:rwxc) to reopen every source"
+          end
+        end
+        if not capped(at) then grants[#grants + 1] = { at_most = at, letters = "rx" } end
+      end
+    end
     for _, name in ipairs(LAUNCHER) do
       local at = root .. "/" .. name
       local status, _ = Fs.status(at)
-      local capped = false
-      for _, g in ipairs(grants) do
-        if g is Sandbox.Cap and g.at_most == at then capped = true end
-      end
-      if status ~= nil and status.exists and not capped then
+      if status ~= nil and status.exists and not capped(at) then
         grants[#grants + 1] = { at_most = at, letters = "rx" }
       end
     end
