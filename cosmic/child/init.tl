@@ -2724,18 +2724,31 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local database: string = named_database and named_database.path -- checked: nil_not_allowed
   local found, relaunch_trouble = core_of(argv, opts, merged, user, base, Rules.paths(merged))
   if found == nil and relaunch_trouble ~= "" then return nil, relaunch_trouble end
-  -- A core on a database is started by path with no descriptor, so
-  -- `nest` may run it: the root binds the core and the database read-only
-  -- (no `w`, no `c`), and once the child makes a user namespace of its own
-  -- the kernel locks those binds (MNT_LOCK_READONLY, MNT_LOCKED).
+  -- A core on a database is started with no descriptor, so `nest` may
+  -- run it: the root binds the core and the database read-only (no `w`,
+  -- no `c`), and once the child makes a user namespace of its own the
+  -- kernel locks those binds (MNT_LOCK_READONLY, MNT_LOCKED). The
+  -- database is bound from the descriptor the start would have handed
+  -- (this process's own, on a relaunch of a core on a database), or one
+  -- opened here ([`Hold.database_fd`]), never from the path again: what
+  -- the child opens there is the file this process holds, and hashed.
   -- A portable artifact hands its artifact and core as descriptors, which
   -- [`nest_descriptors`] must refuse: a file open for reading alone may be
   -- opened again for writing through /proc/self/fd where its owner may.
   -- Under `nest` it is handed none, and its startup opens the artifact by
   -- its path and the core by itself (core/startup.c's [`by_path`]), in the
   -- root, which binds both read-only and locks the binds as a database's.
+  local database_bound: integer? = nil
   if found ~= nil and nest and found.argv[2] == "--database" then
-    found = without_database_fd(found)
+    local stripped, handed = without_database_fd(found)
+    found = stripped
+    local bound_at = assert(found.argv[3], "a database start names its database")
+    if handed == nil then
+      local opened, open_trouble = Hold.database_fd(bound_at)
+      if opened == nil then return nil, "sandbox: database " .. bound_at .. ": " .. open_trouble end
+      handed = opened
+    end
+    database_bound = handed
   elseif found ~= nil and nest and next(found.fds) ~= nil then
     found = by_path(found)
     -- It opens its artifact itself, which the root then must hold. This
@@ -2879,7 +2892,11 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     if unheld ~= "" then return nil, "sandbox: " .. unheld end
   end
   if file then
-    local made, root_trouble = root_of(merged, base, idmap, nest, tmp_exec)
+    local held: {string:integer}? = nil
+    if database_bound ~= nil and relaunch ~= nil then
+      held = { [assert(relaunch.argv[3])] = database_bound }
+    end
+    local made, root_trouble = root_of(merged, base, idmap, nest, tmp_exec, held)
     if made == nil then return nil, "sandbox: " .. root_trouble end
     root = made
   end
@@ -3060,8 +3077,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if relaunch ~= nil and database ~= nil then -- checked: compare_disjoint
     -- A start that hands the database as a descriptor hashes that
     -- descriptor, which the core then reads; a `nest` start, which hands
-    -- none, hashes the path its root binds.
-    local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch)
+    -- none, hashes the descriptor its root binds the database from.
+    local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch, database_bound)
     if not holds then return nil, "sandbox: " .. held_why end
   end
   -- What spawn is handed, counted once every path the start adds is in:

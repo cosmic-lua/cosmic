@@ -594,7 +594,8 @@ static int place_proc (const char *target, int *own, int strict) {
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
                        const char *const *at, const int *writable, const int *noexec,
-                       const int *idmapped, int count, int mapped, int noexec_scratch, int strict,
+                       const int *idmapped, const int *bound_fds, int count, int mapped,
+                       int noexec_scratch, int strict,
                        unsigned long tmp_bytes, int tmp_exec, int unix_guard, const int *unix_ok,
                        int *own) {
   int number = 0;
@@ -656,13 +657,52 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     /* A procfs of its own holds nothing of the host's to bind: a path
      * placed beneath /proc besides it is not there. */
     if (own_proc && strncmp(placed, "/proc/", 6) == 0) continue;
+    /* A path handed with a descriptor is the file that descriptor holds,
+     * which the caller may have checked: it is bound, not the file the
+     * path names now. The descriptor's mount is the parent's namespace's,
+     * which a bind refuses (EINVAL) from this one, so the file is opened
+     * again here by the name the kernel gives the descriptor and bound
+     * from that only where it is the same file (device and inode): a name
+     * that leads elsewhere by now fails the start (ESTALE). */
+    int bound_fd = bound_fds != NULL ? bound_fds[i] : -1;
+    int reopened = -1;
+    char source[32];
+    const char *from = paths[i];
     struct stat st;
-    if (stat(paths[i], &st) != 0) return errno;
+    if (bound_fd >= 0) {
+      char named[PATH_MAX];
+      struct stat was;
+      if ((number = held_name(bound_fd, source, sizeof source)) != 0) return number;
+      ssize_t got = readlink(source, named, sizeof named);
+      if (got < 0) return errno;
+      if ((size_t)got >= sizeof named) return ENAMETOOLONG;
+      named[got] = '\0';
+      if (fstat(bound_fd, &was) != 0) return errno;
+      reopened = open(named, O_PATH | O_CLOEXEC);
+      if (reopened < 0) return errno;
+      if (fstat(reopened, &st) != 0 || st.st_dev != was.st_dev || st.st_ino != was.st_ino) {
+        close(reopened);
+        return ESTALE;
+      }
+      if ((number = held_name(reopened, source, sizeof source)) != 0) {
+        close(reopened);
+        return number;
+      }
+      from = source;
+    } else if (stat(paths[i], &st) != 0) {
+      return errno;
+    }
     int length = snprintf(target, sizeof target, "%s%s", root, placed);
-    if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
+    if (length < 0 || (size_t)length >= sizeof target) {
+      if (reopened >= 0) close(reopened);
+      return ENAMETOOLONG;
+    }
     int held;
-    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) return number;
-    if (at[i] == NULL && strcmp(paths[i], "/proc") == 0) {
+    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) {
+      if (reopened >= 0) close(reopened);
+      return number;
+    }
+    if (at[i] == NULL && bound_fd < 0 && strcmp(paths[i], "/proc") == 0) {
       close(held);
       number = place_proc(target, &own_proc, strict);
       if (number != 0) return number;
@@ -675,10 +715,11 @@ static int build_root (const char *root, char *const *paths, char *const *names,
                           COSMIC_MOVE_MOUNT_F_EMPTY_PATH | COSMIC_MOVE_MOUNT_T_EMPTY_PATH);
       number = moved != 0 ? errno : 0;
     } else if ((number = held_name(held, held_path, sizeof held_path)) == 0 &&
-               mount(paths[i], held_path, NULL, MS_BIND | MS_REC, NULL) != 0) {
+               mount(from, held_path, NULL, MS_BIND | MS_REC, NULL) != 0) {
       number = errno;
     }
     close(held);
+    if (reopened >= 0) close(reopened);
     if (number != 0) return number;
     /* A path in the host's /proc is its state, read-only whoever asks:
      * /proc itself too, bound at another name (`at`). */
@@ -1065,7 +1106,7 @@ static _Noreturn int start_program (void *argument) {
     failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
-                                plan->idmap_fds,
+                                plan->idmap_fds, plan->unveiled_fd != NULL ? plan->bind_fds : NULL,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,
                                 plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->unix_guard, plan->unveiled_unix, &own_proc));
   }
@@ -1444,6 +1485,15 @@ _Noreturn int spawn_child (void *argument) {
   if (!failure && plan->confine >= 0) {
     confined = fcntl(plan->confine, F_DUPFD_CLOEXEC, top + 2);
     if (confined < 0) failure = errno;
+  }
+  /* The descriptors a root binds paths from, before the exec-status
+   * descriptor takes top + 1, which one may be: [`build_root`] reads the
+   * copies, which close on exec. */
+  for (int i = 0; !failure && plan->unveiled_fd != NULL && i < plan->unveil_count; i++) {
+    plan->bind_fds[i] = -1;
+    if (plan->unveiled_fd[i] < 0) continue;
+    plan->bind_fds[i] = fcntl(plan->unveiled_fd[i], F_DUPFD_CLOEXEC, top + 2);
+    if (plan->bind_fds[i] < 0) failure = errno;
   }
   /* The relay's channel too, which [`relay_listeners`] closes. */
   int relayed = -1;

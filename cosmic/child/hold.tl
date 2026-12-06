@@ -360,9 +360,13 @@ end
 --- created in, and noexec where it is and may not be run; and the sandbox's
 --- own /proc; `idmap` says which are mounted idmapped ([`reached_by`]).
 --- With `nest`, which has no Landlock to refuse running a file, every grant
---- without `x` is noexec. Nil and why where a grant cannot be placed.
+--- without `x` is noexec. `held` maps the real path of a file this
+--- process holds open, and may have checked, to that descriptor: a grant
+--- of that file at its own name is bound from the descriptor, so the root
+--- shows what was opened, whatever the path names by the start. Nil and
+--- why where a grant cannot be placed.
 function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boolean}, nest: boolean,
-                      tmp_exec: boolean): raw_process.Unveil?, string
+                      tmp_exec: boolean, held?: {string:integer}): raw_process.Unveil?, string
   local setup = merged.setup or {}
   local binds: mut {raw_process.Bind} = {}
   local placed: mut {string} = {}
@@ -381,9 +385,11 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
     end
     if name == "/proc" or name == "/" then proc = false end
     local writable = lettered(grant.letters, "w") or lettered(grant.letters, "c")
+    local by: integer? = nil
+    if held ~= nil and grant.from == nil and idmap[index] ~= true then by = held[name] end
     binds[#binds + 1] = { path = named(grant.from or grant.path, base),
       at = if grant.from ~= nil then name else nil end, writable = writable,
-      noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true }
+      noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by }
     placed[#placed + 1] = name
   end
   if proc then reads[1] = "/proc" end
@@ -742,6 +748,13 @@ local database_fds: mut {string:integer} = {}
 --- The child reads this descriptor and never opens the path, so the file
 --- [`Hold.database_holds`] hashed through it is the file that runs. Nil and
 --- why where the file cannot be opened.
+---
+--- The descriptor is opened by this process, so a root parent's is open
+--- with root's reach, and the child, which runs as the mapped user,
+--- reads the file through it whatever the file's mode
+--- says of that user: as it reads the artifact and core descriptors a
+--- relaunch hands it ([`Hold.relaunch_of`]). The policy's `database` names
+--- the file, so the parent hands only what the policy grants.
 function Hold.database_fd(real: string): integer?, string
   local fd = database_fds[real]
   if fd ~= nil then
@@ -866,9 +879,12 @@ function Hold.by_path(found: Proc.Relaunch): Proc.Relaunch
 end
 
 --- `found`, a database start, without the descriptor it hands the
---- database: the start opens the path itself, as a `nest` start must (it
---- hands no descriptor, and its root binds the database read-only).
-function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch
+--- database, as a `nest` start must be ([`cosmic.child`]: it hands no
+--- descriptor, which could be opened again for writing through
+--- /proc/self/fd), and the descriptor it handed, or nil for none: its root
+--- binds the database read-only from that descriptor ([`Hold.root_of`]),
+--- so the path the start opens there is the file this process holds.
+function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch, integer?
   local env: mut {string:string} = {}
   for name, value in pairs(found.env) do
     env[name] = value
@@ -878,7 +894,7 @@ function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch
   for number, fd in pairs(found.fds) do
     if number ~= DATABASE_SLOT then fds[number] = fd end
   end
-  return { argv = found.argv, env = env, fds = fds, cwd = found.cwd }
+  return { argv = found.argv, env = env, fds = fds, cwd = found.cwd }, found.fds[DATABASE_SLOT]
 end
 
 --- The hexadecimal SHA-256 of what the descriptor `fd` holds, read from
@@ -905,12 +921,14 @@ end
 --- hashes to the policy's `sha256`, or where the policy holds none;
 --- otherwise false and why. Where `found` hands the database as a
 --- descriptor the hash is of what that descriptor holds, which the start
---- reads and never opens by path again; else of the file at its path.
-function Hold.database_holds(database: Rules.Database, found: Proc.Relaunch): boolean, string
+--- reads and never opens by path again; so too of `bound`, the descriptor
+--- a `nest` start's root binds the database from; else of the file at
+--- its path.
+function Hold.database_holds(database: Rules.Database, found: Proc.Relaunch, bound?: integer): boolean, string
   local digest = database.sha256
   if digest == nil then return true, "" end
   local path = found.argv[3] or ""
-  local fd = found.fds[DATABASE_SLOT]
+  local fd = found.fds[DATABASE_SLOT] or bound
   local seen: string?
   local why = ""
   if fd ~= nil then

@@ -134,6 +134,12 @@ struct cosmic_artifact {
    * names the database it runs against, and `portable.selected` is that
    * core with the digest the database records for it. */
   int split;
+  /* A split start's database descriptor, which its connection reads
+   * through, where `database_held`: a relaunch hands it on
+   * ([`Proc.relaunch`]), so the child reads the file this process checked
+   * and never opens the path again. */
+  int database_held;
+  int database_fd;
   /* Whether the selected core's bytes have been hashed against the
    * manifest's digest: 0 not yet, 1 they match, -1 they differ. A portable
    * start checks the cached raw core at startup; a host program hashes its

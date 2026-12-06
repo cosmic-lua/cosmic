@@ -132,3 +132,61 @@ local function test_a_malformed_database_descriptor_field_refuses_the_start(tmp:
   end
   assert(sys.close(held))
 end
+
+--- A core started on a database relaunches itself handing on the
+--- descriptor it reads the database through, and the variable that
+--- names it: the relaunch reads the file this core checked and never
+--- opens the path again, so a path swapped since, even for a file of the
+--- same bytes, is refused.
+local function test_a_database_cores_relaunch_hands_on_its_database_descriptor(tmp: string)
+  local core = fixture.core_path()
+  if core == nil then
+    Test.skip("there is no core of this program to give a database")
+    return
+  end
+  local path = tmp .. "/sealed.db"
+  fixture.seal(tmp, path)
+  local swap = tmp .. "/swap.db"
+  assert(Fs.write(swap, assert(Fs.read(path))))
+  local env = Test.environment()
+  env["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
+  env["COSMIC_PORTABLE_STARTUP_TEST_GO"] = nil
+  local r = assert(Child.run({ core, "--database", path, "x", "swap", swap }, { env = env,
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(r.ok, "exit " .. tostring(r.code) .. ": " .. tostring(r.stderr))
+  local out = fixture.fields(assert(r.stdout))
+  assert(out["relaunch_env"] == "253", tostring(r.stdout))
+  assert(out["relaunch_fd"] == "true", tostring(r.stdout))
+  assert(out["again_code"] ~= "0", tostring(r.stdout))
+  assert(tostring(out["again_stderr"]):find("changed while it was being opened", 1, true) ~= nil,
+    tostring(r.stdout))
+end
+
+--- The descriptor a core is handed its database as, and the variable that
+--- names it, reach none of its own children but a relaunch: the core
+--- holds the descriptor close-on-exec, and its start clears the variable.
+local function test_a_handed_database_descriptor_reaches_no_child_of_the_core(tmp: string)
+  local core = fixture.core_path()
+  if core == nil then
+    Test.skip("there is no core of this program to give a database")
+    return
+  end
+  local path = tmp .. "/sealed.db"
+  fixture.seal(tmp, path)
+  local held = assert(sys.open(path, sys.O_RDONLY))
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    if name ~= "COSMIC_PORTABLE_STARTUP_TEST_READY" and name ~= "COSMIC_PORTABLE_STARTUP_TEST_GO" then
+      env[name] = value
+    end
+  end
+  env["COSMIC_PORTABLE_DATABASE_FD"] = "200"
+  local r = assert(Child.run({ core, "--database", path, "x", "kids", "200" }, { env = env, fds = { [200] = held },
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(sys.close(held))
+  assert(r.ok, "exit " .. tostring(r.code) .. ": " .. tostring(r.stderr))
+  local out = fixture.fields(assert(r.stdout))
+  assert(out["own_env"] == "none", tostring(r.stdout))
+  assert(out["kid_env"] == "none", tostring(r.stdout))
+  assert(out["kid_fd"] == "closed", tostring(r.stdout))
+end

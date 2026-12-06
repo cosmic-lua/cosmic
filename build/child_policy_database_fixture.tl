@@ -19,6 +19,7 @@ end
 --- file named by its first argument (this program's own) reads, and the
 --- command that starts it again.
 local MAIN <const> = [==[
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
@@ -37,7 +38,11 @@ end
 -- child on that database, "relay" one with no database of its policy's
 -- (so on the core and database this process runs on), "remount" makes a
 -- user and mount namespace of its own and tries to remount the database
--- writable in it. args[3] is a directory the root of a child is built in.
+-- writable in it, "swap" renames args[3] over the database and starts
+-- this program again by [`Proc.relaunch`], and "kids" says what a child
+-- that is not a relaunch inherits of the database's descriptor (by
+-- starting this core in "report" mode). args[3]
+-- is otherwise a directory the root of a child is built in.
 local function probe(mode, scratch, beside)
   local core = assert(Proc.executable())
   local db = assert(Proc.relaunch()).argv[3]
@@ -69,7 +74,35 @@ local function probe(mode, scratch, beside)
     say("grand_stderr", r.stderr)
     for line in r.stdout:gmatch("[^\n]+") do print("g_" .. line) end
   end
-  if mode == "child" then
+  if mode == "swap" then
+    local again = assert(Proc.relaunch())
+    say("relaunch_env", again.env.COSMIC_PORTABLE_DATABASE_FD)
+    say("relaunch_fd", again.fds[253] ~= nil)
+    assert(sys.rename(scratch, db))
+    local argv = {}
+    for i, word in ipairs(again.argv) do argv[i] = word end
+    argv[#argv + 1] = "/nowhere"
+    local r = assert(Child.run(argv, { env = again.env, fds = again.fds, timeout_ns = Child.FOREVER,
+      stdout = "capture", stderr = "capture" }))
+    say("again_code", r.code)
+    say("again_stderr", (r.stderr:gsub("\n", " ")))
+    return
+  elseif mode == "kids" then
+    -- The descriptor this process was handed (args[3]) and the variable
+    -- that named it, in a child of its own that is not a relaunch: this
+    -- core again, started on the path, which says what it inherited.
+    say("own_env", Env.read("COSMIC_PORTABLE_DATABASE_FD") or "none")
+    local r = assert(Child.run({ core, "--database", db, "x", "report", scratch },
+      { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" }))
+    for line in r.stdout:gmatch("[^\n]+") do
+      if line:sub(1, 4) == "kid_" then print(line) end
+    end
+    return
+  elseif mode == "report" then
+    say("kid_env", Env.read("COSMIC_PORTABLE_DATABASE_FD") or "none")
+    say("kid_fd", sys.fstat(math.tointeger(tonumber(scratch))) ~= nil and "open" or "closed")
+    return
+  elseif mode == "child" then
     below({ setup = { database = { path = db } }, isolate = { "file" } }, "plain")
   elseif mode == "relay" then
     below({ isolate = { "file" }, setup = { set_env = { TMPDIR = scratch } },
@@ -138,7 +171,7 @@ local function attach(tmp: string)
   local chunk = assert(load(MAIN, "=fixture.main"))
   assert(db:run("INSERT INTO modules VALUES ('fixture.main', 'fixture.main.tl', 'main', " ..
       "X'00', X'', deflate(?1), '', X'')", { { blob = string.dump(chunk, true) } })) -- checked: not_assignable
-  for _, name in ipairs({ "cosmic.fs", "cosmic.proc", "cosmic.store", "cosmic.child" }) do
+  for _, name in ipairs({ "cosmic.env", "cosmic.fs", "cosmic.proc", "cosmic.store", "cosmic.child" }) do
     assert(db:run("INSERT INTO imports VALUES ('fixture.main', ?1)", { text(name) }))
   end
   assert(db:close())
