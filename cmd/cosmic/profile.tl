@@ -82,11 +82,7 @@ local record verb
   end
 
   --- Where `run` reads and writes: what a test stands in for.
-  record Io
-    --- Writes to standard output, as given. False and why when the bytes did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- Reads a file whole, "-" being standard input: [`Flags.read`].
     read: function(path: string): string?, string
     --- The names in a directory, sorted, or nil when the path is no directory.

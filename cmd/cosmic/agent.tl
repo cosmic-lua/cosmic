@@ -135,11 +135,7 @@ local record verb
   end
 
   --- Where `run` reads and writes: what a test stands in for.
-  record Io
-    --- Writes one line to standard output, adding its newline.
-    out: function(line: string)
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- The next line typed, `prompt` shown first where standard input
     --- is a terminal: nil at its end.
     read_line: function(prompt: string): string?
@@ -245,7 +241,7 @@ local function read_all(): string?, string
 end
 
 local standard: verb.Io = {
-  out = function(line: string) local _, _ = bare.out(line .. "\n") end,
+  out = bare.out,
   err = bare.err,
   read_line = read_line,
   wait = wait,
@@ -255,6 +251,17 @@ local standard: verb.Io = {
   tty = function(): boolean return Proc.is_tty(Fs.stdin) end,
   env = Env.get,
 }
+
+--- Writes `line` and its newline to standard output. A lost write goes unreported: `agent`'s exit status
+--- does not depend on it.
+local function say(io: verb.Io, line: string)
+  local _, _ = io.out(line .. "\n")
+end
+
+--- [`say`] on `io`, for [`Show`], which writes a line at a time.
+local function liner(io: verb.Io): function(line: string)
+  return function(line: string) say(io, line) end
+end
 
 --- `n` tokens, short: 950, 12.3k, 1.2M.
 local function tokens(n: integer): string
@@ -737,7 +744,7 @@ end
 --- Prints `event` as a line of JSON.
 local function emit(r: Run, event: Json.Value)
   local text, why = Json.encode(event)
-  r.io.out(text or assert(Json.encode({ type = "error", error = tostring(why) })))
+  say(r.io, text or assert(Json.encode({ type = "error", error = tostring(why) })))
 end
 
 --- The end event, which leaves "error" out when the turn went well.
@@ -900,7 +907,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   local json = got.set["--json"] == true
-  local events = if json then Show.json(r.io.out) else Show.text(r.io.out, r.io.err, laid_out) end
+  local events = if json then Show.json(liner(r.io)) else Show.text(liner(r.io), r.io.err, laid_out) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
     if json then emit(r, { type = "session", id = s.id or 0 }) end
     -- Before the unfinished turn: that one is a paid request the audio's refusal should not follow.
@@ -942,7 +949,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
     r.complain("chat: " .. keep_why)
     return bare.refused
   end
-  local events = Show.text(r.io.out, r.io.err, laid_out)
+  local events = Show.text(liner(r.io), r.io.err, laid_out)
   return with_session(r, "chat", got, function(s: Agent.Session): integer
     local later: mut {string} = {}
     local steers: mut {string} = {}
@@ -987,7 +994,7 @@ local function resume(r: Run, got: Flags.Parsed): integer
       r.complain("resume: session " .. tostring(s.id) .. " has no unfinished turn")
       return bare.ok
     end
-    local ok, trouble = turn(r, s, Show.text(r.io.out, r.io.err, laid_out), resuming)
+    local ok, trouble = turn(r, s, Show.text(liner(r.io), r.io.err, laid_out), resuming)
     if not ok then
       r.complain("resume: " .. trouble)
       return bare.failed
@@ -1006,7 +1013,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
     r.complain("rpc: " .. keep_why)
     return bare.refused
   end
-  local events = Show.json(r.io.out)
+  local events = Show.json(liner(r.io))
   return with_session(r, "rpc", got, function(s: Agent.Session): integer
     local queue: mut {{string: Json.Value}} = {}
     local steers: mut {string} = {}
@@ -1092,10 +1099,10 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     r.io.err("sessions: none in " .. cwd(r))
     return bare.ok
   end
-  r.io.out(string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s", "id", "started", "model", "msgs", "context", "cost",
+  say(r.io, string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s", "id", "started", "model", "msgs", "context", "cost",
     "first prompt"))
   for _, e in ipairs(list) do
-    r.io.out(string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s", e.id, e.started, e.model, e.messages,
+    say(r.io, string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s", e.id, e.started, e.model, e.messages,
       tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first)))
   end
   return bare.ok
@@ -1137,7 +1144,7 @@ local function show(r: Run, got: Flags.Parsed): integer
     r.complain("show: " .. read_why)
     return bare.failed
   end
-  r.io.out((Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
+  say(r.io, (Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
   return bare.ok
 end
 
@@ -1153,7 +1160,7 @@ local function prompt(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   -- The system prompt, then the working directory that follows it.
-  r.io.out(Prompt.build(here, Prompt.contexts(here), { commands = got.set["--commands"] == true,
+  say(r.io, Prompt.build(here, Prompt.contexts(here), { commands = got.set["--commands"] == true,
     loads = loads }) .. "\n\n" ..
       Prompt.where(here))
   return bare.ok
@@ -1174,7 +1181,7 @@ local function clear_home(r: Run): integer
     r.complain("policy: " .. home .. ": " .. tostring(why))
     return bare.failed
   end
-  r.io.out("removed " .. home)
+  say(r.io, "removed " .. home)
   return bare.ok
 end
 
@@ -1190,7 +1197,7 @@ local function policy(r: Run, got: Flags.Parsed): integer
       r.complain("policy: " .. why)
       return bare.refused
     end
-    r.io.out("--sandbox off: no sandbox; the tools have your user's rights")
+    say(r.io, "--sandbox off: no sandbox; the tools have your user's rights")
     return bare.ok
   end
   local merged, merged_why = Sandbox.union(p)
@@ -1200,16 +1207,16 @@ local function policy(r: Run, got: Flags.Parsed): integer
   end
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
   if got.set["--commands"] == true then
-    r.io.out("programs: Host.bash runs those the grants below let it run (x)")
+    say(r.io, "programs: Host.bash runs those the grants below let it run (x)")
   elseif not Sandbox.on_macos() then
-    r.io.out("programs: none run without --commands: the sandbox lets no file but cosmic's own run, " ..
+    say(r.io, "programs: none run without --commands: the sandbox lets no file but cosmic's own run, " ..
         "whatever x the grants below give")
   else
-    r.io.out("programs: none run by Host.bash without --commands, but on macOS a snippet may still run those the " ..
+    say(r.io, "programs: none run by Host.bash without --commands, but on macOS a snippet may still run those the " ..
         "grants below let it run (x)")
   end
   for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
-    r.io.out(line)
+    say(r.io, line)
   end
   return bare.ok
 end

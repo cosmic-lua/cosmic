@@ -66,12 +66,7 @@ local record verb
     zone?: Time.Zone
   end
   --- Where `run` reads and writes: what a test stands in for.
-  record Io
-    --- Writes to standard output, as given: the caller adds newlines.
-    --- False and why when the bytes did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- The wall clock, in nanoseconds since 1970.
     now: function(): integer
     --- The host's zone, or nil and a Failure.

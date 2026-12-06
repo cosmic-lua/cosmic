@@ -84,12 +84,7 @@ local record verb
   end
   --- Where `run` writes and which daemon it asks: what a test stands in
   --- for.
-  record Io
-    --- Writes to standard output, as given. False and why when the bytes
-    --- did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- Writes a file whole with a mode: [`Fs.write`].
     write: function(path: string, data: string, mode: integer): boolean, string
     --- Renames a file over another: [`Fs.rename`].

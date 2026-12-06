@@ -4,8 +4,9 @@
 --- `cosmic: <verb>: ` prefix, the exit codes every one of them uses,
 --- the refusal to read a terminal, the escape that keeps a name or a
 --- header from moving the terminal, and the URL with its password taken
---- out. A verb keeps the rest: its own `Io` record, whose fields a test
---- stands in for, and what it prints.
+--- out, and the [`Io`] every verb writes through. A verb keeps the rest:
+--- the fields its own [`Io`] adds, which a test stands in for, and what it
+--- prints.
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -14,6 +15,18 @@ local type Stream = require("cosmic.stream")
 
 --- The pieces of a bare verb.
 local record bare
+  --- Where a verb's run writes: what a test stands in for. A verb whose
+  --- run reads more (standard input, the network, the clock) declares
+  --- `record Io is bare.Io` with those fields.
+  interface Io
+    --- Writes to standard output, as given: the caller adds newlines.
+    --- False and why when the bytes did not all go, so the run can say
+    --- so: its exit status is its only verdict.
+    out: function(text: string): boolean, string
+    --- Writes one complaint line, without its newline.
+    err: function(line: string)
+  end
+
   --- How `escape` writes what it finds.
   record EscapeOptions
     --- Write a backslash as `\\`, and tab, newline and return as `\t`,

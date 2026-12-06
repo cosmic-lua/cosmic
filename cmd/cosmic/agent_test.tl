@@ -87,7 +87,11 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
   local runs = { ask = true, chat = true, resume = true, rpc = true }
   if not named and runs[argv[1] or ""] == true then full[#full + 1] = "--sandbox=off" end
   local code = agent.run(full, {
-    out = function(line: string) out[#out + 1] = line end,
+    out = function(text: string): boolean, string
+      local line = text:gsub("\n$", "")
+      out[#out + 1] = line
+      return true, ""
+    end,
     err = function(line: string) err[#err + 1] = line end,
     read_line = function(_: string): string?
       at = at + 1

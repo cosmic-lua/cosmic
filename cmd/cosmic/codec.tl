@@ -80,12 +80,7 @@ local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
-  record Io
-    --- Writes to standard output, as given. False and why when the
-    --- bytes did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- Standard input, or nil and why, read a chunk at a time. `run`
     --- reads it when no file is named; `stdin` is the whole of it, in
     --- a test's stead, and is used only when `input` is not given.

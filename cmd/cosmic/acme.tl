@@ -63,12 +63,7 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes and what it sends: what a test stands
   --- in for.
-  record Io
-    --- Writes to standard output, as given. False and why when the bytes
-    --- did not all go.
-    out: function(text: string): boolean, string
-    --- Writes one complaint line, without its newline.
-    err: function(line: string)
+  record Io is bare.Io
     --- Reads a file whole: [`Fs.read`].
     read: function(path: string): string?, string
     --- Writes a file whole with a mode: [`Fs.write`].
