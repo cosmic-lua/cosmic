@@ -78,6 +78,37 @@ local function test_copies_are_bounded_by_a_v2_control_groups_memory_limit(tmp: 
   assert(only_group == 4, "a group's limit was not used where meminfo says nothing: " .. tostring(only_group))
 end
 
+--- A v2 group's memory.high below its memory.max is the limit the copies are bounded by, and a memory.high with no
+--- memory.max is one too.
+local function test_copies_are_bounded_by_a_v2_control_groups_memory_high(tmp: string)
+  local gigabyte <const> = 1 << 30
+  group(tmp, "", { ["cgroup.controllers"] = "memory\n" })
+  group(tmp, "/box", {
+    ["memory.max"] = tostring(8 * gigabyte) .. "\n",
+    ["memory.high"] = tostring(3 * gigabyte) .. "\n",
+    ["memory.current"] = "0\n",
+  })
+  group(tmp, "/soft", { ["memory.max"] = "max\n", ["memory.high"] = tostring(2 * gigabyte) .. "\n", ["memory.current"] = "0\n" })
+  group(tmp, "/loose", {
+    ["memory.max"] = tostring(5 * gigabyte) .. "\n",
+    ["memory.high"] = "max\n",
+    ["memory.current"] = "0\n",
+  })
+  local root, cgroup_text = fanout.cgroup_root, fanout.cgroup
+  fanout.cgroup_root = tmp
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  fanout.cgroup = "0::/box\n"
+  local high = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup = "0::/soft\n"
+  local only_high = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup = "0::/loose\n"
+  local only_max = fanout.copies(10000, 8, gigabyte)
+  fanout.cgroup_root, fanout.cgroup, fanout.meminfo = root, cgroup_text, nil
+  assert(high == 3, "a group with memory.high 3 GiB under memory.max 8 GiB made " .. tostring(high) .. " copies of 1 GiB")
+  assert(only_high == 2, "a memory.high of 2 GiB with no memory.max made " .. tostring(only_high) .. " copies of 1 GiB")
+  assert(only_max == 5, "a memory.high of max hid memory.max: " .. tostring(only_max) .. " copies of 1 GiB")
+end
+
 --- A v1 memory hierarchy is read where /proc/self/cgroup names one, under its controllers' directory, and a limit of
 --- the kernel's "unlimited" is none.
 local function test_copies_are_bounded_by_a_v1_control_groups_memory_limit(tmp: string)
