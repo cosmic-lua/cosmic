@@ -3547,7 +3547,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     local streams: {integer: integer | string} = { [0] = opts.stdin, [1] = opts.stdout, [2] = opts.stderr } -- checked: nil_not_allowed*3
     for number, stream in pairs(streams) do
       if stream is integer and isatty(stream) then
-        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs the verb's pty relay")
+        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)")
       end
     end
   end
@@ -3583,7 +3583,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       local fd = slots[number] or number
       if not (pty ~= nil and pty.streams[number] == true) and isatty(fd) then
         unwire(wiring, false)
-        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs the verb's pty relay")
+        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)")
       end
     end
     for number, fd in pairs(slots) do
@@ -3592,7 +3592,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       if not looked and not tostring(terminal):find("retained", 1, true) then error(terminal, 0) end
       if looked and terminal then
         unwire(wiring, false)
-        return refuse("start: sandbox: terminal fds[" .. tostring(number) .. "] needs the verb's pty relay")
+        return refuse("start: sandbox: terminal fds[" .. tostring(number) .. "] is a terminal, which a held program may not hold: pass a pipe")
       end
     end
   end
