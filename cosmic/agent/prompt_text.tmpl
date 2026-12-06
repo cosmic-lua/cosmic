@@ -36,8 +36,6 @@ Tools a snippet of run calls with Host.use(name, input), which answers the tool'
 - Tools may run in a sandbox: where one is refused (a read-only file system, a path not there, no network), say so rather than working around it.
 {{- if .commands}}
 - Check a change with the project's own checks and tests (Host.bash) before calling it done, and say what you ran.
-{{- else}}
-- No program runs here, so the project's own tests cannot: say a change is unchecked by them.
 {{- end}}
 - Be concise in your responses
 - Show file paths clearly when working with files
