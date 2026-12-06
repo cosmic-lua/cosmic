@@ -124,17 +124,38 @@ local function test_patterns_are_ecmascripts()
   holds([[{"pattern":"^[\\d-]+$"}]], { '"1-2"' }, { '"a"' })
   holds([[{"pattern":"^\\u00e9\\u{1F600}?$"}]], { '"\\u00e9"' }, { '"e"' })
   holds([[{"pattern":"^\\d{2}(?:-(?<n>\\w+))?$"}]], { '"12"', '"12-ab_3"' }, { '"1"', '"12-"' })
+  -- \w and \b are ASCII's, as ECMAScript's without the i flag: é is no word character, so \b stands before cat.
+  holds([[{"pattern":"^\\w+$"}]], { '"ab_9"' }, { '"\\u00e9"', '"a-b"' })
+  holds([[{"pattern":"\\bcat\\b"}]], { '"a cat"', '"\\u00e9cat"' }, { '"concat"', '"cat_"' })
+  holds([[{"pattern":"\\Bcat"}]], { '"concat"' }, { '"a cat"' })
+  -- A brace that begins no quantifier is a character, as ECMAScript reads it outside the u flag.
+  holds([[{"pattern":"^a{,3}$"}]], { '"a{,3}"' }, { '"aa"', '""' })
+  holds([[{"pattern":"^x{$"}]], { '"x{"' }, { '"x"' })
+  holds([[{"pattern":"^a{2,}$"}]], { '"aaa"' }, { '"a"' })
+  -- \s negated in a class is ECMAScript's white space too; a lazy quantifier matches what a greedy one does.
+  holds([[{"pattern":"^[^\\s]+$"}]], { '"ab"' }, { '"a b"', '"a\\u00a0b"' })
+  holds([[{"pattern":"^a+?b*?$"}]], { '"aab"', '"a"' }, { '"b"' })
+  -- \0 not before a digit is NUL; a - first in a class, after ^ too, is a member.
+  holds([[{"pattern":"^a\\0$"}]], { '"a\\u0000"' }, { '"a0"', '"a"' })
+  holds([[{"pattern":"^[^-\\d]+$"}]], { '"ab"' }, { '"a-"', '"a1"' })
   -- A name a pattern matches is checked by its schema, and is no longer additional.
   holds([[{"properties":{"id":{"type":"integer"}},"patternProperties":{"^x-":{"type":"string"}},
     "additionalProperties":false}]], { '{"id":1,"x-a":"b"}', "{}" }, { '{"x-a":1}', '{"y":1}', '{"id":"1"}' })
   -- What reads otherwise in ECMAScript and cosmic.regex, or needs backtracking, is refused.
   for _, source in ipairs({ [[(a)\1]], "(?=a)", "(?<!a)b", "(?i)a", [[\A]], [[\z]], [[\cA]], [[\p{L}]],
-      "[[:alpha:]]", "[]", "[^]", "[a", "[\\S]", [[\01]], [=[[\s-\u{ffff}]]=], [=[[a-\d]]=], [[\uD83D]], [[\u{dc00}]] }) do
+      "[[:alpha:]]", "[]", "[^]", "[a", "[\\S]", [=[[\\-\d]]=], [[\01]], [=[[\s-\u{ffff}]]=], [=[[a-\d]]=], [[\uD83D]], [[\u{dc00}]] }) do
     local s, why = JsonSchema.compile(decoded('{"pattern":' .. assert(Json.encode(source)) .. '}'))
     assert(s == nil and why.path == "/pattern", source .. " was allowed")
   end
   local _, failed = schema_of([[{"pattern":"^a"}]]):check("b")
   assert(failed ~= nil and failed.message:find('"^a" (pattern)', 1, true) ~= nil, failed and failed.message)
+  -- Of several names that fail, the first by byte order is reported; of the patterns a name matches, so is the
+  -- first by byte order, whatever order the object or the schema writes them in.
+  local named = schema_of([[{"patternProperties":{"b$":{"type":"integer"},"^a":{"type":"string"}}}]])
+  local _, first = named:check(decoded('{"zz":1,"a2":2,"a1":1}'))
+  assert(first ~= nil and first.path == "/a1", first and first.path)
+  local _, both = named:check(decoded('{"ab":1.5}'))
+  assert(both ~= nil and both.path == "/ab" and both.message:find("not string", 1, true) ~= nil, both and both.message)
 end
 
 local function test_a_ref_that_reads_nothing_ends()

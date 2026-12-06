@@ -35,6 +35,9 @@ local record GithubDevice
     api?: string
     --- Sends a request: [`Http.request`] when nil. A test hands its own.
     request?: Github.Request
+    --- [`GithubDevice.reach`]: add the repository to the App's installation on its owner where it is missing,
+    --- which changes the person's installation. False by default: reach only reports.
+    add?: boolean
   end
 
   --- What [`GithubDevice.start`] gives: the codes, and how often to poll.
@@ -65,8 +68,9 @@ local record GithubDevice
 
   --- Whether a user token reaches a repository through the App, as [`GithubDevice.reach`] finds it.
   record Reach
-    --- "yes" (the App is installed on it), "added" (it was not, and was just added), "account" (the App is installed
-    --- on its owner, but not on it) or "none" (not installed on its owner).
+    --- "yes" (the App is installed on it), "added" (it was not, and was just added: `add` only), "account" (the App
+    --- is installed on its owner, but not on it: what reach answers without `add`, or where GitHub refused the add)
+    --- or "none" (not installed on its owner).
     state: string
     --- The installation on its owner, where there is one.
     installation?: integer
@@ -253,10 +257,18 @@ local function pages(path: string, field: string, token: string, opts: GithubDev
   return refuse("GET " .. path .. ": more than 10 pages")
 end
 
+--- Where on github.com the person picks the repositories of the installation `found` on `owner`.
+local function settings_of(owner: string, owner_type: string?, found: integer): string
+  if owner_type == "Organization" then
+    return "https://github.com/organizations/" .. owner .. "/settings/installations/" .. tostring(found)
+  end
+  return "https://github.com/settings/installations/" .. tostring(found)
+end
+
 --- Whether `token`, a user token of the App whose install page is `install`
 --- (`https://github.com/apps/<slug>/installations/new`), reaches `owner/name`. Where the App is installed on the
---- owner but not on the repository, it is added where GitHub lets the person (an admin of it) do so; else `fix` says
---- where the person does it.
+--- owner but not on the repository, `fix` says where the person adds it; with `opts.add`, it is added first where
+--- GitHub lets the person (an admin of it) do so, a change to their installation. Without `add` it only reads.
 function GithubDevice.reach(token: string, owner: string, name: string, install: string, opts: GithubDevice.Options):
     (GithubDevice.Reach) | (nil, Failure)
   -- Each goes into a path and a URL: only what GitHub allows in a name, so neither can climb out of its place.
@@ -291,13 +303,13 @@ function GithubDevice.reach(token: string, owner: string, name: string, install:
   for _, one in ipairs(repos) do
     if Json.integer_of(one["id"]) == repo_id then return { state = "yes", installation = found } end
   end
+  if opts.add ~= true then
+    return { state = "account", installation = found, fix = settings_of(owner, owner_type, found) }
+  end
   local added, _ = api("PUT", "/user/installations/" .. tostring(found) .. "/repositories/" .. tostring(repo_id), token,
     opts, 204)
   if added ~= nil then return { state = "added", installation = found } end
-  local settings = if owner_type == "Organization" then
-    "https://github.com/organizations/" .. owner .. "/settings/installations/" .. tostring(found)
-    else "https://github.com/settings/installations/" .. tostring(found) end
-  return { state = "account", installation = found, fix = settings }
+  return { state = "account", installation = found, fix = settings_of(owner, owner_type, found) }
 end
 
 --- Whether `token` stops working within `margin` seconds of `now`: one that never expires never does.
