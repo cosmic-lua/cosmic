@@ -82,6 +82,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "portable.h"
 #include "process.h"
 #include "rand.h"
+#include "retry.h"
 #include "startup.h"
 #include "store.h"
 
@@ -109,16 +110,7 @@ static void free_environment (char **envp, lua_Integer count) {
 
 #if defined(__linux__)
 int report_child_error (int fd, int number) {
-  const char *at = (const char *)&number;
-  size_t left = sizeof number;
-  while (left > 0) {
-    ssize_t put = write(fd, at, left);
-    if (put < 0 && errno == EINTR) continue;
-    if (put <= 0) return -1;
-    at += put;
-    left -= (size_t)put;
-  }
-  return 0;
+  return cosmic_write_whole(fd, &number, sizeof number) == 0 ? 0 : -1;
 }
 
 /* Close every descriptor from `from` up to `limit`. Cosmic-opened
@@ -1493,7 +1485,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
   close(status_read);
   if (root_dir[0] != '\0') rmdir(root_dir);
   if (received != 0 || read_error != 0 || pid < 0) {
-    int ignored; while (pid > 0 && waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+    if (pid > 0) cosmic_reap(pid);
 #if defined(__linux__)
     if (pid > 0) sandbox_reaped(pid);
 #endif
@@ -1944,7 +1936,7 @@ COSMIC_SYSCALL(spawn, 13) {
     if (pid > 0) {
       if (process_group) kill(-pid, SIGKILL);
       kill(pid, SIGKILL);
-      int ignored; while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+      cosmic_reap(pid);
     }
     close(status_read);
     return cosmic_fail(L, restore_error);
@@ -1958,7 +1950,7 @@ COSMIC_SYSCALL(spawn, 13) {
   /* An unveiled child has ended once it started its program, which is
    * this process's child in its place (core/sandbox_root.c's `start_unveiled`), or failed to. */
   if (o.unveiling) {
-    int ignored; while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+    cosmic_reap(pid);
     pid = program;
 #if defined(__linux__)
     /* Room was made before the child started, but a finalizer the Lua
@@ -1993,8 +1985,7 @@ COSMIC_SYSCALL(waitpid, 2) {
   lua_pushliteral(L, "pid");
   int status;
   pid_t answer;
-  do { answer = waitpid(pid, &status, nohang ? WNOHANG : 0); }
-  while (answer < 0 && errno == EINTR);
+  COSMIC_RETRY(answer, waitpid(pid, &status, nohang ? WNOHANG : 0));
   if (answer < 0) return cosmic_fail(L, errno);
 #if defined(__linux__)
   if (answer > 0) sandbox_reaped(answer);

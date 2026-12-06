@@ -78,6 +78,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "portable.h"
 #include "process.h"
 #include "rand.h"
+#include "retry.h"
 #include "startup.h"
 #include "store.h"
 
@@ -89,15 +90,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 static int write_whole_at (int dir, const char *path, const char *text) {
   int fd = openat(dir, path, O_WRONLY | O_CLOEXEC);
   if (fd < 0) return errno;
-  size_t left = strlen(text);
-  int number = 0;
-  while (left > 0) {
-    ssize_t put = write(fd, text, left);
-    if (put < 0 && errno == EINTR) continue;
-    if (put <= 0) { number = put < 0 ? errno : EIO; break; }
-    text += put;
-    left -= (size_t)put;
-  }
+  int number = cosmic_write_whole(fd, text, strlen(text));
   close(fd);
   return number;
 }
@@ -439,9 +432,7 @@ static int relay_listeners (int channel, const int *ports) {
     rights->cmsg_len = (socklen_t)CMSG_LEN(2 * sizeof(int));
     memcpy(CMSG_DATA(rights), fds, sizeof fds);
     ssize_t sent;
-    do {
-      sent = sendmsg(channel, &message, MSG_NOSIGNAL);
-    } while (sent < 0 && errno == EINTR);
+    COSMIC_RETRY(sent, sendmsg(channel, &message, MSG_NOSIGNAL));
     if (sent < 0) number = errno;
     else if (sent != 1) number = EPROTO;
   }
@@ -1188,7 +1179,7 @@ static _Noreturn int map_from_outside (void *argument) {
   close(map->tell);
   char byte = 0;
   ssize_t got;
-  while ((got = read(map->told, &byte, 1)) < 0 && errno == EINTR) {}
+  COSMIC_RETRY(got, read(map->told, &byte, 1));
   int failure = got == 1 && byte == 1 ? 0 : ECHILD;
   /* The child is its parent, and waits for it. */
   if (!failure && (pid_t)syscall(SYS_getppid) != map->child) failure = ECHILD;
@@ -1264,7 +1255,7 @@ static int idmapped_tree (const struct spawn_plan *plan, const char *path, int t
   } else {
     char byte = 0;
     ssize_t got;
-    while ((got = read(made[0], &byte, 1)) < 0 && errno == EINTR) {}
+    COSMIC_RETRY(got, read(made[0], &byte, 1));
     if (got != 1 || byte != 1) failure = EPERM;
     char at[64], text[96];
     if (!failure) {
@@ -1305,8 +1296,7 @@ static int idmapped_tree (const struct spawn_plan *plan, const char *path, int t
     }
     if (namespace >= 0) close(namespace);
     kill(pid, SIGKILL);
-    int ignored;
-    while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+    cosmic_reap(pid);
   }
   close(made[0]);
   close(held[1]);
@@ -1387,7 +1377,7 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
     outside.tell = -1;
     int ignored;
     pid_t reaped;
-    while ((reaped = waitpid(helper, &ignored, 0)) < 0 && errno == EINTR) {}
+    COSMIC_RETRY(reaped, waitpid(helper, &ignored, 0));
     if (reaped < 0 && !failure) failure = errno;
     if (!failure) failure = staged(STAGE_NAMESPACE, outside.error);
   }

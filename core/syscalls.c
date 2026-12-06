@@ -88,6 +88,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "portable.h"
 #include "process.h"
 #include "rand.h"
+#include "retry.h"
 #include "startup.h"
 #include "store.h"
 #include "sandbox.h"
@@ -806,7 +807,7 @@ COSMIC_SYSCALL(dup2, 2) {
   int fd = cosmic_checkfd(L, 1);
   int to = cosmic_checkfd(L, 2);
   int made;
-  do { made = dup2(fd, to); } while (made < 0 && errno == EINTR);
+  COSMIC_RETRY(made, dup2(fd, to));
   if (made < 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }
