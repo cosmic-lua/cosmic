@@ -3,6 +3,7 @@
 --- test. A stand-in provider takes the place of a real one's network.
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
@@ -23,7 +24,7 @@ function Example.oidc()
   local issuer = "https://id.example.com"
   local nonce: mut {string: string} = {}
   local signer = Key.generate("p256")
-  local function provider(method: string, url: string, _: Http.RequestOptions): Http.Body?, string
+  local function provider(method: string, url: string, _: Http.RequestOptions): (Http.Body) | (nil, Failure)
     local body: Json.Value
     if url == issuer .. "/.well-known/openid-configuration" then
       body = {
@@ -36,11 +37,11 @@ function Example.oidc()
       body = { id_token = Jose.sign(signer, {
         iss = issuer, sub = "ada", aud = "my-app", nonce = nonce["value"] or "",
         exp = Clock.now_ns() // 1000000000 + 300, name = "Ada",
-      }, { kid = "k" }) }
+      }, { kid = "k" }), token_type = "Bearer", access_token = "a" }
     else
-      return nil, "no such URL"
+      return nil, Failure.new("no such URL")
     end
-    return { status = 200, body = assert(Json.encode(body)), headers = {} }, ""
+    return { status = 200, body = assert(Json.encode(body)), headers = {} }
   end
   local app = Web.app{
     routes = {

@@ -50,15 +50,14 @@
 --- @public
 
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
+local Oauth = require("cosmic.oauth")
 local Poll = require("cosmic.poll")
-local Rand = require("cosmic.rand")
 local Url = require("cosmic.url")
 local wire = require("cosmic.mcp.wire")
 
@@ -311,13 +310,6 @@ local function issuer_of(issuer: string, timeout_ns: integer, local_ok: boolean)
   return nil, Failure.new("mcp: oauth: no authorization server metadata for " .. issuer)
 end
 
---- `count` random bytes as base64url.
-local function random(count: integer): (string) | (nil, Failure)
-  local bytes, why = Rand.entropy(count)
-  if bytes == nil then return nil, Failure.new("mcp: oauth: " .. tostring(why)) end
-  return Codec.base64url(bytes)
-end
-
 --- Writes a plain-text reply of `status` with `text` on `conn`, and closes it.
 local function reply(conn: Net.Conn, status: integer, text: string)
   local reason = if status == 200 then "OK" elseif status == 400 then "Bad Request" else "Not Found" end
@@ -386,8 +378,7 @@ local function callback(listener: Net.Listener, deadline_ns: integer, state: str
       if err ~= nil then
         reply(conn, 400, "The sign-in was refused.\n")
         local said = Url.query_first(query, "error_description")
-        return nil, Failure.new("mcp: oauth: the authorization server refused: " .. clip(err, 100) ..
-            (if said ~= nil then " (" .. clip(said, 200) .. ")" else "" end))
+        return nil, Failure.new("mcp: oauth: the authorization server refused: " .. Oauth.refusal(err, said))
       end
       local code = Url.query_first(query, "code")
       if code == nil or code == "" then
@@ -415,54 +406,26 @@ local function union(a: {string}, b: {string}): {string}
   return out
 end
 
---- The tokens a token endpoint's response `got` holds, asked for with `scopes`.
+--- The tokens a token endpoint's response `got` holds, asked for with `scopes`: a reply that gives no refresh token
+--- keeps `refresh`.
 local function tokens_of(got: Http.Body, scopes: {string}, server: Issuer, refresh?: string): (McpOAuth.Tokens) | (nil, Failure)
-  local decoded, bad = Json.decode(got.body)
-  local doc = if decoded ~= nil then Json.object_of(decoded) else nil end
-  if doc == nil then
-    return nil, Failure.new("mcp: oauth: the token endpoint answered HTTP " .. tostring(got.status) ..
-        " with no JSON object" .. (if bad ~= nil then ": " .. tostring(bad) else "" end))
-  end
-  if got.status ~= 200 then
-    local err, said = doc["error"], doc["error_description"]
-    return nil, Failure.new("mcp: oauth: the token endpoint refused: " .. clip(tostring(err), 100) ..
-        (if said is string then " (" .. clip(said, 200) .. ")" else "" end))
-  end
-  local access, kind = doc["access_token"], doc["token_type"]
-  if not access is string or access == "" then
-    return nil, Failure.new("mcp: oauth: the token endpoint gave no access_token")
-  end
-  if not kind is string or kind:lower() ~= "bearer" then
+  local made, why = Oauth.tokens(got)
+  if made == nil then return nil, Failure.within(why, "mcp") end
+  if made.token_type == nil then
     return nil, Failure.new("mcp: oauth: the token endpoint gave a token_type that is not Bearer")
   end
-  local expires: integer? = nil
-  local life = doc["expires_in"]
-  if life is number then
-    local whole = math.tointeger(life)
-    if whole ~= nil and whole > 0 then expires = Clock.now_ns() // 1000000000 + whole end
-  end
-  local granted = scopes
-  local scope = doc["scope"]
-  if scope is string then
-    local list: mut {string} = {}
-    for each in scope:gmatch("%S+") do
-      list[#list + 1] = each
-    end
-    granted = list
-  end
-  local new_refresh = doc["refresh_token"]
-  return { access_token = access, refresh_token = if new_refresh is string then new_refresh else refresh end,
-    expires = expires, scopes = granted, issuer = server.issuer, token_endpoint = server.token_endpoint }
+  local life = made.expires_in
+  return { access_token = made.access_token, refresh_token = made.refresh_token or refresh,
+    expires = if life ~= nil then Clock.now_ns() // 1000000000 + life else nil end, scopes = made.scopes or scopes,
+    issuer = server.issuer, token_endpoint = server.token_endpoint }
 end
 
---- Posts the form `pairs` to the token endpoint of `server`.
-local function token_request(server: Issuer, pairs_: {Url.Pair}, timeout_ns: integer): (Http.Body) | (nil, Failure)
-  local got, why = Http.request("POST", server.token_endpoint, { timeout_ns = timeout_ns, follow = false,
-    max_bytes = MAX_DOC_BYTES, body = Url.encode_query(pairs_),
-    headers = { ["Content-Type"] = "application/x-www-form-urlencoded", Accept = "application/json" } })
-  if got == nil then
-    return nil, Failure.new("mcp: oauth: the token endpoint: " .. tostring(why))
-  end
+--- Posts the form `pairs_` to the token endpoint of `server`, as the client `client_id`.
+local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: string, timeout_ns: integer):
+    (Http.Body) | (nil, Failure)
+  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id, timeout_ns = timeout_ns,
+    max_bytes = MAX_DOC_BYTES })
+  if got == nil then return nil, Failure.within(why, "mcp") end
   return got
 end
 
@@ -470,10 +433,10 @@ end
 local function sign_in(opts: McpOAuth.Options, resource: string, server: Issuer, scopes: {string}):
     (McpOAuth.Tokens) | (nil, Failure)
   local timeout_ns = opts.timeout_ns or TIMEOUT_NS
-  local verifier, vwhy = random(32)
-  if verifier == nil then return nil, vwhy end
-  local state, swhy = random(16)
-  if state == nil then return nil, swhy end
+  local pkce, vwhy = Oauth.pkce()
+  if pkce == nil then return nil, Failure.within(vwhy, "mcp") end
+  local state, swhy = Oauth.random(16)
+  if state == nil then return nil, Failure.within(swhy, "mcp") end
   local listener, lwhy = Net.listen(Net.tcp("127.0.0.1", 0))
   if listener == nil then
     return nil, Failure.new("mcp: oauth: listening for the redirect: " .. lwhy.message)
@@ -484,7 +447,7 @@ local function sign_in(opts: McpOAuth.Options, resource: string, server: Issuer,
     { name = "response_type", value = "code" },
     { name = "client_id", value = opts.client_id },
     { name = "redirect_uri", value = redirect },
-    { name = "code_challenge", value = Codec.base64url(Hash.sha256(verifier)) },
+    { name = "code_challenge", value = pkce.challenge },
     { name = "code_challenge_method", value = "S256" },
     { name = "state", value = state },
     { name = "resource", value = resource },
@@ -503,10 +466,9 @@ local function sign_in(opts: McpOAuth.Options, resource: string, server: Issuer,
     { name = "grant_type", value = "authorization_code" },
     { name = "code", value = code },
     { name = "redirect_uri", value = redirect },
-    { name = "client_id", value = opts.client_id },
-    { name = "code_verifier", value = verifier },
+    { name = "code_verifier", value = pkce.verifier },
     { name = "resource", value = resource },
-  }, timeout_ns)
+  }, opts.client_id, timeout_ns)
   if got == nil then return nil, twhy end
   return tokens_of(got, scopes, server)
 end
@@ -548,9 +510,8 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     local got, _ = token_request(server, {
       { name = "grant_type", value = "refresh_token" },
       { name = "refresh_token", value = refresh },
-      { name = "client_id", value = opts.client_id },
       { name = "resource", value = resource },
-    }, timeout_ns)
+    }, opts.client_id, timeout_ns)
     local fresh: McpOAuth.Tokens? = nil
     if got ~= nil then
       local made, _ = tokens_of(got, held.scopes, server, refresh)
