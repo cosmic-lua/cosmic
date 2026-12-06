@@ -1327,35 +1327,35 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
 }
 
 #if defined(__linux__)
-/* Marks in `unix` each unveiled path (resolved, `resolved_paths`) that a
+/* Marks in `marks` each unveiled path (resolved, `resolved_paths`) that a
  * `u` grant names once resolved: the socket a bind may show. Each `u`
  * grant is resolved once and the resolutions sorted, so the marking is a
  * lookup per path, not a resolution per pair. A grant that does not
- * resolve marks nothing, as before. Returns 0 or ENOMEM. */
-static int mark_unix_binds (const struct spawn_options *o, char *const *resolved_paths, int *unix) {
+ * resolve marks nothing. Returns 0 or ENOMEM. */
+static int mark_unix_binds (const struct spawn_options *o, char *const *resolved_paths, int *marks) {
   int found = 0;
   for (int j = 0; j < o->grant_count; j++) found += (o->grant_letters[j] & GRANT_UNIX) != 0;
   if (found == 0 || o->unveil_count == 0) return 0;
-  char *block = malloc((size_t)found * PATH_MAX);
-  const char **reals = malloc((size_t)found * sizeof *reals);
-  if (block == NULL || reals == NULL) {
-    free(block);
-    free(reals);
-    return ENOMEM;
+  char **reals = calloc((size_t)found, sizeof *reals);
+  if (reals == NULL) return ENOMEM;
+  int count = 0, failure = 0;
+  for (int j = 0; !failure && j < o->grant_count; j++) {
+    char real[PATH_MAX];
+    if (!(o->grant_letters[j] & GRANT_UNIX) || realpath(o->grant_paths[j], real) == NULL) continue;
+    reals[count] = strdup(real);
+    if (reals[count] == NULL) failure = ENOMEM;
+    else count++;
   }
-  int count = 0;
-  for (int j = 0; j < o->grant_count; j++) {
-    char *real = block + (size_t)count * PATH_MAX;
-    if ((o->grant_letters[j] & GRANT_UNIX) && realpath(o->grant_paths[j], real) != NULL) reals[count++] = real;
+  if (!failure) {
+    qsort(reals, (size_t)count, sizeof *reals, compare_names);
+    for (int i = 0; i < o->unveil_count; i++) {
+      const char *key = resolved_paths[i];
+      if (count > 0 && bsearch(&key, reals, (size_t)count, sizeof *reals, compare_names) != NULL) marks[i] = 1;
+    }
   }
-  qsort(reals, (size_t)count, sizeof *reals, compare_names);
-  for (int i = 0; i < o->unveil_count; i++) {
-    const char *key = resolved_paths[i];
-    if (count > 0 && bsearch(&key, reals, (size_t)count, sizeof *reals, compare_names) != NULL) unix[i] = 1;
-  }
-  free(block);
+  for (int i = 0; i < count; i++) free(reals[i]);
   free(reals);
-  return 0;
+  return failure;
 }
 #endif
 
