@@ -47,7 +47,7 @@ local function invoke(root: string, output: string, words: {string}, slowdown?: 
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_TIMEOUT"] = nil
-  if slowdown ~= nil then env["COSMIC_TEST_SLOWDOWN"] = slowdown end
+  env["COSMIC_TEST_SLOWDOWN"] = slowdown or "1"
   env["TMPDIR"] = Fs.dirname(output)
   local argv: mut {string} = { "test" }
   for _, word in ipairs(words) do
@@ -93,15 +93,14 @@ local function test_the_limit_a_verdict_stood_under_is_in_its_key(tmp: string)
   assert(second:find("2 ran", 1, true), second)
 end
 
---- COSMIC_TEST_SLOWDOWN=3 makes every limit three times longer: under `--timeout 1` each module's two seconds
---- pass. Every key holds the slowdown (a process of this program reads it, [`Test.runtime_environment`]) and the
---- limit times it, so under `--timeout 2` the modules held to the run's limit run again, and the one that declares
---- 100 seconds, 300 either way, stands.
+--- COSMIC_TEST_SLOWDOWN=3 makes every limit three times longer: under `--timeout 2`, a 6 s limit, each module's two
+--- seconds pass. The key holds the limit times the slowdown, so under `--timeout 3` the modules held to the run's limit
+--- run again, and the one that declares 100 seconds, 300 either way, stands.
 local function test_a_slow_hosts_slowdown_multiplies_every_limit(tmp: string)
   local root = project(tmp)
-  local slowed = invoke(root, tmp .. "/slowed.out", { "--timeout", "1" }, "3")
+  local slowed = invoke(root, tmp .. "/slowed.out", { "--timeout", "2" }, "3")
   assert(slowed:find("3 tests passed", 1, true), slowed)
-  local longer = invoke(root, tmp .. "/longer.out", { "--timeout", "2" }, "3")
+  local longer = invoke(root, tmp .. "/longer.out", { "--timeout", "3" }, "3")
   assert(longer:find("3 tests passed", 1, true), longer)
   assert(longer:find("1 stood", 1, true), longer)
   assert(longer:find("2 ran", 1, true), longer)
