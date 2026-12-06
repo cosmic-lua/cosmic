@@ -4,7 +4,12 @@
 local Json = require("cosmic.json")
 local Serve = require("cmd.cosmic.agent_serve")
 local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+
+--- A session stands in as a shell that ends at once.
+Test.policy{ grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" },
+  { path = "/usr/bin/sleep", letters = "r" } } }
 
 local TOKEN <const> = "secret-token"
 local ORIGIN <const> = "http://127.0.0.1:8765"
@@ -250,4 +255,27 @@ local function test_the_script_writes_no_markup()
       assert(script:find(word, 1, true) == nil, word)
     end
   end)
+end
+
+--- A session that ends before its first line (a kernel with no Landlock refuses its sandbox) is refused before the URL:
+--- serve prints no login URL and exits with the session's code.
+local function test_a_session_that_does_not_start_is_refused_before_the_url()
+  local said: mut {string} = {}
+  local code = Serve.main({ "/bin/sh", "-c", "echo 'cosmic: agent: the session sandbox: no' >&2; exit 2" }, 0,
+    function(line: string) said[#said + 1] = line end)
+  local text = table.concat(said, "\n")
+  assert(code == 2 and text:find("/login", 1, true) == nil, text)
+  assert(text:find("serve: the session did not start: the rpc process ended, code 2; no page is served", 1, true) ~= nil,
+    text)
+end
+
+--- A session that writes no first line in time is ended, and no URL is printed.
+local function test_a_session_silent_past_its_start_is_ended_before_the_url()
+  local said: mut {string} = {}
+  local code = Serve.main({ "/bin/sh", "-c", "sleep 30" }, 0, function(line: string)
+    said[#said + 1] = line
+  end, 1000 * 1000 * 1000)
+  local text = table.concat(said, "\n")
+  assert(code ~= 0 and text:find("/login", 1, true) == nil, text)
+  assert(text:find("serve: the session did not start: it wrote no line in 1 second; ", 1, true) ~= nil, text)
 end

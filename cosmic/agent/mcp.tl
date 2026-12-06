@@ -307,8 +307,19 @@ local function unanswered(set: AgentMcp.Set, name: string, why: string): string
   if set.drained[name] ~= true then draining(set, name, nil, LAST_READ) end
   local tail = set.tails[name]
   if tail == nil or tail == "" then return why end
-  local told = if #tail > TOLD then "..." .. tail:sub(-TOLD) else tail end
-  return why .. "; the end of its standard error: " .. told_of(set.servers[name], told)
+  -- On lines of their own, whole: a line read cut short hides the reason a server gave, and a viewer that cuts a long
+  -- line keeps the lines below it.
+  -- Its secrets are put as their names before the cut, so that none is left in part where the cut falls.
+  local clean = told_of(set.servers[name], tail)
+  local told = clean
+  local before = ""
+  if #clean > TOLD then
+    told = clean:sub(-TOLD)
+    local newline = told:find("\n", 1, true)
+    if newline ~= nil and told:sub(newline + 1) ~= "" then told = told:sub(newline + 1) end
+    before = "[... " .. String.counted(#clean - #told, "byte") .. " before ...]\n"
+  end
+  return why .. "; the end of its standard error:\n" .. before .. String.as_utf8(told)
 end
 
 --- Ends the server `name` of `set`, where it was started: a call that failed with no reply may have left it out of

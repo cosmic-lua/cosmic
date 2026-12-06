@@ -123,6 +123,17 @@ local function test_a_call_cut_off_ends_its_server(tmp: string)
   AgentMcp.close(set)
 end
 
+--- A short line it writes before it ends is told whole, on a line of its own.
+local function test_a_server_that_ends_unanswered_tells_a_short_line_whole(tmp: string)
+  local line = "cosmic: refused: " .. string.rep("r", 83)
+  local set = AgentMcp.new(assert(loaded(tmp, '{"servers": {"s": {"command": ["/bin/sh", "-c", ' ..
+      Json.quote("read line; echo '" .. line .. "' >&2; exit 3") .. '], "sandbox": "off"}}}')), tmp)
+  local _, why = AgentMcp.tools(set, "s")
+  local said = tostring(why)
+  assert(said:find("; the end of its standard error:\n" .. line .. "\n", 1, true) ~= nil, said)
+  AgentMcp.close(set)
+end
+
 --- It writes much before it ends; only the end is kept and told.
 local function test_a_server_that_ends_unanswered_tells_the_end_of_its_standard_error(tmp: string)
   local script = "read line; i=0; while [ $i -lt 8000 ]; do echo noise $i >&2; i=$((i+1)); done; " ..
@@ -131,7 +142,9 @@ local function test_a_server_that_ends_unanswered_tells_the_end_of_its_standard_
       Json.quote(script) .. '], "sandbox": "off"}}}')), tmp)
   local _, why = AgentMcp.tools(set, "s")
   local said = tostring(why)
-  assert(said:find("the end of its standard error: ...", 1, true) ~= nil, said)
+  assert(said:find("the end of its standard error:\n[... ", 1, true) ~= nil, said)
+  -- Whole lines alone: the first told starts where a line does.
+  assert(said:find(" before %.%.%.%]\nnoise %d+\n") ~= nil, said)
   assert(said:find("boom: no token in NOTES_TOKEN\n", 1, true) ~= nil, said)
   assert(#said < 1400, "only the end is told: " .. tostring(#said))
   assert(set.handles["s"] == nil and set.tails["s"] == nil, "the server was ended and its tail let go")

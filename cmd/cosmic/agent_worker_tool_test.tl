@@ -146,8 +146,11 @@ end
 local function test_a_snippet_past_its_timeout_ends_the_worker_and_the_next_starts_another()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
-  local answer, why = worker_run(w, "while true do end\n", { cwd = dir, seconds = 1 })
+  local answer, why = worker_run(w, "print(\"so far\")\nwhile true do end\n", { cwd = dir, seconds = 1 })
   assert(answer == nil and tostring(why):find("ran past 1 second", 1, true) ~= nil, tostring(why))
+  -- What it wrote before it was ended is told, and marked as cut off.
+  assert(tostring(why):find("it wrote 7 bytes before it was ended:\nso far\n[output cut off here: the snippet was ended]",
+    1, true) ~= nil, tostring(why))
   local after = run(w, "return 7\n")
   assert(after["value"] == 7 and w.started == 2, shown(after))
   worker_close(w)
@@ -282,6 +285,10 @@ local function test_a_snippet_that_prints_without_end_runs_to_its_timeout()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
   local answer, why = worker_run(w, "while true do print(string.rep(\"z\", 4096)) end\n", { cwd = dir, seconds = 2 })
   assert(answer == nil and tostring(why):find("ran past 2 seconds", 1, true) ~= nil, tostring(why))
+  -- Only the end of what it wrote is told, and how much came before.
+  local said = tostring(why)
+  assert(said:find(" bytes before ...]\n", 1, true) ~= nil and said:find("the last 4096 bytes here", 1, true) ~= nil and
+      said:sub(-44) == "[output cut off here: the snippet was ended]" and #said < 4096 + 400, said:sub(1, 300))
   worker_close(w)
 end
 
