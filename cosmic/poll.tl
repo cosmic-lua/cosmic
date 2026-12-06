@@ -133,18 +133,10 @@ end
 Poll.TIMEOUT = "timed out"
 Poll.CANCELLED = "cancelled"
 
---- `why`, a wait's failure in words, as a Failure: of kind "timeout" for
---- [`Poll.TIMEOUT`] and "cancelled" for [`Poll.CANCELLED`].
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 --- `ok` and `why` from a wait in words, as a wait returns them.
 local function answered(ok: boolean, why: string): (true) | (nil, Failure)
   if ok then return true end
-  return nil, failure_of(why)
+  return nil, Failure.of_words(why)
 end
 
 Poll.MOST_NS = Clock.ms(0x7fffffff)
@@ -540,7 +532,7 @@ local class State is Poll.Task
   function join(self, timeout_ns?: integer): (true) | (nil, Failure)
     local task = current("Task:join", 2)
     Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 2)
-    if self.killed then return nil, failure_of(Poll.CANCELLED) end
+    if self.killed then return nil, Failure.of_words(Poll.CANCELLED) end
     if self.ended or self.loop ~= ongoing.loop then return true end
     if self == task then error("poll: a task cannot join itself", 2) end
     local w: Wait = { task = task, joined = self }
@@ -809,7 +801,7 @@ function Poll.ready(fds: {integer}, events: {integer}, timeout_ns?: integer): ({
   end
   local ok, why = park(task,
     { task = task, fds = watched, masks = masks, answers = answers }, timeout_ns)
-  if not ok then return nil, failure_of(why) end
+  if not ok then return nil, Failure.of_words(why) end
   local had: mut {integer} = {}
   for place = 1, #watched do
     local answer = answers[place] or 0

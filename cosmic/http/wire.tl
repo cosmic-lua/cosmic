@@ -15,19 +15,9 @@
 
 local Failure = require("cosmic.failure")
 local Number = require("cosmic.number")
-local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
-
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
 
 local record wire
   --- The bounds one request is read under.
@@ -763,7 +753,7 @@ local class BodyReader is wire.Body
     if self.closed then return nil, Failure.new("http: the request body is closed") end
     local held = self.held
     if held ~= nil then return nil, held end
-    if self.failure ~= "" then return nil, failure_of(self.failure) end
+    if self.failure ~= "" then return nil, Failure.of_words(self.failure) end
     if self.state == "done" then return false end
     local most = max_bytes or CHUNK
     if most < 1 then error("http: read's max_bytes must be positive", 2) end

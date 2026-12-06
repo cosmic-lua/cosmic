@@ -92,9 +92,7 @@ end
 
 local API <const> = "https://api.github.com"
 
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("github: " .. why)
-end
+local refuse <const> = Failure.refuser("github")
 
 --- The repository `url` names: `https://github.com/owner/name`, with or
 --- without `.git` or a trailing slash. A URL with credentials in it, or

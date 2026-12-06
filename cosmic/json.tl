@@ -2926,7 +2926,7 @@ end
 --- The [`Failure`] for `why`, the reason a reading failed: the source's own
 --- when the source failed, else one of the reason. A failure that ends the
 --- reading is made once, and every later call returns that one.
-local function failure_of(self: TokenReader, why: string): Failure
+local function reading_failure(self: TokenReader, why: string): Failure
   local kept = self.failure
   if kept ~= nil then return kept end
   local made = self.source_failure
@@ -3128,20 +3128,20 @@ local class TokenReader is Json.Reader
     local token, why = self:peek_text()
     if token ~= nil then return token end
     if why == "" then return false end
-    return nil, failure_of(self, why)
+    return nil, reading_failure(self, why)
   end
 
   function next(self): (Json.Token | false) | (nil, Failure)
     local token, why = self:next_text()
     if token ~= nil then return token end
     if why == "" then return false end
-    return nil, failure_of(self, why)
+    return nil, reading_failure(self, why)
   end
 
   function value(self): (Json.Value) | (nil, Failure)
     local got, why = self:value_text()
     if got ~= nil then return got end
-    return nil, failure_of(self, why)
+    return nil, reading_failure(self, why)
   end
 end
 

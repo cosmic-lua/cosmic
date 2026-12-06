@@ -43,9 +43,7 @@ end
 
 --- What a function returns for a failure of this module: nil and a
 --- Failure of `why` under the module's name.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("codec: " .. why)
-end
+local refuse <const> = Failure.refuser("codec")
 
 --- Every byte's two lowercase hex digits, by the byte: `gsub` takes the
 --- table as its replacement, one lookup per byte.

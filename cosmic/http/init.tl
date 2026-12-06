@@ -95,15 +95,13 @@ local function pump(): boolean, string
   return true, ""
 end
 
---- The [`Failure`] for the words a request's failure gave: kind
---- "timeout" for [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and
---- for "interrupted" (a signal a [`Signal.guard`] caught), "timeout" too
---- where curl names its `code` "timed_out" (a limit of the transfer ran
---- out; `open` and `read` give it), else "other".
-local function failure_of(why: string, code?: string): Failure
-  if why == Poll.TIMEOUT or code == "timed_out" then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
+--- The [`Failure`] for the words a transfer failed with, as
+--- [`Failure.of_words`] makes it, but "timeout" too where curl names its
+--- `code` "timed_out" (a limit of the transfer ran out; `open` and
+--- `read` give it).
+local function transfer_failure(why: string, code?: string): Failure
+  if code == "timed_out" then return Failure.timeout(why) end
+  return Failure.of_words(why)
 end
 
 --- The body of a curl handle, which it owns.
@@ -112,19 +110,19 @@ local class HandleReader is Stream.Reader
   mut closed: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.closed then return nil, failure_of("http: the response is closed") end
+    if self.closed then return nil, Failure.of_words("http: the response is closed") end
     if Poll.in_task() then
       while self.handle:waiting() do
         local pumped, why = pump()
-        if not pumped then return nil, failure_of(why) end
+        if not pumped then return nil, Failure.of_words(why) end
         -- Another task may close the response while this one waits.
-        if self.closed then return nil, failure_of("http: the response is closed") end
+        if self.closed then return nil, Failure.of_words("http: the response is closed") end
       end
     end
     local chunk, why, code = self.handle:read(max_bytes)
     if chunk == nil then
       if why == "" then return false end
-      return nil, failure_of(why, code)
+      return nil, transfer_failure(why, code)
     end
     return chunk
   end
@@ -1148,12 +1146,12 @@ end
 local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
   local escaped, refused = sendable(url)
   if escaped == nil then
-    return nil, failure_of(refused)
+    return nil, Failure.of_words(refused)
   end
   url = escaped
   local raw, unmade = raw_options(opts, sent, true)
   if raw == nil then
-    return nil, failure_of(unmade)
+    return nil, Failure.of_words(unmade)
   end
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
@@ -1166,7 +1164,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   while true do
     if pacer ~= nil then
       local turned, why = take_turn(pacer, cancelled)
-      if not turned then return nil, failure_of(why) end
+      if not turned then return nil, Failure.of_words(why) end
     end
     local handle, trouble, code = http.open(url, raw)
     if handle ~= nil and raw.wait == false then
@@ -1186,9 +1184,9 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     end
     if handle == nil then
       if opts.via ~= nil then
-        return nil, failure_of(socket_trouble(opts.via, trouble, code), code)
+        return nil, transfer_failure(socket_trouble(opts.via, trouble, code), code)
       end
-      return nil, failure_of(trouble, code)
+      return nil, transfer_failure(trouble, code)
     end
     local again = false
     if policy ~= nil and attempt < policy.attempts and policy.statuses[handle:status()] == true then
@@ -1198,7 +1196,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
         handle:close()
         if wait > 0 or cancelled ~= nil then
           local waited, why = pause(wait, cancelled)
-          if not waited then return nil, failure_of(why) end
+          if not waited then return nil, Failure.of_words(why) end
         end
         again = true
       end
@@ -1207,7 +1205,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       local response = respond(handle)
       if opts.decompress == true then
         local plain, why = decoded(response)
-        if plain == nil then return nil, failure_of(why) end
+        if plain == nil then return nil, Failure.of_words(why) end
         response = plain
       end
       if opts.fail_status == true and response.status >= 400 then
@@ -1222,7 +1220,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     attempt = attempt + 1
     if opts.script ~= nil then
       raw, unmade = raw_options(opts, sent, true, first)
-      if raw == nil then return nil, failure_of(unmade) end
+      if raw == nil then return nil, Failure.of_words(unmade) end
     end
   end
 end
@@ -1379,10 +1377,10 @@ local class CancellableReader is Stream.Reader
   cancelled: function(): boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.cancelled() then return nil, failure_of("interrupted") end
+    if self.cancelled() then return nil, Failure.of_words("interrupted") end
     local chunk, why = self.response:read(max_bytes)
     if chunk == nil then return nil, why end
-    if chunk == false and self.cancelled() then return nil, failure_of("interrupted") end
+    if chunk == false and self.cancelled() then return nil, Failure.of_words("interrupted") end
     return chunk
   end
 
@@ -1581,7 +1579,7 @@ function Http.download(url: string, path: string, opts: Http.DownloadOptions): (
     return nil, Failure.mismatch(assert(result.algorithm) .. " mismatch: want " .. assert(result.expected) ..
         ", got " .. assert(result.actual), path)
   end
-  return nil, result.failure or failure_of(result.reason)
+  return nil, result.failure or Failure.of_words(result.reason)
 end
 
 --- Whether the TLS stack reads `der` as one X.509 certificate, as it

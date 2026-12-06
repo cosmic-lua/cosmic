@@ -102,9 +102,7 @@ local BLOCK <const> = 512
 --- What a function of this module returns when it refuses what it
 --- read or was asked: nil and a Failure of `why` under the module's
 --- name. A failure it met (a read's, a write's) is passed on as it is.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("tar: " .. why)
-end
+local refuse <const> = Failure.refuser("tar")
 
 --- The most of an entry's body read at once, as [`cosmic.stream`] reads.
 local chunk_size <const> = 1 << 16

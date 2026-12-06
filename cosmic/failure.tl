@@ -162,4 +162,43 @@ function Failure.within(why: Failure, context: string): Failure
     line = why.line, column = why.column, code = why.code, extended_code = why.extended_code }
 end
 
+--- The failure a wait's words name: kind "timeout" for "timed out"
+--- ([`Poll.TIMEOUT`]), "cancelled" for "cancelled" ([`Poll.CANCELLED`])
+--- or "interrupted" (a signal a [`Signal.guard`] caught), else "other".
+--- Its message is `words`. For the code that turns a wait's or a C
+--- binding's words into a failure in one place.
+---
+---     local ok, why = sys.wait(fd, deadline)
+---     if not ok then return nil, Failure.of_words(why) end
+function Failure.of_words(words: string, path?: string): Failure
+  if words == "timed out" then return Failure.timeout(words, path) end
+  if words == "cancelled" or words == "interrupted" then return Failure.cancelled(words, path) end
+  return Failure.new(words, path)
+end
+
+--- The failure of a system call that returned `why` and `errno`, as
+--- [`cosmic.sys`] calls do: [`Failure.system`] where `errno` is set, else
+--- [`Failure.of_words`] of `why` (0: the binding failed before any
+--- system call did). About `path` when one is given.
+---
+---     local fd, why, errno = sys.open(path, sys.O_RDONLY)
+---     if fd == nil then return nil, Failure.of_errno(errno, why, path) end
+function Failure.of_errno(errno: integer, why: string, path?: string): Failure
+  if errno ~= 0 then return Failure.system(errno, path) end
+  return Failure.of_words(why, path)
+end
+
+--- A function that refuses for a module named `prefix`: it returns
+--- nil and a failure of `prefix: why`, about `path` when one is given,
+--- so a module writes its prefix once and each refusal is one return.
+---
+---     local refuse = Failure.refuser("tar")
+---     if size < 0 then return refuse("negative size") end
+function Failure.refuser(prefix: string): function(why: string, path?: string): nil, Failure
+  local lead = prefix .. ": "
+  return function(why: string, path?: string): nil, Failure
+    return nil, Failure.new(lead .. why, path)
+  end
+end
+
 return Failure

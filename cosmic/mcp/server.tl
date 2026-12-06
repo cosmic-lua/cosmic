@@ -89,15 +89,6 @@ local Url = require("cosmic.url")
 local wire = require("cosmic.mcp.wire")
 local type HttpServer = require("cosmic.http.server")
 
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 local record McpServer
   --- What a handler knows of the request it handles.
   record Call
@@ -1523,7 +1514,7 @@ local class WaitingReader is Stream.Reader
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if Poll.in_task() then
       local ok, why = Poll.readable(self.fd)
-      if not ok then return nil, failure_of(why.message) end
+      if not ok then return nil, Failure.of_words(why.message) end
     end
     return self.inner:read(max_bytes)
   end
@@ -1913,7 +1904,7 @@ local class EventReader is Stream.Reader
         end
         local ok, why = self.notifier:wait(math.max(wait_ns, 0))
         if ok then break end
-        if why.kind ~= "timeout" then return nil, failure_of(why.message) end
+        if why.kind ~= "timeout" then return nil, Failure.of_words(why.message) end
         if Clock.monotonic_ns() >= quiet_ns then return ": working\n\n" end
       end
     end

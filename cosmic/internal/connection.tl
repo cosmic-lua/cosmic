@@ -15,15 +15,6 @@ local type raw_tls = require("cosmic.internal.tls")
 local raw = require("cosmic.internal.socket")
 local tls = require("cosmic.internal.tls")
 
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 local DEFAULT_READ <const> = 64 * 1024
 
 --- The most a TLS session's read gives: one record's plaintext.
@@ -144,8 +135,8 @@ local class SocketConn is Duplex
     if max_bytes ~= nil and max_bytes <= 0 then
       error("net: read's max_bytes must be positive", 2)
     end
-    if not self.open then return nil, failure_of("net: the connection is closed") end
-    if self.read_failure ~= "" then return nil, failure_of(self.read_failure) end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
+    if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
     local fd = self.fd
     local session = self.session
     if session ~= nil then
@@ -162,11 +153,11 @@ local class SocketConn is Duplex
         if stop == tls.ENDED then return false end
         if stop == tls.FAILED then
           self.read_failure = why
-          return nil, failure_of(why)
+          return nil, Failure.of_words(why)
         end
         local ready, waiting = waited(fd, stop == tls.WRITE, left(deadline))
-        if not ready then return nil, failure_of(waiting) end
-        if not self.open then return nil, failure_of("net: the connection is closed") end
+        if not ready then return nil, Failure.of_words(waiting) end
+        if not self.open then return nil, Failure.of_words("net: the connection is closed") end
       end
     end
     while true do
@@ -175,15 +166,15 @@ local class SocketConn is Duplex
       if data ~= nil then return data end
       if errno ~= raw.EAGAIN then
         self.read_failure = why
-        return nil, failure_of(why)
+        return nil, Failure.of_words(why)
       end
       -- Nothing was taken: a deadline or a signal leaves the next
       -- read to try again.
       local ready, waiting = waited(fd, false, self.limit)
-      if not ready then return nil, failure_of(waiting) end
+      if not ready then return nil, Failure.of_words(waiting) end
       -- Another task may have closed the connection while this one
       -- waited in a run, and its descriptor gone to another socket.
-      if not self.open then return nil, failure_of("net: the connection is closed") end
+      if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     end
   end
 
@@ -192,8 +183,8 @@ local class SocketConn is Duplex
   --- "interrupted" or a task of [`Poll.run`] cancelled) may leave part of it sent,
   --- so it is every write's after; reading is left be.
   function write(self, data: string): (true) | (nil, Failure)
-    if not self.open then return nil, failure_of("net: the connection is closed") end
-    if self.write_failure ~= "" then return nil, failure_of(self.write_failure) end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
+    if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
     local fd = self.fd
     local from = 1
     local session = self.session
@@ -206,14 +197,14 @@ local class SocketConn is Duplex
         elseif stop == tls.FAILED or stop == tls.ENDED then
           local trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
           self.write_failure = trouble
-          return nil, failure_of(trouble)
+          return nil, Failure.of_words(trouble)
         else
           local ready, waiting = waited(fd, stop == tls.WRITE, left(deadline))
           if not ready then
             self.write_failure = waiting
-            return nil, failure_of(waiting)
+            return nil, Failure.of_words(waiting)
           end
-          if not self.open then return nil, failure_of("net: the connection is closed") end
+          if not self.open then return nil, Failure.of_words("net: the connection is closed") end
         end
       end
       return true
@@ -227,14 +218,14 @@ local class SocketConn is Duplex
         from = from + sent
       elseif errno ~= raw.EAGAIN then
         self.write_failure = why
-        return nil, failure_of(why)
+        return nil, Failure.of_words(why)
       else
         local ready, waiting = waited(fd, true, left(deadline))
         if not ready then
           self.write_failure = waiting
-          return nil, failure_of(waiting)
+          return nil, Failure.of_words(waiting)
         end
-        if not self.open then return nil, failure_of("net: the connection is closed") end
+        if not self.open then return nil, Failure.of_words("net: the connection is closed") end
       end
     end
     return true
@@ -470,7 +461,7 @@ local class SocketConn is Duplex
       session:free()
     end
     local ok, why = self.socket:close()
-    if not ok then return nil, failure_of(why) end
+    if not ok then return nil, Failure.of_words(why) end
     return true
   end
 

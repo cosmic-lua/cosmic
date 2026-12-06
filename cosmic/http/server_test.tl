@@ -19,15 +19,6 @@ local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
   return chunk
 end
 
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- A reply as a client read it.
@@ -1659,7 +1650,7 @@ local class Quiet is Stream.Reader
     end
     while self.closed_ns == nil do
       local ok, why = self.notifier:wait(Clock.seconds(5))
-      if not ok then return nil, failure_of(why.message) end
+      if not ok then return nil, Failure.of_words(why.message) end
     end
     return false
   end

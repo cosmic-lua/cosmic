@@ -126,3 +126,29 @@ local function test_within_adds_what_was_being_done_and_keeps_the_cause()
   local coded = Failure.within(Failure.coded("busy", 5, 261, "cancelled"), "query")
   assert(coded.kind == "cancelled" and coded.code == 5 and coded.extended_code == 261)
 end
+
+local function test_of_words_names_a_wait_by_its_kind()
+  local late = Failure.of_words("timed out")
+  assert(late.kind == "timeout" and late.message == "timed out", late.kind)
+  assert(Failure.of_words("cancelled").kind == "cancelled")
+  local caught = Failure.of_words("interrupted", "a.sock")
+  assert(caught.kind == "cancelled" and tostring(caught) == "a.sock: interrupted", tostring(caught))
+  local other = Failure.of_words("connection refused")
+  assert(other.kind == "other" and other.errno == 0 and other.message == "connection refused", other.kind)
+end
+
+local function test_a_refuser_writes_the_prefix_once()
+  local refuse = Failure.refuser("tar")
+  local none, why = refuse("negative size")
+  assert(none == nil and why.kind == "other" and tostring(why) == "tar: negative size", tostring(why))
+  local _, placed = refuse("bad header", "a.tar")
+  assert(tostring(placed) == "a.tar: tar: bad header", tostring(placed))
+end
+
+local function test_of_errno_prefers_the_errno_to_the_words()
+  local missing = Failure.of_errno(sys.ENOENT, "ignored", "/nowhere")
+  assert(missing.kind == "system" and missing.errno == sys.ENOENT and missing.path == "/nowhere", missing.kind)
+  local worded = Failure.of_errno(0, "fs: not a directory", "/x")
+  assert(worded.kind == "other" and worded.errno == 0, worded.kind)
+  assert(tostring(worded) == "/x: fs: not a directory", tostring(worded))
+end

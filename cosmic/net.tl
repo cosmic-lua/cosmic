@@ -83,15 +83,6 @@ local raw = require("cosmic.internal.socket")
 
 local waited = Connection.waited
 
---- The [`Failure`] for the words a wait or the system gave: kind "timeout"
---- for [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 -- How a listener is made: a class ([`SocketListener`]) implementing the
 -- public interface it is returned as, so one costs one table and no
 -- closure: its methods are defined once, on the class, which an object
@@ -144,16 +135,16 @@ local class SocketListener
   --- the system's words).
   function accept(self, wait_ns?: integer): (Connection.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, failure_of("net: the listener is closed") end
+    if not self.open then return nil, Failure.of_words("net: the listener is closed") end
     wait_ns = wait_ns or self.limit
     local fd = self.fd
     while true do
       local connection, why, errno = raw.accept(fd)
       if connection ~= nil then return Connection.new(connection, self.limit) end
-      if errno ~= raw.EAGAIN then return nil, failure_of(why) end
+      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
-      if not ready then return nil, failure_of(waiting) end
-      if not self.open then return nil, failure_of("net: the listener is closed") end
+      if not ready then return nil, Failure.of_words(waiting) end
+      if not self.open then return nil, Failure.of_words("net: the listener is closed") end
     end
   end
 
@@ -165,7 +156,7 @@ local class SocketListener
     self.open = false
     Poll.closing(self.fd)
     local ok, why = self.socket:close()
-    if not ok then return nil, failure_of(named(self.address) .. ": " .. why) end
+    if not ok then return nil, Failure.of_words(named(self.address) .. ": " .. why) end
     return true
   end
 
@@ -260,19 +251,19 @@ local class UdpSocket
       error("net: a datagram is sent to a udp address, from Net.udp, whose host is a string and " ..
           "port an integer from 0 to 65535", 2)
     end
-    if not self.open then return nil, failure_of("net: the socket is closed") end
+    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     local fd = self.fd
     while true do
       local ok, why, errno = raw.sendto(fd, data, to)
       if ok then return true end
       if errno == raw.EINVAL then
-        return nil, failure_of(why .. " (not a numeric IPv4 or IPv6 address: a name is not looked up, " ..
+        return nil, Failure.of_words(why .. " (not a numeric IPv4 or IPv6 address: a name is not looked up, " ..
             "nor an IPv6 scope read)")
       end
-      if errno ~= raw.EAGAIN then return nil, failure_of(why) end
+      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, true, self.limit)
-      if not ready then return nil, failure_of(waiting) end
-      if not self.open then return nil, failure_of("net: the socket is closed") end
+      if not ready then return nil, Failure.of_words(waiting) end
+      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     end
   end
 
@@ -284,16 +275,16 @@ local class UdpSocket
   --- and one the network or a full buffer dropped never does.
   function receive(self, wait_ns?: integer): (raw_socket.Packet) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, failure_of("net: the socket is closed") end
+    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     wait_ns = wait_ns or self.limit
     local fd = self.fd
     while true do
       local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX)
       if packet ~= nil then return packet end
-      if errno ~= raw.EAGAIN then return nil, failure_of(why) end
+      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
-      if not ready then return nil, failure_of(waiting) end
-      if not self.open then return nil, failure_of("net: the socket is closed") end
+      if not ready then return nil, Failure.of_words(waiting) end
+      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     end
   end
 
@@ -309,9 +300,9 @@ local class UdpSocket
   --- `via` of the wrong form for the group's family.
   function join(self, group: string, via?: string | integer): (true) | (nil, Failure)
     checked_via(via, group:find(":", 1, true) ~= nil, 2)
-    if not self.open then return nil, failure_of("net: the socket is closed") end
+    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     local ok, why, errno = raw.membership(self.fd, group, via, true)
-    if not ok then return nil, failure_of(membership_trouble(group, why, errno)) end
+    if not ok then return nil, Failure.of_words(membership_trouble(group, why, errno)) end
     return true
   end
 
@@ -321,9 +312,9 @@ local class UdpSocket
   --- Raises as `join` does.
   function leave(self, group: string, via?: string | integer): (true) | (nil, Failure)
     checked_via(via, group:find(":", 1, true) ~= nil, 2)
-    if not self.open then return nil, failure_of("net: the socket is closed") end
+    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     local ok, why, errno = raw.membership(self.fd, group, via, false)
-    if not ok then return nil, failure_of(membership_trouble(group, why, errno)) end
+    if not ok then return nil, Failure.of_words(membership_trouble(group, why, errno)) end
     return true
   end
 
@@ -337,18 +328,18 @@ local class UdpSocket
     local via, hops, loop = opts.via, opts.hops, opts.loop
     checked_via(via, assert(self.address.host):find(":", 1, true) ~= nil, 2)
     if hops ~= nil and (hops < 0 or hops > 255) then error("net: hops must be from 0 to 255", 2) end
-    if not self.open then return nil, failure_of("net: the socket is closed") end
+    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     if via ~= nil then
       local ok, why = raw.multicast_interface(self.fd, via)
-      if not ok then return nil, failure_of("via " .. tostring(via) .. ": " .. why) end
+      if not ok then return nil, Failure.of_words("via " .. tostring(via) .. ": " .. why) end
     end
     if hops ~= nil then
       local ok, why = raw.multicast_hops(self.fd, hops)
-      if not ok then return nil, failure_of("hops: " .. why) end
+      if not ok then return nil, Failure.of_words("hops: " .. why) end
     end
     if loop ~= nil then
       local ok, why = raw.multicast_loop(self.fd, loop)
-      if not ok then return nil, failure_of("loop: " .. why) end
+      if not ok then return nil, Failure.of_words("loop: " .. why) end
     end
     return true
   end
@@ -360,7 +351,7 @@ local class UdpSocket
     self.open = false
     Poll.closing(self.fd)
     local ok, why = self.socket:close()
-    if not ok then return nil, failure_of(named(self.address) .. ": " .. why) end
+    if not ok then return nil, Failure.of_words(named(self.address) .. ": " .. why) end
     return true
   end
 

@@ -37,9 +37,7 @@ end
 
 local ROOT <const> = "https://openrouter.ai"
 
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("openrouter: " .. why)
-end
+local refuse <const> = Failure.refuser("openrouter")
 
 --- A new verifier: 32 random bytes, base64url, as PKCE asks (43 characters).
 function OpenrouterAuth.verifier(): (string) | (nil, Failure)

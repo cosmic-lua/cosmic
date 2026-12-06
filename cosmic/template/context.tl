@@ -21,11 +21,6 @@ local dialect = require("cosmic.template.dialect")
 local markup = require("cosmic.template.markup")
 local types = require("cosmic.template.types")
 
---- `name:line:col: reason`.
-local function refuse(name: string, line: integer, col: integer, reason: string): Failure
-  return Failure.at(reason, line, col, name)
-end
-
 --- The place a walk last gave each interpolation it reached.
 local type Marks = mut {types.Node: types.Slot}
 
@@ -56,7 +51,7 @@ local walk: function(w: Walk, body: {types.Node}, from: markup.Place, marks: Mar
 local function range_after(w: Walk, node: types.Node, from: markup.Place, marks: Marks): (markup.Place) | (nil, Failure) -- checked: not_assigned
   local first = node.branches[1]
   if first == nil then
-    return nil, refuse(w.name, node.line, node.col, "this {{range}} has no body")
+    return nil, Failure.at("this {{range}} has no body", node.line, node.col, w.name)
   end
   local body = first.body
   local walked, why = walk(w, body, from, marks)
@@ -65,8 +60,8 @@ local function range_after(w: Walk, node: types.Node, from: markup.Place, marks:
   end
   local loop: markup.Place = walked
   local function differs(place: markup.Place): Failure
-    return refuse(w.name, node.line, node.col, "the body of this {{range}} ends where it did not begin" ..
-        difference(place, from))
+    return Failure.at("the body of this {{range}} ends where it did not begin" ..
+        difference(place, from), node.line, node.col, w.name)
   end
   if not markup.same(loop, from) then
     return nil, differs(loop)
@@ -91,8 +86,8 @@ local function range_after(w: Walk, node: types.Node, from: markup.Place, marks:
       return nil, other_why
     end
     if not markup.same(alternative, from) then
-      return nil, refuse(w.name, node.line, node.col, "the arms of this {{range}} end in different places in the HTML" ..
-          difference(alternative, from))
+      return nil, Failure.at("the arms of this {{range}} end in different places in the HTML" ..
+          difference(alternative, from), node.line, node.col, w.name)
     end
     markup.join(loop, alternative)
   end
@@ -116,12 +111,12 @@ local function arms_after(w: Walk, node: types.Node, from: markup.Place, marks: 
   end
   local settled = ends[1]
   if settled == nil then
-    return nil, refuse(w.name, node.line, node.col, "this {{" .. node.kind .. "}} has no arm")
+    return nil, Failure.at("this {{" .. node.kind .. "}} has no arm", node.line, node.col, w.name)
   end
   for _, place in ipairs(ends) do
     if not markup.same(place, settled) then
-      return nil, refuse(w.name, node.line, node.col, "the arms of this {{" .. node.kind ..
-          "}} end in different places in the HTML" .. difference(place, settled))
+      return nil, Failure.at("the arms of this {{" .. node.kind ..
+          "}} end in different places in the HTML" .. difference(place, settled), node.line, node.col, w.name)
     end
     markup.join(settled, place)
   end
@@ -171,21 +166,22 @@ walk = function(w: Walk, body: {types.Node}, from: markup.Place, marks: Marks): 
     if node.kind == "text" then
       markup.feed(at, node.text, node.line, node.col)
       if at.colon then
-        return nil, refuse(name, node.line, node.col,
-          "text after a URL slot, before its first / ? or #, holds a ':' and could complete a scheme")
+        return nil, Failure.at(
+          "text after a URL slot, before its first / ? or #, holds a ':' and could complete a scheme",
+          node.line, node.col, name)
       elseif at.rooted then
-        return nil, refuse(name, node.line, node.col,
-          "text after a URL slot begins with '/' or '\\': the value and that text could make a protocol-relative URL (//host)")
+        return nil, Failure.at(
+          "text after a URL slot begins with '/' or '\\': the value and that text could make a protocol-relative URL (//host)",
+          node.line, node.col, name)
       elseif at.sole_trail then
-        return nil, refuse(name, node.line, node.col,
-          markup.sole_trouble(at.tag, at.attr))
+        return nil, Failure.at(markup.sole_trouble(at.tag, at.attr), node.line, node.col, name)
       elseif at.late ~= "" then
-        return nil, refuse(name, at.late_line, at.late_col, at.late)
+        return nil, Failure.at(at.late, at.late_line, at.late_col, name)
       end
     elseif node.kind == "interp" then
       local slot, why = markup.slot(at)
       if slot == nil then
-        return nil, refuse(name, node.line, node.col, why)
+        return nil, Failure.at(why, node.line, node.col, name)
       end
       node.ctx = slot
       marks[node] = slot
@@ -225,8 +221,9 @@ function Context.annotate(template: types.Template, name: string, attributes: di
     end
     local open = markup.ending(after)
     if open ~= "" then
-      return refuse(name, end_line, end_col,
-        what .. " ends " .. open .. ": it would put what follows it in another template into that place")
+      return Failure.at(
+        what .. " ends " .. open .. ": it would put what follows it in another template into that place",
+        end_line, end_col, name)
     end
     return nil
   end

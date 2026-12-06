@@ -790,15 +790,11 @@ local function cancelled_by(signal: integer): string
 end
 
 --- The [`Failure`] a public function returns for the words its body
---- gave: kind "timeout" for [`Poll.TIMEOUT`], "cancelled" for
---- [`Poll.CANCELLED`] and for a signal a guard caught
---- ([`cancelled_by`]), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why:find("child: cancelled by signal ", 1, true) == 1 then
-    return Failure.cancelled(why)
-  end
-  return Failure.new(why)
+--- gave, as [`Failure.of_words`] makes it, but "cancelled" too for a
+--- signal a guard caught ([`cancelled_by`]).
+local function child_failure(why: string): Failure
+  if why:find("child: cancelled by signal ", 1, true) == 1 then return Failure.cancelled(why) end
+  return Failure.of_words(why)
 end
 
 --- Every pid a handle owns until the handle has settled it. Pids, not
@@ -1433,7 +1429,7 @@ end
 --- [`end_child`], its failure a [`Failure`].
 local function settled(self: Handle): (Result) | (nil, Failure)
   local r, why = end_child(self)
-  if r == nil then return nil, failure_of(why) end
+  if r == nil then return nil, child_failure(why) end
   return r
 end
 
@@ -1566,13 +1562,13 @@ local class PipeReader is Stream.Reader
     end
     local pipe = self.pipe
     if pipe.consuming then error("child: output is already being consumed", 2) end
-    if self.failed ~= "" then return nil, failure_of(self.failed) end
-    if self.closed then return nil, failure_of(closed_reader) end
+    if self.failed ~= "" then return nil, child_failure(self.failed) end
+    if self.closed then return nil, child_failure(closed_reader) end
     if pipe.size ~= 0 then return take_chunk(pipe, max_bytes or CHUNK) end
     local chunk, why = waiting_read(self, max_bytes)
     if chunk == nil then
       if why == "" then return false end
-      return nil, failure_of(why)
+      return nil, child_failure(why)
     end
     return chunk
   end
@@ -1609,14 +1605,14 @@ local class FeedWriter is Stream.Writer
   mut into?: Stream.Writer
 
   function write(self, data: string): (true) | (nil, Failure)
-    if self.closed then return nil, failure_of(closed_writer) end
+    if self.closed then return nil, child_failure(closed_writer) end
     -- Only a settled child's stdin is closed from under its writer.
-    if self.child._feed_fd ~= self.fd then return nil, failure_of(EXITED) end
+    if self.child._feed_fd ~= self.fd then return nil, child_failure(EXITED) end
     local ok, why = assert(self.into):write(data)
     if ok then return true end
     -- The words of a signal the child's guard caught come up through
     -- the stream's wait, which knows only its own: kind them here.
-    if why.kind == "other" then return nil, failure_of(why.message) end
+    if why.kind == "other" then return nil, child_failure(why.message) end
     return nil, why
   end
 
@@ -1627,7 +1623,7 @@ local class FeedWriter is Stream.Writer
     child._feed_fd = nil
     Poll.closing(fd)
     local ok, trouble = sys.close(fd)
-    if not ok then return nil, failure_of(trouble) end
+    if not ok then return nil, child_failure(trouble) end
     return true
   end
 
@@ -1903,7 +1899,7 @@ local class Handle
     if timeout_ns == nil and self._deadline == nil and Innermost.active() == nil and not self._streams and
         not self._input_fd and self._relay == nil and not through_run() then
       local status, trouble = exited(self, true)
-      if not status then return nil, failure_of(trouble) end
+      if not status then return nil, child_failure(trouble) end
       return settled(self)
     end
     local deadline: integer?
@@ -1940,11 +1936,11 @@ local class Handle
       local _, ended_trouble = end_child(self)
       if ended_trouble ~= "" then
         -- `why` names the module already.
-        return nil, failure_of(why .. "; " .. (ended_trouble:gsub("^child: ", "")))
+        return nil, child_failure(why .. "; " .. (ended_trouble:gsub("^child: ", "")))
       end
-      return nil, failure_of(why)
+      return nil, child_failure(why)
     end
-    if why ~= "" then return nil, failure_of(why) end
+    if why ~= "" then return nil, child_failure(why) end
     return settled(self)
   end
 
@@ -1976,11 +1972,11 @@ local class Handle
     local _, _ = pump(watching({ self }), 0)
     local status, trouble = exited(self)
     if status == nil then
-      if trouble ~= "" then return nil, failure_of(trouble) end
+      if trouble ~= "" then return nil, child_failure(trouble) end
       if not overdue(self) then return { finished = false } end
     end
     local r, settle_trouble = end_child(self)
-    if r == nil then return nil, failure_of(settle_trouble) end
+    if r == nil then return nil, child_failure(settle_trouble) end
     return { finished = true, result = r }
   end
 
@@ -2005,7 +2001,7 @@ local class Handle
     closing_outputs(self)
     if not self._closed then
       local r, trouble = end_child(self)
-      if not r then return nil, failure_of(trouble) end
+      if not r then return nil, child_failure(trouble) end
     end
     end_streamed(self)
     return true
@@ -3924,7 +3920,7 @@ end
 function Child.start(argv: {string}, opts: Options): (Handle) | (nil, Failure)
   validate(argv, opts)
   local started, why = start(argv, opts)
-  if started == nil then return nil, failure_of(why) end
+  if started == nil then return nil, child_failure(why) end
   return started
 end
 
@@ -4105,7 +4101,7 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
     error("child: a pty's rows and columns are each in 0..65535", 2)
   end
   local made, why = sys.openpty()
-  if made == nil then return nil, failure_of("child: pty: " .. why) end
+  if made == nil then return nil, child_failure("child: pty: " .. why) end
   -- Closes both ends where the start raises, or fails; the slave on any
   -- return, the master unless the caller is to have it.
   local holding <close>: PtyHolder = { master = made.master, slave = made.slave, keep = false, keep_slave = false }
@@ -4113,18 +4109,18 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
     local sized, size_why = sys.setwinsize(made.master, rows, columns)
     -- TODO: test this branch once the checked core has a fault point that
     -- makes TIOCSWINSZ fail on a fresh master, or a platform refuses it.
-    if not sized then return nil, failure_of("child: pty size: " .. size_why) end
+    if not sized then return nil, child_failure("child: pty size: " .. size_why) end
   end
   -- Darwin's start opens the slave by name to make it the controlling
   -- terminal, and its profile grants that path; Linux has no use for it.
   local slave_path: string?
   if streams[0] == true and holds_by_seatbelt() then
     local found, name_why = sys.ttyname(made.slave)
-    if found == nil then return nil, failure_of("child: pty: " .. name_why) end
+    if found == nil then return nil, child_failure("child: pty: " .. name_why) end
     slave_path = found
   end
   local started, trouble = start(argv, opts, { slave = made.slave, streams = streams, name = slave_path })
-  if started == nil then return nil, failure_of(trouble) end
+  if started == nil then return nil, child_failure(trouble) end
   holding.keep = true
   holding.keep_slave = pty.keep_slave == true
   return { child = started, master = made.master, slave = if holding.keep_slave then made.slave else -1 end }
@@ -4157,7 +4153,7 @@ function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (ni
         local _, _ = end_child(h)
         return h
       end
-      if trouble ~= "" then return nil, failure_of(trouble) end
+      if trouble ~= "" then return nil, child_failure(trouble) end
       if overdue(h) then
         local _, _ = end_child(h)
         return h
@@ -4170,7 +4166,7 @@ function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (ni
     local left = slice(soonest, handles)
     if left ~= nil then
       local _, cancelled = pump(watching(handles), left, true)
-      if cancelled ~= "" then return nil, failure_of(cancelled) end
+      if cancelled ~= "" then return nil, child_failure(cancelled) end
     elseif deadline ~= nil and now() >= deadline then
       return nil, Failure.timeout(Poll.TIMEOUT)
     end
@@ -4287,11 +4283,11 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
     if waited ~= nil and waited.kind == "cancelled" then
       return nil, Failure.cancelled(cleanup_trouble)
     end
-    return nil, failure_of(cleanup_trouble)
+    return nil, child_failure(cleanup_trouble)
   end
   if r then return r end
   if waited ~= nil then return nil, waited end
-  return nil, failure_of(start_trouble)
+  return nil, child_failure(start_trouble)
 end
 
 --- Runs a program -- one executable path -- to completion and returns its

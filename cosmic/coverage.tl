@@ -45,9 +45,7 @@ end
 --- The open window's session, nil while none is open.
 --- What a function returns for a failure of this module: nil and a Failure of `why`
 --- under the module's name.
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("coverage: " .. why)
-end
+local refuse <const> = Failure.refuser("coverage")
 
 local record Window
   mut session?: Coverage.Session

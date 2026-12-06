@@ -91,9 +91,7 @@ end
 --- makes the directory, so its path is known only after the profile.
 local TMP_PARAMETER <const> = "TMP"
 
-local function refuse(why: string): nil, Failure
-  return nil, Failure.new("seatbelt: " .. why)
-end
+local refuse <const> = Failure.refuser("seatbelt")
 
 --- An absolute, normalized path, not SBPL text. Quotes, parentheses and
 --- newlines are safe in parameters; a NUL cannot cross the C API.

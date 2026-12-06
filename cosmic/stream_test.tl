@@ -28,15 +28,6 @@ local function line_of(lines: Stream.Lines): string
   return line
 end
 
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
-
 --- A plain-table stand-in for a [`cosmic.compress`] codec.
 local record Fake is Stream.Transform
   pending: function(Fake): boolean
@@ -648,7 +639,9 @@ local class Recorded is Stream.Writer
 
   function write(self, data: string): (true) | (nil, Failure)
     local limit = self.limit
-    if limit ~= nil and #self.got + #data >= limit then return nil, failure_of("sink full") end
+    if limit ~= nil and #self.got + #data >= limit then
+      return nil, Failure.of_words("sink full")
+    end
     self.got = self.got .. data
     return true
   end
@@ -1066,7 +1059,7 @@ local class Paused is Stream.Reader
     self.at = self.at + 1
     local chunk = self.chunks[self.at]
     if chunk == nil then return false end
-    if chunk == "" then return nil, failure_of(self.why) end
+    if chunk == "" then return nil, Failure.of_words(self.why) end
     return chunk
   end
 
@@ -1277,7 +1270,7 @@ local class Failing is Stream.Writer
 
   function write(self, _data: string): (true) | (nil, Failure)
     self.writes = self.writes + 1
-    if self.writes >= self.fails_at then return nil, failure_of("disk full") end
+    if self.writes >= self.fails_at then return nil, Failure.of_words("disk full") end
     return true
   end
 
