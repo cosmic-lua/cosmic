@@ -499,6 +499,30 @@ static const char *load_roots (lua_State *L) {
 
 static int verify_peer (int ok, X509_STORE_CTX *ctx);
 
+/* The signature algorithms a handshake signs with and verifies a
+ * peer's with: AWS-LC's defaults less SHA-1 (rsa_pkcs1_sha1,
+ * ecdsa_sha1), whose collisions are practical, in AWS-LC's order. Only
+ * TLS 1.2 would agree on SHA-1; TLS 1.3 never does. ML-DSA is selectable
+ * in TLS 1.3 alone. Ed25519 is signed with but, as AWS-LC's default,
+ * not verified: no carried root issues it. */
+static const uint16_t sign_algorithms[] = {
+  SSL_SIGN_ED25519,
+  SSL_SIGN_ECDSA_SECP256R1_SHA256, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+  SSL_SIGN_RSA_PKCS1_SHA256, SSL_SIGN_ECDSA_SECP384R1_SHA384,
+  SSL_SIGN_RSA_PSS_RSAE_SHA384, SSL_SIGN_RSA_PKCS1_SHA384,
+  SSL_SIGN_ECDSA_SECP521R1_SHA512, SSL_SIGN_RSA_PSS_RSAE_SHA512,
+  SSL_SIGN_RSA_PKCS1_SHA512, SSL_SIGN_MLDSA44, SSL_SIGN_MLDSA65,
+  SSL_SIGN_MLDSA87,
+};
+static const uint16_t verify_algorithms[] = {
+  SSL_SIGN_ECDSA_SECP256R1_SHA256, SSL_SIGN_RSA_PSS_RSAE_SHA256,
+  SSL_SIGN_RSA_PKCS1_SHA256, SSL_SIGN_ECDSA_SECP384R1_SHA384,
+  SSL_SIGN_RSA_PSS_RSAE_SHA384, SSL_SIGN_RSA_PKCS1_SHA384,
+  SSL_SIGN_ECDSA_SECP521R1_SHA512, SSL_SIGN_RSA_PSS_RSAE_SHA512,
+  SSL_SIGN_RSA_PKCS1_SHA512, SSL_SIGN_MLDSA44, SSL_SIGN_MLDSA65,
+  SSL_SIGN_MLDSA87,
+};
+
 bool cosmic_tls_policy (SSL_CTX *ctx, bool classical) {
   SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
   return SSL_CTX_set_min_proto_version(
@@ -507,7 +531,13 @@ bool cosmic_tls_policy (SSL_CTX *ctx, bool classical) {
          SSL_CTX_set1_groups_list(ctx, classical ? COSMIC_TLS_GROUPS
                                                  : COSMIC_TLS_HYBRID_GROUPS) == 1 &&
          SSL_CTX_set_ciphersuites(ctx, COSMIC_TLS13_CIPHERS) == 1 &&
-         SSL_CTX_set_strict_cipher_list(ctx, COSMIC_TLS12_CIPHERS) == 1;
+         SSL_CTX_set_strict_cipher_list(ctx, COSMIC_TLS12_CIPHERS) == 1 &&
+         SSL_CTX_set_signing_algorithm_prefs(
+             ctx, sign_algorithms,
+             sizeof sign_algorithms / sizeof sign_algorithms[0]) == 1 &&
+         SSL_CTX_set_verify_algorithm_prefs(
+             ctx, verify_algorithms,
+             sizeof verify_algorithms / sizeof verify_algorithms[0]) == 1;
 }
 
 bool cosmic_tls_refused_classical (const char *words) {

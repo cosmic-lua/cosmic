@@ -252,7 +252,7 @@ local function server_hello(hello: string, version: integer, forced?: integer): 
     offered[string.unpack(">I2", hello, i)] = true
   end
   local suite = forced or 0
-  for _, ecdhe in ipairs({ 0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8 }) do
+  for _, ecdhe in ipairs({ 0xC02C, 0xC030, 0xCCA9, 0xCCA8 }) do
     if suite == 0 and offered[ecdhe] == true then suite = ecdhe end
   end
   assert(suite ~= 0, "the client offers no ECDHE suite")
@@ -332,7 +332,7 @@ end
   local conn <close> = assert(server:accept())
   local hello = tls_record(conn, "")
   assert(hello:byte(1) == 0x16 and hello:byte(6) == 1, "not a ClientHello")
-  assert(conn:write(server_hello(hello, 0x0303, 0xC02B)))
+  assert(conn:write(server_hello(hello, 0x0303, 0xC02C)))
   conn:set_timeout(Clock.seconds(5))
   local _, _ = conn:read()
   local _, _ = conn:close()

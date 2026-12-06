@@ -16,7 +16,7 @@ Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
 --- A TLS 1.2 server's first flight, which a client takes only where it
 --- is `classical`, as a script can send it: a
---- ServerHello choosing ECDHE-RSA with AES-128-GCM, then its
+--- ServerHello choosing ECDHE-RSA with AES-256-GCM, then its
 --- Certificate message holding `der` alone. The client verifies the
 --- certificate the moment it reads the message, so nothing more of the
 --- handshake is needed to see what it made of it.
@@ -24,7 +24,7 @@ local function first_flight(der: string): string
   local function message(kind: integer, body: string): string
     return string.char(kind) .. string.pack(">I3", #body) .. body
   end
-  local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\47" .. "\0")
+  local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\48" .. "\0")
   local certificate = message(11, string.pack(">I3", #der + 3) .. string.pack(">I3", #der) .. der)
   local records = hello .. certificate
   return "\22\3\3" .. string.pack(">I2", #records) .. records

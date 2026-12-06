@@ -1174,7 +1174,7 @@ return function(): integer
   local found = assert(assert(databases[#databases]):rows(
     "SELECT der FROM ca_roots WHERE label = 'Telia RSA TLS Root CA v3'"))
   local der = assert(found[1]):blob(1)
-  local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\47" .. "\0")
+  local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\48" .. "\0")
   local certificate = message(11, string.pack(">I3", #der + 3) .. string.pack(">I3", #der) .. der)
   local records = hello .. certificate
   local flight = "\22\3\3" .. string.pack(">I2", #records) .. records
