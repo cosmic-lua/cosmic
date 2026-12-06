@@ -3065,6 +3065,15 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local sockets: mut {string} = {}
   if unix then sockets[#sockets + 1] = "unix" end
   if inet or online then sockets[#sockets + 1] = "inet" end
+  -- A network namespace of its own with loopback is told by the one it is not, this process's, and the addresses
+  -- it gives: the child's own [`Sandbox.restrict`] compares them with its own before it leaves sockets to this hold.
+  local looped = Rules.loopback(merged)
+  if #looped > 0 then
+    local outside, _ = sys.readlink("/proc/self/ns/net")
+    if outside ~= nil then
+      env["COSMIC_SANDBOX_OUTSIDE_NET"] = outside .. " " .. table.concat(looped, " ")
+    end
+  end
   -- Under `nest` no ruleset holds the paths: the kernel refuses a mount to
   -- a process Landlock holds, so the root, which only the grants are bound
   -- into, does ([`nest_unheld`]).

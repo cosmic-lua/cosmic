@@ -417,3 +417,21 @@ local function test_a_policy_is_merged_first_so_profiles_resolve()
   local said = Restrict.in_child(restricted("{ grants = { { profile = \"system\" } } }", ""))
   assert(said.lines["restrict"] == "true ", said.raw)
 end
+
+--- A process that shares the network namespace its start named is refused a loopback grant: it would leave sockets
+--- to a hold that does not isolate them.
+local function test_a_loopback_grant_is_refused_in_the_starts_own_network_namespace()
+  local own = assert(sys.readlink("/proc/self/ns/net"))
+  local said = Restrict.in_child(restricted([[{ grants = { { loopback = "127.0.0.1" } } }]], ""),
+    { env = { COSMIC_SANDBOX_OUTSIDE_NET = own .. " 127.0.0.1" } })
+  assert(assert(said.lines["restrict"]):find("^nil") and said.raw:find("it shares the network namespace of the " ..
+      "start that held it", 1, true) ~= nil, said.raw)
+end
+
+--- With no start to name the namespace it is not in, a loopback grant is refused.
+local function test_a_loopback_grant_is_refused_where_no_start_named_a_namespace()
+  local said = Restrict.in_child(restricted([[{ grants = { { loopback = "127.0.0.1" } } }]], ""),
+    { env = { COSMIC_SANDBOX_OUTSIDE_NET = "" } })
+  assert(assert(said.lines["restrict"]):find("^nil") and said.raw:find("no start named the network namespace", 1,
+    true) ~= nil, said.raw)
+end
