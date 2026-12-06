@@ -18,8 +18,9 @@ enum cosmic_userns {
   COSMIC_USERNS_UNKNOWN,
 };
 
-/* The state `map` says, the first line of /proc/self/uid_map, or NULL
- * where it could not be read. */
+/* The state `map` says, /proc/self/uid_map's text, or NULL where it could
+ * not be read: the first namespace alone maps every id to itself, in one
+ * line `0 0 4294967295`. */
 enum cosmic_userns cosmic_userns_of_map (const char *map);
 
 /* Whether a 0555 entry owned by `owner` in a leaf owned by `leaf_owner` is

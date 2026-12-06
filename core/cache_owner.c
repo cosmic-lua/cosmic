@@ -10,7 +10,7 @@ enum cosmic_userns cosmic_userns_of_map (const char *map) {
   char extra;
   if (sscanf(map, " %lu %lu %lu %c", &inside, &outside, &count, &extra) != 3)
     return COSMIC_USERNS_YES;
-  return (inside == 0 && outside == 0)
+  return (inside == 0 && outside == 0 && count == 4294967295UL)
              ? COSMIC_USERNS_NO
              : COSMIC_USERNS_YES;
 }

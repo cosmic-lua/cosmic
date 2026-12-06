@@ -20,6 +20,8 @@ int main (void) {
   expect(cosmic_userns_of_map("      1000       1000          1") == COSMIC_USERNS_YES, true, "a namespace of one id");
   expect(cosmic_userns_of_map("         0       1000          1") == COSMIC_USERNS_YES, true, "a mapped root");
   expect(cosmic_userns_of_map("0 0 1 2") == COSMIC_USERNS_YES, true, "a line not of three numbers");
+  expect(cosmic_userns_of_map("         0          0       1000") == COSMIC_USERNS_YES, true, "root mapped to itself, not every id");
+  expect(cosmic_userns_of_map("0 0 4294967295\n") == COSMIC_USERNS_NO, true, "the first namespace, its newline read");
   expect(cosmic_userns_of_map(NULL) == COSMIC_USERNS_UNKNOWN, true, "an unreadable map");
 
   /* Root's copy in root's leaf: the shared cores of a root caller. */
