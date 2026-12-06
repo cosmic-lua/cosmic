@@ -335,12 +335,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return true, ""
   end
 
-  local ok, why = Sse.read(function(): (string | false) | (nil, Failure)
-    local chunk, read_why = read()
-    if chunk ~= nil then return chunk end
-    if read_why == "" then return false end
-    return nil, Failure.new(read_why)
-  end, function(data: string): (boolean) | (nil, Failure)
+  local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
     local fine, act_why = act(data)
     if not fine then return nil, Failure.new(act_why) end
     return not done

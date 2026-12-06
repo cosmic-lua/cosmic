@@ -93,26 +93,26 @@ local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
+local type Failure = require("cosmic.failure")
+local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Prompt = require("cosmic.agent.prompt")
 local Provider = require("cosmic.agent.provider")
 local Tools = require("cosmic.agent.tools")
 
 local record Agent
-  --- An open reply: its status and headers, and its body read a piece at a time.
+  --- An open reply: its status and headers, and its body, which the agent reads to its end and closes.
   record Reply
     --- The HTTP status.
     status: integer
     --- The reply's headers, by lowercase name.
     headers: {string: string}
-    --- The next bytes of the body: nil and "" at its end, nil and why where it failed.
-    read: function(): string?, string
-    --- Ends the reply, its connection given back.
-    close: function()
+    --- The body: an [`Http.Response`] itself, or [`Stream.from_string`] in a test.
+    body: Stream.Reader
   end
 
   --- Opens one request: Http.open's work, so a test can stand in.
-  type Send = function(url: string, opts: Http.OpenOptions): Reply?, string
+  type Send = function(url: string, opts: Http.OpenOptions): (Reply) | (nil, Failure)
 
   --- The most one turn ([`Agent.Session.prompt`], or `resume`) may
   --- spend: each field nil for no limit. The first limit reached ends the
@@ -811,19 +811,10 @@ local function count_of(v?: Json.Value): integer?
 end
 
 --- Opens a request with Http.open.
-local function open(url: string, opts: Http.OpenOptions): Agent.Reply?, string
+local function open(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
   local res, why = Http.open(url, opts)
-  if res == nil then return nil, tostring(why) end
-  return {
-    status = res.status, headers = res.headers,
-    read = function(): string?, string
-      local piece, failed = res:read()
-      if piece == nil then return nil, tostring(failed) end
-      if piece == false then return nil, "" end
-      return piece, ""
-    end,
-    close = function() local _, _ = res:close() end,
-  }, ""
+  if res == nil then return nil, why end
+  return { status = res.status, headers = res.headers, body = res }
 end
 
 --- Fills in `r` with what `reply` says it used, and what that cost.
@@ -912,17 +903,12 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
     timeout_ns = Http.FOREVER, low_speed_bytes = 1, low_speed_ns = Clock.minutes(2),
     connect_timeout_ns = Clock.seconds(30),
     retry = { attempts = 4, statuses = { 429, 500, 502, 503, 504, 529 } } })
-  if got == nil then return failed(send_why) end
+  if got == nil then return failed(tostring(send_why)) end
   r.status, r.headers, r.request_id = got.status, kept_headers(got.headers), got.headers["request-id"]
+  local reader = got.body
   if got.status ~= 200 then
-    local parts: mut {string} = {}
-    while true do
-      local chunk, _ = got.read()
-      if chunk == nil then break end
-      parts[#parts + 1] = chunk
-    end
-    got.close()
-    local said = table.concat(parts)
+    local said = Stream.read_all(reader) or ""
+    local _, _ = reader:close()
     -- An id the API will not diagnose against (another model's, or one
     -- gone) is no reason to fail: the request goes again naming none.
     local named = s.last_reply
@@ -935,14 +921,9 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
     return failed(provider.explain(got.status, said))
   end
   if warming ~= nil then
-    local parts: mut {string} = {}
-    while true do
-      local chunk, _ = got.read()
-      if chunk == nil then break end
-      parts[#parts + 1] = chunk
-    end
-    got.close()
-    local said = table.concat(parts)
+    local said, read_why = Stream.read_all(reader)
+    local _, _ = reader:close()
+    if said == nil then return failed("the reply could not be read: " .. tostring(read_why)) end
     r.reply = said
     local reply, bad = Json.decode_object(said)
     if reply == nil then return failed("the reply is not a JSON object: " .. tostring(bad)) end
@@ -956,11 +937,11 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   end
   -- What came, kept as it came where it cannot be put back together.
   local raw: mut {string} = {}
-  local function read(): string?, string
-    local chunk, read_why = got.read()
+  local function read(): (string | false) | (nil, Failure)
+    local chunk, read_why = reader:read()
     if chunk == nil then return nil, read_why end
-    raw[#raw + 1] = chunk
-    return chunk, ""
+    if chunk ~= false then raw[#raw + 1] = chunk end
+    return chunk
   end
   local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
@@ -969,7 +950,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
       tell(s, { kind = "delta", text = words, index = piece.index })
     end
   end)
-  got.close()
+  local _, _ = reader:close()
   if reply == nil then
     r.reply = table.concat(raw)
     return failed(stream_why)
