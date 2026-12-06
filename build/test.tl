@@ -3441,7 +3441,7 @@ local function make_recording(ctx: Run)
     closures = {}, tree_names = {}, effective = {},
     stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
     store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
-    sealed_written = 0, sealed_bytes = 0, sealed_ns = 0,
+    sealed_written = 0, sealed_bytes = 0, sealed_ns = 0, sealed_reused = 0, sealed_reused_bytes = 0,
     written = 0, written_bytes = 0, writing_ns = 0,
     rerun_prefix = (if sandbox_mode == "on" then (test_sandbox.switch .. "=1 ") elseif
       sandbox_mode == "off" then (test_sandbox.switch .. "=0 ") else "" end),
@@ -3943,6 +3943,10 @@ local function settle(ctx: Run)
     log:say(string.format("%s%s written (%s) in %.1f ms", ctx.keying,
       plural.count(rec.sealed_written, "sealed database"), plural.count(rec.sealed_bytes, "byte"),
       rec.sealed_ns / 1e6))
+  end
+  if rec.sealed_reused > 0 then
+    log:say(string.format("%s%s copied from those kept (%s)", ctx.keying,
+      plural.count(rec.sealed_reused, "sealed database"), plural.count(rec.sealed_reused_bytes, "byte")))
   end
   ctx.total = tally.ran + tally.cached + tally.na
 
