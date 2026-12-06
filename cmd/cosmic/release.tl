@@ -245,12 +245,13 @@ function verb.pin_text(tag: string, commit: string, digest: string): string
   return commit .. "\n" .. binary_url(tag) .. "\n" .. digest .. "\n"
 end
 
---- The release `r` names, or nil when it is not a published prerelease
+--- The release `r` names, or nil when it is not a published release
 --- holding the three assets and no others, as ci/prerelease.tl
---- publishes one.
+--- publishes one. It may be a prerelease or no longer one: promote.yml
+--- makes the newest the latest release each week (ci/release_promote.tl).
 local function usable(r: ApiRelease): verb.Release?
   local published = r.published_at
-  if r.draft or not r.prerelease or published == nil or #r.assets ~= #required_assets then
+  if r.draft or published == nil or #r.assets ~= #required_assets then
     return nil
   end
   local commit = tag_commit(r.tag_name)

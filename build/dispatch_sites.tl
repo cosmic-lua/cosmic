@@ -77,14 +77,27 @@ local sites: {string:dispatch_sites.Site} = {
   -- `osxsave`, `xcr0_ymm`, `xcr0_zmm`) before it keeps an AVX bit; it
   -- stores every bit it keeps in OPENSSL_ia32cap_P, which the assembly
   -- reads. The OPENSSL_ia32cap variable that would mask those bits is not
-  -- read (patch/aws-lc/), nor is OPENSSL_armcap on Arm.
+  -- read (patch/aws-lc/), nor is OPENSSL_armcap on Arm. It also stores
+  -- two bits no feature name above holds: the vendor (reserved bit 30,
+  -- set for GenuineIntel: `genuine_intel`), which its SHA-1 and SHA-256
+  -- AVX code, the AES-CBC-HMAC C and the AES-CBC-SHA1 assembly take, and cpuid's XSAVE
+  -- (`xsave`), without which it drops ADX and which
+  -- CRYPTO_cpu_perf_is_like_silvermont reads for ChaCha20. It clears
+  -- XSAVE on Knights Landing and Knights Mill by model, and RDRAND on
+  -- some AMD models; neither is keyed (no CI host is either, and RDRAND
+  -- only feeds the generator). The assembly reads OPENSSL_ia32cap_P
+  -- itself in six files (aesni, x86_64-mont5, p256, chacha20_poly1305,
+  -- aesni-sha1, aesni-sha256), and tests only these bits: AVX, AMD's XOP
+  -- (always cleared), BMI1, AVX2, BMI2, ADX and SHA-NI, and the vendor.
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_intel.c"] = { lines = "a4699dca49e28159", reads = { x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512bw", "avx512cd", "avx512dq",
-    "avx512f", "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "osxsave", "pclmulqdq", "sha_ni", "sse4_1", "ssse3",
-    "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm" } } },
-  -- Its accessors (CRYPTO_is_AESNI_capable and the like) name the bits.
+    "avx512f", "avx512ifma", "avx512vl", "bmi1", "bmi2", "genuine_intel", "movbe", "osxsave", "pclmulqdq", "sha_ni",
+    "sse4_1", "ssse3", "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm", "xsave" } } },
+  -- Its accessors (CRYPTO_is_AESNI_capable and the like) name the bits,
+  -- CRYPTO_is_intel_cpu the vendor and CRYPTO_cpu_perf_is_like_silvermont
+  -- XSAVE.
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/internal.h"] = { lines = "24d5860ac85709ac", reads = { x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512bw", "avx512cd", "avx512f",
-    "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes",
-    "vpclmulqdq" },
+    "avx512ifma", "avx512vl", "bmi1", "bmi2", "genuine_intel", "movbe", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes",
+    "vpclmulqdq", "xsave" },
     aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
   -- The Arm detectors: HWCAP and HWCAP2 on Linux and the BSDs, sysctl on
   -- Apple's, Windows' own call and QNX's. None is run for a core that
@@ -154,9 +167,9 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "be3b2d5473f3fd76", reads = {} },
-  ["core/syscalls.h"] = { lines = "1d8faeee072d437f", reads = {} },
-  ["core/cpu_features_test.tl"] = { lines = "7eba1f2265c5c868", reads = {} },
+  ["core/syscalls.c"] = { lines = "57d2de372eb72c24", reads = {} },
+  ["core/syscalls.h"] = { lines = "18d56425eeff7af7", reads = {} },
+  ["core/cpu_features_test.tl"] = { lines = "17a552f0f9cb7cb8", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
   -- forms) and AVX encodings, by cpuid leaf 7, where cpuid leaf 1's
   -- OSXSAVE and xgetbv's XCR0 say the system saves that state

@@ -163,3 +163,21 @@ local function test_held_paths_are_counted_as_the_start_counts_them(tmp: string)
   local over: Sandbox.Policy = { grants = many(most - 1), setup = { database = { path = database } } }
   assert(test_policy.held(over):find("past the most", 1, true) ~= nil)
 end
+
+--- The checks of a policy merged once say what the checks that merge it themselves say: the runner merges a worker's
+--- policy once for both ([`build.test_key`]'s `police`).
+local function test_the_checks_of_a_merged_policy_are_those_of_the_policy()
+  local function many(count: integer): {Sandbox.Grant}
+    local grants: mut {Sandbox.Grant} = { { path = "/tree/run", letters = "rx" } }
+    for i = 2, count do
+      grants[#grants + 1] = { path = "/tree/f" .. tostring(i), letters = "r" }
+    end
+    return grants
+  end
+  local policies: {Sandbox.Policy} = { { grants = many(3) }, { isolate = { "file" }, grants = many(confine.unveil_max) },
+    { grants = many(confine.unveil_max + 1), setup = { tmp = true } } }
+  for _, policy in ipairs(policies) do
+    local merged = assert(Sandbox.union(policy))
+    assert(test_policy.held_merged(merged) == test_policy.held(policy))
+  end
+end

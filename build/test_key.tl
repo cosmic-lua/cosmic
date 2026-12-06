@@ -41,7 +41,7 @@ local Fs = require("cosmic.fs")
 local fanout = require("build.compile_fanout")
 local build_paths = require("build.paths")
 local Proc = require("cosmic.proc")
-local type Sandbox = require("cosmic.sandbox")
+local Sandbox = require("cosmic.sandbox")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
@@ -370,7 +370,8 @@ local harness_own <const>: {string} = { "build.test_sandbox", "build.test_policy
 --- paths among them) and `check`, which cosmic.sandbox exports under its
 --- own name, and cosmic.sandbox's `loaders`, `reach` and `user_id`, decide
 --- what a worker started under a policy may reach, and
---- [`test_policy.held`] merges a policy through them. Their other requires
+--- the runner merges a worker's policy through them (`police`, for
+--- [`test_policy.held_merged`] and [`test_hold.of_merged`]). Their other requires
 --- are not walked, and none of those decides a grant: cosmic.sandbox.seatbelt
 --- compiles a profile only on macOS, where no worker is sandboxed, so it
 --- is not held (build/harness_epoch_test.tl's `unheld_split` says so too).
@@ -3420,16 +3421,17 @@ local function police(s: Starting): Prepared?
   local sealed = s.sealed
   made.setup = { tmp = (made.setup or {}).tmp, database = if sealed ~= nil then { path = sealed } else nil end } -- checked: field_fixed
   s.policy = made
-  local held = test_policy.held(made)
+  -- Merged once for both checks: a merge is most of what they cost, about 1 ms a worker.
+  local merged, merge_trouble = Sandbox.union(made)
+  if merged == nil then
+    return cannot("its sandbox " .. tostring(merge_trouble), false, nil)
+  end
+  local held = test_policy.held_merged(merged)
   if held ~= "" then
     return cannot("its sandbox " .. held, false, nil)
   end
   if s.hold == "forbid" then
-    local hold, hold_trouble = test_hold.of(made)
-    if hold == nil then
-      return cannot(hold_trouble, true, nil)
-    end
-    local hold_text, text_trouble = test_hold.encode(hold)
+    local hold_text, text_trouble = test_hold.encode(test_hold.of_merged(merged))
     if hold_text == nil then
       return cannot(text_trouble, true, nil)
     end

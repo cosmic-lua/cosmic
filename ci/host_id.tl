@@ -87,7 +87,8 @@ local record HostId
   --- /proc/cpuinfo lists them under ("flags" on x86, "Features" on arm),
   --- each once, in byte order, less those a core on this machine chooses
   --- no code by (`keep`), with the vector state the system saves on x86
-  --- (`osxsave`, `xcr0_ymm`, `xcr0_zmm`) as Linux's flags imply it -- on macOS, where there is no /proc, those of
+  --- (`osxsave`, `xcr0_ymm`, `xcr0_zmm`) as Linux's flags imply it, and
+  --- `genuine_intel` where its vendor_id is GenuineIntel -- on macOS, where there is no /proc, those of
   --- core/syscalls.c's `cpu_features` that sysctl prints 1 for
   --- (`darwin_features`). On Linux the key asks the processor itself
   --- (cpuid, the auxiliary vector) where this reads /proc/cpuinfo: the
@@ -115,8 +116,8 @@ end
 -- machine no audit has read keeps every feature (nil).
 local keep: {string:{string}} = {
   x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512_vnni", "avx512_vpopcntdq", "avx512bw",
-    "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "movbe", "osxsave",
-    "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm" },
+    "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "genuine_intel", "movbe",
+    "osxsave", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm", "xsave" },
   aarch64 = { "aes", "asimd", "crc32", "pmull", "sha1", "sha2", "sha3", "sha512" },
 }
 
@@ -147,6 +148,13 @@ local darwin_system <const> = "/System/Library/CoreServices/SystemVersion.plist"
 -- registers (XCR0's bits 1 and 2, and 1, 2 and 5 to 7).
 local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
+-- The name core/syscalls.c's `cpu_features` gives an Intel processor
+-- (cpuid's vendor "GenuineIntel"), which AWS-LC chooses code by and
+-- /proc/cpuinfo writes on its vendor_id line, not among the flags.
+local function intel(text: string): boolean
+  return ("\n" .. text):find("\nvendor_id%s*:%s*GenuineIntel") ~= nil
+end
+
 --- `text` without the line breaks that end it, as a shell's command
 --- substitution leaves it.
 local function chomp(text: string): string
@@ -173,11 +181,13 @@ function HostId.cpu_flags(facts: HostId.Facts): {string}
       if chomp(facts.sysctl(feature.sysctl) or "") == "1" then found[#found + 1] = feature.name end
     end
   else
-    for _, flag in ipairs(listed(facts.read("/proc/cpuinfo") or "")) do
+    local cpuinfo = facts.read("/proc/cpuinfo") or ""
+    for _, flag in ipairs(listed(cpuinfo)) do
       found[#found + 1] = flag
       local state = if facts.machine == "x86_64" then saved_state[flag] else nil end
       if state ~= nil then found[#found + 1] = state end
     end
+    if facts.machine == "x86_64" and intel(cpuinfo) then found[#found + 1] = "genuine_intel" end
   end
   table.sort(found)
   local wanted: {string:boolean}?

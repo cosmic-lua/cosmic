@@ -1,0 +1,68 @@
+# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "promote release",
+
+  # Each Monday, makes the newest <YYYYMMDD>-<commit> prerelease that
+  # prerelease.yml published (from a green full run of main) the
+  # repository's latest release, so `releases/latest` follows main
+  # weekly (ci/release_promote.tl). A release still being uploaded (a draft)
+  # is passed over, and where the newest release is already no
+  # prerelease, nothing is done. A manual run promotes the same one, or
+  # with `dry_run` only says which.
+  "on": {
+    # 15:17 UTC: 07:17 Monday in America/Los_Angeles in winter (PST),
+    # 08:17 in summer (PDT). GitHub may start a scheduled run late.
+    schedule: [
+      {cron: "17 15 * * 1"},
+    ],
+    workflow_dispatch: {
+      inputs: {
+        dry_run: {
+          description: "say which release would be promoted, and edit nothing",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  jobs: {
+    promote: {
+      # Main's copy alone holds the write token: a manual run of another
+      # branch would run that branch's ci/ with it.
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main'",
+      # To edit a release; nothing else.
+      permissions: {contents: "write"},
+      concurrency: {group: "promote-release", "cancel-in-progress": false},
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      steps: [
+        {
+          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          with: {
+            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout-cone-mode": false,
+            "persist-credentials": false,
+          },
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "promote the newest prerelease to the latest release",
+          "working-directory": "ci",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            REPOSITORY: "${{ github.repository }}",
+            DRY_RUN: "${{ inputs.dry_run == true }}",
+          },
+          run: "cosmic-ci release-promote",
+        },
+      ],
+    },
+  },
+}

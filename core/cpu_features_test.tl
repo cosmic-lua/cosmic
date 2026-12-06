@@ -21,8 +21,8 @@ local KNOWN_FEATURES <const>: {string:{string:boolean}} = {
   x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
     avx512_vnni = true, avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512dq = true,
     avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
-    osxsave = true, pclmulqdq = true, sha_ni = true, sse4_1 = true, ssse3 = true, vaes = true, vpclmulqdq = true,
-    xcr0_ymm = true, xcr0_zmm = true },
+    genuine_intel = true, osxsave = true, pclmulqdq = true, sha_ni = true, sse4_1 = true, ssse3 = true, vaes = true,
+    vpclmulqdq = true, xcr0_ymm = true, xcr0_zmm = true, xsave = true },
   aarch64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
     sha3 = true, sha512 = true },
   arm64 = { aes = true, asimd = true, crc32 = true, pmull = true, sha1 = true, sha2 = true,
@@ -44,7 +44,8 @@ end
 --- can return for its machine, once and in byte order, as
 --- /proc/cpuinfo's "flags" or "Features" does where the worker has one
 --- to read (its own procfs, a sandbox's, has none), with the saved state
---- those flags imply on x86 (`SAVED_STATE`).
+--- those flags imply on x86 (`SAVED_STATE`), and `genuine_intel` where
+--- its vendor_id line says GenuineIntel.
 local function test_cpu_features_are_named_as_proc_cpuinfo_names_them()
   local names = assert(sys.uname())
   local known = KNOWN_FEATURES[names.machine] or {}
@@ -64,6 +65,9 @@ local function test_cpu_features_are_named_as_proc_cpuinfo_names_them()
       local state = if names.machine == "x86_64" then SAVED_STATE[flag] else nil end
       if state ~= nil then listed[state] = true end
     end
+  end
+  if names.machine == "x86_64" and ("\n" .. cpuinfo):find("\nvendor_id%s*:%s*GenuineIntel") ~= nil then
+    listed["genuine_intel"] = true
   end
   local expected: mut {string} = {}
   for name in pairs(known) do

@@ -93,8 +93,10 @@
 --- name: a snippet cannot make one with a config or a hook of its own.
 --- (git ignores an empty .git; a `git init` of your own finds it there; one
 --- run by a command under --sandbox write is refused, as any write of .git
---- is.) The empty .git stays after the run. Where the directory cannot be
---- written, none is made.
+--- is.) The run removes it at its end, where it is still empty and no
+--- other run in the directory still holds it, and so does `cosmic agent
+--- policy`; a .git that was there before is never removed. Where the
+--- directory cannot be written, none is made.
 ---
 --- The program that runs the agent is read and run: where the working
 --- directory holds it (./bin/cosmic), what holds it there (./bin) is
@@ -116,7 +118,9 @@
 --- and in a root of its own nothing outlives it.
 
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Sandbox = require("cosmic.sandbox")
+local sys = require("cosmic.sys")
 
 local record Policy
   --- What the user asked for.
@@ -182,6 +186,18 @@ local record Policy
     env: {string}
     --- What each MCP server it starts over stdio is held to.
     servers: {Sandbox.Policy}
+  end
+
+  --- The empty `.git` a run holds in a working directory that had none
+  --- ([`Policy.hold_git`]), until [`Policy.release_git`].
+  record Held
+    --- The descriptor of the lock that runs in one directory share
+    --- while each lasts.
+    lock: integer
+    --- The `.git` held, by its real name.
+    path: string
+    --- The file that says a run made that `.git`, beside the lock.
+    marker: string
   end
 end
 
@@ -422,7 +438,9 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     -- (a config with core.fsmonitor, a hook) sets what the next git
     -- run obeys. Where there is none, an empty directory holds the name:
     -- git ignores an empty .git, and a `git init` of the person's own
-    -- finds it there.
+    -- finds it there. A run holds it first ([`Policy.hold_git`]), so its
+    -- end can take it away; one made here alone, for a caller that held
+    -- none, stays.
     -- Where this process cannot make it (a read-only directory, a link
     -- that leads nowhere), a snippet, which is this user too, cannot either.
     local _made, _ = Fs.mkdirs(root .. "/.git", 0x1ed)
@@ -649,6 +667,76 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
     setup = { tmp = true, set_env = { COSMIC_AGENT_HELD = "1" } } })
   if session_policy == nil then return nil, tostring(why) end
   return session_policy, ""
+end
+
+-- How long a run waits for another run in the same directory to let its .git go, in ms.
+local GIT_WAIT_MS <const> = 10000
+
+--- Holds the name `.git` in `cwd` for one run under --sandbox write, as
+--- [`Policy.of`] does, but so that the run can take it away again: where
+--- there is none, an empty one is made, and [`Policy.release_git`] removes
+--- it at the run's end, when no other run in `cwd` still holds it and it
+--- is still empty. Runs in one directory share a lock in `locks` (a
+--- directory of the agent's own, which must be there), named by `cwd`'s
+--- real name, and a marker beside it says a run made the `.git`, so the
+--- last run to end removes it whichever run made it. A `.git` that was
+--- there before (a repository's, or an empty one of the person's own) is
+--- never removed. Nil and why where the lock cannot be had; then
+--- Policy.of makes the `.git` as before, and it stays.
+---
+---     local held = assert(Policy.hold_git("/work", "/data/agent"))
+---     -- ... the run, under Policy.of("/work", ...) ...
+---     Policy.release_git(held)
+function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
+  local root, root_why = Fs.absolute(cwd)
+  if root == nil then return nil, tostring(root_why) end
+  local base = locks .. "/git-" .. Hash.hex_sha256(root)
+  local lock_path, marker = base .. ".lock", base .. ".made"
+  local fd, open_why = sys.open(lock_path, sys.O_RDWR | sys.O_CREAT, 0x180)
+  if fd == nil then return nil, lock_path .. ": " .. tostring(open_why) end
+  -- Shared: other runs here go on; a run letting the .git go takes it alone, briefly.
+  local locked, lock_why = sys.flock(fd, "shared", GIT_WAIT_MS)
+  if not locked then
+    local _, _ = sys.close(fd)
+    return nil, lock_path .. ": " .. tostring(lock_why)
+  end
+  local path = root .. "/.git"
+  local status, _ = Fs.status(path)
+  if status ~= nil and not status.exists then
+    -- Where this process cannot make it (a read-only directory, a link
+    -- that leads nowhere), a snippet, which is this user too, cannot either.
+    local made, _ = Fs.mkdirs(path, 0x1ed)
+    if made then
+      local marked, mark_why = Fs.write(marker, root .. "\n")
+      if not marked then
+        -- Without the marker no run would remove it: take it back now.
+        local _, _ = sys.rmdir(path)
+        local _, _ = sys.close(fd)
+        return nil, marker .. ": " .. tostring(mark_why)
+      end
+    end
+  end
+  return { lock = fd, path = path, marker = marker }, ""
+end
+
+--- Lets go of the `.git` `held` holds ([`Policy.hold_git`]): where no
+--- other run in its directory holds it, a run made it and it is still
+--- empty, it is removed; one that now holds anything (a `git init` of the
+--- person's own) stays. The lock is let go either way. Nothing a run's
+--- sandbox started outlives the name: on Linux its root and pid namespace
+--- end with the run (and with the agent, by PR_SET_PDEATHSIG), and on
+--- macOS Seatbelt holds the cap by the path, which a removed `.git` keeps.
+function Policy.release_git(held: Policy.Held)
+  -- Alone, or not at all: another run here still needs the name held.
+  local alone, _ = sys.flock(held.lock, "exclusive", 0)
+  if alone and is_file(held.marker) then
+    -- rmdir refuses one that holds anything, so nothing of the person's goes.
+    local _, _ = sys.rmdir(held.path)
+    -- The marker stays only while an empty .git it names is still there.
+    local left, _ = Fs.list(held.path)
+    if left == nil or #left > 0 then local _, _ = Fs.remove(held.marker) end
+  end
+  local _, _ = sys.close(held.lock)
 end
 
 --- The bytes the files under `dir` hold, links not followed.

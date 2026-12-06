@@ -754,11 +754,15 @@ function Prerelease.publish(p: Prerelease.Publish): string
     release = assert(ids[1])
     verify_tag(p)
     local state = view(p, release)
-    assert(flag(state.prerelease, "prerelease"), tag .. " is no prerelease")
+    local prerelease = flag(state.prerelease, "prerelease")
     if not flag(state.draft, "draft") then
+      -- A published one may be no prerelease: promote.yml made it the
+      -- latest release (ci/release_promote.tl).
       verify_assets(p, release, digest, "published")
-      return "prerelease already published and verified: " .. tag
+      local was = if prerelease then "prerelease" else "promoted release" end
+      return was .. " already published and verified: " .. tag
     end
+    assert(prerelease, tag .. " is a draft and no prerelease")
   else
     if not ensure_tag(p) then
       return "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag, " ..
