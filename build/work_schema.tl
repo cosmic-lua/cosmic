@@ -397,9 +397,10 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `deflated` is the compressed text of a source, by the source's SHA-256
 --- and the core that compressed it, which [`build.writer`] puts in a
 --- projection beside it instead of compressing every source on each write.
---- `code_hashes` is the hash of a module's code text ([`build.code_text`]), by the source's SHA-256 and the lexer key
---- ([`build.identity`]'s `lexed_by`) of the tool whose lexer read it, which [`build.identity`] hashes into the tool's identities instead of lexing each
---- module on each build; it holds the running tool's rows alone.
+--- `code_hashes` is the hash of a module's code text ([`build.code_text`]), by the source's SHA-256 (a seed
+--- file's as `seed <hash>`) and the lexer key ([`build.identity`]'s `lexed_by`) of the tool whose lexer read it,
+--- which [`build.identity`] hashes into the tool's identities instead of lexing each module on each build; it holds
+--- the rows of the running tool's lexer key alone.
 --- `kept_bytecode` is a compile's bytecode alone, as `string.dump` wrote it,
 --- by the compile's key, which a projection's modules take theirs from.
 ---

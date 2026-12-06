@@ -37,6 +37,7 @@ local Driver = require("build.driver")
 local ParseDerive = require("build.parse_derive")
 local ErrorRender = require("build.error_render")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Lexer = require("lang.lexer")
 local LuaTail = require("build.lua_tail")
 local Node = require("build.syntax_node")
@@ -127,9 +128,9 @@ local record Pipeline
     --- The stub of each standard-library module of the tree that a project's checker would read in its place, as a source that
     --- stands for the module and its aliases, made when the first is judged.
     mut stubs: {string: Driver.Source}?
-    --- The stubs the stage derived of each standard-library module ([`build.syntax_derivation`]'s `stubs`), by module,
-    --- from what the working database keeps by source: what [`stubs_of`] would make of each, without parsing the library
-    --- again. Empty where none were read; a module missing here is parsed.
+    --- The stubs the stage derived of each standard-library module (the working database's `stubs` table), by the
+    --- SHA-256 of the source they were made from: what [`stubs_of`] would make of each, without parsing the library
+    --- again. Empty where none were read; a source whose hash is missing here is parsed.
     stored: mut {string: Stub.Made}
     --- The build that reads those stubs where it reads their sources, made when the first stub is judged.
     mut stubbed: Driver.Build?
@@ -450,7 +451,7 @@ function Pipeline.build(db: Sqlite.Handle, options: Pipeline.Options, refusal?: 
   -- Cosmic's own build judges each standard-library module's stub against a build of every other one's stub: the
   -- stage keeps each by source already, so the first module compiled does not parse the whole library again.
   if options.project ~= true then
-    local rows, _ = db:rows("SELECT i.path, s.text, s.pruned FROM inputs i JOIN stubs s ON s.source_hash = i.source_hash " ..
+    local rows, _ = db:rows("SELECT s.source_hash, s.text, s.pruned FROM inputs i JOIN stubs s ON s.source_hash = i.source_hash " ..
         "WHERE i.path GLOB 'cosmic.*' AND i.kind = 'module'")
     for _, row in ipairs(rows or {}) do
       built.stored[row:text(1)] = { text = row:text(2), pruned = row:integer(3) == 1 }
@@ -473,7 +474,8 @@ local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   if next(built.given) == nil then
     for _, source in ipairs(built.index.sources) do
       if built.index.by_module[source.module] == source and judges_stub(source.filename, source.module) then
-        local kept = built.stored[source.module]
+        -- Looked up by the hash of the text judged, so a stub is taken only for the very source it was made of.
+        local kept = if next(built.stored) ~= nil then built.stored[Hash.hex_sha256(source.text)] else nil end
         if kept ~= nil then
           if kept.pruned then texts[source.module] = kept.text end
         else

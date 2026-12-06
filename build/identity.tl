@@ -377,7 +377,7 @@ local function seed_paths(root: string): {string}?, string
 end
 
 --- The hash of a seed file's code text ([`build.code_text`]), kept in `code_hashes` by the hash of its bytes as hash_of
---- keeps a module's: a stage lexed the seed's 57 files each time, some half a second.
+--- keeps a module's: a stage lexed every seed file each time, some half a second.
 local function seed_code_hash(db: Database, bytes: string, path: string): string
   local by = identity.lexed_by()
   local key = "seed " .. Hash.hex_sha256(bytes)
