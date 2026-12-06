@@ -17,7 +17,7 @@ database file holds may not use some of them, so that reading a file does
 not run what its author chose:
 
 - `bytecode`, `tables_used`, `dbstat`, `csv`, cosmic's own functions but the [vector](#vector-search) ones,
-  `base64`, `base85`, `sha1_query`, `sha3_query` and `sqlite_log` are
+  `base64`, `base85`, `unsafe_sha1_query`, `sha3_query` and `sqlite_log` are
   direct-only: only the caller's own SQL uses them. A `csv` table may
   only be made in the `temp` schema, which no database file holds.
 - The rest that SQLite does not mark innocuous, since cosmic turns
@@ -638,7 +638,7 @@ local Sqlite = require("cosmic.sqlite")
 
 local db = assert(Sqlite.memory())
 local row = assert(db:one([[
-  SELECT group_concat(value, ','), sha1('abc'), uuid_str(uuid_blob('{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}')),
+  SELECT group_concat(value, ','), unsafe_sha1('abc'), uuid_str(uuid_blob('{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}')),
     decimal_mul('1.10', '3')
   FROM generate_series(0, 20, 10)]]))
 print(row:text(1), row:text(2), row:text(3), row:text(4))
@@ -708,9 +708,14 @@ print(row:text(1), row:text(2), row:text(3), row:text(4))
 - `uuid()`: a random version 4 UUID, as text.
 - `uuid_str(X)`: a UUID in its canonical text, from a 16-byte blob or text, or NULL.
 - `uuid_blob(X)`: a UUID as a 16-byte blob, from text or a blob, or NULL.
-- `sha1(X)`: the SHA-1 of a text or blob, as lower-case hexadecimal.
-- `sha1b(X)`: the same, as a 20-byte blob.
-- `sha1_query(SQL)`: the SHA-1 of every statement in SQL: its text and the rows it yields.
+- `unsafe_sha1(X)`: the SHA-1 of a text or blob, as lower-case hexadecimal.
+  SHA-1 is broken (its collisions are practical), so it has only a name
+  that says so. Use `sha3` for a safe hash.
+- `unsafe_sha1b(X)`: the same, as a 20-byte blob.
+- `unsafe_sha1_query(SQL)`: the SHA-1 of every statement in SQL: its text and the rows it yields.
+- `sha1(X)`: upstream's name for `unsafe_sha1`: it fails the statement, naming the unsafe functions and `sha3`.
+- `sha1b(X)`: upstream's name for `unsafe_sha1b`, refused as `sha1` is.
+- `sha1_query(SQL)`: upstream's name for `unsafe_sha1_query`, refused as `sha1` is.
 - `sha3(X, SIZE)`: the SHA-3 of a text or blob, as a blob, SIZE 224, 256 (the default), 384 or 512 bits.
 - `sha3_agg(X, SIZE)`: an aggregate: the SHA-3 of the values in order.
 - `sha3_query(SQL, SIZE)`: the SHA-3 of every statement in SQL: its text and the rows it yields.

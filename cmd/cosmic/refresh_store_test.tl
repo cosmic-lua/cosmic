@@ -357,29 +357,41 @@ local function trusted(line: string): boolean
 end
 
 --- `text`, NSS's certdata.txt, with ISRG Root X1 trusted for no server
---- certificate issued after 2020-01-01: `200101000000Z`, as certdata.txt
---- writes a UTCTime.
-local function isrg_dated(text: string): string
+--- certificate issued after `after`, a UTCTime as certdata.txt writes one
+--- (`200101000000Z`: 2020-01-01).
+local function isrg_dated(text: string, after: string): string
   local isrg = assert(text:find('\n# Certificate "ISRG Root X1"\n', 1, true))
   local undated <const> = "\nCKA_NSS_SERVER_DISTRUST_AFTER CK_BBOOL CK_FALSE\n"
   local at = assert(text:find(undated, isrg, true))
-  local dated = "\nCKA_NSS_SERVER_DISTRUST_AFTER MULTILINE_OCTAL\n" ..
-    "\\062\\060\\060\\061\\060\\061\\060\\060\\060\\060\\060\\060\\132\nEND\n"
+  local octal = after:gsub(".", function(c: string): string
+    return string.format("\\%03o", string.byte(c)!)
+  end)
+  local dated = "\nCKA_NSS_SERVER_DISTRUST_AFTER MULTILINE_OCTAL\n" .. octal .. "\nEND\n"
   return text:sub(1, at - 1) .. dated .. text:sub(at + #undated)
+end
+
+--- What the program at `path`, refreshed into `tmp` with ISRG Root X1
+--- dated `after`, says of the root and of R11, which it issued.
+local function presented_under(tmp: string, path: string, after: string): (string, string)
+  local file = tmp .. "/dated-" .. after .. ".txt"
+  assert(Fs.write(file, isrg_dated((assert(Fs.read(bundle))), after)))
+  local out = tmp .. "/refreshed-" .. after
+  assert(refresh.binary(path, out, { assert(datasets["cacert"]) }, { cacert = file }))
+  local said = presented(out)
+  assert(#said == 2, table.concat(said, "\n"))
+  return assert(said[1]), assert(said[2])
 end
 
 --- A root Mozilla trusts for no server certificate issued after a date
 --- refuses one issued after it, as the binary verifies a chain
---- (core/http.c's `cosmic_roots_distrust`), naming the root and the date.
---- ISRG Root X1, dated 2020: R11 (2024), which it issued, is refused;
---- the root itself, presented as the server's certificate, is still
---- trusted, and refused only as no server's certificate (AWS-LC checks
---- that before any date). Undated, the program trusts both.
---- TODO: show a certificate issued before the date trusted, once a
---- test holds one that a dated carried root issued.
+--- (core/http.c's `cosmic_roots_distrust`), naming the root and the date,
+--- and trusts one issued before it. ISRG Root X1 dated 2020: R11 (issued
+--- 2024), which it issued, is refused; dated 2030, R11 is trusted, the
+--- positive control that a check too strict would fail. The root itself,
+--- presented as the server's certificate, is trusted under either date,
+--- and refused only as no server's certificate (AWS-LC checks that before
+--- any date). Undated, the program trusts both.
 local function test_a_root_s_distrust_date_refuses_what_it_issued_after(tmp: string)
-  local file = tmp .. "/dated.txt"
-  assert(Fs.write(file, isrg_dated((assert(Fs.read(bundle))))))
   local db = carried(program(tmp))
   local isrg = assert(assert(db:rows("SELECT der FROM ca_roots WHERE label = 'ISRG Root X1'"))[1]):blob(1)
   assert(db:close())
@@ -387,14 +399,13 @@ local function test_a_root_s_distrust_date_refuses_what_it_issued_after(tmp: str
   local before = presented(path)
   assert(#before == 2 and trusted(assert(before[1])) and trusted(assert(before[2])), table.concat(before, "\n"))
 
-  local out = tmp .. "/refreshed"
-  assert(refresh.binary(path, out, { assert(datasets["cacert"]) }, { cacert = file }))
-  local after = presented(out)
-  assert(#after == 2, table.concat(after, "\n"))
-  local root, issued = assert(after[1]), assert(after[2])
+  local root, issued = presented_under(tmp, path, "200101000000Z")
   assert(trusted(root), root)
   assert(issued:find('the CA root "ISRG Root X1" is trusted for no server certificate issued after ' ..
       "20200101000000 UTC", 1, true) ~= nil, issued)
+  local later_root, earlier = presented_under(tmp, path, "300101000000Z")
+  assert(trusted(later_root), later_root)
+  assert(trusted(earlier), earlier)
 end
 
 --- A binary built before `ca_roots` held distrust dates is refreshed
@@ -411,7 +422,7 @@ local function test_a_binary_from_before_distrust_dates_is_refreshed(tmp: string
   assert(Fs.write(old, (assert(artifact.rejoin(parts, (assert(Fs.read(copy))))))))
 
   local file = tmp .. "/dated.txt"
-  assert(Fs.write(file, isrg_dated((assert(Fs.read(bundle))))))
+  assert(Fs.write(file, isrg_dated((assert(Fs.read(bundle))), "200101000000Z")))
   local out = tmp .. "/refreshed"
   assert(refresh.binary(old, out, { assert(datasets["cacert"]) }, { cacert = file }))
   local after = carried(out)

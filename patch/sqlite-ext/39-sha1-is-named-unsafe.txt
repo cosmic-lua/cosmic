@@ -1,0 +1,43 @@
+file: ext/misc/sha1.c
+note: SHA-1's collisions are practical, so cosmic reaches it only through a name that says so, as cosmic.hash names it unsafe-sha1: the SQL functions are unsafe_sha1, unsafe_sha1b and unsafe_sha1_query. The plain names upstream registers stay, as functions that fail the statement naming the unsafe ones and sha3, so SQL written for upstream learns what to call (38-sha1-refused-under-its-plain-name.txt).
+--- find
+  rc = sqlite3_create_function(db, "sha1", 1, 
+                       SQLITE_UTF8 | SQLITE_INNOCUOUS | SQLITE_DETERMINISTIC,
+                                0, sha1Func, 0, 0);
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "sha1b", 1, 
+                       SQLITE_UTF8 | SQLITE_INNOCUOUS | SQLITE_DETERMINISTIC,
+                          (void*)&one, sha1Func, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "sha1_query", 1, 
+                                 SQLITE_UTF8|SQLITE_DIRECTONLY, 0,
+                                 sha1QueryFunc, 0, 0);
+  }
+--- replace
+  rc = sqlite3_create_function(db, "unsafe_sha1", 1, 
+                       SQLITE_UTF8 | SQLITE_INNOCUOUS | SQLITE_DETERMINISTIC,
+                                0, sha1Func, 0, 0);
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "unsafe_sha1b", 1, 
+                       SQLITE_UTF8 | SQLITE_INNOCUOUS | SQLITE_DETERMINISTIC,
+                          (void*)&one, sha1Func, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "unsafe_sha1_query", 1, 
+                                 SQLITE_UTF8|SQLITE_DIRECTONLY, 0,
+                                 sha1QueryFunc, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "sha1", 1, SQLITE_UTF8|SQLITE_DIRECTONLY, 0,
+                                 sha1RefusedFunc, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "sha1b", 1, SQLITE_UTF8|SQLITE_DIRECTONLY, 0,
+                                 sha1RefusedFunc, 0, 0);
+  }
+  if( rc==SQLITE_OK ){
+    rc = sqlite3_create_function(db, "sha1_query", 1, SQLITE_UTF8|SQLITE_DIRECTONLY, 0,
+                                 sha1RefusedFunc, 0, 0);
+  }
+--- end

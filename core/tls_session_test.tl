@@ -177,8 +177,9 @@ end
 
 --- What a client's handshake says when the server reads its ClientHello
 --- and closes the connection with no alert, as some servers answer one
---- they cannot take: false, why and the stop.
-local function client_dropped(classical?: boolean): boolean, string, integer
+--- they cannot take: false, why and the stop. With `reset` the server
+--- resets the connection (SO_LINGER 0) rather than ending it.
+local function client_dropped(classical?: boolean, reset?: boolean): boolean, string, integer
   local client_config = assert(tls.client(false, nil, nil, classical))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
@@ -187,6 +188,7 @@ local function client_dropped(classical?: boolean): boolean, string, integer
   assert(not done and stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
   assert(raw.wait(server_socket:fd(), false, 5000))
   assert(sys.read(server_socket:fd(), 65536))
+  if reset == true then assert(raw.reset_on_close(server_socket:fd())) end
   local _, _ = server_socket:close()
   assert(raw.wait(client_socket:fd(), false, 5000))
   done, why, stop = client:handshake()
@@ -203,6 +205,19 @@ local function test_a_strict_client_names_the_opt_in_when_the_server_drops_it()
   assert(why:find("classical = true", 1, true) ~= nil, why)
   done, why, stop = client_dropped(true)
   assert(not done and stop == tls.ENDED, "stop " .. tostring(stop) .. ": " .. tostring(why))
+end
+
+--- A strict client's handshake that the server resets after the
+--- ClientHello fails with the reset, and why names the opt-in too; a
+--- classical client's names the reset alone.
+local function test_a_strict_client_names_the_opt_in_when_the_server_resets()
+  local done, why, stop = client_dropped(false, true)
+  assert(not done and stop == tls.FAILED, "stop " .. tostring(stop) .. ": " .. tostring(why))
+  assert(why:find("Connection reset by peer", 1, true) ~= nil, why)
+  assert(why:find("classical = true", 1, true) ~= nil, why)
+  done, why, stop = client_dropped(true, true)
+  assert(not done and stop == tls.FAILED, "stop " .. tostring(stop) .. ": " .. tostring(why))
+  assert(why:find("Connection reset by peer", 1, true) ~= nil and why:find("classical", 1, true) == nil, why)
 end
 
 --- TLS 1.2, which a server takes only where it is classical, agrees

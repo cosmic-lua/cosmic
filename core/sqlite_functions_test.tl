@@ -108,11 +108,28 @@ local function test_uuid_is_built_in()
 end
 
 local function test_sha1_and_sha3_answer_their_test_vectors()
-  local got = row("SELECT sha1('abc'), hex(sha3('abc')), hex(sha3('abc', 512))")
+  local got = row("SELECT unsafe_sha1('abc'), hex(sha3('abc')), hex(sha3('abc', 512))")
   assert(got[1] == "a9993e364706816aba3e25717850c26c9cd0d89d", got[1])
   assert(got[2] == "3A985DA74FE225B2045C172D6BD390BD855F086E3E9D525B46BFE24511431532", got[2])
   assert(got[3] == "B751850B1A57168A5693CD924B6B096E08F621827444F70D884F5D0240D2712E" ..
       "10E116E9192AF3C91A7EC57647E3934057340B4CF408D5A56592F8274EEC53F0", got[3])
+end
+
+--- SHA-1 is broken, so SQL reaches it only by a name that says so
+--- (patch/sqlite-ext/39-sha1-is-named-unsafe.txt): the plain names upstream
+--- gives fail the statement, naming the unsafe ones and sha3.
+local function test_sha1_answers_only_by_its_unsafe_name()
+  local got = row("SELECT hex(unsafe_sha1b('abc')), length(unsafe_sha1_query('SELECT 1'))")
+  assert(got[1] == "A9993E364706816ABA3E25717850C26C9CD0D89D", got[1])
+  assert(got[2] == "40", got[2])
+  local handle = assert(Sqlite.memory())
+  for _, call in ipairs({ "sha1('abc')", "sha1b('abc')", "sha1_query('SELECT 1')" }) do
+    local rows, trouble = handle:rows("SELECT " .. call)
+    assert(rows == nil, call .. " answered")
+    local why = tostring(trouble)
+    assert(why:find("unsafe_sha1", 1, true) ~= nil and why:find("sha3", 1, true) ~= nil, why)
+  end
+  local _, _ = handle:close()
 end
 
 local function test_base64_and_base85_round_trip()
@@ -268,7 +285,9 @@ local function test_tables_used_and_bytecode_read_a_statement_without_running_it
     "SELECT type, name, wr FROM tables_used('INSERT INTO t SELECT b FROM u WHERE b > 1') " ..
       "ORDER BY name"))
   local got: mut {string} = {}
-  for _, r in ipairs(rows) do got[#got + 1] = table.concat(r:as_texts(), " ") end
+  for _, r in ipairs(rows) do
+    got[#got + 1] = table.concat(r:as_texts(), " ")
+  end
   -- The index covers the query, so SQLite reads it in place of u.
   assert(table.concat(got, ", ") == "table t 1, index ub 0", table.concat(got, ", "))
   assert(handle:exec("INSERT INTO t VALUES (1)"))
