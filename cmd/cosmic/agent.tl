@@ -1540,6 +1540,22 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   return require("cmd.cosmic.agent_serve").main(command, port, r.complain)
 end
 
+--- `path` by its real name, where only some of it is there: its nearest
+--- ancestor that is there by its real name, and the rest as written, so
+--- a link on the way (macOS's /var) names what it leads to.
+local function real_of(path: string): string
+  local rest = ""
+  local at = path
+  while true do
+    local real, _ = Fs.absolute(at)
+    if real ~= nil then return real .. rest end
+    local up = Fs.dirname(at)
+    if up == at then return path end
+    rest = "/" .. Fs.basename(at) .. rest
+    at = up
+  end
+end
+
 --- The empty .git a run of `sub` holds in its working directory under
 --- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
 --- can take it away: held by the outermost process alone (not the held
@@ -1554,8 +1570,11 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   if r.io.env("COSMIC_AGENT_HELD") == "1" or (got.values["--sandbox"] or "write") ~= "write" then
     return nil, ""
   end
-  -- No data directory to lock in: the run says why where it needs one, and
-  -- `policy` shows what Policy.of alone holds.
+  -- No data directory to lock in, or one the working directory holds,
+  -- which Policy.of refuses: nothing is made, the run says why where it
+  -- needs one, and `policy` shows what Policy.of alone holds.
+  local named, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
+  if named == nil or Fs.within(real_of(named), cwd(r)) then return nil, "" end
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if data == nil then return nil, "" end
   local locks = data .. "/agent"
