@@ -368,7 +368,7 @@ end
 --- - COSMIC_TEST_TIMEOUT: the deadline the driver gives a fixture's
 ---   tests (orchestration.tl's `fixture_test`), which the nested
 ---   `cosmic test` runs in self_rebuild_test inherit, since a rebuild
----   there exceeds the 30 s default.
+---   there exceeds the runner's 10 s default.
 --- - FUZZ_ITERS: 0 on every operation (orchestration.tl's `environment`),
 ---   so a nested run draws no fuzz inputs.
 --- - COSMIC_BOOTSTRAP_ATTEMPTS, COSMIC_BOOTSTRAP_VERIFY, SSL_CERT_FILE,

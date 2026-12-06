@@ -82,7 +82,7 @@ local record test_policy
     mut requires?: {string}
     --- The most seconds each test of the module may run, whole, from 1 to
     --- 3600, where that is more than the run's own limit (`--timeout`,
-    --- COSMIC_TEST_TIMEOUT, 30 by default). For a module whose tests
+    --- COSMIC_TEST_TIMEOUT, 10 by default). For a module whose tests
     --- legitimately run long, such as one that starts `cosmic test` or
     --- builds a program. A test that is slow by accident is investigated,
     --- not given a longer limit. A limit below the run's changes nothing.
