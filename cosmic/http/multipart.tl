@@ -49,6 +49,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -108,8 +109,6 @@ local DEFAULT_HEADER_LINES <const> = 16
 local MAX_FILENAME <const> = 255
 
 local TRUNCATED <const> = "multipart: the body ended before the closing boundary"
-
-local TOKEN <const> = "[%w!#$%%&'*+.^_`|~-]+"
 
 --- The body of a part. What it asks of its parser (the generation it is on, its state and failure, the bytes of the part it
 --- hands out, and failing it) it asks through the functions the parser gave it: the parser is no type of this record, whose
@@ -229,18 +228,6 @@ local function unescape(text: string): string
   return (text:gsub("%%22", '"'):gsub("%%0[Dd]", "\r"):gsub("%%0[Aa]", "\n"))
 end
 
---- `text` without the spaces and tabs at its end, in a scan from the end: a
---- pattern's `(.-)[ \t]*$` costs the square of a run of spaces.
-local function trim_end(text: string): string
-  local last = #text
-  while last > 0 do
-    local byte = text:byte(last)
-    if byte ~= 32 and byte ~= 9 then break end
-    last = last - 1
-  end
-  return text:sub(1, last)
-end
-
 --- The bytes of the RFC 8187 value `text`, `charset'language'escaped`,
 --- as UTF-8; nil and why for another charset or a bad escape.
 local function ext_value(text: string): (string) | (nil, Failure)
@@ -273,7 +260,7 @@ end
 --- lowercase name; nil and why when it is malformed or names one twice.
 local function disposition_params(value: string): ({string:string}) | (nil, Failure)
   local params: mut {string:string} = {}
-  local _, head, kind = value:find("^[ \t]*(" .. TOKEN .. ")[ \t]*")
+  local _, head, kind = value:find("^[ \t]*(" .. Fields.TOKEN .. ")[ \t]*")
   if head == nil or kind == nil or kind:lower() ~= "form-data" then
     return nil, Failure.new("multipart: a part's Content-Disposition is not form-data")
   end
@@ -282,7 +269,7 @@ local function disposition_params(value: string): ({string:string}) | (nil, Fail
     if value:sub(pos, pos) ~= ";" then
       return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
     end
-    local _, equals, name = value:find("^;[ \t]*(" .. TOKEN .. ")[ \t]*=[ \t]*", pos)
+    local _, equals, name = value:find("^;[ \t]*(" .. Fields.TOKEN .. ")[ \t]*=[ \t]*", pos)
     if name == nil or equals == nil then
       return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
     end
@@ -304,7 +291,7 @@ local function disposition_params(value: string): ({string:string}) | (nil, Fail
       if token == nil then
         return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
       end
-      text = trim_end(token)
+      text = Fields.trim(token)
       pos = after + #token
     end
     local key = name:lower()
@@ -359,11 +346,11 @@ local function parse_headers(p: Parser, block: string, body: Stream.Reader): (Mu
     if line:find("[\0-\8\11-\31\127]") then
       return nil, Failure.new("multipart: a part header holds a control byte")
     end
-    local name, value = line:match("^(" .. TOKEN .. "):[ \t]*(.*)$")
+    local name, value = line:match("^(" .. Fields.TOKEN .. "):[ \t]*(.*)$")
     if name == nil or value == nil then
       return nil, Failure.new("multipart: a part header is malformed")
     end
-    value = trim_end(value)
+    value = Fields.trim(value)
     local key = name:lower()
     if headers[key] ~= nil then
       return nil, Failure.new("multipart: a part names the header " .. key .. " twice")

@@ -431,3 +431,14 @@ local function bench_escape_45_kb(b: Bench.B)
     local _ = Url.escape(plain)
   end
 end
+
+--- Origin writes what parse reads: an IPv6 host goes back in brackets,
+--- once, and a port only when there is one.
+local function test_origin_writes_back_what_parse_reads()
+  for _, text in ipairs({ "https://example.com", "http://127.0.0.1:8080", "https://[::1]:8443", "http://[2001:db8::7]" }) do
+    local parts = assert(Url.parse(text .. "/path?q#f"))
+    assert(Url.origin(parts.scheme, parts.host, parts.port) == text, text)
+  end
+  assert(Url.origin("https", "[::1]", nil) == "https://[::1]")
+  assert(Url.origin("https", "[::1]", 8443) == "https://[::1]:8443")
+end

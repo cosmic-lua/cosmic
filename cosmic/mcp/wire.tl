@@ -6,6 +6,7 @@
 --- `{}`.
 
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
 local Mcp = require("cosmic.mcp")
 local Shape = require("cosmic.shape")
@@ -357,7 +358,7 @@ function wire.challenge(header: string): wire.Challenge?
       i = i + 1
       skip("[ \t,]")
     end
-    local s, e = header:find("^[!#$%%&'*+%-.^_`|~%w]+", i)
+    local s, e = header:find("^" .. Fields.TOKEN, i)
     if s == nil or e == nil then
       -- Neither a token nor a comma: a byte no challenge holds, or a quoted string where no parameter stands,
       -- passed over whole, so no word inside it is read as a scheme.

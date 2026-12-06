@@ -31,6 +31,7 @@
 --- included, carries `Vary: Origin`, so a cache keeps them apart.
 --- @public
 
+local Fields = require("cosmic.http.fields")
 local Origin = require("cosmic.web.origin")
 local Response = require("cosmic.web.response")
 local String = require("cosmic.string")
@@ -68,17 +69,12 @@ local SAFELISTED <const>: {string:boolean} = {
   accept = true, ["accept-language"] = true, ["content-language"] = true, ["content-type"] = true,
 }
 
---- A header or method name: an HTTP token.
-local function token(text: any): boolean
-  return type(text) == "string" and text:find("^[%w!#$%%&'*+.^_`|~-]+$") ~= nil
-end
-
 --- The list `names` as a set of lowercase names, raising for any that is no token.
 local function names_of(names: {string}?, what: string): {string:boolean}, boolean
   local set: mut {string:boolean} = {}
   local any = false
   for _, each in ipairs(names or {}) do
-    if not token(each) then
+    if not Fields.token(each) then
       error(("cors: %s: %s is no header name"):format(what, tostring(each)), 3)
     end
     if each == "*" then
@@ -145,7 +141,7 @@ function Cors.middleware(opts: Cors.Options): Types.Middleware
   local methods: mut {string} = {}
   local method_set: mut {string:boolean} = {}
   for _, each in ipairs(opts.allow_methods or { "GET", "HEAD", "POST" }) do
-    if not token(each) or each == "*" or each ~= each:upper() then
+    if not Fields.token(each) or each == "*" or each ~= each:upper() then
       error(("cors: allow_methods: %s is not an uppercase method name"):format(tostring(each)), 2)
     end
     if method_set[each] ~= true then
@@ -199,7 +195,7 @@ function Cors.middleware(opts: Cors.Options): Types.Middleware
       else
         for piece in headers_asked:gmatch("[^,]+") do
           local name = String.trim(piece)
-          if not token(name) then
+          if not Fields.token(name) then
             pass = false
             break
           end
