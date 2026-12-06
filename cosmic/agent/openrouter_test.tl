@@ -3,18 +3,16 @@
 local Json = require("cosmic.json")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
+local type Failure = require("cosmic.failure")
+local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Test = require("cosmic.test")
 
 Test.policy{}
 
 local function reading(text: string): Streamed.Read
-  local left: string? = text
-  return function(): string?, string
-    local piece = left
-    left = nil
-    return piece, ""
-  end
+  local whole = Stream.from_string(text)
+  return function(): (string | false) | (nil, Failure) return whole:read() end
 end
 
 local function has(text: string, part: string): boolean

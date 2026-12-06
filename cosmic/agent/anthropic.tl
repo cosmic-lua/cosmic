@@ -71,9 +71,7 @@ Anthropic.provider = {
   takes_audio = false,
   headers = headers,
   body = body,
-  message = function(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
-    return Stream.message(read, delta)
-  end,
+  message = Stream.message,
   explain = function(status: integer, said: string): string
     return "HTTP " .. tostring(status) .. ": " .. said
   end,

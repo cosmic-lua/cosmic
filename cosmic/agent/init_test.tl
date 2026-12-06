@@ -6,11 +6,13 @@ local Agent = require("cosmic.agent")
 local agent_fixture = require("build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
+local type Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 
@@ -303,17 +305,11 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   local bodies: mut {{string: Json.Value}} = {}
   local status, answer = 200, assert(Json.encode({ id = "msg_warm", model = "claude-sonnet-5-5", content = Json.array(),
     stop_reason = "max_tokens", usage = { input_tokens = 0, output_tokens = 0, cache_read_input_tokens = 1000000 } }))
-  s.send = function(url: string, opts: Http.OpenOptions): Agent.Reply?, string
+  s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(url == "https://api.test/v1/messages" and opts.method == "POST")
     local body = assert(Json.decode_object(opts.body or ""))
     bodies[#bodies + 1] = body
-    local whole: string? = answer
-    return { status = status, headers = { ["request-id"] = "req_w" }, close = function() end,
-      read = function(): string?, string
-        local piece = whole
-        whole = nil
-        return piece, ""
-      end }, ""
+    return { status = status, headers = { ["request-id"] = "req_w" }, body = Stream.from_string(answer) }
   end
   local seen: mut {Sessions.Request} = {}
   s.on = function(e: Agent.Event)

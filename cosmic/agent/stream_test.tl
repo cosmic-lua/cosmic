@@ -1,6 +1,8 @@
 --- A streamed reply put back together into the message it streams.
 
 local Json = require("cosmic.json")
+local type Failure = require("cosmic.failure")
+local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Test = require("cosmic.test")
 
@@ -8,12 +10,8 @@ Test.policy{}
 
 local function test_a_streamed_reply_is_put_back_together()
   local function reading(text: string): Streamed.Read
-    local left: string? = text
-    return function(): string?, string
-      local piece = left
-      left = nil
-      return piece, ""
-    end
+    local whole = Stream.from_string(text)
+    return function(): (string | false) | (nil, Failure) return whole:read() end
   end
   local wire = "event: message_start\r\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\"," ..
     "\"usage\":{\"input_tokens\":5}}}\r\n\r\n" ..
@@ -45,9 +43,11 @@ local function test_a_streamed_reply_is_put_back_together()
   local cr = assert(crlf:find("\r\n\r\n", 100, true))
   local split = { crlf:sub(1, cr), crlf:sub(cr + 1, -3) }
   local at = 0
-  local again = assert(Streamed.message(function(): string?, string
+  local again = assert(Streamed.message(function(): (string | false) | (nil, Failure)
     at = at + 1
-    return split[at], ""
+    local piece = split[at]
+    if piece == nil then return false end
+    return piece
   end))
   assert(assert(Json.encode(again)) == text, assert(Json.encode(again)))
   local empty = "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n" ..

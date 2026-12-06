@@ -11,9 +11,10 @@ local Json = require("cosmic.json")
 local Sse = require("cosmic.web.sse")
 
 local record Stream
-  --- Reads the next bytes of the stream: nil and "" at its end, nil and
-  --- why where it failed.
-  type Read = function(): string?, string
+  --- Reads the next bytes of the stream: `false` at its end, nil and a
+  --- failure where it failed, as a [`cosmic.stream`] Reader's `read`
+  --- does ([`Sse.read`] takes it as it is).
+  type Read = function(): (string | false) | (nil, Failure)
 
   --- One piece of a content block as it streams in.
   record Piece
@@ -120,12 +121,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     return true, ""
   end
 
-  local ok, why = Sse.read(function(): (string | false) | (nil, Failure)
-    local chunk, read_why = read()
-    if chunk ~= nil then return chunk end
-    if read_why == "" then return false end
-    return nil, Failure.new(read_why)
-  end, function(data: string): (boolean) | (nil, Failure)
+  local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
     local fine, act_why = act(data)
     if not fine then return nil, Failure.new(act_why) end
     return not stopped

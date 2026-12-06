@@ -5,11 +5,13 @@
 local Agent = require("cosmic.agent")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local Tools = require("cosmic.agent.tools")
 
 local record agent_fixture
@@ -67,7 +69,7 @@ end
 
 --- `reply`, a message, as the API streams it: its events, in pieces
 --- of 7 bytes, so an event is split across reads.
-local function streamed(reply: string): function(): string?, string
+local function streamed(reply: string): Stream.Reader
   local m = assert(Json.decode_object(reply))
   local events: mut {Json.Value} = {}
   local usage: mut {string: Json.Value} = {}
@@ -136,14 +138,7 @@ local function streamed(reply: string): function(): string?, string
     local name = assert(Json.to_object(e))["type"]
     wire[#wire + 1] = "event: " .. tostring(name) .. "\ndata: " .. assert(Json.encode(e)) .. "\n\n"
   end
-  local text = table.concat(wire)
-  local at = 1
-  return function(): string?, string
-    if at > #text then return nil, "" end
-    local piece = text:sub(at, at + 6)
-    at = at + 7
-    return piece, ""
-  end
+  return Stream.from_string(table.concat(wire), 7)
 end
 
 --- The API, which replies to each request with the next of `replies`: a
@@ -157,36 +152,26 @@ function agent_fixture.api(replies: {Json.Value}): Api
   local sent: mut {{string: Json.Value}} = {}
   local bodies: mut {string} = {}
   local headers: mut {{string: string}} = {}
-  local function send(url: string, opts: Http.OpenOptions): Agent.Reply?, string
+  local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(opts.method == "POST" and url == "https://api.test/v1/messages", url)
     local body = assert(Json.decode_object(opts.body or ""))
     sent[#sent + 1] = body
     bodies[#bodies + 1] = opts.body or ""
     headers[#headers + 1] = opts.headers or {}
     local reply = texts[#sent]
-    if reply == nil then return nil, "no more replies" end
+    if reply == nil then return nil, Failure.new("no more replies") end
     if reply:sub(1, 1) ~= "{" then
-      local whole: string? = reply
       -- "400 ..." is sent with status 400, anything else with 500.
       local status = if reply:sub(1, 4) == "400 " then 400 else 500 end
-      return { status = status, headers = {}, close = function() end, read = function(): string?, string
-        local piece = whole
-        whole = nil
-        return piece, ""
-      end }, ""
+      return { status = status, headers = {}, body = Stream.from_string(reply) }
     end
     local h: {string: string} = { ["request-id"] = "req_1", ["anthropic-ratelimit-tokens-remaining"] = "9",
       ["server"] = "x", ["set-cookie"] = "c" }
     -- A request not streamed (a warm one) gets the reply whole.
     if body["stream"] == false then
-      local whole: string? = reply
-      return { status = 200, headers = h, close = function() end, read = function(): string?, string
-        local piece = whole
-        whole = nil
-        return piece, ""
-      end }, ""
+      return { status = 200, headers = h, body = Stream.from_string(reply) }
     end
-    return { status = 200, headers = h, read = streamed(reply), close = function() end }, ""
+    return { status = 200, headers = h, body = streamed(reply) }
   end
   return { replies = texts, sent = sent, bodies = bodies, headers = headers, send = send }
 end
