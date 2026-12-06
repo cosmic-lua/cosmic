@@ -82,11 +82,9 @@ local record Url
   end
 end
 
---- What a function of this module returns when it fails: nil and `why`
---- under its name.
-local function refuse(why: string): nil, string
-  return nil, "url: " .. why
-end
+--- What a function of this module returns when it fails: nil and a
+--- [`Failure`] of `why` under its name.
+local refuse <const> = Failure.refuser("url")
 
 --- Every byte's escape, by the byte: itself for an unreserved one
 --- (A-Z a-z 0-9 - . _ ~), `%` and two uppercase hex digits for any
@@ -130,7 +128,7 @@ end
 --- `text` with each `%` and two hex digits, of either case, replaced by
 --- the byte they spell; `offset` is added to a byte position named in a
 --- refusal, for text taken from inside a longer string.
-local function unescape(text: string, offset: integer): string?, string
+local function unescape(text: string, offset: integer): (string) | (nil, Failure)
   local at = text:find("%", 1, true)
   while at ~= nil do
     if not text:find("^%x%x", at + 1) then
@@ -138,12 +136,7 @@ local function unescape(text: string, offset: integer): string?, string
     end
     at = text:find("%", at + 3, true)
   end
-  return (text:gsub("%%(%x%x)", byte_of_hex)), ""
-end
-
--- Url.unescape, its failure in words.
-local function unescape_text(text: string): string?, string
-  return unescape(text, 0)
+  return (text:gsub("%%(%x%x)", byte_of_hex))
 end
 
 --- The bytes percent-escaped `text` spells: each `%` and two hex digits,
@@ -155,13 +148,25 @@ end
 --- @return string | nil The bytes it spells
 --- @return Failure | nil Why it was refused
 function Url.unescape(text: string): (string) | (nil, Failure)
-  local value, why = unescape_text(text)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return unescape(text, 0)
 end
 
--- Url.segments, its failure in words.
-local function segments_text(path: string): {string}?, string
+--- The segments of a URL's `path`, unescaped, for a server to find a
+--- file or route by: the path is split on `/` before anything is
+--- unescaped, so an escaped `/` (`%2F`) never splits one. An empty
+--- segment (from `//` or a trailing `/`) and a `.` are dropped, so for
+--- "/" it returns `{}`. A segment that is `..` (`%2e%2e` included), or that
+--- holds a `/` or a NUL once unescaped, makes it return `nil` and why,
+--- as does a path that does not start with `/` or a malformed escape.
+---
+--- So `root .. "/" .. table.concat(segments, "/")` names a path under
+--- `root` that cannot climb out of it by its name -- though a symbolic
+--- link inside `root` still can. Hand it the path alone, without the
+--- query: a `?` here is part of a segment.
+--- @param path string A path, still escaped, starting with "/"
+--- @return {string} | nil Its segments, unescaped
+--- @return Failure | nil Why it was refused
+function Url.segments(path: string): ({string}) | (nil, Failure)
   if path:sub(1, 1) ~= "/" then
     return refuse("the path does not start with '/'")
   end
@@ -186,43 +191,39 @@ local function segments_text(path: string): {string}?, string
     end
     at = slash + 1
   end
-  return out, ""
-end
-
---- The segments of a URL's `path`, unescaped, for a server to find a
---- file or route by: the path is split on `/` before anything is
---- unescaped, so an escaped `/` (`%2F`) never splits one. An empty
---- segment (from `//` or a trailing `/`) and a `.` are dropped, so for
---- "/" it returns `{}`. A segment that is `..` (`%2e%2e` included), or that
---- holds a `/` or a NUL once unescaped, makes it return `nil` and why,
---- as does a path that does not start with `/` or a malformed escape.
----
---- So `root .. "/" .. table.concat(segments, "/")` names a path under
---- `root` that cannot climb out of it by its name -- though a symbolic
---- link inside `root` still can. Hand it the path alone, without the
---- query: a `?` here is part of a segment.
---- @param path string A path, still escaped, starting with "/"
---- @return {string} | nil Its segments, unescaped
---- @return Failure | nil Why it was refused
-function Url.segments(path: string): ({string}) | (nil, Failure)
-  local value, why = segments_text(path)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return out
 end
 
 --- Reads `piece`, which starts at byte `at` of the whole text, as a name
 --- or a value: `+` as a space, then escapes. In `lenient` mode a stray `%`
 --- stays.
-local function decode_piece(piece: string, at: integer, lenient: boolean): string?, string
+local function decode_piece(piece: string, at: integer, lenient: boolean): (string) | (nil, Failure)
   piece = (piece:gsub("%+", " "))
   if lenient then
-    return (piece:gsub("%%(%x%x)", byte_of_hex)), ""
+    return (piece:gsub("%%(%x%x)", byte_of_hex))
   end
   return unescape(piece, at - 1)
 end
 
--- Url.decode_query, its failure in words.
-local function decode_query_text(text: string, opts?: Url.QueryOptions): Url.Query?, string
+--- `text` as a query string or an urlencoded form body
+--- (`application/x-www-form-urlencoded`, which share a grammar): split on
+--- `&` alone (a `;` is data, as an intermediary that splits on `&` would
+--- read it), each piece on its first `=`, a `+` read as a space and then
+--- each escape unescaped. Pairs keep the order sent, and an empty piece
+--- (`a=1&&b=2`) is skipped and not counted. A piece without `=` is a name
+--- with the value "", and one that starts with `=` a pair named "".
+---
+--- Returns `nil` and why when a `%` is not followed by two hex digits
+--- (naming its byte in `text`, as [`Url.segments`] does; `lenient` keeps
+--- it as a `%` instead), when a decoded name or value is not valid UTF-8
+--- (naming the pair; `utf8 = false` allows any bytes), or when the text
+--- is past `max_bytes` or holds more than `max_pairs` pairs (1000). A
+--- decoded NUL is allowed through, as in [`Url.unescape`].
+--- @param text string A query string, without its `?`, or a form body
+--- @param opts QueryOptions | nil Limits and leniency
+--- @return Query | nil The pairs, in order and by name
+--- @return Failure | nil Why it was refused
+function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
   local max_pairs = opts and opts.max_pairs or 1000
   local max_bytes = opts and opts.max_bytes
   local lenient = opts ~= nil and opts.lenient == true
@@ -249,10 +250,9 @@ local function decode_query_text(text: string, opts?: Url.QueryOptions): Url.Que
       if name == nil then
         return nil, why
       end
-      local value: string?
-      value, why = decode_piece(raw_value, at + (eq or 0), lenient)
+      local value, value_why = decode_piece(raw_value, at + (eq or 0), lenient)
       if value == nil then
-        return nil, why
+        return nil, value_why
       end
       if check_utf8 and (not utf8.len(name) or not utf8.len(value)) then
         return refuse(("the name or value of pair %d is not valid UTF-8"):format(#pairs_ + 1))
@@ -267,31 +267,7 @@ local function decode_query_text(text: string, opts?: Url.QueryOptions): Url.Que
     end
     at = amp + 1
   end
-  return { pairs = pairs_, by_name = by_name }, ""
-end
-
---- `text` as a query string or an urlencoded form body
---- (`application/x-www-form-urlencoded`, which share a grammar): split on
---- `&` alone (a `;` is data, as an intermediary that splits on `&` would
---- read it), each piece on its first `=`, a `+` read as a space and then
---- each escape unescaped. Pairs keep the order sent, and an empty piece
---- (`a=1&&b=2`) is skipped and not counted. A piece without `=` is a name
---- with the value "", and one that starts with `=` a pair named "".
----
---- Returns `nil` and why when a `%` is not followed by two hex digits
---- (naming its byte in `text`, as [`Url.segments`] does; `lenient` keeps
---- it as a `%` instead), when a decoded name or value is not valid UTF-8
---- (naming the pair; `utf8 = false` allows any bytes), or when the text
---- is past `max_bytes` or holds more than `max_pairs` pairs (1000). A
---- decoded NUL is allowed through, as in [`Url.unescape`].
---- @param text string A query string, without its `?`, or a form body
---- @param opts QueryOptions | nil Limits and leniency
---- @return Query | nil The pairs, in order and by name
---- @return Failure | nil Why it was refused
-function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
-  local value, why = decode_query_text(text, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return { pairs = pairs_, by_name = by_name }
 end
 
 --- The first value sent for `name` in `query`, or nil when none was.
@@ -403,9 +379,9 @@ end
 
 --- Sets `parts`' host, lowercased, and port from an authority past its
 --- user info; false and why when it is malformed.
-local function read_host(parts: Url.Parts, text: string): boolean, string
-  local function bad(why: string): boolean, string
-    return false, "url: " .. why
+local function read_host(parts: Url.Parts, text: string): (true) | (false, Failure)
+  local function bad(why: string): (false, Failure)
+    return false, Failure.new("url: " .. why)
   end
   local host, rest: string, string
   if text:sub(1, 1) == "[" then
@@ -443,7 +419,7 @@ local function read_host(parts: Url.Parts, text: string): boolean, string
   end
   parts.host = host:lower()
   if rest == "" or rest == ":" then
-    return true, ""
+    return true
   end
   if rest:sub(1, 1) ~= ":" then
     return bad("an IPv6 host's ']' is followed by something other than ':' and a port")
@@ -458,7 +434,7 @@ local function read_host(parts: Url.Parts, text: string): boolean, string
     return bad("the port is not a number from 0 to 65535")
   end
   parts.port = port
-  return true, ""
+  return true
 end
 
 --- The index of the last byte of `text` before its first match of the
@@ -594,11 +570,25 @@ function Url.resolve(base: string, ref: string): string
   return table.concat(out)
 end
 
--- Url.parse, its failure in words.
-local function parse_text(text: string): Url.Parts?, string
+--- An absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`,
+--- read into its [`Parts`]: the scheme and host lowercased, an IPv6
+--- host taken out of its brackets, the port a number from 0 to 65535,
+--- and the user info, path, query and fragment as written, still
+--- escaped ([`Url.segments`] reads a path, [`Url.unescape`] a piece).
+--- Returns `nil` and why for anything else: a relative reference, a URL
+--- without `//` (`mailto:`), one that names no host (`file:///`), more
+--- than one `@`, a `\` in the authority (which a browser reads as `/`),
+--- a host byte outside RFC 3986's reg-name or an escape in the host (a
+--- name not in ASCII goes as its punycode), a malformed port or IPv6 host (one with a zone, as
+--- `[fe80::1%25eth0]`, included), or a space or control byte anywhere,
+--- which a URL holds only escaped ([`Url.escape`]).
+--- @param text string The URL
+--- @return Parts | nil Its parts
+--- @return Failure | nil Why it was refused
+function Url.parse(text: string): (Url.Parts) | (nil, Failure)
   local unescaped = unescaped_byte(text)
   if unescaped ~= "" then
-    return nil, unescaped
+    return nil, Failure.new(unescaped)
   end
   local _, scheme_end, scheme = text:find("^(%a[%w+.-]*)://")
   if scheme == nil or scheme_end == nil then
@@ -634,28 +624,7 @@ local function parse_text(text: string): Url.Parts?, string
   if rest ~= "" then
     parts.query = rest:sub(2)
   end
-  return parts, ""
-end
-
---- An absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`,
---- read into its [`Parts`]: the scheme and host lowercased, an IPv6
---- host taken out of its brackets, the port a number from 0 to 65535,
---- and the user info, path, query and fragment as written, still
---- escaped ([`Url.segments`] reads a path, [`Url.unescape`] a piece).
---- Returns `nil` and why for anything else: a relative reference, a URL
---- without `//` (`mailto:`), one that names no host (`file:///`), more
---- than one `@`, a `\` in the authority (which a browser reads as `/`),
---- a host byte outside RFC 3986's reg-name or an escape in the host (a
---- name not in ASCII goes as its punycode), a malformed port or IPv6 host (one with a zone, as
---- `[fe80::1%25eth0]`, included), or a space or control byte anywhere,
---- which a URL holds only escaped ([`Url.escape`]).
---- @param text string The URL
---- @return Parts | nil Its parts
---- @return Failure | nil Why it was refused
-function Url.parse(text: string): (Url.Parts) | (nil, Failure)
-  local value, why = parse_text(text)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return parts
 end
 
 return Url
