@@ -3,7 +3,7 @@
 --- per-request state of [`Web.key`].
 
 local Failure = require("cosmic.failure")
-local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Negotiate = require("cosmic.web.negotiate")
@@ -44,27 +44,9 @@ end
 --- The key under which a request keeps its decoded query.
 local QUERY: Types.Key<Url.Query> = Request.key("query")
 
---- Whether `text` is an IPv4 address in dotted decimal.
-local function ipv4(text: string): boolean
-  local a, b, c, d = text:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if a == nil then return false end
-  for _, octet in ipairs({ a, b, c, d }) do -- checked: array_of_optional
-    if #octet > 3 or (math.tointeger(tonumber(octet)) or 256) > 255 then return false end
-  end
-  return true
-end
-
---- Whether `text` is an IPv4 or IPv6 address literal, without brackets.
-local function ip_literal(text: string): boolean
-  if text:find(":", 1, true) then
-    local parts, _ = Url.parse("http://[" .. text .. "]/")
-    return parts ~= nil
-  end
-  return ipv4(text)
-end
-
 --- Reads `value`, a Host header, whole: a name of letters, digits, "." and
---- "-", or an IPv6 literal in brackets, then optionally ":" and a port of
+--- "-" (one of only digits and dots must be an IPv4 address, none with a
+--- leading zero), or an IPv6 literal in brackets, then optionally ":" and a port of
 --- one to five digits, 65535 at most. Nothing else is a host, so what
 --- follows a host cannot smuggle in userinfo or a path (`good.com:@evil.com`).
 --- @param value string The header's value
@@ -74,13 +56,16 @@ function Request.parse_host(value: string): Request.HostPort?
   local host, tail: string, string
   if lower:sub(1, 1) == "[" then
     local inner, rest = lower:match("^%[([%x:.]+)%](.*)$")
-    if inner == nil or rest == nil or not inner:find(":", 1, true) or not ip_literal(inner) then
+    if inner == nil or rest == nil or Ip.ipv6(inner) == nil then
       return nil
     end
     host, tail = "[" .. inner .. "]", rest
   else
     local name, after = lower:match("^([%w.%-]+)(.*)$")
     if name == nil or after == nil then return nil end
+    -- What only digits and dots spell is an IPv4 address or nothing:
+    -- `010.0.0.1` is no name for an allow-list to meet.
+    if name:find("^[%d.]+$") ~= nil and Ip.ipv4(name) == nil then return nil end
     host, tail = name, after
   end
   if tail == "" then return { host = host } end
@@ -177,18 +162,13 @@ local function last_entry(value: string?): string?
   return entry
 end
 
---- The bytes of the numeric address `host` ([`Grant.address`]), an IPv4
+--- The bytes of the numeric address `host` ([`Ip.address`]), an IPv4
 --- address mapped into IPv6 (`::ffff:192.0.2.1`, as a listener on `::`
 --- names an IPv4 peer) as its 4, so that it meets the IPv4 prefixes. Nil
 --- for no address.
-local function address_bytes(host: string): {integer}?
-  local octets = Grant.address(host)
-  if octets == nil or #octets == 4 then return octets end
-  for i = 1, 10 do
-    if octets[i] ~= 0 then return octets end
-  end
-  if octets[11] ~= 0xff or octets[12] ~= 0xff then return octets end
-  return { table.unpack(octets, 13, 16) }
+local function mapped_bytes(host: string): {integer}?
+  local bytes = Ip.address(host)
+  return if bytes ~= nil then Ip.unmapped(bytes) else nil end
 end
 
 --- Whether `octets` lie in `prefix`.
@@ -206,7 +186,7 @@ end
 
 --- Whether `host`, a numeric address, lies in a prefix of `proxies`.
 local function proxy_address(proxies: Types.Proxies, host: string): boolean
-  local octets = address_bytes(host)
+  local octets = mapped_bytes(host)
   if octets == nil then return false end
   for _, prefix in ipairs(proxies.prefixes) do
     if within(octets, prefix) then return true end
@@ -222,10 +202,10 @@ local LOOPBACK <const>: {string} = { "127.0.0.0/8", "::1/128" }
 local function proxy_prefix(entry: string): Types.ProxyPrefix?, string
   if entry:find("%", 1, true) then return nil, "names a zone, which a proxy's address cannot" end
   local address, bits_text = entry:match("^([^/]*)/(%d+)$")
-  local spelled = Grant.address(address or entry)
+  local spelled = Ip.address(address or entry)
   if spelled == nil then return nil, "is no address, prefix, \"loopback\" or \"unix\"" end
-  local octets = assert(address_bytes(address or entry))
-  -- An IPv4 address mapped into IPv6 is matched as IPv4 ([`address_bytes`]),
+  local octets = assert(mapped_bytes(address or entry))
+  -- An IPv4 address mapped into IPv6 is matched as IPv4 ([`mapped_bytes`]),
   -- so a prefix of the mapped range is the IPv4 prefix it spells.
   local shift = #spelled * 8 - #octets * 8
   local bits = #octets * 8
@@ -313,7 +293,7 @@ local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   end
   for i = #entries, 1, -1 do
     local entry = assert(entries[i])
-    if address_bytes(entry) == nil then return nil end
+    if mapped_bytes(entry) == nil then return nil end
     if not proxy_address(proxies, entry) then return entry:lower() end
   end
   return nil

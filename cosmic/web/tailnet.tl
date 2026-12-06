@@ -93,6 +93,7 @@ local Clock = require("cosmic.clock")
 local Csrf = require("cosmic.web.csrf")
 local Origin = require("cosmic.web.origin")
 local Fs = require("cosmic.fs")
+local Ip = require("cosmic.internal.ip")
 local Net = require("cosmic.net")
 local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
@@ -262,13 +263,6 @@ local function of_serve(req: Types.Request, forwarded: {string}): Tailnet.Identi
   }
 end
 
---- `host` with an IPv4 address mapped into IPv6 (`::ffff:100.64.0.2`, as
---- a listener on `::` names an IPv4 peer) written as the IPv4 address,
---- so that it is asked about, kept and tested as one.
-local function unmapped(host: string): string
-  return host:match("^::[Ff][Ff][Ff][Ff]:(%d+%.%d+%.%d+%.%d+)$") or host
-end
-
 --- The whois of [`Tailscale.connect`]'s daemon, made on the first call,
 --- so an app that never meets a request asks for no daemon.
 local function daemon_whois(): function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
@@ -321,7 +315,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     if parsed == nil then return false end
     -- A name may end in the root's dot (`laptop.ts.net.`), which names the same host.
     local host = parsed.host:gsub("(.)%.$", "%1")
-    if host:sub(1, 1) == "[" or host:find("^%d+%.%d+%.%d+%.%d+$") ~= nil then return true end
+    if host:sub(1, 1) == "[" or Ip.ipv4(host) ~= nil then return true end
     return host == "localhost" or names[host] == true or host:find(".", 1, true) == nil or
       host:find("%.ts%.net$") ~= nil
   end
@@ -366,7 +360,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
     if list == nil then return nil end
     local last = assert(assert(list:match("([^,]*)$")):match("^%s*(.-)%s*$"))
     if last == "" then return nil end
-    return unmapped(last)
+    return Ip.unmap_text(last)
   end
   -- The serve identity, kept only where the forwarded address is a
   -- peer's other than this node's; nil and a Failure where the daemon
@@ -434,7 +428,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
         -- Any other unix socket: nobody this middleware can name.
         identity = nil
       elseif peer.kind == "tcp" and peer.host ~= nil then
-        local host = unmapped(assert(peer.host))
+        local host = Ip.unmap_text(assert(peer.host))
         if serve and Net.is_loopback(host) then
           -- No capabilities: a daemon passes a client's own header on
           -- unless the serve config forwards them, which is not known here.

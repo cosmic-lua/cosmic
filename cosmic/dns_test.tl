@@ -662,3 +662,18 @@ local function bench_decode_reply(b: Bench.B)
     local _ = Dns.decode(wire)!
   end
 end
+
+--- An A or AAAA record's address is written only in the strict spelling:
+--- a leading zero, which `inet_aton` reads as octal, is refused.
+local function test_an_address_with_a_leading_zero_is_unwritable()
+  local function with(rtype: integer, address: string): Dns.Message
+    return { ...empty(), answers = { { name = "example.com", type = rtype, class = Dns.IN, cache_flush = false,
+      ttl = 60, address = address } } }
+  end
+  assert(Dns.encode(with(Dns.A, "10.0.0.1")) ~= nil)
+  for _, address in ipairs({ "010.0.0.1", "10.0.0.01", "256.0.0.1" }) do
+    unwritable(with(Dns.A, address))
+  end
+  assert(Dns.encode(with(Dns.AAAA, "::ffff:1.2.3.4")) ~= nil)
+  unwritable(with(Dns.AAAA, "::ffff:1.2.3.04"))
+end

@@ -54,6 +54,7 @@
 --- @public
 
 local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 
 local record relay_address
   --- One address a name resolved to, as [`Net.resolve`] returns it.
@@ -107,7 +108,7 @@ local PHRASES <const>: {string: string} = {
 --- @param address string The text to read
 --- @return {integer}|nil The bytes
 function relay_address.parse(address: string): {integer}?
-  return Grant.address(address)
+  return Ip.address(address)
 end
 
 local function same(a: {integer}, b: {integer}): boolean
@@ -269,7 +270,7 @@ function relay_address.own_addresses(own: {string}): {{integer}}
   for _, text in ipairs(own) do
     local bytes = relay_address.parse(text)
     if bytes == nil then error("own address \"" .. tostring(text) .. "\" is not numeric", 2) end
-    out[#out + 1] = Grant.unmapped(bytes)
+    out[#out + 1] = Ip.unmapped(bytes)
   end
   return out
 end

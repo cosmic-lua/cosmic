@@ -33,7 +33,7 @@
 local Clock = require("cosmic.clock")
 local Config = require("cosmic.internal.relay_config")
 local Address = require("cosmic.relay.address")
-local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 local Resolv = require("cosmic.internal.relay_resolv")
 local type rules = require("cosmic.sandbox")
 local String = require("cosmic.string")
@@ -162,7 +162,7 @@ end
 function relay.resolved_upstream(up: Config.Upstream, servers?: string): {string}?, string
   local bytes = Address.parse(up.host)
   if bytes ~= nil then
-    return { if #bytes == 4 then table.concat(bytes, ".") else Grant.ipv6_text(bytes) end }, ""
+    return { if #bytes == 4 then table.concat(bytes, ".") else Ip.ipv6_text(bytes) end }, ""
   end
   local found, trouble = Resolv.lookup(up.host, { timeout_ns = RESOLVE_NS, servers = servers })
   if found == nil then

@@ -9,7 +9,7 @@ local Failure = require("cosmic.failure")
 local FieldPath = require("cosmic.internal.field_path")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Loopback = require("cosmic.internal.loopback")
+local Ip = require("cosmic.internal.ip")
 local Grant = require("cosmic.relay.grant")
 local RelayConfig = require("cosmic.internal.relay_config")
 local sys = require("cosmic.sys")
@@ -434,7 +434,7 @@ local function invalid(p: rules.Policy, exact: boolean): string
       continue
     end
     if grant is rules.Loopback then
-      if not Loopback.ipv4(grant.loopback) then
+      if not Ip.loopback4(grant.loopback) then
         return at({ "grants", i, "loopback" }, "\"" .. grant.loopback .. "\" is not an address of 127/8")
       end
       loopback[#loopback + 1] = grant.loopback

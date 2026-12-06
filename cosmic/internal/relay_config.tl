@@ -20,6 +20,7 @@ local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Address = require("cosmic.relay.address")
 local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 local Wire = require("cosmic.internal.relay_wire")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -112,7 +113,7 @@ local RESERVED <const>: {string} = {
 --- The key of an address's bytes: its octets, an IPv4-mapped IPv6 address
 --- as the IPv4 address it carries.
 local function address_key(bytes: {integer}): string
-  return table.concat(Grant.unmapped(bytes), ".")
+  return table.concat(Ip.unmapped(bytes), ".")
 end
 
 --- The first `connect` target of `connect` that names the address `host`
@@ -123,7 +124,7 @@ end
 --- @param host string A numeric address
 --- @return string The target that names it, or ""
 function relay_config.naming(connect: {string}, host: string): string
-  local wanted = Grant.address(host)
+  local wanted = Ip.address(host)
   if wanted == nil then return "" end
   local key = address_key(wanted)
   for _, target in ipairs(connect) do
@@ -222,8 +223,8 @@ function relay_config.parse_addresses(fib_trie: string, if_inet6: string): {stri
   end
   local last: string?
   for line in fib_trie:gmatch("[^\n]+") do
-    local address = line:match("^%s*|%-%- (%d+%.%d+%.%d+%.%d+)%s*$")
-    if address ~= nil then
+    local address = line:match("^%s*|%-%- (%S+)%s*$")
+    if address ~= nil and Ip.ipv4(address) ~= nil then
       last = address
     elseif last ~= nil and line:match("^%s*/32 host LOCAL%s*$") ~= nil then
       add(last)

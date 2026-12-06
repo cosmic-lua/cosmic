@@ -14,6 +14,7 @@
 
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
+local Ip = require("cosmic.internal.ip")
 local rules = require("cosmic.sandbox.policy")
 local type TsStatus = require("cosmic.tailscale.node")
 
@@ -36,7 +37,7 @@ end
 --- loopback, a metadata service, a name or `*` would be granted
 --- literally, past every refusal the relay makes.
 local function tailnet_target(address: string, port: string): string?
-  local bytes = Grant.address(address)
+  local bytes = Ip.address(address)
   if bytes == nil then return nil end
   if #bytes == 4 then
     local a, b, c, d = bytes[1], bytes[2], bytes[3], bytes[4]
@@ -47,7 +48,7 @@ local function tailnet_target(address: string, port: string): string?
   for i, byte in ipairs(prefix) do
     if bytes[i] ~= byte then return nil end
   end
-  return "[" .. Grant.ipv6_text(bytes) .. "]:" .. port
+  return "[" .. Ip.ipv6_text(bytes) .. "]:" .. port
 end
 
 --- Whether `peer` is one of the nodes `target` names.

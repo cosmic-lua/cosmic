@@ -28,6 +28,7 @@
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
+local Ip = require("cosmic.internal.ip")
 local String = require("cosmic.string")
 
 local record Dns
@@ -353,20 +354,13 @@ local function ipv4_text(bytes: string): string
   return table.concat(parts, ".")
 end
 
---- The four bytes of the IPv4 address `text`, or nil where it is none: four decimal numbers of 0 to 255, none
---- with a zero before it.
-local function ipv4_bytes(text: string): string?
-  if text:find("^%d+%.%d+%.%d+%.%d+$") == nil then return nil end
-  local parts: mut {string} = {}
-  for digits in text:gmatch("%d+") do
-    local value = tonumber(digits, 10)
-    if #digits > 3 or (#digits > 1 and digits:sub(1, 1) == "0") or value == nil or value > 255 then
-      return nil
-    end
-    local char = string.char(value)
-    parts[#parts + 1] = char
-  end
-  return table.concat(parts)
+--- The bytes of the address `text` as a string, or nil where it is not an address of `size` bytes
+--- ([`Ip.address`]: an IPv4 address of four decimal numbers of 0 to 255, none with a zero before it, or an IPv6
+--- one).
+local function address_bytes(text: string, size: integer): string?
+  local bytes = Ip.address(text)
+  if bytes == nil or #bytes ~= size then return nil end
+  return string.char(table.unpack(bytes))
 end
 
 --- The 16 bytes of an IPv6 address in the text of RFC 5952: lower-case hexadecimal, no zero before a group, and
@@ -387,48 +381,6 @@ local function ipv6_text(bytes: string): string
   end
   if run_at == 0 then return table.concat(groups, ":") end
   return table.concat(groups, ":", 1, run_at - 1) .. "::" .. table.concat(groups, ":", run_at + run_length)
-end
-
---- Adds to `groups` the two bytes of each group of `side`, the groups of an IPv6 address on one side of its `::`,
---- and returns whether every one is a group. With `dotted`, the last may be an IPv4 address, which is two groups.
-local function ipv6_groups(side: string, groups: mut {string}, dotted: boolean): boolean
-  if side == "" then return true end
-  local pos = 1
-  while true do
-    local colon = side:find(":", pos, true)
-    local piece = side:sub(pos, (colon or #side + 1) - 1)
-    if colon == nil and dotted and piece:find(".", 1, true) ~= nil then
-      local four = ipv4_bytes(piece)
-      if four == nil then return false end
-      local high, low = four:sub(1, 2), four:sub(3, 4)
-      groups[#groups + 1] = high
-      groups[#groups + 1] = low
-    else
-      local value = if piece:find("^%x%x?%x?%x?$") ~= nil then tonumber(piece, 16) else nil end
-      if value == nil then return false end
-      local group = string.char(value >> 8, value & 0xff)
-      groups[#groups + 1] = group
-    end
-    if colon == nil then return true end
-    pos = colon + 1
-  end
-end
-
---- The 16 bytes of the IPv6 address `text`, or nil where it is none: eight groups of one to four hexadecimal
---- digits, of which one `::` may stand for one or more that are zero, and the last two may be an IPv4 address.
-local function ipv6_bytes(text: string): string?
-  local left: mut {string} = {}
-  local gap = text:find("::", 1, true)
-  if gap == nil then
-    if not ipv6_groups(text, left, true) or #left ~= 8 then return nil end
-    return table.concat(left)
-  end
-  local right: mut {string} = {}
-  if text:find("::", gap + 1, true) ~= nil or not ipv6_groups(text:sub(1, gap - 1), left, false) or
-      not ipv6_groups(text:sub(gap + 2), right, true) or #left + #right > 7 then
-    return nil
-  end
-  return table.concat(left) .. ("\0\0"):rep(8 - #left - #right) .. table.concat(right)
 end
 
 --- A name read from a place of a message: what follows from there, labels and pointers, to the root.
@@ -786,7 +738,7 @@ local function rdata_of(record: Dns.Record): string?, string
   -- Another class gives a type's data another shape, so only `rdata` is written for it.
   if record.class ~= Dns.IN then return raw_rdata(record) end
   if (rtype == Dns.A or rtype == Dns.AAAA) and address ~= nil then
-    local bytes = if rtype == Dns.A then ipv4_bytes(address) else ipv6_bytes(address) end
+    local bytes = address_bytes(address, if rtype == Dns.A then 4 else 16 end)
     if bytes == nil then
       return nil, ("dns: '%s' is no %s address"):format(address, if rtype == Dns.A then "IPv4" else "IPv6" end)
     end

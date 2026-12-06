@@ -3,6 +3,8 @@
 --- responds to it by unicast, so a query that names a far address as its
 --- own draws no response to it.
 
+local Ip = require("cosmic.internal.ip")
+
 local record Nearby
   --- Where a responder bound at a port sends its response to a query:
   --- to the group, to the query's source alone, or nowhere.
@@ -19,15 +21,8 @@ end
 --- route. False for anything else, and for a spelling that is not four
 --- decimal octets.
 local function near(host: string): boolean
-  local a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if a == nil or b == nil or c == nil or d == nil then return false end
-  local octets: mut {integer} = {}
-  for at, octet in ipairs({ a, b, c, d }) do
-    if #octet > 3 or (#octet > 1 and octet:sub(1, 1) == "0") then return false end
-    local value = assert(math.tointeger(octet))
-    if value > 255 then return false end
-    octets[at] = value
-  end
+  local octets = Ip.ipv4(host)
+  if octets == nil then return false end
   local first, second = assert(octets[1]), assert(octets[2])
   return first == 127 or first == 10 or (first == 169 and second == 254) or
     (first == 172 and second >= 16 and second <= 31) or (first == 192 and second == 168)
