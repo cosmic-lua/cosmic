@@ -161,6 +161,15 @@ local function test_index_pack_resolves_deltas(tmp: string)
     local got = assert(repo:read(blob_oid(text)))
     assert(got.kind == "blob" and got.data == text, text)
   end
+  -- With nothing kept between passes, each entry is inflated again.
+  local again = tmp .. "/again"
+  empty(again)
+  local other = assert(Git.open(again))
+  n, why = other:index_pack(seal({ first, second, third }, 3), { kept = 0 })
+  assert(n == 3, tostring(why))
+  for _, text in ipairs({ base, base .. "three\n", base .. "four\n" }) do
+    assert(assert(other:read(blob_oid(text))).data == text, text)
+  end
   -- A thin pack: the base is in the store, not the pack.
   local d3 = delta(base, "five\n")
   n, why = repo:index_pack(seal({ entry_header(7, #d3) .. Codec.unhex(base_oid)! .. zip(d3) }, 1))
@@ -170,6 +179,32 @@ local function test_index_pack_resolves_deltas(tmp: string)
   local none, trouble = repo:index_pack(seal({ entry_header(7, #d3) .. nowhere .. zip(d3) }, 1))
   assert(none == nil and tostring(trouble):find("neither in the pack nor in the store", 1, true) ~= nil,
     tostring(trouble))
+end
+
+--- A fetch keeps the pack where it starts in the reply, after the lines
+--- before it: an offset delta resolves against its base there, kept from
+--- the first pass or inflated again.
+local function test_fetch_keeps_a_pack_after_the_reply_lines(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local base = string.rep("a", 100)
+  local d = delta(base, "b")
+  local whole = entry_header(3, #base) .. zip(base)
+  local pack = seal({ whole, entry_header(6, #d) .. string.char(#whole) .. zip(d) }, 2)
+  for _, kept in ipairs({ 1 << 20, 0 }) do
+    local root = tmp .. "/r" .. tostring(kept)
+    empty(root)
+    local repo = assert(Git.open(root))
+    local tip = blob_oid(base .. "b")
+    local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), limits = { kept = kept },
+      script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), packed(pack) },
+    })
+    assert(got ~= nil and got.objects == 2, tostring(why))
+    assert(assert(repo:read(tip)).data == base .. "b")
+    assert(assert(repo:read(blob_oid(base))).data == base)
+    local name = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
+    assert(Fs.read(name .. ".pack") == pack)
+  end
 end
 
 --- A fetch into an empty store wants the ref's commit, keeps the pack the
@@ -308,7 +343,7 @@ local function test_index_pack_resolves_a_reversed_chain(tmp: string)
   local root = tmp .. "/r"
   empty(root)
   local repo = assert(Git.open(root))
-  local n, why = repo:index_pack(reversed_chain(3000))
+  local n, why = repo:index_pack(reversed_chain(3000), { kept = 1000 })
   assert(n == 3001, tostring(why))
   assert(assert(repo:read(blob_oid("x" .. string.rep("y", 3000)))).data == "x" .. string.rep("y", 3000))
   local deep = tmp .. "/deep"

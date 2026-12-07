@@ -208,6 +208,10 @@ local record Git
     resolved?: integer
     --- The most bytes of bases one delta chain may hold at once: 1 GiB by default.
     live?: integer
+    --- The most bytes of entries kept inflated from the pass that checks
+    --- them to the one that resolves them: 64 MiB by default. Each entry
+    --- past it is inflated again, which costs time and not memory.
+    kept?: integer
   end
 
   --- What [`Repo.fetch`] brought.
@@ -1781,47 +1785,54 @@ local MAX_PACK_OBJECTS <const> = 1 << 21
 local MAX_RESOLVED <const> = 1 << 33
 --- The most bytes of bases [`index_pack`] holds at once along one delta chain.
 local MAX_LIVE <const> = 1 << 30
+--- The most bytes of entries [`index_pack`] keeps inflated from its first
+--- pass, first come; past them each is inflated again when resolved, so a
+--- large pack costs time and not memory.
+local KEEP_INFLATED <const> = 1 << 26
 
 --- The zlib stream that starts at `at` in `data` and expands to `size`
---- bytes: those bytes and the position after the stream.
-local function inflate_at(data: string, at: integer, size: integer, limit: integer):
-    (string, integer) | (nil, Failure)
+--- bytes: the position after the stream. What it expands to is appended
+--- to `out`, or dropped where `out` is nil, so a caller that only needs
+--- the stream's end holds none of it. Positions in messages count from
+--- `first`, the pack's byte 0.
+local function inflate_at(data: string, at: integer, size: integer, limit: integer, first: integer,
+                          out: mut {string}?): (integer) | (nil, Failure)
   local decoder, dtrouble = Compress.decoder("zlib")
   if decoder == nil then return nil, dtrouble end
   local d <close> = decoder
-  local out: mut {string} = {}
+  local where = "at byte " .. tostring(at - first)
   local got = 0
   local fed = at
   -- A stream is about as long as what it expands to, and a few bytes
   -- more: feed that, then more while it has not ended.
   local chunk = math.min(size + 64, 1 << 16)
   while not d:done() do
-    if fed > limit then return refuse("a pack entry is truncated, at byte " .. tostring(at - 1)) end
+    if fed > limit then return refuse("a pack entry is truncated, " .. where) end
     local stop = math.min(fed + chunk - 1, limit)
     local piece, trouble = d:update(data:sub(fed, stop))
     if piece == nil then
-      return nil, Failure.within(trouble, "git: the pack entry at byte " .. tostring(at - 1))
+      return nil, Failure.within(trouble, "git: the pack entry " .. where)
     end
     fed = stop + 1
     while true do
       got = got + #piece
       if got > size then
-        return refuse("a pack entry expands past its size, at byte " .. tostring(at - 1))
+        return refuse("a pack entry expands past its size, " .. where)
       end
-      out[#out + 1] = piece
+      if out ~= nil then out[#out + 1] = piece end
       if not d:pending() then break end
       local more, mtrouble = d:update("")
       if more == nil then
-        return nil, Failure.within(mtrouble, "git: the pack entry at byte " .. tostring(at - 1))
+        return nil, Failure.within(mtrouble, "git: the pack entry " .. where)
       end
       piece = more
     end
     chunk = 1 << 16
   end
   if got ~= size then
-    return refuse("a pack entry has the wrong size, at byte " .. tostring(at - 1))
+    return refuse("a pack entry has the wrong size, " .. where)
   end
-  return table.concat(out), fed - #d:rest()
+  return fed - #d:rest()
 end
 
 --- One entry of a pack being indexed.
@@ -1832,8 +1843,13 @@ local record PackEntry
   stop: integer
   --- Its type code: 1 to 4, or 6 (OFS_DELTA) or 7 (REF_DELTA).
   code: integer
-  --- What its stream expands to: the object's bytes, or a delta.
-  data: string
+  --- Where its zlib stream starts, an index of the bytes read, and what
+  --- it expands to: the object's size, or the delta's.
+  at: integer
+  size: integer
+  --- What it expands to, kept from the first pass while the pack's kept
+  --- bytes stay under KEEP_INFLATED; nil once used, or never kept.
+  mut data?: string
   --- An OFS_DELTA's base, by offset.
   base_offset?: integer
   --- A REF_DELTA's base, by oid.
@@ -3800,28 +3816,68 @@ local class Repository is Git.Repo
   end
 
   function index_pack(self, pack: string, limits?: Git.PackLimits): (integer) | (nil, Failure)
+    return self:keep_pack(pack, 1, limits)
+  end
+
+  --- What [`index_pack`] does with the pack that starts at byte `first` of
+  --- `bytes` and runs to its end, so `fetch` keeps a pack after the lines
+  --- before it with no copy. What it holds beside `bytes` is at most
+  --- KEEP_INFLATED of entries kept from the first pass, and one chain's
+  --- bases: an entry past that is inflated again when it is resolved.
+  function keep_pack(self, bytes: string, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
     local max_resolved = math.min(MAX_RESOLVED, given.resolved or MAX_RESOLVED)
     local max_live = math.min(MAX_LIVE, given.live or MAX_LIVE)
-    if #pack < 32 or pack:sub(1, 4) ~= "PACK" then return refuse("not a pack") end
-    local version, count = string.unpack(">I4I4", pack, 5)
+    local max_kept = math.min(KEEP_INFLATED, given.kept or KEEP_INFLATED)
+    local pack = bytes
+    if #pack - first + 1 < 32 or pack:sub(first, first + 3) ~= "PACK" then
+      return refuse("not a pack")
+    end
+    local version, count = string.unpack(">I4I4", pack, first + 4)
     if version ~= 2 and version ~= 3 then return refuse("pack version " .. tostring(version)) end
+    -- `limit` is the index of the last byte before the checksum; an
+    -- entry's offset counts from `first`, the pack's byte 0.
     local limit = #pack - 20
     local checksum = pack:sub(-20)
-    if Hash.digest("unsafe-sha1", pack:sub(1, limit)) ~= checksum then
-      return refuse("the pack's checksum is not its bytes'")
+    -- Hashed and written a MiB at a time: a copy of the pack would
+    -- double what it holds.
+    local function pieces(each: function(string): (true) | (nil, Failure), through: integer): (true) | (nil, Failure)
+      local from = first
+      while from <= through do
+        local stop = math.min(from + (1 << 20) - 1, through)
+        local ok, trouble = each(pack:sub(from, stop))
+        if not ok then return nil, trouble end
+        from = stop + 1
+      end
+      return true
+    end
+    do
+      local hasher, htrouble = Hash.hasher("unsafe-sha1")
+      if hasher == nil then return nil, htrouble end
+      local h <close> = hasher
+      local _, _ = pieces(function(piece: string): (true) | (nil, Failure)
+        h:update(piece)
+        return true
+      end, limit)
+      local sum, strouble = h:digest()
+      if sum == nil then return nil, Failure.new("git: " .. tostring(strouble)) end
+      if sum ~= checksum then
+        return refuse("the pack's checksum is not its bytes'")
+      end
     end
     -- The smallest entry is 9 bytes: a header byte and an empty zlib stream.
-    if count > max_objects or count > (limit - 12) // 9 then
+    local room = (limit - first + 1 - 12) // 9
+    if count > max_objects or count > room then
       return refuse("the pack says it holds " .. String.counted(count, "object") .. ", more than the " ..
-          tostring(math.min(max_objects, (limit - 12) // 9)) .. " it can")
+          tostring(math.min(max_objects, room)) .. " it can")
     end
     local entries: mut {PackEntry} = {}
     local by_offset: mut {integer:integer} = {}
     local inflated = 0
-    local at = 13
+    local at = first + 12
+    local kept = 0
     for _ = 1, count do
       if at > limit then return refuse("the pack holds fewer entries than its header says") end
       local start = at
@@ -3848,14 +3904,14 @@ local class Repository is Git.Repo
         end
         local back: integer
         back, at = offset_varint(pack, at)
-        if back <= 0 or back > start - 1 then return refuse("delta base outside the pack") end
-        base_offset = start - 1 - back
+        if back <= 0 or back > start - first then return refuse("delta base outside the pack") end
+        base_offset = start - first - back
         if by_offset[base_offset] == nil then
           return refuse("delta base is not an entry of the pack")
         end
       elseif code == 7 then
         if at + 19 > limit then
-          return refuse("a pack entry is truncated, at byte " .. tostring(start - 1))
+          return refuse("a pack entry is truncated, at byte " .. tostring(start - first))
         end
         base_oid = Codec.hex(pack:sub(at, at + 19))
         at = at + 20
@@ -3866,10 +3922,17 @@ local class Repository is Git.Repo
       if inflated > max_inflated then
         return refuse("the pack expands to more than " .. size_text(max_inflated))
       end
-      local data, stop = inflate_at(pack, at, size, limit)
-      if data == nil then return nil, stop end
-      local entry: PackEntry = { offset = start - 1, stop = stop - 1, code = code, data = data,
+      -- Inflated to check it and find its end; kept while there is room.
+      local out: mut {string}? = nil
+      if kept + size <= max_kept then out = {} end
+      local stop, strouble = inflate_at(pack, at, size, limit, first, out)
+      if stop == nil then return nil, strouble end
+      local entry: PackEntry = { offset = start - first, stop = stop - first, code = code, at = at, size = size,
         base_offset = base_offset, base_oid = base_oid }
+      if out ~= nil then
+        entry.data = table.concat(out)
+        kept = kept + size
+      end
       at = stop
       entries[#entries + 1] = entry
       by_offset[entry.offset] = #entries
@@ -3903,6 +3966,19 @@ local class Repository is Git.Repo
     local resolved = 0
     -- The bytes of the bases being resolved, along one chain.
     local live = 0
+    -- An entry's bytes, kept or inflated again: the object, or the delta.
+    -- Each is used once, so a kept one is let go.
+    local function inflate(e: PackEntry): (string) | (nil, Failure)
+      local held = e.data
+      if held ~= nil then
+        e.data = nil
+        return held
+      end
+      local out: mut {string} = {}
+      local stop, trouble = inflate_at(pack, e.at, e.size, limit, first, out)
+      if stop == nil then return nil, trouble end
+      return table.concat(out)
+    end
     local function resolve(i: integer, kind: Git.Kind, data: string, depth: integer): (true) | (nil, Failure)
       local e = entries[i]!
       resolved = resolved + #data
@@ -3960,7 +4036,9 @@ local class Repository is Git.Repo
       for _, c in ipairs(children) do
         local child = entries[c]!
         if child.oid == nil then
-          local result, atrouble = apply_delta(data, child.data)
+          local delta, dtrouble = inflate(child)
+          if delta == nil then return nil, dtrouble end
+          local result, atrouble = apply_delta(data, delta)
           if result == nil then return nil, atrouble end
           local ok, rtrouble = resolve(c, kind, result, depth + 1)
           if not ok then return nil, rtrouble end
@@ -3971,7 +4049,9 @@ local class Repository is Git.Repo
     end
     for i, e in ipairs(entries) do
       if e.code < 6 then
-        local ok, trouble = resolve(i, KINDS[e.code]!, e.data, 0)
+        local whole, wtrouble = inflate(e)
+        if whole == nil then return nil, wtrouble end
+        local ok, trouble = resolve(i, KINDS[e.code]!, whole, 0)
         if not ok then return nil, trouble end
       end
     end
@@ -3984,15 +4064,17 @@ local class Repository is Git.Repo
           return refuse("a delta's base is neither in the pack nor in the store")
         end
         -- The base's own chain counts, so each object kept reads back.
-        local below, dtrouble = self:chain_depth(key, depths)
-        if below == nil then return nil, dtrouble end
+        local below, ctrouble = self:chain_depth(key, depths)
+        if below == nil then return nil, ctrouble end
         if below >= MAX_DELTA_DEPTH then return refuse("delta chain too deep") end
         local base, btrouble = self:read(key)
         if base == nil then return nil, btrouble end
         resolved = resolved + #base.data
         for _, c in ipairs(by_base_oid[key]!) do
           if entries[c]!.oid == nil then
-            local result, atrouble = apply_delta(base.data, entries[c]!.data)
+            local delta, dtrouble = inflate(entries[c]!)
+            if delta == nil then return nil, dtrouble end
+            local result, atrouble = apply_delta(base.data, delta)
             if result == nil then return nil, atrouble end
             local ok, trouble = resolve(c, base.kind, result, below + 1)
             if not ok then return nil, trouble end
@@ -4016,7 +4098,7 @@ local class Repository is Git.Repo
     end
     local objects: mut {PackIndex.Object} = {}
     for _, e in ipairs(entries) do
-      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = sums.crc32(pack:sub(e.offset + 1, e.stop)) }
+      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = sums.crc32(pack:sub(first + e.offset, first + e.stop - 1)) }
     end
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = Fs.mkdirs(dir)
@@ -4024,8 +4106,17 @@ local class Repository is Git.Repo
     local name = dir .. "/pack-" .. Codec.hex(checksum)
     local present, _ = sys.lstat(name .. ".idx")
     if present == nil then
-      local wrote, wtrouble = Fs.write(name .. ".pack", pack, 0x124)
-      if not wrote then return nil, wtrouble end
+      local file, ftrouble = Fs.create(name .. ".pack", 0x124)
+      if file == nil then return nil, ftrouble end
+      local wrote, wtrouble = pieces(function(piece: string): (true) | (nil, Failure)
+        return file:write(piece)
+      end, #pack)
+      if not wrote then
+        file:abort()
+        return nil, wtrouble
+      end
+      local closed, ctrouble = file:close()
+      if not closed then return nil, ctrouble end
       local indexed, itrouble = Fs.write(name .. ".idx", PackIndex.write(objects, checksum), 0x124)
       if not indexed then
         local _, _ = Fs.remove(name .. ".pack")
@@ -4160,7 +4251,7 @@ local class Repository is Git.Repo
           at = at + n
         end
       end
-      local indexed, itrouble = self:index_pack(body:sub(at), opts.limits)
+      local indexed, itrouble = self:keep_pack(body, at, opts.limits)
       if indexed == nil then return nil, itrouble end
       objects = indexed
       for _, oid in ipairs(wants) do
