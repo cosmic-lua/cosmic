@@ -3,6 +3,7 @@
 --- the module needs a host that lets one nest.
 
 local Child = require("cosmic.child")
+local Failure = require("cosmic.failure")
 local agent_fixture = require("build.agent_fixture")
 local Fs = require("cosmic.fs")
 local Policy = require("cosmic.agent.policy")
@@ -306,6 +307,26 @@ local function test_a_checkouts_rebuild_sources_are_held()
   assert(beneath == nil and why:find("grant " .. assert(Fs.absolute(dir)) .. "/cosmic itself", 1, true) ~= nil, why)
   -- Read alone where the grant is a read.
   assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = dir .. "/cosmic/agent", letters = "r" } } }))
+end
+
+--- A refused write of what a checkout holds says which name holds it and the --grant that reopens it; other failures
+--- and other paths say nothing more.
+local function test_a_refused_write_says_what_holds_it()
+  local dir = scratch()
+  for _, name in ipairs({ "bin", "cosmic/agent", "doc" }) do
+    assert(Fs.mkdirs(dir .. "/" .. name))
+  end
+  local erofs = Failure.system(sys.EPERM)
+  assert(Policy.held_why(dir, "cosmic/agent/x.tl", erofs) == nil, "not a checkout yet")
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  local source = assert(Policy.held_why(dir, "cosmic/agent/x.tl", erofs))
+  assert(source:find("cosmic is read-only", 1, true) ~= nil and source:find("--grant cosmic:rwc", 1, true) ~= nil, source)
+  local absolute = assert(Policy.held_why(dir, dir .. "/cosmic/agent/x.tl", Failure.system(sys.EACCES)))
+  assert(absolute == source, absolute)
+  local launcher = assert(Policy.held_why(dir, "bin/cosmic", Failure.system(sys.EACCES)))
+  assert(launcher:find("launcher", 1, true) ~= nil and launcher:find("no --grant", 1, true) ~= nil, launcher)
+  assert(Policy.held_why(dir, "doc/notes.md", erofs) == nil, "doc is not held")
+  assert(Policy.held_why(dir, "cosmic/agent/x.tl", Failure.new("no match")) == nil, "not a system call's")
 end
 
 --- A run holds an absent .git empty and takes it away at its end: the last of the runs in one directory removes it,

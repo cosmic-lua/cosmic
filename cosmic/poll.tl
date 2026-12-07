@@ -40,6 +40,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local errors = require("cosmic.internal.errors")
 local Failure = require("cosmic.failure")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Waits = require("cosmic.internal.waits")
 
@@ -128,6 +129,8 @@ local record Poll
   --- longest timeout any wait here, in [`cosmic.child`] and in
   --- [`cosmic.net`] takes: 2^31-1 milliseconds, about 24 days.
   MOST_NS: integer
+  --- [`Poll.MOST_NS`] in whole seconds: the longest timeout a caller given seconds may ask for.
+  MOST_SECONDS: integer
 end
 
 Poll.TIMEOUT = "timed out"
@@ -140,6 +143,18 @@ local function answered(ok: boolean, why: string): (true) | (nil, Failure)
 end
 
 Poll.MOST_NS = Clock.ms(0x7fffffff)
+Poll.MOST_SECONDS = Poll.MOST_NS // Clock.seconds(1)
+
+--- Why `seconds`, a timeout a caller was given in seconds (a command's, a tool's), cannot be waited for: it is less
+--- than 1 or past [`Poll.MOST_SECONDS`]. nil where it can, or is nil (no timeout).
+---
+---     local bad = Poll.timeout_why(options.timeout)
+---     if bad ~= nil then return nil, Failure.new(bad) end
+function Poll.timeout_why(seconds?: integer): string?
+  if seconds == nil or (seconds >= 1 and seconds <= Poll.MOST_SECONDS) then return nil end
+  return "timeout is " .. tostring(seconds) .. ": give 1 to " .. String.counted(Poll.MOST_SECONDS, "second") ..
+    " (about 24 days)"
+end
 --- One millisecond, which [`sys.poll`] counts its waits in.
 local MS <const> = Clock.ms(1)
 --- The highest descriptor [`sys.poll`] takes: a C `int`.

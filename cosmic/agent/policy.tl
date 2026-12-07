@@ -117,6 +117,7 @@
 --- is stopped; on Linux, so does what it started outside the group,
 --- and in a root of its own nothing outlives it.
 
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sandbox = require("cosmic.sandbox")
@@ -236,6 +237,33 @@ end
 local function is_dir(path: string): boolean
   local status, _ = Fs.status(path)
   return status ~= nil and status.is_dir
+end
+
+--- Why a snippet's write of `path` failed with `why`, where the policy [`Policy.of`] made for the working directory
+--- `root` holds that path read-only (a checkout's launcher, or a source the tool rebuilds itself from): which name
+--- holds it, why, and the `--grant` that reopens it, where one does. nil where the failure is not a system call's
+--- (errno 0), `root` is not a checkout of cosmic, or neither holds the path.
+function Policy.held_why(root: string, path: string, why: Failure): string?
+  if why.errno == 0 then return nil end
+  local real_root, _ = Fs.absolute(root)
+  if real_root == nil or not is_file(real_root .. "/bin/cosmic-bootstrap") then return nil end
+  local full = if path:sub(1, 1) == "/" then path else root .. "/" .. path end
+  local dir, _ = Fs.absolute(Fs.dirname(full))
+  local at = (dir or Fs.dirname(full)) .. "/" .. Fs.basename(full)
+  for _, name in ipairs(LAUNCHER) do
+    if Fs.within(at, real_root .. "/" .. name) then
+      return name .. " is the checkout's launcher, which the next bin/cosmic runs outside the sandbox, so a snippet " ..
+        "never writes it, and no --grant reopens it"
+    end
+  end
+  for _, name in ipairs(SOURCES) do
+    if Fs.within(at, real_root .. "/" .. name) then
+      return name .. " is read-only to snippets in a checkout of cosmic, since the next bin/cosmic rebuilds itself " ..
+        "from it; the person reopens it by running the agent with --grant " .. name .. ":rwc (or every source with " ..
+        "--grant .:rwxc)"
+    end
+  end
+  return nil
 end
 
 --- The first line of `text`, its surrounding space trimmed.
