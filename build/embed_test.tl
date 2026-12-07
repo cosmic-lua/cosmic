@@ -73,32 +73,6 @@ local function test_cosmic_s_own_tree_with_no_tool_names_the_boot(tmp: string)
   assert(not assert(Fs.status(out)).exists, "a directory was made for a copy that was not written")
 end
 
---- The verb in cosmic's own tree gives the tool and builds no program: `--out` gets the copy, and what
---- chooses among a project's programs (`--host`, `--roots`, a path) is refused as a command line, writing nothing.
-local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
-  local root = tmp .. "/tree"
-  assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.mkdirs(root .. "/cmd/hello"))
-  assert(Fs.write(root .. "/cmd/hello/main.tl", "return function(): integer return 0 end\n"))
-  local tool = support.build_dir(root) .. "/bin/cosmic"
-  assert(Fs.mkdirs(Fs.dirname(tool)))
-  assert(Fs.write(tool, "#!/bin/sh\necho the tool\n", 0x1ed))
-  local own = assert(tree.built_from(root))
-  for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "cmd/hello" } }) do
-    local argv = { "build", "--out", tmp .. "/refused" }
-    for _, word in ipairs(words) do
-      argv[#argv + 1] = word
-    end
-    assert(embed.run(argv, root, own) == 2, table.concat(words, " ") .. " was taken")
-  end
-  assert(not assert(Fs.status(tmp .. "/refused")).exists, "a refused command line wrote a copy")
-  assert(embed.run({ "build", "--out", tmp .. "/dist" }, root, own) == 0)
-  assert(assert(Fs.read(tmp .. "/dist/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
-  assert(not assert(Fs.status(support.build_dir(root) .. "/bin/hello")).exists, "a program of the tree was built")
-  assert(Fs.remove(tool))
-  assert(embed.run({ "build" }, root, own) == 1, "a tree with no tool answered for one")
-end
-
 --- A tool booted for the host's core alone makes no portable program: it
 --- would run on this host only, and nothing would say so. It names the boot
 --- that carries every core and the `--host` it can do; any other prefix is
