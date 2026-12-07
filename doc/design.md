@@ -1781,9 +1781,9 @@ reads.
 every verb of `cosmic` is one entry of one table, [`cmd/cosmic/verb_list.tl`]:
 how to load its help (cmd/cosmic/help/<verb>.tl) and its spec
 ([`cmd/cosmic/verb_spec.tl`]), with its place in `cosmic help`. a verb's
-code is cmd/cosmic/<verb>.tl. a library the tool also uses, such as
-build/test.tl or build/embed.tl, stays in build/ and gives the verb a
-`run`; the verb's spec alone is in cmd/cosmic/.
+code is cmd/cosmic/<verb>.tl: its command line, parsed once, and its run.
+a library the verb calls, such as build/embed.tl, stays in build/ and
+takes typed options, never argv.
 
 a module path is singular: [`cosmic.doc`], not `cosmic.docs`. a module
 that grows past one file becomes a directory of the same name, so the

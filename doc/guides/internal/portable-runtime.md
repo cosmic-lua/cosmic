@@ -370,7 +370,8 @@ separately; the core only reads it.
 
 ## build a project with the same prefix
 
-`cosmic build` enters [`build.embed`](../../../build/embed.tl). It stages and
+`cosmic build` ([`cmd/cosmic/build.tl`](../../../cmd/cosmic/build.tl)) calls
+[`build.embed`](../../../build/embed.tl). It stages and
 compiles the project into its build directory's `cosmic.db`. The projection copies
 needed standard-library modules, then adds project modules, files, and a main
 entry.
