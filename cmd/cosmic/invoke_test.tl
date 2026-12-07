@@ -34,6 +34,12 @@ local function test_print_shows_a_plain_table_as_json(tmp: string)
   assert(lines[2] == '[ {"k": "v"} ]\n', result.stdout)
   assert(lines[3] == "Regex.Pattern /a/\n", result.stdout)
   assert(lines[4]!:find("^table: 0x") ~= nil and lines[5] == "table: 0x\n", result.stdout)
+  -- A table reached many times over is past the limit, and one that holds itself has no end: each is its address.
+  local wide = invoke.run({ "-e", "local record N kids: {N} end local t: N = { kids = {} } " ..
+      "for _ = 1, 30 do t = { kids = { t, t } } end print(t) " ..
+      "local record L mut self?: L end local loop: L = {} loop.self = loop print(loop)" }, { cwd = tmp })
+  assert(wide.code == 0, wide.stderr)
+  assert(wide.stdout:find("^table: 0x%x+\ntable: 0x%x+\n$") ~= nil, wide.stdout)
 end
 
 --- A command line only a process of its own can run raises to the

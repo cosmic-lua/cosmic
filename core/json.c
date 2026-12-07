@@ -1174,6 +1174,8 @@ struct encoding {
    * path is told. */
   struct path path;
   int out_of_memory;
+  /* The most bytes of compact text it writes; 0 for no limit. */
+  size_t max_len;
 };
 
 /* Records why the value cannot be encoded, and returns -1 for the
@@ -1192,6 +1194,9 @@ static int put (struct encoding *e, const char *s, size_t n) {
   /* Nothing to copy, and `e->p` is still NULL before the first byte:
    * memcpy takes no null pointer, even for no bytes. */
   if (n == 0) return 0;
+  if (e->max_len != 0 && n > e->max_len - e->len) {
+    return refuse(e, "longer than the limit");
+  }
   if (n > e->cap - e->len) {
     size_t room = e->cap == 0 ? 256 : e->cap;
     while (room - e->len < n) {
@@ -2570,16 +2575,43 @@ static int json_encode (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* The most bytes of compact text `print` shows a table as: a table
+ * past it (a large one, or a few subtables each reached many times) is
+ * shown by its address, so a print is never a large allocation. */
+#define SHOW_MAX_LEN (1024 * 1024)
+
+/* show(value): `value` as `fractured` JSON text of at most SHOW_MAX_LEN
+ * compact bytes, or nil where JSON cannot say it. */
+static int json_show (lua_State *L) {
+  struct encoding e;
+  memset(&e, 0, sizeof e);
+  e.L = L;
+  e.max_depth = DEFAULT_DEPTH;
+  e.max_len = SHOW_MAX_LEN;
+  lua_settop(L, 1);
+  lua_getfield(L, LUA_REGISTRYINDEX, NULL_KEY);
+  e.null_index = lua_gettop(L);
+  e.guard = cosmic_guard_push(L, cosmic_free);
+  if (put_value(&e, 1, 0) < 0 || lay_fractured(&e, 120) < 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushlstring(L, e.p, e.len);
+  return 1;
+}
+
 /* Pushes the value at `index`, a table, as `fractured` JSON text, for
  * `print` to show, and returns true; pushes nothing and returns false
  * where it holds what JSON cannot say (a function, a cycle, mixed keys)
- * or the text cannot be made. */
+ * or is past SHOW_MAX_LEN. Running out of memory is raised, not shown
+ * as the address. */
 bool cosmic_json_show (lua_State *L, int index) {
   index = lua_absindex(L, index);
-  lua_pushcfunction(L, json_encode);
+  lua_pushcfunction(L, json_show);
   lua_pushvalue(L, index);
-  lua_pushliteral(L, "fractured");
-  if (lua_pcall(L, 2, 1, 0) != LUA_OK || lua_type(L, -1) != LUA_TSTRING) {
+  int status = lua_pcall(L, 1, 1, 0);
+  if (status == LUA_ERRMEM) lua_error(L);
+  if (status != LUA_OK || lua_type(L, -1) != LUA_TSTRING) {
     lua_pop(L, 1);
     return false;
   }
