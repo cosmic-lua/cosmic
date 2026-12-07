@@ -23,6 +23,7 @@ local RunNames = require("ci.run_names")
 local RuntimeSetup = require("ci.runtime_setup")
 local State = require("ci.state")
 local SuiteOutput = require("ci.suite_output")
+local TreeWrites = require("ci.tree_writes")
 local ZigRestat = require("ci.zig_restat")
 local String = require("cosmic.string")
 
@@ -1454,6 +1455,34 @@ local function suite_timed_out(name: string): string
     " s bound (suite_timeout_ns in ci/orchestration.tl), not past a test's\n"
 end
 
+--- What the tree at `root` holds ([`ci.tree_writes`]), less the build directory where it is under it (a fixture's tree):
+--- nil and why where it cannot be walked, or the build directory cannot be named.
+local function tree_now(root: string): {string: string}?, string
+  local ok, built = pcall(BuildPaths.directory, root)
+  if not ok or not built is string then
+    return nil, "naming the build directory: " .. tostring(built)
+  end
+  return TreeWrites.snapshot(root, built)
+end
+
+--- Whether the suite `name` wrote into the checkout at `root`: 1, saying each path, where the tree changed from
+--- `before`, which only an unsandboxed leg lets a test do; 0 where it did not, or where the tree could not be listed
+--- (`trouble`), which is said and fails nothing.
+local function tree_written(root: string, name: string, before: {string: string}?, trouble: string): integer
+  local after, after_trouble = tree_now(root)
+  if before == nil or after == nil then
+    local _, _ = Fs.put(Fs.stderr, name .. " suite: could not tell what it wrote into the tree: " ..
+        (if before == nil then trouble else after_trouble end) .. "\n")
+    return 0
+  end
+  local changed = TreeWrites.changed(before, after)
+  if #changed == 0 then return 0 end
+  local _, _ = Fs.put(Fs.stderr, name .. " suite: a test wrote into the checkout, which a test may not " ..
+      "(doc/testing.md); the Linux sandbox holds the tree read-only, so run its tests with COSMIC_TEST_SANDBOX=0 " ..
+      "to find it:\n  " .. table.concat(changed, "\n  ") .. "\n")
+  return 1
+end
+
 --- One suite of `c`'s candidate, run by `executable`, `env` added to
 --- its environment.
 local function suite(c: Context, name: string, executable: string,
@@ -1469,9 +1498,12 @@ local function suite(c: Context, name: string, executable: string,
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
+  -- What the tree holds before the suite, to tell what a test wrote into it ([`ci.tree_writes`]).
+  local before, before_trouble = tree_now(c.root)
   local began = Clock.monotonic_ns()
   local status = logged(c, name .. " suite", argv, out, err,
     suite_timeout_ns, c.root, Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
+  local wrote = tree_written(c.root, name, before, before_trouble)
   say_bound(name, began, suite_timeout_ns, "suite")
   record_suite(c, name, status, out)
   write(diagnostics .. "/" .. name .. "-test.status", tostring(status) .. "\n")
@@ -1490,6 +1522,7 @@ local function suite(c: Context, name: string, executable: string,
       name .. " suite: failed (status " .. tostring(status) .. ")\n")
   end
   if status ~= 0 then return status end
+  if wrote ~= 0 then return wrote end
   if snapshot_status ~= 0 then return snapshot_status end
   return 0
 end
@@ -1660,10 +1693,12 @@ local function phase_darwin_suite(p: PlatformContext): integer
   end
   mkdir(p.local_diagnostics)
   local out = p.local_diagnostics .. "/darwin-test.out"
+  local before, before_trouble = tree_now(c.root)
   local began = Clock.monotonic_ns()
   local status = logged(c, "darwin suite", argv, out,
     p.local_diagnostics .. "/darwin-test.err", suite_timeout_ns, c.root,
     Orchestration.deadlined(values, suite_timeout_ns, suite_margin_ns))
+  local wrote = tree_written(c.root, "darwin", before, before_trouble)
   say_bound("darwin", began, suite_timeout_ns, "suite")
   record_suite(c, "darwin", status, out)
   if status == 124 then
@@ -1671,7 +1706,8 @@ local function phase_darwin_suite(p: PlatformContext): integer
   elseif status ~= 0 then
     local _, _ = Fs.put(Fs.stderr, "darwin suite: failed (status " .. tostring(status) .. ")\n")
   end
-  return status
+  if status ~= 0 then return status end
+  return wrote
 end
 
 --- `values`, the environment of a suite on the release core, without the promise of `checked`. The checked job's leg
