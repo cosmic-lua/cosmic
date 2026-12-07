@@ -8,9 +8,9 @@ local record Markers
     path: string
     line: string
   end
-  --- build/test.tl's require of cosmic.clock, after which the step-8 edit requires cosmic.sys.
+  --- cmd/cosmic/test.tl's require of cosmic.clock, after which the step-8 edit requires cosmic.sys.
   test_clock: Marker
-  --- build/test.tl's verb, after which the step-8 and test-marker edits put their lines.
+  --- cmd/cosmic/test.tl's verb, after which the step-8 and test-marker edits put their lines.
   test_run: Marker
   --- cmd/cosmic/docs.tl's verb, after which the docs-marker edit puts its line.
   docs_run: Marker
@@ -24,8 +24,8 @@ local record Markers
   all: {Marker}
 end
 
-local test_clock: Markers.Marker = { path = "build/test.tl", line = "local Clock = require(\"cosmic.clock\")" }
-local test_run: Markers.Marker = { path = "build/test.tl", line = "local function run(argv: {string}): integer" }
+local test_clock: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "local Clock = require(\"cosmic.clock\")" }
+local test_run: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "function verb.run(argv: {string}): integer" }
 local docs_run: Markers.Marker = { path = "cmd/cosmic/docs.tl", line = "local function run(argv: {string}): integer" }
 local fix_run: Markers.Marker = { path = "build/fix/init.tl", line = "function fix.run(argv: {string}): integer" }
 local compiler_roots_last: Markers.Marker = { path = "build/identity.tl", line = "  \"build.tree\", \"build.withheld\"," }
