@@ -1,11 +1,321 @@
---- The `todos` verb's registration: the command line and listing are [`build.todos`]'s `run`, which its tests call.
+--- The `todos` verb: its command line, and the listing of what [`build.todos`] indexes and blames. The other
+--- commands (`items`, `add`, `search`, ...) are [`build.todo_items_cli`]'s.
 
+local Clock = require("cosmic.clock")
+local Code = require("build.todo_code")
+local Env = require("cosmic.env")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Items = require("build.todo_items_cli")
+local Verb = require("cmd.cosmic.help.todos")
+local clock = require("build.clock")
+local logger = require("build.logger")
+local narrow = require("build.narrow")
+local plural = require("build.plural")
+local reboot = require("build.reboot")
 local todos = require("build.todos")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local log = logger.log
 
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
+  run: function(argv: {string}, at?: string, seen?: reboot.Seen): integer
+end
+
+--- Whether `miss` is one `todos` names: not a bare `TODO` in Markdown ([`build.todos`] reads them).
+local function shown_miss(miss: todos.Miss): boolean
+  return miss.spelling ~= "TODO" or miss.file:match("%.md$") == nil
+end
+
+--- What `todos` says of the near misses under `paths`, a line for each kind:
+--- how many open with it, where the first is, and the spelling it is
+--- indexed under. None where there are none.
+local function misses_said(misses: {todos.Miss}, paths: {string}): {string}
+  local kinds: {string} = { "tag", "bare", "fixme" }
+  local counted: mut {string:integer} = {}
+  local first: mut {string:todos.Miss} = {}
+  local alike: mut {string:boolean} = {}
+  for _, miss in ipairs(misses) do
+    if narrow.holds(paths, miss.file) and shown_miss(miss) then
+      local kind = if miss.spelling:sub(1, 5) == "TODO(" then "tag"
+        elseif miss.spelling == "TODO" then "bare" else "fixme" end
+      counted[kind] = (counted[kind] or 0) + 1
+      local earlier = first[kind]
+      if earlier == nil then
+        first[kind] = miss
+        alike[kind] = true
+      elseif earlier.spelling ~= miss.spelling then
+        alike[kind] = false
+      end
+    end
+  end
+  local lines: mut {string} = {}
+  for _, kind in ipairs(kinds) do
+    local count, miss = counted[kind], first[kind]
+    if count ~= nil and miss ~= nil then
+      local where = miss.file .. ":" .. tostring(miss.line)
+      local shown = "`" .. miss.spelling .. "`"
+      local spelled = "`TODO: ...`"
+      if kind == "tag" then
+        local tag = miss.spelling:match("^TODO%(([^)]*)%)") or ""
+        if alike[kind] ~= true then tag = "<tag>" end
+        spelled = "`TODO: " .. (if tag ~= "" then tag .. ": " else "" end) .. "...`"
+      elseif kind == "bare" then
+        shown = "`TODO` with no colon"
+      end
+      local opening = if count == 1 then plural.count(count, "comment") .. " opens with " .. shown .. " and is not indexed (" ..
+          where .. ")"
+        else plural.count(count, "comment") .. " open with " .. shown .. (if alike[kind] == true then "" else " or the like" end) ..
+          " and are not indexed (" .. where .. " and " .. tostring(count - 1) .. " more)" end
+      lines[#lines + 1] = opening .. ": write " .. spelled
+    end
+  end
+  return lines
+end
+
+--- The TODOs of `all` as sources for [`Code.rows`]. Where several in a file
+--- read alike, each is given the line after it, which tells them apart: the file is
+--- read under `root` for that.
+local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
+  local total: mut {string: integer} = {}
+  for _, each in ipairs(all) do
+    local key = Code.key(each.file, each.text)
+    total[key] = (total[key] or 0) + 1
+  end
+  local spans: mut {string: mut {todos.Todo}} = {}
+  for _, each in ipairs(all) do
+    if (total[Code.key(each.file, each.text)] or 1) > 1 then
+      if spans[each.file] == nil then spans[each.file] = {} end
+      table.insert(assert(spans[each.file], "just made"), each)
+    end
+  end
+  local after_of: mut {string: string} = {}
+  for file, those in pairs(spans) do
+    local text, _ = Fs.read(root .. "/" .. file)
+    if text ~= nil then
+      local lines: mut {string} = {}
+      for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        lines[#lines + 1] = line
+      end
+      local inside: mut {integer: boolean} = {}
+      for _, each in ipairs(all) do
+        if each.file == file then
+          for at = each.line, each.last do
+            inside[at] = true
+          end
+        end
+      end
+      for _, each in ipairs(those) do
+        local at = each.last + 1
+        while at <= #lines and (inside[at] == true or assert(lines[at]):match("^%s*$") ~= nil) do
+          at = at + 1
+        end
+        after_of[each.file .. ":" .. tostring(each.line)] = lines[at] or ""
+      end
+    end
+  end
+  local found: mut {Code.Source} = {}
+  for _, each in ipairs(all) do
+    local date, commit = "", ""
+    if each.commit ~= "" then
+      -- A line blamed on a shallow history's edge has no date known.
+      if not each.boundary then date = todos.date(each.author_time) end
+      commit = (if each.boundary then "^" else "" end) .. each.commit:sub(1, 8)
+    end
+    found[#found + 1] = { path = each.file, line = each.line, text = each.text, date = date, commit = commit,
+      after = after_of[each.file .. ":" .. tostring(each.line)] }
+  end
+  return found
+end
+
+--- The overlay folder `argv` names (`--overlay DIR` or `--overlay=DIR`, anywhere), or else `$TODO_DIR`,
+--- and `argv` without it. An empty `--overlay ""` or `$TODO_DIR` turns the overlay off.
+--- @param argv the command line
+--- @return the folder ("" for none), or nil where nothing names one
+--- @return the command line with the option taken out
+local function overlay_of(argv: {string}): string?, {string}
+  local kept: mut {string} = {}
+  local folder: string? = nil
+  local slot = 1
+  while argv[slot] ~= nil do
+    local word = argv[slot]
+    if word == "--overlay" and argv[slot + 1] ~= nil then
+      folder = argv[slot + 1]
+      slot = slot + 1
+    elseif word:sub(1, 10) == "--overlay=" then
+      folder = word:sub(11)
+    else
+      kept[#kept + 1] = word
+    end
+    slot = slot + 1
+  end
+  if folder == nil then folder = Env.get("TODO_DIR") end
+  return folder, kept
+end
+
+--- `cosmic todos [--oldest] [path...]`: stages the tree as a build
+--- does, which indexes its TODOs, blames the ones not yet blamed, and
+--- lists them one per line, in file order or, with `--oldest`, oldest
+--- commit first, then its summary on stderr. Where another run holds
+--- the working database's write lock, or the check of the tool went on
+--- unchecked ([`reboot.unchecked`]), it lists what is committed there
+--- (`read`), staging nothing and waiting for none.
+--- @param argv the command line, re-entered if this binary embeds a
+---   stale copy of [`cmd.cosmic.todos`] itself -- see [`build.reboot.stale_exit`]
+--- @param at the tree, the working directory by default
+--- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
+  local started = Clock.monotonic_ns()
+  local found_root, root_trouble = Fs.absolute(at or ".")
+  if found_root == nil then
+    log:complain("todos: " .. tostring(root_trouble))
+    return 1
+  end
+  local root: string = found_root
+  local overlay, rest = overlay_of(argv)
+  local command = rest[2]
+  if command == nil then
+    log:complain("todos: give a command (list, items, code, add, search, show, ...); usage: cosmic todos " ..
+        tostring(Verb.usage))
+    return 2
+  end
+  if command:sub(1, 1) == "-" then
+    log:complain("todos: no such option: " .. command .. "; usage: cosmic todos " .. tostring(Verb.usage))
+    return 2
+  end
+  if command ~= "list" then
+    local given: mut {string} = { command }
+    if overlay ~= nil and command ~= "areas" and command ~= "help" and command ~= "docs" then -- "" turns the overlay off, even against $TODO_DIR
+      given[#given + 1] = "--overlay"
+      given[#given + 1] = overlay
+    end
+    for index = 3, #rest do
+      given[#given + 1] = rest[index]
+    end
+    return Items(given, function(): ({Code.Row}) | (nil, string)
+      local indexed, exit = todos.index(root, "", seen)
+      if indexed == nil then
+        return nil, "reading the tree's TODOs failed (exit " .. tostring(exit) .. ")"
+      end
+      return Code.rows(sources_of(root, indexed.all))
+    end)
+  end
+  -- TODO: list TODOs when only the core is stale, since nothing here
+  -- runs it: after a C edit build.reboot's guard boots before any verb
+  -- goes on (or refuses, under COSMIC_AUTO_BOOT=0). A read-only verb
+  -- could go on once the Teal side is fresh, which build.reboot's
+  -- state_of would have to tell apart from both.
+  local code = reboot.stale_exit(argv, true, root, seen)
+  if code ~= nil then
+    return code
+  end
+  local listing: mut {string} = { rest[1] or "todos" }
+  for index = 3, #rest do
+    listing[#listing + 1] = rest[index]
+  end
+  local list_spec: {string: boolean | Flags.Option} = { ["--oldest"] = { about = "list the oldest first, even when searching" } }
+  local parsed, parse_trouble = Flags.parse(listing, 2, list_spec)
+  if parsed == nil then
+    log:complain("todos: " .. parse_trouble .. "; usage: cosmic todos " .. tostring(Verb.usage))
+    return 2
+  end
+  local oldest = parsed.set["--oldest"] == true
+  local arguments = todos.arguments(root, parsed.words)
+  local paths, words = arguments.paths, arguments.words
+  local query = table.concat(words, " ")
+
+  local indexed, exit = todos.index(root, query, seen)
+  if indexed == nil then
+    return exit
+  end
+  local all, blamed, misses, ranks = indexed.all, indexed.blamed, indexed.misses, indexed.ranks
+
+  local listed: mut {todos.Todo} = {}
+  for _, todo in ipairs(all) do
+    if narrow.holds(paths, todo.file) and (ranks == nil or ranks[todo.id] ~= nil) then
+      listed[#listed + 1] = todo
+    end
+  end
+  if ranks ~= nil and not oldest then
+    -- Best match first; a TODO in several files with the same bytes
+    -- shares one rank, so those keep file order among themselves.
+    local order = ranks
+    table.sort(listed, function(a: todos.Todo, b: todos.Todo): boolean
+      if a.id ~= b.id then
+        return assert(order[a.id], "a listed TODO was ranked") < assert(order[b.id], "a listed TODO was ranked")
+      end
+      return a.file < b.file
+    end)
+  end
+  -- What the listing may lack: a comment spelled so it is not indexed, and a word read as a path that holds none.
+  local notes: mut {string} = {}
+  for _, said in ipairs(misses_said(misses, paths)) do
+    notes[#notes + 1] = said
+  end
+  if #listed == 0 then
+    for _, word in ipairs(arguments.named) do
+      if word:match("^[%w_]+$") ~= nil then
+        notes[#notes + 1] = "'" .. word .. "' was read as a path, which holds no TODO: to search the TODOs for the word, " ..
+          "write `" .. word .. ":`, or `^" .. word .. "` for those that open with it"
+      end
+    end
+  end
+  local noted = ""
+  for _, note in ipairs(notes) do
+    noted = noted .. "; " .. note
+  end
+  local undated = 0
+  for _, todo in ipairs(listed) do
+    if todo.boundary then undated = undated + 1 end
+  end
+  if undated > 0 then
+    noted = noted .. "; " .. plural.count(undated, "TODO") .. " blamed on a shallow clone's edge (^) have no known date: " ..
+      "`git fetch --unshallow` dates them"
+  end
+  if ranks ~= nil and #listed == 0 and not (overlay ~= nil and overlay ~= "" and #paths == 0) then
+    local _, _ = logger.summary("todos", "no TODO matches '" .. query .. "', " ..
+        clock.took(started) .. noted)
+    return 1
+  end
+  if oldest then
+    -- Unblamed rows last: a TODO not committed yet is the newest there is.
+    table.sort(listed, function(a: todos.Todo, b: todos.Todo): boolean
+      local a_known, b_known = a.commit ~= "" and not a.boundary, b.commit ~= "" and not b.boundary
+      if a_known ~= b_known then
+        return a_known
+      end
+      if a.author_time ~= b.author_time then
+        return a.author_time < b.author_time
+      end
+      if a.file ~= b.file then
+        return a.file < b.file
+      end
+      return a.line < b.line
+    end)
+  end
+  local files: mut {string:boolean} = {}
+  local file_count = 0
+  for _, todo in ipairs(listed) do
+    log:say(todos.render(todo))
+    if files[todo.file] ~= true then
+      files[todo.file] = true
+      file_count = file_count + 1
+    end
+  end
+  local _, _ = logger.summary("todos", plural.count(#listed, "todo") .. " in " .. plural.count(file_count, "file") ..
+      ", " .. plural.count(blamed, "file") .. " blamed, " .. clock.took(started) .. noted)
+  if overlay ~= nil and overlay ~= "" and #paths == 0 then
+    -- The overlay's items follow the TODOs: those that match the words, or all the open ones.
+    local shown: mut {string} = (if #words > 0 then { "search", "--no-code" } else { "items" } end)
+    shown[#shown + 1] = "--overlay"
+    shown[#shown + 1] = overlay
+    for _, word in ipairs(words) do
+      shown[#shown + 1] = word
+    end
+    return Items(shown)
+  end
+  return 0
 end
 
 --- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
@@ -34,8 +344,8 @@ verb.spec = {
   name = "todos",
   summarizes_failure = true,
   guide = "none: lists the tree's TODO comments for its maintainers, described by `cosmic help todos`",
-  tests = { "cmd.cosmic.todos_test", "build.todos_git_test" },
-  run = function(argv: {string}): integer return todos.run(argv) end,
+  tests = { "cmd.cosmic.todos_test", "build.todos_git_test", "build.rebuild_lock_tool_test" },
+  run = function(argv: {string}): integer return verb.run(argv) end,
   program_slot = command_slot,
   bare = false,
   reads = true,
