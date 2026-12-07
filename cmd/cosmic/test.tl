@@ -231,6 +231,11 @@ local function options_of(argv: {string}): Read
   for _, word in ipairs(parsed.words) do
     selectors[#selectors + 1] = test.selector(word, root)
   end
+  local absent = test.absent(selectors, root)
+  if #absent > 0 then
+    log:complain("test: no test module matches: " .. table.concat(absent, ", "))
+    return { code = 1 }
+  end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
   -- A run that stands on nothing another checkout reached, though it
   -- still shares what it reaches: what settles every test is this
