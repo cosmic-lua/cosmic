@@ -8,6 +8,8 @@
 --- which is what sharing it with the compile cache costs. Its clock is the raw binding's,
 --- since the harness reaches no cosmic.clock.
 
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
@@ -82,6 +84,35 @@ function shared_sqlite.open(path: string, prepare: function(Sqlite.Handle): (boo
   local prepared, prepare_trouble = prepare(db)
   if not prepared then return fail(prepare_trouble) end
   return db, ""
+end
+
+--- What `variable` holds in `environment`, or in this process's own where none is given: "" where it is unset.
+function shared_sqlite.setting(variable: Env.Name, environment?: {string:string}): string
+  if environment ~= nil then return environment[variable] or "" end
+  return Env.read(variable) or ""
+end
+
+--- Where a cache is: the path `variable` names ([`shared_sqlite.setting`]), else `file` in `Fs.cache_dir(dir)`,
+--- made if missing. Nil and "" when the variable is `0`, or nil and why when it names no absolute path or there is
+--- nowhere to keep the file.
+function shared_sqlite.location(variable: Env.Name, dir: string, file: string,
+                                environment?: {string:string}): string?, string
+  local value = shared_sqlite.setting(variable, environment)
+  if value == "0" then return nil, "" end
+  if value ~= "" then
+    if value:sub(1, 1) ~= "/" then
+      return nil, variable .. " names no absolute path: " .. value
+    end
+    return value, ""
+  end
+  local made, trouble = Fs.cache_dir(dir, { environment = environment })
+  if made == nil then return nil, tostring(trouble) end
+  return made .. "/" .. file, ""
+end
+
+--- Turns the cache `variable` moves off in `environment`, for a process that is to neither read nor write it.
+function shared_sqlite.turn_off(environment: mut {string:string}, variable: Env.Name)
+  environment[variable] = "0"
 end
 
 return shared_sqlite

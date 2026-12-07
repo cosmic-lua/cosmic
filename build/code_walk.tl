@@ -56,6 +56,13 @@ local record Walks
   --- receivers' readers is its two modules, followed no further. Nil and why where `requires` failed.
   reach: function(which: string, requires: function(string): {string}?, string): {string}?, string
 
+  --- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module
+  --- requires; `skip`, where given, says of an edge from `name` to `next_name` that the walk does not follow it. The
+  --- one walk over `require`: [`reach`]'s and the identities' ([`build.identity`]'s `compiler_modules`,
+  --- `writer_modules` and `stamper_modules`). Nil and why where `requires` fails.
+  walk: function(roots: {string}, requires: function(string): {string}?, string,
+                 skip?: function(name: string, next_name: string): boolean): {string}?, string
+
   --- The modules that start the walk `which`: the identity is named only where one of them is in the store.
   roots_of: function(which: string): {string}
 end
@@ -89,41 +96,57 @@ local function roots_of(which: string): {string}
   return receivers_modules
 end
 
-local function reach(which: string, requires: function(string): {string}?, string): {string}?, string
+local function walk(roots: {string}, requires: function(string): {string}?, string,
+                    skip?: function(name: string, next_name: string): boolean): {string}?, string
   local reached: mut {string:boolean} = {}
   local stack: mut {string} = {}
-  for _, name in ipairs(roots_of(which)) do
+  for _, name in ipairs(roots) do
     stack[#stack + 1] = name
   end
-  if which == receivers then
-    table.sort(stack)
-    return stack, ""
-  end
-  local names: mut {string} = {}
   while #stack > 0 do
-    local name = assert(table.remove(stack))
-    if reached[name] ~= true then
+    local name = table.remove(stack)
+    if name ~= nil and reached[name] ~= true then
       reached[name] = true
-      local of_checker = name:sub(1, 5) == "lang." or name:sub(1, 6) == "build."
-      if which ~= pipeline or of_checker then
-        names[#names + 1] = name
-        local required, trouble = requires(name)
-        if required == nil then return nil, trouble end
-        for _, next_name in ipairs(required) do
-          if which ~= pipeline or name ~= "build.pipeline" or type_only[next_name] == nil then
-            stack[#stack + 1] = next_name
-          end
+      local required, trouble = requires(name)
+      if required == nil then return nil, trouble end
+      for _, next_name in ipairs(required) do
+        if skip == nil or not skip(name, next_name) then
+          stack[#stack + 1] = next_name
         end
       end
     end
+  end
+  local names: mut {string} = {}
+  for name in pairs(reached) do
+    names[#names + 1] = name
   end
   table.sort(names)
   return names, ""
 end
 
+--- Whether `name` is a module of the checker's readers' walk ([`pipeline`]): one of `lang.` or `build.`.
+local function of_checker(name: string): boolean
+  return name:sub(1, 5) == "lang." or name:sub(1, 6) == "build."
+end
+
+local function reach(which: string, requires: function(string): {string}?, string): {string}?, string
+  if which == receivers then
+    local names: mut {string} = {}
+    for _, name in ipairs(receivers_modules) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    return names, ""
+  end
+  if which ~= pipeline then return walk(roots_of(which), requires) end
+  return walk(roots_of(which), requires, function(name: string, next_name: string): boolean
+    return not of_checker(next_name) or (name == "build.pipeline" and type_only[next_name] ~= nil)
+  end)
+end
+
 local CodeWalk: Walks = {
   pipeline = pipeline, analyzer = analyzer, receivers = receivers, links = links, walks = walks, analyzer_roots = analyzer_roots,
-  receivers_modules = receivers_modules, markers = markers, type_only = type_only, reach = reach, roots_of = roots_of,
+  receivers_modules = receivers_modules, markers = markers, type_only = type_only, reach = reach, walk = walk, roots_of = roots_of,
 }
 
 return CodeWalk

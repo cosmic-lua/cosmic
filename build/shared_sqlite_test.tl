@@ -146,3 +146,21 @@ local function test_a_captured_cancellation_stops_the_wal_retry(tmp: string)
   local opened = assert(shared_sqlite.open(path, prepare))
   assert(opened:close())
 end
+
+--- A cache is where its variable names, off where it holds `0`, refused where it names no absolute path, and else
+--- its file in the cache directory; a process the cache is turned off for in its environment finds none.
+local function test_a_caches_variable_moves_it_or_turns_it_off(tmp: string)
+  local env: mut {string:string} = { XDG_CACHE_HOME = tmp .. "/cache" }
+  local made = assert(shared_sqlite.location("COSMIC_BUILD_CACHE", "build", "cache.db", env))
+  assert(made:match("/build/cache%.db$") ~= nil, made)
+  assert(shared_sqlite.setting("COSMIC_BUILD_CACHE", env) == "")
+  env["COSMIC_BUILD_CACHE"] = "/somewhere/else.db"
+  assert(shared_sqlite.location("COSMIC_BUILD_CACHE", "build", "cache.db", env) == "/somewhere/else.db")
+  env["COSMIC_BUILD_CACHE"] = "relative.db"
+  local none, why = shared_sqlite.location("COSMIC_BUILD_CACHE", "build", "cache.db", env)
+  assert(none == nil and why == "COSMIC_BUILD_CACHE names no absolute path: relative.db", why)
+  shared_sqlite.turn_off(env, "COSMIC_BUILD_CACHE")
+  assert(shared_sqlite.setting("COSMIC_BUILD_CACHE", env) == "0")
+  local off, off_why = shared_sqlite.location("COSMIC_BUILD_CACHE", "build", "cache.db", env)
+  assert(off == nil and off_why == "", off_why)
+end
