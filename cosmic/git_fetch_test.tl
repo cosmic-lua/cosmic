@@ -647,3 +647,118 @@ local function test_fast_forward_removes_nothing_under_dot_git(tmp: string)
   assert(got == nil, tostring(why))
   assert(Fs.read(root .. "/.git/hooks/x") == "text\n")
 end
+
+--- A repository at `tmp`/r on the commit of a.txt alone, and a commit
+--- after it of the tree `entries` (each with a.txt).
+local function on_first_commit(tmp: string): (Git.Repo, string, string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local first = loose_commit(root, { { "100644", "a.txt", text } })
+  local got, why = repo:fast_forward(first, WHO)
+  assert(got == first, tostring(why))
+  return repo, root, first
+end
+
+--- A fast-forward holds the index's lock and the branch's from before
+--- its first change: either lock held by another program refuses it
+--- with the worktree, the index and the branch as they were, and the
+--- other's lock left alone.
+local function test_fast_forward_refuses_while_another_holds_a_lock(tmp: string)
+  local repo, root, first = on_first_commit(tmp)
+  local text = loose(root, "blob", "text\n")
+  local later = loose_commit(root, { { "100644", "a.txt", text }, { "100644", "b.txt", text } }, first)
+  for _, lock in ipairs({ root .. "/.git/index.lock", root .. "/.git/refs/heads/main.lock" }) do
+    assert(Fs.write(lock, "theirs"))
+    local got, why = repo:fast_forward(later, WHO)
+    assert(got == nil and tostring(why):find("holds the lock", 1, true) ~= nil, lock .. ": " .. tostring(why))
+    assert(Fs.read(lock) == "theirs", lock)
+    assert(not assert(Fs.status(root .. "/b.txt")).exists, lock)
+    assert(repo:head() == first, lock)
+    if lock:find("index.lock", 1, true) == nil then
+      assert(not assert(Fs.status(root .. "/.git/index.lock")).exists, "index.lock left behind")
+    end
+    assert(Fs.remove(lock))
+    matches(repo, root, first)
+  end
+  -- merge and rebase hold the same locks.
+  assert(Fs.write(root .. "/.git/index.lock", "theirs"))
+  local merged, mwhy = repo:merge(later, WHO)
+  assert(merged == nil and tostring(mwhy):find("holds the lock", 1, true) ~= nil, tostring(mwhy))
+  local rebased, rwhy = repo:rebase(later, WHO)
+  assert(rebased == nil and tostring(rwhy):find("holds the lock", 1, true) ~= nil, tostring(rwhy))
+  assert(Fs.remove(root .. "/.git/index.lock"))
+  local got, why = repo:fast_forward(later, WHO)
+  assert(got == later, tostring(why))
+  matches(repo, root, later)
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists)
+  -- A commit of the same tree moves the branch and leaves the index as it was.
+  local index = assert(Fs.read(root .. "/.git/index"))
+  local same = loose_commit(root, { { "100644", "a.txt", text }, { "100644", "b.txt", text } }, later)
+  got, why = repo:fast_forward(same, WHO)
+  assert(got == same, tostring(why))
+  assert(repo:head() == same)
+  assert(Fs.read(root .. "/.git/index") == index)
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists)
+  assert(not assert(Fs.status(root .. "/.git/refs/heads/main.lock")).exists)
+end
+
+--- A tracked directory that becomes a file while an ignored file stays
+--- in it is refused before any change: its tracked files are still there.
+local function test_fast_forward_refuses_an_ignored_file_in_a_directory_that_becomes_a_file(tmp: string)
+  local repo, root, first = on_first_commit(tmp)
+  local text = loose(root, "blob", "text\n")
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local with_dir = loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d", inner } }, first)
+  assert(repo:fast_forward(with_dir, WHO) == with_dir)
+  assert(Fs.mkdirs(root .. "/.git/info"))
+  assert(Fs.write(root .. "/.git/info/exclude", "*.o\n"))
+  assert(Fs.write(root .. "/d/junk.o", "built\n"))
+  matches(repo, root, with_dir)
+  local as_file = loose_commit(root, { { "100644", "a.txt", text }, { "100644", "d", text } }, with_dir)
+  local got, why = repo:fast_forward(as_file, WHO)
+  assert(got == nil and tostring(why):find("d/junk.o is untracked or ignored and stays in d", 1, true) ~= nil,
+    tostring(why))
+  assert(Fs.read(root .. "/d/x") == "text\n")
+  assert(repo:head() == with_dir)
+  matches(repo, root, with_dir)
+  assert(Fs.remove(root .. "/d/junk.o"))
+  -- An empty untracked directory there stays too.
+  assert(Fs.mkdirs(root .. "/d/sub/inner"))
+  got, why = repo:fast_forward(as_file, WHO)
+  assert(got == nil and tostring(why):find("d/sub is untracked or ignored and stays in d", 1, true) ~= nil,
+    tostring(why))
+  assert(Fs.read(root .. "/d/x") == "text\n")
+  assert(Fs.remove_tree(root .. "/d/sub"))
+  got, why = repo:fast_forward(as_file, WHO)
+  assert(got == as_file, tostring(why))
+  matches(repo, root, as_file)
+end
+
+--- A .gitattributes the new tree brings, asking for a filter, refuses
+--- the files it names before any change, as `add` would refuse them
+--- after: nothing is written.
+local function test_fast_forward_reads_the_new_trees_attributes(tmp: string)
+  local repo, root, first = on_first_commit(tmp)
+  local text = loose(root, "blob", "text\n")
+  local attributes = loose(root, "blob", "*.bin filter=lfs\n")
+  local later = loose_commit(root, { { "100644", ".gitattributes", attributes }, { "100644", "a.txt", text },
+    { "100644", "c.bin", text } }, first)
+  local got, why = repo:fast_forward(later, WHO)
+  assert(got == nil and tostring(why):find("c.bin needs the lfs filter", 1, true) ~= nil, tostring(why))
+  assert(not assert(Fs.status(root .. "/.gitattributes")).exists)
+  assert(not assert(Fs.status(root .. "/c.bin")).exists)
+  assert(repo:head() == first)
+  matches(repo, root, first)
+  -- A filter behind a macro the repository's own attributes define.
+  assert(Fs.mkdirs(root .. "/.git/info"))
+  assert(Fs.write(root .. "/.git/info/attributes", "[attr]big filter=lfs\n"))
+  local by_macro = loose(root, "blob", "*.dat big\n")
+  local inner = loose(root, "tree", "100644 .gitattributes\0" .. Codec.unhex(by_macro)! .. "100644 e.dat\0" .. Codec.unhex(text)!)
+  local nested = loose_commit(root, { { "100644", "a.txt", text }, { "40000", "sub", inner } }, first)
+  got, why = repo:fast_forward(nested, WHO)
+  assert(got == nil and tostring(why):find("sub/e.dat needs the lfs filter", 1, true) ~= nil, tostring(why))
+  assert(not assert(Fs.status(root .. "/sub")).exists)
+  matches(repo, root, first)
+end
