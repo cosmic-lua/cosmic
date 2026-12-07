@@ -231,6 +231,13 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   re-run the checks and the TODO listing, and review again if the
   merge conflicted. CI on a
   branch cut from an old main can fail on what main has since fixed.
+- if that merge conflicted, do not push it: the queue lands a branch by
+  rebasing each of its commits onto main, and a merge that resolved a
+  conflict cannot be replayed. put the change on a new branch from
+  `origin/main` as one commit (`git merge --squash`) and open a pull
+  request of that. the pull request's check fails a branch GitHub says
+  does not rebase (`driver.tl rebaseable`); where GitHub has not worked
+  it out, it passes and the queue judges.
 - `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
   --draft`): a draft's check runs linux-x86_64's leg alone, and leaves the
   few macOS runners to the queue.
