@@ -53,6 +53,10 @@ end
 --- The width Flags.help wraps a verb's options and examples to.
 local page_width <const> = 80
 
+--- The width `cosmic help` wraps prose to: the prose it generates, and
+--- each verb's own text, laid out again ([`cmd.cosmic.reflow`]).
+local help_width <const> = 70
+
 --- The full text of each verb's `cosmic help <verb>`, generated from
 --- the overview of the verb's own module ([`cmd.cosmic.help.run`],
 --- [`cmd.cosmic.help.test`], ...) so this wording is never a second,
@@ -97,7 +101,8 @@ local function verb_help(verbs: {string}, binary_only?: boolean): {string: strin
     if found ~= nil then
       for _, entry in ipairs(found) do
         if entry.module == module and entry.symbol == "" then
-          text = link_text.unlinked(entry.text)
+          -- Each verb's text is laid out at help_width, whatever its source's breaks.
+          text = require("cmd.cosmic.reflow").text(link_text.unlinked(entry.text), help_width)
           break
         end
       end
@@ -142,29 +147,11 @@ local function listed(names: {string}): string
 end
 
 --- `text` broken into lines of at most `width` characters at its spaces
---- (a word longer than that keeps its own line), with no line ending.
+--- ([`cmd.cosmic.reflow`]' `wrapped`), required here: `-e` loads dispatch
+--- and none of help.
 local function wrapped(text: string, width: integer): string
-  local lines: mut {string} = {}
-  local line = ""
-  for word in text:gmatch("%S+") do
-    if line == "" then
-      line = word
-    elseif #line + 1 + #word <= width then
-      line = line .. " " .. word
-    else
-      lines[#lines + 1] = line
-      line = word
-    end
-  end
-  if line ~= "" then
-    lines[#lines + 1] = line
-  end
-  return table.concat(lines, "\n")
+  return require("cmd.cosmic.reflow").wrapped(text, width)
 end
-
---- The width `cosmic help` wraps the prose it generates to, as the prose
---- written by hand is.
-local help_width <const> = 70
 
 --- The columns a line of the index may reach. A usage too wide to
 --- leave room for its summary takes a line of its own, with the summary
