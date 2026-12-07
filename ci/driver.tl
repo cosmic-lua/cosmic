@@ -18,6 +18,7 @@ local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
 local Report = require("ci.report")
+local Rebaseable = require("ci.rebaseable")
 local Requeue = require("ci.requeue")
 local Review = require("ci.review")
 local State = require("ci.state")
@@ -169,6 +170,8 @@ local commands: {string:Command} = {
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
     usage = "DIR", handler = Unentered.command },
+  rebaseable = { about = "fail a pull request whose branch the merge queue's rebase could not land, as GitHub works it out",
+    usage = "", handler = Rebaseable.command },
   requeue = { about = "after a merge queue run that passed, put its pull request back in the queue where the queue dropped it",
     usage = "", handler = Requeue.command },
   fuzz = { about = "fuzz every property on the checked core, for fuzz.yml",

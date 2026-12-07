@@ -1,0 +1,106 @@
+local GithubApi = require("ci.github_api")
+local Rebaseable = require("ci.rebaseable")
+
+local base <const> = "https://api.test"
+
+--- A run context whose client answers each read of the pull request with the next of `pulls` (the last again once they
+--- run out), recording each request as "METHOD path" and each wait as "sleep N".
+--- A reply of "500" is a refusal.
+local function fake(...: string): Rebaseable.Context, {string}
+  local pulls = { ... }
+  local calls: mut {string} = {}
+  local read = 0
+  local client: GithubApi.Client = {
+    base = base,
+    send = function(request: GithubApi.Request): GithubApi.Reply?, string
+      local call = request.method .. " " .. request.url:sub(#base + 1)
+      calls[#calls + 1] = call
+      read = read + 1
+      local body = pulls[read] or assert(pulls[#pulls])
+      if body == "500" then return { status = 500, headers = {}, body = "{}" }, "" end
+      return { status = 200, headers = {}, body = body }, ""
+    end,
+    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
+  }
+  local c: Rebaseable.Context = { client = client, repository = "owner/repo", number = "4930",
+    sleep = function(seconds: integer)
+      local call = "sleep " .. tostring(seconds)
+      calls[#calls + 1] = call
+    end }
+  return c, calls
+end
+
+local function pull(rebaseable: string, state?: string, mergeable?: string): string
+  return '{"state":"' .. (state or "open") .. '","mergeable":' .. (mergeable or "true") .. ',"rebaseable":' ..
+    rebaseable .. "}"
+end
+
+--- A branch whose commits replay onto main passes, read once.
+local function test_a_branch_that_replays_passes()
+  local c, calls = fake(pull("true"))
+  local said = Rebaseable.check(c)
+  assert(said:find("replays onto main", 1, true) ~= nil, said)
+  assert(table.concat(calls, "|") == "GET /repos/owner/repo/pulls/4930", table.concat(calls, "|"))
+end
+
+--- A branch GitHub calls mergeable but not rebaseable (#4930: a merge of main that resolved a conflict) fails, and
+--- the failure says how to land it.
+local function test_a_branch_the_queue_cannot_replay_fails()
+  local c, _ = fake(pull("false"))
+  local ok, why = pcall(Rebaseable.check, c)
+  assert(not ok)
+  assert(tostring(why):find("#4930 does not replay onto main", 1, true) ~= nil, tostring(why))
+  assert(tostring(why):find("git merge --squash", 1, true) ~= nil, tostring(why))
+end
+
+--- Where GitHub has not worked it out yet, it reads again after a wait, and takes the answer once it comes.
+local function test_an_answer_not_worked_out_yet_is_read_again()
+  local c, calls = fake(pull("null"), pull("false"))
+  local ok, _ = pcall(Rebaseable.check, c)
+  assert(not ok)
+  assert(table.concat(calls, "|") == "GET /repos/owner/repo/pulls/4930|sleep 3|GET /repos/owner/repo/pulls/4930",
+    table.concat(calls, "|"))
+end
+
+--- Where GitHub never works it out, the run goes on after its last read, and says so.
+local function test_no_answer_lets_the_run_go_on()
+  local c, calls = fake(pull("null"))
+  local said = Rebaseable.check(c)
+  assert(said:find("has not worked out", 1, true) ~= nil, said)
+  assert(#calls == 7, table.concat(calls, "|"))
+end
+
+--- A closed pull request is not read again.
+local function test_a_closed_pull_request_is_not_checked()
+  local c, calls = fake(pull("null", "closed"))
+  local said = Rebaseable.check(c)
+  assert(said:find("is closed", 1, true) ~= nil, said)
+  assert(#calls == 1, table.concat(calls, "|"))
+end
+
+--- A pull request in conflict with main is told so, not sent to a new branch for a merge it never made.
+local function test_a_conflict_with_main_says_so()
+  local c, _ = fake(pull("false", "open", "false"))
+  local ok, why = pcall(Rebaseable.check, c)
+  assert(not ok)
+  assert(tostring(why):find("#4930 conflicts with main", 1, true) ~= nil, tostring(why))
+end
+
+--- A read GitHub refuses is made again, and a check that cannot be made fails nothing.
+local function test_a_refused_read_is_read_again_and_fails_nothing()
+  local c, calls = fake("500", pull("true"))
+  local said = Rebaseable.check(c)
+  assert(said:find("replays onto main", 1, true) ~= nil, said)
+  assert(#calls == 3, table.concat(calls, "|"))
+  local refused, _ = fake("500")
+  local told = Rebaseable.check(refused)
+  assert(told:find("reading it failed", 1, true) ~= nil, told)
+end
+
+--- The command exits 0 where the branch replays and 1 where it does not.
+local function test_the_command_exits_by_the_answer()
+  local passing, _ = fake(pull("true"))
+  assert(Rebaseable.command({}, passing) == 0)
+  local failing, _ = fake(pull("false"))
+  assert(Rebaseable.command({}, failing) == 1)
+end

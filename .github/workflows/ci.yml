@@ -234,6 +234,19 @@
           uses: "./.github/actions/leg-setup",
           with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
         },
+        # The merge queue rebases each commit of a branch onto main, and
+        # drops a branch whose merge of main resolved a conflict, though
+        # GitHub calls it mergeable (#4930). Fail that here, on the pull
+        # request, from GitHub's own `rebaseable` (driver.tl rebaseable).
+        # It stops the leg on purpose: such a branch is redone on a new
+        # one, whose run tests it.
+        {
+          name: "refuse a branch the merge queue cannot rebase",
+          if: "github.event_name == 'pull_request' && matrix.leg == 'linux-x86_64' && steps.setup.outcome == 'success'",
+          shell: "sh",
+          env: {GH_TOKEN: "${{ github.token }}", REPOSITORY: "${{ github.repository }}", NUMBER: "${{ github.event.pull_request.number }}"},
+          run: "cosmic-ci rebaseable",
+        },
         # The host's name and the verdicts its suites stand on
         # (.github/actions/leg-verdicts).
         {
