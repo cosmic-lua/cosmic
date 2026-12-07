@@ -272,9 +272,11 @@ end
 --- agent's sandbox holds the path read-only, it says which name holds it and the --grant that reopens it
 --- ([`Policy.held_why`]), so the model can tell the person rather than try again.
 local function raise_write(name: string, path: string, why: Failure): never
-  local Policy = require("cosmic.agent.policy")
-  local held = Policy.held_why(".", path, why)
-  if held ~= nil then error("host: " .. name .. ": " .. tostring(why) .. ": " .. held, 3) end
+  -- The policy module is loaded only for a failed write; where it cannot be, the failure is told as it is.
+  local ok, held = pcall(function(): string?
+    return require("cosmic.agent.policy").held_why(".", path, why)
+  end)
+  if ok and held ~= nil then error("host: " .. name .. ": " .. tostring(why) .. ": " .. held, 3) end
   error("host: " .. name .. ": " .. tostring(why), 3)
 end
 

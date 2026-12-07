@@ -316,16 +316,19 @@ local function test_a_refused_write_says_what_holds_it()
   for _, name in ipairs({ "bin", "cosmic/agent", "doc" }) do
     assert(Fs.mkdirs(dir .. "/" .. name))
   end
-  local erofs = Failure.system(sys.EPERM)
-  assert(Policy.held_why(dir, "cosmic/agent/x.tl", erofs) == nil, "not a checkout yet")
+  local refused = Failure.system(sys.EPERM)
+  assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused) == nil, "not a checkout yet")
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
-  local source = assert(Policy.held_why(dir, "cosmic/agent/x.tl", erofs))
+  local source = assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused))
   assert(source:find("cosmic is read-only", 1, true) ~= nil and source:find("--grant cosmic:rwc", 1, true) ~= nil, source)
   local absolute = assert(Policy.held_why(dir, dir .. "/cosmic/agent/x.tl", Failure.system(sys.EACCES)))
   assert(absolute == source, absolute)
   local launcher = assert(Policy.held_why(dir, "bin/cosmic", Failure.system(sys.EACCES)))
   assert(launcher:find("launcher", 1, true) ~= nil and launcher:find("no --grant", 1, true) ~= nil, launcher)
-  assert(Policy.held_why(dir, "doc/notes.md", erofs) == nil, "doc is not held")
+  assert(Policy.held_why(dir, "doc/notes.md", refused) == nil, "doc is not held")
+  local deep = assert(Policy.held_why(dir, "cosmic/new/dir/x.tl", refused), "a directory not there yet")
+  assert(deep == source, deep)
+  assert(Policy.held_why(dir, "doc/../cosmic/x.tl", refused) == source, "through ..")
   assert(Policy.held_why(dir, "cosmic/agent/x.tl", Failure.new("no match")) == nil, "not a system call's")
 end
 

@@ -722,7 +722,8 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   if code == nil then return fail(why) end
   local seconds, seconds_why = count(input, "timeout")
   if seconds_why ~= "" then return fail(seconds_why) end
-  local bad_seconds = Poll.timeout_why(seconds)
+  -- 0 is no limit but the snippet's own, as the schema says.
+  local bad_seconds = if seconds == 0 then nil else Poll.timeout_why(seconds) end
   if bad_seconds ~= nil then return fail(bad_seconds) end
   local most, most_why = count(input, "output_bytes")
   if most_why ~= "" then return fail(most_why) end
