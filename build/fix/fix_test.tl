@@ -961,3 +961,21 @@ local function test_a_named_file_outside_the_build_is_set_apart_to_be_checked_al
     "bin/a.tl and the file outside the root are checked alone, lib/b.tl is the build's: " .. table.concat(alone, ","))
   assert(#picked.files == 3, "each is laid out all the same")
 end
+
+--- The core's Teal in cosmic's own tree is never laid out, by name as by the whole tree, which passes core/ over: a run
+--- that names a core test leaves lines the whole tree's check accepts. Elsewhere, and in a project's own core/, it is.
+local function test_the_cores_teal_is_left_unlaid_in_the_own_tree_alone(tmp: string)
+  local own = tmp .. "/own"
+  assert(Fs.mkdirs(own .. "/core"))
+  assert(Fs.mkdirs(own .. "/build"))
+  assert(Fs.write(own .. "/build/importer.tl", "return {}\n"))
+  assert(Fs.write(own .. "/core/a_test.tl", "for i = 1, 2 do print(i) end\n"))
+  assert(fix.left_unlaid(own, own .. "/core/a_test.tl", true))
+  assert(not fix.left_unlaid(own, own .. "/build/importer.tl", true))
+  assert(not fix.left_unlaid(own, own .. "/core/a_test.tl", false))
+  assert(fix.left_unlaid(own .. "/", own .. "/build/../core/a_test.tl", true), "named another way, it is the same file")
+  local every = assert(chosen(own, {}, true))
+  for _, file in ipairs(every.files) do
+    assert(file:sub(1, 5) ~= "core/", "the whole tree lays out " .. file)
+  end
+end
