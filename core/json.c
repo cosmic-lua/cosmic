@@ -2570,6 +2570,22 @@ static int json_encode (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* Pushes the value at `index`, a table, as `fractured` JSON text, for
+ * `print` to show, and returns true; pushes nothing and returns false
+ * where it holds what JSON cannot say (a function, a cycle, mixed keys)
+ * or the text cannot be made. */
+bool cosmic_json_show (lua_State *L, int index) {
+  index = lua_absindex(L, index);
+  lua_pushcfunction(L, json_encode);
+  lua_pushvalue(L, index);
+  lua_pushliteral(L, "fractured");
+  if (lua_pcall(L, 2, 1, 0) != LUA_OK || lua_type(L, -1) != LUA_TSTRING) {
+    lua_pop(L, 1);
+    return false;
+  }
+  return true;
+}
+
 /* ---- text to text ------------------------------------------------ */
 
 /* Whether s[0..n) is a number as RFC 8259 writes one. */

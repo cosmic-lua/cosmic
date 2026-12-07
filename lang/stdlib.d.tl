@@ -529,6 +529,9 @@ do
     pcall: function<A1, A2, A3, A4, A5, A6, R1>(f: (function(A1, A2, A3, A4, A5, A6): R1), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R1) | (false, any)
     pcall: function<A1, A2, A3, A4, A5, A6, R1, R2>(f: (function(A1, A2, A3, A4, A5, A6): (R1, R2)), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R1, R2) | (false, any)
     pcall: function<A1, A2, A3, A4, A5, A6, R1, R2, R3>(f: (function(A1, A2, A3, A4, A5, A6): (R1, R2, R3)), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R1, R2, R3) | (false, any)
+    --- Writes its arguments to standard output, a tab between each and a newline after: each as `tostring` gives
+    --- it, but a plain table (a record, a list or a map: one with no `__tostring` or `__name`) as JSON, laid out as
+    --- [`Json.encode_any`]'s `"fractured"` lays it out, where JSON can say it.
     print: function(...: any)
     rawequal: function(v1: any, v2: any): boolean
 
