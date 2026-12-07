@@ -363,3 +363,36 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   local unnamed = salt()
   assert(unnamed ~= declared and unnamed ~= salt(), "a tool that cannot name the code gave a salt that matches")
 end
+
+--- With writes buffered, as a narrowed run's are, no transaction is held while a run checks: another handle writes the
+--- file meanwhile. Each kind's rows go in at its finish, and where another run holds the write lock then, they are
+--- dropped at once rather than waited for.
+local function test_buffered_writes_hold_no_lock_and_give_way_to_a_writer(tmp: string)
+  local path = tmp .. "/memo.db"
+  local db = assert(Sqlite.open(path, { writable = true }))
+  local other = assert(Sqlite.open(path, { writable = true }))
+  other:busy_timeout(0)
+  check_memo.buffer_writes(true)
+  assert(check_memo.prepare(db, "k"))
+  check_memo.put(db, "k", "one", "1")
+  assert(check_memo.get(db, "k", "one") == "1", "a buffered row is not read back")
+  assert(check_memo.peek(db, "k", "one") == "1", "a buffered row is not peeked")
+  -- nothing holds the file: another run writes it at once
+  assert(other:exec("BEGIN IMMEDIATE"))
+  assert(other:exec("COMMIT"))
+  check_memo.finish(db, "k", nil, true)
+  assert(check_memo.prepare(db, "k"))
+  assert(check_memo.get(db, "k", "one") == "1", "the buffered row was not written at its finish")
+  check_memo.put(db, "k", "two", "2")
+  -- another run holds the write lock: the finish does not wait, and its row is dropped
+  assert(other:exec("BEGIN IMMEDIATE"))
+  check_memo.finish(db, "k", nil, true)
+  assert(other:exec("COMMIT"))
+  check_memo.buffer_writes(false)
+  assert(check_memo.prepare(db, "k"))
+  assert(check_memo.get(db, "k", "two") == nil, "a row was written while another run held the lock")
+  assert(check_memo.get(db, "k", "one") == "1")
+  check_memo.finish(db, "k", nil, true)
+  assert(other:close())
+  assert(db:close())
+end

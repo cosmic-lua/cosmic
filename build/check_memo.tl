@@ -115,6 +115,11 @@ local record check_memo
   --- its import closure rather than by a list of files, which falls short of what the code loads. A module the
   --- projection does not hold counts by its name alone. Nil and why where the projection cannot be read.
   closure_salt: function(db: Sqlite.Handle, modules: {string}, version: string): string?, string
+  --- From here on in this process, holds no transaction of a checkout's memo open while a run checks: [`prepare`]
+  --- begins none, each write waits in memory, and [`finish`] writes a kind's rows in one short transaction, taken only
+  --- if the file is free, and drops them otherwise. For a narrowed `cosmic fix <paths>`, which may run beside a whole
+  --- run whose transaction holds the file's write lock for minutes: it neither waits on that run nor makes it wait.
+  buffer_writes: function(on: boolean)
   --- `rows` (lists of fields) as one text, and the rows back.
   encode: function(rows: {{string}}): string
   decode: function(text: string): {{string}}
@@ -160,6 +165,30 @@ local kept_runs <const> = 8
 
 --- The number of this run of each kind, one past the last row's ([`check_memo.prepare`]).
 local run_of: mut {string: integer} = {}
+
+--- Whether writes wait in memory for [`check_memo.finish`] ([`check_memo.buffer_writes`]), and the rows of each kind
+--- that wait, by key.
+local buffering = false
+local waiting: mut {string: mut {string: string}} = {}
+
+--- How long a statement of a checkout's memo waits at a lock unless told otherwise: [`Sqlite`]'s own default.
+local default_wait_ns <const> = Clock.seconds(60)
+
+function check_memo.buffer_writes(on: boolean)
+  buffering = on
+end
+
+--- Writes `value` at `key` of `kind` in the checkout's memo `db`, marked used by this run, or keeps it waiting for
+--- [`check_memo.finish`] while writes are buffered.
+local function write_row(db: Sqlite.Handle, kind: string, key: string, value: string)
+  local rows = waiting[kind]
+  if rows ~= nil then
+    rows[key] = value
+    return
+  end
+  local _, _ = db:run("INSERT OR REPLACE INTO check_memo (kind, key, value, used) VALUES (?1, ?2, ?3, ?4)",
+    { { text = kind }, { text = key }, { text = value }, { integer = run_of[kind] or 1 } })
+end
 
 function check_memo.shared_path(environment?: {string:string}): string?
   local value: string?
@@ -331,6 +360,10 @@ function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): 
   local row = last[1]
   run_of[kind] = (if row ~= nil then row:integer(1) else 0 end) + 1
   found_keys[kind] = {}
+  if buffering then
+    waiting[kind] = {}
+    return true, ""
+  end
   if within == true then return true, "" end
   -- One transaction for a run's lookups and writes: a commit for each of a
   -- thousand files is most of the cost of a memo.
@@ -340,6 +373,9 @@ function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): 
 end
 
 function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
+  local pending = waiting[kind]
+  local written = if pending ~= nil then pending[key] else nil end
+  if written ~= nil then return written end
   local rows, _ = db:rows("SELECT value FROM check_memo WHERE kind = ?1 AND key = ?2",
     { { text = kind }, { text = key } })
   local row = if rows ~= nil then rows[1] else nil end
@@ -351,8 +387,7 @@ function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
     local sibling = if found ~= nil then found[1] else nil end
     if sibling == nil then return nil end
     local taken = sibling:text(1)
-    local _, _ = db:run("INSERT OR REPLACE INTO check_memo (kind, key, value, used) VALUES (?1, ?2, ?3, ?4)",
-      { { text = kind }, { text = key }, { text = taken }, { integer = run_of[kind] or 1 } })
+    write_row(db, kind, key, taken)
     owe(kind, key, taken)
     return taken
   end
@@ -367,6 +402,9 @@ end
 --- The row of `kind` at `key`, read only: unlike [`check_memo.get`], it does not mark the row used and does not ask the
 --- shared file, so it is for a second look at a row this run has already got or put.
 function check_memo.peek(db: Sqlite.Handle, kind: string, key: string): string?
+  local pending = waiting[kind]
+  local written = if pending ~= nil then pending[key] else nil end
+  if written ~= nil then return written end
   local rows, _ = db:rows("SELECT value FROM check_memo WHERE kind = ?1 AND key = ?2",
     { { text = kind }, { text = key } })
   local row = if rows ~= nil then rows[1] else nil end
@@ -374,13 +412,37 @@ function check_memo.peek(db: Sqlite.Handle, kind: string, key: string): string?
 end
 
 function check_memo.put(db: Sqlite.Handle, kind: string, key: string, value: string)
-  local _, _ = db:run("INSERT OR REPLACE INTO check_memo (kind, key, value, used) VALUES (?1, ?2, ?3, ?4)",
-    { { text = kind }, { text = key }, { text = value }, { integer = run_of[kind] or 1 } })
+  write_row(db, kind, key, value)
   owe(kind, key, value)
 end
 
 function check_memo.finish(db: Sqlite.Handle, kind: string, now_ns?: integer, partial?: boolean, within?: boolean)
   local run = run_of[kind] or 1
+  local pending = waiting[kind]
+  waiting[kind] = nil
+  -- Buffered: one transaction of its own, taken at once or not at all, which another run's long one may hold.
+  local began = false
+  if pending ~= nil then
+    db:busy_timeout(0)
+    local begun, _ = db:exec("BEGIN IMMEDIATE")
+    db:busy_timeout(default_wait_ns)
+    if not begun then
+      found_keys[kind] = nil
+      run_of[kind] = nil
+      local open = shared
+      if open ~= nil then open.owed[kind] = nil end
+      return
+    end
+    began = true
+    local keys: mut {string} = {}
+    for key in pairs(pending) do
+      keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+      write_row(db, kind, key, pending[key] or "")
+    end
+  end
   local quoted: mut {string} = {}
   for i, key in ipairs(found_keys[kind] or {}) do
     quoted[i] = '"' .. (key:gsub('[%c"\\]', function(c: string): string
@@ -395,7 +457,7 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, now_ns?: integer, pa
   end
   found_keys[kind] = nil
   run_of[kind] = nil
-  if within ~= true then
+  if began or within ~= true then
     local _, _ = db:run("COMMIT")
   end
   local open = shared

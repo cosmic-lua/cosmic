@@ -2520,6 +2520,11 @@ local function fix_verb(argv: {string}): integer
   if assert(ctx.picked).whole and assert(ctx.standing).own then
     local _, _ = tree_checks.share_checks()
   end
+  -- A narrowed run holds no write lock of the memo while it checks, so it never waits behind a whole run beside it, nor
+  -- makes one wait: its rows are written at the end of each kind, or dropped where the memo is busy.
+  if not (assert(ctx.picked).whole and assert(ctx.picked).every == nil) then
+    check_memo.buffer_writes(true)
+  end
   start_tally(ctx)
   local phase <close> = Clock.phase("fix: C")
   lay_out_c(ctx)

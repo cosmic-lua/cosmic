@@ -151,11 +151,7 @@ function laid.fan(kept: laid.Kept, files: {{string}}): integer
 end
 
 function laid.finish(kept: laid.Kept, whole: boolean)
-  if whole then
-    check_memo.finish(kept.memo, KIND)
-  else
-    local _, _ = kept.memo:run("COMMIT")
-  end
+  check_memo.finish(kept.memo, KIND, nil, not whole)
 end
 
 return laid
