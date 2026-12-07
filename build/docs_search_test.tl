@@ -111,6 +111,6 @@ local function test_the_tool_records_the_public_library()
   local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data cosmic.agent.where_text cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages cosmic.doc.resolve cosmic.doc.search cosmic.doc.usage cosmic.http.wire cosmic.mcp.wire cosmic.sandbox.policy cosmic.sandbox.term_filter cosmic.template.codegen cosmic.template.context " ..
     "cosmic.template.dialect.html cosmic.template.lex cosmic.template.markup cosmic.template.parse " ..
     "cosmic.web.builtin cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page cosmic.web.errors " ..
-    "cosmic.web.htmx_head cosmic.web.markup_data cosmic.web.negotiate cosmic.web.request cosmic.web.router"
+    "cosmic.web.htmx_head cosmic.web.login cosmic.web.markup_data cosmic.web.negotiate cosmic.web.request cosmic.web.router"
   assert(row:text(5) == kept, "the modules the library keeps to itself: " .. row:text(5))
 end

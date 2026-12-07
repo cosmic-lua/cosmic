@@ -131,22 +131,7 @@ local WAIT_NS <const> = Clock.minutes(5)
 local MAX_DOC_BYTES <const> = 64 * 1024
 local CALLBACK <const> = "/callback"
 
---- Whether `host` is this machine's loopback, as an address: a name could be resolved elsewhere.
-local function loopback(host: string): boolean
-  return host == "127.0.0.1" or host == "::1" or host == "[::1]"
-end
-
---- `text` as untrusted words in a message: at most `n` bytes, cut where a character starts, and quoted.
-local function clip(text: string, n: integer): string
-  if #text <= n then return Json.quote(text) end
-  local at = n
-  while at > 0 do
-    local b = assert(text:byte(at + 1))
-    if b < 0x80 or b >= 0xC0 then break end
-    at = at - 1
-  end
-  return Json.quote(text:sub(1, at)) .. "..."
-end
+local clip <const> = Oauth.clip
 
 --- `text`'s parts where it is a URL the flow may use: https, or http for a loopback address where `local_ok`
 --- (the endpoint is itself on loopback, so a remote server cannot aim the client at this machine); no user, no
@@ -154,14 +139,10 @@ end
 local function secure(text: string, what: string, local_ok: boolean): (Url.Parts) | (nil, Failure)
   local parts, why = Url.parse(text)
   if parts == nil then return nil, Failure.new("mcp: oauth: " .. what .. ": " .. why.message) end
-  local is_loopback = loopback(parts.host)
-  if parts.scheme == "http" and not is_loopback then
+  if not Url.secure(parts) then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) .. " is not https")
   end
-  if parts.scheme ~= "https" and parts.scheme ~= "http" then
-    return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) .. " is not https")
-  end
-  if is_loopback and not local_ok then
+  if Net.is_loopback(parts.host) and not local_ok then
     return nil, Failure.new("mcp: oauth: " .. what .. " " .. clip(text, 200) ..
         " is on this machine, and the endpoint is not")
   end
@@ -312,11 +293,9 @@ end
 
 --- Writes a plain-text reply of `status` with `text` on `conn`, and closes it.
 local function reply(conn: Net.Conn, status: integer, text: string)
-  local reason = if status == 200 then "OK" elseif status == 400 then "Bad Request" else "Not Found" end
-  local head = "HTTP/1.1 " .. tostring(status) .. " " .. reason ..
-    "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: " .. tostring(#text) ..
-    "\r\nConnection: close\r\n\r\n"
-  local _, _ = conn:write(head .. text)
+  local bytes = assert(Message.format_response({ status = status, body = text, headers = {
+    ["Content-Type"] = "text/plain; charset=utf-8", ["Cache-Control"] = "no-store", Connection = "close" } }))
+  local _, _ = conn:write(bytes)
   local _, _ = conn:close()
 end
 
@@ -480,7 +459,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   local endpoint, ewhy = Url.parse(resource)
   if endpoint == nil then error("mcp: oauth: " .. ewhy.message, 2) end
   -- http, and URLs on this machine, only for an endpoint on this machine.
-  local local_ok = loopback(endpoint.host)
+  local local_ok = Net.is_loopback(endpoint.host)
   local usable, uwhy = secure(resource, "the endpoint", local_ok)
   if usable == nil then error(uwhy.message, 2) end
   local store = opts.store

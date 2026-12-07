@@ -454,6 +454,9 @@ local function test_options_that_cannot_work_raise()
   raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, params = { state = "x" } }, "state")
   raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, login_path = "//x" }, "login_path")
   raises({ issuer = ISSUER, client_id = CLIENT, redirect_uri = REDIRECT, max_age = 0 }, "max_age")
+  -- This program fetches the issuer, and a name such as localhost may resolve anywhere; a browser goes to the
+  -- redirect, and it keeps localhost on this machine.
+  raises({ issuer = "http://localhost:8080", client_id = CLIENT, redirect_uri = REDIRECT }, "issuer")
   -- The loopback may be served over http, as a test's provider is.
   local made = Web.oidc({ issuer = "http://127.0.0.1:8080", client_id = CLIENT, redirect_uri = "http://localhost:3000/cb" })
   assert(type(made) == "function")

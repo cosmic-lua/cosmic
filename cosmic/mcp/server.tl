@@ -2063,15 +2063,7 @@ end
 --- The handler [`McpServer.Instance.handler`] returns.
 local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServer.Request): HttpServer.Reply
   local path = spec.path or "/mcp"
-  local origins: mut {string:boolean} = {}
-  for _, each in ipairs(spec.origins or {}) do
-    local normal = if each is string then Origin.normalize(each) else nil end
-    if normal == nil then
-      error("mcp: handler: origins: " .. Json.quote(tostring(each)) ..
-          " is not an http or https origin, scheme://host[:port]", 3)
-    end
-    origins[normal] = true
-  end
+  local origins = Origin.set(spec.origins, "mcp: handler: origins", { level = 2 })
   local authorize = spec.authorize
   local oauth = spec.oauth
   if (authorize == nil) == (oauth == nil) then

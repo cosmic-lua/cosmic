@@ -442,3 +442,20 @@ local function test_origin_writes_back_what_parse_reads()
   assert(Url.origin("https", "[::1]", nil) == "https://[::1]")
   assert(Url.origin("https", "[::1]", 8443) == "https://[::1]:8443")
 end
+
+local function test_secure_is_https_or_http_to_this_machine()
+  local function secure(text: string, browser?: boolean): boolean
+    return Url.secure(assert(Url.parse(text)), browser)
+  end
+  for _, text in ipairs({ "https://example.com/", "http://127.0.0.1:8080/cb", "http://127.1.2.3/",
+      "http://[::1]/", "http://[0:0:0:0:0:0:0:1]/", "http://[::ffff:127.0.0.1]/" }) do
+    assert(secure(text) and secure(text, true), text)
+  end
+  for _, text in ipairs({ "http://localhost/", "http://LocalHost./", "http://app.localhost:3000/" }) do
+    assert(not secure(text) and secure(text, true), text)
+  end
+  for _, text in ipairs({ "http://example.com/", "http://127.0.0.1.example/", "http://localhost.example/",
+      "http://[::2]/", "ftp://127.0.0.1/", "ws://127.0.0.1/", "http://10.0.0.1/" }) do
+    assert(not secure(text, true), text)
+  end
+end

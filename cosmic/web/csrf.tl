@@ -340,14 +340,7 @@ end
 --- @return Types.Middleware The middleware
 function Csrf.middleware(opts?: Csrf.Options): Types.Middleware
   opts = opts or {}
-  local trusted: mut {string:boolean} = {}
-  for _, each in ipairs(opts.trusted_origins or {}) do
-    local normal = if each == "null" then "null" else (if type(each) == "string" then Origin.normalize(each) else nil end) end
-    if normal == nil then
-      error(("csrf: trusted_origins: %s is not an origin like https://app.example.com"):format(tostring(each)), 2)
-    end
-    trusted[normal] = true
-  end
+  local trusted = Origin.set(opts.trusted_origins, "csrf: trusted_origins", { null = true })
   local origin_on = opts.origin_check ~= false
   local token_on = opts.token ~= false
   local bearer_exempt = opts.bearer_exempt ~= false

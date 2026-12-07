@@ -4,10 +4,21 @@
 --- that two names of one origin are equal and nothing else is.
 --- @public
 
+local Json = require("cosmic.json")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
 
 local record Origin
+  --- What a list of origins [`Origin.set`] reads may hold besides them.
+  record SetOptions
+    --- Takes "null", the origin of a sandboxed frame or a file.
+    null?: boolean
+    --- Takes "*", any origin, kept in the set as "*".
+    any?: boolean
+    --- The frames between the caller of [`Origin.set`] and the code it
+    --- blames for a bad entry: 1, the default, blames its caller's caller.
+    level?: integer
+  end
 end
 
 local DEFAULT_PORT <const>: {string:string} = { http = "80", https = "443" }
@@ -56,6 +67,39 @@ function Origin.normalize(text: string): string?
   local scheme, authority = text:match("^(%a[%w+.-]*)://([^/?#@%s,]*)$")
   if scheme == nil or authority == nil then return nil end
   return reduce(scheme, authority)
+end
+
+--- The origins an app lists, `list`, as a set in [`Origin.normalize`]'s
+--- spelling, with "null" and "*" where `opts` takes them. Raises,
+--- with `what` ("cors: allow_origins") naming the option, for an entry that
+--- is no origin, not a string, or a "null" or "*" `opts` does not take.
+---
+---     local set = Origin.set({ "HTTPS://App.example.com:443" }, "allow_origins")
+---     assert(set["https://app.example.com"])
+--- @param list {string} | nil The origins, nil for none
+--- @param what string The option's name, for a refusal
+--- @param opts SetOptions | nil What it takes besides origins
+--- @return {string:boolean} The set
+function Origin.set(list: {string}?, what: string, opts?: Origin.SetOptions): mut {string:boolean}
+  local take_any = opts ~= nil and opts.any == true
+  local take_null = opts ~= nil and opts.null == true
+  local level = if opts ~= nil and opts.level ~= nil then opts.level else 1 end
+  local also = if take_any and take_null then ', "null" or "*"'
+    elseif take_null then ' or "null"' elseif take_any then ' or "*"' else "" end
+  local set: mut {string:boolean} = {}
+  for _, each in ipairs(list or {}) do
+    if (take_any and each == "*") or (take_null and each == "null") then
+      set[each] = true
+    else
+      local normal = if each is string then Origin.normalize(each) else nil end
+      if normal == nil then
+        error(("%s: %s is not an http or https origin like https://app.example.com (no path)%s"):format(
+          what, Json.quote(tostring(each)), also), 2 + level)
+      end
+      set[normal] = true
+    end
+  end
+  return set
 end
 
 --- The origin of the URL `text`, which may have a path, a query and a
