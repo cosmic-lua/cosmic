@@ -3190,7 +3190,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
     rec.owed.failed[#rec.owed.failed + 1] = key
   elseif passed and checked and held and judged.report ~= nil then
     rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id, hits = rec.by_test[id], -- checked: index_may_be_nil, nil_not_allowed
-      elapsed_ns = elapsed }
+      packed = rec.packed_by_test[id], elapsed_ns = elapsed }
   end
 end
 
