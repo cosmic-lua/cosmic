@@ -148,6 +148,56 @@ local function test_the_tool_carries_the_members_of_each_standard_module_alone(t
   end
 end
 
+local documented <const> = table.concat({
+  "local class Greeter",
+  "  --- Says hello.",
+  "  function hello(self): string",
+  "    return 'hello'",
+  "  end",
+  "end",
+  "local record thing",
+  "  Greeter: Greeter",
+  "  record Box",
+  "    n: integer",
+  "  end",
+  "end",
+  "--- Makes a box.",
+  "function thing.box(n: integer): thing.Box",
+  "  return { n = n }",
+  "end",
+  "--- The size of a box.",
+  "function thing.size(self: thing.Box): integer",
+  "  return self.n",
+  "end",
+  "function thing.bare(): integer",
+  "  return 1",
+  "end",
+  "return thing",
+  "",
+}, "\n")
+
+--- Each member of a standard module carries the doc of its symbol, named as a function's (`thing.box`) or as a
+--- method's (`Greeter:hello`), and a member with none (`thing.bare`) has "".
+local function test_a_members_doc_is_its_symbols_and_a_member_without_one_has_none(tmp: string)
+  local handle, tool = own_tree(tmp, documented)
+  local result = assert(importer.compile(handle, tool))
+  local dir = assert(build_paths.prepare(handle.root))
+  assert(writer.write_result(handle, dir .. "/cosmic.db", result))
+  assert(work.close(handle))
+  local db = assert(Sqlite.open(dir .. "/cosmic.db"))
+  local rows = assert(db:rows("SELECT owner || ' ' || name, doc FROM members WHERE module = 'cosmic.thing'"))
+  local doc_of: mut {string: string} = {}
+  for _, row in ipairs(rows) do
+    doc_of[row:text(1)] = row:text(2)
+  end
+  assert(db:close())
+  assert(doc_of["thing box"] == "Makes a box.", tostring(doc_of["thing box"]))
+  assert(doc_of["thing size"] == "The size of a box.", tostring(doc_of["thing size"]))
+  assert(doc_of["Greeter hello"] == "Says hello.", tostring(doc_of["Greeter hello"]))
+  assert(doc_of["thing bare"] == "", tostring(doc_of["thing bare"]))
+  assert(doc_of["thing.Box n"] == "", tostring(doc_of["thing.Box n"]))
+end
+
 local syscalls_header <const> = table.concat({
   "/* The table. */",
   "",

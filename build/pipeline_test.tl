@@ -5,6 +5,7 @@ local Codegen = require("lang.codegen")
 local CompileGrammar = require("build.compile_grammar")
 local Compiled = require("cosmic.internal.compiled")
 local Driver = require("build.driver")
+local Hash = require("cosmic.hash")
 local Fixture = require("build.syntax_typed_fixture")
 local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
@@ -778,6 +779,43 @@ local function test_a_module_asked_for_before_the_module_it_requires_is_written_
   local user_first = lua_of(second, "user", user)
   local dep_second = lua_of(second, "dep", dep)
   assert(dep_first == dep_second and user_second == user_first)
+end
+
+--- The stubs of the standard library are those made of each source whether the stage's stored stubs
+--- ([`Pipeline.Built.stored`]) are given or not, for a module whose stub is pruned, one that keeps every statement
+--- (no declaration spells what it returns) and one that does not parse; and a stored stub is taken by the hash of
+--- its very source.
+local function test_the_stored_stubs_give_the_stubs_the_sources_would()
+  local box = table.concat({ "local record Box", "  n: integer", "end", "local function f(): integer return 1 end",
+    "return Box", "" }, "\n")
+  local loose = "local x = 1\nprint(x)\n"
+  local broken = "local record Bad\n  n: integer\n"
+  local entries: {{string}} = { { "cosmic/box.tl", box }, { "cosmic/loose.tl", loose }, { "cosmic/broken.tl", broken } }
+  local kinds: {string: string} = { ["cosmic/box.tl"] = "module", ["cosmic/loose.tl"] = "module",
+    ["cosmic/broken.tl"] = "module" }
+  local function texts_of(stubs: {string: Driver.Source}): {string: string}
+    local out: mut {string: string} = {}
+    for module, source in pairs(stubs) do
+      out[module] = source.text
+    end
+    return out
+  end
+  local made = texts_of(Pipeline.stubs_of(Pipeline.over(entries, kinds, options())))
+  local box_stub = assert(made["cosmic.box"], "the pruned module has a stub")
+  assert(box_stub:find("local function f", 1, true) == nil, box_stub)
+  assert(made["cosmic.loose"] == nil and made["cosmic.broken"] == nil)
+  local stored = Pipeline.over(entries, kinds, options())
+  stored.stored[Hash.hex_sha256(box)] = { text = box_stub, pruned = true }
+  stored.stored[Hash.hex_sha256(loose)] = { text = loose, pruned = false }
+  local from_stored = texts_of(Pipeline.stubs_of(stored))
+  for _, module in ipairs({ "cosmic.box", "cosmic.loose", "cosmic.broken" }) do
+    assert(from_stored[module] == made[module], module .. ": " .. tostring(from_stored[module]))
+  end
+  -- What is stored for a source's hash is what is taken: the source is not read again.
+  local other = Pipeline.over(entries, kinds, options())
+  other.stored[Hash.hex_sha256(box)] = { text = "local record Box\nend\nreturn Box\n", pruned = true }
+  local taken = texts_of(Pipeline.stubs_of(other))
+  assert(taken["cosmic.box"] == "local record Box\nend\nreturn Box\n", tostring(taken["cosmic.box"]))
 end
 
 local function test_a_standard_library_module_asked_for_before_the_stub_module_it_requires_is_held_to_its_stub()

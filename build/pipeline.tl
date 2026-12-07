@@ -507,6 +507,11 @@ local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   return out
 end
 
+--- [`stubs_of`], for a test: a stub `built.stored` holds stands in for the one made of the same source.
+function Pipeline.stubs_of(built: Pipeline.Built): {string: Driver.Source}
+  return stubs_of(built)
+end
+
 --- The stub of the standard-library module `m` is no stub a project's checker could read in its place: why, "" where it is
 --- one that types the module as its source does. `result` is the module read from its source in `built`.
 local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Outcome): string
