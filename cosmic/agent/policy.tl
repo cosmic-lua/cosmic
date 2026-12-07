@@ -239,17 +239,41 @@ local function is_dir(path: string): boolean
   return status ~= nil and status.is_dir
 end
 
---- Why a snippet's write of `path` failed with `why`, where the policy [`Policy.of`] made for the working directory
---- `root` holds that path read-only (a checkout's launcher, or a source the tool rebuilds itself from): which name
---- holds it, why, and the `--grant` that reopens it, where one does. nil where the failure is not a system call's
---- (errno 0), `root` is not a checkout of cosmic, or neither holds the path.
+--- The refusals a sandbox's read-only hold gives a write: a read-only mount (Linux's own root), Landlock's and
+--- Seatbelt's refusals.
+local REFUSALS <const>: {string: boolean} = { EROFS = true, EACCES = true, EPERM = true }
+
+--- `path`, absolute and through its links, as far as it is there: the longest leading part that is there, resolved,
+--- and the rest after it as written (with no "." or "..").
+local function reached(path: string): string
+  local rest: mut {string} = {}
+  local at = path
+  for _ = 1, 64 do
+    local real, _ = Fs.absolute(at)
+    if real ~= nil then
+      for i = #rest, 1, -1 do
+        real = real .. "/" .. rest[i]!
+      end
+      return real
+    end
+    local base = Fs.basename(at)
+    if base == ".." or Fs.dirname(at) == at then break end
+    if base ~= "." and base ~= "" then rest[#rest + 1] = base end
+    at = Fs.dirname(at)
+  end
+  return path
+end
+
+--- Why a snippet's write of `path` failed with `why`, where the policy [`Policy.of`] made in --sandbox write for the
+--- working directory `root` holds that path read-only (a checkout's launcher, or a source the tool rebuilds itself
+--- from): which name holds it, why, and the `--grant` that reopens it, where one does. nil where the failure is not
+--- a refusal (EROFS, EACCES or EPERM), `root` is not a checkout of cosmic, or neither holds the path. It does not
+--- know the run's grants: a source a --grant reopened that refuses a write for another reason is told as held.
 function Policy.held_why(root: string, path: string, why: Failure): string?
-  if why.errno == 0 then return nil end
+  if why.errno == 0 or REFUSALS[sys.errno_name(why.errno) or ""] == nil then return nil end
   local real_root, _ = Fs.absolute(root)
   if real_root == nil or not is_file(real_root .. "/bin/cosmic-bootstrap") then return nil end
-  local full = if path:sub(1, 1) == "/" then path else root .. "/" .. path end
-  local dir, _ = Fs.absolute(Fs.dirname(full))
-  local at = (dir or Fs.dirname(full)) .. "/" .. Fs.basename(full)
+  local at = reached(if path:sub(1, 1) == "/" then path else real_root .. "/" .. path end)
   for _, name in ipairs(LAUNCHER) do
     if Fs.within(at, real_root .. "/" .. name) then
       return name .. " is the checkout's launcher, which the next bin/cosmic runs outside the sandbox, so a snippet " ..
