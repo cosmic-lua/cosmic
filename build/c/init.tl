@@ -923,7 +923,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     if is_whole and compiled then
       check_memo.finish(store, "c")
     else
-      local _, _ = store:run("COMMIT")
+      check_memo.finish(store, "c", nil, true)
     end
   end
   if not compiled then error(trouble, 0) end
