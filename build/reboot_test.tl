@@ -521,6 +521,29 @@ local function test_a_reading_verbs_check_holds_the_tool_to_the_tree_when_the_lo
   assert(#rows == 1, "the tree is staged")
 end
 
+--- The checked suite's sanitized tool, stale against its tree, neither rebuilds nor boots: either would write the
+--- shared build directory under any `cosmic test` running there. It refuses, saying what to run.
+local function test_a_stale_sanitized_tool_refuses_rather_than_rebuild(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/core"))
+  assert(Fs.mkdirs(tmp .. "/build"))
+  assert(Fs.write(tmp .. "/build/importer.tl", "return {}\n"))
+  assert(work.close((assert(work.open(tmp)))))
+  local sanitized = paths.under(paths.resolve(tmp).sanitized)
+  assert(Fs.mkdirs(sanitized.bin))
+  assert(Fs.write(sanitized.tool, "binary", 0x1ed))
+  local seen: reboot.Seen = { tool = sanitized.tool, environment = {},
+    meta = { built_from = assert(tree.built_from(tmp)) } }
+  local argv: {string} = { "docs", "Fs.read" }
+  local code, said = complaints(function(): string
+    return tostring(reboot.stale_exit(argv, true, tmp, seen))
+  end)
+  assert(code == "3", code .. " " .. said)
+  assert(said:find("run bin/zig build sanitized", 1, true), said)
+  local written, _ = Fs.status(paths.resolve(tmp).tool)
+  assert(written == nil or not written.exists, "the refusal wrote the shared tool")
+  assert(reboot.every_core_into({ "test" }, seen, {}) == nil, "a sanitized tool booted every core")
+end
+
 --- The working database of a tree like cosmic's own at `tmp`, made and
 --- then stamped with another schema, as another tool's would be: its path.
 local function own_tree_of_another_schema(tmp: string): string

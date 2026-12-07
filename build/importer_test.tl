@@ -1491,6 +1491,34 @@ local function test_code_hashes_drop_the_rows_of_sources_no_longer_staged()
   identity.lexed_by = lexed_by
 end
 
+--- A fingerprint takes each seed file by its code text, kept in `code_hashes` by the hash of its bytes: a second
+--- fingerprint of the same tree lexes no seed file, taking each hash from there (one set wrong moves the image
+--- fingerprint), and with them gone lexes each again, alike.
+local function test_a_second_fingerprint_takes_the_seed_files_code_hashes_from_the_cache(tmp: string)
+  for _, dir in ipairs({ "build", "core", "lang" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. dir))
+  end
+  assert(Fs.write(tmp .. "/build/seed.txt", "lang/seeded.tl\n"))
+  assert(Fs.write(tmp .. "/lang/seeded.tl", "local seeded = 1\nreturn seeded\n"))
+  local lexed_by = identity.lexed_by
+  identity.lexed_by = function(): string? return "a test's lexer" end
+  local function image(change?: string): string
+    local handle = assert(work.open(tmp))
+    assert(work.stage(handle, { own = true }))
+    if change ~= nil then assert(handle.db:exec(change)) end
+    local found = assert(identity.record_fingerprint(handle.db, tmp))
+    work.close(handle)
+    return found.image
+  end
+  local first = image()
+  assert(image() == first, "a second fingerprint of the same tree moved the image fingerprint")
+  assert(image("UPDATE code_hashes SET code_hash = 'wrong' WHERE source_hash LIKE 'seed %'") ~= first,
+    "the second fingerprint lexed a seed file whose code hash was kept")
+  assert(image("DELETE FROM code_hashes WHERE source_hash LIKE 'seed %'") == first,
+    "lexing the seed files again moved the image fingerprint")
+  identity.lexed_by = lexed_by
+end
+
 --- The Lua a module compiles to keeps the line numbers of the Teal it
 --- came from: an uncaught error names a Lua line, and the runtime
 --- reads that line straight out of the Teal source, so the two must
