@@ -364,6 +364,13 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   assert(unnamed ~= declared and unnamed ~= salt(), "a tool that cannot name the code gave a salt that matches")
 end
 
+--- Turns buffered writes off as it closes, so that a test that fails leaves them off.
+local class Unbuffering
+  function __close(self)
+    check_memo.buffer_writes(false)
+  end
+end
+
 --- With writes buffered, as a narrowed run's are, no transaction is held while a run checks: another handle writes the
 --- file meanwhile. Each kind's rows go in at its finish, and where another run holds the write lock then, they are
 --- dropped at once rather than waited for.
@@ -372,6 +379,7 @@ local function test_buffered_writes_hold_no_lock_and_give_way_to_a_writer(tmp: s
   local db = assert(Sqlite.open(path, { writable = true }))
   local other = assert(Sqlite.open(path, { writable = true }))
   other:busy_timeout(0)
+  local _unbuffering <close>: Unbuffering = {}
   check_memo.buffer_writes(true)
   assert(check_memo.prepare(db, "k"))
   check_memo.put(db, "k", "one", "1")
@@ -384,15 +392,25 @@ local function test_buffered_writes_hold_no_lock_and_give_way_to_a_writer(tmp: s
   assert(check_memo.prepare(db, "k"))
   assert(check_memo.get(db, "k", "one") == "1", "the buffered row was not written at its finish")
   check_memo.put(db, "k", "two", "2")
-  -- another run holds the write lock: the finish does not wait, and its row is dropped
+  assert(check_memo.prepare(db, "j"))
+  check_memo.put(db, "j", "three", "3")
+  assert(check_memo.prepare(db, "idle"))
+  -- another run holds the write lock: the finish does not wait, and its row is dropped; a kind with nothing to write
+  -- takes no lock at all
   assert(other:exec("BEGIN IMMEDIATE"))
   check_memo.finish(db, "k", nil, true)
+  check_memo.finish(db, "idle", nil, true)
   assert(other:exec("COMMIT"))
+  -- the other kind on the same handle still goes in once the lock is free
+  check_memo.finish(db, "j", nil, true)
   check_memo.buffer_writes(false)
   assert(check_memo.prepare(db, "k"))
   assert(check_memo.get(db, "k", "two") == nil, "a row was written while another run held the lock")
   assert(check_memo.get(db, "k", "one") == "1")
   check_memo.finish(db, "k", nil, true)
+  assert(check_memo.prepare(db, "j"))
+  assert(check_memo.get(db, "j", "three") == "3", "a kind finished after another's drop was not written")
+  check_memo.finish(db, "j", nil, true)
   assert(other:close())
   assert(db:close())
 end

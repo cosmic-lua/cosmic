@@ -420,19 +420,23 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, now_ns?: integer, pa
   local run = run_of[kind] or 1
   local pending = waiting[kind]
   waiting[kind] = nil
-  -- Buffered: one transaction of its own, taken at once or not at all, which another run's long one may hold.
+  -- Buffered: one transaction of its own, taken at once or not at all, which another run's long one may hold. With
+  -- nothing to write and nothing found it takes none; held, the checkout's rows wait for the next run, and the shared
+  -- file, which has its own lock, still takes what is owed to it.
   local began = false
+  local skip = false
   if pending ~= nil then
-    db:busy_timeout(0)
-    local begun, _ = db:exec("BEGIN IMMEDIATE")
-    db:busy_timeout(default_wait_ns)
-    if not begun then
-      found_keys[kind] = nil
-      run_of[kind] = nil
-      local open = shared
-      if open ~= nil then open.owed[kind] = nil end
-      return
+    local found = found_keys[kind]
+    if next(pending) == nil and (found == nil or #found == 0) then
+      skip = true
+    else
+      db:busy_timeout(0)
+      local begun, _ = db:exec("BEGIN IMMEDIATE")
+      db:busy_timeout(default_wait_ns)
+      skip = not begun
     end
+  end
+  if pending ~= nil and not skip then
     began = true
     local keys: mut {string} = {}
     for key in pairs(pending) do
@@ -443,23 +447,25 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, now_ns?: integer, pa
       write_row(db, kind, key, pending[key] or "")
     end
   end
-  local quoted: mut {string} = {}
-  for i, key in ipairs(found_keys[kind] or {}) do
-    quoted[i] = '"' .. (key:gsub('[%c"\\]', function(c: string): string
-      return string.format("\\u%04x", c:byte()!)
-    end)) .. '"'
-  end
-  local _, _ = db:run("UPDATE check_memo SET used = ?3 WHERE kind = ?1 AND key IN (SELECT value FROM json_each(?2))",
-    { { text = kind }, { text = "[" .. table.concat(quoted, ",") .. "]" }, { integer = run } })
-  if partial ~= true then
-    local _, _ = db:run("DELETE FROM check_memo WHERE kind = ?1 AND used <= ?2",
-      { { text = kind }, { integer = run - kept_runs } })
+  if not skip then
+    local quoted: mut {string} = {}
+    for i, key in ipairs(found_keys[kind] or {}) do
+      quoted[i] = '"' .. (key:gsub('[%c"\\]', function(c: string): string
+        return string.format("\\u%04x", c:byte()!)
+      end)) .. '"'
+    end
+    local _, _ = db:run("UPDATE check_memo SET used = ?3 WHERE kind = ?1 AND key IN (SELECT value FROM json_each(?2))",
+      { { text = kind }, { text = "[" .. table.concat(quoted, ",") .. "]" }, { integer = run } })
+    if partial ~= true then
+      local _, _ = db:run("DELETE FROM check_memo WHERE kind = ?1 AND used <= ?2",
+        { { text = kind }, { integer = run - kept_runs } })
+    end
+    if began or within ~= true then
+      local _, _ = db:run("COMMIT")
+    end
   end
   found_keys[kind] = nil
   run_of[kind] = nil
-  if began or within ~= true then
-    local _, _ = db:run("COMMIT")
-  end
   local open = shared
   if open == nil then return end
   -- One short transaction of the shared file, which another checkout's run may be reading: what does not go in is
