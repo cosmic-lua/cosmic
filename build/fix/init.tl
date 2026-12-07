@@ -1599,7 +1599,9 @@ local function lay_out_c(ctx: Fix)
   for _, file in ipairs(compiled) do
     if analyzed[under(root, file) or file] == true then analyze[file] = true end
   end
-  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze)
+  -- Every variant's dump is made under the core's warnings, so a warning only macOS's or aarch64's branch of a file makes
+  -- fails here and not first in that leg's CI.
+  local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true)
   if memo ~= nil then
     local _, _ = memo:close()
   end

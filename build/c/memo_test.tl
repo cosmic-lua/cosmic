@@ -100,3 +100,25 @@ local function test_a_header_changed_since_the_memo_is_checked_afresh(tmp: strin
   -- last run did not use, is still kept for a revert to find.
   assert(kept(store) == 2, "the outcomes of the last runs were not both kept: " .. tostring(kept(store)))
 end
+
+--- Under `warned`, a file that warns under another target's branch alone (a variable only the Linux branch reads, as in
+--- #4930's core/sandbox_rules.c) fails, naming that target; without it, the dumps are of the syntax alone.
+local function test_a_warning_only_another_target_makes_fails_when_warned(tmp: string)
+  assert(Fs.write(tmp .. "/case.c", [[
+int f(void);
+int f(void) {
+  int only_linux = 3;
+#if defined(__linux__)
+  return only_linux;
+#else
+  return 0;
+#endif
+}
+]]))
+  local warned = assert(c.check(root, { "case.c" }, tmp, nil, nil, nil, true)[1])
+  local trouble = warned.trouble or ""
+  assert(warned.findings == nil and trouble:find("^aarch64%-macos: it does not compile under the core's warnings") ~= nil and
+      trouble:find("unused variable 'only_linux'", 1, true) ~= nil, trouble)
+  local plain = assert(c.check(root, { "case.c" }, tmp)[1])
+  assert(plain.findings ~= nil, plain.trouble)
+end
