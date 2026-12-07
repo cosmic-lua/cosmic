@@ -13,7 +13,8 @@
 --- Each call does what its command does in the common case, after GNU
 --- coreutils, grep, sed and findutils, but takes Lua patterns
 --- ([`string.find`]), not regular expressions (but for [`Shell.grep`]'s
---- `syntax = "regex"`), and no flags past those its options name. A call that reads or writes a file returns nil and
+--- `syntax = "regex"`), and no flags past those its options name. A
+--- call that reads or writes a file returns nil and
 --- a [`cosmic.failure`] where that fails; what it is given in a wrong
 --- shape (a malformed pattern, a table to bind) is a failure too, so a
 --- caller tells the user rather than ending.
@@ -110,7 +111,7 @@ end
 --- The lines of the file `path`, without their newlines (or a `\r`
 --- before one), as a loop of `IFS= read -r line` reads them: a last line with no
 --- newline is one too. Only lines `first` to `last`, counted from 1, where given, as `sed -n 'FIRST,LASTp'`
---- prints them: none past the file's end. A `first` below 1 or a `last` below `first` is a failure.
+--- prints them: none past the file's end. Unlike sed, a `first` below 1 or a `last` below `first` is a failure.
 function Shell.lines(path: string, first?: integer, last?: integer): (mut {string}) | (nil, Failure)
   if first ~= nil and first < 1 then
     return nil, Failure.new("lines: first is " .. tostring(first) .. "; give 1 or more")
