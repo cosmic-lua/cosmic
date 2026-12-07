@@ -34,6 +34,15 @@ local function test_milliseconds_round_a_timeout_up_and_no_limit_is_minus_one()
   assert(Poll.milliseconds(Clock.ms(3) + 1) == 4)
 end
 
+--- A timeout in seconds is 1 to MOST_SECONDS, the longest wait in whole seconds; nil is no timeout.
+local function test_a_timeout_in_seconds_is_held_to_the_longest_wait()
+  assert(Poll.MOST_SECONDS == 2147483, tostring(Poll.MOST_SECONDS))
+  assert(Poll.timeout_why(nil) == nil and Poll.timeout_why(1) == nil and Poll.timeout_why(Poll.MOST_SECONDS) == nil)
+  local zero = assert(Poll.timeout_why(0))
+  assert(zero:find("timeout is 0: give 1 to 2147483 seconds", 1, true) ~= nil, zero)
+  assert(Poll.timeout_why(Poll.MOST_SECONDS + 1) ~= nil)
+end
+
 local function test_tasks_take_turns_as_each_waits()
   local seen: mut {string} = {}
   Poll.run(function()

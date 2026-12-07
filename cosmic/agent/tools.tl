@@ -32,6 +32,7 @@ local Git = require("cosmic.git")
 local AgentGithub = require("cosmic.agent.github")
 local type AgentEdit = require("cosmic.edit")
 local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
 local RunText = require("cosmic.agent.run_text")
 local Sandbox = require("cosmic.sandbox")
 local Sqlite = require("cosmic.sqlite")
@@ -234,15 +235,6 @@ local function text_of(input: Tools.Object, name: string): string?, string
   local v = input[name]
   if v is string then return v, "" end
   return nil, name .. " must be a string"
-end
-
---- The most seconds a timeout may be: a wait's most ([`Poll.MOST_NS`]), 24 days.
-local MOST_SECONDS <const> = 24 * 24 * 60 * 60
-
---- Why `seconds`, a timeout, is past [`MOST_SECONDS`]; "" where it is not.
-local function too_long(seconds?: integer): string
-  if seconds == nil or seconds <= MOST_SECONDS then return "" end
-  return "timeout is " .. tostring(seconds) .. ": give at most " .. String.counted(MOST_SECONDS, "second")
 end
 
 --- The most bytes of a snippet's output run gives the model: a snippet prints what it needs. Each byte shown is written
@@ -730,7 +722,8 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   if code == nil then return fail(why) end
   local seconds, seconds_why = count(input, "timeout")
   if seconds_why ~= "" then return fail(seconds_why) end
-  if too_long(seconds) ~= "" then return fail(too_long(seconds)) end
+  local bad_seconds = Poll.timeout_why(seconds)
+  if bad_seconds ~= nil then return fail(bad_seconds) end
   local most, most_why = count(input, "output_bytes")
   if most_why ~= "" then return fail(most_why) end
   if most ~= nil and (most < 1024 or most > RUN_MOST) then

@@ -78,6 +78,7 @@ local Failure = require("cosmic.failure")
 local type Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shell = require("cosmic.shell")
 local Json = require("cosmic.json")
@@ -267,6 +268,16 @@ local function raise(name: string, why: Failure | string): never
   error("host: " .. name .. ": " .. tostring(why), 3)
 end
 
+--- Raises `why`, the failure of the call `name` to write `path`, at the snippet's line, as [`raise`] does; where the
+--- agent's sandbox holds the path read-only, it says which name holds it and the --grant that reopens it
+--- ([`Policy.held_why`]), so the model can tell the person rather than try again.
+local function raise_write(name: string, path: string, why: Failure): never
+  local Policy = require("cosmic.agent.policy")
+  local held = Policy.held_why(".", path, why)
+  if held ~= nil then error("host: " .. name .. ": " .. tostring(why) .. ": " .. held, 3) end
+  error("host: " .. name .. ": " .. tostring(why), 3)
+end
+
 --- The MCP servers the agent was given: each one's `name`, `reached` ("sandboxed", "unsandboxed" or "http") and
 --- `description` where the config gives one. None where it was given none.
 local function servers_of(): ({{string: Json.Value}}) | (nil, Failure)
@@ -415,18 +426,14 @@ function Host.describe(server: string, tool: string): string
   return "host: describe: the server " .. Json.quote(server) .. " lists no tool " .. Json.quote(tool)
 end
 
---- The most seconds [`Host.bash`] may be given: a wait's most ([`Poll.MOST_NS`]), 24 days.
-local MOST_SECONDS <const> = 24 * 24 * 60 * 60
-
 --- Runs `command` with bash, or sh where there is none, in the snippet's own sandbox and directory: what it wrote to standard output and standard error, together, and how it ended. A command that exits other
 --- than 0 still gives a result, `ok` false; a call fails for a command that could not start, or for a timeout
---- outside 1 to 24 days, which raise as "host: bash: ...". A command still running when the snippet ends ends with its
+--- outside 1 to [`Poll.MOST_SECONDS`], about 24 days, which raise as "host: bash: ...". A command still running when the snippet ends ends with its
 --- worker. It runs only where the session has commands (--commands).
 function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local seconds = if options ~= nil then options.timeout else nil end
-  if seconds ~= nil and (seconds < 1 or seconds > MOST_SECONDS) then
-    raise("bash", "timeout is " .. tostring(seconds) .. ": give 1 to " .. String.counted(MOST_SECONDS, "second"))
-  end
+  local bad = Poll.timeout_why(seconds)
+  if bad ~= nil then raise("bash", bad) end
   local found, _ = Proc.find("bash")
   local res, why = Child.run({ found or "/bin/sh", "-c", command }, { stdin = "null", stdout = "capture",
     stderr = "stdout", timeout_ns = if seconds ~= nil then Clock.seconds(seconds) else Child.FOREVER end })
@@ -526,7 +533,7 @@ end
 function Host.edit(path: string, edits: {Host.Replacement}): integer
   refuse_git("edit", path, linked(path))
   local made, why = Edit.file(path, edits)
-  if made == nil then raise("edit", why) end
+  if made == nil then raise_write("edit", path, why) end
   local hears = noted
   if hears ~= nil then
     -- A copy, so a list the snippet changes after the call shows what was written.
@@ -735,7 +742,7 @@ function Host.write(path: string, text: string | {string})
         "from Hash.sha256 is raw bytes: Hash.hex_sha256 spells it as sha256sum does; Fs.write writes bytes)", 2)
   end
   local ok, why = Fs.write(path, body)
-  if not ok then raise("write", why) end
+  if not ok then raise_write("write", path, why) end
   local hears = noted
   if hears ~= nil then
     local _, newlines = body:gsub("\n", "")
