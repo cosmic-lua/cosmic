@@ -548,6 +548,8 @@ end
 --- Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no
 --- checker is here (outside cosmic agent's worker). It is [`Check.file`], with the checker of the snippet's trees.
 function Host.check(path: string)
+  -- TODO: take the type as a second argument and pass it as Check.file's `kind` once the Host API's next additive change
+  -- lands, so a snippet can check a file whose name gives none (the failure already tells it to name the type).
   local _, why = Check.file(path, { teal = checks })
   if why ~= nil then error("host: " .. tostring(why), 2) end
 end

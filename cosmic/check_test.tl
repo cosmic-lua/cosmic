@@ -31,6 +31,38 @@ local function test_other_types_are_refused_before_a_read(tmp: string)
   assert(tostring(none):find("check: ", 1, true) == 1, tostring(none))
 end
 
+local function test_a_named_type_stands_in_for_the_extension(tmp: string)
+  local path = tmp .. "/answer.txt"
+  assert(Fs.write(path, "a,b\n1,2\n"))
+  assert(Check.file(path, { kind = "csv" }))
+  assert(Check.file(path, { kind = ".CSV" }))
+  local _, bad = Check.file(path, { kind = "json" })
+  assert(tostring(bad):find("answer.txt does not pass: ", 1, true) ~= nil, tostring(bad))
+  local json = tmp .. "/rows.json"
+  assert(Fs.write(json, "a\tb\n1\t2\n"))
+  assert(Check.file(json, { kind = "tsv" }))
+end
+
+local function test_an_unknown_type_fails_listing_the_types(tmp: string)
+  local _, none = Check.file(tmp .. "/missing.txt", { kind = "yaml" })
+  assert(tostring(none):find("no type yaml; the types are tl, json, jsonl, ndjson, csv and tsv", 1, true) ~= nil,
+    tostring(none))
+  local _, why = Check.file(tmp .. "/missing")
+  assert(tostring(why):find("or name the type: Check.file(path, { kind = \"json\" })", 1, true) ~= nil, tostring(why))
+end
+
+local function test_has_says_which_paths_have_a_check()
+  assert(Check.has("a.json"))
+  assert(Check.has("dir/b.TSV"))
+  assert(Check.has("c.tl"))
+  assert(not Check.has("answer.txt"))
+  assert(not Check.has("noext"))
+  assert(Check.has("answer.txt", "csv"))
+  assert(Check.has("answer.txt", ".NDJSON"))
+  assert(Check.has("answer", "tl"))
+  assert(not Check.has("a.json", "yaml"))
+end
+
 local function test_a_tl_file_is_checked_by_the_hook(tmp: string)
   local path = tmp .. "/x.tl"
   assert(Fs.write(path, "local x = 1\n"))
