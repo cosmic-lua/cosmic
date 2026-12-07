@@ -129,6 +129,11 @@ local record link_index
     --- results and the projection's symbols: their rows, the root and
     --- the code that resolves them. Nil where the caller named no code.
     fingerprint: string?
+    --- The code that resolves the links and the root, without the rows: what
+    --- an answer [`link_index.fill`] kept of one link is a function of beside
+    --- the link, the disk's results and the symbols. Nil where the caller
+    --- named no code.
+    resolved_by: string?
   end
 
   --- A library of nothing: links name the projection's own symbols alone.
@@ -329,14 +334,21 @@ end
 
 --- What a resolution of `rows` under the code `code` is a function of beside
 --- the disk's results: the rows themselves, the root they are resolved
---- from, and the code that resolves them.
+--- from, and the code that resolves them. Where in its file a module's
+--- link is resolves nothing, so its line and column are left out, and an
+--- edit that only moves lines keeps the results; a link of a file that is
+--- no module keeps them, since [`digest_of`] signs them.
 local function memo_fingerprint(code: string, root: string, rows: {link_index.Raw}): string
-  local parts: mut {string} = { "link-memo-2", code, root }
+  local parts: mut {string} = {}
   for _, raw in ipairs(rows) do
-    parts[#parts + 1] = table.concat({ raw.from_module, raw.from_file, tostring(raw.line),
-      tostring(raw.column), raw.form, raw.source, raw.text, raw.target,
+    local at = if raw.from_module == "" then tostring(raw.line) .. "\0" .. tostring(raw.column) else "" end
+    parts[#parts + 1] = table.concat({ raw.from_module, raw.from_file, at, raw.form, raw.source, raw.text, raw.target,
       if raw.own then "1" else "0" end, raw.alias }, "\0")
   end
+  table.sort(parts)
+  table.insert(parts, 1, root)
+  table.insert(parts, 1, code)
+  table.insert(parts, 1, "link-memo-3")
   return Hash.hex_sha256(table.concat(parts, "\n"))
 end
 
@@ -517,7 +529,8 @@ function link_index.pending(db: Database, root: string,
     end
   end
   return { root = root, rows = rows, memo = memo, library = if library_asked then library else nil end,
-    digest = digest, remembered = recalled_memo ~= nil, fingerprint = fingerprint }, ""
+    digest = digest, remembered = recalled_memo ~= nil, fingerprint = fingerprint,
+    resolved_by = if code ~= nil then Hash.hex_sha256("link-code-1\n" .. code .. "\n" .. root) else nil end }, ""
 end
 
 --- The digest the last [`link_index.pending`] that named code kept in `db` ([`remember`]), where it holds for the rows
@@ -636,17 +649,25 @@ local function add_library(index: symbol_index.Index, held: {string: boolean},
   return true, ""
 end
 
---- Resolves `pending`'s links against the `docs` of the projection
---- under `qualifier` and writes those that name one thing to its `links`:
---- [`link_index.fill`] without the memory of its last result.
-local function resolve_and_write(db: Database, pending: link_index.Pending,
-                                 qualifier: string): boolean, string
+--- What one link names, where it names one thing a `links` row can say:
+--- a symbol, a file or an anchor.
+local record Answer
+  kind: string
+  module: string
+  symbol: string
+  path: string
+  anchor: string
+end
+
+--- A function that resolves one of `pending`'s links against the `docs` of
+--- the projection under `qualifier`: its [`Answer`], false where it names
+--- no one thing, or nil and why. The symbols are read the first time a
+--- link is resolved, so a fill that resolves none reads none.
+local function resolving(db: Database, pending: link_index.Pending,
+                         qualifier: string): function(link_index.Raw): (Answer | boolean) | (nil, string)
   local held: mut {string: boolean} = {}
-  local indexed, index_trouble = index_of(db, qualifier, held)
-  if indexed == nil then
-    return false, index_trouble
-  end
-  local index: symbol_index.Index = indexed
+  local index: symbol_index.Index = symbol_index.new()
+  local resolver: link_resolve.Resolver? = nil
   -- The library is read the first time a link the projection's own
   -- symbols do not settle asks for one.
   local waiting: mut {link_index.Library} = {}
@@ -701,48 +722,56 @@ local function resolve_and_write(db: Database, pending: link_index.Pending,
     return symbol_index.named(index, query), ""
   end
   local root = pending.root
-  local resolver = link_resolve.resolver(remembering(root, pending.memo, symbols_of, member_of))
-  local rows: mut {link_index.Row} = {}
-  for _, raw in ipairs(pending.rows) do
+  return function(raw: link_index.Raw): (Answer | boolean) | (nil, string)
+    if resolver == nil then
+      local indexed, index_trouble = index_of(db, qualifier, held)
+      if indexed == nil then
+        return nil, index_trouble
+      end
+      index = indexed
+      resolver = link_resolve.resolver(remembering(root, pending.memo, symbols_of, member_of))
+    end
+    local using = assert(resolver)
     local from = root .. "/" .. raw.from_file
-    local target, _ = link_resolve.resolve(resolver, from, raw.target, declared_for(raw),
+    local target, _ = link_resolve.resolve(using, from, raw.target, declared_for(raw),
       raw.form ~= "shortcut")
     -- A code-span label names its symbol when the definition names the
     -- file that declares it, as [`build.links`] checks.
     local label = label_of(raw)
     if label ~= nil and target ~= nil and target.kind == "file" then
-      local named, _ = link_resolve.resolve(resolver, from, label, nothing_declared, false)
+      local named, _ = link_resolve.resolve(using, from, label, nothing_declared, false)
       if named ~= nil and named.kind == "symbol" and named.file == target.path then
         target = named
       end
     end
-    if target ~= nil then
-      local kind, module, symbol = target.kind, target.module, target.symbol
-      if kind == "declared" and raw.from_module ~= "" then
-        -- A name the file declares is a symbol of its own module when
-        -- that module documents it (a parameter or a block's local is not).
-        local own, trouble = member_of(raw.from_module, target.name)
-        if own == nil then
-          return false, trouble
-        end
-        if #own == 1 then
-          kind, module, symbol = "symbol", own[1].module, own[1].symbol
-        end
+    local trouble = using.trouble
+    if trouble ~= nil then
+      return nil, trouble
+    end
+    if target == nil then
+      return false
+    end
+    local kind, module, symbol = target.kind, target.module, target.symbol
+    if kind == "declared" and raw.from_module ~= "" then
+      -- A name the file declares is a symbol of its own module when
+      -- that module documents it (a parameter or a block's local is not).
+      local own, own_trouble = member_of(raw.from_module, target.name)
+      if own == nil then
+        return nil, own_trouble
       end
-      if kind == "symbol" or kind == "file" or kind == "anchor" then
-        rows[#rows + 1] = {
-          module = module, symbol = symbol, path = target.path, anchor = target.anchor,
-          from_file = raw.from_file, line = raw.line, column = raw.column,
-          from_module = raw.from_module, kind = kind, form = raw.form,
-          source = raw.source, text = raw.text,
-        }
+      if #own == 1 then
+        kind, module, symbol = "symbol", own[1].module, own[1].symbol
       end
     end
+    if kind == "symbol" or kind == "file" or kind == "anchor" then
+      return { kind = kind, module = module, symbol = symbol, path = target.path, anchor = target.anchor }
+    end
+    return false
   end
-  local resolver_trouble = resolver.trouble
-  if resolver_trouble ~= nil then
-    return false, resolver_trouble
-  end
+end
+
+--- Writes `rows` to the projection's `links` under `qualifier`, in key order.
+local function write_rows(db: Database, rows: mut {link_index.Row}, qualifier: string): boolean, string
   table.sort(rows, function(a: link_index.Row, b: link_index.Row): boolean
     if a.module ~= b.module then return a.module < b.module end
     if a.symbol ~= b.symbol then return a.symbol < b.symbol end
@@ -752,28 +781,36 @@ local function resolve_and_write(db: Database, pending: link_index.Pending,
     if a.line ~= b.line then return a.line < b.line end
     return a.column < b.column
   end)
+  local prepared, prepare_trouble = db:prepare(
+    "INSERT INTO " .. qualifier .. "links (module, symbol, path, anchor, from_file, line, " ..
+      "column, from_module, kind, form, source, text) " ..
+      "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)")
+  if prepared == nil then
+    return false, tostring(prepare_trouble)
+  end
+  local put: Sqlite.Statement = prepared
   for _, row in ipairs(rows) do
-    local ok, trouble = db:run(
-      "INSERT INTO " .. qualifier .. "links (module, symbol, path, anchor, from_file, line, " ..
-        "column, from_module, kind, form, source, text) " ..
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-      { text(row.module), text(row.symbol), text(row.path), text(row.anchor),
-        text(row.from_file), { integer = row.line }, { integer = row.column },
-        text(row.from_module), text(row.kind), text(row.form), text(row.source),
-        text(row.text) })
+    local ok, trouble = put:run({ text(row.module), text(row.symbol), text(row.path), text(row.anchor),
+      text(row.from_file), { integer = row.line }, { integer = row.column },
+      text(row.from_module), text(row.kind), text(row.form), text(row.source),
+      text(row.text) })
     if not ok then
+      put:close()
       return false, tostring(trouble)
     end
   end
+  put:close()
   return true, ""
 end
 
---- The columns of a `links` row, in the order [`resolve_and_write`] and the
---- copy kept of its rows name them.
-local link_columns <const> =
-  "module, symbol, path, anchor, from_file, line, column, from_module, kind, form, source, text"
+--- Everything about a link that decides what it names, as one key: not
+--- where in its file it is.
+local function link_key(raw: link_index.Raw): string
+  return Hash.hex_sha256(table.concat({ raw.from_module, raw.from_file, raw.form, raw.source, raw.text,
+    raw.target, if raw.own then "1" else "0" end, raw.alias }, "\0"))
+end
 
---- One digest of everything [`resolve_and_write`] reads of the projection
+--- One digest of everything [`resolving`] reads of the projection
 --- under `qualifier` to know which symbols there are: the modules and
 --- declarations that stand for a name, each doc row's names, kind and
 --- signature (not its text or line, which no link reads), and the names
@@ -825,45 +862,98 @@ end
 --- under `qualifier` (`"out."`) and writes those that name one thing to
 --- its `links`, in key order.
 ---
---- What it writes is a function of the links, the code and the disk's
---- results `pending` holds, of the library's docs, and of the symbols the
---- projection documents ([`symbols_digest`]) alone, so the rows it wrote
---- last are kept in the working database under a fingerprint of those and
---- copied where they are the same: an edit that adds, drops or renames no
---- symbol and moves no link writes the same rows. Rows are kept only of a
---- resolution that asked the disk nothing `pending` had not.
+--- What one link names is a function of the link (not of where in its
+--- file it is: [`link_key`]), the code and the disk's results `pending`
+--- holds, the library's docs, and the symbols the projection documents
+--- ([`symbols_digest`]) alone, so the answers of the last fill are kept in
+--- the working database under a fingerprint of all but the links and
+--- taken where it is the same: an edit that adds, drops or renames no
+--- symbol resolves only the links it added, and one that moves lines
+--- resolves none. Answers are kept only of a fill that asked the disk
+--- nothing `pending` had not.
 function link_index.fill(db: Database, pending: link_index.Pending,
                          qualifier: string): boolean, string
   local fingerprint: string? = nil
-  local symbols_key: string? = nil
-  local pended = pending.fingerprint
-  if pended ~= nil then symbols_key = symbols_digest(db, qualifier) end
-  local library = pending.library
-  local library_named = "-"
-  if library ~= nil then library_named = library.identity end
-  if pended ~= nil and symbols_key ~= nil then
-    fingerprint = Hash.hex_sha256(table.concat({ "link-fill-key-1", pended,
-      pending.digest, symbols_key, library_named }, "\n"))
+  local resolved_by = pending.resolved_by
+  if resolved_by ~= nil then
+    local symbols_key = symbols_digest(db, qualifier)
+    local library = pending.library
+    local library_named = "-"
+    if library ~= nil then library_named = library.identity end
+    if symbols_key ~= nil then
+      fingerprint = Hash.hex_sha256(table.concat({ "link-fill-key-2", resolved_by,
+        pending.digest, symbols_key, library_named }, "\n"))
+    end
   end
+  local kept: mut {string: Answer | boolean} = {}
   if fingerprint ~= nil then
-    local kept, _ = db:rows("SELECT 1 FROM link_fill WHERE fingerprint = ?1",
-      { text(fingerprint) })
-    if kept ~= nil and kept[1] ~= nil then
-      local answered, answer_why = db:run("INSERT INTO " .. qualifier .. "links (" .. link_columns .. ") " ..
-          "SELECT " .. link_columns .. " FROM link_fill_rows")
-      if not answered then return false, tostring(answer_why) end
-      return answered, ""
+    local held, _ = db:rows("SELECT 1 FROM link_fill WHERE fingerprint = ?1", { text(fingerprint) })
+    if held ~= nil and held[1] ~= nil then
+      local answers_kept, _ = db:rows("SELECT link, kind, module, symbol, path, anchor FROM link_fill_answers")
+      for _, row in ipairs(answers_kept or {}) do
+        local kind = row:text(2)
+        if kind == "" then
+          kept[row:text(1)] = false
+        else
+          kept[row:text(1)] = { kind = kind, module = row:text(3), symbol = row:text(4), path = row:text(5),
+            anchor = row:text(6) }
+        end
+      end
     end
   end
   local before = answers(pending.memo)
-  local ok, trouble = resolve_and_write(db, pending, qualifier)
-  if not ok then return false, trouble end
-  if fingerprint ~= nil and answers(pending.memo) == before then
+  local resolve = resolving(db, pending, qualifier)
+  local now: mut {string: Answer | boolean} = {}
+  local fresh = 0
+  local rows: mut {link_index.Row} = {}
+  for _, raw in ipairs(pending.rows) do
+    local key = link_key(raw)
+    local answer = now[key]
+    if answer == nil then
+      answer = kept[key]
+      if answer == nil then
+        local got, trouble = resolve(raw)
+        if got == nil then return false, trouble end
+        answer = got
+        fresh = fresh + 1
+      end
+      now[key] = answer
+    end
+    if answer is Answer then
+      rows[#rows + 1] = {
+        module = answer.module, symbol = answer.symbol, path = answer.path, anchor = answer.anchor,
+        from_file = raw.from_file, line = raw.line, column = raw.column,
+        from_module = raw.from_module, kind = answer.kind, form = raw.form,
+        source = raw.source, text = raw.text,
+      }
+    end
+  end
+  local written, write_trouble = write_rows(db, rows, qualifier)
+  if not written then return false, write_trouble end
+  local stale = false
+  for key in pairs(kept) do
+    if now[key] == nil then
+      stale = true
+      break
+    end
+  end
+  if fingerprint ~= nil and (fresh > 0 or stale or next(kept) == nil) and answers(pending.memo) == before then
     local _, _ = db:exec("DELETE FROM link_fill")
-    local _, _ = db:exec("DELETE FROM link_fill_rows")
-    local _, _ = db:run("INSERT INTO link_fill_rows (" .. link_columns .. ") SELECT " ..
-        link_columns .. " FROM " .. qualifier .. "links")
-    local _, _ = db:run("INSERT INTO link_fill (fingerprint) VALUES (?1)", { text(fingerprint) })
+    local _, _ = db:exec("DELETE FROM link_fill_answers")
+    local prepared, _ = db:prepare("INSERT INTO link_fill_answers (link, kind, module, symbol, path, anchor) " ..
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+    if prepared ~= nil then
+      local put: Sqlite.Statement = prepared
+      for key, answer in pairs(now) do
+        if answer is Answer then
+          local _, _ = put:run({ key, answer.kind, answer.module, answer.symbol, answer.path, answer.anchor })
+        else
+          local _, _ = put:run({ key, "", "", "", "", "" })
+        end
+      end
+      put:close()
+      local _, _ = db:run("INSERT INTO link_fill (fingerprint) VALUES (?1)", { text(fingerprint) })
+    end
   end
   return true, ""
 end

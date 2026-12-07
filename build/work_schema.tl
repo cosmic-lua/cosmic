@@ -126,21 +126,12 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                           found INTEGER NOT NULL,
                                           PRIMARY KEY (kind, path)) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS link_fill (fingerprint TEXT NOT NULL)]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS link_fill_rows (module TEXT NOT NULL,
-                                               symbol TEXT NOT NULL,
-                                               path TEXT NOT NULL,
-                                               anchor TEXT NOT NULL,
-                                               from_file TEXT NOT NULL,
-                                               line INTEGER NOT NULL,
-                                               column INTEGER NOT NULL,
-                                               from_module TEXT NOT NULL,
-                                               kind TEXT NOT NULL,
-                                               form TEXT NOT NULL,
-                                               source TEXT NOT NULL,
-                                               text TEXT NOT NULL,
-                                               PRIMARY KEY (module, symbol, path, anchor,
-                                                            from_file, line, column))
-                                              WITHOUT ROWID]] .. ";\n" ..
+  [[CREATE TABLE IF NOT EXISTS link_fill_answers (link TEXT PRIMARY KEY NOT NULL,
+                                                  kind TEXT NOT NULL,
+                                                  module TEXT NOT NULL,
+                                                  symbol TEXT NOT NULL,
+                                                  path TEXT NOT NULL,
+                                                  anchor TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS compiled_interface (ikey TEXT PRIMARY KEY,
                                                    key TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS stub_holds (key TEXT NOT NULL,
@@ -421,9 +412,10 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- fingerprint of the links and the code that resolves them, so a run
 --- that finds every result the same does not resolve them again.
 ---
---- `link_fill` and `link_fill_rows` are the `links` rows the last
---- `fill` wrote, with a fingerprint of what they were written from, so a
---- projection whose symbols and links did not move copies them.
+--- `link_fill` and `link_fill_answers` are what each link named the last
+--- time [`build.link_index`]'s `fill` resolved it, by a key of the link
+--- and not its line, with a fingerprint of what else the answers follow,
+--- so a projection whose symbols did not move resolves only new links.
 ---
 --- `compiled_interface` names, by a module's interface key
 --- ([`build.plans`]'s `interface_keys`), the compile that stood

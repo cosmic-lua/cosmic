@@ -556,29 +556,29 @@ local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: stri
   assert(work.close(handle))
 end
 
---- The rows a projection's links resolved to are kept, and copied by a
---- projection whose links, code, disk results and symbols are the same: an
---- edit to a body writes the rows it wrote. An edit that renames a symbol,
---- a link that moves and a file that goes each make them again, to what
---- a resolution that kept nothing makes. (The kept rows are poisoned to
---- tell a copy from a resolution.)
-local function test_the_rows_kept_are_copied_only_where_nothing_they_follow_moved(tmp: string)
+--- What each link of a projection named is kept, and taken by a
+--- projection whose code, disk results and symbols are the same: an edit
+--- to a body, or one that moves lines, resolves no link, and its rows
+--- stand at their new lines. A link that changes, an edit that renames
+--- a symbol and a file that goes resolve every link again, to what a resolution that kept nothing makes. (The kept answers
+--- are poisoned to tell a kept one from a resolution.)
+local function test_the_answers_kept_are_taken_only_where_nothing_they_follow_moved(tmp: string)
   local root = assert(Fs.absolute(tmp)) .. "/project"
   write_project(root, "greet.hello", "bye")
   assert(Fs.write(root .. "/notes.md", source("# Usage")))
   local handle = assert(work.open(root))
   local out = support.build_dir(root) .. "/cosmic.db"
-  local function texts(): string
+  local function anchors(): string
     local db = assert(Sqlite.open(out))
-    local found = rows(db, "SELECT DISTINCT text FROM links ORDER BY text")
+    local found = rows(db, "SELECT DISTINCT anchor FROM links ORDER BY anchor")
     assert(db:close())
     return table.concat(found, "|")
   end
-  --- Marks the rows kept, as there must be some.
+  --- Marks the answers kept, as there must be some.
   local function poison(where: string)
     local kept = assert(rows(handle.db, "SELECT count(*) FROM link_fill")[1])
     assert(kept == "1", where .. ": nothing was kept to poison, " .. kept)
-    assert(handle.db:exec("UPDATE link_fill_rows SET text = 'poison'"))
+    assert(handle.db:exec("UPDATE link_fill_answers SET anchor = 'poison'"))
   end
   --- The rows a resolution that kept nothing makes now: the projection is
   --- written again, since one the same as the file's is not.
@@ -588,20 +588,30 @@ local function test_the_rows_kept_are_copied_only_where_nothing_they_follow_move
     return build_links(handle, out)
   end
   local first = build_links(handle, out)
-  assert(texts() ~= "poison")
+  assert(anchors() ~= "poison")
   poison("first")
 
   -- A body edit moves no symbol and no link.
   local greet = assert(Fs.read(root .. "/greet.tl"))
   assert(Fs.write(root .. "/greet.tl", (greet:gsub('return "hello"', 'return "hello, there"'))))
-  same(build_links(handle, out), first)
-  assert(texts() == "poison", "the rows were made again where nothing moved: " .. texts())
+  build_links(handle, out)
+  assert(anchors() == "poison", "the links were resolved again where nothing moved: " .. anchors())
+
+  -- Lines added above the links move them, and resolve none: each row stands at its new line.
+  assert(Fs.write(root .. "/greet.tl", "\n\n" .. assert(Fs.read(root .. "/greet.tl"))))
+  same(build_links(handle, out), { "greet.tl:3 symbol hello #poison", "greet.tl:3 anchor  notes.md#poison",
+    "wave.tl:2 symbol bye #poison" })
+  write_project(root, "greet.hello", "bye")
+  same(build_links(handle, out), { "greet.tl:1 symbol hello #poison", "greet.tl:1 anchor  notes.md#poison",
+    "wave.tl:2 symbol bye #poison" })
+  same(fresh(), first)
 
   -- A symbol is renamed under a link that still names the old: nothing
   -- else moved, and the link names nothing.
+  poison("again")
   write_project(root, "greet.hello", "ciao")
   local broken = build_links(handle, out)
-  assert(texts() ~= "poison", "kept rows were served after a symbol moved")
+  assert(anchors() ~= "poison", "kept answers were taken after a symbol moved")
   same(broken, { "greet.tl:1 symbol hello #", "greet.tl:1 anchor  notes.md#usage" })
 
   -- A symbol is renamed, and the link that names it with it.
@@ -612,19 +622,19 @@ local function test_the_rows_kept_are_copied_only_where_nothing_they_follow_move
     "local wave: function(): string = greet.hello",
     "return wave")))
   local renamed = build_links(handle, out)
-  assert(texts() ~= "poison", "kept rows were served after a symbol moved")
+  assert(anchors() ~= "poison", "kept answers were taken after a symbol moved")
   same(renamed, { "greet.tl:1 symbol hello #", "greet.tl:1 anchor  notes.md#usage", "wave.tl:2 symbol ciao #" })
   same(fresh(), renamed)
   poison("renamed")
 
-  -- A link moves.
+  -- A link changes: what it asks of the disk moves the digest, so every link is resolved again.
   assert(Fs.write(root .. "/wave.tl", source(
     "local greet = require(\"greet\")",
     "-- Waves as [`greet.hello`] does.",
     "local wave: function(): string = greet.hello",
     "return wave")))
   local moved = build_links(handle, out)
-  assert(texts() ~= "poison", "kept rows were served after a link moved")
+  assert(anchors() ~= "poison", "kept answers were taken after a link changed")
   same(moved, { "greet.tl:1 symbol hello #", "greet.tl:1 anchor  notes.md#usage", "wave.tl:2 symbol hello #" })
   same(fresh(), moved)
   poison("moved")
@@ -632,7 +642,7 @@ local function test_the_rows_kept_are_copied_only_where_nothing_they_follow_move
   -- A file a link names goes: its link is no row.
   assert(Fs.remove(root .. "/notes.md"))
   local gone = build_links(handle, out)
-  assert(texts() ~= "poison", "kept rows were served after the disk moved")
+  assert(anchors() ~= "poison", "kept answers were taken after the disk moved")
   assert(#gone < #moved)
   same(fresh(), gone)
   assert(work.close(handle))
