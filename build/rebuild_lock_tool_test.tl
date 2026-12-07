@@ -722,8 +722,9 @@ end
 --- tree while another run holds the rebuild lock, blames and prunes
 --- nothing though the working database is free: a row of blame from an
 --- earlier `HEAD`, which a listing that blames would drop, is kept. It
---- lists the TODOs that are indexed, and says nothing of a write lock no
---- run holds.
+--- finds the TODOs that are indexed, and says nothing of a write lock no
+--- run holds. The check, then the index, are what the verb's `run`
+--- ([`cmd/cosmic/todos.tl`]) asks in turn.
 local function test_todos_in_an_unchecked_tree_writes_nothing(tmp: string)
   local root = tmp .. "/tree"
   assert(Fs.mkdirs(root))
@@ -735,15 +736,19 @@ local function test_todos_in_an_unchecked_tree_writes_nothing(tmp: string)
   assert(db:close())
   local seen: reboot.Seen = { tool = build_paths.resolve(root).tool, environment = {}, meta = { built_from = assert(tree.built_from(root)) } }
   local said: Said = { err = "" }
-  local out = captured(1, tmp, function()
-    said.err = captured(2, tmp, function()
-      held_elsewhere(root, function()
-        assert(todos.run({ "todos", "list" }, root, seen) == 0)
-      end)
+  local found: mut {string} = {}
+  said.err = captured(2, tmp, function()
+    held_elsewhere(root, function()
+      assert(reboot.stale_exit({ "todos", "list" }, true, root, seen) == nil)
+      local indexed = assert(todos.index(root, "", seen))
+      for _, todo in ipairs(indexed.all) do
+        local where = todo.file .. ":" .. tostring(todo.line)
+        found[#found + 1] = where
+      end
     end)
   end)
   assert(reboot.unchecked(root), "the stale tool is not remembered")
-  assert(out:find("kept.tl:1:", 1, true), out .. said.err)
+  assert((" " .. table.concat(found, " ") .. " "):find(" kept.tl:1 ", 1, true), table.concat(found, " ") .. said.err)
   assert(blames_of(root) == 1, "blamed an unchecked tree")
   assert(not said.err:find("holds the write lock", 1, true), said.err)
 end
