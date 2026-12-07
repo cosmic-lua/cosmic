@@ -142,3 +142,47 @@ local function test_refusals_name_what_github_said()
   assert(tostring(twhy):find("GET /repos/whilp/scratch/installation: status 404, Not Found", 1, true) ~= nil,
     tostring(twhy))
 end
+
+--- A comment is posted to the issue's conversation, and the
+--- conversation's comments are read back oldest first.
+local function test_comments_post_and_list()
+  local sent: mut {Sent} = {}
+  local repo = assert(Github.repository(REPO))
+  local one = '{"id": 5, "user": {"login": "octocat"}, "body": "Looks good.", "created_at": "2026-11-29T20:00:00Z", ' ..
+    '"html_url": "https://github.com/whilp/scratch/pull/7#issuecomment-5"}'
+  local made = assert(Github.comment("ghs_x", repo, 7, "Looks good.", fake({ { status = 201, body = one } }, sent)))
+  assert(made.id == 5 and made.author == "octocat" and made.body == "Looks good.", made.url)
+  assert(sent[1]!.method == "POST" and sent[1]!.url == "https://api.github.com/repos/whilp/scratch/issues/7/comments")
+  assert(sent[1]!.body["body"] == "Looks good.")
+  sent = {}
+  local listed = assert(Github.comments("ghs_x", repo, 7, fake({ { status = 200, body = "[" .. one .. "]" } }, sent)))
+  assert(#listed == 1 and listed[1]!.id == 5)
+  assert(sent[1]!.method == "GET" and
+      sent[1]!.url == "https://api.github.com/repos/whilp/scratch/issues/7/comments?per_page=100", sent[1]!.url)
+  local _, why = Github.comments("t", repo, 7, fake({ { status = 200, body = '{"message": "x"}' } }, {}))
+  assert(tostring(why):find("not a list", 1, true) ~= nil, tostring(why))
+end
+
+--- A pull request's state carries its head and its checks; a token that
+--- may not list checks leaves them out and says why.
+local function test_pull_state_reads_the_pull_and_its_checks()
+  local sent: mut {Sent} = {}
+  local repo = assert(Github.repository(REPO))
+  local pull = '{"number": 7, "title": "Add x", "state": "open", "draft": true, "merged": false, "mergeable": true, ' ..
+    '"html_url": "https://github.com/whilp/scratch/pull/7", "head": {"ref": "agent/x", "sha": "abc"}, ' ..
+    '"base": {"ref": "main", "sha": "def"}}'
+  local state = assert(Github.pull_state("ghs_x", repo, 7, fake({ { status = 200, body = pull }, { status = 200,
+    body = '{"total_count": 2, "check_runs": [{"name": "test", "status": "completed", "conclusion": "failure"}, ' ..
+      '{"name": "lint", "status": "in_progress", "conclusion": null}]}' } }, sent)))
+  assert(state.title == "Add x" and state.state == "open" and state.draft and not state.merged and state.mergeable == true)
+  assert(state.head == "agent/x" and state.head_sha == "abc" and state.base == "main")
+  local checks = state.checks!
+  assert(#checks == 2 and checks[1]!.conclusion == "failure" and checks[2]!.conclusion == nil)
+  assert(sent[2]!.url == "https://api.github.com/repos/whilp/scratch/commits/abc/check-runs?per_page=100", sent[2]!.url)
+  local bare = assert(Github.pull_state("t", repo, 7, fake({ { status = 200, body = pull },
+    { status = 403, body = '{"message": "Resource not accessible by integration"}' } }, {})))
+  assert(bare.checks == nil and tostring(bare.checks_why):find("not accessible", 1, true) ~= nil, bare.checks_why)
+  local odd = assert(Github.pull_state("t", repo, 7, fake({ { status = 200, body = pull },
+    { status = 200, body = '{"total_count": 0}' } }, {})))
+  assert(odd.checks == nil and tostring(odd.checks_why):find("lacks check_runs", 1, true) ~= nil, odd.checks_why)
+end
