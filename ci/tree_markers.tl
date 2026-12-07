@@ -1,7 +1,9 @@
 --- The lines of the tree's own sources that the self-rebuild and fixed-point fixtures (ci/fixtures/self_rebuild_test.tl,
 --- ci/fixtures/fixed_point_test.tl) edit a copy of the tree at: each fixture finds its line, whole, and puts its edit
 --- beside it. Those fixtures run only under the CI driver, the fixed-point one weekly, so a move or a rename of a line
---- here would fail first in CI; ci/tree_markers_test.tl finds each in the tree on every local run instead.
+--- here would fail first in CI; ci/tree_markers_test.tl finds each in the tree on every local run instead. The lines the
+--- self-rebuild fixture puts in are here too ([`Markers.edits`]), so build/tree_marker_edits_test.tl can scope each edited
+--- file on every local run: an edit that uses a name its file no longer declares fails there, not on macOS in CI.
 local record Markers
   --- A line a fixture edits a copy of the tree at, and the file, from the tree's root, that holds it.
   record Marker
@@ -22,6 +24,31 @@ local record Markers
   tool_files_zon: Marker
   --- Every marker, in a fixed order.
   all: {Marker}
+
+  --- Lines put in a file right after one of its markers.
+  record Insert
+    marker: Marker
+    lines: {string}
+  end
+  --- One edit the self-rebuild fixture makes to one file of a copy of the tree: its inserts, made in order.
+  record Edit
+    path: string
+    inserts: {Insert}
+  end
+  --- cmd/cosmic/test.tl requires cosmic.sys and checks the argv and environment of its re-entry.
+  step8: Edit
+  --- cmd/cosmic/docs.tl's verb says a line, so a self-rebuilt `docs` can be told from the stale tool's own.
+  docs_marker: Edit
+  --- build/fix/init.tl's verb prints a line, as the docs marker does for `docs`.
+  fix_marker: Edit
+  --- cmd/cosmic/test.tl's verb prints a line, as the docs marker does for `docs`.
+  test_marker: Edit
+  --- Every edit, in a fixed order.
+  edits: {Edit}
+
+  --- `text`, the file of `edit`, with each insert made after the first line equal to its marker: nil and the marker
+  --- line where one is not a line of `text`.
+  applied: function(text: string, edit: Edit): string?, string
 end
 
 local test_clock: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "local Clock = require(\"cosmic.clock\")" }
@@ -31,6 +58,59 @@ local fix_run: Markers.Marker = { path = "build/fix/init.tl", line = "function f
 local compiler_roots_last: Markers.Marker = { path = "build/identity.tl", line = "  \"build.tree\", \"build.withheld\"," }
 local tool_files_zon: Markers.Marker = { path = "build/identity.tl", line = "  [\"build.zig.zon\"] = true," }
 
+local step8: Markers.Edit = {
+  path = test_run.path,
+  inserts = {
+    { marker = test_clock, lines = { "local step8_sys = require(\"cosmic.sys\")" } },
+    {
+      marker = test_run,
+      lines = {
+        "  assert(argv[1] == \"test\")",
+        "  assert(argv[2] == \"build/embed_test.tl\")",
+        "  assert(argv[3] == \"argument with spaces\")",
+        "  assert(argv[4] == nil)",
+        "  assert(step8_sys.getenv(\"COSMIC_STEP8_REENTRY\") == \"kept with spaces\")",
+      },
+    },
+  },
+}
+local docs_marker: Markers.Edit = {
+  path = docs_run.path,
+  inserts = { { marker = docs_run, lines = { "  local _, _ = log:say(\"step8-docs-marker\")" } } },
+}
+local fix_marker: Markers.Edit = {
+  path = fix_run.path,
+  inserts = { { marker = fix_run, lines = { "  local _, _ = Fs.put(Fs.stdout, \"step8-fix-marker\\n\")" } } },
+}
+local test_marker: Markers.Edit = {
+  path = test_run.path,
+  inserts = { { marker = test_run, lines = { "  local _, _ = Fs.put(Fs.stdout, \"step8-test-marker\\n\")" } } },
+}
+
+local function applied(text: string, edit: Markers.Edit): string?, string
+  local lines: mut {string} = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  if text:sub(-1) == "\n" then lines[#lines] = nil end
+  for _, insert in ipairs(edit.inserts) do
+    local out: mut {string} = {}
+    local found = false
+    for _, line in ipairs(lines) do
+      out[#out + 1] = line
+      if line == insert.marker.line and not found then
+        found = true
+        for _, one in ipairs(insert.lines) do
+          out[#out + 1] = one
+        end
+      end
+    end
+    if not found then return nil, insert.marker.line end
+    lines = out
+  end
+  return table.concat(lines, "\n") .. "\n", ""
+end
+
 local TreeMarkers: Markers = {
   test_clock = test_clock,
   test_run = test_run,
@@ -39,6 +119,12 @@ local TreeMarkers: Markers = {
   compiler_roots_last = compiler_roots_last,
   tool_files_zon = tool_files_zon,
   all = { test_clock, test_run, docs_run, fix_run, compiler_roots_last, tool_files_zon },
+  step8 = step8,
+  docs_marker = docs_marker,
+  fix_marker = fix_marker,
+  test_marker = test_marker,
+  edits = { step8, docs_marker, fix_marker, test_marker },
+  applied = applied,
 }
 
 return TreeMarkers

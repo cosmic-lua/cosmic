@@ -23,7 +23,9 @@ local record PluralSites
   lines: function(sites: {{string}}, lined: boolean): {string}
 
   --- Whether the plural check reads `file`, a path from the tree's root: a Teal source under `build/`, `cmd/`, `cosmic/`
-  --- or `ci/` that is no test or declaration file.
+  --- or `ci/` that is no test or declaration file, and not under a `testdata/` directory, which is no module of the
+  --- projection the whole tree's check reads ([`build.parse_derive`]'s `skipped`), so a run over some paths passes it over
+  --- too.
   read_by_check: function(file: string): boolean
 
   --- [`of_chunk`] of `source`, the text of `file`, parsed as the new checker reads it; nil and why where it does not
@@ -210,6 +212,7 @@ end
 
 function PluralSites.read_by_check(file: string): boolean
   return file:match("%.tl$") ~= nil and file:match("_test%.tl$") == nil and file:match("%.d%.tl$") == nil and
+    file:find("/testdata/", 1, true) == nil and
     (file:match("^build/") ~= nil or file:match("^cmd/") ~= nil or file:match("^cosmic/") ~= nil or
       file:match("^ci/") ~= nil)
 end
