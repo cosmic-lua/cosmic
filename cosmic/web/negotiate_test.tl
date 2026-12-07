@@ -57,6 +57,9 @@ end
 local function test_case_and_spaces_do_not_matter()
   assert(Negotiate.best("Application/JSON ; Q=0.5 , TEXT/HTML ; q=0.2", HTML_OR_JSON) == "application/json")
   assert(Negotiate.best("text/html;level=1;q=0.4, application/json;q=0.3", HTML_OR_JSON) == "text/html")
+  -- A parameter that cannot be read does not hide the weight after it.
+  assert(Negotiate.best("text/html;level;q=0, application/json;q=0.1", HTML_OR_JSON) == "application/json")
+  assert(Negotiate.best("text/html;;q=0, application/json;q=0.1", HTML_OR_JSON) == "application/json")
 end
 
 local function test_blanks_after_a_parameter_cost_time_linear_in_their_run()

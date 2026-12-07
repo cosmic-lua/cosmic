@@ -1360,7 +1360,7 @@ local function test_vary_is_merged_with_the_handlers()
       return head
     end
     assert(table.concat(lines("/string"), "|") == "vary: Cookie, Accept-Encoding")
-    assert(table.concat(lines("/list"), "|") == "vary: Cookie|vary: Origin|vary: Accept-Encoding")
+    assert(table.concat(lines("/list"), "|") == "vary: Cookie, Origin, Accept-Encoding")
     assert(table.concat(lines("/named"), "|") == "vary: Cookie, accept-ENCODING")
     assert(table.concat(lines("/star"), "|") == "vary: *")
     assert(table.concat(lines("/other"), "|") == "vary: Accept-Encoding")

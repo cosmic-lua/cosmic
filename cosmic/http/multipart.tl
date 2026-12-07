@@ -259,46 +259,13 @@ end
 --- The parameters of a Content-Disposition value after `form-data`, by
 --- lowercase name; nil and why when it is malformed or names one twice.
 local function disposition_params(value: string): ({string:string}) | (nil, Failure)
-  local params: mut {string:string} = {}
   local _, head, kind = value:find("^[ \t]*(" .. Fields.TOKEN .. ")[ \t]*")
   if head == nil or kind == nil or kind:lower() ~= "form-data" then
     return nil, Failure.new("multipart: a part's Content-Disposition is not form-data")
   end
-  local pos = head + 1
-  while pos <= #value do
-    if value:sub(pos, pos) ~= ";" then
-      return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
-    end
-    local _, equals, name = value:find("^;[ \t]*(" .. Fields.TOKEN .. ")[ \t]*=[ \t]*", pos)
-    if name == nil or equals == nil then
-      return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
-    end
-    local after = equals + 1
-    local text: string
-    if value:sub(after, after) == '"' then
-      local close = value:find('"', after + 1, true)
-      if close == nil then
-        return nil, Failure.new("multipart: a Content-Disposition quote is not closed")
-      end
-      text = value:sub(after + 1, close - 1)
-      local _, blanks = value:find("^[ \t]*", close + 1)
-      if blanks == nil then
-        return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
-      end
-      pos = blanks + 1
-    else
-      local token = value:match("^[^;]*", after)
-      if token == nil then
-        return nil, Failure.new("multipart: a Content-Disposition parameter is malformed")
-      end
-      text = Fields.trim(token)
-      pos = after + #token
-    end
-    local key = name:lower()
-    if params[key] ~= nil then
-      return nil, Failure.new("multipart: Content-Disposition names " .. key .. " twice")
-    end
-    params[key] = text
+  local params, why = Fields.params(value, head + 1, { strict = true })
+  if params == nil then
+    return nil, Failure.new("multipart: a part's Content-Disposition: " .. why)
   end
   return params
 end

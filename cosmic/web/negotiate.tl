@@ -2,7 +2,6 @@
 --- request's Accept header likes best (RFC 9110 12.5.1).
 
 local Fields = require("cosmic.http.fields")
-local String = require("cosmic.string")
 
 local record Negotiate
   --- One media range of an Accept header with its weight.
@@ -25,14 +24,11 @@ local function ranges_of(header: string): {Negotiate.Range}
   for piece in header:gmatch("[^,]+") do
     local media, rest = piece:match("^%s*([^;%s]+)(.*)$")
     if media ~= nil and rest ~= nil then
-      local params = String.trim(rest)
       local kind, subtype = media:lower():match("^(" .. TOKEN .. ")/(" .. TOKEN .. ")$")
       if kind ~= nil and subtype ~= nil and not (kind == "*" and subtype ~= "*") then
-        local weight: integer? = 1000
-        for param in params:gmatch(";%s*([^;]*)") do
-          local value = param:match("^[qQ]%s*=%s*(%S+)%s*$")
-          if value ~= nil then weight = Fields.qvalue(value) end
-        end
+        local q = assert(Fields.params(rest, 1))["q"]
+        -- A weight that is no token ("0.5 y") is read as none, as a lenient reader does.
+        local weight = if q ~= nil and Fields.token(q) then Fields.qvalue(q) else 1000 end
         if weight ~= nil then
           out[#out + 1] = { kind = kind, subtype = subtype, weight = weight }
         end
