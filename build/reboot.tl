@@ -184,6 +184,30 @@ local foreign_refusal = "this cosmic is stale against the tree and is not " ..
   "the tree's own tool (in its build directory), so it will not rebuild itself; " ..
   "run bin/cosmic, which runs that tool"
 
+--- What the checked suite's sanitized tool says when it is stale or unsettled against the tree: it neither rebuilds
+--- itself nor boots, since both write the tree's shared build directory (its projection, and the tool a boot writes)
+--- under any `cosmic test` running there, whose workers then start a core other than their launcher's.
+-- TODO: once a sanitized tool builds into a directory of its own, let it rebuild itself there.
+local sanitized_refusal = "the sanitized tool is stale or unsettled against the tree, and it rebuilds nothing, " ..
+  "since that would write the build directory another run may be using; run bin/zig build sanitized"
+
+--- Whether `tool`, the path the running tool was started as (by default this process's), is the checked suite's
+--- sanitized tool of `root` (under [`build.paths`]'s `sanitized`), judged as [`tree.own_tool`] judges a path.
+local function sanitized(root: string, tool?: string): boolean
+  local running = tool
+  if running == nil then
+    local found, _ = Proc.executable()
+    if found == nil then return false end
+    running = found
+  end
+  local named, _ = build_paths.optional(root)
+  if named == nil then return false end
+  local directory, _ = Fs.absolute(Fs.dirname(running))
+  local below, _ = Fs.absolute(build_paths.under(named).sanitized)
+  if directory == nil or below == nil then return false end
+  return Fs.within(directory .. "/" .. Fs.basename(running), below)
+end
+
 --- Whether a tool stale against the core boots it: unless
 --- `COSMIC_AUTO_BOOT` is "0", which a caller that wants the refusal
 --- (a fixture holding the artifact still, say) sets.
@@ -1026,7 +1050,8 @@ end
 --- compile fails once the compiler's modules moved
 --- ([`reboot.rebuild_failed`]). Only the tree's own tool
 --- ([`tree.own_tool`]) does either; another refuses with
---- `foreign_refusal`, rebuilding nothing. A fresh tool of the tree's
+--- `foreign_refusal`, rebuilding nothing, and so does the checked
+--- suite's sanitized tool, with `sanitized_refusal`. A fresh tool of the tree's
 --- own whose database another writer wrote (`unsettled`) writes itself
 --- again, as a rebuild does, and re-enters `argv` (where only its stamps
 --- are missing, it writes those alone: `restamp`); so does one a
@@ -1063,6 +1088,10 @@ function reboot.guard(handle: work.Handle, root: string,
   if own == nil then
     log:complain(closing(handle, own_tool_trouble))
     return 1
+  end
+  if own and sanitized(root, tool) then
+    log:complain(closing(handle, sanitized_refusal))
+    return 3
   end
   if state == "fresh" then
     if not own then
@@ -1210,6 +1239,10 @@ function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
                                 environment?: mut {string:string}): string?
   local home, _ = checkout_of(seen)
   if home == nil then return nil end
+  local started_as: string? = nil
+  if seen ~= nil then started_as = seen.tool end
+  -- The boot would write the tool of the shared build directory ([`sanitized_refusal`]).
+  if sanitized(home, started_as) then return nil end
   local entered: string?
   if environment ~= nil then
     local running, _ = Proc.executable()
