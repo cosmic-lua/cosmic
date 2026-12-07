@@ -42,6 +42,8 @@
 --- A value is checked as it is in Lua: a JSON `null` is a value only where it was decoded with `null_value =
 --- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
 --- value then sees it.
+---
+--- [`cosmic.jsonschema.build`] writes a schema in Teal, as the value [`JsonSchema.compile`] takes.
 --- @public
 
 local Failure = require("cosmic.failure")
