@@ -190,47 +190,6 @@ local function compare_prefix(expected: string, program: string,
   return true, ""
 end
 
--- Splits text into lines without dropping empty ones, as
--- `gmatch("[^\n]+")` does. Assumes the text ends with a trailing newline,
--- as every source file in the tree does: joining the result with "\n" and
--- appending one final "\n" reproduces it.
-local function split_lines(text: string): {string}
-  local lines: mut {string} = {}
-  local at = 1
-  while true do
-    local newline = text:find("\n", at, true)
-    if newline == nil then
-      if at <= #text then lines[#lines + 1] = text:sub(at) end
-      break
-    end
-    lines[#lines + 1] = text:sub(at, newline - 1)
-    at = newline + 1
-  end
-  return lines
-end
-
--- Splices `extra` immediately after the first line that equals `marker`
--- (a line of ci/tree_markers.tl, which ci/tree_markers_test.tl finds in the
--- tree on every local run).
--- Fails loudly if `marker` is not found, rather than silently leaving the
--- edit unapplied.
-local function insert_after(lines: {string}, marker: string,
-                            extra: {string}): {string}
-  local out: mut {string} = {}
-  local found = false
-  for _, line in ipairs(lines) do
-    out[#out + 1] = line
-    if line == marker then
-      found = true
-      for _, one in ipairs(extra) do
-        out[#out + 1] = one
-      end
-    end
-  end
-  assert(found, "marker line not found: " .. marker)
-  return out
-end
-
 -- A fresh tree, the tree the product was booted from
 -- (COSMIC_FIXTURE_SOURCE), the same fixture every rebuild/refusal case
 -- starts from.
@@ -249,21 +208,20 @@ local function place_runtime(fixture_dir: string, tree: string): string
   return program
 end
 
+-- Makes `edit` (one of ci/tree_markers.tl's, whose edited files
+-- build/tree_marker_edits_test.tl scopes on every local run) to the copy of
+-- the tree at `tree`; fails loudly where a marker line is not found, rather
+-- than leave the edit unapplied.
+local function apply_edit(tree: string, edit: TreeMarkers.Edit)
+  local path = tree .. "/" .. edit.path
+  local text, missing = TreeMarkers.applied(Fixture.read(path), edit)
+  assert(text ~= nil, "marker line not found: " .. missing)
+  Fixture.write(path, text)
+end
+
 -- Make the fixture runtime stale and verify argv and environment on re-entry.
 local function apply_step8_edit(tree: string)
-  local path = tree .. "/" .. TreeMarkers.test_run.path
-  local lines = split_lines(Fixture.read(path))
-  lines = insert_after(lines, TreeMarkers.test_clock.line,
-    { "local step8_sys = require(\"cosmic.sys\")" })
-  lines = insert_after(lines,
-    TreeMarkers.test_run.line, {
-      "  assert(argv[1] == \"test\")",
-      "  assert(argv[2] == \"build/embed_test.tl\")",
-      "  assert(argv[3] == \"argument with spaces\")",
-      "  assert(argv[4] == nil)",
-      "  assert(step8_sys.getenv(\"COSMIC_STEP8_REENTRY\") == \"kept with spaces\")",
-    })
-  Fixture.write(path, table.concat(lines, "\n") .. "\n")
+  apply_edit(tree, TreeMarkers.step8)
   -- The spaced argument is a selector too, and `cosmic test` fails on a
   -- selector that matches no test module, so it names one.
   Fixture.mkdir(tree .. "/argument with spaces")
@@ -275,12 +233,7 @@ end
 -- the runtime's own stale embedded copy -- so a self-rebuilt `docs` verb's
 -- output can be told apart from a docs table it merely read unchanged.
 local function apply_docs_marker_edit(tree: string)
-  local path = tree .. "/" .. TreeMarkers.docs_run.path
-  local lines = split_lines(Fixture.read(path))
-  lines = insert_after(lines,
-    TreeMarkers.docs_run.line,
-    { "  local _, _ = log:say(\"step8-docs-marker\")" })
-  Fixture.write(path, table.concat(lines, "\n") .. "\n")
+  apply_edit(tree, TreeMarkers.docs_marker)
 end
 
 local function cache_entries(cache: string): integer
@@ -583,23 +536,13 @@ end
 -- Marks `build/fix/init.tl`'s verb with an extra line, as the docs marker
 -- does for `docs`: a `fix` the stale tool ran itself would not print it.
 local function apply_fix_marker_edit(tree: string)
-  local path = tree .. "/" .. TreeMarkers.fix_run.path
-  local lines = split_lines(Fixture.read(path))
-  lines = insert_after(lines,
-    TreeMarkers.fix_run.line,
-    { "  local _, _ = Fs.put(Fs.stdout, \"step8-fix-marker\\n\")" })
-  Fixture.write(path, table.concat(lines, "\n") .. "\n")
+  apply_edit(tree, TreeMarkers.fix_marker)
 end
 
 -- Marks `cmd/cosmic/test.tl`'s verb with an extra line, as the fix marker does
 -- for `fix`: a `test` the stale tool ran itself would not print it.
 local function apply_test_marker_edit(tree: string)
-  local path = tree .. "/" .. TreeMarkers.test_run.path
-  local lines = split_lines(Fixture.read(path))
-  lines = insert_after(lines,
-    TreeMarkers.test_run.line,
-    { "  local _, _ = Fs.put(Fs.stdout, \"step8-test-marker\\n\")" })
-  Fixture.write(path, table.concat(lines, "\n") .. "\n")
+  apply_edit(tree, TreeMarkers.test_marker)
 end
 
 -- Runs of one stale tool started at once in one checkout -- an editor's,

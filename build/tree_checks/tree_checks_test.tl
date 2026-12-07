@@ -1033,7 +1033,8 @@ local function test_plurals_found_before_stand_for_the_same_text(dir: string)
 end
 
 --- The plurals of some files, as a run of `cosmic fix` over some paths holds them: each file the whole tree's check reads
---- is held to it, an exemption still counts, a file the check does not read is passed over, and an exemption nothing
+--- is held to it, an exemption still counts, a file the check does not read (a test, one outside the tool's trees, one
+--- under `testdata/`) is passed over, and an exemption nothing
 --- named matches is no line, since the files not named may match it.
 local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_them()
   local counting = source("local n = 2", "return n .. \" tests\"")
@@ -1043,6 +1044,7 @@ local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_the
     { "build/kept.tl", source("local n = 2", "return n .. \" files\"") },
     { "cosmic/count_test.tl", counting },
     { "examples/count.tl", counting },
+    { "ci/testdata/portable/count.tl", counting },
   }, { ["build/kept.tl:files"] = "always many", ["build/gone.tl:files"] = "nothing answers" })
   local all = table.concat(found, "\n")
   assert(#found == 2, all)
