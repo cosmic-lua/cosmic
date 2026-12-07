@@ -3,8 +3,8 @@
 --- with a module of its own, how to load its `spec`
 --- (cmd/cosmic/verb_spec.tl). Each is loaded only when asked, so a command
 --- line loads the one verb it runs. The verbs that name a file to run
---- (`run`, `standalone`, `eval`, `version`) have no spec, and `help` is
---- cmd/cosmic/dispatch.tl's own. `groups` sets the sections and order of
+--- (`run`, `standalone`, `eval`, `version`) have no spec, and `help`'s is
+--- [`cmd.cosmic.help`]'s own, which reads this table. `groups` sets the sections and order of
 --- `cosmic help`, and [`cmd.cosmic.cli`] builds the help index from both.
 --- It also names the verbs that run at the root of their tree
 --- (`tree_paths`), so a verb not among them loads no

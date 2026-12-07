@@ -20,7 +20,7 @@ Test.policy{
 }
 
 --- The verbs that run code -- a file, a chunk, `--version` -- which no
---- module of the list holds, and `help`, which cmd/cosmic/dispatch.tl holds
+--- module of the list holds, and `help`, whose spec cmd/cosmic/help.tl holds
 --- itself: the verbs [`Cli.groups`] names that the list has not.
 local before <const> = { "run", "standalone", "eval", "version" }
 local after <const> = { "help" }
@@ -51,7 +51,7 @@ local function test_a_name_is_listed_once()
     assert(seen[name] ~= true, name .. " runs code, not a listed module")
   end
   for _, name in ipairs(after) do
-    assert(seen[name] ~= true, name .. " is dispatch's own")
+    assert(seen[name] ~= true, name .. " is not in the list")
   end
 end
 
@@ -223,11 +223,12 @@ end
 
 --- Each module of cmd/cosmic that assigns a spec (`<x>.spec = {` or
 --- `<x>.<y>_spec = {` at the start of a line) is one cmd/cosmic/verb_list.tl
---- loads, so no verb is written and left with nothing to dispatch to it.
+--- loads, so no verb is written and left with nothing to dispatch to it. `help`'s is the one
+--- exception: cmd/cosmic/help.tl reads the table, so the table cannot load it, and dispatch asks it by name.
 local function test_every_module_with_a_spec_is_listed()
   local listing = assert(Fs.read("cmd/cosmic/verb_list.tl"))
   for _, file in ipairs(assert(Fs.list("cmd/cosmic"))) do
-    if file:match("%.tl$") ~= nil and file:match("_test%.tl$") == nil and file ~= "verb_list.tl" then
+    if file:match("%.tl$") ~= nil and file:match("_test%.tl$") == nil and file ~= "verb_list.tl" and file ~= "help.tl" then
       local text = assert(Fs.read("cmd/cosmic/" .. file))
       local module = "cmd.cosmic." .. file:sub(1, -4)
       for field in text:gmatch("\n[%w_]+%.([%w_]*spec) = {") do
