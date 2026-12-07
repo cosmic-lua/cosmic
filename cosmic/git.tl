@@ -27,6 +27,7 @@ local Merge = require("cosmic.merge")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("cosmic.internal.compress")
+local PackIndex = require("cosmic.internal.git_pack_index")
 
 local record Git
   --- What an object is.
@@ -186,10 +187,27 @@ local record Git
     --- The remote whose tracking refs a fetched branch sets: `origin` sets
     --- `refs/remotes/origin/main` for `refs/heads/main`. None are set where nil.
     remote?: string
+    --- Bounds, lower than the defaults, for the pack the remote sends: see
+    --- [`PackLimits`]. The 1 GiB of the reply read before it stays.
+    limits?: PackLimits
     --- For tests: the server's two replies, as [`Http.Options.script`].
     script?: {string}
     --- For tests with a `script`: what each request wrote is appended.
     sent?: mut {string}
+  end
+
+  --- Bounds lower than the ones [`Repo.index_pack`] keeps a pack to, for a
+  --- caller that expects less (each nil keeps the default; one above the
+  --- default is held to it).
+  record PackLimits
+    --- The most objects the pack may hold: 2097152 by default.
+    objects?: integer
+    --- The most bytes its entries may expand to: 2 GiB by default.
+    inflated?: integer
+    --- The most bytes of objects it may make, whole or from deltas: 8 GiB by default.
+    resolved?: integer
+    --- The most bytes of bases one delta chain may hold at once: 1 GiB by default.
+    live?: integer
   end
 
   --- What [`Repo.fetch`] brought.
@@ -325,8 +343,10 @@ local record Git
     --- object held twice, more than 2097152 objects, a delta chain deeper
     --- than 4095, entries that expand to more than 2 GiB, objects that
     --- come to more than 8 GiB, or one chain's bases holding more than
-    --- 1 GiB at once. The number of objects.
-    index_pack: function(Repo, pack: string): (integer) | (nil, Failure)
+    --- 1 GiB at once, or past what `limits` lowers those bounds to. A
+    --- delta on a base in the store counts the base's own chain. The
+    --- number of objects.
+    index_pack: function(Repo, pack: string, limits?: PackLimits): (integer) | (nil, Failure)
     --- Moves HEAD's branch (or a detached HEAD) forward to the commit
     --- `rev` names, as `git merge --ff-only` does, and makes the index and
     --- the worktree its tree's: refused unless HEAD's commit is an ancestor
@@ -1109,101 +1129,18 @@ end
 -- packs
 ------------------------------------------------------------------
 
---- One pack and its index, read when first asked about.
-local record Pack
-  --- The `.pack` file's path.
-  path: string
-  --- The `.idx` file's bytes.
-  idx: string
-  count: integer
-  --- Where the oids, offsets and large offsets start in `idx`, 1-based.
-  oids_at: integer
-  offsets_at: integer
-  large_at: integer
-  --- Every entry's offset, sorted, for where each entry ends.
-  sorted: {integer}
-  --- The `.pack` file's size.
-  mut size?: integer
-end
+local type Pack = PackIndex.Pack
 
 local function load_pack(idx_path: string): (Pack) | (nil, Failure)
   local idx, trouble = Fs.read(idx_path)
   if idx == nil then return nil, trouble end
-  if #idx < 8 + 1024 + 40 or idx:sub(1, 4) ~= "\255tOc" then
-    return refuse("not a version 2 pack index", idx_path)
-  end
-  if string.unpack(">I4", idx, 5) ~= 2 then
-    return refuse("not a version 2 pack index", idx_path)
-  end
-  local count = string.unpack(">I4", idx, 9 + 255 * 4)
-  local oids_at = 9 + 1024
-  local offsets_at = oids_at + 24 * count
-  local large_at = offsets_at + 4 * count
-  if #idx < large_at - 1 + 40 then return refuse("pack index is truncated", idx_path) end
-  local previous = 0
-  for byte = 0, 255 do
-    local through = string.unpack(">I4", idx, 9 + 4 * byte)
-    if through < previous or through > count then
-      return refuse("pack index fanout is malformed", idx_path)
-    end
-    previous = through
-  end
-  local larges = (#idx - 40 - (large_at - 1)) // 8
-  local sorted: mut {integer} = {}
-  for i = 0, count - 1 do
-    local off = string.unpack(">I4", idx, offsets_at + 4 * i)
-    if off & 0x80000000 ~= 0 then
-      local which = off & 0x7FFFFFFF
-      if which >= larges then
-        return refuse("pack index names a large offset it lacks", idx_path)
-      end
-      off = string.unpack(">I8", idx, large_at + 8 * which)
-    end
-    if off < 12 then
-      return refuse("pack index names an offset inside the pack header", idx_path)
-    end
-    sorted[#sorted + 1] = off
-  end
-  table.sort(sorted)
-  return {
-    path = idx_path:sub(1, -5) .. ".pack", idx = idx, count = count,
-    oids_at = oids_at, offsets_at = offsets_at, large_at = large_at, sorted = sorted,
-  }
+  local p, why = PackIndex.parse(idx, idx_path)
+  if p == nil then return refuse(why, idx_path) end
+  return p
 end
 
---- The raw oid of entry `i` (0-based).
-local function pack_oid(p: Pack, i: integer): string
-  local at = p.oids_at + 20 * i
-  return p.idx:sub(at, at + 19)
-end
-
-local function pack_offset(p: Pack, i: integer): integer
-  local off = string.unpack(">I4", p.idx, p.offsets_at + 4 * i)
-  if off & 0x80000000 ~= 0 then
-    off = string.unpack(">I8", p.idx, p.large_at + 8 * (off & 0x7FFFFFFF))
-  end
-  return off
-end
-
---- The first entry whose raw oid is not below `raw`, from the fanout
---- table and a binary search, and the end of `raw`'s first byte's range.
-local function pack_lower(p: Pack, raw: string): integer, integer
-  local first = raw:byte(1)!
-  local lo = if first == 0 then 0 else string.unpack(">I4", p.idx, 9 + 4 * (first - 1)) end
-  local hi = string.unpack(">I4", p.idx, 9 + 4 * first)
-  local stop = hi
-  while lo < hi do
-    local mid = (lo + hi) // 2
-    if pack_oid(p, mid) < raw then lo = mid + 1 else hi = mid end
-  end
-  return lo, stop
-end
-
-local function pack_find(p: Pack, raw: string): integer?
-  local i, stop = pack_lower(p, raw)
-  if i < stop and pack_oid(p, i) == raw then return pack_offset(p, i) end
-  return nil
-end
+local pack_oid <const> = PackIndex.oid
+local pack_find <const> = PackIndex.find
 
 --- Where the entry at `offset` ends: the next entry's offset, or the
 --- pack's trailing checksum.
@@ -1683,6 +1620,138 @@ local function parse_advertisement(body: string, url: string, service?: string):
   return { refs = refs, haves = haves, caps = caps, symrefs = symrefs }
 end
 
+--- `n` bytes, in the largest unit that holds it whole: "2 GiB", "512 KiB".
+local function size_text(n: integer): string
+  local units: {string} = { "KiB", "MiB", "GiB" }
+  for i = #units, 1, -1 do
+    local shift = 10 * i
+    if n >= 1 << shift and n % (1 << shift) == 0 then
+      return tostring(n >> shift) .. " " .. units[i]!
+    end
+  end
+  return String.counted(n, "byte")
+end
+
+--- One smart-HTTP conversation with a remote: what each request of
+--- `push`, [`remote_refs`] and `fetch` shares.
+local record Remote
+  url: string
+  --- `url` less trailing slashes.
+  base: string
+  headers: {string:string}
+  timeout_ns: integer
+  classical?: boolean
+  --- The replies still to serve, as [`Http.Options.script`]: each
+  --- request takes the first.
+  mut script?: {string}
+  sent?: mut {string}
+  --- The clause that ends a redirect's refusal: "push to that URL".
+  redirected: string
+end
+
+--- What a remote answered one request.
+local record RemoteReply
+  status: integer
+  body: string
+  headers: {string:string}
+end
+
+--- The fields `push`, [`remote_refs`] and `fetch` take alike.
+local interface RemoteOptions
+  headers?: {string:string}
+  timeout_ns: integer
+  classical?: boolean
+  script?: {string}
+  sent?: mut {string}
+end
+
+--- A conversation with the remote at `url`; refused when the URL holds
+--- credentials, which go in `opts.headers` so no error names them.
+local function remote_of(url: string, opts: RemoteOptions, redirected: string): (Remote) | (nil, Failure)
+  local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
+  if scheme ~= nil and userinfo ~= nil and rest ~= nil then
+    return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
+  end
+  local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+  for k, v in pairs(opts.headers or {}) do
+    headers[k] = v
+  end
+  return {
+    url = url, base = (url:gsub("/+$", "")), headers = headers, timeout_ns = opts.timeout_ns,
+    classical = opts.classical, script = opts.script, sent = opts.sent, redirected = redirected,
+  }
+end
+
+--- One request to `path` beneath the remote, its reply read whole up to
+--- `most` bytes: a POST of `body` with `content_type` where given, else
+--- a GET. What it wrote goes to `r.sent`. A redirect is refused, not
+--- followed: a POST it turned into a GET would not push.
+local function remote_exchange(r: Remote, path: string, most: integer, body?: string, content_type?: string, accept?: string):
+    (RemoteReply) | (nil, Failure)
+  local Http = require("cosmic.http")
+  local target = r.base .. path
+  local headers: mut {string:string} = {}
+  for k, v in pairs(r.headers) do
+    headers[k] = v
+  end
+  if content_type ~= nil then headers["Content-Type"] = content_type end
+  if accept ~= nil then headers["Accept"] = accept end
+  local script = r.script
+  if script ~= nil then r.script = { table.unpack(script, 2) } end
+  local response, trouble = Http.open(target, {
+    method = if body ~= nil then "POST" else nil end, body = body, headers = headers,
+    timeout_ns = r.timeout_ns, classical = r.classical, script = script, follow = false,
+  })
+  if response == nil then return nil, trouble end
+  local parts: mut {string} = {}
+  local got = 0
+  while true do
+    local chunk, rtrouble = response:read(1 << 16)
+    if chunk == nil then
+      local _, _ = response:close()
+      return nil, rtrouble
+    end
+    if chunk == false then break end
+    got = got + #chunk
+    if got > most then
+      local _, _ = response:close()
+      return refuse(target .. " sent more than " .. size_text(most))
+    end
+    parts[#parts + 1] = chunk
+  end
+  local record_to = r.sent
+  if record_to ~= nil then
+    local wrote = response:sent()
+    record_to[#record_to + 1] = wrote
+  end
+  local _, _ = response:close()
+  if response.status // 100 == 3 then
+    return refuse(target .. " redirects to " .. tostring(response.headers["location"]) .. "; " .. r.redirected)
+  end
+  return { status = response.status, body = table.concat(parts), headers = response.headers }
+end
+
+--- The remote's refs for `service` (git-receive-pack or git-upload-pack),
+--- from its first request. Refused: a status of 401, 403 or 404, which
+--- GitHub answers for a repository the credentials cannot see, another
+--- status but 200, and a server that is no smart-HTTP one.
+local function remote_advertisement(r: Remote, service: string): (Advertisement) | (nil, Failure)
+  local got, trouble = remote_exchange(r, "/info/refs?service=" .. service, MAX_REPLY)
+  if got == nil then return nil, trouble end
+  local status = got.status
+  if status == 401 or status == 403 or status == 404 then
+    return refuse(r.url .. " refused the credentials, or there is no such repository (status " ..
+        tostring(status) .. ")")
+  end
+  if status ~= 200 then return refuse(r.url .. " answered status " .. tostring(status)) end
+  local want = "application/x-" .. service .. "-advertisement"
+  local content_type = got.headers["content-type"]
+  if (content_type or ""):sub(1, #want) ~= want then
+    return refuse(r.url .. " is not a git smart-HTTP server (content-type " .. tostring(content_type) .. ")")
+  end
+  return parse_advertisement(got.body, r.url, service)
+end
+
 --- The header of one pack entry: the kind's code and the size, 4 bits
 --- in the first byte and 7 in each one after.
 local function pack_entry_header(code: integer, size: integer): string
@@ -1772,66 +1841,6 @@ local record PackEntry
   --- Once resolved: what it is and its name.
   mut kind?: Git.Kind
   mut oid?: string
-end
-
---- An index (version 2) of a pack whose checksum is `checksum`: each
---- entry's oid, CRC-32 and offset.
-local function pack_index(entries: {PackEntry}, crcs: {integer}, checksum: string): string
-  local order: mut {integer} = {}
-  local raws: mut {string} = {}
-  for _, e in ipairs(entries) do
-    order[#order + 1] = #order + 1
-    do
-      local v = raw_of(e.oid!)
-      raws[#raws + 1] = v
-    end
-  end
-  table.sort(order, function(a: integer, b: integer): boolean return raws[a]! < raws[b]! end)
-  local below: mut {integer:integer} = {}
-  for _, i in ipairs(order) do
-    local first = raws[i]!:byte(1)!
-    below[first] = (below[first] or 0) + 1
-  end
-  local parts: mut {string} = { "\255tOc", string.pack(">I4", 2) }
-  local running = 0
-  for b = 0, 255 do
-    running = running + (below[b] or 0)
-    do
-      local v = string.pack(">I4", running)
-      parts[#parts + 1] = v
-    end
-  end
-  for _, i in ipairs(order) do
-    parts[#parts + 1] = raws[i]!
-  end
-  for _, i in ipairs(order) do
-    parts[#parts + 1] = string.pack(">I4", crcs[i]!)
-  end
-  local large: mut {string} = {}
-  for _, i in ipairs(order) do
-    local off = entries[i]!.offset
-    if off >= 0x80000000 then
-      do
-        local v = string.pack(">I4", 0x80000000 | #large)
-        parts[#parts + 1] = v
-      end
-      do
-        local v = string.pack(">I8", off)
-        large[#large + 1] = v
-      end
-    else
-      do
-        local v = string.pack(">I4", off)
-        parts[#parts + 1] = v
-      end
-    end
-  end
-  for _, l in ipairs(large) do
-    parts[#parts + 1] = l
-  end
-  parts[#parts + 1] = checksum
-  local idx = table.concat(parts)
-  return idx .. Hash.digest("unsafe-sha1", idx)
 end
 
 --- How many links `place` has made, so each temporary name is new.
@@ -1959,6 +1968,93 @@ local class Repository is Git.Repo
     self.cache[key] = object
     self.cached = self.cached + #object.data
     return object
+  end
+
+  --- How many deltas the stored object `oid` stands on, as a read finds
+  --- them: 0 for a loose or whole object. Read from entry headers alone,
+  --- and refused once a walk passes MAX_DELTA_DEPTH within a pack; a
+  --- result may still exceed it by one hop to a loose base, so callers
+  --- compare. `memo` keeps the depth of each object walked through, for
+  --- the next call to stop at.
+  function chain_depth(self, oid: string, memo: mut {string:integer}): (integer) | (nil, Failure)
+    local depth = 0
+    local current = oid
+    -- Each object the walk passes through, and the depth reached there.
+    local passed: mut {string} = {}
+    local at_depth: mut {integer} = {}
+    local function done(total: integer): integer
+      for i, o in ipairs(passed) do
+        memo[o] = total - at_depth[i]!
+      end
+      return total
+    end
+    while true do
+      local known = memo[current]
+      if known ~= nil then return done(depth + known) end
+      passed[#passed + 1] = current
+      at_depth[#at_depth + 1] = depth
+      for _, dir in ipairs(self.object_dirs) do
+        local st, _ = sys.lstat(dir .. "/" .. current:sub(1, 2) .. "/" .. current:sub(3))
+        if st ~= nil then return done(depth) end
+      end
+      local packs, ptrouble = self:list_packs()
+      if packs == nil then return nil, ptrouble end
+      local raw = raw_of(current)
+      local p: Pack? = nil
+      local offset: integer? = nil
+      for _, each in ipairs(packs) do
+        offset = pack_find(each, raw)
+        if offset ~= nil then
+          p = each
+          break
+        end
+      end
+      if p == nil or offset == nil then
+        return refuse("object " .. current .. " is not in the store")
+      end
+      local fd, otrouble = Fs.open_read(p.path)
+      if fd == nil then return nil, otrouble end
+      -- Follows offset bases within the pack: the oid of a REF_DELTA's
+      -- base, or false at a whole object.
+      local function walk(pack: Pack, at_offset: integer): (string | false) | (nil, Failure)
+        while true do
+          if depth > MAX_DELTA_DEPTH then return refuse("delta chain too deep", pack.path) end
+          local stop, strouble = pack_entry_end(pack, at_offset)
+          if stop == nil then return nil, strouble end
+          if stop <= at_offset then return refuse("pack entry has no end", pack.path) end
+          -- A header is at most 10 bytes of size and 20 of base.
+          local head, htrouble = pread_all(fd, math.min(stop - at_offset, 32), at_offset, pack.path)
+          if head == nil then return nil, htrouble end
+          local c = head:byte(1)!
+          local code = (c >> 4) & 7
+          local at = 2
+          while c & 0x80 ~= 0 do
+            c = head:byte(at) or 0
+            at = at + 1
+            if at > 12 then return refuse("pack entry too large", pack.path) end
+          end
+          if code == 6 then
+            local back = offset_varint(head, at)
+            if back <= 0 or back > at_offset then
+              return refuse("delta base outside the pack", pack.path)
+            end
+            at_offset = at_offset - back
+            depth = depth + 1
+          elseif code == 7 then
+            if #head < at + 19 then return refuse("pack entry is truncated", pack.path) end
+            depth = depth + 1
+            return Codec.hex(head:sub(at, at + 19))
+          else
+            return false
+          end
+        end
+      end
+      local next_oid, wtrouble = walk(p, offset)
+      local _, _ = Fs.close(fd)
+      if next_oid == nil then return nil, wtrouble end
+      if next_oid == false then return done(depth) end
+      current = next_oid
+    end
   end
 
   function read_loose(self, oid: string): (Git.Object | false) | (nil, Failure)
@@ -2170,7 +2266,8 @@ local class Repository is Git.Repo
     local even = prefix:sub(1, #prefix // 2 * 2)
     local raw_low = raw_of(even .. string.rep("0", 40 - #even))
     for _, p in ipairs(packs) do
-      local i, stop = pack_lower(p, raw_low)
+      local range = PackIndex.range(p, raw_low)
+      local i, stop = range.first, range.stop
       while i < stop do
         local oid = Codec.hex(pack_oid(p, i))
         if oid:sub(1, #prefix) ~= prefix then
@@ -3598,64 +3695,9 @@ local class Repository is Git.Repo
   end
 
   function push(self, url: string, updates: {Git.Update}, opts: Git.PushOptions): (true) | (nil, Failure)
-    local Http = require("cosmic.http")
-    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
-    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
-      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
-    end
-    local base = (url:gsub("/+$", ""))
-    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
-    for k, v in pairs(opts.headers or {}) do
-      headers[k] = v
-    end
-    -- One request, read whole; what it wrote goes to `opts.sent`. A
-    -- redirect is not followed: a POST it turned into a GET would not push.
-    local function exchange(target: string, how: Http.OpenOptions): (Http.Body) | (nil, Failure)
-      local response, trouble = Http.open(target, how)
-      if response == nil then return nil, trouble end
-      local parts: mut {string} = {}
-      local got = 0
-      while true do
-        local chunk, rtrouble = response:read(65536)
-        if chunk == nil then
-          local _, _ = response:close()
-          return nil, rtrouble
-        end
-        if chunk == false then break end
-        got = got + #chunk
-        if got > MAX_REPLY then
-          local _, _ = response:close()
-          return refuse(target .. " sent more than " .. tostring(MAX_REPLY // (1 << 20)) .. " MiB")
-        end
-        parts[#parts + 1] = chunk
-      end
-      local record_to = opts.sent
-      if record_to ~= nil then
-        local wrote = response:sent()
-        record_to[#record_to + 1] = wrote
-      end
-      local _, _ = response:close()
-      if response.status // 100 == 3 then
-        return refuse(target .. " redirects to " .. tostring(response.headers["location"]) ..
-            "; push to that URL")
-      end
-      return { status = response.status, body = table.concat(parts), headers = response.headers }
-    end
-    local got, gtrouble = exchange(base .. "/info/refs?service=git-receive-pack", {
-      headers = headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = opts.script, follow = false,
-    })
-    if got == nil then return nil, gtrouble end
-    if got.status == 401 or got.status == 403 or got.status == 404 then
-      -- GitHub answers 404 for a repository the credentials cannot see.
-      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
-          tostring(got.status) .. ")")
-    end
-    if got.status ~= 200 then return refuse(url .. " answered status " .. tostring(got.status)) end
-    if (got.headers["content-type"] or ""):find("^application/x%-git%-receive%-pack%-advertisement") == nil then
-      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
-          tostring(got.headers["content-type"]) .. ")")
-    end
-    local ad, atrouble = parse_advertisement(got.body, url)
+    local r, why_not = remote_of(url, opts, "push to that URL")
+    if r == nil then return nil, why_not end
+    local ad, atrouble = remote_advertisement(r, "git-receive-pack")
     if ad == nil then return nil, atrouble end
     if ad.caps["report-status"] == nil then
       return refuse(url .. " does not offer report-status")
@@ -3717,18 +3759,8 @@ local class Repository is Git.Repo
     end
     request[#request + 1] = "0000"
     request[#request + 1] = data
-    local post_headers: mut {string:string} = {}
-    for k, v in pairs(headers) do
-      post_headers[k] = v
-    end
-    post_headers["Content-Type"] = "application/x-git-receive-pack-request"
-    post_headers["Accept"] = "application/x-git-receive-pack-result"
-    local script = opts.script
-    if script ~= nil then script = { table.unpack(script, 2) } end
-    local sent, strouble = exchange(base .. "/git-receive-pack", {
-      method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = script,
-      body = table.concat(request), follow = false,
-    })
+    local sent, strouble = remote_exchange(r, "/git-receive-pack", MAX_REPLY, table.concat(request),
+      "application/x-git-receive-pack-request", "application/x-git-receive-pack-result")
     if sent == nil then return nil, strouble end
     if sent.status ~= 200 then
       return refuse(url .. " answered the push with status " .. tostring(sent.status))
@@ -3760,63 +3792,19 @@ local class Repository is Git.Repo
   end
 
   function remote_refs(self, url: string, opts: Git.PushOptions): ({string:string}) | (nil, Failure)
-    local Http = require("cosmic.http")
-    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
-    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
-      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
-    end
-    local base = (url:gsub("/+$", ""))
-    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
-    for k, v in pairs(opts.headers or {}) do
-      headers[k] = v
-    end
-    local target = base .. "/info/refs?service=git-receive-pack"
-    local response, trouble = Http.open(target, {
-      headers = headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = opts.script, follow = false,
-    })
-    if response == nil then return nil, trouble end
-    local parts: mut {string} = {}
-    local got = 0
-    while true do
-      local chunk, rtrouble = response:read(65536)
-      if chunk == nil then
-        local _, _ = response:close()
-        return nil, rtrouble
-      end
-      if chunk == false then break end
-      got = got + #chunk
-      if got > MAX_REPLY then
-        local _, _ = response:close()
-        return refuse(target .. " sent more than " .. tostring(MAX_REPLY // (1 << 20)) .. " MiB")
-      end
-      parts[#parts + 1] = chunk
-    end
-    local record_to = opts.sent
-    if record_to ~= nil then
-      local wrote = response:sent()
-      record_to[#record_to + 1] = wrote
-    end
-    local _, _ = response:close()
-    local status = response.status
-    if status // 100 == 3 then
-      return refuse(target .. " redirects to " .. tostring(response.headers["location"]) .. "; use that URL")
-    end
-    if status == 401 or status == 403 or status == 404 then
-      -- GitHub answers 404 for a repository the credentials cannot see.
-      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
-          tostring(status) .. ")")
-    end
-    if status ~= 200 then return refuse(url .. " answered status " .. tostring(status)) end
-    if (response.headers["content-type"] or ""):find("^application/x%-git%-receive%-pack%-advertisement") == nil then
-      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
-          tostring(response.headers["content-type"]) .. ")")
-    end
-    local ad, atrouble = parse_advertisement(table.concat(parts), url)
+    local r, why_not = remote_of(url, opts, "use that URL")
+    if r == nil then return nil, why_not end
+    local ad, atrouble = remote_advertisement(r, "git-receive-pack")
     if ad == nil then return nil, atrouble end
     return ad.refs
   end
 
-  function index_pack(self, pack: string): (integer) | (nil, Failure)
+  function index_pack(self, pack: string, limits?: Git.PackLimits): (integer) | (nil, Failure)
+    local given: Git.PackLimits = limits or {}
+    local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
+    local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
+    local max_resolved = math.min(MAX_RESOLVED, given.resolved or MAX_RESOLVED)
+    local max_live = math.min(MAX_LIVE, given.live or MAX_LIVE)
     if #pack < 32 or pack:sub(1, 4) ~= "PACK" then return refuse("not a pack") end
     local version, count = string.unpack(">I4I4", pack, 5)
     if version ~= 2 and version ~= 3 then return refuse("pack version " .. tostring(version)) end
@@ -3826,9 +3814,9 @@ local class Repository is Git.Repo
       return refuse("the pack's checksum is not its bytes'")
     end
     -- The smallest entry is 9 bytes: a header byte and an empty zlib stream.
-    if count > MAX_PACK_OBJECTS or count > (limit - 12) // 9 then
+    if count > max_objects or count > (limit - 12) // 9 then
       return refuse("the pack says it holds " .. String.counted(count, "object") .. ", more than the " ..
-          tostring(math.min(MAX_PACK_OBJECTS, (limit - 12) // 9)) .. " it can")
+          tostring(math.min(max_objects, (limit - 12) // 9)) .. " it can")
     end
     local entries: mut {PackEntry} = {}
     local by_offset: mut {integer:integer} = {}
@@ -3875,8 +3863,8 @@ local class Repository is Git.Repo
         return refuse("pack entry of unknown type " .. tostring(code))
       end
       inflated = inflated + size
-      if inflated > MAX_INFLATED then
-        return refuse("the pack expands to more than " .. tostring(MAX_INFLATED >> 30) .. " GiB")
+      if inflated > max_inflated then
+        return refuse("the pack expands to more than " .. size_text(max_inflated))
       end
       local data, stop = inflate_at(pack, at, size, limit)
       if data == nil then return nil, stop end
@@ -3918,8 +3906,8 @@ local class Repository is Git.Repo
     local function resolve(i: integer, kind: Git.Kind, data: string, depth: integer): (true) | (nil, Failure)
       local e = entries[i]!
       resolved = resolved + #data
-      if resolved > MAX_RESOLVED then
-        return refuse("the pack's objects come to more than " .. tostring(MAX_RESOLVED >> 30) .. " GiB")
+      if resolved > max_resolved then
+        return refuse("the pack's objects come to more than " .. size_text(max_resolved))
       end
       local oid, ntrouble = name_of(kind, data)
       if oid == nil then return nil, ntrouble end
@@ -3966,8 +3954,8 @@ local class Repository is Git.Repo
       if #children == 0 then return true end
       if depth >= MAX_DELTA_DEPTH then return refuse("delta chain too deep") end
       live = live + #data
-      if live > MAX_LIVE then
-        return refuse("a delta chain of the pack holds more than " .. tostring(MAX_LIVE >> 20) .. " MiB")
+      if live > max_live then
+        return refuse("a delta chain of the pack holds more than " .. size_text(max_live))
       end
       for _, c in ipairs(children) do
         local child = entries[c]!
@@ -3988,12 +3976,17 @@ local class Repository is Git.Repo
       end
     end
     -- Each base in the store is read once, for all the deltas on it.
+    local depths: mut {string:integer} = {}
     for _, e in ipairs(entries) do
       local key = e.base_oid
       if e.oid == nil and key ~= nil and by_oid[key] == nil then
         if not self:has(key) then
           return refuse("a delta's base is neither in the pack nor in the store")
         end
+        -- The base's own chain counts, so each object kept reads back.
+        local below, dtrouble = self:chain_depth(key, depths)
+        if below == nil then return nil, dtrouble end
+        if below >= MAX_DELTA_DEPTH then return refuse("delta chain too deep") end
         local base, btrouble = self:read(key)
         if base == nil then return nil, btrouble end
         resolved = resolved + #base.data
@@ -4001,7 +3994,7 @@ local class Repository is Git.Repo
           if entries[c]!.oid == nil then
             local result, atrouble = apply_delta(base.data, entries[c]!.data)
             if result == nil then return nil, atrouble end
-            local ok, trouble = resolve(c, base.kind, result, 1)
+            local ok, trouble = resolve(c, base.kind, result, below + 1)
             if not ok then return nil, trouble end
           end
         end
@@ -4021,10 +4014,9 @@ local class Repository is Git.Repo
       return refuse("the pack names " .. String.counted(#absent, "object") .. " neither it nor the store holds, " ..
           absent[1]! .. " first")
     end
-    local crcs: mut {integer} = {}
+    local objects: mut {PackIndex.Object} = {}
     for _, e in ipairs(entries) do
-      local v = sums.crc32(pack:sub(e.offset + 1, e.stop))
-      crcs[#crcs + 1] = v
+      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = sums.crc32(pack:sub(e.offset + 1, e.stop)) }
     end
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = Fs.mkdirs(dir)
@@ -4034,7 +4026,7 @@ local class Repository is Git.Repo
     if present == nil then
       local wrote, wtrouble = Fs.write(name .. ".pack", pack, 0x124)
       if not wrote then return nil, wtrouble end
-      local indexed, itrouble = Fs.write(name .. ".idx", pack_index(entries, crcs, checksum), 0x124)
+      local indexed, itrouble = Fs.write(name .. ".idx", PackIndex.write(objects, checksum), 0x124)
       if not indexed then
         local _, _ = Fs.remove(name .. ".pack")
         return nil, itrouble
@@ -4046,11 +4038,8 @@ local class Repository is Git.Repo
   end
 
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
-    local Http = require("cosmic.http")
-    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
-    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
-      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
-    end
+    local r, why_not = remote_of(url, opts, "fetch from that URL")
+    if r == nil then return nil, why_not end
     if opts.remote ~= nil and not valid_ref("refs/remotes/" .. opts.remote .. "/x") then
       return refuse("not a remote name: " .. opts.remote)
     end
@@ -4060,56 +4049,7 @@ local class Repository is Git.Repo
         return refuse("not a full ref name: " .. ref)
       end
     end
-    local base = (url:gsub("/+$", ""))
-    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
-    for k, v in pairs(opts.headers or {}) do
-      headers[k] = v
-    end
-    local function exchange(target: string, how: Http.OpenOptions, most: integer): (Http.Body) | (nil, Failure)
-      local response, trouble = Http.open(target, how)
-      if response == nil then return nil, trouble end
-      local parts: mut {string} = {}
-      local got = 0
-      while true do
-        local chunk, rtrouble = response:read(1 << 16)
-        if chunk == nil then
-          local _, _ = response:close()
-          return nil, rtrouble
-        end
-        if chunk == false then break end
-        got = got + #chunk
-        if got > most then
-          local _, _ = response:close()
-          return refuse(target .. " sent more than " .. tostring(most // (1 << 20)) .. " MiB")
-        end
-        parts[#parts + 1] = chunk
-      end
-      local record_to = opts.sent
-      if record_to ~= nil then
-        local wrote = response:sent()
-        record_to[#record_to + 1] = wrote
-      end
-      local _, _ = response:close()
-      if response.status // 100 == 3 then
-        return refuse(target .. " redirects to " .. tostring(response.headers["location"]) ..
-            "; fetch from that URL")
-      end
-      return { status = response.status, body = table.concat(parts), headers = response.headers }
-    end
-    local got, gtrouble = exchange(base .. "/info/refs?service=git-upload-pack", {
-      headers = headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = opts.script, follow = false,
-    }, MAX_REPLY)
-    if got == nil then return nil, gtrouble end
-    if got.status == 401 or got.status == 403 or got.status == 404 then
-      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
-          tostring(got.status) .. ")")
-    end
-    if got.status ~= 200 then return refuse(url .. " answered status " .. tostring(got.status)) end
-    if (got.headers["content-type"] or ""):find("^application/x%-git%-upload%-pack%-advertisement") == nil then
-      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
-          tostring(got.headers["content-type"]) .. ")")
-    end
-    local ad, atrouble = parse_advertisement(got.body, url, "git-upload-pack")
+    local ad, atrouble = remote_advertisement(r, "git-upload-pack")
     if ad == nil then return nil, atrouble end
     local found: mut {string:string} = {}
     -- The remote names its HEAD's branch; one that is no branch name is
@@ -4195,18 +4135,8 @@ local class Repository is Git.Repo
         local v = pkt("done\n")
         request[#request + 1] = v
       end
-      local post_headers: mut {string:string} = {}
-      for k, v in pairs(headers) do
-        post_headers[k] = v
-      end
-      post_headers["Content-Type"] = "application/x-git-upload-pack-request"
-      post_headers["Accept"] = "application/x-git-upload-pack-result"
-      local script = opts.script
-      if script ~= nil then script = { table.unpack(script, 2) } end
-      local sent, strouble = exchange(base .. "/git-upload-pack", {
-        method = "POST", headers = post_headers, timeout_ns = opts.timeout_ns, classical = opts.classical, script = script,
-        body = table.concat(request), follow = false,
-      }, MAX_FETCH)
+      local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
+        "application/x-git-upload-pack-request", "application/x-git-upload-pack-result")
       if sent == nil then return nil, strouble end
       if sent.status ~= 200 then
         return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
@@ -4230,7 +4160,7 @@ local class Repository is Git.Repo
           at = at + n
         end
       end
-      local indexed, itrouble = self:index_pack(body:sub(at))
+      local indexed, itrouble = self:index_pack(body:sub(at), opts.limits)
       if indexed == nil then return nil, itrouble end
       objects = indexed
       for _, oid in ipairs(wants) do
