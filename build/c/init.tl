@@ -194,14 +194,11 @@ local analyze_defines <const>: {string} = {
 --- whose every finding is an error, with the flags build.zig's `analyze` gives it, its report written to `report`
 --- (`/dev/null` in the command line a memo's key is made of, the same from run to run).
 local function command(root: string, zig: string, file: string, cwd: string, variant: c.Variant, analyze?: boolean,
-                       report?: string): {string}
+                       report?: string, warned?: boolean): {string}
   local out: mut {string} = { zig, "cc", "-target", variant.target }
   if analyze == true then
     -- zig moves the report clang writes to the file `-o` names, which must be one it can write beside.
     for _, word in ipairs({ "-S", "--analyze", "-Xanalyzer", "-analyzer-werror", "-o", report or "/dev/null" }) do
-      out[#out + 1] = word
-    end
-    for _, word in ipairs(c.own_warnings) do
       out[#out + 1] = word
     end
   else
@@ -210,6 +207,14 @@ local function command(root: string, zig: string, file: string, cwd: string, var
     -- in a dump they made core/http.c's tree 41 MB of text and 120 MB once read, against 4 MB and 5 MB without them.
     -- What the rules read of the file is the same, but for the references to curl's own warning functions.
     for _, word in ipairs({ "-E", "-o", "/dev/null", "-Xclang", "-ast-dump", "-DCURL_DISABLE_TYPECHECK" }) do
+      out[#out + 1] = word
+    end
+  end
+  -- The core's warnings, as errors, for the analyzer and, with `warned`, every variant's dump: a dump that warns fails,
+  -- so a warning only another target's branch of the code makes (a variable only the Linux branch reads) fails here, and
+  -- not first in that target's CI leg.
+  if analyze == true or warned == true then
+    for _, word in ipairs(c.own_warnings) do
       out[#out + 1] = word
     end
   end
@@ -542,7 +547,10 @@ local function outcome(root: string, file: string, result: Child.Result?, troubl
   end
   if not result.ok then
     local err = tostring(result.stderr or "")
-    return { file = file, trouble = "clang could not read it:\n" .. (err:gsub("\n+$", "")) }, nil
+    local said = if err:find("[-Werror,", 1, true) ~= nil then
+      "it does not compile under the core's warnings, which are errors (build.zig's own_warnings):\n"
+      else "clang could not read it:\n" end
+    return { file = file, trouble = said .. (err:gsub("\n+$", "")) }, nil
   end
   if result.truncated then
     return { file = file, trouble = "its syntax tree is larger than " .. plural.count(limit, "byte") ..
@@ -663,8 +671,10 @@ end
 --- read from the memo, and one that is made is kept there. A run over every C file drops the rows it did not use.
 --- Each file `analyze` names is also run through clang's static analyzer, under the first variant and the core's own
 --- warnings, and what it reports joins the file's findings (rule `analyzer`); the memo keeps a run that found nothing.
+--- With `warned`, every dump is made under the core's warnings as errors too (`cosmic fix` in cosmic's own tree): a file
+--- that warns under a variant fails, naming it, so a warning only another target's branch makes is met locally.
 function c.check(root: string, files: {string}, cwd?: string, limit?: integer, store?: Sqlite.Handle,
-                 analyze?: {string: boolean}): {c.Outcome}
+                 analyze?: {string: boolean}, warned?: boolean): {c.Outcome}
   cwd = cwd or root
   local declared = declared_in(root)
   local outcomes: mut {c.Outcome} = {}
@@ -735,7 +745,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     local readers: mut {integer: inputs.Reader} = {}
     for j, job in ipairs(jobs) do
       local file = assert(files[job.file])
-      local words = command(root, zig, file, cwd, assert(c.variants[job.variant]), job.analyze)
+      local words = command(root, zig, file, cwd, assert(c.variants[job.variant]), job.analyze, nil, warned)
       -- The analyzer's command line is a reader of its own.
       local which_reader = if job.analyze == true then 0 else job.variant end
       local reader = readers[which_reader]
@@ -779,7 +789,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         if results[next_job] == nil then
           local handle, trouble = Child.start(
             command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
-              deps .. "/analysis-" .. tostring(next_job) .. ".plist"), { timeout_ns = Child.FOREVER,
+              deps .. "/analysis-" .. tostring(next_job) .. ".plist", warned), { timeout_ns = Child.FOREVER,
                 cwd = cwd, env = env, stdout = "capture", stderr = "capture",
                 capture_limit = limit or dump_limit,
               })
