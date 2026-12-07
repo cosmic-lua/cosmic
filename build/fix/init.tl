@@ -1643,6 +1643,16 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
+--- Whether `file`, a Teal file a run of `cosmic fix` over `root` covers, is checked and never laid out: the core's Teal
+--- in cosmic's own tree (`own`). A run over the whole tree passes it over (`not_source`), so a run that names one leaves
+--- its layout as it is too, rather than rewrite lines the whole tree's check accepts.
+function fix.left_unlaid(root: string, file: string, own: boolean): boolean
+  if not own then return false end
+  local real_root, _ = Fs.absolute(root)
+  local real, _ = Fs.absolute(file)
+  return real_root ~= nil and real ~= nil and real:sub(1, #real_root + 6) == real_root .. "/core/"
+end
+
 --- Lays out the Teal file `file`, whose text is `source` and whose parse is `chunk`, with [`build.fix.format`] (`layout`
 --- makes the layout it checks, as `format`'s does): a layout that passes is written unless `checking`, and a file
 --- the formatter refuses, or whose layout the parser refuses, is never written. `kept` is the memo of what was found
@@ -1755,6 +1765,12 @@ local function lay_out_teal(ctx: Fix)
   end
   local unlaid: mut {string} = {}
   local unlaid_diff: mut {string:string} = {}
+  -- A run over the whole tree covers no core Teal to ask about.
+  local own_tree = ctx.standing ~= nil and assert(ctx.standing).own and not picked.whole
+  local root = assert(ctx.root)
+  local function core_teal(file: string): boolean
+    return fix.left_unlaid(root, file, own_tree)
+  end
   for _, file in ipairs(files) do
     local source = read[file]
     local read_trouble = unread[file]
@@ -1774,7 +1790,8 @@ local function lay_out_teal(ctx: Fix)
       if chunk == nil then
         failures[#failures + 1] = refusal
       else
-        local done = fix.lay_out_source(file, source, chunk, checking, kept)
+        local done: fix.Laid = if core_teal(file) then { state = "laid", text = source, chunk = chunk, why = "" }
+          else fix.lay_out_source(file, source, chunk, checking, kept) end
         if done.state == "unlaid" then
           unlaid[#unlaid + 1] = file
           if done.would ~= nil then
