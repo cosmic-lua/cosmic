@@ -555,13 +555,18 @@ end
 -- is not: the key is both, the image hash and the hash of the running tool's own build.code_text bytecode. A rebuild
 -- that changes neither lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of
 -- the tool, threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
+--- The key of a lexer ([`identity.lexed_by`]) of the tool's image hash and its build.code_text bytecode: nil where
+--- either is missing, since a key without it would stand for any lexer, and no cached code hash is then taken.
+function identity.lexer_key(image?: string, code_text?: string): string?
+  if image == nil or code_text == nil then return nil end
+  return image .. " " .. Hash.hex_sha256(code_text)
+end
+
 local lexer_key: string? = nil
 identity.lexed_by = function(): string?
   if lexer_key == nil then
-    local image = Store.meta("image_hash")
     local code_text, _ = Store.bytecode("build.code_text")
-    if image == nil or code_text == nil then return nil end
-    lexer_key = image .. " " .. Hash.hex_sha256(code_text)
+    lexer_key = identity.lexer_key(Store.meta("image_hash"), code_text)
   end
   return lexer_key
 end

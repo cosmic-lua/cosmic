@@ -1417,6 +1417,17 @@ local function test_writer_identity_follows_the_writer_closure()
 
 end
 
+--- A lexer's key is of the image hash and the build.code_text bytecode both, and there is none where either is
+--- missing (identity.lexed_by is then nil), so no cached code hash is taken under a key that names no lexer.
+local function test_the_lexer_key_is_nil_without_the_image_hash_or_the_code_text()
+  assert(identity.lexer_key(nil, "bytecode") == nil)
+  assert(identity.lexer_key("image", nil) == nil)
+  assert(identity.lexer_key(nil, nil) == nil)
+  local key = assert(identity.lexer_key("image", "bytecode"))
+  assert(key:sub(1, 6) == "image " and key ~= identity.lexer_key("image", "other bytecode") and
+      key ~= identity.lexer_key("other image", "bytecode"), key)
+end
+
 --- The stamping code's identity is build.stamps and every module it reaches, each by its code text: an edit to a
 --- comment or the layout of one leaves it, so a tool rebuilt across one stamps its database itself, and an edit to
 --- the code of one, or to a module nothing of it reaches, moves it or leaves it as it should.
