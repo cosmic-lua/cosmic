@@ -85,8 +85,7 @@ local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
-local Audio = require("cosmic.agent.audio")
-local Image = require("cosmic.agent.image")
+local Attachment = require("cosmic.agent.attachment")
 local Worker = require("cosmic.agent.worker")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
@@ -464,13 +463,13 @@ local record Agent
     --- its turn: true, or false and why. Why is the API's trouble, the
     --- model's refusal, or that the user stopped it; the conversation
     --- keeps what was said before it. A blank prompt is refused, as the
-    --- API refuses it. With `images` ([`cosmic.agent.image`], at most
-    --- 20), the model reads them with the words: a model that takes no
-    --- image is refused by its provider, and the error says so. With
-    --- `audio` ([`cosmic.agent.audio`], at most 5 clips) the model hears
-    --- them; a provider that takes no audio (the Messages API) refuses
-    --- them before anything is kept.
-    prompt: function(Session, text: string, images?: {Image.Picture}, audio?: {Audio.Clip}): boolean, string
+    --- API refuses it. With `attachments` ([`cosmic.agent.attachment`]:
+    --- at most 20 images and 5 sounds), the model reads or hears them
+    --- with the words, in their order after the words: a model that takes
+    --- no image is refused by its provider, and the error says so; a
+    --- provider that takes no audio (the Messages API) refuses a sound
+    --- before anything is kept.
+    prompt: function(Session, text: string, attachments?: {Attachment.Item}): boolean, string
     --- Takes the unfinished turn up again, as `prompt` runs one: a
     --- request the run ended in the middle of is sent again. At most 5
     --- times a turn: false and why after that, or where no turn is
@@ -868,7 +867,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   -- and replies with no output.
   local provider = s.provider
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
-  if not provider.takes_audio and Audio.held(s.messages) then
+  if not provider.takes_audio and Attachment.holds_audio(s.messages) then
     return failed("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
         "go on with --provider openrouter, or start a fresh session with --new")
   end
@@ -1310,34 +1309,28 @@ local function loop(s: Agent.Session): boolean, string
 end
 
 --- Adds `text` to `s` as the user's, and runs the loop until the model ends its turn.
-local function prompt(s: Agent.Session, text: string, images?: {Image.Picture}, audio?: {Audio.Clip}): boolean, string
+local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.Item}): boolean, string
   if text:match("^%s*$") then return false, "the prompt is blank" end
-  if audio ~= nil and #audio > 0 then
-    if not s.provider.takes_audio then
+  local items = attachments or {}
+  for _, item in ipairs(items) do
+    if item.kind == "audio" and not s.provider.takes_audio then
       return false, "the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
         "with a model that hears (https://openrouter.ai/models?input_modalities=audio), or send the prompt without audio"
     end
-    local sound, sound_why = Audio.check(audio)
-    if not sound then return false, sound_why end
   end
-  if images ~= nil then
-    local fits, fit_why = Image.check(images)
-    if not fits then return false, fit_why end
-  end
+  local fits, fit_why = Attachment.check(items)
+  if not fits then return false, fit_why end
   s.stopped, s.spent = false, false
   local marked, mark_why = mark(s, 0, false)
   if not marked then return false, mark_why end
   local budget = s.budget
   -- The budget goes in the turn's message, not the system prompt, so the cache holds whatever the budget.
-  -- The words come first, then the images, then the budget: a session's list shows the first block.
+  -- The words come first, then the attachments, then the budget: a session's list shows the first block.
   local content: Json.Value = text
-  if budget ~= nil or (images ~= nil and #images > 0) or (audio ~= nil and #audio > 0) then
+  if budget ~= nil or #items > 0 then
     local blocks: mut {Json.Value} = { { type = "text", text = text } }
-    for _, image in ipairs(images or {}) do
-      blocks[#blocks + 1] = Image.block(image)
-    end
-    for _, clip in ipairs(audio or {}) do
-      blocks[#blocks + 1] = Audio.block(clip)
+    for _, item in ipairs(items) do
+      blocks[#blocks + 1] = Attachment.block(item)
     end
     if budget ~= nil then blocks[#blocks + 1] = { type = "text", text = budget_note(budget) } end
     content = Json.array(blocks)
@@ -1410,8 +1403,8 @@ local class AgentSession is Agent.Session
   mut sent_ns?: integer
   mut budget?: Agent.Budget
 
-  function prompt(self, text: string, images?: {Image.Picture}, audio?: {Audio.Clip}): boolean, string
-    return prompt(self, text, images, audio)
+  function prompt(self, text: string, attachments?: {Attachment.Item}): boolean, string
+    return prompt(self, text, attachments)
   end
 
   function resume(self): boolean, string

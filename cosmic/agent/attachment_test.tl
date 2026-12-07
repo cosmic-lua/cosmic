@@ -1,0 +1,149 @@
+--- What a prompt carries beside its words: how a file or bytes are read, the block the conversation keeps, the limits
+--- of each kind, and the provider that refuses a sound.
+
+local agent_fixture = require("build.agent_fixture")
+local Attachment = require("cosmic.agent.attachment")
+local Codec = require("cosmic.codec")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Test = require("cosmic.test")
+
+Test.policy{ env = { "TMPDIR" } }
+
+local PNG <const> = "\137PNG\r\n\26\n" .. "rest"
+local WAV <const> = "RIFF\0\0\0\0WAVEfmt "
+
+local function has(text: string, part: string): boolean
+  return text:find(part, 1, true) ~= nil
+end
+
+local function test_the_first_bytes_say_what_an_attachment_is()
+  local png = assert(Attachment.new(PNG))
+  assert(png.kind == "image" and png.media_type == "image/png")
+  assert(assert(Attachment.new("\255\216\255\224jfif")).media_type == "image/jpeg")
+  assert(assert(Attachment.new("GIF89a....")).media_type == "image/gif")
+  assert(assert(Attachment.new("GIF87a....")).media_type == "image/gif")
+  assert(assert(Attachment.new("RIFF\0\0\0\0WEBPVP8 ")).media_type == "image/webp")
+  local wav = assert(Attachment.new(WAV))
+  assert(wav.kind == "audio" and wav.media_type == "audio/wav")
+  assert(assert(Attachment.new("ID3\4\0\0rest")).media_type == "audio/mpeg")
+  assert(assert(Attachment.new("\255\251\144\0rest")).media_type == "audio/mpeg")
+  local none, why = Attachment.new("hello")
+  assert(none == nil and has(why, "neither an image") and has(why, "nor audio"), why)
+  local aac, aac_why = Attachment.new("\255\241\80\128rest", "audio")
+  assert(aac == nil and has(aac_why, "not audio") and has(aac_why, "neither WAV nor MP3"), aac_why)
+end
+
+local function test_a_kind_asked_for_refuses_the_other()
+  local wave, wave_why = Attachment.new(WAV, "image")
+  assert(wave == nil and has(wave_why, "not an image") and has(wave_why, "PNG, JPEG, GIF or WebP"), wave_why)
+  local png, png_why = Attachment.new(PNG, "audio")
+  assert(png == nil and has(png_why, "not audio"), png_why)
+  assert(assert(Attachment.new(PNG, "image")).kind == "image")
+end
+
+local function test_one_that_is_too_big_is_refused()
+  local big, why = Attachment.new(PNG .. string.rep("x", Attachment.LIMITS.image.max_bytes))
+  assert(big == nil and has(why, "3.75 MiB"), why)
+  local long, long_why = Attachment.new(WAV .. string.rep("x", Attachment.LIMITS.audio.max_bytes))
+  assert(long == nil and has(long_why, "10 MiB"), long_why)
+  -- An image as big as a sound may be is still too big.
+  local wide, wide_why = Attachment.new(PNG .. string.rep("x", Attachment.LIMITS.image.max_bytes + 10))
+  assert(wide == nil and has(wide_why, "image"), wide_why)
+end
+
+local function test_a_file_is_read_with_its_path_in_the_error()
+  local dir = agent_fixture.scratch()
+  local path = dir .. "/a.png"
+  assert(Fs.write(path, PNG))
+  local image = assert(Attachment.from_file(path))
+  assert(image.media_type == "image/png" and image.data == PNG)
+  assert(Fs.write(dir .. "/a.wav", WAV))
+  assert(assert(Attachment.from_file(dir .. "/a.wav", "audio")).kind == "audio")
+  local text = dir .. "/b.txt"
+  assert(Fs.write(text, "words"))
+  local none, why = Attachment.from_file(text, "image")
+  assert(none == nil and has(why, text) and has(why, "not an image"), why)
+  local gone, gone_why = Attachment.from_file(dir .. "/none.png")
+  assert(gone == nil and has(gone_why, "none.png"), gone_why)
+end
+
+local function test_the_block_holds_the_bytes_in_base64()
+  local image = assert(Json.encode(Attachment.block((assert(Attachment.new(PNG))))))
+  assert(image == '{"source":{"data":"' .. Codec.base64(PNG) .. '","media_type":"image/png","type":"base64"},"type":"image"}',
+    image)
+  local sound = assert(Json.encode(Attachment.block((assert(Attachment.new(WAV))))))
+  assert(sound == '{"input_audio":{"data":"' .. Codec.base64(WAV) .. '","format":"wav"},"type":"input_audio"}', sound)
+end
+
+local function test_a_prompt_takes_at_most_twenty_images_and_five_clips()
+  local image = assert(Attachment.new(PNG))
+  local clip = assert(Attachment.new(WAV))
+  local many: mut {Attachment.Item} = {}
+  for i = 1, Attachment.LIMITS.image.max_count do
+    many[i] = image
+  end
+  for _ = 1, Attachment.LIMITS.audio.max_count do
+    many[#many + 1] = clip
+  end
+  assert(Attachment.check(many))
+  many[#many + 1] = image
+  local fits, why = Attachment.check(many)
+  assert(not fits and has(why, "at most 20 images"), why)
+  table.remove(many)
+  many[#many + 1] = clip
+  local loud, loud_why = Attachment.check(many)
+  assert(not loud and has(loud_why, "at most 5 clips"), loud_why)
+  local odd, odd_why = Attachment.check({ { kind = "image", media_type = "image/bmp", data = "x" } })
+  assert(not odd and has(odd_why, "image/bmp"), odd_why)
+  local mixed, mixed_why = Attachment.check({ { kind = "audio", media_type = "image/png", data = "x" } })
+  assert(not mixed and has(mixed_why, "image/png"), mixed_why)
+  local half: Attachment.Item = { kind = "audio", media_type = "audio/wav",
+    data = WAV .. string.rep("x", Attachment.LIMITS.audio.max_bytes - #WAV) }
+  local total, total_why = Attachment.check({ half, half, half })
+  assert(not total and has(total_why, "in all"), total_why)
+end
+
+local function test_a_prompt_sends_its_attachments_after_the_words()
+  local k = agent_fixture.kept({ agent_fixture.text_reply("a cat") })
+  local ok, why = k.session:prompt("what is this?", { (assert(Attachment.new(PNG))) })
+  assert(ok, why)
+  local text = assert(Json.encode(agent_fixture.sent(k.api, 1)))
+  assert(has(text, '"content":[{"text":"what is this?","type":"text"},{"source":{"data":"' .. Codec.base64(PNG) ..
+      '","media_type":"image/png","type":"base64"},"type":"image"}]'), text)
+  -- The words alone stay a string, with or without an empty list.
+  local plain = agent_fixture.kept({ agent_fixture.text_reply("ok") })
+  assert(plain.session:prompt("hi", {}))
+  assert(has(assert(Json.encode(agent_fixture.sent(plain.api, 1))), '"content":"hi"'))
+end
+
+local function test_too_many_end_the_prompt_before_anything_is_kept()
+  local k = agent_fixture.kept({ agent_fixture.text_reply("never") })
+  local image = assert(Attachment.new(PNG))
+  local many: mut {Attachment.Item} = {}
+  for i = 1, Attachment.LIMITS.image.max_count + 1 do
+    many[i] = image
+  end
+  local ok, why = k.session:prompt("look", many)
+  assert(not ok and has(why, "at most 20"), why)
+  assert(#k.session.messages == 0 and #k.api.sent == 0)
+end
+
+local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
+  local k = agent_fixture.kept({ agent_fixture.text_reply("never") })
+  local ok, why = k.session:prompt("listen", { (assert(Attachment.new(WAV))) })
+  assert(not ok and has(why, "takes no audio") and has(why, "--provider openrouter"), why)
+  assert(#k.session.messages == 0 and #k.api.sent == 0)
+  -- A session that already holds audio is refused before a request, not by the API each turn.
+  local held = agent_fixture.kept({ agent_fixture.text_reply("never") })
+  local audio = Attachment.block((assert(Attachment.new(WAV))))
+  held.session.messages[1] = { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) }
+  assert(Attachment.holds_audio(held.session.messages))
+  local again, again_why = held.session:prompt("and now?")
+  assert(not again and has(again_why, "holds audio") and has(again_why, "--provider openrouter"), again_why)
+  assert(#held.api.sent == 0)
+  -- An image is no audio, on any provider.
+  local plain = agent_fixture.kept({ agent_fixture.text_reply("ok") })
+  assert(plain.session:prompt("hi", { (assert(Attachment.new(PNG))) }))
+  assert(not Attachment.holds_audio(plain.session.messages))
+end

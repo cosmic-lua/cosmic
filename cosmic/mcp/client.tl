@@ -39,6 +39,7 @@ local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local JsonSchema = require("cosmic.jsonschema")
 local Mcp = require("cosmic.mcp")
+local McpJson = require("cosmic.mcp.json")
 local McpOAuth = require("cosmic.mcp.oauth")
 local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
@@ -277,7 +278,7 @@ local function params_of(self: State, fields: {string: Json.Value}, token?: inte
   end
   local meta: mut {string: Json.Value} = {
     [META_VERSION] = Mcp.VERSION,
-    [META_CLIENT] = wire.implementation(self.info),
+    [META_CLIENT] = McpJson.implementation(self.info),
     [META_CAPABILITIES] = capabilities,
   }
   if token ~= nil then meta["progressToken"] = token end
@@ -573,7 +574,7 @@ local function listen(self: State, wanted: McpClient.Subscription, on_notice: fu
   for _, uri in ipairs(uris) do
     named[uri] = true
   end
-  if #uris > 0 then asked["resourceSubscriptions"] = wire.strings(uris) end
+  if #uris > 0 then asked["resourceSubscriptions"] = McpJson.strings(uris) end
   local acked = false
   local function heard_notice(message: wire.Message)
     local method = message.method or ""

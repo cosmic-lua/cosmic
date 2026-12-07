@@ -78,6 +78,7 @@ local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")
 local Mcp = require("cosmic.mcp")
+local McpJson = require("cosmic.mcp.json")
 local Net = require("cosmic.net")
 local Origin = require("cosmic.web.origin")
 local Poll = require("cosmic.poll")
@@ -697,7 +698,7 @@ local function meta_of(params: any): (Meta) | (nil, Refusal)
   end
   if version ~= Mcp.VERSION then
     return nil, refusal(Mcp.UNSUPPORTED_VERSION, "Unsupported protocol version " .. Json.quote(version) .. "; this server speaks " .. Mcp.VERSION,
-      { supported = wire.strings({ Mcp.VERSION }), requested = version })
+      { supported = McpJson.strings({ Mcp.VERSION }), requested = version })
   end
   local raw_capabilities = meta[META_CAPABILITIES]
   local capabilities: {string: Json.Value}? = nil
@@ -727,7 +728,7 @@ local function result(self: State, fields: {string: Json.Value}): Json.Value
     out[k] = v
   end
   out["resultType"] = "complete"
-  out["_meta"] = { [META_SERVER] = wire.implementation(self.spec.info) }
+  out["_meta"] = { [META_SERVER] = McpJson.implementation(self.spec.info) }
   return out
 end
 
@@ -951,7 +952,7 @@ end
 --- The result that asks the client for what `inputs` gathered.
 local function input_required(self: State, inputs: Inputs): Json.Value
   local out: mut {string: Json.Value} = { resultType = "input_required",
-    _meta = { [META_SERVER] = wire.implementation(self.spec.info) } }
+    _meta = { [META_SERVER] = McpJson.implementation(self.spec.info) } }
   if inputs.count > 0 then out["inputRequests"] = inputs.asked end
   local kept = inputs.kept
   if kept ~= nil then out["requestState"] = seal(self, inputs.context, kept) end
@@ -963,7 +964,7 @@ local function list_tools(self: State, params: any): (Json.Value) | (nil, Refusa
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
   for i = w.first, w.last do
-    out[#out + 1] = wire.tool(assert(self.tools[i]).tool)
+    out[#out + 1] = McpJson.tool(assert(self.tools[i]).tool)
   end
   local fields: mut {string: Json.Value} = { tools = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
@@ -987,7 +988,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
   end
   local held, unheld = assert(self.inputs[p.name]):check(arguments)
   if not held then
-    return result(self, wire.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, true)))
+    return result(self, McpJson.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, true)))
   end
   local answered: Mcp.ToolResult? = nil
   local failure: Failure? = nil
@@ -1019,7 +1020,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
       return nil, raised
     end
   end
-  return result(self, wire.tool_result(done))
+  return result(self, McpJson.tool_result(done))
 end
 
 local function list_resources(self: State, params: any): (Json.Value) | (nil, Refusal)
@@ -1027,7 +1028,7 @@ local function list_resources(self: State, params: any): (Json.Value) | (nil, Re
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
   for i = w.first, w.last do
-    out[#out + 1] = wire.resource(assert(self.resources[i]).resource)
+    out[#out + 1] = McpJson.resource(assert(self.resources[i]).resource)
   end
   local fields: mut {string: Json.Value} = { resources = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
@@ -1039,7 +1040,7 @@ local function list_templates(self: State, params: any): (Json.Value) | (nil, Re
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
   for i = w.first, w.last do
-    out[#out + 1] = wire.template(assert(self.templates[i]))
+    out[#out + 1] = McpJson.template(assert(self.templates[i]))
   end
   local fields: mut {string: Json.Value} = { resourceTemplates = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
@@ -1078,7 +1079,7 @@ local function read_resource(self: State, params: any, call: McpServer.Call, inp
   end
   -- What a resource holds may be the caller's alone: a read is never
   -- for a shared cache, whatever the lists are.
-  return cacheable(self, { contents = wire.list(got, wire.contents) }, "private")
+  return cacheable(self, { contents = McpJson.list(got, McpJson.contents) }, "private")
 end
 
 local function list_prompts(self: State, params: any): (Json.Value) | (nil, Refusal)
@@ -1086,7 +1087,7 @@ local function list_prompts(self: State, params: any): (Json.Value) | (nil, Refu
   if w == nil then return nil, wrong end
   local out: mut {Json.Value} = {}
   for i = w.first, w.last do
-    out[#out + 1] = wire.prompt(assert(self.prompts[i]).prompt)
+    out[#out + 1] = McpJson.prompt(assert(self.prompts[i]).prompt)
   end
   local fields: mut {string: Json.Value} = { prompts = Json.array(out) }
   if w.next ~= nil then fields["nextCursor"] = w.next end
@@ -1122,7 +1123,7 @@ local function get_prompt(self: State, params: any, call: McpServer.Call, inputs
     report(self, "prompt " .. p.name, if failure ~= nil then tostring(failure) else "failed" end)
     return nil, raised
   end
-  return result(self, wire.prompt_result(done))
+  return result(self, McpJson.prompt_result(done))
 end
 
 --- Why `asked` names no argument the server knows: a prompt or template not its own, or an argument it does not name.
@@ -1176,7 +1177,7 @@ end
 
 local function discover(self: State): Json.Value
   local fields: mut {string: Json.Value} = {
-    supportedVersions = wire.strings({ Mcp.VERSION }),
+    supportedVersions = McpJson.strings({ Mcp.VERSION }),
     capabilities = capabilities(self),
   }
   local instructions = self.spec.instructions
@@ -1359,7 +1360,7 @@ local function listen(self: State, params: any, flight: Flight, id: string): (Js
   end
   return {
     resultType = "complete",
-    _meta = { [META_SERVER] = wire.implementation(self.spec.info), [META_SUBSCRIPTION] = listener.id },
+    _meta = { [META_SERVER] = McpJson.implementation(self.spec.info), [META_SUBSCRIPTION] = listener.id },
   }
 end
 
@@ -1371,7 +1372,7 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
     local requested = if legacy ~= nil then legacy.protocolVersion or "" else "" end
     return nil, refusal(Mcp.UNSUPPORTED_VERSION,
       "this server speaks MCP " .. Mcp.VERSION .. " only, which has no initialize: send each request with its _meta",
-      { supported = wire.strings({ Mcp.VERSION }), requested = requested })
+      { supported = McpJson.strings({ Mcp.VERSION }), requested = requested })
   end
   if not offers(self, method) then
     return nil, refusal(Mcp.METHOD_NOT_FOUND, "Method not found: " .. method)
@@ -2004,8 +2005,8 @@ local function protected(oauth: McpServer.OAuth, path: string): Protected
   local origin = Url.origin(parts.scheme, parts.host, parts.port)
   local metadata_path = "/.well-known/oauth-protected-resource" .. (if at == "/" then "" else at end)
   local doc: mut {string: Json.Value} = { resource = oauth.resource,
-    authorization_servers = wire.strings(oauth.authorization_servers),
-    bearer_methods_supported = wire.strings({ "header" }) }
+    authorization_servers = McpJson.strings(oauth.authorization_servers),
+    bearer_methods_supported = McpJson.strings({ "header" }) }
   local scopes = oauth.scopes
   if scopes ~= nil then
     for _, scope in ipairs(scopes) do
@@ -2013,7 +2014,7 @@ local function protected(oauth: McpServer.OAuth, path: string): Protected
         error("mcp: handler: oauth.scopes: " .. Json.quote(scope) .. " is not a scope token", 4)
       end
     end
-    doc["scopes_supported"] = wire.strings(scopes)
+    doc["scopes_supported"] = McpJson.strings(scopes)
   end
   local body, bad = Json.encode(doc)
   if body == nil then error("mcp: handler: oauth: " .. tostring(bad), 4) end

@@ -90,8 +90,7 @@ local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
-local Audio = require("cosmic.agent.audio")
-local Image = require("cosmic.agent.image")
+local Attachment = require("cosmic.agent.attachment")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
@@ -812,9 +811,9 @@ local function laid_out(code: string): string?
   return (laid:gsub("\n+$", ""))
 end
 
-local function prompting(text: string, images?: {Image.Picture}, audio?: {Audio.Clip}): Go
+local function prompting(text: string, attachments?: {Attachment.Item}): Go
   return function(s: Agent.Session): boolean, string
-    return s:prompt(text, images, audio)
+    return s:prompt(text, attachments)
   end
 end
 
@@ -892,19 +891,29 @@ local function ask(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   -- The images and clips are read before a session starts, so a bad file leaves none.
-  local images, taken, refusal = load_inputs(r, got, "--image", wants, false, Image.new, Image.from_file, "an image")
+  local images, taken, refusal = load_inputs(r, got, "--image", wants, false, function(data: string): Attachment.Item?, string
+    return Attachment.new(data, "image")
+  end, function(path: string): Attachment.Item?, string
+    return Attachment.from_file(path, "image")
+  end, "an image")
   if images == nil then return refusal end
-  local fits, fit_why = Image.check(images)
-  if not fits then
-    r.complain("ask: --image: " .. fit_why)
-    return bare.refused
-  end
-  local clips, _, clips_refusal = load_inputs(r, got, "--audio", wants, taken, Audio.new, Audio.from_file, "a clip")
+  local clips, _, clips_refusal = load_inputs(r, got, "--audio", wants, taken, function(data: string): Attachment.Item?, string
+    return Attachment.new(data, "audio")
+  end, function(path: string): Attachment.Item?, string
+    return Attachment.from_file(path, "audio")
+  end, "a clip")
   if clips == nil then return clips_refusal end
-  local sounds, sound_why = Audio.check(clips)
-  if not sounds then
-    r.complain("ask: --audio: " .. sound_why)
-    return bare.refused
+  local attachments: mut {Attachment.Item} = {}
+  for _, flag in ipairs({ "--image", "--audio" }) do
+    local list = if flag == "--image" then images else clips end
+    local fits, fit_why = Attachment.check(list)
+    if not fits then
+      r.complain("ask: " .. flag .. ": " .. fit_why)
+      return bare.refused
+    end
+    for _, item in ipairs(list) do
+      attachments[#attachments + 1] = item
+    end
   end
   local json = got.set["--json"] == true
   local events = if json then Show.json(liner(r.io)) else Show.text(liner(r.io), r.io.err, laid_out) end
@@ -925,7 +934,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
         if s.stopped then return bare.failed end
       end
     end
-    local ok, trouble = turn(r, s, events, prompting(text, images, clips))
+    local ok, trouble = turn(r, s, events, prompting(text, attachments))
     if json then emit_end(r, ok, trouble) end
     if not ok then
       -- A spent turn is over: resume finds nothing to finish, and a new prompt goes on.
