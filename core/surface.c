@@ -43,8 +43,10 @@ static const struct removed removed_names[] = {
 };
 
 /* Whether `print` shows the value at `index` as JSON: a table with no
- * `__tostring` or `__name` of its own (a record, a list, a map), whose
- * address alone says nothing. `tostring` still gives the address. */
+ * `__tostring` or `__name` of its own (a record, a list, a map, an
+ * instance of a class with no `__tostring`, whose fields alone are
+ * shown), whose address alone says nothing. `tostring` still gives the
+ * address. */
 static bool shown_as_json (lua_State *L, int index) {
   if (lua_type(L, index) != LUA_TTABLE) return false;
   if (luaL_getmetafield(L, index, "__tostring") != LUA_TNIL) {
