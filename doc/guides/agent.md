@@ -85,8 +85,8 @@ cosmic agent ask --image shot.png 'what is wrong with this page?'
 ```
 
 On OpenRouter the model must take images; where it does not, the error
-says so. A program passes `images` to `agent:prompt` (see
-`cosmic docs cosmic.agent.image`).
+says so. A program passes images in `attachments` to `agent:prompt` (see
+`cosmic docs cosmic.agent.attachment`).
 
 To let the model hear a sound, pass `--audio` (WAV or MP3, up to 10 MiB;
 repeat it for up to 5) with a model that
@@ -97,8 +97,8 @@ cosmic agent ask --model google/gemini-2.5-flash --audio memo.wav 'what is said?
 ```
 
 The Claude API takes no audio, so on it the command refuses before it
-sends anything. A program passes `audio` to `agent:prompt` (see
-`cosmic docs cosmic.agent.audio`).
+sends anything. A program passes sounds in `attachments` to `agent:prompt`
+(see `cosmic docs cosmic.agent.attachment`).
 
 ## a first question
 
