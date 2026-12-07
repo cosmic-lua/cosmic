@@ -124,7 +124,8 @@ end
 
 --- The attachment the file at `path` is, or nil and why, as [`Attachment.new`] reads its bytes.
 function Attachment.from_file(path: string, kind?: Attachment.Kind): Attachment.Item?, string
-  local most = math.max(Attachment.LIMITS.image.max_bytes, Attachment.LIMITS.audio.max_bytes)
+  local most = if kind ~= nil then limits_of(kind).max_bytes
+    else math.max(Attachment.LIMITS.image.max_bytes, Attachment.LIMITS.audio.max_bytes) end
   -- One byte past the most tells a file that is too big without reading all of it.
   local data, why = Fs.read(path, most + 1)
   if data == nil then return nil, tostring(why) end
@@ -159,6 +160,17 @@ end
 --- type no kind takes).
 function Attachment.check(items: {Attachment.Item}): boolean, string
   local counts: mut {string: integer} = {}
+  for _, item in ipairs(items) do
+    counts[item.kind] = (counts[item.kind] or 0) + 1
+  end
+  local kinds: {Attachment.Kind} = { "image", "audio" }
+  for _, kind in ipairs(kinds) do
+    local limits, count = limits_of(kind), counts[kind] or 0
+    if count > limits.max_count then
+      return false, "a prompt takes at most " .. String.counted(limits.max_count, limits.noun) .. ", not " ..
+        tostring(count)
+    end
+  end
   local totals: mut {string: integer} = {}
   for i, item in ipairs(items) do
     local kind = KINDS[item.media_type]
@@ -171,11 +183,8 @@ function Attachment.check(items: {Attachment.Item}): boolean, string
       return false, limits.noun .. " " .. tostring(i) .. " is " .. String.counted(#item.data, "byte") .. "; the most is " ..
         String.counted(limits.max_bytes, "byte")
     end
-    local count, total = (counts[kind] or 0) + 1, (totals[kind] or 0) + #item.data
-    counts[kind], totals[kind] = count, total
-    if count > limits.max_count then
-      return false, "a prompt takes at most " .. String.counted(limits.max_count, limits.noun) .. ", not more"
-    end
+    local total = (totals[kind] or 0) + #item.data
+    totals[kind] = total
     if total > limits.max_total then
       return false, "the " .. limits.noun .. "s are more than " .. String.counted(limits.max_total, "byte") ..
         " in all"

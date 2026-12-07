@@ -1,5 +1,5 @@
 --- The JSON the protocol sends each record of [`cosmic.mcp`] as: a tool as `tools/list` lists it, a tool's result as
---- the server sends it for `tools/call`, and the rest, each a [`Json.Value`] for [`Json.encode`]. A program that
+--- the server sends it for `tools/call` (a result's fields), and the rest, each a [`Json.Value`] for [`Json.encode`]. A program that
 --- prints or keeps what a server sent writes it with these, as `cosmic mcp` does; [`cosmic.mcp.server`] sends the
 --- same.
 ---
