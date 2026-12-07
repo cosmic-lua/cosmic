@@ -44,6 +44,7 @@
 
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Grant = require("cosmic.relay.grant")
 local Ip = require("cosmic.internal.ip")
 
@@ -395,9 +396,6 @@ local function refused(why: string, http_status: integer): relay_wire.Connect
   return { status = "refused", consumed = 0, reason = why, http_status = http_status }
 end
 
---- A header name's bytes (RFC 9110's token).
-local TOKEN <const> = "^[%w!#$%%&'*+%-%.%^_`|~]+$"
-
 --- The headers of a plain request that are the client's to the proxy, not
 --- to the origin, by lower-case name: the relay writes its own Host and
 --- Connection.
@@ -405,18 +403,6 @@ local HOP_BY_HOP <const>: {string: boolean} = {
   ["host"] = true, ["connection"] = true, ["proxy-connection"] = true, ["keep-alive"] = true,
   ["proxy-authorization"] = true, ["te"] = true, ["trailer"] = true, ["upgrade"] = true,
 }
-
---- `value` without the blanks at its ends, in two passes that each cost its
---- length (a pattern that anchors both ends backtracks quadratically).
-local function trimmed(value: string): string
-  local first = value:find("[^ \t]")
-  if first == nil then
-    return ""
-  end
-  -- `first` found a non-blank, so the reversed text has one too.
-  local back = assert(value:reverse():find("[^ \t]"))
-  return value:sub(first, #value - back + 1)
-end
 
 --- Reads the CONNECT request head from the bytes fed to it.
 ---
@@ -471,7 +457,7 @@ function relay_wire.connect_reader(): relay_wire.ConnectReader
   --- decides: a refusal, or nil once it has read an absolute http:// URL.
   local function plain_line(content: string): relay_wire.Connect?
     local method, uri, version = content:match("^([^ ]+) ([^ ]+) ([^ ]+)$")
-    if method == nil or uri == nil or version == nil or not method:find(TOKEN) or
+    if method == nil or uri == nil or version == nil or not Fields.token(method) or
         lower(uri:sub(1, 7)) ~= "http://" then
       return finish(refused("plain HTTP is relayed only as a request to an absolute http:// URL " ..
           "(GET http://host:port/path HTTP/1.1, as a proxy client sends one); for anything else, CONNECT host:port", 405))
@@ -549,7 +535,7 @@ function relay_wire.connect_reader(): relay_wire.ConnectReader
     if name == nil or value == nil then
       return finish(refused("a header line without a colon", 400))
     end
-    if not name:find(TOKEN) then
+    if not Fields.token(name) then
       return finish(refused("a header name that is not a token", 400))
     end
     local named = lower(name)
@@ -557,7 +543,7 @@ function relay_wire.connect_reader(): relay_wire.ConnectReader
       if st.authorization ~= nil then
         return finish(refused("a repeated Proxy-Authorization header", 400))
       end
-      st.authorization = trimmed(value)
+      st.authorization = Fields.trim(value)
     elseif st.forward_line ~= nil and HOP_BY_HOP[named] == nil then
       st.passed[#st.passed + 1] = content
     end

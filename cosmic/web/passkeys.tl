@@ -67,16 +67,15 @@
 --- cookie stays logged in until it expires.
 --- @public
 
-local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Identities = require("cosmic.web.identity")
+local Login = require("cosmic.web.login")
 local Response = require("cosmic.web.response")
 local Session = require("cosmic.web.session")
 local Sqlite = require("cosmic.sqlite")
 local Types = require("cosmic.web.types")
-local Url = require("cosmic.url")
 local Webauthn = require("cosmic.webauthn")
 
 local record Passkeys
@@ -139,8 +138,9 @@ local record Passkeys
     --- The name to show for the app.
     rp_name: string
     --- The origin the app's pages are served from,
-    --- `https://example.com`: https, or http on the loopback, where a
-    --- test serves.
+    --- `https://example.com`: https, or http to this machine as a
+    --- browser counts it (a loopback address, `localhost`), where a test
+    --- serves.
     origin: string
     --- Where the passkeys are kept.
     store: Store
@@ -198,8 +198,6 @@ local MAX_PENDING <const> = 4
 --- How long a registration or login under way may take, in seconds: the
 --- options' `timeout`, and a little.
 local PENDING_SECONDS <const> = 330
---- The longest `next` a login takes, in bytes; a longer one goes to "/".
-local MAX_NEXT <const> = 512
 
 --- The page's script, with the prefix in place of `PREFIX`.
 local SCRIPT <const> = [[
@@ -243,34 +241,22 @@ local SCRIPT <const> = [[
 })();
 ]]
 
---- The member `name` of `object` when it is a string.
-local function text(object: {string: Json.Value}, name: string): string?
-  local value = object[name]
-  if value is string then return value end
-  return nil
-end
-
 --- The member `name` of `object`, base64url, decoded.
 local function decoded(object: {string: Json.Value}, name: string): string?
-  local value = text(object, name)
+  local value = Json.string_of(object[name])
   if value == nil then return nil end
   local bytes, _ = Codec.unbase64url(value)
   return bytes
 end
 
---- Whether `url` is an origin, https or http to the loopback, and its host.
+--- The host of `url` where it is an origin, https or http to this
+--- machine as a browser counts it ([`Login.secure`]).
 local function origin_host(url: string): string?
-  local parts, _ = Url.parse(url)
-  if parts == nil then return nil end
-  local host = parts.host
-  if host == "" or parts.path ~= "" or parts.query ~= nil or parts.userinfo ~= nil or parts.fragment ~= nil then
+  local parts = Login.secure(url, true)
+  if parts == nil or parts.path ~= "" or parts.query ~= nil or parts.userinfo ~= nil or parts.fragment ~= nil then
     return nil
   end
-  if parts.scheme == "https" then return host end
-  if parts.scheme == "http" and (host == "127.0.0.1" or host == "localhost" or host == "::1") then
-    return host
-  end
-  return nil
+  return parts.host
 end
 
 --- The challenge a response's `clientDataJSON` names, base64url as it
@@ -283,7 +269,7 @@ local function answer_challenge(answer: {string: Json.Value}): string?
   if data == nil then return nil end
   local client, _ = Json.decode_object(data)
   if client == nil then return nil end
-  return text(client, "challenge")
+  return Json.string_of(client["challenge"])
 end
 
 --- The identity the session's `kept` value holds, or nil.
@@ -299,7 +285,7 @@ end
 
 --- The middleware of passkey registration and login that this
 --- module's doc tells. Raises on options that cannot work: an
---- `origin` that is not https (or http to the loopback) or not
+--- `origin` that is not https (or http to this machine) or not
 --- lowercase, a host of it that is not `rp_id` or under it, a `prefix`
 --- or an `after_logout` that is not a path of this app.
 --- @param opts Passkeys.Options What it takes
@@ -313,17 +299,15 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   if rp_id == "" or (host ~= rp_id and host:sub(-#rp_id - 1) ~= "." .. rp_id) then
     error("passkeys: the host of origin must be rp_id or under it", 2)
   end
-  local prefix = opts.prefix or "/auth/passkey"
-  if not Response.local_path(prefix) or prefix:sub(-1) == "/" or prefix:find("?", 1, true) ~= nil then
-    error("passkeys: prefix must be a path of this app, with no trailing /", 2)
-  end
+  local prefix = Login.path(opts.prefix, "/auth/passkey", "passkeys: prefix")
+  if prefix:sub(-1) == "/" then error("passkeys: prefix must have no trailing /", 2) end
   local after_logout = opts.after_logout or "/"
   if not Response.local_path(after_logout) then
     error("passkeys: after_logout must be a path of this app", 2)
   end
   local store, max_age = opts.store, opts.max_age
   local verification: Webauthn.UserVerification = if opts.require_verification == true then "required" else "preferred" end
-  local now = opts.now or function(): integer return Clock.now_ns() // 1000000000 end
+  local now = Login.clock(opts.now)
   local script = SCRIPT:gsub("PREFIX", function(): string return (assert(Json.encode(prefix))) end)
 
   local function failed(req: Types.Request, why: Failure): Types.Response
@@ -501,9 +485,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       return Response.problem(401, "this passkey is not registered here")
     end
     log_in(session, credential, assertion.user_verified)
-    local query, _ = req:query()
-    local asked = if query ~= nil then Url.query_first(query, "next") else nil end
-    local next_path = if asked ~= nil and #asked > MAX_NEXT then "/" else Response.safe_next(asked, "/") end
+    local next_path = Login.next_of(req)
     return Response.json({ next = next_path })
   end
 

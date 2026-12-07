@@ -84,7 +84,11 @@
 --- A token is believed only as [`Jose.verify_jwt`] checks it, from the
 --- issuer configured, for this client, with the `nonce` of the login
 --- that asked for it. `redirect_uri`, `issuer` and the provider's
---- endpoints are https, except on the loopback, where a test serves.
+--- endpoints are https, or http to a loopback address, where a test
+--- serves ([`Url.secure`]). `localhost` counts only for the URLs a
+--- browser goes to: `redirect_uri`, `provider_logout` and the provider's
+--- `end_session_endpoint`; this program fetches the rest, and a name
+--- could resolve anywhere.
 --- @public
 
 local Attempts = require("cosmic.web.attempts")
@@ -93,9 +97,9 @@ local Csrf = require("cosmic.web.csrf")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
-local Ip = require("cosmic.internal.ip")
 local Oauth = require("cosmic.oauth")
 local Identities = require("cosmic.web.identity")
+local Login = require("cosmic.web.login")
 local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
 local Session = require("cosmic.web.session")
@@ -200,10 +204,9 @@ local KEPT <const> = "_oidc"
 --- The session key of the logins under way, by state.
 local PENDING <const> = "_oidc_pending"
 --- The most logins under way a session holds, one a tab: the oldest goes.
---- With `MAX_NEXT`, it keeps them within the signed cookie's 3800 bytes.
+--- With the longest `next` ([`cosmic.web.login`]), it keeps them within
+--- the signed cookie's 3800 bytes.
 local MAX_PENDING <const> = 4
---- The longest `next` a login keeps, in bytes; a longer one goes to "/".
-local MAX_NEXT <const> = 512
 --- How long a login under way may take, in seconds.
 local PENDING_SECONDS <const> = 600
 --- How long a request to the provider may take.
@@ -241,20 +244,11 @@ local OWN_PARAMS: {string: boolean} = {
   nonce = true, code_challenge = true, code_challenge_method = true,
 }
 
---- Whether `url` is https, or http to the loopback.
-local function secure_url(url: string): boolean
-  local parts, _ = Url.parse(url)
-  if parts == nil then return false end
-  if parts.scheme == "https" then return true end
-  local host = parts.host
-  return parts.scheme == "http" and (host == "localhost" or Ip.loopback(host))
-end
-
---- The member `name` of `object` when it is a string.
-local function text(object: {string: Json.Value}, name: string): string?
-  local value = object[name]
-  if value is string then return value end
-  return nil
+--- Whether `url` is https, or http to this machine. Where `browser`, a
+--- browser goes to it and `localhost` counts; this program fetches any
+--- other, and only a loopback address counts ([`Login.secure`]).
+local function secure_url(url: string, browser?: boolean): boolean
+  return Login.secure(url, browser == true) ~= nil
 end
 
 --- `said`, the provider's words passed on by the browser, fit for a
@@ -291,18 +285,18 @@ end
 --- issuer (Discovery section 4.3) or lacks an endpoint, or an endpoint
 --- that is not https.
 local function read_provider(doc: {string: Json.Value}, issuer: string): Oidc.Provider?, string
-  if text(doc, "issuer") ~= issuer then
+  if Json.string_of(doc["issuer"]) ~= issuer then
     return nil, "the discovery document names another issuer"
   end
   local found: mut {string: string} = {}
   for _, name in ipairs({ "authorization_endpoint", "token_endpoint", "jwks_uri" }) do
-    local url = text(doc, name)
+    local url = Json.string_of(doc[name])
     if url == nil then return nil, "the discovery document has no " .. name end
     if not secure_url(url) then return nil, ("the provider's %s is not https"):format(name) end
     found[name] = url
   end
-  local ending = text(doc, "end_session_endpoint")
-  if ending ~= nil and not secure_url(ending) then ending = nil end
+  local ending = Json.string_of(doc["end_session_endpoint"])
+  if ending ~= nil and not secure_url(ending, true) then ending = nil end
   return {
     issuer = issuer,
     authorization_endpoint = assert(found["authorization_endpoint"]),
@@ -330,28 +324,19 @@ local function kept_identity(value: Json.Value?): Oidc.Identity?
   if claims_value == nil or not at is integer then return nil end
   local claims, _ = Json.to_object(claims_value)
   if claims == nil then return nil end
-  local iss, sub = text(claims, "iss"), text(claims, "sub")
+  local iss, sub = Json.string_of(claims["iss"]), Json.string_of(claims["sub"])
   if iss == nil or sub == nil then return nil end
   return {
     issuer = iss,
     subject = sub,
-    email = text(claims, "email"),
+    email = Json.string_of(claims["email"]),
     email_verified = claims["email_verified"] == true,
-    name = text(claims, "name"),
-    preferred_username = text(claims, "preferred_username"),
-    picture_url = text(claims, "picture"),
+    name = Json.string_of(claims["name"]),
+    preferred_username = Json.string_of(claims["preferred_username"]),
+    picture_url = Json.string_of(claims["picture"]),
     logged_in_at = at,
     claims = claims,
   }
-end
-
---- A path option `value`, `default` when nil, checked to be a local path.
-local function path_option(value: string?, default: string, name: string): string
-  local path = value or default
-  if not Response.local_path(path) or path:find("?", 1, true) ~= nil then
-    error(("web: oidc: %s must be a local path with no query"):format(name), 3)
-  end
-  return path
 end
 
 --- The middleware of a login with an OpenID Connect provider: see the
@@ -362,19 +347,19 @@ end
 function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   if not secure_url(opts.issuer) then error("web: oidc: issuer must be an https URL", 2) end
   if opts.client_id == "" then error("web: oidc: client_id must not be empty", 2) end
-  if not secure_url(opts.redirect_uri) then
+  if not secure_url(opts.redirect_uri, true) then
     error("web: oidc: redirect_uri must be an https URL", 2)
   end
   local redirect = assert(Url.parse(opts.redirect_uri))
   local callback_path = if redirect.path == "" then "/" else redirect.path end
-  local login_path = path_option(opts.login_path, "/auth/login", "login_path")
-  local logout_path = path_option(opts.logout_path, "/auth/logout", "logout_path")
+  local login_path = Login.path(opts.login_path, "/auth/login", "web: oidc: login_path")
+  local logout_path = Login.path(opts.logout_path, "/auth/logout", "web: oidc: logout_path")
   local after_logout = opts.after_logout or "/"
   if not Response.local_path(after_logout) then
     error("web: oidc: after_logout must be a local path", 2)
   end
   local provider_logout = opts.provider_logout
-  if provider_logout ~= nil and not secure_url(provider_logout) then
+  if provider_logout ~= nil and not secure_url(provider_logout, true) then
     error("web: oidc: provider_logout must be an https URL", 2)
   end
   local max_age = opts.max_age
@@ -399,7 +384,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     keep[#keep + 1] = name
   end
   local fetch: Oidc.Fetch = opts.fetch or Http.request
-  local now = opts.now or function(): integer return Clock.now_ns() // 1000000000 end
+  local now = Login.clock(opts.now)
   -- A test's clock moves the limits too.
   local now_ns: (function(): integer)? = nil
   if opts.now ~= nil then now_ns = function(): integer return now() * 1000000000 end end
@@ -513,7 +498,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     if claims == nil then
       return { reason = "the ID token: " .. tostring(refused), down = false }
     end
-    if text(claims.claims, "nonce") ~= nonce then
+    if Json.string_of(claims.claims["nonce"]) ~= nonce then
       return { reason = "the ID token is not of this login", down = false }
     end
     -- OpenID Connect Core section 3.1.3.7, items 4 and 5.
@@ -552,9 +537,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     if cross_site_subresource(req) then
       return Response.problem(403, "a login starts from a link, not from a request another site makes")
     end
-    local query, _ = req:query()
-    local asked = if query ~= nil then Url.query_first(query, "next") else nil end
-    local next_path = if asked ~= nil and #asked > MAX_NEXT then "/" else Response.safe_next(asked, "/") end
+    local next_path = Login.next_of(req)
     local p, why = discovered()
     if p == nil then return unreachable(req, why) end
     local session = Session.of(req)
@@ -601,7 +584,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       { name = "grant_type", value = "authorization_code" },
       { name = "code", value = code },
       { name = "redirect_uri", value = opts.redirect_uri },
-      { name = "code_verifier", value = assert(text(entry, "verifier")) },
+      { name = "code_verifier", value = assert(Json.string_of(entry["verifier"])) },
     }, { client_id = opts.client_id, client_secret = opts.client_secret, timeout_ns = REQUEST_TIMEOUT, request = fetch })
     if body == nil then return nil, unreachable(req, "token: " .. trouble.message) end
     local tokens, refused = Oauth.tokens(body)
@@ -616,7 +599,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     if id_token == nil then
       return nil, Response.problem(401, "the provider answered no ID token")
     end
-    local verdict = checked(p, id_token, assert(text(entry, "nonce")))
+    local verdict = checked(p, id_token, assert(Json.string_of(entry["nonce"])))
     local claims = verdict.claims
     if claims == nil then
       if verdict.down then return nil, unreachable(req, verdict.reason) end
@@ -690,8 +673,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     end
     session:regenerate()
     session:set(KEPT, { claims = kept, at = now() })
-    session:bind_subject(assert(text(kept, "sub")))
-    return Response.redirect(Response.safe_next(text(entry, "next"), "/"))
+    session:bind_subject(assert(Json.string_of(kept["sub"])))
+    return Response.redirect(Response.safe_next(Json.string_of(entry["next"]), "/"))
   end
 
   local function logout(req: Types.Request): Types.Response

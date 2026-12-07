@@ -86,27 +86,6 @@ local function names_of(names: {string}?, what: string): {string:boolean}, boole
   return set, any
 end
 
---- The origins a config allows by name, as a set.
-local function origins_of(list: {string}?): {string:boolean}, boolean
-  local set: mut {string:boolean} = {}
-  local any = false
-  for _, each in ipairs(list or {}) do
-    if each == "*" then
-      any = true
-    elseif each == "null" then
-      set["null"] = true
-    else
-      local normal = if type(each) == "string" then Origin.normalize(each) else nil end
-      if normal == nil then
-        error(("cors: allow_origins: %s is not an origin like https://app.example.com (no path), \"null\" or \"*\""):format(
-          tostring(each)), 3)
-      end
-      set[normal] = true
-    end
-  end
-  return set, any
-end
-
 --- The named origins of `opts.allow_origins` that are safe to trust with
 --- state changes, in a spelling [`Csrf.Options.trusted_origins`] takes: for
 --- a partner that sends credentialed unsafe requests, which must be
@@ -130,7 +109,9 @@ end
 --- @return Types.Middleware The middleware
 function Cors.middleware(opts: Cors.Options): Types.Middleware
   if type(opts) ~= "table" then error("cors: Cors.middleware takes the options", 2) end
-  local origins, wildcard = origins_of(opts.allow_origins)
+  local origins = Origin.set(opts.allow_origins, "cors: allow_origins", { null = true, any = true })
+  local wildcard = origins["*"] == true
+  origins["*"] = nil
   local credentials = opts.allow_credentials == true
   if wildcard and credentials then
     error("cors: allow_credentials with allow_origins = {\"*\"} is refused by browsers; list the origins", 2)

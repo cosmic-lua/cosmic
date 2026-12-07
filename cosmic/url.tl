@@ -544,6 +544,31 @@ function Url.origin(scheme: string, host: string, port?: integer): string
   return scheme .. "://" .. host .. (if port ~= nil then ":" .. tostring(port) else "" end)
 end
 
+--- Whether `parts` name a URL whose bytes no one between may read or
+--- change: https, or http to this machine. This machine is a loopback
+--- address in any numeric spelling (127/8, `::1`, `0:0:0:0:0:0:0:1`,
+--- `::ffff:127.0.0.1`). Where `browser`, it is also `localhost` and a
+--- name under `.localhost`, as a browser counts them (it never asks DNS
+--- for them): for a URL a browser goes to, a redirect or an origin. A
+--- URL this program fetches itself leaves `browser` off, as a name could
+--- be resolved anywhere. The one rule of login, OAuth and passkey code.
+---
+---     assert(Url.secure(assert(Url.parse("http://127.0.0.1:8080/cb"))))
+---     assert(not Url.secure(assert(Url.parse("http://localhost/cb"))))
+---     assert(Url.secure(assert(Url.parse("http://localhost/cb")), true))
+--- @param parts Parts The URL's parts, from [`Url.parse`]
+--- @param browser boolean | nil Whether `localhost` counts
+--- @return boolean Whether it is https or http to this machine
+function Url.secure(parts: Url.Parts, browser?: boolean): boolean
+  if parts.scheme == "https" then return true end
+  if parts.scheme ~= "http" then return false end
+  local host = parts.host
+  if Ip.loopback(host) then return true end
+  if browser ~= true then return false end
+  local name = (host:gsub("%.$", ""))
+  return name == "localhost" or name:sub(-10) == ".localhost"
+end
+
 --- An absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`,
 --- read into its [`Parts`]: the scheme and host lowercased, an IPv6
 --- host taken out of its brackets, the port a number from 0 to 65535,

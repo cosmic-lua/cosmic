@@ -91,7 +91,9 @@ local refuse <const> = Failure.refuser("oauth")
 
 --- `text`, a value a server sent, as words in a message: quoted, and at most `n` bytes, cut where a
 --- character starts.
-local function clip(text: string, n: integer): string
+---
+---     assert(Oauth.clip("abc", 2) == '"ab"...')
+function Oauth.clip(text: string, n: integer): string
   if #text <= n then return Json.quote(text) end
   local at = n
   while at > 0 do
@@ -125,7 +127,7 @@ end
 --- message: the code `error`, then `description` in brackets, each
 --- quoted and cut short, as a server wrote them.
 function Oauth.refusal(error_code: string, description?: string): string
-  return clip(error_code, 100) .. (if description ~= nil then " (" .. clip(description, 200) .. ")" else "" end)
+  return Oauth.clip(error_code, 100) .. (if description ~= nil then " (" .. Oauth.clip(description, 200) .. ")" else "" end)
 end
 
 --- Posts `form` to the token endpoint `url`, form-encoded, with the

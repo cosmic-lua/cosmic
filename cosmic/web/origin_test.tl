@@ -61,3 +61,21 @@ local function test_the_origin_of_a_request_is_its_scheme_and_host()
   assert(seen[1] == "http://app.example:8080" and seen[2] == "https://app.example" and seen[3] == "http://my_app:8080",
     table.concat(seen, ","))
 end
+
+local function test_a_list_of_origins_is_a_set_in_one_spelling()
+  local set = Origin.set({ "HTTPS://App.example.com:443", "http://[::1]:8080" }, "origins")
+  assert(set["https://app.example.com"] == true and set["http://[::1]:8080"] == true and set["*"] == nil)
+  local with = Origin.set({ "null", "*" }, "allow_origins", { null = true, any = true })
+  assert(with["null"] == true and with["*"] == true)
+  local none = Origin.set(nil, "origins")
+  assert(next(none) == nil)
+end
+
+local function test_a_list_of_origins_refuses_what_it_does_not_take()
+  local cases: {{string}} = { { "https://example.com/path" }, { "null" }, { "*" }, { "ftp://example.com" } }
+  for _, list in ipairs(cases) do
+    local ok, why = pcall(Origin.set, list, "x: origins")
+    assert(not ok and tostring(why):find("x: origins: ", 1, true) ~= nil, tostring(why))
+    assert(tostring(why):find("is not an http or https origin", 1, true) ~= nil, tostring(why))
+  end
+end
