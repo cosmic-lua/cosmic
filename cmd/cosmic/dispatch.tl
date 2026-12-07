@@ -14,7 +14,6 @@
 local exit_status = require("build.exit_status")
 local help_source = require("build.help_source")
 local logger = require("build.logger")
-local type Doc = require("cosmic.doc")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local type flags = require("cosmic.flags")
 local type tree_type = require("build.tree")
@@ -27,305 +26,6 @@ local log = logger.log
 -- none of what the verbs and their help read (build/dispatch_tool_test.tl
 -- holds `-e` to that). Only `cosmic help` of a verb loads its spec, and
 -- `cosmic help exit` loads them all.
-
---- The verbs spelled as options, by that spelling.
-local as_option: {string:string} = {
-  ["--standalone"] = "standalone",
-  ["-e"] = "eval",
-  ["--version"] = "version",
-}
-
---- How `cosmic help` names `verb` on its page's usage line: `cosmic`
---- and the word the verb is typed as, or `cosmic` alone for a file run.
-local function typed_name(verb: string): string
-  if verb == "run" then
-    return "cosmic"
-  end
-  for spelled, name in pairs(as_option) do
-    if name == verb then return "cosmic " .. spelled end
-  end
-  return "cosmic " .. verb
-end
-
---- The width Flags.help wraps a verb's options and examples to.
-local page_width <const> = 80
-
---- The width `cosmic help` wraps prose to: the prose it generates, and
---- each verb's own text, laid out again ([`cmd.cosmic.reflow`]).
-local help_width <const> = 70
-
---- The full text of each verb's `cosmic help <verb>`, generated from
---- the overview of the verb's own module ([`cmd.cosmic.help.run`],
---- [`cmd.cosmic.help.test`], ...) so this wording is never a second,
---- hand-kept copy of what `cosmic docs build` (or any verb
---- [`cmd.cosmic.cli.order`] names) already says.
---- Falls back to naming the lookup that failed, rather than silently
---- dropping a verb from its own help, if a verb module's database row
---- is ever missing.
---- @param verbs the verbs to print
---- @return each verb's text, by verb
-local function verb_help(verbs: {string}, binary_only?: boolean): {string: string}
-  local Cli = require("cmd.cosmic.cli")
-  local docs = require("build.docs")
-  local link_text = require("cosmic.internal.link_text")
-  local sources: docs.Sources
-  if binary_only == true then
-    local handles = require("cosmic.store").databases()
-    local public: mut {boolean} = {}
-    for i = 1, #handles do
-      public[i] = true
-    end
-    sources = { handles = handles, public = public, opened = {} }
-  else
-    sources = docs.databases()
-  end
-  local view, view_trouble = docs.view(sources.handles, sources.public)
-  local out: mut {string: string} = {}
-  if view == nil then
-    for _, verb in ipairs(verbs) do
-      out[verb] = "(cmd.cosmic.help." .. verb .. ": " .. view_trouble .. ")\n"
-    end
-    return out
-  end
-  local names: mut {string} = {}
-  for _, verb in ipairs(verbs) do
-    names[#names + 1] = "cmd.cosmic.help." .. verb
-  end
-  local found, trouble = require("cosmic.doc").named_all(view, names)
-  for _, verb in ipairs(verbs) do
-    local module = "cmd.cosmic.help." .. verb
-    local text: string? = nil
-    if found ~= nil then
-      for _, entry in ipairs(found) do
-        if entry.module == module and entry.symbol == "" then
-          -- Each verb's text is laid out at help_width, whatever its source's breaks.
-          text = require("cmd.cosmic.reflow").text(link_text.unlinked(entry.text), help_width)
-          break
-        end
-      end
-    end
-    local lines: mut {string} = {}
-    if found == nil then
-      lines[#lines + 1] = "(" .. module .. ": " .. tostring(trouble) .. ")"
-    elseif text == nil then
-      lines[#lines + 1] = "(" .. module .. ": not found)"
-    else
-      local command = Cli.verbs[verb]
-      if command ~= nil then
-        lines[#lines + 1] = require("cosmic.flags").help(command, typed_name(verb), page_width)
-        lines[#lines + 1] = ""
-      end
-      lines[#lines + 1] = text
-    end
-    lines[#lines + 1] = ""
-    out[verb] = table.concat(lines, "\n")
-  end
-  return out
-end
-
---- What follows the list of bare verbs in the paragraph that names them,
---- before the sentence each bare verb's spec gives for its exit codes.
-local help_exit = "exits 0 when it passed; 1 when it failed; 2 when its command line was refused -- an option, an argument or a verb it does not know; 3 when the tool is older than the tree and did not rebuild itself (`COSMIC_AUTO_BOOT=0`, or a boot that failed); 4 when `test` or `build` found that the tree, or a module a named run needs, did not compile -- the checker refused it, or it does not parse -- even when tests failed too, since they ran on a tree that is not whole; a failing test alone is 1, as is a line-coverage floor `test --min` or `--min-file` was given and the run did not meet, as is a failure to read, stage or write (a database, a file). Exit 5 is a run that could not do what was asked: a file it could not read or write, input data it refused, or a request that failed; the verbs whose sentences below name it give it. Its stdout is its result alone. Its stderr says what went wrong, and a run that passed ends there in a summary of how it went, `fix: 3 Teal files, 0 fixed, 12 ms`. `test`'s summary is its result instead, last on stdout once its tests ran, whether they passed or not: `test: 9 tests passed in 2 modules; ...` or `test: 2 of 9 tests failed, ...` (a floor not met adds `; coverage floor not met: ...` to either)."
-
---- What `cosmic help exit` says of what is not a verb.
-local help_programs = "A file run, `--standalone` and `-e` are not verbs of that kind: each prints only what its program prints and exits with what it returns, or 4 when the file, or a module it requires, did not compile (a program that returns 4 itself reads the same). `--version` is not one either: it prints its one line."
-
---- `a`, `b` and `c`: the words in backticks, the last after "and".
-local function listed(names: {string}): string
-  local quoted: mut {string} = {}
-  for _, name in ipairs(names) do
-    quoted[#quoted + 1] = "`" .. name .. "`"
-  end
-  if #quoted < 2 then
-    return table.concat(quoted)
-  end
-  local last = assert(table.remove(quoted))
-  return table.concat(quoted, ", ") .. " and " .. last
-end
-
---- `text` broken into lines of at most `width` characters at its spaces
---- ([`cmd.cosmic.reflow`]' `wrapped`), required here: `-e` loads dispatch
---- and none of help.
-local function wrapped(text: string, width: integer): string
-  return require("cmd.cosmic.reflow").wrapped(text, width)
-end
-
---- The columns a line of the index may reach. A usage too wide to
---- leave room for its summary takes a line of its own, with the summary
---- under it.
-local index_width <const> = 80
-
---- What `cosmic help fix` says of how it lays a file out, after the
---- options: the design of the formatter, which no other verb's help
---- needs.
-local fix_layout = [[
-Each line is decided from the parsed tree, not from adjacent tokens:
-every keyword, operator, bracket and the spacing around it, so `local
-x <const> = 5` cannot come back as `local x < const > = 5`. Lines keep
-the breaks they had and are never rewrapped; type syntax keeps its
-original bytes. Nothing is written until the result parses again to
-the same tree, comments included.
-
-Two columns of indentation per block apply to lines that open
-something: a statement or a block's closing keyword. A line that
-continues one keeps its column, moved with its statement, as do table
-entries spread over several lines, a comment on a line of its own,
-and the body of a record or enum, which is copied as read. Lining
-those up is the author's judgement, not the tool's.]]
-
---- What each verb's own text says of its command line, after its
---- options: what it takes and how it ends, from the verb's spec
---- (cmd/cosmic/verb_spec.tl) and wrapped here.
---- @param verb the verb's name
---- @param spec the verb's spec, or nil for a verb that has none (a file
----   run, `--standalone`, `-e`, `--version`)
-local function spec_notes(verb: string, spec: verb_spec.Spec?): string
-  if spec == nil then
-    return wrapped("Prints only what its program prints, and exits with what it returns, " ..
-        "as `cosmic help exit` says.", help_width)
-  end
-  local paragraphs: mut {string} = {}
-  if verb == "fix" then
-    paragraphs[1] = fix_layout
-  end
-  paragraphs[#paragraphs + 1] = wrapped("Takes " .. spec.takes .. ".", help_width)
-  local exits = spec.exits
-  if exits ~= nil then
-    paragraphs[#paragraphs + 1] = wrapped(exits, help_width)
-  elseif verb == "test" then
-    paragraphs[#paragraphs + 1] = wrapped("Once its tests ran, ends its stdout in their summary, " ..
-        "`test: 9 tests passed in 2 modules; ...` or `test: 2 of 9 tests failed, ...`, and exits " ..
-        "as `cosmic help exit` says.", help_width)
-  elseif spec.summarizes_failure == true then
-    paragraphs[#paragraphs + 1] = wrapped("Ends a run with a summary on stderr, `" .. verb ..
-        ": ...`, whether it passed or failed, and exits as `cosmic help exit` says.", help_width)
-  else
-    paragraphs[#paragraphs + 1] = wrapped("Ends a run that passed with a summary on stderr, `" ..
-        verb .. ": ...`, and exits as `cosmic help exit` says.", help_width)
-  end
-  return table.concat(paragraphs, "\n\n")
-end
-
---- The text of `cosmic help exit`: the exit codes and summary the verbs
---- share, then how each bare verb exits.
---- @param specs every verb's spec, in help's order
-local function exit_help(specs: {verb_spec.Spec}): string
-  local bare: mut {string} = {}
-  local failing: mut {string} = {}
-  local sentences: mut {string} = {}
-  for _, spec in ipairs(specs) do
-    if spec.bare then
-      bare[#bare + 1] = spec.name
-      sentences[#sentences + 1] = spec.exits or ""
-    end
-    if spec.summarizes_failure == true then
-      failing[#failing + 1] = spec.name
-    end
-  end
-  return wrapped("Every verb but " .. listed(bare) .. " " .. help_exit .. " " ..
-      listed(failing) .. " end a failed run in one too: what it found nothing of, or what is left " ..
-      "to fix. " ..
-      help_programs .. " " .. table.concat(sentences, " "), help_width) .. "\n"
-end
-
---- `help` is dispatch's own spec (below): [`spec_for`] and `help` read it, so
---- it is declared here and set once `help` exists.
-local help_spec: verb_spec.Spec?
-
---- The spec `help` reads for `verb`: its own for `help`, else the verb's
---- from its module alone ([`verb_list.find`]), or nil for a verb with
---- none (`run`, `standalone`, `eval`, `version`). Loading no other verb's
---- module keeps `cosmic help <verb>` and `cosmic <verb> --help` from
---- paying for every verb's requires.
-local function spec_for(verb: string): verb_spec.Spec?
-  if verb == "help" then return help_spec end
-  return require("cmd.cosmic.verb_list").find(verb)
-end
-
---- The text of `cosmic help <verb>`: the verb's docs, its options, then
---- what its spec says of its command line.
---- @param spec the verb's spec ([`spec_for`])
---- @param docs the verb's own text if already read ([`verb_help`])
-local function verb_text(verb: string, spec: verb_spec.Spec?, docs?: string): string
-  local text = docs or verb_help({ verb })[verb]
-  assert(text, "verb_help answers each verb it is asked")
-  return text .. "\n" .. spec_notes(verb, spec)
-end
-
---- What a refusal of the mistyped verb `word` ends with when any of
---- `verbs` is near it by [`Flags.nearest`]'s rule, as [`cosmic.flags`]
---- ends its own: "; did you mean test?". "" when none is.
-local function meant(word: string, verbs: {string}): string
-  local found = require("cosmic.flags").nearest(word, verbs)
-  if #found == 0 then
-    return ""
-  elseif #found == 1 then
-    return "; did you mean " .. found[1] .. "?"
-  end
-  return "; did you mean one of " .. table.concat(found, ", ") .. "?"
-end
-
---- The index `cosmic help` prints: what `cosmic` is, the guides to
---- start from, each verb's usage and purpose in the sections
---- [`cmd.cosmic.cli.groups`] names, and where to read more. It is the help
---- [`Flags.dispatch`] writes of a program whose commands are the verbs,
---- each listed as it is typed: a file run by the file, and
---- `--standalone`, `-e` and `--version` by their spelling.
-local function index_help(): string
-  local Cli = require("cmd.cosmic.cli")
-  local Flags = require("cosmic.flags")
-  local titles: mut {string} = {}
-  local order: mut {string} = {}
-  local group_of: mut {string: string} = {}
-  for _, group in ipairs(Cli.groups) do
-    local title = assert(group[1], "a group of Cli.groups opens with its title")
-    titles[#titles + 1] = title
-    for slot, verb in ipairs(group) do
-      if slot > 1 then
-        order[#order + 1] = verb
-        group_of[verb] = title
-      end
-    end
-  end
-  local typed: mut {string: string} = { run = "" }
-  for spelled, name in pairs(as_option) do
-    typed[name] = spelled
-  end
-  local commands: mut {string: Flags.Command} = {}
-  for _, verb in ipairs(order) do
-    local command = assert(Cli.verbs[verb], "a grouped verb is one of Cli.verbs")
-    commands[verb] = { spec = command.spec, about = assert(command.about), usage = command.usage,
-      group = group_of[verb], typed = typed[verb] }
-  end
-  local index = assert(Flags.dispatch({ "--help" }, 1, commands, "cosmic", {
-    groups = titles, order = order, usages = true, width = index_width,
-    before = table.concat({
-      "cosmic -- a runtime for self-contained command-line software",
-      "",
-      "cosmic runs Teal programs with a standard library that needs",
-      "nothing installed, and builds them into single executables. Its",
-      "verbs run code, work on a project, do quick jobs at the shell, and",
-      "look things up.",
-      "",
-      "Start here: `cosmic docs quickstart` tours the standard library, and",
-      "`cosmic docs project` builds a project with a module, tests, an",
-      "example, a record with methods and a program with commands.",
-    }, "\n"),
-    after = table.concat({
-      "More:",
-      "  cosmic help <verb>       a verb's full text, with its options",
-      "  cosmic help exit         exit codes and summaries",
-      "  cosmic docs              every module of the standard library",
-      "  cosmic docs <module>     a module, or a symbol such as Fs.read",
-      "  cosmic - [args]          run the Teal that standard input holds",
-      "  - for a file             standard input or output, where help says so",
-      "",
-      "Lua's io, os and debug are absent (print stays): `cosmic docs",
-      "cosmic.removed` names what replaces each.",
-    }, "\n"),
-  }))
-  return index.help .. "\n"
-end
 
 --- `command` as [`line_refusal`] hands it over: its options, usage and subcommands, each with a `run` that does
 --- nothing.
@@ -729,153 +429,13 @@ local function run_alone(file: string, argv: {string}): integer?
   return standalone.run(shifted, nil, name)
 end
 
---- The ending of each refusal of `help`'s own line, as Flags.dispatch ends every other verb's.
-local help_usage <const> = "; usage: cosmic help [verb | exit | <verb> <subcommand>...]"
-
---- `cosmic help [verb | exit]`: the index, or one verb's full text, or the
---- exit codes, with no summary after it.
---- @param asked the verb `cosmic <verb> --help` asked about, or nil to
----   read the words after `help` itself
---- @param asked_subs the words of the verb's subcommand `cosmic <verb> <sub>... --help` asked about, if any
-local function help(argv: {string}, asked: string?, asked_subs?: {string}): integer
-  local Cli = require("cmd.cosmic.cli")
-  local verb_list = require("cmd.cosmic.verb_list")
-  -- Cache maintenance must remain usable when this directory's candidate
-  -- cannot build. Its help comes from this binary too, without opening a
-  -- candidate database or passing through the stale-tool guard.
-  if (asked == "cache" and #(asked_subs or {}) == 0) or (asked == nil and argv[2] == "cache" and argv[3] == nil) then
-    local spec = assert(verb_list.find("cache"))
-    log:say(verb_text("cache", spec, verb_help({ "cache" }, true).cache) .. "\n") -- checked: map_field
-    return 0
-  end
-  -- The staleness guard `test` applies: a fingerprint compare when the
-  -- tool is fresh. A verb's help reads build.docs, so an edit to it must
-  -- rebuild. A cache subcommand's help is this binary's alone, as above.
-  local cache_asked = asked == "cache" or (asked == nil and argv[2] == "cache")
-  local code = if cache_asked then nil else require("cmd.cosmic.stale").exit(argv, true) end
-  if code ~= nil then
-    return code
-  end
-  local words: mut {string} = {}
-  if asked ~= nil then words[#words + 1] = asked end
-  if asked ~= nil then
-    for _, word in ipairs(asked_subs or {}) do
-      words[#words + 1] = word
-    end
-  end
-  if asked == nil then
-    local line = argv
-    local second = argv[2]
-    local spelled = if second ~= nil then as_option[second] else nil end
-    if spelled ~= nil then
-      -- A verb spelled as an option (`cosmic --standalone <file>`,
-      -- `cosmic -e <chunk>`) is asked about by either spelling.
-      local spelled_line: mut {string} = {}
-      for slot, word in ipairs(argv) do
-        spelled_line[#spelled_line + 1] = if slot == 2 then spelled else word end
-      end
-      line = spelled_line
-    end
-    local parsed, parse_trouble = require("cosmic.flags").parse(line, 2, { ["--help"] = { about = "the index" }, ["-h"] = { about = "the index" } })
-    if parsed == nil then
-      log:complain("help: " .. parse_trouble .. help_usage)
-      return 2
-    end
-    words = parsed.words
-  end
-  local requested = words[1]
-  local asked_verb = if requested ~= nil then Cli.verbs[requested] else nil end
-  local subcommands = if asked_verb ~= nil then asked_verb.subcommands else nil end
-  if #words >= 2 and requested ~= nil and subcommands ~= nil then
-    -- `cosmic help time add`, `cosmic help tailscale file get`: the subcommand's own help, as cosmic.flags
-    -- writes it.
-    local level: {string:flags.Command} = subcommands
-    local named = typed_name(requested)
-    local sub: flags.Command = assert(asked_verb)
-    for slot = 2, #words do
-      local word = assert(words[slot])
-      local found = level[word]
-      if found == nil then
-        local names: mut {string} = {}
-        for name in pairs(level) do
-          names[#names + 1] = name
-        end
-        log:complain("help: " .. named .. " has no command " .. word .. meant(word, names) .. help_usage)
-        return 2
-      end
-      -- A subcommand typed by no word is called as its parent alone.
-      sub, named = found, if found.typed == "" then named else named .. " " .. word end
-      local deeper = found.subcommands
-      if deeper == nil and slot < #words then
-        log:complain("help: " .. named .. " has no commands of its own, so not " .. assert(words[slot + 1]) .. help_usage)
-        return 2
-      end
-      level = deeper or {}
-    end
-    log:say(require("cosmic.flags").help(sub, named, page_width) .. "\n")
-    return 0
-  end
-  if #words > 1 then
-    log:complain("help: one verb at a time, not " .. tostring(#words) .. help_usage)
-    return 2
-  end
-  if #words == 1 and requested ~= nil then
-    local known = requested == "exit"
-    for _, verb in ipairs(Cli.order) do
-      if verb == requested then
-        known = true
-        break
-      end
-    end
-    if not known then
-      local topics: mut {string} = { "exit" }
-      for _, verb in ipairs(Cli.order) do
-        topics[#topics + 1] = verb
-      end
-      log:complain("help: no such verb: " .. requested .. meant(requested, topics) .. help_usage)
-      return 2
-    end
-    local own_help = assert(help_spec, "help's spec is set before a verb is dispatched")
-    if requested == "exit" then
-      local specs = verb_list.specs()
-      specs[#specs + 1] = own_help
-      log:say(exit_help(specs))
-    else
-      log:say(verb_text(requested, spec_for(requested)) .. "\n")
-    end
-    return 0
-  end
-  log:say(index_help())
-  return 0
-end
-
-help_spec = {
-  name = "help",
-  guide = "none: the verb that describes the others, itself described by `cosmic help help`",
-  tests = { "cmd.cosmic.verbs_store_test" },
-  run = function(argv: {string}): integer
-    return help(argv, nil)
-  end,
-  -- Its output is the text asked for, and nothing after it: a summary would be one more line to read past.
-  bare = true,
-  exits = "`help` prints the text asked for and nothing after; it exits 0 when it did, 2 when it refuses its " ..
-    "command line or does not know the verb or topic, and 3 when the tool is older than the tree and did not " ..
-    "rebuild itself.",
-  reads = true,
-  recheck_on_refusal = false,
-  takes = "a verb, or `exit`",
-}
-
 --- The spec of the verb a command line's first word names, loading the
 --- module of that verb alone, or nil for a word that names none. A bare
 --- verb ([`Spec.bare`]) prints no summary, its output being data:
 --- cmd/cosmic/json.tl says why.
 local function spec_of(word: string): verb_spec.Spec?
-  local verb_list = require("cmd.cosmic.verb_list")
-  if word == "help" then
-    return help_spec
-  end
-  local found = verb_list.find(word)
+  if word == "help" then return require("cmd.cosmic.help").spec end
+  local found = require("cmd.cosmic.verb_list").find(word)
   if found ~= nil and found.fresh == true then
     local inner = found.run
     local reads = found.reads == true
@@ -905,46 +465,11 @@ end
 local record Dispatch
 end
 
---- Every text `cosmic help` prints, by what asks for it: `""` is the
---- index, `exit` its page, and each verb of [`cmd.cosmic.cli.order`] its own,
---- so a check reads what a user reads.
-local function help_texts(): {string: string}
-  local Cli = require("cmd.cosmic.cli")
-  local verb_list = require("cmd.cosmic.verb_list")
-  local specs = verb_list.specs()
-  local own_help = assert(help_spec, "help's spec is set before a verb is dispatched")
-  specs[#specs + 1] = own_help
-  local out: mut {string: string} = { [""] = index_help(), exit = exit_help(specs) }
-  local texts = verb_help(Cli.order)
-  for _, verb in ipairs(Cli.order) do
-    out[verb] = verb_text(verb, spec_for(verb), texts[verb])
-  end
-  return out
-end
+help_source.provide(function(): {string: string} return require("cmd.cosmic.help").texts() end)
 
-help_source.provide(help_texts)
-
---- The verbs as build/ reads them ([`build.help_source`]): in the order help prints them, and each as a command of
---- a docs view, documented by its module's overview ([`cmd.cosmic.help.test`]), with its options as data (a `spec` of
---- [`cmd.cosmic.cli.verbs`]), shown and searched as the binary doing the lookup has them.
-local function tool_verbs(): help_source.Verbs
-  local Cli = require("cmd.cosmic.cli")
-  local Flags = require("cosmic.flags")
-  local names: mut {string} = {}
-  for verb in pairs(Cli.verbs) do
-    names[#names + 1] = verb
-  end
-  table.sort(names)
-  local commands: mut {Doc.Command} = {}
-  for _, verb in ipairs(names) do
-    local spec = assert(Cli.verbs[verb]).spec
-    local options = if spec ~= nil then Flags.options(spec) else nil end
-    commands[#commands + 1] = { name = verb, module = "cmd.cosmic.help." .. verb, symbol = "", options = options }
-  end
-  return { order = Cli.order, commands = commands }
-end
-
-help_source.provide_verbs(tool_verbs)
+help_source.provide_verbs(function(): help_source.Verbs
+  return require("cmd.cosmic.help").verbs()
+end)
 
 --- Loads [`cosmic.removed`], which [`build.removed_fix`] reads from `package.loaded` and requires by no name: the catalog
 --- decides only what an error says, so it is no part of the compiler's identity, and this module is outside it. Where the
@@ -1183,12 +708,12 @@ function Dispatch.main(argv: {string}): integer
       slot = slot + 1
     end
     typed_by_name = false
-    local own_spec = assert(help_spec, "help's spec is set before a verb is dispatched")
+    local own_spec = require("cmd.cosmic.help").spec
     verb = "help"
     chosen = {
       name = "help",
       run = function(line: {string}): integer
-        return help(line, asked, asked_subs)
+        return require("cmd.cosmic.help").page(line, asked, asked_subs)
       end,
       bare = own_spec.bare,
       reads = own_spec.reads,
@@ -1272,10 +797,10 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
     local spelled: mut {string} = { "--help" }
-    for option in pairs(as_option) do
+    for option in pairs(require("cmd.cosmic.help").as_option) do
       spelled[#spelled + 1] = option
     end
-    log:complain("no such option: " .. verb .. meant(verb, spelled))
+    log:complain("no such option: " .. verb .. require("cmd.cosmic.help").meant(verb, spelled))
     log:complain("`cosmic help` is the whole discovery surface")
     return 2
   end
@@ -1292,7 +817,8 @@ function Dispatch.main(argv: {string}): integer
       for _, known in ipairs(require("cmd.cosmic.cli").order) do
         if untyped[known] == nil then typed[#typed + 1] = known end
       end
-      log:complain("no such verb or file: " .. verb .. meant(verb, typed) .. "; see `cosmic help`")
+      log:complain("no such verb or file: " .. verb .. require("cmd.cosmic.help").meant(verb, typed) ..
+          "; see `cosmic help`")
       return 2
     end
   end
