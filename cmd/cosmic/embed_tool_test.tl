@@ -6,7 +6,7 @@
 --- executable's database is joined from this program's own
 --- ([`embed.database`] reads [`Store.databases()`], every `cosmic.*`
 --- module's rows), which the store a worker without it is given does not
---- hold. What writes no executable is in `embed_test.tl`.
+--- hold. The verb's command line is here too; what writes no executable is in `embed_test.tl`.
 
 local Child = require("cosmic.child")
 local Doc = require("cosmic.doc")
@@ -19,6 +19,8 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("build.artifact")
 local embed = require("build.embed")
+local tree = require("build.tree")
+local build_verb = require("cmd.cosmic.build")
 local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
 local source_run = require("cosmic.internal.source_run")
@@ -823,8 +825,34 @@ local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
   assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
   assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
   assert(packed({ "pack", tmp .. "/plain", "--rebase" }) == 2, "needs -o")
-  assert(embed.run({ "build", "--host", "--from", tmp .. "/plain", "--out", tmp .. "/o" }, tmp) == 2, "moved to pack")
+  assert(build_verb.run({ "build", "--host", "--from", tmp .. "/plain", "--out", tmp .. "/o" }, tmp) == 2, "moved to pack")
   assert(Fs.read(tmp .. "/plain") == "not a program" and not assert(Fs.status(tmp .. "/o")).exists)
+end
+
+--- The verb in cosmic's own tree gives the tool and builds no program: `--out` gets the copy, and what
+--- chooses among a project's programs (`--host`, `--roots`, a path) is refused as a command line, writing nothing.
+local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/cmd/hello"))
+  assert(Fs.write(root .. "/cmd/hello/main.tl", "return function(): integer return 0 end\n"))
+  local tool = support.build_dir(root) .. "/bin/cosmic"
+  assert(Fs.mkdirs(Fs.dirname(tool)))
+  assert(Fs.write(tool, "#!/bin/sh\necho the tool\n", 0x1ed))
+  local own = assert(tree.built_from(root))
+  for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "cmd/hello" } }) do
+    local argv = { "build", "--out", tmp .. "/refused" }
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+    assert(build_verb.run(argv, root, own) == 2, table.concat(words, " ") .. " was taken")
+  end
+  assert(not assert(Fs.status(tmp .. "/refused")).exists, "a refused command line wrote a copy")
+  assert(build_verb.run({ "build", "--out", tmp .. "/dist" }, root, own) == 0)
+  assert(assert(Fs.read(tmp .. "/dist/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
+  assert(not assert(Fs.status(support.build_dir(root) .. "/bin/hello")).exists, "a program of the tree was built")
+  assert(Fs.remove(tool))
+  assert(build_verb.run({ "build" }, root, own) == 1, "a tree with no tool answered for one")
 end
 
 --- A host program runs without checking its own core's digest, but the

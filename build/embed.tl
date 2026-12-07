@@ -26,10 +26,8 @@
 --- ([`embed.tree_tool`]).
 
 local build_paths = require("build.paths")
-local Verb = require("cmd.cosmic.help.build")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
-local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
@@ -43,7 +41,6 @@ local type Ast = require("lang.ast")
 local SyntaxNode = require("build.syntax_node")
 local importer = require("build.importer")
 local rebuild_lock = require("build.rebuild_lock")
-local exit_status = require("build.exit_status")
 local shared_compiles = require("build.shared_compiles")
 local narrow = require("build.narrow")
 local schema = require("build.schema")
@@ -51,16 +48,11 @@ local tree = require("build.tree")
 local work = require("build.work")
 local writer = require("build.writer")
 
-local logger = require("build.logger")
-local log = logger.log
 local bind = require("build.bind")
 -- Declares what text this module reads ([`build.code_walk`]'s `markers`): all.
 local _ = require("build.reads.all")
 
 local record embed
-  --- Runs `cosmic build` on its arguments and returns its exit status ([`cmd/cosmic/build.tl`] registers it).
-  run: function(argv: {string}, at?: string, carried?: string): integer
-
   --- What [`embed.tree`] tells of a build beyond the programs it wrote.
   record Report
     --- One line per program the build did not make, saying why, with the first line of each diagnostic that holds it out.
@@ -1188,35 +1180,6 @@ function embed.tree(root: string, host?: boolean, under?: {string},
   return names, ""
 end
 
---- The directory `--out` names, as an absolute path under `root` when it is relative; or nil and why it will not do: a
---- path that is a file, or one below a file, so that it could never be made. It is not made here: the build makes it
---- when it first writes an executable to it, so that a build that writes none leaves no empty directory.
-local function out_directory(root: string, given: string): string?, string
-  local path = if given:sub(1, 1) == "/" then given else root .. "/" .. given end
-  path = path:gsub("/+$", "")
-  if path == "" then path = "/" end
-  -- The nearest part of the path that exists decides: a directory, it can hold the rest; anything else cannot.
-  local near = path
-  while true do
-    local there_status, there_trouble = Fs.status(near)
-    if there_status == nil then return nil, "--out " .. given .. ": " .. tostring(there_trouble) end
-    local there = there_status.exists
-    if there then break end
-    local parent = near:match("^(.*)/[^/]+$")
-    if parent == nil or parent == "" then near = "/" else near = parent end
-    if near == "/" then break end
-  end
-  local directory_status, _ = Fs.status(near)
-  local directory = directory_status ~= nil and directory_status.is_dir
-  if directory ~= true then
-    if near == path then
-      return nil, "--out " .. given .. " is not a directory: it takes the directory to write the executables to"
-    end
-    return nil, "--out " .. given .. " cannot be created: " .. near .. " is not a directory"
-  end
-  return path, ""
-end
-
 --- The tool of cosmic's own tree at `root`, as a boot or a rebuild last wrote it in the tree's build directory
 --- ([`build.paths`]): its path, once it is also written to `out/cosmic` where `out` is given. That copy is in no
 --- checkout's build directory, so it is held to no tree ([`tree.own_tool`]): it runs a project as a release does,
@@ -1240,134 +1203,6 @@ function embed.tree_tool(root: string, out?: string): string?, string
     if not copied then return nil, tostring(copy_trouble) end
   end
   return tool, ""
-end
-
---- `cosmic build [--out dir]` in cosmic's own tree, whose one program is the tool itself: prints the tool's path
---- once the tool is as new as the tree, a stale one having rebuilt itself and run the line again
---- ([`reboot.stale_exit`]). A boot chose which cores the tool carries, so `--host`, `--roots` and paths, which
---- choose among a project's programs and how each is made, are refused.
-local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: string?, started: integer): integer
-  if parsed.set["--host"] == true or parsed.values["--arch"] ~= nil or parsed.values["--roots"] ~= nil or
-      #parsed.words > 0 then
-    log:complain("build: this is cosmic's own tree, whose program is the tool bin/zig build boot builds: " ..
-        "it takes --out alone")
-    return 2
-  end
-  local code = require("build.reboot").stale_exit(argv, false, root)
-  if code ~= nil then return code end
-  local tool, trouble = embed.tree_tool(root, out)
-  if tool == nil then
-    log:complain("build: " .. trouble)
-    return 1
-  end
-  log:say(tool)
-  -- What the running tool carries is what the file holds: the file is the tool that runs.
-  local prefix, _ = artifact.trusted_prefix()
-  local cores = if prefix ~= nil and artifact.host_only(prefix) then
-    " (this host's core alone: bin/zig build boot -Dboot-cores=all builds every core)" else "" end
-  local _, _ = logger.summary("build", tool .. cores .. (if out ~= nil then " and " .. out .. "/cosmic" else "" end) ..
-      ", " .. clock.took(started))
-  return 0
-end
-
---- `cosmic build [--host] [--roots minimal|mozilla] [--out dir] [path...]`: the tree in the working directory,
---- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
---- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
---- wrote on stdout, a path per line, for a caller to run; its summary on
---- stderr names them again, or says why nothing was written. A file the checker refuses, a test
---- among them, does not keep the programs that do not need it from being written: they are, the
---- refusals and the programs not made are named, the earlier executable of each such program is removed
---- (it would run old code), and the exit status is [`exit_status.uncompiled`]. In cosmic's own tree it prints
---- the tool ([`run_own`]).
---- @param at the tree's root, the working directory by default
---- @param carried the `built_from` the tool carries, as [`tree.standing`] takes it
-function embed.run(argv: {string}, at?: string, carried?: string): integer
-  local started = Clock.monotonic_ns()
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    log:complain("build: " .. parse_trouble)
-    return 2
-  end
-  local arch = parsed.values["--arch"]
-  local host = parsed.set["--host"] == true or arch ~= nil
-  local roots = parsed.values["--roots"]
-  if roots ~= nil and roots ~= "minimal" and roots ~= "mozilla" then
-    log:complain("build: --roots takes minimal or mozilla, not " .. roots:sub(1, 40))
-    return 2
-  end
-  local root, root_trouble = Fs.absolute(at or ".")
-  if root == nil then
-    log:complain("build: " .. tostring(root_trouble))
-    return 1
-  end
-  local out: string? = nil
-  local given = parsed.values["--out"]
-  if given ~= nil then
-    local directory, directory_trouble = out_directory(root, given)
-    if directory == nil then
-      log:complain("build: " .. directory_trouble)
-      return 2
-    end
-    out = directory
-  end
-  local standing, standing_trouble = tree.standing(root, carried)
-  if standing == nil then
-    log:complain("build: " .. standing_trouble)
-    return 1
-  end
-  if standing.own then return run_own(argv, root, parsed, out, started) end
-  local outcome: importer.Outcome = { refused = false }
-  local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
-  local names, trouble = embed.tree(root, host, narrow.paths(root, parsed.words), roots, carried, outcome, out,
-    report, arch)
-  -- The refusals are named whatever else happens; a failure to read, stage or write is 1 and outranks them
-  -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
-  local refused = report.refusal ~= ""
-  if names == nil and report.host_only == true then
-    -- Nothing is held here: the build has let go of the tree's lock and its database, and what it compiled is kept
-    -- for the run the boot enters.
-    local booted = embed.portable.every_core(argv)
-    if booted ~= nil then
-      log:complain(booted)
-      return 3
-    end
-  end
-  if names == nil then
-    log:complain("build: " .. trouble)
-    if refused then log:complain(report.refusal) end
-    for _, line in ipairs(report.unbuilt) do
-      log:complain(line)
-    end
-    for _, line in ipairs(report.removed) do
-      log:complain(line)
-    end
-    return if outcome.refused and not refused then exit_status.uncompiled else 1 end
-  end
-  if refused then log:complain(report.refusal) end
-  for _, line in ipairs(report.unbuilt) do
-    log:complain(line)
-  end
-  for _, line in ipairs(report.removed) do
-    log:complain(line)
-  end
-  local outputs: mut {string} = {}
-  local bin = build_paths.resolve(root).bin
-  for _, name in ipairs(names) do
-    log:say(bin .. "/" .. name)
-    outputs[#outputs + 1] = bin .. "/" .. name .. (if arch ~= nil then " (" .. arch .. ")" elseif host then " (host)" else "" end) ..
-      (if out ~= nil then " and " .. out .. "/" .. name else "" end)
-  end
-  if refused then
-    -- A failed run has no `build: ` summary ([`cmd/cosmic/verb_spec.tl`]'s `Spec`'s `summarizes_failure`); it says what it wrote.
-    log:complain("build: not every file compiled: wrote " .. (if #outputs > 0 then table.concat(outputs, ", ") else "no executable" end) ..
-        (if #report.unbuilt > 0 then ", and held out " .. tostring(#report.unbuilt) .. " program(s)" else "" end) ..
-        ", " .. clock.took(started))
-    return exit_status.uncompiled
-  end
-  local wrote = if #outputs > 0 then table.concat(outputs, ", ") else
-    "no executable: no cmd/<name>/main.tl in the tree" end
-  local _, _ = logger.summary("build", wrote .. ", " .. clock.took(started))
-  return 0
 end
 
 return embed
