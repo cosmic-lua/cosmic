@@ -26,9 +26,11 @@
 local Markers = require("build.markers")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 
 local record CeilingsBase
@@ -51,6 +53,9 @@ local record CeilingsBase
     paths: function(Source, base: string): {string: boolean}?
     --- The contents of the files `paths` of the commit `base`, by path; nil where one cannot be read.
     blobs: function(Source, base: string, paths: {string}): {string: string}?
+    --- Which of `paths` the tree at `root` holds as the commit `base` does, the same bytes, by path: what need not be read
+    --- from the commit. A path it cannot tell of is left out, and read.
+    same: function(Source, base: string, root: string, paths: {string}): {string: boolean}
   end
 
   --- What the markers of a tree hold: a file to a code to how many findings its markers hold ([`build.tree_checks.checked`]'s
@@ -180,6 +185,29 @@ local class Live is CeilingsBase.Source
     end
     return out
   end
+
+  function same(self, base: string, root: string, paths: {string}): {string: boolean}
+    local out: mut {string: boolean} = {}
+    local files = self:listing_of(base)
+    if files == nil then return out end
+    for _, path in ipairs(paths) do
+      local entry = files[path]
+      local there, _ = Fs.read(root .. "/" .. path)
+      if entry ~= nil and there ~= nil then
+        -- The blob's name is the hash of its header and bytes, SHA-1 or SHA-256 by the repository's format.
+        local object = "blob " .. tostring(#there) .. "\0" .. there
+        local digest: string? = nil
+        if #entry.oid == 40 then
+          local named, _ = Hash.sha1dc(object)
+          digest = named
+        elseif #entry.oid == 64 then
+          digest = Hash.sha256(object)
+        end
+        if digest ~= nil and Codec.hex(digest) == entry.oid:lower() then out[path] = true end
+      end
+    end
+    return out
+  end
 end
 
 function CeilingsBase.live(root: string): CeilingsBase.Source
@@ -250,6 +278,10 @@ local record Based
   --- The marked lines ([`marked_lines`]) the files held at the base and no longer hold on disk: what moved out of them, or
   --- was fixed, which a new file may carry ([`marks_rise`]).
   gone: {string: integer}
+  --- The files the tree holds as the base does and the run does not hold, read from disk and lexed only to tell whether
+  --- some file held a code at the base, which only the words of a refusal ask ([`marks_rise`]). A narrowed run holds its
+  --- named files alone, so this is most of the tree, and reading and lexing it at the base took seconds.
+  unlexed: {string: boolean}
 end
 
 --- Whether `path` is a file whose markers count: a Teal source outside `vendor/`.
@@ -257,8 +289,19 @@ local function counted(path: string): boolean
   return path:sub(-3) == ".tl" and path:sub(1, 7) ~= "vendor/"
 end
 
+--- Whether `content` mentions a marker's keyword, so may hold a marker.
+local function mentions(content: string, keys: {string}): boolean
+  for _, key in ipairs(keys) do
+    if content:find(key, 1, true) ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
 --- The markers each file holds at `base`, by file and code, read from the commit: the files that mention the keyword,
---- then their blobs. nil and why where the checkout cannot say.
+--- then their blobs. A file the tree at `root` holds as the base does is read from disk, and lexed only where it is held
+--- or a refusal's words ask. nil and why where the checkout cannot say.
 local function base_marks(root: string, base: string, held: CeilingsBase.Held, source: CeilingsBase.Source):
     Based?, string
   local listed = source:paths(base)
@@ -270,28 +313,39 @@ local function base_marks(root: string, base: string, held: CeilingsBase.Held, s
     if counted(path) then names[#names + 1] = path end
   end
   table.sort(names)
-  local contents = source:blobs(base, names)
-  if contents == nil then
-    return nil, "the files at " .. base .. " cannot be read"
-  end
   local keys = Markers.keys()
   local out: mut {string: {string: integer}} = {}
   local gone: mut {string: integer} = {}
+  local unlexed: mut {string: boolean} = {}
+  local same = source:same(base, root, names)
+  local changed: mut {string} = {}
   for _, path in ipairs(names) do
-    local content = assert(contents[path])
-    local mentions = false
-    for _, key in ipairs(keys) do
-      if content:find(key, 1, true) ~= nil then
-        mentions = true
-        break
+    if same[path] ~= true then
+      changed[#changed + 1] = path
+    elseif held[path] == nil then
+      -- Unchanged and not held: it loses nothing, and its count is no file's to compare.
+      unlexed[path] = true
+    else
+      -- A file the change left as it was holds the markers the tree's holds: no lexing for it.
+      local there, _ = Fs.read(root .. "/" .. path)
+      if there ~= nil and mentions(there, keys) then
+        out[path] = held[path]!
       end
     end
-    if mentions then
-      -- A file the change left as it was holds the markers the tree's holds: no lexing for it.
+  end
+  local contents = source:blobs(base, changed)
+  if contents == nil then
+    return nil, "the files at " .. base .. " cannot be read"
+  end
+  for _, path in ipairs(changed) do
+    local content = assert(contents[path])
+    if mentions(content, keys) then
       local there, _ = Fs.read(root .. "/" .. path)
       local mine = held[path]
       if there == content and mine ~= nil then
         out[path] = mine
+      elseif there == content then
+        unlexed[path] = true
       else
         local counts = Markers.counts(content, path)
         if next(counts) ~= nil then
@@ -307,7 +361,7 @@ local function base_marks(root: string, base: string, held: CeilingsBase.Held, s
       end
     end
   end
-  return { counts = out, gone = gone }, ""
+  return { counts = out, gone = gone, unlexed = unlexed }, ""
 end
 
 --- Which of `files` the commit `base` lacks, by name: files that are new since it. nil where the checkout cannot tell, which
@@ -346,11 +400,30 @@ local function marks_rise(root: string, base: string, held: CeilingsBase.Held, s
   end
   table.sort(files)
   -- The codes some file held a marker of at the base, in any stage: a code in none is closed, and its rule has no exceptions.
+  -- Only a refusal's words ask, so the files left unlexed are lexed then, once.
   local anywhere: mut {string: boolean} = {}
-  for _, counts in pairs(was) do
+  local function hold_codes(counts: {string: integer})
     for key in pairs(counts) do
       anywhere[key:match(" (%S+)$") or key] = true
     end
+  end
+  for _, counts in pairs(was) do
+    hold_codes(counts)
+  end
+  local lexed = next(based.unlexed) == nil
+  local function closed(code: string): boolean
+    local bare = code:match(" (%S+)$") or code
+    if anywhere[bare] ~= true and not lexed then
+      lexed = true
+      local keys = Markers.keys()
+      for path in pairs(based.unlexed) do
+        local content, _ = Fs.read(root .. "/" .. path)
+        if content ~= nil and mentions(content, keys) then
+          hold_codes(Markers.counts(content, path))
+        end
+      end
+    end
+    return anywhere[bare] ~= true
   end
   -- What each new file carries, by code: its marked lines that lines the base lost match, drawn in the order of the files.
   local carried: mut {string: mut {string: integer}} = {}
@@ -406,7 +479,7 @@ local function marks_rise(root: string, base: string, held: CeilingsBase.Held, s
         end
         local line = file .. ": " .. tostring(now) .. " of its markers hold " .. code .. " and " .. held_there ..
           "; a marker is never added and a count only falls: fix the finding instead"
-        if anywhere[code:match(" (%S+)$") or code] ~= true then
+        if closed(code) then
           line = file .. ": " .. tostring(now) .. " of its markers hold " .. code .. " and no file held one at the merge base: " ..
             "this rule has no exceptions, so fix the code and write no marker"
         end
@@ -523,6 +596,11 @@ local class Recorded is CeilingsBase.Source
 
   function blobs(self, base: string, paths: {string}): {string: string}?
     return self.inner:blobs(base, paths)
+  end
+
+  -- What the disk holds is read as the files are, and decides only which are read from the base.
+  function same(self, base: string, root: string, paths: {string}): {string: boolean}
+    return self.inner:same(base, root, paths)
   end
 end
 
