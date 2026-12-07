@@ -23,7 +23,7 @@ end
 
 --- The rows of `db`'s `meta` that are stamps, as `key=value` lines.
 local function stamps_of(db: Sqlite.Handle): string
-  local rows = assert(db:rows("SELECT key || '=' || value FROM meta WHERE key LIKE 'stamp%' ORDER BY key"))
+  local rows = assert(db:rows("SELECT key || '=' || value FROM meta WHERE key LIKE 'stamp!_%' ESCAPE '!' ORDER BY key"))
   local lines: mut {string} = {}
   for i, row in ipairs(rows) do
     lines[i] = row:text(1)
@@ -62,5 +62,24 @@ local function test_a_database_without_the_stamping_code_is_not_stamped()
     assert(each:exec("DELETE FROM modules WHERE path = 'build.stamps'"))
   end
   assert(stamps.fill(db, running))
+  assert(stamps_of(db) == "", stamps_of(db))
+end
+
+--- Where both record the stamping code's identity (`stamper`), which is of code text, it decides: the same identity
+--- over sources that differ (an edit to a comment) stamps, and another identity over the same sources does not.
+local function test_the_stamping_codes_identity_decides_where_both_record_it()
+  local function recording(db: Sqlite.Handle, stamper: string): Sqlite.Handle
+    assert(db:run("INSERT INTO meta (key, value) VALUES ('stamper', ?1)", { { text = stamper } }))
+    return db
+  end
+  local db = recording(carrying("1", "2", "3"), "same")
+  assert(stamps.fill(db, recording(carrying("commented", "2", "3"), "same")))
+  assert(Stamp.read(Stamp.of, db) ~= nil, stamps_of(db))
+  db = recording(carrying("1", "2", "3"), "same")
+  assert(stamps.fill(db, recording(carrying("1", "2", "3"), "another")))
+  assert(stamps_of(db) == "", stamps_of(db))
+  -- A binary written before the identity was recorded is held to the sources, as before.
+  db = recording(carrying("1", "2", "3"), "same")
+  assert(stamps.fill(db, carrying("commented", "2", "3")))
   assert(stamps_of(db) == "", stamps_of(db))
 end

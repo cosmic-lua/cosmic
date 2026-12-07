@@ -189,6 +189,19 @@ local function test_the_carried_database_leaves_the_tree_s_tests_out(tmp: string
   assert(writer.carried(tmp .. "/whole.db", tmp .. "/again.db"))
   assert(assert(Fs.read(tmp .. "/carried.db")) == assert(Fs.read(tmp .. "/again.db")),
     "the carried database is a function of the projection")
+  -- A tool that writes its stamps alone ([`writer.restamped`]) over the database it carries lands on the bytes a
+  -- carry with them from the projection writes, as a boot's does: carrying again keeps every row of a carried one.
+  local function finish(db: Sqlite.Handle): boolean, string
+    local ok, why = db:exec("INSERT INTO meta (key, value) VALUES ('stamp_of', 'bound')")
+    if not ok then return false, tostring(why) end
+    return true, ""
+  end
+  assert(writer.carried(tmp .. "/whole.db", tmp .. "/stamped.db", finish))
+  assert(writer.restamped(assert(Fs.read(tmp .. "/carried.db")), tmp .. "/restamped.db", finish))
+  assert(assert(Fs.read(tmp .. "/restamped.db")) == assert(Fs.read(tmp .. "/stamped.db")),
+    "a database stamped alone is not the one a carry with its stamps writes")
+  local left, _ = Fs.status(tmp .. "/restamped.db.unstamped")
+  assert(left == nil or not left.exists, "the copy a restamp works on was left behind")
 
   local function rows(path: string, sql: string): Sqlite.Rows
     local db = assert(Sqlite.open(path))

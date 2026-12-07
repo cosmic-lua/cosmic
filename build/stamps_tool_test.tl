@@ -70,7 +70,7 @@ test_child.register("stamped again", function(args: {string}): integer
   local path = dir .. "/again.db"
   assert(Fs.write(path, parts.database))
   local copy = assert(Sqlite.open(path, { writable = true }))
-  assert(copy:exec("DELETE FROM meta WHERE key LIKE 'stamp%'"))
+  assert(copy:exec("DELETE FROM meta WHERE key LIKE 'stamp!_%' ESCAPE '!'"))
   assert(stamps.fill(copy))
   local again = held(copy)
   assert(copy:close())

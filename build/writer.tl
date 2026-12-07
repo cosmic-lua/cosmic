@@ -937,7 +937,7 @@ local function project(handle: work.Handle,
   if not stored then
     return false, store_trouble
   end
-  local metadata = "('boot_hash', 'image_hash', 'built_from', 'compiler', 'runtime_basis', 'writer')"
+  local metadata = "('boot_hash', 'image_hash', 'built_from', 'compiler', 'runtime_basis', 'writer', 'stamper')"
   local carried, meta_trouble = db:exec(
     "INSERT INTO out.meta (key, value) SELECT key, value FROM meta " ..
       "WHERE key IN " .. metadata)
@@ -1477,8 +1477,9 @@ local carry: {string} = {
 --- and so would everything keyed by its bytes (CI's fixtures, keyed by
 --- the product they run). Nothing needs it from a tool: build.writer
 --- reads it from a projection it wrote, and build.reboot's `replaced`
---- tells a rebuilt tool apart by `boot_hash`, `written_by` and
---- `compiled_by`, one of which every rebuild moves.
+--- tells a rebuilt tool apart by `boot_hash`, `written_by`,
+--- `compiled_by` and the row that binds its stamps, one of which every
+--- rebuild or restamp moves.
 ---
 --- `finish`, where given, is run on the filled database before it is
 --- vacuumed, to add what its caller works out of the rows themselves: a
@@ -1541,6 +1542,27 @@ function writer.carried(whole: string, out: string,
   if not ok then
     return false, trouble
   end
+  return true, ""
+end
+
+--- Writes at `out` the tool's database `database` (its bytes, as [`writer.carried`] wrote it) with `finish` run on it
+--- again: a tool's stamps ([`build.stamps`]'s `fill`), worked out by the code of the tool that carries the database,
+--- where the tool that wrote it ran other stamping code and wrote none. It is [`writer.carried`] of that database, which
+--- holds what [`writer.carried`] keeps and so keeps all of it, so the bytes are the ones [`writer.carried`] writes from
+--- the projection the database came from with `finish` run by this code, as a boot's are. False and why where it
+--- cannot be written.
+function writer.restamped(database: string, out: string,
+                          finish: function(db: Sqlite.Handle): boolean, string): boolean, string
+  local unstamped = out .. ".unstamped"
+  local _, _ = Fs.remove(unstamped)
+  local put, put_trouble = Fs.write(unstamped, database)
+  if not put then
+    local _, _ = Fs.remove(unstamped)
+    return false, tostring(put_trouble)
+  end
+  local ok, trouble = writer.carried(unstamped, out, finish)
+  local _, _ = Fs.remove(unstamped)
+  if not ok then return false, trouble end
   return true, ""
 end
 
