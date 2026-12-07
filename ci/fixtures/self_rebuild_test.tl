@@ -591,7 +591,7 @@ local function apply_fix_marker_edit(tree: string)
   Fixture.write(path, table.concat(lines, "\n") .. "\n")
 end
 
--- Marks `build/test.tl`'s verb with an extra line, as the fix marker does
+-- Marks `cmd/cosmic/test.tl`'s verb with an extra line, as the fix marker does
 -- for `fix`: a `test` the stale tool ran itself would not print it.
 local function apply_test_marker_edit(tree: string)
   local path = tree .. "/" .. TreeMarkers.test_run.path

@@ -116,12 +116,10 @@
 local Child = require("cosmic.child")
 local type Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
-local Verb = require("cmd.cosmic.help.test")
 local Clock = require("cosmic.clock")
 local Coverage = require("cosmic.coverage")
 local Env = require("cosmic.env")
 local Bench = require("cosmic.bench")
-local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local type test_inputs = require("build.test_inputs")
 local build_paths = require("build.paths")
@@ -163,7 +161,6 @@ local host_names = require("build.host_names")
 local host_requires = require("build.host_requires")
 local worker = require("build.test_worker")
 local results = require("build.results")
-local test_against = require("build.test_against")
 local test_key = require("build.test_key")
 local type State = require("build.test_state")
 
@@ -182,9 +179,9 @@ local type Job = State.Job
 local type Unmet = State.Unmet
 
 local record test
-  --- Runs `cosmic test` on its arguments, lets the rebuild lock go, and returns its exit status
-  --- ([`cmd/cosmic/test.tl`] registers it).
-  run: function(argv: {string}): integer
+  --- Runs the tests `options` choose, lets the rebuild lock go, and returns the exit status ([`cmd/cosmic/test.tl`]
+  --- reads the command line into them).
+  run: function(options: Options): integer
   --- How many tests this run ran, and how many it settled from a
   --- verdict that still stood ([`build.test_state`]'s [`Tally`]).
   type Tally = State.Tally
@@ -222,39 +219,50 @@ local record test
     --- The selectors that matched a refused file.
     matched: {string:boolean}
   end
-end
 
---- The variable a test deadline's default is read from, in seconds.
-local timeout_variable <const>: Env.Name = "COSMIC_TEST_TIMEOUT"
---- The variable that says how many times slower than the reference host
---- this one runs a test ([`State.Limits.slowdown`]).
-local slowdown_variable <const>: Env.Name = "COSMIC_TEST_SLOWDOWN"
---- The most a host may say it is slower: more is a mistake, not a host.
-local most_slowdown <const> = 20
---- The variable the run's deadline (`--deadline`) is read from, in
---- seconds from the run's start.
-local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
---- A test's deadline when neither the command line nor the
---- environment names one, in seconds: the slowest test in this tree
---- takes about a second, so this leaves a loaded CI host ample room
---- while still ending a hung test well inside any whole-run budget. It is
---- the limit CI's suites run under too, so a test that outgrows it fails
---- here before it fails there.
-local default_timeout_s = 10
---- The variable a fuzz property's seconds of drawing are read from
---- (cosmic/fuzz.tl).
-local fuzz_seconds_variable <const>: Env.Name = "FUZZ_SECONDS"
---- The variable a fuzz property's count of inputs is read from (cosmic/fuzz.tl).
-local fuzz_iters_variable <const>: Env.Name = "FUZZ_ITERS"
---- How many inputs `--fuzz-deep` asks each property for, unless FUZZ_ITERS says, as the weekly fuzz job does.
-local fuzz_deep_iters <const> = "10000"
---- How many seconds `--fuzz-deep` lets each property draw inputs for, unless FUZZ_SECONDS says: a property whose
---- inputs cost a tenth of a second or more stops there (cosmic/fuzz.tl).
-local fuzz_deep_seconds <const> = "120"
---- How many times FUZZ_SECONDS a test's deadline is where FUZZ_SECONDS is
---- set and no deadline is named: room to draw, shrink what failed (up to
---- 2000 more checks) and report it, as fuzz.yml's 1200 s does for 120.
-local fuzz_deadline_factor <const> = 10
+  --- What `cosmic test --bench` asks of the run ([`test.Options`]'s `bench`).
+  record BenchAsk
+    target_ns: integer
+    rounds: integer
+    json: boolean
+  end
+
+  --- What the `test` verb ([`cmd/cosmic/test.tl`]) read from its command line and the environment, which
+  --- [`test.run`] runs.
+  record Options
+    --- The command line, which a stale tool re-enters after rebuilding itself.
+    argv: {string}
+    --- The tree's root, absolute.
+    root: string
+    limits: State.Limits
+    --- What [`test_sandbox.mode`] answered.
+    sandbox_mode: string
+    --- The selectors, each as [`test.selector`] spells it.
+    selectors: {string}
+    --- Whether a verdict that stands is run again all the same (`--all`, `--profile`, `--bench`, `--fuzz-deep`).
+    forced: boolean
+    --- Whether a verdict another checkout reached is looked up (not `--no-shared`).
+    consult: boolean
+    --- Whether a verdict is also looked up under the key of another host of
+    --- the same rest but for its kernel (COSMIC_TEST_FOREIGN_KERNEL=1).
+    accept_foreign: boolean
+    census: boolean
+    --- Whether the run compiles the tree with run-time checks and reports what they find (`--check-types`).
+    checks: boolean
+    --- Whether the run starts no job after the first failure (`--bail`).
+    bail: boolean
+    --- Whether the run lists what a passing test printed beneath it (`--show-output`).
+    show_output: boolean
+    shard?: Shard
+    --- The coverage floors the run was given (`--min`, `--min-file`); nil for neither.
+    floors?: test_report.Floors
+    --- The directory, absolute, each worker writes its profile into; nil for none.
+    profile?: string
+    bench?: BenchAsk
+    --- Whether `--fuzz-deep` asks for a deep fuzz run, of only the fuzz properties it selects.
+    fuzz_deep?: boolean
+  end
+end
 
 --- The words of a failure a child's handle returned, "" for none.
 local function words(why: Failure?): string
@@ -282,6 +290,40 @@ local function split(selector: string): string, string?
   if module == nil then module, name = selector:match("^(.+):([%a_][%w_]*)$") end
   if module == nil then return selector, nil end
   return module, name
+end
+
+--- The command line's `word` as a selector of the tree at `root`: a path relative to the root (`.` for the root
+--- itself), without trailing slashes or a leading `./`, and the test it names after a `:`, if any.
+function test.selector(word: string, root: string): string
+  local module, name = split(word)
+  local selector = normalized(module)
+  local absolute, _ = Fs.absolute(selector)
+  if absolute == root then
+    selector = "."
+  elseif absolute ~= nil then
+    selector = normalized(absolute)
+  end
+  local rest, _ = Fs.relative(selector, root)
+  if rest ~= nil then
+    selector = rest
+  end
+  if name ~= nil then selector = selector .. ":" .. name end
+  return selector
+end
+
+--- The selectors that name a file or directory nothing is at. They match no test module whatever the build finds, so
+--- the run refuses before it compiles the tree (a checked build of it took 97 s). A module name, which only the
+--- build resolves, and a path the filesystem cannot be asked about go on to [`select_tests`].
+local function absent_of(selectors: {string}, root: string): {string}
+  local absent: mut {string} = {}
+  for _, selector in ipairs(selectors) do
+    local path = split(selector)
+    if path:find("/", 1, true) ~= nil or path:sub(-3) == ".tl" then
+      local there, _ = Fs.status(root .. "/" .. path)
+      if there ~= nil and not there.exists then absent[#absent + 1] = selector end
+    end
+  end
+  return absent
 end
 
 --- How many of a module's test names a refused name is shown beside.
@@ -2459,97 +2501,6 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
   return guard:cancelled()
 end
 
---- How many workers run at once where `--jobs` does not say: one more than the processors. The runner is one
---- thread: while it starts a worker or records a finished test, no other worker is started or collected. With
---- one worker for each processor, about one processor in four stands idle, and the extra worker runs on it.
-local function default_jobs(): integer
-  return Proc.cpu_count() + 1
-end
-
---- The run's bounds: `--timeout SECONDS` and `--jobs N` from the
---- command line's options; the deadline's default from
---- `COSMIC_TEST_TIMEOUT`. Nil and why for a value that is not a
---- positive whole number.
-local function limits_of(values: {string:string}): State.Limits?, string
-  local limits: State.Limits = {
-    timeout_ns = Clock.seconds(default_timeout_s),
-    slowdown = 1,
-    jobs = default_jobs(),
-  }
-  local function positive(value: string, what: string): integer?, string
-    local number = math.tointeger(tonumber(value))
-    if number == nil or number < 1 then
-      return nil, what .. " must be a positive whole number, not " .. value
-    end
-    return number, ""
-  end
-  -- A deadline is kept in nanoseconds and added to the clock's reading,
-  -- so seconds past half what an integer holds would wrap.
-  local most_seconds = (math.maxinteger // 2) // Clock.seconds(1)
-  local function seconds_of(value: string, what: string): integer?, string
-    local seconds, trouble = positive(value, what)
-    if seconds == nil then return nil, trouble end
-    if seconds > most_seconds then
-      return nil, what .. " must be at most " .. tostring(most_seconds) .. " seconds, not " .. value
-    end
-    return seconds, ""
-  end
-  local from_env = Env.read(timeout_variable)
-  if from_env ~= nil and from_env ~= "" then
-    local seconds, trouble = seconds_of(from_env, timeout_variable)
-    if seconds == nil then return nil, trouble end
-    limits.timeout_ns = Clock.seconds(seconds)
-  end
-  local slowdown = Env.read(slowdown_variable)
-  if slowdown ~= nil and slowdown ~= "" then
-    local times, trouble = positive(slowdown, slowdown_variable)
-    if times == nil then return nil, trouble end
-    if times > most_slowdown then
-      return nil, slowdown_variable .. " must be at most " .. tostring(most_slowdown) .. ", not " .. slowdown
-    end
-    limits.slowdown = times
-  end
-  local timeout_flag = values["--timeout"]
-  if timeout_flag ~= nil then
-    local seconds, trouble = seconds_of(timeout_flag, "--timeout")
-    if seconds == nil then return nil, trouble end
-    limits.timeout_ns = Clock.seconds(seconds)
-  end
-  local deadline_given = values["--deadline"]
-  local deadline_flag = deadline_given or Env.read(deadline_variable)
-  if deadline_flag ~= nil and (deadline_flag ~= "" or deadline_given ~= nil) then
-    local seconds, trouble = seconds_of(deadline_flag, if deadline_given ~= nil then "--deadline" else deadline_variable end)
-    if seconds == nil then return nil, trouble end
-    limits.deadline_s = seconds
-  end
-  local jobs_flag = values["--jobs"]
-  if jobs_flag ~= nil then
-    local jobs, trouble = positive(jobs_flag, "--jobs")
-    if jobs == nil then return nil, trouble end
-    limits.jobs = jobs
-  end
-  -- A fuzz property may draw for FUZZ_SECONDS, then shrink what failed
-  -- and report it (cosmic/fuzz.tl): a deadline under that ends the
-  -- test before it says what it found.
-  local read_seconds = math.tointeger(tonumber(test_key.worker_view()[fuzz_seconds_variable] or ""))
-  if read_seconds ~= nil and read_seconds > 0 then
-    local fuzz_seconds = math.min(read_seconds, most_seconds // fuzz_deadline_factor)
-    local wanted = math.max(fuzz_seconds * fuzz_deadline_factor, default_timeout_s)
-    local given = if timeout_flag ~= nil then "--timeout " .. timeout_flag
-      elseif from_env ~= nil and from_env ~= "" then timeout_variable .. "=" .. from_env
-      else nil end
-    if given == nil then
-      limits.timeout_ns = math.max(limits.timeout_ns, Clock.seconds(wanted))
-    elseif limits.timeout_ns <= Clock.seconds(fuzz_seconds) then
-      return nil, ("%s is no longer than %s=%d: a fuzz property may draw inputs for that long, and its test " ..
-        "would time out before it shrinks and reports what failed; give --timeout %d (ten times %s, as " ..
-        "fuzz.yml gives 1200 for 120), or name no deadline and it is that"):format(given,
-          fuzz_seconds_variable, read_seconds, wanted, fuzz_seconds_variable)
-    end
-  end
-  return limits, ""
-end
-
 --- Whether this host can run a worker sandboxed
 --- ([`test_sandbox_probe.available`]), and why not where it cannot, and
 --- whether that is a defect rather than a limit of the host.
@@ -2648,13 +2599,6 @@ local function say_shown(rec: Recording, tally: State.Tally)
   if note ~= nil then log:say(note) end
 end
 
---- What `cosmic test --bench` asks of the run ([`Run`]'s `bench`).
-local record BenchAsk
-  target_ns: integer
-  rounds: integer
-  json: boolean
-end
-
 --- What one run of the verb carries from phase to phase: each of
 --- [`run`]'s phases fills the fields it owns, and reads only fields the
 --- driver or an earlier phase has set.
@@ -2665,7 +2609,7 @@ local record Run
   --- The command line, which a stale tool re-enters after rebuilding itself.
   argv: {string}
 
-  -- The command line ([`read_command`]).
+  -- What the verb was told ([`test.Options`]).
   mut root?: string
   mut limits?: State.Limits
   mut shard?: test.Shard
@@ -2698,7 +2642,7 @@ local record Run
   mut profile?: string
   --- What `--bench` asks: each bench's batches take at least `target_ns` and `rounds` of them are timed, and
   --- `json` prints a JSON object per bench in place of the table; nil for a run that times nothing.
-  mut bench?: BenchAsk
+  mut bench?: test.BenchAsk
   --- Whether `--fuzz-deep` asks for a deep fuzz run, of only the fuzz properties it selects.
   mut fuzz_deep?: boolean
 
@@ -2774,182 +2718,6 @@ local record Run
   mut c_unavailable?: {string: string}
   mut function_lines?: {string}
   mut cov_line?: string
-end
-
---- The command line read: where the run is, what it is told to do and
---- which tests it is told to choose. The exit code to stop with, or nil
---- to go on.
-local function read_command(ctx: Run): integer?
-  local root, root_trouble = Fs.absolute(".")
-  if root == nil then
-    log:complain("test: " .. tostring(root_trouble))
-    return 1
-  end
-  ctx.root = root
-  local parsed, parse_trouble = Flags.parse(ctx.argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    log:complain("test: " .. parse_trouble)
-    return 2
-  end
-  -- A deep fuzz run asks each property for many inputs, for a while each, unless the environment says how many
-  -- and how long; its workers are given them as if they were set by hand, before the limits read FUZZ_SECONDS.
-  if parsed.set["--fuzz-deep"] == true then
-    if parsed.set["--bench"] == true then
-      log:complain("test: --fuzz-deep and --bench are runs of their own: ask for one")
-      return 2
-    end
-    test_key.set_worker_variables({
-      FUZZ_ITERS = Env.read(fuzz_iters_variable) or fuzz_deep_iters,
-      FUZZ_SECONDS = Env.read(fuzz_seconds_variable) or fuzz_deep_seconds,
-    })
-    ctx.fuzz_deep = true
-  end
-  local limits, limits_trouble = limits_of(parsed.values)
-  if limits == nil then
-    log:complain("test: " .. limits_trouble)
-    return 2
-  end
-  ctx.limits = limits
-  local floor_values: mut {string: number} = {}
-  for _, flag in ipairs({ "--min", "--min-file" }) do
-    local given = parsed.values[flag]
-    if given ~= nil then
-      local percent, percent_trouble = test_report.percent(given, flag)
-      if percent == nil then
-        log:complain("test: " .. percent_trouble)
-        return 2
-      end
-      floor_values[flag] = percent
-    end
-  end
-  if next(floor_values) ~= nil then
-    -- The floors are over every line of the tree, as the check of C functions
-    -- is, which only a run of every test settles.
-    if #parsed.words > 0 or parsed.values["--shard"] ~= nil then
-      log:complain("test: --min and --min-file need a whole run: a floor is over every line of the " ..
-          "tree, and a run of chosen tests (selectors, --shard) reaches only some of them")
-      return 2
-    end
-    ctx.floors = { min = floor_values["--min"], min_file = floor_values["--min-file"] }
-  end
-  local shard_flag = parsed.values["--shard"]
-  if shard_flag ~= nil then
-    local chosen, shard_trouble = test.shard(shard_flag)
-    if chosen == nil then
-      log:complain("test: " .. shard_trouble)
-      return 2
-    end
-    ctx.shard = chosen
-  end
-  local sandbox_mode, sandbox_trouble = test_sandbox.mode()
-  if sandbox_mode == nil then
-    log:complain("test: " .. sandbox_trouble)
-    return 2
-  end
-  ctx.sandbox_mode = sandbox_mode
-  local selectors: mut {string} = {}
-  for _, word in ipairs(parsed.words) do
-    local module, name = split(word)
-    local selector = normalized(module)
-    local absolute, _ = Fs.absolute(selector)
-    if absolute == root then
-      selector = "."
-    elseif absolute ~= nil then
-      selector = normalized(absolute)
-    end
-    local rest, _ = Fs.relative(selector, root)
-    if rest ~= nil then
-      selector = rest
-    end
-    if name ~= nil then selector = selector .. ":" .. name end
-    selectors[#selectors + 1] = selector
-  end
-  ctx.selectors = selectors
-  -- A selector that names a file or directory nothing is at matches no test module whatever the build finds, so
-  -- the run refuses before it compiles the tree (a checked build of it took 97 s). A module name, which only the
-  -- build resolves, and a path the filesystem cannot be asked about go on to [`select_tests`].
-  local absent: mut {string} = {}
-  for _, selector in ipairs(selectors) do
-    local path = split(selector)
-    if path:find("/", 1, true) ~= nil or path:sub(-3) == ".tl" then
-      local there, _ = Fs.status(root .. "/" .. path)
-      if there ~= nil and not there.exists then absent[#absent + 1] = selector end
-    end
-  end
-  if #absent > 0 then
-    log:complain("test: no test module matches: " .. table.concat(absent, ", "))
-    return 1
-  end
-  ctx.forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
-  -- A run that stands on nothing another checkout reached, though it
-  -- still shares what it reaches: what settles every test is this
-  -- checkout's own evidence, or a run.
-  ctx.consult = not (parsed.set["--no-shared"] == true or
-    Env.read("COSMIC_TEST_NO_SHARED") == "1")
-  -- Only the CI gathering run asks this (ci/orchestration.tl's
-  -- `checked_suite`); it reads verdicts the shares of the same run kept.
-  ctx.accept_foreign = Env.read("COSMIC_TEST_FOREIGN_KERNEL") == "1"
-  ctx.census = parsed.set["--census"] == true
-  -- TODO: run a checked run's three tests that compare the bytecode of a
-  -- module with the binary's (build/harness_epoch_test.tl,
-  -- cosmic/store_seal_test.tl, build/rebuild_lock_tool_test.tl), which skip
-  -- there. A checked worker is given the checked projection (`ctx.database`
-  -- below) where they read the tree's, so their bytecode is not the one they
-  -- compare it with: it waits on a way for a test to read the tree's
-  -- projection and the binary's own modules in a checked run.
-  ctx.checks = parsed.set["--check-types"] == true or Env.read("COSMIC_TEST_CHECK_TYPES") == "1"
-  ctx.bail = parsed.set["--bail"] == true or Env.read("COSMIC_TEST_BAIL") == "1"
-  ctx.show_output = parsed.set["--show-output"] == true
-  -- A run asked to profile runs what it selects, since a test that stands writes no profile.
-  local profile_dir = parsed.values["--profile"]
-  if profile_dir ~= nil then
-    if profile_dir == "" then
-      log:complain("test: --profile needs a directory")
-      return 2
-    end
-    ctx.forced = true
-  else
-    profile_dir = Env.get("COSMIC_PROFILE")
-  end
-  if profile_dir ~= nil and profile_dir ~= "" then
-    -- Made with its parents, for the workers to write into: the core makes only the last name of the run's own.
-    local made, made_why = Fs.mkdirs(profile_dir, 0x1c0)
-    if not made and parsed.values["--profile"] ~= nil then
-      log:complain("test: --profile: " .. tostring(made_why))
-      return 5
-    end
-    local absolute, _ = Fs.absolute(profile_dir)
-    ctx.profile = absolute
-  end
-  -- A bench run times what it selects, whatever verdict stands, one worker at a time: two at once time each other.
-  if parsed.set["--bench"] == true then
-    local target_ms = math.tointeger(tonumber(parsed.values["--target-ms"] or "50")) or 50
-    local old = parsed.values["--against"]
-    if old ~= nil then
-      return test_against.run({ root = root, selectors = selectors, old = old, binary = parsed.values["--binary"],
-        rounds = math.tointeger(tonumber(parsed.values["--rounds"] or "")) or test_against.DEFAULT_ROUNDS,
-        target_ms = target_ms, json = parsed.set["--json"] == true })
-    end
-    if parsed.values["--binary"] ~= nil then
-      log:complain("test: --binary names the new side of --against")
-      return 2
-    end
-    local rounds = math.tointeger(tonumber(parsed.values["--rounds"] or "5")) or 5
-    ctx.bench = { target_ns = target_ms * 1000000, rounds = rounds, json = parsed.set["--json"] == true }
-    ctx.forced = true
-    limits.jobs = 1
-  elseif ctx.fuzz_deep == true then
-    -- A deep fuzz run checks what it selects whatever verdict stands: its verdicts are of other inputs.
-    ctx.forced = true
-  else
-    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against", "--binary" }) do
-      if parsed.values[flag] ~= nil or parsed.set[flag] == true then
-        log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")
-        return 2
-      end
-    end
-  end
-  return nil
 end
 
 --- Removes the build directories no run has used for thirty days, or
@@ -4261,22 +4029,30 @@ local function stopped_at(ctx: Run, code: integer): integer
   return code
 end
 
---- Builds the tree in the working directory and runs every test it
+--- Builds the tree at `options.root` and runs every test it
 --- discovered that its selectors choose ([`test.selects`]), printing its
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
 --- and the first to return an exit code ends the run.
---- @param argv the command line, which a stale tool re-enters after
----   rebuilding itself
-local function run(argv: {string}): integer
+local function run(options: test.Options): integer
+  local absent = absent_of(options.selectors, options.root)
+  if #absent > 0 then
+    log:complain("test: no test module matches: " .. table.concat(absent, ", "))
+    return 1
+  end
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see build/work.tl for why a nanosecond
   -- timestamp, not an autoincrement id, identifies a run.
   local spent = test_report.unspent()
-  local ctx: Run = { run_at_ns = Clock.now_ns(), argv = argv, spent = spent }
-  local code = read_command(ctx)
-  if code ~= nil then return code end
-  code = hold_checkout(ctx)
+  local ctx: Run = {
+    run_at_ns = Clock.now_ns(), argv = options.argv, spent = spent,
+    root = options.root, limits = options.limits, shard = options.shard, sandbox_mode = options.sandbox_mode,
+    selectors = options.selectors, forced = options.forced, consult = options.consult,
+    accept_foreign = options.accept_foreign, census = options.census, checks = options.checks, bail = options.bail,
+    floors = options.floors, show_output = options.show_output, profile = options.profile, bench = options.bench,
+    fuzz_deep = options.fuzz_deep,
+  }
+  local code = hold_checkout(ctx)
   if code ~= nil then return code end
   -- From the lock taken, as the summary's own time is: a wait for another run is neither's.
   local mark = assert(ctx.started)
@@ -4315,8 +4091,8 @@ local function run(argv: {string}): integer
   return report(ctx)
 end
 
-function test.run(argv: {string}): integer
-  local code = run(argv)
+function test.run(options: test.Options): integer
+  local code = run(options)
   rebuild_lock.release()
   return code
 end

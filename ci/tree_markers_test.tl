@@ -5,10 +5,10 @@ local TreeMarkers = require("ci.tree_markers")
 --- The sources the fixtures edit.
 Test.policy{
   grants = {
-    { path = "build/test.tl", letters = "r" },
     { path = "build/fix/init.tl", letters = "r" },
     { path = "build/identity.tl", letters = "r" },
     { path = "cmd/cosmic/docs.tl", letters = "r" },
+    { path = "cmd/cosmic/test.tl", letters = "r" },
   },
 }
 
