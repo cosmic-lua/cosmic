@@ -57,7 +57,7 @@ local function test_the_file_calls_answer_as_their_commands(tmp: string)
     -- grep -n -F: each line holding the needle, by number.
     local needle = case.needle
     local hits: mut {string} = {}
-    for _, hit in ipairs(assert(Shell.grep(needle, { path }, true))) do
+    for _, hit in ipairs(assert(Shell.grep(needle, { path }, { syntax = "plain" }))) do
       hits[#hits + 1] = tostring(hit.line) .. ":" .. hit.text .. "\n"
     end
     assert(table.concat(hits, "") == case.grep, shown .. " grep " .. needle)

@@ -593,7 +593,7 @@ function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
         lines = read or {}
         files[path] = lines
       end
-      hits[#hits + 1] = { path = path, line = at, text = lines[at] or "" }
+      hits[#hits + 1] = { path = path, line = at, text = lines[at] or "", before = {}, after = {} }
     end
   end
   -- It exits 1 saying "nothing refers to" where none does; anything else that is not ok is a failure.

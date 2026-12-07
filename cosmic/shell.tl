@@ -5,15 +5,15 @@
 ---
 ---     local Shell = require("cosmic.shell")
 ---     local files = assert(Shell.find(".", ".tl"))
----     for _, hit in ipairs(assert(Shell.grep("TODO", files, true))) do
+---     for _, hit in ipairs(assert(Shell.grep("TODO", files, { syntax = "plain" }))) do
 ---       print(hit.path .. ":" .. hit.line .. ": " .. hit.text)
 ---     end
 ---     local ranked = Shell.top(Shell.uniq({ "b", "a", "b" }), 10)
 ---
 --- Each call does what its command does in the common case, after GNU
 --- coreutils, grep, sed and findutils, but takes Lua patterns
---- ([`string.find`]), not regular expressions, and no flags past those
---- its options name. A call that reads or writes a file returns nil and
+--- ([`string.find`]), not regular expressions (but for [`Shell.grep`]'s
+--- `syntax = "regex"`), and no flags past those its options name. A call that reads or writes a file returns nil and
 --- a [`cosmic.failure`] where that fails; what it is given in a wrong
 --- shape (a malformed pattern, a table to bind) is a failure too, so a
 --- caller tells the user rather than ending.
@@ -28,6 +28,7 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Regex = require("cosmic.regex")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local raw = require("cosmic.internal.text")
@@ -35,6 +36,22 @@ local raw = require("cosmic.internal.text")
 local record Shell
   --- A row of what [`Shell.sqlite`] returns: each column by its name, NULL as [`Json.null`].
   type Row = {string: Json.Value}
+
+  --- How [`Shell.grep`] reads its pattern: `"lua"`, a Lua pattern ([`string.find`]); `"plain"`, text as it is, as
+  --- `grep -F` does; `"regex"`, a regular expression of [`cosmic.regex`], as `grep -E` does.
+  enum Syntax
+    "lua"
+    "plain"
+    "regex"
+  end
+
+  --- What [`Shell.grep`] takes past its pattern and files.
+  record GrepOptions
+    --- How the pattern is read; `"lua"` where not given.
+    syntax?: Shell.Syntax
+    --- How many lines before and after each hit it gives too, as `grep -C` does; none where not given.
+    context?: integer
+  end
 
   --- A line [`Shell.grep`] found.
   record Hit
@@ -44,6 +61,11 @@ local record Shell
     line: integer
     --- The line, without its newline (or a `\r` before one).
     text: string
+    --- The lines just before it, as many as the context asked for and the file holds, first to last; none without
+    --- context.
+    before: {string}
+    --- The lines just after it, as `before` holds those before.
+    after: {string}
   end
 
   --- A key and how often it was counted, as [`Shell.top`] lists it.
@@ -87,11 +109,24 @@ end
 
 --- The lines of the file `path`, without their newlines (or a `\r`
 --- before one), as a loop of `IFS= read -r line` reads them: a last line with no
---- newline is one too.
-function Shell.lines(path: string): (mut {string}) | (nil, Failure)
+--- newline is one too. Only lines `first` to `last`, counted from 1, where given, as `sed -n 'FIRST,LASTp'`
+--- prints them: none past the file's end. A `first` below 1 or a `last` below `first` is a failure.
+function Shell.lines(path: string, first?: integer, last?: integer): (mut {string}) | (nil, Failure)
+  if first ~= nil and first < 1 then
+    return nil, Failure.new("lines: first is " .. tostring(first) .. "; give 1 or more")
+  end
+  if last ~= nil and last < (first or 1) then
+    return nil, Failure.new("lines: last is " .. tostring(last) .. ", before first (" .. tostring(first or 1) .. ")")
+  end
   local text, why = Fs.read(path)
   if text == nil then return nil, why end
-  return raw.lines(text, true)
+  local all = raw.lines(text, true)
+  if first == nil and last == nil then return all end
+  local out: mut {string} = {}
+  for i = first or 1, math.min(last or #all, #all) do
+    out[#out + 1] = all[i]!
+  end
+  return out
 end
 
 --- The lines of `text`, from the file `path`, that hold `needle`, plain text with no newline or `\r`, added to `out`:
@@ -105,29 +140,60 @@ local function plain_hits(path: string, text: string, needle: string, out: mut {
     if last > 0 then start = last + 1 end
     local stop = (text:find("\n", at, true) or #text + 1) - 1
     local held = bare(text:sub(start, stop))
-    out[#out + 1] = { path = path, line = line, text = held }
+    out[#out + 1] = { path = path, line = line, text = held, before = {}, after = {} }
     line, start, from = line + 1, stop + 2, stop + 2
     at = text:find(needle, from, true)
   end
 end
 
---- Each line of the files `paths` that holds `pattern`, a Lua pattern,
---- or plain text where `plain`, as `grep -n` finds them: in the order of
---- `paths`, then of lines. A malformed pattern is a failure.
-function Shell.grep(pattern: string, paths: {string}, plain?: boolean): (mut {Shell.Hit}) | (nil, Failure)
+--- The lines of `lines` from `first` to `last`, where the file holds them.
+local function span(lines: {string}, first: integer, last: integer): {string}
+  local out: mut {string} = {}
+  for i = math.max(first, 1), math.min(last, #lines) do
+    out[#out + 1] = lines[i]!
+  end
+  return out
+end
+
+--- Each line of the files `paths` that holds `pattern`, as `grep -n` finds them: in the order of `paths`, then of
+--- lines. The pattern is a Lua pattern, or as `options.syntax` says: plain text, or a regular expression of
+--- [`cosmic.regex`]. With `options.context`, each hit holds that many lines before and after it, as `grep -C` gives
+--- them. A malformed pattern is a failure.
+---
+---     for _, hit in ipairs(assert(Shell.grep("fn%(", files))) do print(hit.path, hit.line) end
+---     local hits = assert(Shell.grep("TODO|FIXME", files, { syntax = "regex", context = 2 }))
+function Shell.grep(pattern: string, paths: {string}, options?: Shell.GrepOptions): (mut {Shell.Hit}) | (nil, Failure)
+  local syntax: Shell.Syntax = "lua"
+  local context = 0
+  if options ~= nil then
+    syntax = options.syntax or "lua"
+    context = options.context or 0
+  end
+  if context < 0 then
+    return nil, Failure.new("grep: context is " .. tostring(context) .. "; give 0 or more")
+  end
+  local compiled: Regex.Pattern? = nil
+  if syntax == "regex" then
+    local made, why = Regex.compile(pattern)
+    if made == nil then return nil, why end
+    compiled = made
+  end
+  local exact = syntax == "plain"
   local out: mut {Shell.Hit} = {}
   for _, path in ipairs(paths) do
     local text, why = Fs.read(path)
     if text == nil then return nil, why end
-    local exact = plain == true
-    if exact and pattern ~= "" and pattern:find("[\r\n]") == nil then
+    if exact and context == 0 and pattern ~= "" and pattern:find("[\r\n]") == nil then
       plain_hits(path, text, pattern, out)
     else
-      -- A malformed pattern raises in find, once a line reaches the part that is malformed: one guard a file.
+      local lines = raw.lines(text, true)
+      -- A malformed Lua pattern raises in find, once a line reaches the part that is malformed: one guard a file.
       local ok, trouble = pcall(function()
-        for i, held in ipairs(raw.lines(text, true)) do
-          if held:find(pattern, 1, exact) ~= nil then
-            out[#out + 1] = { path = path, line = i, text = held }
+        for i, held in ipairs(lines) do
+          local hit = if compiled ~= nil then compiled:test(held) else held:find(pattern, 1, exact) ~= nil end
+          if hit then
+            local before, after = span(lines, i - context, i - 1), span(lines, i + 1, i + context)
+            out[#out + 1] = { path = path, line = i, text = held, before = before, after = after }
           end
         end
       end)

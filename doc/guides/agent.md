@@ -288,9 +288,11 @@ through [`Host`], whose calls do as the commands they are named for,
 give values in place of text, and raise where they fail:
 
 - `Shell.find(dir, suffix?)!`: every file under `dir`, sorted.
-- `Fs.read(path)!` and `Shell.lines(path)!`: a file's text, or its lines.
-- `Shell.grep(pattern, paths, plain?)!`: the lines that hold a pattern,
-  each as `{path, line, text}`.
+- `Fs.read(path)!` and `Shell.lines(path, first?, last?)!`: a file's text,
+  or its lines (some of them).
+- `Shell.grep(pattern, paths, options?)!`: the lines that hold a pattern
+  (a Lua pattern, plain text or a regex, by `syntax`), each as
+  `{path, line, text, before, after}`, with `context` lines around it.
 - [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
 - [`Fetch.request`] (`url, options?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
@@ -501,10 +503,10 @@ cosmic agent ask --new --budget turns=2 'document the [ignore] table in docs/con
 > ```teal
 > print(Fs.read("docs/configuration.md")!)
 > print("---")
-> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".tl")!, true)!) do
+> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".tl")!, { syntax = "plain" })!) do
 >   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
 > end
-> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".toml")!, true)!) do
+> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".toml")!, { syntax = "plain" })!) do
 >   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
 > end
 > ```

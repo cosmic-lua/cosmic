@@ -36,7 +36,7 @@ local function test_the_file_calls_do_as_their_commands_do(tmp: string)
   assert(#lines == 2 and lines[1] == "-- TODO two" and lines[2] == "last")
   assert(assert(Shell.wc(tmp .. "/d/a.tl")) == 2 and assert(Shell.wc(tmp .. "/d/sub/b.tl")) == 1)
   assert(assert(Shell.wc(tmp .. "/d/c.md")) == 0)
-  local hits = assert(Shell.grep("TODO", files, true))
+  local hits = assert(Shell.grep("TODO", files, { syntax = "plain" }))
   assert(#hits == 2 and hits[2].path == files[2] and hits[2].line == 1 and hits[2].text == "-- TODO two")
   assert(assert(Shell.sed(tmp .. "/d/a.tl", "(%a+) = 1", "%1 = 2")) == 1)
   assert(assert(Fs.read(tmp .. "/d/a.tl")) == "local x = 2\n-- TODO one\n")
@@ -59,6 +59,33 @@ local function test_failures_are_values(tmp: string)
   assert(wc == nil and tostring(wc_why) ~= "")
   local rows, sql_why = Shell.sqlite(tmp .. "/n.db", "select ?1", { { 1 } })
   assert(rows == nil and tostring(sql_why):find("value 1 is a table", 1, true) ~= nil, tostring(sql_why))
+end
+
+--- grep reads its pattern as Lua, plain text or a regex, gives context lines around each hit, and lines takes a range.
+local function test_grep_syntax_and_context_and_a_range_of_lines(tmp: string)
+  local path = tmp .. "/g.txt"
+  assert(Fs.write(path, "one\ntwo 2\nthree\nfour 44\nfive\n"))
+  local lua = assert(Shell.grep("%d+", { path }))
+  assert(#lua == 2 and lua[1].line == 2 and lua[2].line == 4 and #lua[1].before == 0 and #lua[1].after == 0)
+  assert(#assert(Shell.grep("%d", { path }, { syntax = "plain" })) == 0)
+  local regex = assert(Shell.grep("^(two|five)\\b", { path }, { syntax = "regex" }))
+  assert(#regex == 2 and regex[1].text == "two 2" and regex[2].line == 5)
+  local around = assert(Shell.grep("t", { path }, { syntax = "plain", context = 1 }))
+  assert(#around == 2 and around[1].line == 2 and around[1].before[1] == "one" and around[1].after[1] == "three")
+  assert(around[2].line == 3 and #around[2].before == 1 and around[2].after[1] == "four 44")
+  local last = assert(Shell.grep("five", { path }, { context = 3 }))
+  assert(#last[1]!.before == 3 and last[1]!.before[1] == "two 2" and #last[1]!.after == 0)
+  local bad, why = Shell.grep("(", { path }, { syntax = "regex" })
+  assert(bad == nil and tostring(why):find("regex", 1, true) ~= nil, tostring(why))
+  local negative, negative_why = Shell.grep("t", { path }, { context = -1 })
+  assert(negative == nil and tostring(negative_why):find("context", 1, true) ~= nil)
+  local some = assert(Shell.lines(path, 2, 3))
+  assert(#some == 2 and some[1] == "two 2" and some[2] == "three")
+  assert(#assert(Shell.lines(path, 4)) == 2 and #assert(Shell.lines(path, 5, 99)) == 1 and #assert(Shell.lines(path, 9)) == 0)
+  local backwards, backwards_why = Shell.lines(path, 3, 2)
+  assert(backwards == nil and tostring(backwards_why):find("before first", 1, true) ~= nil)
+  local zero, zero_why = Shell.lines(path, 0)
+  assert(zero == nil and tostring(zero_why) ~= "")
 end
 
 --- sqlite runs a statement with values, or a script with none; NULL is Json.null.
@@ -121,7 +148,7 @@ local function test_plain_grep_counts_lines_of_every_length(tmp: string)
   end
   local path = tmp .. "/lines.txt"
   assert(Fs.write(path, table.concat(lines, "\n")))
-  local hits = assert(Shell.grep("hit ", { path }, true))
+  local hits = assert(Shell.grep("hit ", { path }, { syntax = "plain" }))
   local seen = 0
   for i, line in ipairs(lines) do
     if line:sub(1, 4) == "hit " then
@@ -164,7 +191,7 @@ local function grepping(b: Bench.B, big: boolean)
   local path = sample_file(b.dir, big)
   b.reset()
   for _ = 1, b.n do
-    assert(Shell.grep("TODO", { path }, true))
+    assert(Shell.grep("TODO", { path }, { syntax = "plain" }))
   end
 end
 
