@@ -1,9 +1,9 @@
 --- What [`cosmic.mcp.server`] and [`cosmic.mcp.client`] share of the
 --- wire: a JSON-RPC message read from its text, the text of a response,
---- and each record of [`cosmic.mcp`] as the JSON value it is sent as, or
---- read back from one. A value sent is built as a [`Json.Value`], field
---- by field, so an empty list goes out as `[]` and an empty object as
---- `{}`.
+--- and each record of [`cosmic.mcp`] read back from the JSON value it was
+--- sent as. [`cosmic.mcp.json`] builds the values sent, as a
+--- [`Json.Value`] field by field, so an empty list goes out as `[]` and an
+--- empty object as `{}`.
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
