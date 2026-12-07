@@ -8,6 +8,7 @@ local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local analysis_schema = require("build.analysis_schema")
 local bind = require("build.bind")
+local CodeWalk = require("build.code_walk")
 local tree = require("build.tree")
 local type work_schema = require("build.work_schema")
 local type Database = work_schema.Database
@@ -641,37 +642,8 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
   return Hash.hex_sha256(table.concat(lines, "\n")), ""
 end
 
---- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module of the
---- tree requires; `skip`, where given, says of an edge from `name` to `next_name` that the walk does not follow it.
---- The one walk the identities take ([`identity.compiler_modules`], [`identity.writer_modules`],
---- [`identity.stamper_modules`]). Nil and why where `requires` fails.
-local function reach(roots: {string}, requires: function(string): {string}?, string,
-                     skip?: function(name: string, next_name: string): boolean): {string}?, string
-  local reached: mut {string:boolean} = {}
-  local stack: mut {string} = {}
-  for _, name in ipairs(roots) do
-    stack[#stack + 1] = name
-  end
-  while #stack > 0 do
-    local name = table.remove(stack)
-    if name ~= nil and reached[name] ~= true then
-      reached[name] = true
-      local required, trouble = requires(name)
-      if required == nil then return nil, trouble end
-      for _, next_name in ipairs(required) do
-        if skip == nil or not skip(name, next_name) then
-          stack[#stack + 1] = next_name
-        end
-      end
-    end
-  end
-  local names: mut {string} = {}
-  for name in pairs(reached) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names, ""
-end
+--- The one walk over `require` the identities take ([`build.code_walk`]'s `walk`).
+local reach = CodeWalk.walk
 
 --- Where the compiler's identity starts ([`identity.compiler_modules`]):
 --- the semantic compile and derivation, and each module whose code

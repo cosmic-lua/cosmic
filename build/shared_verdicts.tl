@@ -170,22 +170,8 @@ local text = bind.text
 --- Nil and "" when the variable is `0`, or nil and why when there is
 --- nowhere to keep it.
 function shared_verdicts.location(environment?: {string:string}, checked?: boolean): string?, string
-  local value: string
-  if environment ~= nil then
-    value = environment[variable] or ""
-  else
-    value = Env.read(variable) or ""
-  end
-  if value == "0" then return nil, "" end
-  if value ~= "" then
-    if value:sub(1, 1) ~= "/" then
-      return nil, variable .. " names no absolute path: " .. value
-    end
-    return value, ""
-  end
-  local dir, trouble = Fs.cache_dir("verdicts", { environment = environment })
-  if dir == nil then return nil, tostring(trouble) end
-  return dir .. (if checked == true then "/verdicts-checked.db" else "/verdicts.db" end), ""
+  return shared_sqlite.location(variable, "verdicts", if checked == true then "verdicts-checked.db" else "verdicts.db" end,
+    environment)
 end
 
 --- How many rows the file at `path` keeps: fewer for the file of a checked run's verdicts, which
@@ -207,19 +193,8 @@ end
 --- checkout shares by default, since nothing held its workers to what
 --- its keys trust.
 function shared_verdicts.chosen(environment?: {string:string}): boolean
-  local value: string
-  if environment ~= nil then
-    value = environment[variable] or ""
-  else
-    value = Env.read(variable) or ""
-  end
+  local value = shared_sqlite.setting(variable, environment)
   return value ~= "" and value ~= "0"
-end
-
---- Turns the cache off in `environment`, for a process that is to
---- neither read nor write it.
-function shared_verdicts.turn_off(environment: mut {string:string})
-  environment[variable] = "0"
 end
 
 local schema <const> = cache_formats.verdicts

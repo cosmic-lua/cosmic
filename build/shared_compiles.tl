@@ -132,33 +132,10 @@ local function text(value: string): Sqlite.Value
   return { text = value }
 end
 
---- Where the cache is: `COSMIC_BUILD_CACHE` when it names a path, else
---- `cache.db` in `Fs.cache_dir("build")`, made if missing. Nil and ""
---- when the variable is `0`, or nil and why when there is nowhere to
---- keep it.
+--- Where the cache is: `COSMIC_BUILD_CACHE` when it names a path, else `cache.db` in `Fs.cache_dir("build")`
+--- ([`shared_sqlite.location`]).
 local function location(environment?: {string:string}): string?, string
-  local value: string
-  if environment ~= nil then
-    value = environment[variable] or ""
-  else
-    value = Env.read(variable) or ""
-  end
-  if value == "0" then return nil, "" end
-  if value ~= "" then
-    if value:sub(1, 1) ~= "/" then
-      return nil, variable .. " names no absolute path: " .. value
-    end
-    return value, ""
-  end
-  local dir, trouble = Fs.cache_dir("build", { environment = environment })
-  if dir == nil then return nil, tostring(trouble) end
-  return dir .. "/cache.db", ""
-end
-
---- Turns the cache off in `environment`, for a process that is to
---- neither read nor write it.
-function shared_compiles.turn_off(environment: mut {string:string})
-  environment[variable] = "0"
+  return shared_sqlite.location(variable, "build", "cache.db", environment)
 end
 
 --- The key a compile is shared under: the module's own key

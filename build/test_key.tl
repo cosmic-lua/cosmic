@@ -55,8 +55,8 @@ local rebuild_lock = require("build.rebuild_lock")
 local schema = require("build.schema")
 local closure_store = require("build.closure_store")
 local confine = require("build.confine")
-local shared_compiles = require("build.shared_compiles")
 local shared_verdicts = require("build.shared_verdicts")
+local shared_sqlite = require("build.shared_sqlite")
 local test_inputs = require("build.test_inputs")
 local test_hold = require("build.test_hold")
 local test_policy = require("build.test_policy")
@@ -1249,12 +1249,12 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   -- A run of `cosmic test` a test starts neither reads nor writes the
   -- verdicts every checkout shares, unless the test names a cache of
   -- its own.
-  shared_verdicts.turn_off(out)
+  shared_sqlite.turn_off(out, "COSMIC_VERDICT_CACHE")
   -- Nor the compiles and parses every checkout shares: a build a test
   -- starts compiles and parses what it does, and reaches no file
   -- outside what the test declares, unless the test names a cache of
   -- its own.
-  shared_compiles.turn_off(out)
+  shared_sqlite.turn_off(out, "COSMIC_BUILD_CACHE")
   -- Nor does it take this run's choice not to stand on them: a test
   -- that runs `cosmic test` says for itself what that run does.
   out.COSMIC_TEST_NO_SHARED = nil -- checked: map_field
