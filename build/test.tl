@@ -314,7 +314,7 @@ end
 --- The selectors that name a file or directory nothing is at. They match no test module whatever the build finds, so
 --- the run refuses before it compiles the tree (a checked build of it took 97 s). A module name, which only the
 --- build resolves, and a path the filesystem cannot be asked about go on to [`select_tests`].
-local function absent_of(selectors: {string}, root: string): {string}
+function test.absent(selectors: {string}, root: string): {string}
   local absent: mut {string} = {}
   for _, selector in ipairs(selectors) do
     local path = split(selector)
@@ -4035,11 +4035,6 @@ end
 --- when every test passed. Each phase above does one part, in order,
 --- and the first to return an exit code ends the run.
 local function run(options: test.Options): integer
-  local absent = absent_of(options.selectors, options.root)
-  if #absent > 0 then
-    log:complain("test: no test module matches: " .. table.concat(absent, ", "))
-    return 1
-  end
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see build/work.tl for why a nanosecond
   -- timestamp, not an autoincrement id, identifies a run.
