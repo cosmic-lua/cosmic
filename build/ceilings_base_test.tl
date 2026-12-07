@@ -28,6 +28,11 @@ local class Fake is CeilingsBase.Source
   mut files?: {string: string}
   --- How many times the files of the base were listed or read.
   mut reads: integer
+  --- Whether it tells which files the tree holds as the base does, as a checkout does; where not, every file is read
+  --- from the base.
+  mut compares?: boolean
+  --- The files of the base it was asked to read, the last time.
+  mut asked?: {string}
 
   function checkout(self): boolean return self.inside end
   function merge_base(self, _a: string, _b: string): string? return self.base end
@@ -50,6 +55,7 @@ local class Fake is CeilingsBase.Source
   end
   function blobs(self, _base: string, wanted: {string}): {string: string}?
     self.reads = self.reads + 1
+    self.asked = wanted
     local files = self.files
     if files == nil then return nil end
     local out: mut {string: string} = {}
@@ -58,18 +64,28 @@ local class Fake is CeilingsBase.Source
     end
     return out
   end
+  function same(self, _base: string, root: string, paths: {string}): {string: boolean}
+    local out: mut {string: boolean} = {}
+    local files = self.files
+    if self.compares ~= true or files == nil then return out end
+    for _, path in ipairs(paths) do
+      local there, _ = Fs.read(root .. "/" .. path)
+      if there ~= nil and there == files[path] then out[path] = true end
+    end
+    return out
+  end
 end
 
 --- A checkout that is none: it holds nothing and fetches nothing.
 local function nothing(): Fake
   return { inside = false, base = nil, present = false, arrives = false, fetched = 0, cut = true, descends = true,
-    files = nil, reads = 0 }
+    files = nil, reads = 0, compares = nil, asked = nil }
 end
 
 --- A shallow checkout that has the base commit, an ancestor of HEAD, and the files `files` (path to text) at it.
 local function marked_base(files: {string: string}): Fake
   return { inside = true, base = nil, present = true, arrives = false, fetched = 0, cut = true, descends = true,
-    files = files, reads = 0 }
+    files = files, reads = 0, compares = nil, asked = nil }
 end
 
 --- The tree at `tmp`.
@@ -306,6 +322,39 @@ local function test_a_code_held_at_the_base_in_another_stage_is_not_told_to_have
   assert(has(verdict.lines[1], "build/b.tl: 1 of its markers hold checked float_key and the merge base held 0; a marker is " ..
       "never added and a count only falls"), verdict.lines[1])
   assert(not has(verdict.lines[1], "no exceptions"), verdict.lines[1])
+end
+
+--- A narrowed run holds its named files alone. A file it does not hold, the same on disk as at the base, is lexed only to
+--- word a refusal: a code it held at the base is not closed, and one no file held is.
+local function test_a_file_the_run_does_not_hold_and_did_not_change_still_keeps_its_codes_open(tmp: string)
+  local root = tree_with(tmp)
+  local unchanged = "f() " .. KEY .. " map_field\n"
+  assert(Fs.write(root .. "/build/a.tl", unchanged))
+  for _, compares in ipairs({ false, true }) do
+    local base = marked_base({ ["build/a.tl"] = unchanged, ["build/c.tl"] = "g() " .. KEY .. " arity\n" })
+    base.compares = compares
+    local held: CeilingsBase.Held = { ["build/b.tl"] = { ["checked map_field"] = 1, ["checked arity"] = 1 } }
+    local verdict = CeilingsBase.check(root, ci({ COSMIC_CEILINGS_BASE = BASE }), base, held)
+    -- build/c.tl is gone from disk, so it is read from the base whether or not the checkout compares, and its code is open.
+    assert(#verdict.lines == 2, table.concat(verdict.lines, "\n"))
+    assert(has(verdict.lines[1], "build/b.tl: 1 of its markers hold checked arity and the merge base held 0"), verdict.lines[1])
+    assert(has(verdict.lines[2], "build/b.tl: 1 of its markers hold checked map_field and the merge base held 0"),
+      verdict.lines[2])
+    local asked = table.concat(base.asked or {}, " ")
+    assert(asked == (if compares then "build/c.tl" else "build/a.tl build/c.tl" end), asked)
+  end
+  local base = marked_base({ ["build/a.tl"] = unchanged })
+  base.compares = true
+  local fine: CeilingsBase.Held = { ["build/b.tl"] = {} }
+  local passed = CeilingsBase.check(root, ci({ COSMIC_CEILINGS_BASE = BASE }), base, fine)
+  assert(#passed.lines == 0, table.concat(passed.lines, "\n"))
+  local held: CeilingsBase.Held = { ["build/b.tl"] = { ["checked map_field"] = 1, ["checked arity"] = 1 } }
+  local verdict = CeilingsBase.check(root, ci({ COSMIC_CEILINGS_BASE = BASE }), base, held)
+  assert(#verdict.lines == 2, table.concat(verdict.lines, "\n"))
+  assert(has(verdict.lines[1], "build/b.tl: 1 of its markers hold checked arity and no file held one at the merge base"),
+    verdict.lines[1])
+  assert(has(verdict.lines[2], "build/b.tl: 1 of its markers hold checked map_field and the merge base held 0; a marker is " ..
+      "never added"), verdict.lines[2])
 end
 
 -- What a verdict on the whole tree keys on ([`build.fix.verdict`]): the questions `check` asks to find its base, never a fetch.
