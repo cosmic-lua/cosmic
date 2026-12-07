@@ -433,7 +433,10 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   end
   local marking: Ceilings.Marking = { sink = sink }
   local marks_began = Clock.monotonic_ns()
-  local marks = tree_checked.markers(root)
+  -- What the scope builder, the lowering and the checker found in a file that has not changed is kept in the build
+  -- directory, and so are the markers each file holds; without the memo the checks run in full.
+  local memo, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
+  local marks = tree_checked.markers(root, memo)
   for _, line in ipairs(marks.lines) do
     findings[#findings + 1] = "markers: " .. line
   end
@@ -446,9 +449,6 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     tree_say("ceilings: " .. held.note .. ", read in " ..
         tostring((Clock.monotonic_ns() - marks_began) // 1000000) .. " ms")
   end
-  -- What the scope builder, the lowering and the checker found in a file that has not changed is kept in the build
-  -- directory; without the memo the checks run in full.
-  local memo, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
   timing.began = Clock.monotonic_ns()
   tree_begin(timing, "scopes", "1 of 5")
   for _, line in ipairs(tree_checked.scoped(root, memo, marking)) do

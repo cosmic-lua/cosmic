@@ -4,6 +4,7 @@
 local Ceilings = require("build.ceilings")
 local Fs = require("cosmic.fs")
 local Markers = require("build.markers")
+local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local tree_checked = require("build.tree_checks.checked")
 
@@ -134,6 +135,25 @@ local function test_a_comment_that_is_no_marker_is_left_alone_and_a_marker_of_a_
   local marked = tree(dir, "unclosed", source("local x = 1", "local x = 2 -- scoped: shadows", "return x"))
   assert(#tree_checked.scoped(marked) == 0, joined(tree_checked.scoped(marked)))
   assert(assert(tree_checked.markers(marked).counts["build/bad.tl"])["scoped shadows"] == 1)
+end
+
+--- The markers each file holds are kept in a memo by its text: a run of the same text takes the counts kept, and an edit
+--- counts the file again.
+local function test_the_markers_are_kept_by_each_files_text(dir: string)
+  local root = tree(dir, "kept", source("local t: integer = 3.5 " .. KEY .. " not_assignable"))
+  local memo = assert(Sqlite.open(dir .. "/memo.db", { writable = true }))
+  local first = tree_checked.markers(root, memo)
+  assert(assert(first.counts["build/bad.tl"])["checked not_assignable"] == 1, joined(first.lines))
+  -- a count kept is taken as kept: poisoned, it shows
+  assert(memo:exec("UPDATE check_memo SET value = 'checked not_assignable' || char(9) || '7' WHERE kind = 'markers'"))
+  local kept = tree_checked.markers(root, memo)
+  assert(assert(kept.counts["build/bad.tl"])["checked not_assignable"] == 7, "the kept count was not taken")
+  -- an edit is a text of its own, counted again
+  assert(Fs.write(root .. "/build/bad.tl", source("local t: integer = 3.5 " .. KEY .. " not_assignable",
+    "local u: integer = 3.5 " .. KEY .. " not_assignable")))
+  local edited = tree_checked.markers(root, memo)
+  assert(assert(edited.counts["build/bad.tl"])["checked not_assignable"] == 2, "the edit was not counted")
+  assert(memo:close())
 end
 
 local function test_the_calls_the_checker_gave_no_function_are_held_by_untyped_markers_at_their_lines(dir: string)
