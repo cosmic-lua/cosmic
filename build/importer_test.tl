@@ -1417,6 +1417,69 @@ local function test_writer_identity_follows_the_writer_closure()
 
 end
 
+--- The stamping code's identity is build.stamps and every module it reaches, each by its code text: an edit to a
+--- comment or the layout of one leaves it, so a tool rebuilt across one stamps its database itself, and an edit to
+--- the code of one, or to a module nothing of it reaches, moves it or leaves it as it should.
+local function test_stamper_identity_follows_the_stamping_code_by_its_code_text()
+  local root = assert(Fs.mkdtemp("cosmic-importer-test-stamper-identity-"))
+  for _, dir in ipairs({ "build", "core", "cosmic", "cmd/cosmic", "lang",
+      "patch/lua", "vendor/lua", "bin" }) do
+    assert(Fs.mkdirs(root .. "/" .. dir))
+  end
+  assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
+  assert(Fs.write(root .. "/cosmic/codec.tl", "local record codec\nend\nreturn codec\n"))
+  assert(Fs.write(root .. "/build/other.tl", "local record other\nend\nreturn other\n"))
+  assert(Fs.write(root .. "/build/stamps.tl",
+    "local codec = require(\"cosmic.codec\")\nlocal record stamps\nend\nstamps.codec = codec\nreturn stamps\n"))
+  local function stamper_identity(): string
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = true }))
+    assert(importer.derive(handle))
+    local found = assert(identity.record_identities(handle.db))
+    work.close(handle)
+    return found.stamper
+  end
+  local fresh = stamper_identity()
+  assert(stamper_identity() == fresh, "a second open of the same tree moved the stamping code's identity")
+  assert(Fs.write(root .. "/build/other.tl", "local _ = \"edited\"\nlocal record other\nend\nreturn other\n"))
+  assert(stamper_identity() == fresh, "an edit to a module build.stamps does not reach moved its identity")
+  assert(Fs.write(root .. "/cosmic/codec.tl", "-- A comment, and another layout.\nlocal   record codec\n  end\n\nreturn codec\n"))
+  assert(stamper_identity() == fresh, "an edit to a comment of a module build.stamps reaches moved its identity")
+  assert(Fs.write(root .. "/cosmic/codec.tl", "local _ = \"edited\"\nlocal record codec\nend\nreturn codec\n"))
+  assert(stamper_identity() ~= fresh, "an edit to the code of a module build.stamps reaches did not move its identity")
+end
+
+--- A write of new code hashes drops the rows of a source no input holds any longer: an edit leaves its old source's
+--- row behind otherwise, and a long-lived checkout's working database would keep one for every edit.
+local function test_code_hashes_drop_the_rows_of_sources_no_longer_staged()
+  local root = assert(Fs.mkdtemp("cosmic-importer-test-code-hashes-prune-"))
+  for _, dir in ipairs({ "build", "core", "cosmic", "cmd/cosmic", "patch/lua", "vendor/lua", "bin" }) do
+    assert(Fs.mkdirs(root .. "/" .. dir))
+  end
+  assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
+  assert(Fs.write(root .. "/build/stamps.tl", "local record stamps\nend\nreturn stamps\n"))
+  local lexed_by = identity.lexed_by
+  identity.lexed_by = function(): string? return "a test's lexer" end
+  local function stale_rows(): integer
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = true }))
+    assert(importer.derive(handle))
+    assert(identity.record_identities(handle.db))
+    local rows = assert(handle.db:rows("SELECT count(*) FROM code_hashes WHERE source_hash NOT LIKE 'seed %' " ..
+        "AND source_hash NOT IN (SELECT source_hash FROM inputs)"))
+    work.close(handle)
+    return Array.at(rows, 1):integer(1)
+  end
+  assert(stale_rows() == 0, "a first build kept a code hash of no staged source")
+  for i = 1, 3 do
+    assert(Fs.write(root .. "/build/stamps.tl",
+      "local _ = \"edit " .. tostring(i) .. "\"\nlocal record stamps\nend\nreturn stamps\n"))
+    local left = stale_rows()
+    assert(left == 0, "edit " .. tostring(i) .. " left " .. tostring(left) .. " code hashes of sources gone")
+  end
+  identity.lexed_by = lexed_by
+end
+
 --- The Lua a module compiles to keeps the line numbers of the Teal it
 --- came from: an uncaught error names a Lua line, and the runtime
 --- reads that line straight out of the Teal source, so the two must

@@ -401,13 +401,17 @@ local function test_carries_tree_code_compares_every_module(tmp: string)
   assert(Fs.write(tmp .. "/build/bind.tl", source .. "-- edited\n"))
   assert(not carries(), "an edited module carried the tree's code")
   assert(Fs.write(tmp .. "/build/bind.tl", source))
+  assert(Fs.mkdirs(tmp .. "/ci"))
+  assert(Fs.write(tmp .. "/ci/driver.tl", "return {}\n"))
+  assert(carries(), "a module under ci/, which no tool carries, was held against it")
   assert(Fs.write(tmp .. "/build/nowhere.tl", "return {}\n"))
   assert(not carries(), "a module the binary does not carry carried the tree's code")
 end
 
 --- The line that says why the tool is stale names the modules of the tree
---- the binary does not carry as the tree has them, a few and a count of
---- the rest, and says nothing where none moved.
+--- the binary does not carry as the tree has them, the edited ones ahead of
+--- the new, a few and a count of the rest; it says nothing where none
+--- moved, and counts no module under ci/, which no tool carries.
 local function test_the_reason_names_the_modules_that_moved(tmp: string)
   local function why(): string
     local handle = assert(work.open(tmp))
@@ -426,7 +430,14 @@ local function test_the_reason_names_the_modules_that_moved(tmp: string)
     assert(Fs.write(tmp .. "/build/" .. name .. ".tl", "return {}\n"))
   end
   local many = why()
-  assert(many:find("6 modules moved: build.a, build.b, build.bind and 3 more", 1, true), many)
+  assert(many:find("6 modules moved: build.bind, build.a, build.b and 3 more", 1, true), many)
+  -- A module under ci/, which no tool carries, is no reason for the tool to be stale.
+  for _, name in ipairs({ "a", "b", "c", "d", "e" }) do
+    assert(Fs.remove(tmp .. "/build/" .. name .. ".tl"))
+  end
+  assert(Fs.mkdirs(tmp .. "/ci"))
+  assert(Fs.write(tmp .. "/ci/driver.tl", "return {}\n"))
+  assert(why() == " (1 module moved: build.bind)", why())
 end
 
 --- A rebuilt tool carries the running binary's web assets; from a binary
@@ -790,12 +801,25 @@ local function test_a_run_held_to_no_tree_says_where_the_tool_is_older_than_its_
 end
 
 --- A tool a stale tool wrote without stamps, the tree having moved the
---- code that works them out, is not what a boot writes: fresh as it is,
---- it builds its database again.
+--- code that works them out, is not what a boot writes. Where its own
+--- writer and compiler wrote the rest, it writes its stamps alone (here it
+--- cannot, a test's worker carrying no portable prefix), building nothing
+--- again; where another writer wrote it, it builds its database again.
 local function test_a_fresh_tool_that_carries_no_stamps_builds_its_database_again(tmp: string)
   local own, project, _ = fresh_tool(tmp, "")
   local _, said = complaints(function(): string
     return tostring(reboot.recheck({ "x.tl" }, project, own))
   end)
-  assert(said:find("the tool's database was built by other code than its own; building it again", 1, true), said)
+  assert(not said:find("building it again", 1, true), said)
+  local meta: mut {string:string} = {}
+  for key, value in pairs(own.meta) do
+    meta[key] = value
+  end
+  meta["written_by"] = "another writer"
+  local other: reboot.Seen = { tool = own.tool, environment = own.environment, meta = meta }
+  local _, rebuilt = complaints(function(): string
+    return tostring(reboot.recheck({ "x.tl" }, project, other))
+  end)
+  assert(rebuilt:find("the tool's database was built by other code than its own; building it again", 1, true),
+    rebuilt)
 end

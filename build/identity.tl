@@ -61,10 +61,18 @@ local record identity
   --- writer that wrote it ([`build.writer`]), so a tool whose writer has not
   --- moved writes the same bytes as the tree's own, and one whose writer
   --- has is told apart.
+  ---
+  --- `stamper` is the code that works out the stamps a tool's database
+  --- carries ([`build.stamps`]): that module and everything it requires
+  --- ([`identity.stamper_modules`]), each by its code text, and the core
+  --- image. A tool writes stamps into the database of a tree only where the
+  --- tree's stamping code is its own by this identity, so an edit to a
+  --- comment in it has no rebuilt tool write its database again.
   record Identities
     compiler: string
     runtime_basis: string
     writer: string
+    stamper: string
   end
 
   --- What names the lexer this process runs, which the code hashes `code_hashes` keeps are of: the image hash of the
@@ -563,7 +571,8 @@ end
 --- Then `extra`, an SQL expression.
 ---
 --- A module's hash is kept in `code_hashes` by its source's hash and the key of the tool that lexed it, whose
---- lexer the hash is of ([`identity.lexed_by`]), so a build of an unchanged tree lexes nothing.
+--- lexer the hash is of ([`identity.lexed_by`]), so a build of an unchanged tree lexes nothing. A write of new hashes
+--- drops the rows no staged source holds any longer.
 local function hash_of(db: Database, names: {string}, extra: string): string?, string
   local slots: mut {string} = {}
   local by = identity.lexed_by()
@@ -609,7 +618,11 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
     if not began then
       return nil, tostring(begin_trouble)
     end
-    local kept, _ = db:run("DELETE FROM code_hashes WHERE by <> ?1", { text(by) })
+    -- Rows of another lexer go, and so do rows of a source no input holds any longer, or of a seed file's bytes no
+    -- staged file holds: an edit leaves its old source's row behind, and a long-lived checkout would keep them all.
+    local kept, _ = db:run("DELETE FROM code_hashes WHERE by <> ?1 OR (source_hash NOT LIKE 'seed %' AND " ..
+        "source_hash NOT IN (SELECT source_hash FROM inputs)) OR (source_hash LIKE 'seed %' AND " ..
+        "source_hash NOT IN (SELECT 'seed ' || sha256 FROM files))", { text(by) })
     for source_hash, code_hash in pairs(found) do
       if kept then
         kept, _ = db:run("INSERT OR REPLACE INTO code_hashes (source_hash, by, code_hash) VALUES (?1, ?2, ?3)",
@@ -626,6 +639,38 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
   end
   lines[#lines + 1] = assert(tail[1], "a select of one expression answers one row"):text(1)
   return Hash.hex_sha256(table.concat(lines, "\n")), ""
+end
+
+--- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module of the
+--- tree requires; `skip`, where given, says of an edge from `name` to `next_name` that the walk does not follow it.
+--- The one walk the identities take ([`identity.compiler_modules`], [`identity.writer_modules`],
+--- [`identity.stamper_modules`]). Nil and why where `requires` fails.
+local function reach(roots: {string}, requires: function(string): {string}?, string,
+                     skip?: function(name: string, next_name: string): boolean): {string}?, string
+  local reached: mut {string:boolean} = {}
+  local stack: mut {string} = {}
+  for _, name in ipairs(roots) do
+    stack[#stack + 1] = name
+  end
+  while #stack > 0 do
+    local name = table.remove(stack)
+    if name ~= nil and reached[name] ~= true then
+      reached[name] = true
+      local required, trouble = requires(name)
+      if required == nil then return nil, trouble end
+      for _, next_name in ipairs(required) do
+        if skip == nil or not skip(name, next_name) then
+          stack[#stack + 1] = next_name
+        end
+      end
+    end
+  end
+  local names: mut {string} = {}
+  for name in pairs(reached) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  return names, ""
 end
 
 --- Where the compiler's identity starts ([`identity.compiler_modules`]):
@@ -655,30 +700,15 @@ local compiler_roots: {string} = {
 --- followed without exceptions; the importer coordinates these
 --- operations from outside their closure.
 function identity.compiler_modules(requires: function(string): {string}?, string): {string}?, string
-  local reached: mut {string:boolean} = {}
-  local stack: mut {string} = {}
-  for _, name in ipairs(compiler_roots) do
-    stack[#stack + 1] = name
-  end
-  while #stack > 0 do
-    local name = table.remove(stack)
-    if name ~= nil and reached[name] ~= true then
-      reached[name] = true
-      local required, trouble = requires(name)
-      if required == nil then return nil, trouble end
-      for _, next_name in ipairs(required) do
-        stack[#stack + 1] = next_name
-      end
-    end
-  end
+  local reached, trouble = reach(compiler_roots, requires)
+  if reached == nil then return nil, trouble end
   local names: mut {string} = {}
-  for name in pairs(reached) do
+  for _, name in ipairs(reached) do
     if name:sub(1, 6) == "build." or name == "cosmic.template" or
         name:sub(1, 16) == "cosmic.template." then
       names[#names + 1] = name
     end
   end
-  table.sort(names)
   return names, ""
 end
 
@@ -773,30 +803,15 @@ function identity.writer_modules(requires: function(string): {string}?, string):
   for _, name in ipairs(writer_roots) do
     roots[name] = true
   end
-  local reached: mut {string:boolean} = {}
-  local stack: mut {string} = {}
-  for _, name in ipairs(writer_roots) do
-    stack[#stack + 1] = name
-  end
-  while #stack > 0 do
-    local name = table.remove(stack)
-    if name ~= nil and reached[name] ~= true then
-      reached[name] = true
-      local required, trouble = requires(name)
-      if required == nil then return nil, trouble end
-      for _, next_name in ipairs(required) do
-        if not (roots[name] == true and writer_left_out[next_name] ~= nil) then
-          stack[#stack + 1] = next_name
-        end
-      end
-    end
-  end
-  local names: mut {string} = {}
-  for name in pairs(reached) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  return names, ""
+  return reach(writer_roots, requires, function(name: string, next_name: string): boolean
+    return roots[name] == true and writer_left_out[next_name] ~= nil
+  end)
+end
+
+--- The modules the stamping code's identity holds ([`Identities.stamper`]), sorted: build.stamps, which works out the
+--- stamps a tool's database carries, and every module it requires, directly or not.
+function identity.stamper_modules(requires: function(string): {string}?, string): {string}?, string
+  return reach({ "build.stamps" }, requires)
 end
 
 --- What `writer_left_out` names, for build/importer_test.tl to hold
@@ -819,6 +834,18 @@ end
 --- it moves no signature and settles no rebuilt tool.
 local function writer_identity(db: Database): string?, string
   local names, trouble = identity.writer_modules(requires_in(db))
+  if names == nil then
+    return nil, trouble
+  end
+  return hash_of(db, names,
+    "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
+end
+
+--- The stamping code's identity ([`Identities.stamper`]) over what the working database holds now, recorded nowhere:
+--- the code text of each of [`identity.stamper_modules`] the tree holds, and the core image's hash, as
+--- [`writer_identity`] takes the writer's.
+local function stamper_identity(db: Database): string?, string
+  local names, trouble = identity.stamper_modules(requires_in(db))
   if names == nil then
     return nil, trouble
   end
@@ -852,6 +879,10 @@ function identity.record_identities(db: Database): identity.Identities?, string
   if writer == nil then
     return nil, writer_trouble
   end
+  local stamper, stamper_trouble = stamper_identity(db)
+  if stamper == nil then
+    return nil, stamper_trouble
+  end
   local basis, basis_trouble = identity.runtime_basis(db)
   if basis == nil then
     return nil, basis_trouble
@@ -860,11 +891,13 @@ function identity.record_identities(db: Database): identity.Identities?, string
     compiler = compiler,
     runtime_basis = basis,
     writer = writer,
+    stamper = stamper,
   }
   local recorded: {MetaRow} = {
     { key = "compiler", value = identities.compiler },
     { key = "runtime_basis", value = identities.runtime_basis },
     { key = "writer", value = identities.writer },
+    { key = "stamper", value = identities.stamper },
   }
   for _, pair in ipairs(recorded) do
     local ok, why = db:run(

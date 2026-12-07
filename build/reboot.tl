@@ -32,7 +32,6 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -135,6 +134,18 @@ local function unsettled(seen?: reboot.Seen): boolean
   return written_by == nil or written_by ~= meta_of("writer", seen) or
     compiled_by == nil or carried == nil or not stamped(seen) or
     compiled_by ~= require("build.code_identity").coded(GrammarMode.tool(carried))
+end
+
+--- Whether the running binary is `unsettled` only for carrying no stamps: its own writer wrote its database and its
+--- own compiler compiled it, but the tool that wrote it ran other stamping code ([`build.stamps`]), as a rebuild
+--- after an edit to that code leaves it. Its stamps alone are then written again (`restamp`), with its own code.
+local function only_unstamped(seen?: reboot.Seen): boolean
+  local written_by = meta_of("written_by", seen)
+  local compiled_by = meta_of("compiled_by", seen)
+  local carried = meta_of("compiler", seen)
+  return written_by ~= nil and written_by == meta_of("writer", seen) and
+    compiled_by ~= nil and carried ~= nil and not stamped(seen) and
+    compiled_by == require("build.code_identity").coded(GrammarMode.tool(carried))
 end
 
 --- The command that renews a tool that carries every core, or, with
@@ -339,37 +350,25 @@ end
 
 --- Whether the running binary carries the tree's code: every module of
 --- the tree in `handle`, open and staged, that a tool carries (its
---- modules and its main, not its tests, examples or declarations) is
---- one the binary carries, with the same source, and so is the Teal
+--- modules and its main, not its tests, examples, declarations or what
+--- is under `ci/`: [`stale_reason.moved`]) is one the binary carries, with the same source, and so is the Teal
 --- compiler the tree holds (`vendor.tl`, origin 'vendor'). A tool that a
 --- stale tool rebuilt from this tree does, though it may still be stale
 --- by its own code, its fingerprint having been taken by the older
 --- definition the stale tool ran. What it computes of the tree (the
 --- fingerprint, the compiler's and the writer's identities) is then what
 --- the tree's own code computes, and what a tool it writes carries.
---- False when any module is missing or differs, or the tree cannot be
+--- False when any module is missing or differs, when there is none, or the tree cannot be
 --- read. Raises why where the binary holds a module without its source
 --- ([`Store.withheld`]), which is neither.
 function reboot.carries_tree_code(handle: work.Handle): boolean
-  local rows, _ = handle.db:rows(
-    "SELECT path, source_hash FROM inputs WHERE (origin = 'tree' " ..
-      "AND kind IN ('module', 'main')) OR origin = 'vendor' ORDER BY path")
-  if rows == nil or #rows == 0 then
+  local moved, trouble = stale_reason.moved(handle)
+  if moved == nil then
+    -- A module held without its source has not moved: the comparison cannot be made, which settles nothing.
+    if trouble ~= "" then error(trouble, 0) end
     return false
   end
-  for _, row in ipairs(rows) do
-    local source, _ = Store.source(row:text(1))
-    if source == nil then
-      -- A module held without its source has not moved: the comparison cannot be made, which settles nothing.
-      local withheld, trouble = Store.withheld(row:text(1))
-      if withheld == nil then error(tostring(trouble), 0) end
-      if withheld is string then error(withheld, 0) end
-    end
-    if source == nil or Hash.hex_sha256(source) ~= row:text(2) then
-      return false
-    end
-  end
-  return true
+  return moved.compared > 0 and #moved.names == 0
 end
 
 --- Whether the compiler of the tree, whose identity is `wanted`
@@ -440,6 +439,32 @@ function reboot.start_check(candidate: string): string?
   return "the rebuilt tool failed its start check (`cosmic -e` " .. how ..
     "), so the tool in place stays; fix the tree and run it again" ..
     (if said ~= "" then ":\n" .. said else "" end)
+end
+
+--- Puts in place at `out`, the path of the running tool, the program of `prefix` and `database`: written beside it and
+--- checked there first, so the tool in place is replaced only by one that starts ([`reboot.start_check`]). Nil when
+--- done, else why not.
+local function install(prefix: string, out: string, database: string): string?
+  local program, program_trouble = artifact.program(prefix, database)
+  if program == nil then
+    return program_trouble
+  end
+  local candidate = out .. ".start-check"
+  local published, publish_trouble = Fs.write(candidate, program, 0x1ed)
+  if not published then
+    return tostring(publish_trouble)
+  end
+  local failed = reboot.start_check(candidate)
+  if failed ~= nil then
+    local _, _ = Fs.remove(candidate)
+    return failed
+  end
+  local moved, move_trouble = Fs.rename(candidate, out)
+  if not moved then
+    local _, _ = Fs.remove(candidate)
+    return tostring(move_trouble)
+  end
+  return nil
 end
 
 --- Rebuilds the tool from the tree and replaces this process with it,
@@ -579,26 +604,9 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   if not closed then
     return close_trouble, false
   end
-  local program, program_trouble = artifact.program(prefix, database)
-  if program == nil then
-    return program_trouble, false
-  end
-  -- Written beside the tool and checked there first: the tool in place
-  -- is replaced only by one that starts ([`reboot.start_check`]).
-  local candidate = out .. ".start-check"
-  local published, publish_trouble = Fs.write(candidate, program, 0x1ed)
-  if not published then
-    return tostring(publish_trouble), false
-  end
-  local failed = reboot.start_check(candidate)
-  if failed ~= nil then
-    local _, _ = Fs.remove(candidate)
-    return failed, false
-  end
-  local moved, move_trouble = Fs.rename(candidate, out)
-  if not moved then
-    local _, _ = Fs.remove(candidate)
-    return tostring(move_trouble), false
+  local installed = install(prefix, out, database)
+  if installed ~= nil then
+    return installed, false
   end
 
   -- The wait a verb's own summary never counts: it times the run the new
@@ -610,6 +618,65 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   environment[marker] = if settle then "2" else "1" end
   environment[marker_tool] = out
   return enter(out, argv, environment), false
+end
+
+--- Writes the stamps of the running tool's own database with its own code ([`build.stamps`]), where only they are
+--- missing ([`only_unstamped`]), and replaces this process with the tool that carries them, running `argv` again, as
+--- `into` settling does but with nothing compiled or written again: the rows are the ones its own writer and compiler
+--- made. Takes `handle` and closes it on every path. Returns only when it cannot, saying why.
+local function restamp(handle: work.Handle, argv: {string}): string
+  local started = Clock.monotonic_ns()
+  local _phase <close> = Clock.phase("tool restamp")
+  local refused = refusal(true)
+  if refused ~= nil then
+    return closing(handle, refused)
+  end
+  local prefix, prefix_trouble = artifact.trusted_prefix()
+  if prefix == nil then
+    return closing(handle, prefix_trouble)
+  end
+  local out, executable_trouble = Proc.executable()
+  if out == nil then
+    return closing(handle, tostring(executable_trouble))
+  end
+  local own, own_trouble = Store.own_database()
+  if own == nil then
+    return closing(handle, tostring(own_trouble))
+  end
+  local carried_path = build_paths.resolve(handle.root).carried
+  local closed, close_trouble = work.close(handle)
+  if not closed then
+    return close_trouble
+  end
+  -- A tool whose own stamping code writes no stamps into its own database (it carries no build.stamps) would be as
+  -- unstamped after as before: it says so, rather than entering a tool that refuses as still unsettled.
+  local fill = require("build.stamps").fill
+  local function fill_or_refuse(db: Sqlite.Handle): boolean, string
+    local filled, fill_trouble = fill(db)
+    if not filled then return false, fill_trouble end
+    if Stamp.read(Stamp.of, db) == nil then
+      return false, "the tool's own stamping code wrote no stamps into its database; run bin/zig build boot"
+    end
+    return true, ""
+  end
+  local stamped_ok, stamp_trouble = writer.restamped(own, carried_path, fill_or_refuse)
+  if not stamped_ok then
+    return stamp_trouble
+  end
+  local database, read_trouble = Fs.read(carried_path)
+  if database == nil then
+    return tostring(read_trouble)
+  end
+  local installed = install(prefix, out, database)
+  if installed ~= nil then
+    return installed
+  end
+  log:complain(string.format("stamped the rebuilt tool in %.1f s",
+    (Clock.monotonic_ns() - started) / Clock.seconds(1)))
+  local environment = running_in()
+  environment[marker] = "2"
+  environment[marker_tool] = out
+  return enter(out, argv, environment)
 end
 
 --- What `serialize` returns for a verb that only reads, which found
@@ -700,10 +767,11 @@ end
 
 --- The meta a tool's database carries that tells one written apart
 --- from another: a rebuild moves `boot_hash` (the tree's, which is why it
---- rebuilt), and settling it moves `written_by` or `compiled_by`. The
---- projection's `projected` is no part of it, since a tool does not carry
---- it ([`build.writer`]'s `carried`).
-local identity_keys <const> = { "written_by", "compiled_by", "boot_hash" }
+--- rebuilt), settling it moves `written_by` or `compiled_by`, and
+--- writing its stamps alone (`restamp`) moves the row that binds them
+--- (`stamp_of`). The projection's `projected` is no part of it, since a
+--- tool does not carry it ([`build.writer`]'s `carried`).
+local identity_keys <const> = { "written_by", "compiled_by", "boot_hash", Stamp.of }
 
 --- What `replaced` found comparing a tool's identity with the running
 --- one's, inside [`Store.alone`].
@@ -960,7 +1028,8 @@ end
 --- ([`tree.own_tool`]) does either; another refuses with
 --- `foreign_refusal`, rebuilding nothing. A fresh tool of the tree's
 --- own whose database another writer wrote (`unsettled`) writes itself
---- again, as a rebuild does, and re-enters `argv`; so does one a
+--- again, as a rebuild does, and re-enters `argv` (where only its stamps
+--- are missing, it writes those alone: `restamp`); so does one a
 --- rebuild just wrote that is stale by its own code, which a rebuild
 --- across a change to the fingerprint itself leaves. Each takes the
 --- rebuild lock first (`serialize`): a run that finds another rebuilding
@@ -1010,6 +1079,10 @@ function reboot.guard(handle: work.Handle, root: string,
     end
     if waited ~= nil then
       return waited
+    end
+    if only_unstamped(seen) then
+      log:complain(restamp(handle, argv))
+      return 3
     end
     log:complain("the tool's database was built by other code than its own; building it again")
     local trouble, _ = into(handle, argv, true)
