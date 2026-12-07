@@ -319,6 +319,123 @@ local function test_index_pack_resolves_a_reversed_chain(tmp: string)
   assert(not other:has(blob_oid("x")))
 end
 
+--- A thin delta counts its stored base's own chain: one that keeps the
+--- whole chain within 4095 is kept and reads back in a store opened
+--- again (no cached bases), and one that passes it is refused.
+local function test_index_pack_counts_a_thin_base_chain(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local n, why = repo:index_pack(reversed_chain(4094))
+  assert(n == 4095, tostring(why))
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local function thin(base: string): string
+    local d = long_delta(base, "y")
+    return seal({ entry_header(7, #d) .. Codec.unhex(blob_oid(base))! .. zip(d) }, 1)
+  end
+  local top = "x" .. string.rep("y", 4094)
+  n, why = repo:index_pack(thin(top))
+  assert(n == 1, tostring(why))
+  local fresh = assert(Git.open(root))
+  local got = assert(fresh:read(blob_oid(top .. "y")))
+  assert(got.data == top .. "y")
+  local none, trouble = fresh:index_pack(thin(top .. "y"))
+  assert(none == nil and tostring(trouble):find("delta chain too deep", 1, true) ~= nil, tostring(trouble))
+  assert(not fresh:has(blob_oid(top .. "yy")))
+end
+
+--- A stored pack whose entry is a delta on itself, which only a damaged
+--- or hostile store holds, ends the walk of a thin base's chain with a
+--- refusal, not a loop.
+local function test_index_pack_refuses_a_stored_delta_cycle(tmp: string)
+  local PackIndex = require("cosmic.internal.git_pack_index")
+  local root = tmp .. "/r"
+  empty(root)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local self_oid = blob_oid("loop")
+  local d = delta("loop", "!")
+  local planted = seal({ entry_header(7, #d) .. Codec.unhex(self_oid)! .. zip(d) }, 1)
+  local name = root .. "/.git/objects/pack/pack-" .. Codec.hex(planted:sub(-20))
+  assert(Fs.mkdirs(root .. "/.git/objects/pack"))
+  assert(Fs.write(name .. ".pack", planted))
+  assert(Fs.write(name .. ".idx", PackIndex.write({ { raw = Codec.unhex(self_oid)!, offset = 12, crc = 0 } },
+    planted:sub(-20))))
+  local repo = assert(Git.open(root))
+  assert(repo:has(self_oid))
+  local none, trouble = repo:index_pack(seal({ entry_header(7, #d) .. Codec.unhex(self_oid)! .. zip(d) }, 1))
+  assert(none == nil and tostring(trouble):find("delta chain too deep", 1, true) ~= nil, tostring(trouble))
+end
+
+--- Each bound of index_pack holds where `limits` lowers it to what a
+--- small pack reaches, and the pack is kept once it fits: the count of
+--- objects, the bytes entries expand to, the bytes of objects made and
+--- one chain's live bases. A fetch passes its limits on.
+local function test_index_pack_holds_to_its_limits(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local base = string.rep("a", 100)
+  local d = delta(base, "b")
+  local whole = entry_header(3, #base) .. zip(base)
+  -- The delta's base is 12 bytes back, the pack's first entry.
+  local pack = seal({ whole, entry_header(6, #d) .. string.char(#whole) .. zip(d) }, 2)
+  local function try(name: string, limits: Git.PackLimits): (integer) | (nil, string)
+    local root = tmp .. "/" .. name
+    empty(root)
+    local n, why = assert(Git.open(root)):index_pack(pack, limits)
+    if n == nil then return nil, tostring(why) end
+    return n
+  end
+  local function refused(name: string, limits: Git.PackLimits, want: string)
+    local n, why = try(name, limits)
+    assert(n == nil and why:find(want, 1, true) ~= nil, tostring(why))
+  end
+  refused("objects", { objects = 1 }, "holds 2 objects, more than the 1 it can")
+  assert(try("objects-fit", { objects = 2 }) == 2)
+  -- The entries expand to 100 bytes and the delta's.
+  refused("inflated", { inflated = 100 + #d - 1 }, "expands to more than " .. tostring(100 + #d - 1) .. " bytes")
+  assert(try("inflated-fit", { inflated = 100 + #d }) == 2)
+  -- The objects made: the base and the 101 bytes of its delta.
+  refused("resolved", { resolved = 200 }, "come to more than 200 bytes")
+  assert(try("resolved-fit", { resolved = 201 }) == 2)
+  -- The base is live while its delta resolves.
+  refused("live", { live = 99 }, "holds more than 99 bytes")
+  assert(try("live-fit", { live = 100 }) == 2)
+  local root = tmp .. "/fetch"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), limits = { objects = 1 },
+    script = { advertised({ { "HEAD", blob_oid(base) }, { "refs/heads/main", blob_oid(base) } }), packed(pack) },
+  })
+  assert(got == nil and tostring(why):find("more than the 1 it can", 1, true) ~= nil, tostring(why))
+end
+
+--- The index format reads back offsets of 2 GiB and more from its
+--- large-offset table, which only a pack of that size has: each object
+--- is found at its offset, beside one below 2^31.
+local function test_pack_index_reads_back_large_offsets()
+  local PackIndex = require("cosmic.internal.git_pack_index")
+  local objects: {PackIndex.Object} = {
+    { raw = string.rep("\1", 20), offset = 12, crc = 1 },
+    { raw = string.rep("\2", 20), offset = 0x7FFFFFFF, crc = 2 },
+    { raw = string.rep("\3", 20), offset = 0x80000000, crc = 3 },
+    { raw = string.rep("\255", 20), offset = (1 << 40) + 5, crc = 4 },
+  }
+  local idx = PackIndex.write(objects, string.rep("\0", 20))
+  local p, why = PackIndex.parse(idx, "/nowhere/pack-x.idx")
+  assert(p ~= nil, why)
+  assert(p.count == 4 and p.path == "/nowhere/pack-x.pack")
+  for _, o in ipairs(objects) do
+    assert(PackIndex.find(p, o.raw) == o.offset, tostring(o.offset))
+  end
+  assert(PackIndex.find(p, string.rep("\4", 20)) == nil)
+  -- Two offsets went to the large table, 8 bytes each.
+  assert(#idx == 8 + 1024 + 4 * (20 + 4 + 4) + 2 * 8 + 40, tostring(#idx))
+  -- An index that names a large offset its table lacks is refused.
+  local cut = idx:sub(1, -41 - 8) .. idx:sub(-40)
+  local none, trouble = PackIndex.parse(cut, "/nowhere/pack-x.idx")
+  assert(none == nil and trouble == "pack index names a large offset it lacks", tostring(trouble))
+end
+
 --- A commit whose tree is in neither the pack nor the store is refused,
 --- and nothing is kept: a ref moved to it would reach a missing object.
 local function test_index_pack_refuses_a_missing_link(tmp: string)
