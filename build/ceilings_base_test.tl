@@ -3,6 +3,7 @@
 --- The checkout is a stand-in that answers from fields.
 local CeilingsBase = require("build.ceilings_base")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Markers = require("build.markers")
 local Test = require("cosmic.test")
 
@@ -355,6 +356,36 @@ local function test_a_file_the_run_does_not_hold_and_did_not_change_still_keeps_
     verdict.lines[1])
   assert(has(verdict.lines[2], "build/b.tl: 1 of its markers hold checked map_field and the merge base held 0; a marker is " ..
       "never added"), verdict.lines[2])
+end
+
+--- The checkout tells a file it holds as the commit does by the blob's name: the same bytes are the same, an edit or a
+--- line ending changed is not, and a file the commit lacks or the disk lacks is left out.
+local function test_the_checkout_tells_the_files_it_holds_as_the_commit_does(tmp: string)
+  local root = tmp .. "/repo"
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.mkdirs(root .. "/build"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  for _, name in ipairs({ "a", "b", "c", "gone" }) do
+    assert(Fs.write(root .. "/build/" .. name .. ".tl", "f() " .. KEY .. " map_field\n" .. name .. "()\n"))
+  end
+  local repo = assert(Git.open(root, true))
+  assert(repo:add({ "build/a.tl", "build/b.tl", "build/c.tl", "build/gone.tl" }))
+  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
+  local commit = assert(repo:commit({ message = "base", author = who, committer = who }))
+  assert(Fs.write(root .. "/build/b.tl", "f() " .. KEY .. " map_field\nb() -- edited\n"))
+  assert(Fs.write(root .. "/build/c.tl", "f() " .. KEY .. " map_field\r\nc()\r\n"))
+  assert(Fs.remove(root .. "/build/gone.tl"))
+  assert(Fs.write(root .. "/build/new.tl", "new()\n"))
+  local source = CeilingsBase.live(root)
+  local same = source:same(commit, root, { "build/a.tl", "build/b.tl", "build/c.tl", "build/gone.tl", "build/new.tl" })
+  local found: mut {string} = {}
+  for path in pairs(same) do
+    found[#found + 1] = path
+  end
+  table.sort(found)
+  assert(table.concat(found, " ") == "build/a.tl", table.concat(found, " "))
 end
 
 -- What a verdict on the whole tree keys on ([`build.fix.verdict`]): the questions `check` asks to find its base, never a fetch.
