@@ -413,11 +413,13 @@ local function literal_runs(source: string): {string}
     if open and not joining then flush() end
     current, open, joining = current .. literal, true, false
   end
+  -- Each step jumps over what cannot start a literal, a comment or a `..`: a char at a time, this was most of the
+  -- time of the tree checks' readers.
   local at, size = 1, #source
   while at <= size do
     local c = source:sub(at, at)
-    local long_open = source:match("^%[(=*)%[", at)
-    if source:sub(at, at + 1) == "--" then
+    local long_open = if c == "[" then source:match("^%[(=*)%[", at) else nil end
+    if c == "-" and source:sub(at + 1, at + 1) == "-" then
       local comment_open = source:match("^%-%-%[(=*)%[", at)
       local ends = "\n"
       if comment_open ~= nil then ends = "]" .. comment_open .. "]" end
@@ -425,15 +427,21 @@ local function literal_runs(source: string): {string}
       at = (to or size) + 1
     elseif c == '"' or c == "'" then
       local parts: mut {string} = {}
+      local stop = if c == '"' then '[\\"]' else "[\\']" end
       at = at + 1
-      while at <= size and source:sub(at, at) ~= c do
-        local d = source:sub(at, at)
-        if d == "\\" then
-          parts[#parts + 1] = source:sub(at + 1, at + 1)
-          at = at + 2
+      while at <= size do
+        local next_at = source:find(stop, at)
+        if next_at == nil then
+          parts[#parts + 1] = source:sub(at)
+          at = size + 1
+        elseif source:sub(next_at, next_at) == "\\" then
+          parts[#parts + 1] = source:sub(at, next_at - 1)
+          parts[#parts + 1] = source:sub(next_at + 1, next_at + 1)
+          at = next_at + 2
         else
-          parts[#parts + 1] = d
-          at = at + 1
+          parts[#parts + 1] = source:sub(at, next_at - 1)
+          at = next_at
+          break
         end
       end
       at = at + 1
@@ -447,10 +455,10 @@ local function literal_runs(source: string): {string}
       if open and not joining then joining = true else flush() end
       at = at + 2
     elseif c:find("%s") ~= nil then
-      at = at + 1
+      at = (source:find("[^%s]", at) or size + 1)
     else
       flush()
-      at = at + 1
+      at = (source:find("[%s\"'%-%[%.]", at + 1) or size + 1)
     end
   end
   flush()
