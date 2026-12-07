@@ -97,7 +97,7 @@ local FieldPath = require("cosmic.internal.field_path")
 local Json = require("cosmic.json")
 
 local record Shape
-  --- A table of anything, which [`Build.object`] returns for the generated code to read fields from.
+  --- A table of anything, which [`Shape.Build.object`] returns for the generated code to read fields from.
   type Table = {any: any} -- declared: key_type
 
   --- How a record's check reads what it is given: "plain" as [`record_of`] returns it, "strict" refusing a key the
