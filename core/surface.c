@@ -18,6 +18,7 @@
 #include "coverage.h"
 #include "profile.h"
 #include "errnos.h"
+#include "json.h"
 #include "lauxlib.h"
 #include "lualib.h"
 #include "store.h"
@@ -41,8 +42,25 @@ static const struct removed removed_names[] = {
   {"dofile", false},   {"loadfile", false}, {NULL, false},
 };
 
+/* Whether `print` shows the value at `index` as JSON: a table with no
+ * `__tostring` or `__name` of its own (a record, a list, a map), whose
+ * address alone says nothing. `tostring` still gives the address. */
+static bool shown_as_json (lua_State *L, int index) {
+  if (lua_type(L, index) != LUA_TTABLE) return false;
+  if (luaL_getmetafield(L, index, "__tostring") != LUA_TNIL) {
+    lua_pop(L, 1);
+    return false;
+  }
+  if (luaL_getmetafield(L, index, "__name") != LUA_TNIL) {
+    lua_pop(L, 1);
+    return false;
+  }
+  return true;
+}
+
 /* `print`, writing its line to standard output with write(2) directly
- * rather than through Lua's buffered stdio. Each argument's text is
+ * rather than through Lua's buffered stdio. A plain table is shown as
+ * JSON (cosmic_json_show), where JSON can say it. Each argument's text is
  * pushed above the open buffer, so it goes in with luaL_addvalue: every
  * other buffer call needs the buffer's own slot on top, and once the
  * line outgrows the buffer's inline room that slot is a heap box a
@@ -55,7 +73,9 @@ static int surface_print (lua_State *L) {
     if (i > 1) {
       luaL_addchar(&line, '\t');
     }
-    luaL_tolstring(L, i, NULL);
+    if (!shown_as_json(L, i) || !cosmic_json_show(L, i)) {
+      luaL_tolstring(L, i, NULL);
+    }
     luaL_addvalue(&line);
   }
   luaL_addchar(&line, '\n');

@@ -19,6 +19,23 @@ local function test_a_run_captures_what_it_writes_and_exits_with(tmp: string)
   assert(result.stderr == "", result.stderr)
 end
 
+--- `print` shows a plain table (a record, a list) as JSON, not its address; a table with a `__tostring` as that
+--- says, and one JSON cannot say (it holds a function) as `tostring` gives it. `tostring` keeps the address.
+local function test_print_shows_a_plain_table_as_json(tmp: string)
+  local result = invoke.run({ "-e", "local none: {string: integer} = {} " ..
+      "print({ a = 1, b = { 'x', 'y' } }, none, 2) print({ { k = 'v' } }) " ..
+      "print(Regex.compile('a')!) print({ f = print }) print(tostring({ k = 1 }):sub(1, 9))" }, { cwd = tmp })
+  assert(result.code == 0, result.stderr)
+  local lines: mut {string} = {}
+  for line in result.stdout:gmatch("[^\n]*\n") do
+    lines[#lines + 1] = line
+  end
+  assert(lines[1] == '{ "a": 1, "b": ["x", "y"] }\t{}\t2\n', result.stdout)
+  assert(lines[2] == '[ {"k": "v"} ]\n', result.stdout)
+  assert(lines[3] == "Regex.Pattern /a/\n", result.stdout)
+  assert(lines[4]!:find("^table: 0x") ~= nil and lines[5] == "table: 0x\n", result.stdout)
+end
+
 --- A command line only a process of its own can run raises to the
 --- caller and leaves everything as it found it. A file run raises before
 --- anything runs. A call that would end the process raises once
