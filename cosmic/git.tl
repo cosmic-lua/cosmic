@@ -353,7 +353,11 @@ local record Git
     --- of it, when a tracked file has changes, staged or not, when an
     --- untracked file is in the way, or when a submodule changes. Each
     --- worktree file is written beneath the worktree by [`Fs.Dir`], never
-    --- through a link. The new commit's oid; HEAD's own when it is there.
+    --- through a link. The index's lock and the branch's are held from
+    --- before the first change to the last, the index committed before
+    --- the branch, as git does: either
+    --- held by another program refuses it, with nothing changed. The new
+    --- commit's oid; HEAD's own when it is there.
     fast_forward: function(Repo, rev: string, who?: Person): (string) | (nil, Failure)
     --- Makes the branch `name` (`refs/heads/name`) at HEAD's commit and
     --- moves HEAD to it, as `git switch -c name` does: the index and the
@@ -370,9 +374,10 @@ local record Git
     --- does, and added files, deleted files and mode changes are taken.
     --- Refused, with nothing changed, when a tracked file has changes,
     --- staged or not, when an untracked file is in the way, when a
-    --- submodule changes, or when the sides conflict (text that does not
-    --- merge, a binary file, a link, a deletion against a change): the
-    --- message lists the paths. `who` is the committer, by default the one
+    --- submodule changes, when another program holds the index's lock or
+    --- the branch's (held, as by [`fast_forward`], to the end), or when
+    --- the sides conflict (text that does not merge, a binary file, a
+    --- link, a deletion against a change): the message lists the paths. `who` is the committer, by default the one
     --- `commit` names.
     merge: function(Repo, rev: string, who?: Person): (string, string) | (nil, Failure)
     --- Replays the commits HEAD has and `onto` names lacks on top of it, as
@@ -2630,9 +2635,9 @@ local class Repository is Git.Repo
   --- the file holds, as a reason in words; nil where git would record
   --- `content` as it is. This module runs no filter, so a path git would
   --- change by one is refused rather than hashed as it lies.
-  function filter_trouble(self, cache: AttrCache, path: string, content: string): string?
-    local fold = config_bool(self.config, "core.ignorecase", false)
-    local autocrlf = (config_get(self.config, "core.autocrlf") or "false"):lower()
+  --- Reads into `cache` the global attributes file's rules and the
+  --- repository's own (info/attributes), once.
+  function attr_bases(self, cache: AttrCache)
     if cache.global == nil then
       local into: mut {AttrRule} = {}
       local file = config_get(self.config, "core.attributesfile")
@@ -2653,6 +2658,12 @@ local class Repository is Git.Repo
       if info_text ~= nil then parse_attributes(info_text, "", own, cache.macros) end
       cache.info = own
     end
+  end
+
+  function filter_trouble(self, cache: AttrCache, path: string, content: string): string?
+    local fold = config_bool(self.config, "core.ignorecase", false)
+    local autocrlf = (config_get(self.config, "core.autocrlf") or "false"):lower()
+    self:attr_bases(cache)
     local rules: mut {AttrRule} = {}
     local global_rules: {AttrRule} = cache.global or {}
     for _, r in ipairs(global_rules) do
@@ -3180,15 +3191,22 @@ local class Repository is Git.Repo
   end
 
   function add(self, paths: {string}): (true) | (nil, Failure)
-    local index_file = self:index_path()
-    local lock, ltrouble = take_lock(index_file, "")
+    local lock, ltrouble = take_lock(self:index_path(), "")
     if lock == nil then return nil, ltrouble end
-    local function fail(why: Failure): nil, Failure
+    local ok, trouble = self:add_held(lock, paths)
+    if not ok then
       drop_lock(lock)
-      return nil, why
+      return nil, trouble
     end
+    return commit_lock(lock)
+  end
+
+  --- What `add` does with the index's lock held: the new index is
+  --- written to `lock`, which the caller commits or drops.
+  function add_held(self, lock: string, paths: {string}): (true) | (nil, Failure)
+    local index_file = self:index_path()
     local index, itrouble = read_index(index_file)
-    if index == nil then return fail(itrouble) end
+    if index == nil then return nil, itrouble end
     local by_path: mut {string:Entry} = {}
     for _, e in ipairs(index.entries) do
       if stage_of(e) == 0 then by_path[e.path] = e end
@@ -3204,37 +3222,37 @@ local class Repository is Git.Repo
     local put: mut {string:Entry} = {}
     for _, given in ipairs(paths) do
       local path, ntrouble = self:index_name(given)
-      if path == nil then return fail(ntrouble) end
+      if path == nil then return nil, ntrouble end
       local old = by_path[path]
       local seen, strouble = self:hash_worktree(path, if old ~= nil then old.mode else nil end)
-      if seen == nil then return fail(strouble) end
+      if seen == nil then return nil, strouble end
       drop[path] = true
       local now, st, blob = seen.recorded, seen.st, seen.blob
       if now ~= nil and now.mode == 0xA000 and path:lower():match("[^/]*$") == ".gitmodules" then
-        return fail(Failure.new("git: .gitmodules may not be a symbolic link", path))
+        return nil, Failure.new("git: .gitmodules may not be a symbolic link", path)
       end
       if now ~= nil and st ~= nil and blob ~= nil then
         local why: string? = nil
         if now.mode ~= 0xA000 then why = self:filter_trouble(attrs, path, blob) end
         if why ~= nil then
-          return fail(Failure.new("git: not added: " .. path .. " needs " .. why, path))
+          return nil, Failure.new("git: not added: " .. path .. " needs " .. why, path)
         end
         local oid, wtrouble = self:write_object("blob", blob)
-        if oid == nil then return fail(wtrouble) end
+        if oid == nil then return nil, wtrouble end
         put[path] = {
           ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
           dev = st.dev, ino = st.ino, mode = now.mode, uid = st.uid, gid = st.gid, size = st.size,
           oid = now.oid, flags = 0, xflags = 0, path = path,
         }
       elseif st ~= nil then
-        return fail(Failure.new("git: not a file or a symbolic link; name the files in a directory", path))
+        return nil, Failure.new("git: not a file or a symbolic link; name the files in a directory", path)
       elseif old == nil then
         local any = false
         for _, e in ipairs(index.entries) do
           if e.path == path then any = true end
         end
         if not any then
-          return fail(Failure.new("git: no such file, and none in the index", path))
+          return nil, Failure.new("git: no such file, and none in the index", path)
         end
       end
     end
@@ -3258,12 +3276,12 @@ local class Repository is Git.Repo
     table.sort(entries, entry_before)
     local now = Clock.now_ns() // NS
     local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
-    if fd == nil then return fail(Failure.system(errno, lock)) end
+    if fd == nil then return nil, Failure.system(errno, lock) end
     local ok, wtrouble = Fs.put(fd, index_bytes(entries, now - 1, index.version))
     local closed, ctrouble = Fs.close(fd)
-    if not ok then return fail(wtrouble) end
-    if not closed then return fail(ctrouble) end
-    return commit_lock(lock)
+    if not ok then return nil, wtrouble end
+    if not closed then return nil, ctrouble end
+    return true
   end
 
   function write_tree(self): (string) | (nil, Failure)
@@ -3364,6 +3382,15 @@ local class Repository is Git.Repo
   --- one HEAD names).
   function update_ref(self, ref: string, old: string?, new: string, reason: string,
                       who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
+    local lock, ltrouble = self:lock_ref(ref, old, new)
+    if lock == nil then return nil, ltrouble end
+    return self:finish_ref(lock, ref, old, new, reason, who, head_log)
+  end
+
+  --- Takes `ref`'s lock, holding `new`, once it is at `old` (nil: not
+  --- there): the first half of [`update_ref`], for a caller that must
+  --- know the ref will move before it changes anything else.
+  function lock_ref(self, ref: string, old: string?, new: string): (string) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
     local made, mtrouble = Fs.mkdirs(Fs.dirname(path))
@@ -3379,6 +3406,13 @@ local class Repository is Git.Repo
       drop_lock(lock)
       return refuse(ref .. " moved while committing; nothing was changed")
     end
+    return lock
+  end
+
+  --- Logs the move [`lock_ref`] locked and commits it: the lock is gone
+  --- either way.
+  function finish_ref(self, lock: string, ref: string, old: string?, new: string, reason: string,
+                      who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
     -- The reflog is written under the lock, before the ref moves, as git
     -- does: a failure leaves the ref where it was.
     local line = (old or ZERO_OID) .. " " .. new .. " " .. format_person(who) .. "\t" ..
@@ -4288,24 +4322,61 @@ local class Repository is Git.Repo
     end
     local new, ntrouble = self:files(target)
     if new == nil then return nil, ntrouble end
-    local applied, atrouble = self:checkout_tree(old, new, "fast_forward")
-    if not applied then return nil, atrouble end
-    local moved, mtrouble = self:update_ref(if ref ~= false then ref else "HEAD" end, if head ~= false then head else nil end,
-      target, "merge " .. rev .. ": Fast-forward", self:actor(given))
+    local moved, mtrouble = self:move_head(old, new, "fast_forward", if ref ~= false then ref else "HEAD" end,
+      if head ~= false then head else nil end, target, "merge " .. rev .. ": Fast-forward", self:actor(given))
     if not moved then return nil, mtrouble end
     return target
+  end
+
+  --- What would stay beneath the worktree's directory `dir` once the
+  --- tracked files `going` names go (`going_dirs`: their directories):
+  --- the first file, link or directory of none of them, or false when
+  --- nothing would. Keys are folded where `fold`. Read by path, for a
+  --- check before any change.
+  function left_in(self, dir: string, going: {string:boolean}, going_dirs: {string:boolean},
+                   fold: boolean): (string | false) | (nil, Failure)
+    local full = self.worktree .. "/" .. dir
+    local kinds, _, errno = sys.readdir(full)
+    if kinds == nil then
+      if errno == sys.ENOENT then return false end
+      return nil, Failure.system(errno, full)
+    end
+    local names: mut {string} = {}
+    for name in pairs(kinds) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local path = dir .. "/" .. name
+      local key = if fold then path:lower() else path end
+      if kinds[name] == "dir" then
+        -- A directory no tracked file is in, empty or not, stays.
+        if going_dirs[key] ~= true then return path end
+        local left, trouble = self:left_in(path, going, going_dirs, fold)
+        if left == nil then return nil, trouble end
+        if left ~= false then return left end
+      elseif going[key] ~= true then
+        return path
+      end
+    end
+    return false
   end
 
   --- Makes the index and the worktree the files of `new`, which stand
   --- for the tree of a commit HEAD is about to move to, from `old`, the
   --- files of HEAD's tree. Refused, with nothing written, when a tracked
   --- file has changes, when an untracked file or a link is in the way,
-  --- when a submodule changes, when a blob is missing, or when a path
-  --- would be one `add` refuses (`verb` names the caller in that
-  --- message). Each part of a path is reached from the one above by
-  --- [`Fs.Dir`], never through a link. A failure while writing (a full
-  --- disk) can leave the worktree partly written.
-  function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string): (true) | (nil, Failure)
+  --- when an untracked or ignored file would stay in a directory that
+  --- becomes a file, when a submodule changes, when a blob is missing, or
+  --- when a path would be one `add` refuses under the new tree's
+  --- attributes (`verb` names the caller in that message). Each part of a
+  --- path is reached from the one above by [`Fs.Dir`], never through a
+  --- link. The caller holds the index's lock, `index_lock`, which gets
+  --- the new index: true when it was written, false when the index does
+  --- not change; the caller commits or drops the lock either way. A failure while writing (a full disk) can leave the
+  --- worktree partly written.
+  function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
+                         index_lock: string): (boolean) | (nil, Failure)
     local st, strouble = self:status()
     if st == nil then return nil, strouble end
     if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.filtered > 0 then
@@ -4344,9 +4415,20 @@ local class Repository is Git.Repo
     local going: mut {string:boolean} = {}
     local going_folded: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
+    -- What goes, keyed as the worktree's names compare, and the
+    -- directories it is in.
+    local going_keys: mut {string:boolean} = {}
+    local going_dirs: mut {string:boolean} = {}
     for _, path in ipairs(removes) do
       going[path] = true
       going_folded[path:lower()] = true
+      local key = if fold then path:lower() else path end
+      going_keys[key] = true
+      local dir = Fs.dirname(key)
+      while dir ~= "." and dir ~= "" and dir ~= "/" do
+        going_dirs[dir] = true
+        dir = Fs.dirname(dir)
+      end
     end
     for path in pairs(old) do
       local dir = Fs.dirname(path)
@@ -4403,7 +4485,38 @@ local class Repository is Git.Repo
     -- Every refusal comes before the first change: each blob is read,
     -- and what `add` would refuse is refused here.
     local blobs: mut {string:string} = {}
+    -- The attributes are the new tree's, as `add` reads them once its
+    -- .gitattributes files are written: a filter one of them asks for
+    -- is refused now, not by `add` after the worktree has moved.
     local attrs: AttrCache = { dirs = {}, macros = {} }
+    -- In the order `add` reads them: the global and info files first, for
+    -- the macros they define, then each directory's from the top down.
+    self:attr_bases(attrs)
+    local attr_dirs: mut {string} = {}
+    local listed: mut {string:boolean} = {}
+    for _, files in ipairs({ old, new }) do
+      for path in pairs(files) do
+        local dir, leaf = path:match("^(.-)([^/]*)$")
+        if leaf == ".gitattributes" and dir ~= nil and listed[dir] == nil then
+          listed[dir] = true
+          attr_dirs[#attr_dirs + 1] = dir
+        end
+      end
+    end
+    table.sort(attr_dirs, function(a: string, b: string): boolean
+      if #a ~= #b then return #a < #b end
+      return a < b
+    end)
+    for _, dir in ipairs(attr_dirs) do
+      local own: mut {AttrRule} = {}
+      local e = new[dir .. ".gitattributes"]
+      if e ~= nil and (e.mode == "100644" or e.mode == "100755") then
+        local text, ttrouble = self:read_kind(e.oid, "blob")
+        if text == nil then return nil, ttrouble end
+        parse_attributes(text.data, dir, own, attrs.macros)
+      end
+      attrs.dirs[dir] = own
+    end
     for _, path in ipairs(writes) do
       local e = new[path]!
       local blob, btrouble = self:read_kind(e.oid, "blob")
@@ -4451,7 +4564,16 @@ local class Repository is Git.Repo
                 break
               end
             end
-            if not stays then break end
+            -- An ignored file left there would stop the directory's
+            -- removal, and so the write, after the first change.
+            if not stays then
+              local left, ltrouble = self:left_in(prefix, going_keys, going_dirs, fold)
+              if left == nil then return nil, ltrouble end
+              if left ~= false then
+                return refuse(left .. " is untracked or ignored and stays in " .. prefix .. ", in the way of " .. path)
+              end
+              break
+            end
           end
           if prefix == path or not seen.is_dir then
             return refuse(prefix .. " is untracked and in the way of " .. path)
@@ -4506,11 +4628,47 @@ local class Repository is Git.Repo
       end
       if not covered then paths[#paths + 1] = p end
     end
-    if #paths > 0 then
-      local added, atrouble = self:add(paths)
-      if not added then return nil, atrouble end
-    end
+    if #paths == 0 then return false end
+    local added, atrouble = self:add_held(index_lock, paths)
+    if not added then return nil, atrouble end
     return true
+  end
+
+  --- Moves the worktree and the index from the files `old` to `new`, as
+  --- [`checkout_tree`] does, and `ref` from `head` (nil: none yet) to
+  --- `target`, holding the index's lock and the ref's from before the
+  --- first change to the last, as git does: a `git add` meanwhile is
+  --- refused, not lost, and a ref another program holds or moved is
+  --- refused before the worktree changes. The index is committed first,
+  --- then the ref.
+  function move_head(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
+                     ref: string, head: string?, target: string, reason: string, who: Git.Person): (true) | (nil, Failure)
+    local index_lock, itrouble = take_lock(self:index_path(), "")
+    if index_lock == nil then return nil, itrouble end
+    local ref_lock, rtrouble = self:lock_ref(ref, head, target)
+    if ref_lock == nil then
+      drop_lock(index_lock)
+      return nil, rtrouble
+    end
+    local wrote, atrouble = self:checkout_tree(old, new, verb, index_lock)
+    if wrote == nil then
+      drop_lock(ref_lock)
+      drop_lock(index_lock)
+      return nil, atrouble
+    end
+    -- The index goes before the ref, as git commits them: a ref that
+    -- then fails to move leaves the worktree and the index agreeing.
+    -- An index lock nothing was written to holds no index.
+    if wrote then
+      local committed, ctrouble = commit_lock(index_lock)
+      if not committed then
+        drop_lock(ref_lock)
+        return nil, ctrouble
+      end
+    else
+      drop_lock(index_lock)
+    end
+    return self:finish_ref(ref_lock, ref, head, target, reason, who)
   end
 
   --- Who a merge or rebase writes as: `given`, else the committer the
@@ -4688,10 +4846,8 @@ local class Repository is Git.Repo
     local who = self:actor(given)
     local oid, ctrouble = self:commit_object(tree, { head, target }, who, who, "Merge " .. rev)
     if oid == nil then return nil, ctrouble end
-    local applied, atrouble = self:checkout_tree(ours_files, merged, "merge")
-    if not applied then return nil, atrouble end
     local held_ref: string = if ref ~= false then ref else "HEAD" end
-    local moved, utrouble = self:update_ref(held_ref, head, oid,
+    local moved, utrouble = self:move_head(ours_files, merged, "merge", held_ref, head, oid,
       "merge " .. rev .. ": Merge made by the three-way strategy", who)
     if not moved then return nil, utrouble end
     return oid, "merge"
@@ -4766,10 +4922,8 @@ local class Repository is Git.Repo
         tip_files = merged
       end
     end
-    local applied, atrouble = self:checkout_tree(old_files, tip_files, "rebase")
-    if not applied then return nil, atrouble end
     local held_ref: string = if ref ~= false then ref else "HEAD" end
-    local moved, utrouble = self:update_ref(held_ref, head, tip,
+    local moved, utrouble = self:move_head(old_files, tip_files, "rebase", held_ref, head, tip,
       "rebase onto " .. onto .. ": finished", who)
     if not moved then return nil, utrouble end
     return tip, "rebase"
