@@ -213,40 +213,8 @@ function Input.media_type(req: Types.Request): Input.MediaType
   if value == nil then return { essence = "", params = {} } end
   local semicolon = value:find(";", 1, true)
   local head = if semicolon == nil then value else value:sub(1, semicolon - 1) end
-  local rest = if semicolon == nil then "" else value:sub(semicolon) end
-  local params: mut {string:string} = {}
-  local pos = 1
-  while true do
-    local from, to, name = rest:find("^;[ \t]*(" .. Fields.TOKEN .. ")=", pos)
-    if from == nil or to == nil or name == nil then break end
-    pos = to + 1
-    local text: string
-    if rest:sub(pos, pos) == '"' then
-      local parts: mut {string} = {}
-      pos = pos + 1
-      while pos <= #rest do
-        local c = rest:sub(pos, pos)
-        if c == "\\" then
-          parts[#parts + 1] = rest:sub(pos + 1, pos + 1)
-          pos = pos + 2
-        elseif c == '"' then
-          pos = pos + 1
-          break
-        else
-          parts[#parts + 1] = c
-          pos = pos + 1
-        end
-      end
-      text = table.concat(parts)
-      local _, blanks = rest:find("^[ \t]*", math.min(pos, #rest + 1))
-      pos = assert(blanks, "the pattern ^[ \\t]* matches the empty text") + 1
-    else
-      local token = assert(rest:match("^[^;]*", pos), "the pattern ^[^;]* matches the empty text")
-      pos = pos + #token
-      text = String.trim(token)
-    end
-    params[name:lower()] = text
-  end
+  -- Lenient: a header no parameter of which can be read still names its type.
+  local params = assert(Fields.params(value, semicolon or #value + 1, { escapes = true }))
   return { essence = (String.trim(head):lower()), params = params }
 end
 

@@ -3,6 +3,7 @@
 --- server expects and touches no connection.
 --- @public
 
+local Fields = require("cosmic.http.fields")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Server = require("cosmic.http.server")
@@ -31,12 +32,7 @@ local REDIRECTS <const>: {integer:boolean} = {
 
 --- The name under which `headers` holds `name`, in any case, or nil.
 local function key_of(headers: {string: string | {string}}, name: string): string?
-  local want = name:lower()
-  local found: string? = nil
-  for key in pairs(headers) do
-    if key:lower() == want and (found == nil or key < found) then found = key end
-  end
-  return found
+  return Fields.names(headers, name)[1]
 end
 
 --- Sets header `name` of `res` to a string or a list, replacing the
@@ -92,15 +88,6 @@ function Response.set_header(res: Types.Response, name: string, value: string)
   put(res, name, value)
 end
 
---- The tokens of a Vary line, lowercase.
-local function tokens(value: string): {string}
-  local out: mut {string} = {}
-  for token in value:gmatch("[^,%s]+") do
-    out[#out + 1] = token:lower()
-  end
-  return out
-end
-
 --- A copy of `res` with headers of its own, which a middleware may add to
 --- without touching the original: a handler may return a response it shares
 --- (a module-level `Web.text("not found")`), and a `Set-Cookie` or a CSP
@@ -143,35 +130,7 @@ function Response.add_header(res: Types.Response, name: string, value: string)
   res.headers = headers
   local key = key_of(headers, name)
   if name:lower() == "vary" then
-    local old = ""
-    if key ~= nil then
-      local lines = headers[key]
-      if lines is string then
-        old = lines
-      elseif lines ~= nil then
-        old = table.concat(lines, ", ")
-      end
-    end
-    local have: mut {string:boolean} = {}
-    for _, token in ipairs(tokens(old)) do
-      have[token] = true
-    end
-    if have["*"] == true then return end
-    local add: mut {string} = {}
-    for piece in value:gmatch("[^,%s]+") do
-      local token = piece:lower()
-      if token == "*" then
-        put(res, key or name, "*")
-        return
-      end
-      if have[token] ~= true then
-        have[token] = true
-        add[#add + 1] = piece
-      end
-    end
-    if #add == 0 then return end
-    local line = table.concat(add, ", ")
-    put(res, key or name, if old == "" then line else old .. ", " .. line end)
+    Fields.vary(headers, value)
     return
   end
   if key == nil then

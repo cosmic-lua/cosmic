@@ -658,31 +658,8 @@ function Server.encoding(header: string?, offered?: {string}): string?
   return if accepted then "identity" else nil end
 end
 
---- The names in `headers` that are `lower` in any case, in name order.
-local function named_as(headers: {string: string | {string}}, lower: string): {string}
-  local names: mut {string} = {}
-  for name in pairs(headers) do
-    if name:lower() == lower then names[#names + 1] = name end
-  end
-  table.sort(names)
-  return names
-end
-
---- The value of header `lower` joined as a list ("" where there is none).
-local function joined(headers: {string: string | {string}}, lower: string): string
-  local parts: mut {string} = {}
-  for _, name in ipairs(named_as(headers, lower)) do
-    local value = headers[name]
-    if value is string then
-      parts[#parts + 1] = value
-    elseif value ~= nil then
-      for _, entry in ipairs(value) do
-        parts[#parts + 1] = entry
-      end
-    end
-  end
-  return table.concat(parts, ", ")
-end
+local named_as <const> = Fields.names
+local joined <const> = Fields.joined
 
 --- Media types besides text/* whose bytes compress. The types of
 --- line-streamed bodies (application/x-ndjson, text/event-stream) are
@@ -706,32 +683,14 @@ end
 
 --- `headers` copied, but for the Content-Length, which a compressed
 --- body changes, and with `Accept-Encoding` among the Vary: added to
---- the first Vary line, or on a line of its own, unless a Vary names
---- it or `*` already.
+--- the Vary as [`Fields.vary`] merges it.
 local function varied(headers: {string: string | {string}}, drop_length: boolean):
     mut {string: string | {string}}
   local copy: mut {string: string | {string}} = {}
   for name, value in pairs(headers) do
     if not (drop_length and name:lower() == "content-length") then copy[name] = value end
   end
-  for token in (joined(copy, "vary") .. ","):gmatch("([^,]*),") do
-    local field = Fields.trim(token, 1, #token):lower()
-    if field == "*" or field == "accept-encoding" then return copy end
-  end
-  local vary = named_as(copy, "vary")[1]
-  local value = if vary ~= nil then copy[vary] else nil end
-  if vary == nil or value == nil then
-    copy["Vary"] = "Accept-Encoding"
-  elseif value is string then
-    copy[vary] = if value == "" then "Accept-Encoding" else value .. ", Accept-Encoding" end
-  else
-    local list: mut {string} = {}
-    for i, entry in ipairs(value) do
-      list[i] = entry
-    end
-    list[#list + 1] = "Accept-Encoding"
-    copy[vary] = list
-  end
+  Fields.vary(copy, "Accept-Encoding")
   return copy
 end
 

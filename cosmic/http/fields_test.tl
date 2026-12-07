@@ -51,3 +51,67 @@ local function test_trim_holds_a_span_to_the_text()
   assert(Fields.trim("abc", 3, 2) == "")
   assert(Fields.ows(32) and Fields.ows(9) and not Fields.ows(10) and not Fields.ows(nil))
 end
+
+--- One parameter reader: tokens and quoted strings, OWS around `;` and
+--- `=`, names lowercased; escapes only where asked.
+local function test_params_read_tokens_and_quoted_strings()
+  local params = assert(Fields.params('text/plain ; Charset = "utf-8" ;q=0.5', 11))
+  assert(params["charset"] == "utf-8" and params["q"] == "0.5", tostring(params["charset"]))
+  local escaped = assert(Fields.params('; a="x\\"y\\\\z"', 1, { escapes = true }))
+  assert(escaped["a"] == 'x"y\\z', escaped["a"])
+  local raw = assert(Fields.params('; filename="C:\\dir\\a.txt"', 1, { strict = true }))
+  assert(raw["filename"] == "C:\\dir\\a.txt", raw["filename"])
+  local spaced = assert(Fields.params("; name = a b ; x=1"))
+  assert(spaced["name"] == "a b" and spaced["x"] == "1")
+  assert(next(assert(Fields.params(""))) == nil)
+end
+
+--- Lenient reading skips what it cannot read and keeps the last of a
+--- name; strict reading refuses both, and an open quote.
+local function test_params_lenient_and_strict()
+  local kept = assert(Fields.params("; a=1; ; level; b=2 junk;c"))
+  assert(kept["a"] == "1" and kept["b"] == "2 junk" and kept["c"] == nil)
+  local after_quote = assert(Fields.params('; a="x" y; b=2'))
+  assert(after_quote["a"] == "x" and after_quote["b"] == "2")
+  local last = assert(Fields.params("; a=1; a=3"))
+  assert(last["a"] == "3")
+  local open = assert(Fields.params('; a="never closed'))
+  assert(open["a"] == "never closed")
+  local cases: {string: string} = {
+    ["; a=1; a=2"] = "names a twice", ['; a="x'] = "not closed",
+    ["; =1"] = "malformed", ['; a="x" y'] = "malformed",
+  }
+  for text, want in pairs(cases) do
+    local got, why = Fields.params(text, 1, { strict = true })
+    assert(got == nil and why:find(want, 1, true) ~= nil, text .. ": " .. tostring(why))
+  end
+end
+
+--- Linear time: a long run of escapes or of blanks does not retry.
+local function test_params_are_linear()
+  local long = '; a="' .. ('\\x'):rep(200000) .. '"'
+  local params = assert(Fields.params(long, 1, { escapes = true }))
+  assert(#assert(params["a"]) == 200000)
+  local blanks = assert(Fields.params(";" .. (" "):rep(200000) .. "a=1"))
+  assert(blanks["a"] == "1")
+end
+
+--- The one Vary merge: every line in any case folds into one, a name is
+--- listed once, and `*` stands alone.
+local function test_vary_merges_into_one_line()
+  local h: mut {string: string | {string}} = {}
+  Fields.vary(h, "Accept-Encoding")
+  assert(h["Vary"] == "Accept-Encoding")
+  local two: mut {string: string | {string}} = { vary = { "Cookie", "accept-encoding" }, VARY = "Origin" }
+  Fields.vary(two, "Accept-Encoding, Accept")
+  assert(two["VARY"] == "Origin, Cookie, accept-encoding, Accept" and two["vary"] == nil, tostring(two["VARY"]))
+  local same: mut {string: string | {string}} = { Vary = "Cookie" }
+  Fields.vary(same, "cookie")
+  assert(same["Vary"] == "Cookie")
+  local star: mut {string: string | {string}} = { Vary = "Cookie" }
+  Fields.vary(star, "*")
+  assert(star["Vary"] == "*")
+  Fields.vary(star, "Origin")
+  assert(star["Vary"] == "*")
+  assert(Fields.joined({ A = "1", a = { "2", "3" } }, "a") == "1, 2, 3")
+end

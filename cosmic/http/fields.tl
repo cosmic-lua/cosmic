@@ -14,6 +14,21 @@ local record Fields
   --- A Lua pattern for one token, unanchored, to build longer patterns
   --- with: `("^(" .. Fields.TOKEN .. ")/(" .. Fields.TOKEN .. ")$")`.
   TOKEN: string
+
+  --- A header map as a reply or a response holds it: each name in the
+  --- case it was written, to one line or a list of lines.
+  type Headers = {string: string | {string}}
+
+  --- How [`Fields.params`] reads a list of parameters.
+  record ParamsOptions
+    --- Undoes a quoted string's backslash escapes (RFC 9110 5.6.4). A
+    --- browser writes a multipart name's or filename's `\` as it is,
+    --- so a Content-Disposition is read without.
+    escapes?: boolean
+    --- Refuses a parameter it cannot read, a quote not closed and a name
+    --- given twice, where a lenient read stops or keeps the last.
+    strict?: boolean
+  end
 end
 
 Fields.TOKEN = "[%w!#$%%&'*+.^_`|~-]+"
@@ -45,6 +60,84 @@ function Fields.trim(text: string, from?: integer, to?: integer): string
   return text:sub(first, last)
 end
 
+local SEMICOLON <const> = 59
+local QUOTE <const> = 34
+--- A parameter's name and the `=` after it, with the OWS around it.
+local PARAM_NAME <const> = "^(" .. Fields.TOKEN .. ")[ \t]*=[ \t]*"
+
+--- The value of a parameter at `pos` of `text` and where it ends: a
+--- quoted string (its escapes undone where `escapes`), or what runs to
+--- the next `;`, trimmed; and whether a quote it opened was closed (an
+--- open quote's value runs to the text's end).
+local function param_value(text: string, pos: integer, escapes: boolean): string, integer, boolean
+  local n = #text
+  if text:byte(pos) ~= QUOTE then
+    local semicolon = text:find(";", pos, true) or n + 1
+    return Fields.trim(text, pos, semicolon - 1), semicolon, true
+  end
+  local parts: mut {string} = {}
+  local at = pos + 1
+  while at <= n do
+    local stop_at = text:find(if escapes then '["\\]' else '"' end, at)
+    if stop_at == nil then break end
+    parts[#parts + 1] = text:sub(at, stop_at - 1)
+    if text:byte(stop_at) == QUOTE then return table.concat(parts), stop_at + 1, true end
+    parts[#parts + 1] = text:sub(stop_at + 1, stop_at + 1)
+    at = stop_at + 2
+  end
+  parts[#parts + 1] = text:sub(at)
+  return table.concat(parts), n + 1, false
+end
+
+--- The parameters `;name=value` of `text` from `from` (1 when nil), by
+--- lowercase name: a media type's (`text/html; charset=utf-8`), a
+--- Content-Disposition's, an Accept range's. A value is a token, or a
+--- quoted string (RFC 9110 5.6.6) whose backslash escapes are undone
+--- where `opts.escapes` (a browser writes a multipart filename's `\` as
+--- it is). OWS may stand around each `;` and `=`; an unquoted value runs
+--- to the next `;`, trimmed.
+---
+--- Lenient by default, as a reader of what any client sends: it skips a
+--- parameter it cannot read (`;level`, `;;`) to the next `;`, and a name
+--- given twice keeps its last value. Where `opts.strict`, it returns
+--- nil and why for either, and for a quote not closed. Time is linear in
+--- the text's length.
+---
+---     local params = assert(Fields.params('text/html; Charset="utf-8"', 10))
+---     assert(params.charset == "utf-8")
+function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions): ({string:string}) | (nil, string)
+  local strict = opts ~= nil and opts.strict == true
+  local escapes = opts ~= nil and opts.escapes == true
+  local params: mut {string:string} = {}
+  local pos = from or 1
+  local n = #text
+  while true do
+    while ows(text:byte(pos)) do pos = pos + 1 end
+    if pos > n then return params end
+    local last, name: integer?, string? = nil, nil
+    if text:byte(pos) == SEMICOLON then
+      local after = pos + 1
+      while ows(text:byte(after)) do after = after + 1 end
+      local _, ends, found = text:find(PARAM_NAME, after)
+      last, name = ends, found
+    end
+    if last == nil or name == nil then
+      if strict then return nil, "a parameter is malformed" end
+      -- Lenient: skip to the next `;`, so a later parameter (an Accept range's q=0) is still read.
+      local skip = text:find(";", pos + 1, true)
+      if skip == nil then return params end
+      pos = skip
+    else
+      local value, ends, closed = param_value(text, last + 1, escapes)
+      if strict and not closed then return nil, "a quote is not closed" end
+      pos = ends
+      local key = name:lower()
+      if strict and params[key] ~= nil then return nil, "it names " .. key .. " twice" end
+      params[key] = value
+    end
+  end
+end
+
 --- The qvalue `text` writes (RFC 9110 12.4.2: `0` to `1`, three decimals
 --- at most), in thousandths, or nil where it is none.
 function Fields.qvalue(text: string): integer?
@@ -53,6 +146,76 @@ function Fields.qvalue(text: string): integer?
   local decimals = text:match("^0%.(%d%d?%d?)$")
   if decimals == nil then return nil end
   return math.tointeger(tonumber((decimals .. "00"):sub(1, 3)))
+end
+
+--- The names under which `headers` holds the header `name`, in any case,
+--- sorted: none, one, or more where two spellings were set.
+function Fields.names(headers: Fields.Headers, name: string): {string}
+  local want = name:lower()
+  local names: mut {string} = {}
+  for key in pairs(headers) do
+    if key:lower() == want then names[#names + 1] = key end
+  end
+  table.sort(names)
+  return names
+end
+
+--- Every line of the header `name` of `headers`, in any case, joined as a
+--- list (", "); "" where there is none.
+function Fields.joined(headers: Fields.Headers, name: string): string
+  local parts: mut {string} = {}
+  for _, key in ipairs(Fields.names(headers, name)) do
+    local value = headers[key]
+    if value is string then
+      parts[#parts + 1] = value
+    elseif value ~= nil then
+      for _, entry in ipairs(value) do
+        parts[#parts + 1] = entry
+      end
+    end
+  end
+  return table.concat(parts, ", ")
+end
+
+--- Adds the field names of `value` ("Accept-Encoding, Cookie") to the
+--- Vary of `headers`, in place, as one line: a name it lists already, in
+--- any case, is not added again, and `*` stands alone, taking in every
+--- other name. Every Vary line, in any spelling, is read and folded into
+--- one under the first name, or "Vary". The one Vary merge of the server
+--- and the web layer.
+---
+---     local headers: mut {string: string | {string}} = { vary = "cookie" }
+---     Fields.vary(headers, "Accept-Encoding, Cookie")
+---     assert(headers.vary == "cookie, Accept-Encoding")
+function Fields.vary(headers: mut {string: string | {string}}, value: string)
+  local had: mut {string:boolean} = {}
+  local list: mut {string} = {}
+  for token in Fields.joined(headers, "vary"):gmatch("[^,%s]+") do
+    local lower = token:lower()
+    if lower == "*" then return end
+    if had[lower] ~= true then
+      had[lower] = true
+      list[#list + 1] = token
+    end
+  end
+  local before = #list
+  for token in value:gmatch("[^,%s]+") do
+    local lower = token:lower()
+    if lower == "*" then
+      list, before = { "*" }, 0
+      break
+    end
+    if had[lower] ~= true then
+      had[lower] = true
+      list[#list + 1] = token
+    end
+  end
+  if #list == before then return end
+  local names = Fields.names(headers, "vary")
+  for _, key in ipairs(names) do
+    headers[key] = nil
+  end
+  headers[names[1] or "Vary"] = table.concat(list, ", ")
 end
 
 return Fields
