@@ -1305,8 +1305,7 @@ end
 --- ([`row_line`]), kept in `spelled` by the table
 --- [`worker.decode`] shares among the reports that held them. Where the
 --- report wrote the lines as the row does (`runs`, [`worker.Report`]'s),
---- the row is that text; else the lines are listed and sorted, and the
---- row is remembered by its numbers for the settle to pack.
+--- the row is that text; else the lines are listed and sorted.
 local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- declared: key_type
                      per_line: {integer:boolean}, named: string, runs?: string): string
   local row = spelled[per_line]
@@ -1320,7 +1319,6 @@ local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- d
       end
       table.sort(listed)
       row = row_line(named, path, listed)
-      shared_verdicts.remember(row, path .. " " .. named, listed)
     end
     spelled[per_line] = row
   end
@@ -1349,13 +1347,18 @@ end
 --- another run's `hits` is not in this one's. `load_runs` and `test_runs`
 --- hold the lines of a module of each as the report wrote them
 --- ([`worker.Report`]'s), which its row is spelled of.
+---
+--- Where `packed_out` is given, each module's line goes there too, packed as the shared verdicts keep it
+--- ([`shared_verdicts.packed_line`]): `packs` holds each line packed, by the line as `spelled` holds it, so a line
+--- is packed once a run, and a lookup of it hashes no text again.
 function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
                         folded: mut {{integer:boolean}:boolean}, -- declared: key_type
                         spelled: {{integer:boolean}:string}, -- declared: key_type
                         load_hits: Coverage.Hits, test_hits: Coverage.Hits,
                         identities: {string:string}, load_placed?: Coverage.Hits,
                         test_placed?: Coverage.Hits, codes?: {string:string},
-                        load_runs?: {string:string}, test_runs?: {string:string}): string
+                        load_runs?: {string:string}, test_runs?: {string:string},
+                        packs?: mut {string:string}, packed_out?: mut {string}): string
   local out: mut {string} = {}
   for index, taken in ipairs({ load_hits, test_hits }) do
     local placed = (if index == 1 then load_placed else test_placed end) or taken
@@ -1380,12 +1383,22 @@ function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
       -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
       local given = if index == 1 then load_runs else test_runs end
       local runs = if given ~= nil then given[path] else nil end
+      local row: string
       if lines ~= per_line and code ~= nil then
-        out[#out + 1] = spell(spelled, path, per_line, code, runs)
+        row = spell(spelled, path, per_line, code, runs)
       elseif lines == per_line then
-        out[#out + 1] = spell(spelled, path, lines, identities[path] or "-", runs)
+        row = spell(spelled, path, lines, identities[path] or "-", runs)
       else
-        out[#out + 1] = spell(spelled, path, lines, identities[path] or "-")
+        row = spell(spelled, path, lines, identities[path] or "-")
+      end
+      out[#out + 1] = row
+      if packs ~= nil and packed_out ~= nil then
+        local packed = packs[row]
+        if packed == nil then
+          packed = shared_verdicts.packed_line(row)
+          packs[row] = packed
+        end
+        packed_out[#packed_out + 1] = packed
       end
     end
   end
@@ -1788,9 +1801,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     end
     if taken == nil then
       local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
-      taken = { from = reported.load_hits, whole = placing.whole,
-        row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, {},
-          rec.identities, placing.hits, nil, codes_of(rec), reported.load_runs) }
+      local load_packed: mut {string} = {}
+      local row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, {},
+        rec.identities, placing.hits, nil, codes_of(rec), reported.load_runs, nil, rec.packs, load_packed)
+      taken = { from = reported.load_hits, whole = placing.whole, row = row, packed = table.concat(load_packed) }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
@@ -1798,8 +1812,11 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       end
     end
     local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
+    local test_packed: mut {string} = { taken.packed }
     rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, {},
-      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), nil, reported.test_runs)
+      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), nil, reported.test_runs, rec.packs,
+      test_packed)
+    rec.packed_by_test[id] = test_packed
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
     if not (taken.whole and tested.whole) then
@@ -3212,7 +3229,7 @@ local function make_recording(ctx: Run)
     ran_ns = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
-    hits = hits, by_test = by_test, unowned = unowned,
+    hits = hits, by_test = by_test, packed_by_test = {}, packs = {}, unowned = unowned,
     identities = test.identities(assert(ctx.result).modules), stale = {}, timed = false, own_tree = ctx.own_tree == true, tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
     consult_shared = ctx.consult == true,

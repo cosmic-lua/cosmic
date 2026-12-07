@@ -46,13 +46,6 @@ local record Bound
 end
 
 local record shared_verdicts
-  --- Remembers how [`settle`] packs one module's row of a test's hits, `row` as [`build.test`]'s `row_line` spells
-  --- it from `head` and `lines`: `head` is the whole of `row` before its tab, and `lines` its numbers, ascending,
-  --- which are kept as they are and never changed after. The settle packs a row it keeps from those numbers, so it
-  --- reads no number back out of the text, and a row no run keeps is never packed. The memo is let go at the end of
-  --- each [`settle`].
-  remember: function(row: string, head: string, lines: {integer})
-
   --- An open cache.
   record Cache
     db: Sqlite.Handle
@@ -61,9 +54,9 @@ local record shared_verdicts
 
   --- A passing verdict's coverage and duration.
   record Found
-    --- Its hits as the row keeps them, a line a module, each module's lines after its first as distances
-    --- (`packed`). A run stands on thousands of rows that repeat most of their lines, so the reader knows a line
-    --- it has met by this text, and reads only one it has not ([`build.test`]'s `decode_kept`).
+    --- Its hits as the row keeps them, a line a module, each of its lines or runs of lines by its first's distance
+    --- from the line before (`packed`). A run stands on thousands of rows that repeat most of their lines, so the
+    --- reader knows a line it has met by this text, and reads only one it has not ([`build.test`]'s `decode_kept`).
     kept: string
     elapsed_ns: integer
   end
@@ -73,6 +66,9 @@ local record shared_verdicts
     key: string
     test: string
     hits: string
+    --- `hits` as [`settle`] keeps them ([`shared_verdicts.packed_line`] a line), in parts to join, where the runner
+    --- packed them as it spelled them, once a line a run; nil, and `settle` packs `hits` itself.
+    packed?: {string}
     elapsed_ns: integer
   end
 
@@ -224,60 +220,35 @@ end
 
 local schema <const> = cache_formats.verdicts
 
---- The head and numbers of each row line, by the whole of its text, as [`shared_verdicts.remember`] was told them
---- where the row was spelled: what [`packed`] packs it from.
-local record Remembered
-  head: string
-  lines: {integer}
+--- Hits as [`build.test`]'s `take_hits` writes them -- a line per module, its path and the text its lines are
+--- numbered in, a tab, then the lines it hit, ascending and comma-separated, a run of adjacent lines as its first, a
+--- `+` and how many follow -- packed with each line or run's first as its distance from the last line before it, the
+--- runs kept: what [`build.test`]'s `fold_row` reads where lines are distances. Most hits are runs of lines, so the
+--- distances are small and few. What comes before the tab is carried as it is. Only a binary of this module's code
+--- reads a row it packs: every verdict's key holds that code ([`build.test_key`]'s `key_code`), so one that spelled
+--- every line apart reaches none of these rows. This packs one line, a module's: the runner packs each as it spells
+--- it ([`build.test`]'s `take_hits`), once a run.
+function shared_verdicts.packed_line(whole: string): string
+  return (whole:gsub("([^\t\n]*)\t([^\n]*)\n", function(head: string, lines: string): string
+    local last = 0
+    local spelled = lines:gsub("(%d+)(%+?)(%d*)", function(first_digits: string, plus: string,
+                                                           more_digits: string): string
+      local first = math.tointeger(tonumber(first_digits)) or 0
+      local distance = first - last
+      last = if more_digits == "" then first else first + (math.tointeger(tonumber(more_digits)) or 0) end
+      return tostring(distance) .. plus .. more_digits
+    end)
+    return head .. "\t" .. spelled .. "\n"
+  end))
 end
-local remembered: mut {string:Remembered} = {}
 
---- One packed row: `head`, a tab, then `lines` (ascending) each as its distance from the one before, and a newline.
-local function distances(head: string, lines: {integer}): string
-  local out: mut {string} = {}
-  local last = 0
-  for i, number in ipairs(lines) do
-    out[i] = tostring(number - last)
-    last = number
-  end
-  return head .. "\t" .. table.concat(out, ",") .. "\n"
-end
-
-function shared_verdicts.remember(row: string, head: string, lines: {integer})
-  if remembered[row] == nil then remembered[row] = { head = head, lines = lines } end
-end
-
---- Hits as [`build.test`]'s `take_hits` writes them -- a line per module,
---- its path and the text its lines are numbered in, a tab, then the lines
---- it hit, ascending and comma-separated, a run of adjacent lines as its first, a `+` and how many follow -- packed
---- one number a line, each after a module's first as its distance from the one before. A binary from before runs
---- reads the shared rows too, and reads no `+`. Runs of adjacent lines, which
---- most hits are, deflate to little that way. What comes before the tab is
---- carried as it is.
----
---- `known` holds each module's line already packed, by the whole of its text, path and all, and is added to: the
---- tests of a run hit the same lines of most modules, so a line is packed once a run, not once a test, and most are
---- packed from the numbers they were spelled of ([`shared_verdicts.remember`]).
-local function packed(hits: string, known: mut {string:string}, rows: {string:Remembered}): string
+--- `hits` packed a line at a time. `known` holds each line already packed, by the whole of its text, path and
+--- all, and is added to: the tests of a run hit the same lines of most modules, so a line is packed once a run.
+local function packed(hits: string, known: mut {string:string}): string
   return (hits:gsub("[^\n]*\n", function(whole: string): string
     local done = known[whole]
-    local told = if done == nil then rows[whole] else nil end
-    if told ~= nil then
-      done = distances(told.head, told.lines)
-      known[whole] = done
-    elseif done == nil then
-      done = whole:gsub("([^\t\n]*)\t([^\n]*)\n", function(path: string, lines: string): string
-        local numbers: mut {integer} = {}
-        -- A run of lines is its first, a `+` and how many follow it ([`build.test`]'s `runs_of`).
-        for first_digits, more_digits in lines:gmatch("(%d+)%+?(%d*)") do
-          local first = math.tointeger(tonumber(first_digits)) or 0
-          local final = if more_digits == "" then first else first + (math.tointeger(tonumber(more_digits)) or 0) end
-          for line = first, final do
-            numbers[#numbers + 1] = line
-          end
-        end
-        return distances(path, numbers)
-      end)
+    if done == nil then
+      done = shared_verdicts.packed_line(whole)
       known[whole] = done
     end
     return done
@@ -535,10 +506,6 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
                                 owed: shared_verdicts.Owed, now_ns: integer): boolean, string
   local db = cache.db
   local parts = owed.parts or ""
-  -- A run's rows are let go with it, whether or not the settle goes through: what a later run spells it remembers
-  -- again.
-  local rows = remembered
-  remembered = {}
   local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
   if not begun then return false, tostring(begin_trouble) end
   local function steps(): boolean, string
@@ -551,7 +518,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
     end
     local known: mut {string:string} = {}
     for _, kept in ipairs(owed.kept) do
-      local deflated, deflate_trouble = deflate(packed(kept.hits, known, rows))
+      local deflated, deflate_trouble = deflate(if kept.packed ~= nil then table.concat(kept.packed) else packed(kept.hits, known) end)
       if deflated == nil then return false, deflate_trouble end
       local ok, trouble = db:run(
         "INSERT OR REPLACE INTO " .. declared .. " (key, test, hits, elapsed_ns, used_ns, " ..

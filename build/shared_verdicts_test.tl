@@ -9,16 +9,17 @@ local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local shared_verdicts = require("build.shared_verdicts")
 
---- The text of `kept`, a row as the cache keeps it, with each module's lines in full: the distances added up.
+--- The text of `kept`, a row as the cache keeps it, with each module's lines as a test spells them: each line or
+--- run's first by its distance added up, the runs as they are.
 local function in_full(kept: string): string
   return (kept:gsub("([^\t\n]*)\t([^\n]*)\n", function(path: string, lines: string): string
-    local out: mut {string} = {}
     local last = 0
-    for step in lines:gmatch("%d+") do
-      last = last + (math.tointeger(tonumber(step)) or 0)
-      out[#out + 1] = tostring(last)
-    end
-    return path .. "\t" .. table.concat(out, ",") .. "\n"
+    local spelled = lines:gsub("(%d+)(%+?)(%d*)", function(step: string, plus: string, more: string): string
+      local first = last + (math.tointeger(tonumber(step)) or 0)
+      last = if more == "" then first else first + (math.tointeger(tonumber(more)) or 0) end
+      return tostring(first) .. plus .. more
+    end)
+    return path .. "\t" .. spelled .. "\n"
   end))
 end
 
@@ -276,28 +277,39 @@ local function test_a_settle_trims_a_file_to_its_bound(tmp: string)
   assert(rows_after(tmp, "verdicts-checked.db", 16400) == 16384, "a checked file kept another number")
 end
 
---- A row remembered where it is spelled is kept as the settle packs one it is not told of, and comes back whole:
---- a path with a space, the "-" identity, no lines and an instruction ordinal alike.
-local function test_a_remembered_row_is_kept_as_its_text_is(tmp: string)
+--- A row is kept as a test spells it and comes back whole: a path with a space, the "-" identity, no lines, an
+--- instruction ordinal, and runs of lines (a first, a `+` and how many follow) kept as runs, each first by its
+--- distance from the line before.
+local function test_a_row_is_kept_as_its_text_is(tmp: string)
   local cache = assert(shared_verdicts.open(tmp .. "/cache/verdicts.db"))
-  local heads: {string} = { "a b/x.tl 0123456789abcdef", "core/x.c -", "m.tl 0123456789abcdee" }
-  local lists: {{integer}} = { { 3, 4, 5, 16777217 }, { 10, 12 }, {} }
-  local remembered, told = "", ""
-  for i, head in ipairs(heads) do
-    local lines = Array.at(lists, i)
-    local spelled = table.concat(lines, ",")
-    remembered = remembered .. head .. "\t" .. spelled .. "\n"
-    shared_verdicts.remember(head .. "\t" .. spelled .. "\n", head, lines)
-    told = told .. head .. "y\t" .. spelled .. "\n"
-  end
+  local spelled = "a b/x.tl 0123456789abcdef\t3+2,16777217\n" ..
+    "core/x.c -\t10,12+40,60\n" ..
+    "m.tl 0123456789abcdee\t\n"
   local kept: mut {shared_verdicts.Kept} = {
-    { key = "remembered", test = "t_test.tl test_a", hits = remembered, elapsed_ns = 1 },
-    { key = "told", test = "t_test.tl test_b", hits = told, elapsed_ns = 1 },
+    { key = "spelled", test = "t_test.tl test_a", hits = spelled, elapsed_ns = 1 },
   }
   assert(shared_verdicts.settle(cache, "first", { kept = kept, used = {}, failed = {} }, Clock.now_ns()))
-  local a = assert(shared_verdicts.declared(cache, "remembered"))
-  local b = assert(shared_verdicts.declared(cache, "told"))
-  assert(in_full(a.kept) == remembered, in_full(a.kept))
-  assert(in_full(b.kept) == told, in_full(b.kept))
+  local a = assert(shared_verdicts.declared(cache, "spelled"))
+  assert(in_full(a.kept) == spelled, in_full(a.kept))
+  assert(a.kept:find("core/x.c -\t10,2+40,8\n", 1, true) ~= nil, a.kept)
+  shared_verdicts.close(cache)
+end
+
+local function test_a_row_the_runner_packed_is_kept_as_it_packed_it(tmp: string)
+  local cache = assert(shared_verdicts.open(tmp .. "/cache/verdicts.db"))
+  local spelled = "a.tl 0123456789abcdef\t3+2,16,20+1\n"
+  local packed = shared_verdicts.packed_line(spelled)
+  assert(packed == "a.tl 0123456789abcdef\t3+2,11,4+1\n", packed)
+  local kept: mut {shared_verdicts.Kept} = {
+    { key = "packed", test = "t_test.tl test_a", hits = spelled, packed = { packed }, elapsed_ns = 1 },
+    -- What settle writes of a row packed already is what it was given, not its hits packed again.
+    { key = "given", test = "t_test.tl test_b", hits = spelled, packed = { "b.tl -\t", "7\n" }, elapsed_ns = 1 },
+  }
+  assert(shared_verdicts.settle(cache, "first", { kept = kept, used = {}, failed = {} }, Clock.now_ns()))
+  local a = assert(shared_verdicts.declared(cache, "packed"))
+  assert(a.kept == packed, a.kept)
+  assert(in_full(a.kept) == spelled, in_full(a.kept))
+  local b = assert(shared_verdicts.declared(cache, "given"))
+  assert(b.kept == "b.tl -\t7\n", b.kept)
   shared_verdicts.close(cache)
 end

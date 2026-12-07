@@ -86,6 +86,24 @@ local function test_selection_is_exact_or_at_a_directory_boundary()
   assert(not test.matches("build", "builder.other_test", "builder/other_test.tl"))
 end
 
+--- Each line of a row goes to `packed_out` too, packed as the shared verdicts keep it, a run's first as its
+--- distance from the line before, and a line packed once is looked up after.
+local function test_a_rows_lines_are_packed_once_as_the_shared_verdicts_keep_them()
+  local packs: mut {string:string} = {}
+  local packed_out: mut {string} = {}
+  local texts = { ["build.a"] = "0123abcd" }
+  local row = test.take_hits({}, {}, {}, {}, { ["build.a"] = { [3] = true, [4] = true, [5] = true, [9] = true } },
+    { ["build.b"] = { [2] = true } }, texts, nil, nil, nil, nil, nil, packs, packed_out)
+  assert(row == "build.a 0123abcd\t3+2,9\nbuild.b -\t2\n", row)
+  local packed = table.concat(packed_out)
+  assert(packed == "build.a 0123abcd\t3+2,4\nbuild.b -\t2\n", packed)
+  packs["build.b -\t2\n"] = "held\n"
+  local again: mut {string} = {}
+  local _ = test.take_hits({}, {}, {}, {}, {}, { ["build.b"] = { [2] = true } }, texts, nil, nil, nil, nil, nil,
+    packs, again)
+  assert(table.concat(again) == "held\n", "a line packed once is looked up")
+end
+
 --- A worker's load hits and test hits of one module are two lines of its
 --- row, each naming the module's text, the run's hits hold their union, and
 --- a table taken before is not folded or spelled again.

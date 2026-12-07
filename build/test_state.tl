@@ -176,6 +176,8 @@ local record test_state
     from: {string:{integer:boolean}}
     whole: boolean
     row: string
+    --- `row` packed as the shared verdicts keep it ([`build.test`]'s `take_hits`).
+    packed: string
   end
 
   record Recording
@@ -235,6 +237,12 @@ local record test_state
     --- test's lines would stay in memory until the run ends: hundreds of
     --- megabytes.
     by_test: mut {string: string}
+    --- Each test's row of `by_test` packed as the shared verdicts keep it, in its parts: its load's, which every test
+    --- of a worker shares, and its own, so a test holds only its own few lines twice. [`shared_verdicts.settle`]
+    --- writes them as they stand. `packs` holds each line packed, by the line as `spelled` holds it ([`build.test`]'s
+    --- `take_hits`).
+    packed_by_test: mut {string: {string}}
+    packs: mut {string: string}
     --- Whether the tree is cosmic's own, whose C a test's hits can be
     --- read against ([`build.dispatch_sites`]).
     own_tree: boolean
