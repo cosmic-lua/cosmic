@@ -820,21 +820,50 @@ local record Marked
 end
 
 --- The markers of the tree at `root`: the counts of each file's markers by `<stage> <code>`, the ratchet's side of the tree.
-function tree_checked.markers(root: string): Marked
+--- The counts of a file are kept in `memo` under its text and the code that reads markers: lexing every file that mentions
+--- one took two seconds of each run.
+function tree_checked.markers(root: string, memo?: Sqlite.Handle): Marked
   local out: Marked = { lines = {}, counts = {} }
   local files, trouble = sources_of(root)
   if files == nil then
     out.lines[1] = "reading the sources: " .. trouble
     return out
   end
+  local salt = ""
+  if memo ~= nil then
+    salt = check_memo.salt(root, { "build/markers.tl", "build/check_memo.tl", "build/tree_checks/checked.tl" },
+      "markers 1")
+    local _, _ = check_memo.prepare(memo, "markers")
+  end
   for _, entry in ipairs(files) do
     local file, source = nth(entry, 1), nth(entry, 2)
     if Markers.mentions(source) then
-      local held = Markers.counts(source, file)
+      local key = if memo ~= nil then check_memo.key(salt, file, source) else "" end
+      local text = if memo ~= nil then check_memo.get(memo, "markers", key) else nil end
+      local held: mut {string: integer} = {}
+      if text ~= nil then
+        for _, row in ipairs(check_memo.decode(text)) do
+          local count = math.tointeger(tonumber(row[2] or ""))
+          if row[1] ~= nil and count ~= nil then held[row[1]!] = count end
+        end
+      else
+        local rows: mut {{string}} = {}
+        for code, count in pairs(Markers.counts(source, file)) do
+          held[code] = count
+          rows[#rows + 1] = { code, tostring(count) }
+        end
+        table.sort(rows, function(a: {string}, b: {string}): boolean
+          return (a[1] or "") < (b[1] or "")
+        end)
+        if memo ~= nil then check_memo.put(memo, "markers", key, check_memo.encode(rows)) end
+      end
       if next(held) ~= nil then
         out.counts[file] = held
       end
     end
+  end
+  if memo ~= nil then
+    check_memo.finish(memo, "markers")
   end
   return out
 end
