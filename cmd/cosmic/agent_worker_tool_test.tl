@@ -512,7 +512,7 @@ print(tostring(long))
   assert(first.is_error and first.text:find("run.tl:1:20:", 1, true) ~= nil, first.text)
   -- A timeout past the most a snippet may take is refused before it runs.
   local huge = tools_run("run", { code = "print(1)", timeout = 10000000000 }, context)
-  assert(huge.is_error and huge.text:find("give at most", 1, true) ~= nil, huge.text)
+  assert(huge.is_error and huge.text:find("give 1 to 2147483 seconds", 1, true) ~= nil, huge.text)
   worker_close(w)
 end
 
