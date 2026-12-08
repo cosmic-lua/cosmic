@@ -27,7 +27,9 @@
 
 #include <openssl/asn1.h>
 #include <openssl/bio.h>
+#include <openssl/bn.h>
 #include <openssl/digest.h>
+#include <openssl/ecdsa.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -752,7 +754,9 @@ static const char *chain_fill (lua_State *L, struct chain_check *check, int chai
  * seconds since the epoch, with every signature, validity period, CA
  * constraint and name constraint as RFC 5280 has them; and, when given,
  * the leaf names DNS name `host` and its extended key usage holds
- * id-kp-codeSigning. False and why otherwise. No purpose is checked
+ * id-kp-codeSigning (its subjectAltName alone names it). False and why
+ * otherwise. Only a self-issued anchor ends a path: an intermediate
+ * among the anchors is not taken as one. No purpose is checked
  * beyond those: what a certificate is for is the caller's to ask.
  * Mozilla's distrust dates and OneCRL are not asked: the anchors are
  * the caller's, not the trust store's. Raises on arguments of the wrong
@@ -761,6 +765,12 @@ int cosmic_trust_verify_chain (lua_State *L) {
   lua_Integer at = luaL_checkinteger(L, 3);
   size_t host_len = 0;
   const char *host = luaL_optlstring(L, 4, NULL, &host_len);
+  /* AWS-LC reads an empty name as no name to check, and refuses one
+   * holding a NUL only as it sets up: refuse both here, so a name never
+   * goes unchecked. */
+  if (host != NULL && (host_len == 0 || memchr(host, 0, host_len) != NULL)) {
+    luaL_argerror(L, 4, "x509: a host is a DNS name, neither empty nor holding a NUL");
+  }
   bool code_signing = lua_toboolean(L, 5);
   lua_settop(L, 5);
   int chain_at = lua_gettop(L) + 1;
@@ -777,13 +787,20 @@ int cosmic_trust_verify_chain (lua_State *L) {
   }
   if (trouble == NULL) {
     X509_STORE_CTX_set_time_posix(check.ctx, 0, (int64_t)at);
-    if (host != NULL &&
-        !X509_VERIFY_PARAM_set1_host(X509_STORE_CTX_get0_param(check.ctx), host, host_len)) {
+    X509_VERIFY_PARAM *param = X509_STORE_CTX_get0_param(check.ctx);
+    /* The subjectAltName alone names a host: a leaf with none is not
+     * matched by its subject's common name, as RFC 6125 has it. */
+    X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+    if (host != NULL && !X509_VERIFY_PARAM_set1_host(param, host, host_len)) {
       trouble = "";
     }
   }
+  bool out_of_memory = false;
   if (trouble == NULL && X509_verify_cert(check.ctx) != 1) {
     int error = X509_STORE_CTX_get_error(check.ctx);
+    /* Some of AWS-LC's allocations that fail here set this and queue
+     * nothing. */
+    out_of_memory = error == X509_V_ERR_OUT_OF_MEM;
     int depth = X509_STORE_CTX_get_error_depth(check.ctx);
     snprintf(why, sizeof why, "certificate %d: %s", depth + 1, X509_verify_cert_error_string(error));
     trouble = why;
@@ -794,7 +811,7 @@ int cosmic_trust_verify_chain (lua_State *L) {
     snprintf(why, sizeof why, "%s", "certificate 1 is not for code signing: no id-kp-codeSigning");
     trouble = why;
   }
-  bool no_memory = ran_out_of_memory();
+  bool no_memory = ran_out_of_memory() || out_of_memory;
   chain_check_free(&check);
   if (no_memory) return luaL_error(L, "x509: no memory to verify a chain");
   if (trouble != NULL && trouble[0] == '\0') {
@@ -820,6 +837,28 @@ static const EVP_MD *digest_named (lua_State *L, int arg) {
   }
 }
 
+/* Whether the errors AWS-LC queued since the last ERR_clear_error say
+ * memory ran out while checking a signature. Empties the queue. Besides
+ * ERR_R_MALLOC_FAILURE, an ECDSA check that cannot grow the buffer it
+ * re-encodes the signature in (to refuse one not in DER) says
+ * ENCODE_ERROR, and a BN_CTX that cannot grow says
+ * TOO_MANY_TEMPORARY_VARIABLES, neither with a malloc failure queued:
+ * encoding numbers already decoded fails for want of memory alone. */
+static bool signature_out_of_memory (void) {
+  bool out = false;
+  uint32_t e;
+  while ((e = ERR_get_error()) != 0) {
+    int lib = ERR_GET_LIB(e);
+    int reason = ERR_GET_REASON(e);
+    if (reason == ERR_R_MALLOC_FAILURE ||
+        (lib == ERR_LIB_ECDSA && reason == ECDSA_R_ENCODE_ERROR) ||
+        (lib == ERR_LIB_BN && (reason == BN_R_ENCODE_ERROR || reason == BN_R_TOO_MANY_TEMPORARY_VARIABLES))) {
+      out = true;
+    }
+  }
+  return out;
+}
+
 /* verify_signature(cert, digest, message, signature): whether
  * `signature` is one of `message` under the public key of `cert`, one
  * certificate as DER: an ECDSA signature as DER (on any curve AWS-LC
@@ -827,7 +866,8 @@ static const EVP_MD *digest_named (lua_State *L, int arg) {
  * `message`'s `digest` ("sha256", "sha384" or "sha512"), or an Ed25519
  * one over `message` itself with `digest` "none". False for a
  * certificate AWS-LC cannot read, a key it cannot use or a signature
- * that does not verify. Raises on another digest name. */
+ * that does not verify. Raises on another digest name, and when there
+ * was no memory to check it. */
 int cosmic_trust_verify_signature (lua_State *L) {
   size_t cert_len;
   size_t message_len;
@@ -850,6 +890,9 @@ int cosmic_trust_verify_signature (lua_State *L) {
     EVP_MD_CTX_free(ctx);
   }
   X509_free(crt);
+  if (!verified && signature_out_of_memory()) {
+    return luaL_error(L, "x509: no memory to check a signature");
+  }
   ERR_clear_error();
   lua_pushboolean(L, verified);
   return 1;

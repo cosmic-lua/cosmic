@@ -17,7 +17,12 @@
 ---
 --- A chain is only as good as its anchors: pass the one root the
 --- protocol names (pinned by its hash where it says so), not a whole
---- bundle, so that no other CA can vouch for a signer.
+--- bundle, so that no other CA can vouch for a signer. An anchor is a
+--- self-issued root: an intermediate passed as one ends no path.
+---
+--- Nothing here asks whether a certificate is revoked (no CRL, OCSP or
+--- OneCRL), and only the leaf's extended key usage is checked, never an
+--- intermediate's: a protocol that needs either checks it itself.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -46,7 +51,8 @@ local record X509
     --- [`Clock.now_ns`] reads it; now when nil.
     at_ns?: integer
     --- A DNS name the leaf's subjectAltName must hold, matched as TLS
-    --- matches a host (a wildcard covers one label).
+    --- matches a host (a wildcard covers one label). The subject's
+    --- common name is never matched. Not empty.
     host?: string
     --- Whether the leaf's extended key usage must hold id-kp-codeSigning.
     code_signing?: boolean
@@ -65,7 +71,8 @@ local NS <const> = 1000000000
 --- cannot read included. What a certificate is for beyond that (a key
 --- usage, a policy) is the caller's to check. Raises on no anchors, an
 --- empty chain, a chain of more than 16 certificates or more than 4096
---- anchors.
+--- anchors, an empty host or one holding a NUL, and when there was no
+--- memory to check it.
 ---
 ---     local ok, why = X509.verify(chain, { anchors = { root } })
 function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, Failure)
@@ -84,6 +91,7 @@ end
 --- `digest` "none". False for a certificate that cannot be read, a key
 --- that does not take `digest`, and a signature that does not verify.
 --- It checks the key alone: verify the certificate's chain first.
+--- Raises when there was no memory to check it.
 ---
 ---     assert(X509.check_signature(leaf, "sha256", message, signature))
 function X509.check_signature(cert: string, digest: X509.Digest, message: string, signature: string): boolean

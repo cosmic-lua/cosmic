@@ -1210,8 +1210,8 @@ end
 --- Checking a chain as cosmic.x509 does, whenever one of AWS-LC's
 --- allocations fails: the refusal raises "no memory", never reads as a
 --- chain that does not verify, and leaves nothing on the C heap; and
---- checking a signature under the leaf answers true or, refused, false
---- with nothing left behind.
+--- checking a signature under the leaf likewise raises "no memory" or
+--- answers what the signature is.
 local function test_verify_chain_tells_no_memory_from_a_bad_chain()
   local made = x509_fixture.chain()
   local chain = { made.leaf.der, made.middle.der }
@@ -1230,7 +1230,12 @@ local function test_verify_chain_tells_no_memory_from_a_bad_chain()
       error(ok, 0)
     end
     if ok ~= true then wrong = "a good chain was refused: " .. tostring(why) end
-    raw_http.verify_signature(made.leaf.der, "sha256", "message", signature)
+    if not raw_http.verify_signature(made.leaf.der, "sha256", "message", signature) then
+      wrong = "a good signature was refused"
+    end
+    if raw_http.verify_signature(made.leaf.der, "sha256", "massage", signature) then
+      wrong = "a signature of another message was taken"
+    end
   end)
   assert(wrong == nil, wrong)
   assert(ended > 0, "checking a chain allocates")

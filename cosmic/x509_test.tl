@@ -6,7 +6,9 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Der = require("cosmic.internal.der")
+local Key = require("cosmic.key")
 local X509 = require("cosmic.x509")
+local raw_http = require("cosmic.internal.http")
 local x509_fixture = require("build.x509_fixture")
 
 --- 2030-01-01T00:00:00Z, within every fixture's validity period, in
@@ -229,4 +231,46 @@ local function test_pem_chain_reads_every_certificate_block_in_order()
   assert(none == nil and tostring(why):find("no CERTIFICATE block", 1, true) ~= nil, tostring(why))
   local bad, trouble = X509.pem_chain("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n")
   assert(bad == nil and tostring(trouble):find("certificate 1 is not base64", 1, true) ~= nil, tostring(trouble))
+end
+
+local function test_a_leaf_naming_its_host_in_its_common_name_alone_is_refused()
+  local made = x509_fixture.chain()
+  local leaf = x509_fixture.issue({ name = "leaf.example", serial = 4, issuer = made.middle })
+  local ok, why = X509.verify({ leaf.der, made.middle.der },
+    { anchors = { made.root.der }, at_ns = AT, host = "leaf.example" })
+  assert(refused(ok, why, "x509: certificate 1:"), tostring(why))
+end
+
+local function test_an_empty_host_or_one_holding_a_nul_raises()
+  local made = x509_fixture.chain()
+  local chain = { made.leaf.der, made.middle.der }
+  for _, host in ipairs({ "", "leaf.example\0.evil" }) do
+    local ok, why = pcall(function()
+      local _, _ = X509.verify(chain, { anchors = { made.root.der }, at_ns = AT, host = host })
+    end)
+    assert(not ok and tostring(why):find("neither empty nor holding a NUL", 1, true) ~= nil, tostring(why))
+  end
+end
+
+local function test_an_intermediate_among_the_anchors_ends_no_path()
+  local made = x509_fixture.chain()
+  local ok, why = X509.verify({ made.leaf.der }, { anchors = { made.middle.der }, at_ns = AT })
+  assert(refused(ok, why, "x509: certificate"), tostring(why))
+end
+
+local function test_an_ed25519_leaf_checks_a_signature_of_the_message_itself()
+  local made = x509_fixture.chain()
+  local key = Key.generate("ed25519")
+  local leaf = x509_fixture.issue({ name = "ed", serial = 5, issuer = made.middle, key = key })
+  assert(X509.verify({ leaf.der, made.middle.der }, { anchors = { made.root.der }, at_ns = AT }))
+  local signature = key:sign("message")
+  assert(X509.check_signature(leaf.der, "none", "message", signature))
+  assert(not X509.check_signature(leaf.der, "sha256", "message", signature))
+  assert(not X509.check_signature(leaf.der, "none", "massage", signature))
+end
+
+local function test_check_signature_raises_on_a_digest_not_listed()
+  local made = x509_fixture.chain()
+  local ok, why = pcall(raw_http.verify_signature, made.leaf.der, "md5", "message", "")
+  assert(not ok and tostring(why):find("invalid option", 1, true) ~= nil, tostring(why))
 end
