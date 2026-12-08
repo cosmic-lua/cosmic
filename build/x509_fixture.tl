@@ -41,21 +41,36 @@ local record x509_fixture
     not_after?: string
     --- Its key; drawn when nil.
     key?: Key.Secret
+    --- Its subject as DER, in place of a Name of `name` alone.
+    subject?: string
+    --- More extensions, each an Extension's DER.
+    extensions?: {string}
   end
 end
 
 local ECDSA_SHA256 <const> = Der.sequence(Der.oid("1.2.840.10045.4.3.2"))
 
---- The Name of one common name.
-local function name_of(common: string): string
-  return Der.sequence(Der.element(0x31, Der.sequence(Der.oid("2.5.4.3"), Der.element(0x0c, common))))
+--- The Name of `attributes`, each a dotted object identifier and a
+--- UTF8String value, one to a set, in order.
+function x509_fixture.name(attributes: {{string}}): string
+  local sets: mut {string} = {}
+  for _, pair in ipairs(attributes) do
+    sets[#sets + 1] = Der.element(0x31, Der.sequence(Der.oid(assert(pair[1])), Der.element(0x0c, assert(pair[2]))))
+  end
+  return Der.sequence(table.unpack(sets))
 end
 
---- The extension `oid` of `value`'s DER, critical when `critical`.
-local function extension(oid: string, critical: boolean, value: string): string
+--- The Name of one common name.
+local function name_of(common: string): string
+  return x509_fixture.name({ { "2.5.4.3", common } })
+end
+
+--- The Extension `oid` of `value`'s DER, critical when `critical`.
+function x509_fixture.extension(oid: string, critical: boolean, value: string): string
   local flag = if critical then Der.element(0x01, "\xff") else "" end
   return Der.sequence(Der.oid(oid), flag, Der.element(0x04, value))
 end
+local extension = x509_fixture.extension
 
 --- `key`'s ECDSA signature of `message`, as DER.
 function x509_fixture.signature(key: Key.Secret, message: string): string
@@ -67,7 +82,7 @@ end
 function x509_fixture.issue(opts: x509_fixture.Options): x509_fixture.Issued
   local key = opts.key or Key.generate("p256")
   local issuer = opts.issuer
-  local subject = name_of(opts.name)
+  local subject = opts.subject or name_of(opts.name)
   local issuer_name = subject
   local signer = key
   if issuer ~= nil then
@@ -92,6 +107,9 @@ function x509_fixture.issue(opts: x509_fixture.Options): x509_fixture.Issued
   end
   if opts.code_signing == true then
     extensions[#extensions + 1] = extension("2.5.29.37", false, Der.sequence(Der.oid("1.3.6.1.5.5.7.3.3")))
+  end
+  for _, more in ipairs(opts.extensions or {}) do
+    extensions[#extensions + 1] = more
   end
   local validity = Der.sequence(Der.element(0x17, opts.not_before or "250101000000Z"),
     Der.element(0x17, opts.not_after or "350101000000Z"))

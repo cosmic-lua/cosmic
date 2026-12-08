@@ -14,6 +14,8 @@
 --- - [`X509.ecdsa_der`] turns a raw ECDSA signature (R then S, as JWS
 ---   and content signatures carry one) into the DER that X.509 takes.
 --- - [`X509.pem_chain`] reads the certificates of a PEM file as DER.
+--- - [`X509.read`] reads a certificate's version, subject and
+---   extensions, for a protocol that asks what one says.
 ---
 --- A chain is only as good as its anchors: pass the one root the
 --- protocol names (pinned by its hash where it says so), not a whole
@@ -40,6 +42,37 @@ local record X509
     "sha384"
     "sha512"
     "none"
+  end
+
+  --- One attribute of a Name, its value a string of any ASN.1 string
+  --- type, read as is.
+  record Attribute
+    --- Its object identifier, dotted: "2.5.4.3" for a common name.
+    oid: string
+    --- Its value's content bytes.
+    value: string
+  end
+
+  --- One extension of a certificate.
+  record Extension
+    --- Its object identifier, dotted.
+    oid: string
+    --- Whether it is marked critical.
+    critical: boolean
+    --- The DER its extnValue OCTET STRING holds.
+    value: string
+  end
+
+  --- What [`X509.read`] finds in a certificate.
+  record Certificate
+    --- Its version as the certificate numbers it: 3 for X.509 v3.
+    version: integer
+    --- Its subject's attributes, in order.
+    subject: {Attribute}
+    --- Its extensions, in order.
+    extensions: {Extension}
+    --- Whether its basicConstraints say it is a CA.
+    ca: boolean
   end
 
   --- What [`X509.verify`] takes.
@@ -130,6 +163,131 @@ function X509.pem_chain(text: string): ({string}) | (nil, Failure)
   end
   if #found == 0 then return nil, Failure.new("x509: no CERTIFICATE block in the text") end
   return found
+end
+
+--- The dotted form of the OBJECT IDENTIFIER whose content is `content`,
+--- or nil where it is not one.
+local function dotted(content: string): string?
+  if #content == 0 then return nil end
+  local arcs: mut {string} = {}
+  local arc = 0
+  for i = 1, #content do
+    local byte = assert(content:byte(i))
+    if arc == 0 and byte == 0x80 then return nil end
+    if arc > (math.maxinteger >> 7) then return nil end
+    arc = (arc << 7) | (byte & 0x7f)
+    if byte & 0x80 == 0 then
+      if #arcs == 0 then
+        local first = if arc < 40 then 0 elseif arc < 80 then 1 else 2 end
+        arcs[#arcs + 1] = tostring(first)
+        arcs[#arcs + 1] = tostring(arc - 40 * first)
+      else
+        arcs[#arcs + 1] = tostring(arc)
+      end
+      arc = 0
+    elseif i == #content then
+      return nil
+    end
+  end
+  return table.concat(arcs, ".")
+end
+
+--- The attributes of the Name whose content (a SEQUENCE of SETs) is
+--- `content`, or nil where it is not one.
+local function attributes(content: string): {X509.Attribute}?
+  local sets = Der.elements(content)
+  if sets == nil then return nil end
+  local found: mut {X509.Attribute} = {}
+  for _, set in ipairs(sets) do
+    local pairs_of = if set.tag == 0x31 then Der.elements(set.content) else nil end
+    if pairs_of == nil then return nil end
+    for _, pair in ipairs(pairs_of) do
+      local parts = if pair.tag == 0x30 then Der.elements(pair.content) else nil end
+      local oid = if parts == nil then nil else parts[1] end
+      local value = if parts == nil then nil else parts[2] end
+      local name = if oid ~= nil and oid.tag == 0x06 then dotted(oid.content) else nil end
+      if parts == nil or #parts ~= 2 or name == nil or value == nil then return nil end
+      found[#found + 1] = { oid = name, value = value.content }
+    end
+  end
+  return found
+end
+
+--- The extensions whose content (a SEQUENCE of Extension) is `content`,
+--- or nil where it is not one.
+local function extensions_of(content: string): {X509.Extension}?
+  local items = Der.elements(content)
+  if items == nil then return nil end
+  local found: mut {X509.Extension} = {}
+  for _, item in ipairs(items) do
+    local parts = if item.tag == 0x30 then Der.elements(item.content) else nil end
+    if parts == nil or #parts < 2 or #parts > 3 then return nil end
+    local oid, last = assert(parts[1]), assert(parts[#parts])
+    local flag = if #parts == 3 then parts[2] else nil end
+    local name = if oid.tag == 0x06 then dotted(oid.content) else nil end
+    if name == nil or last.tag ~= 0x04 or (flag ~= nil and (flag.tag ~= 0x01 or #flag.content ~= 1)) then
+      return nil
+    end
+    found[#found + 1] = { oid = name, critical = flag ~= nil and flag.content ~= "\0", value = last.content }
+  end
+  return found
+end
+
+--- Whether the basicConstraints value `value` says cA.
+local function says_ca(value: string): boolean
+  local parts = Der.sequence_of(value)
+  local first = if parts == nil then nil else parts[1] end
+  return first ~= nil and first.tag == 0x01 and first.content ~= "\0"
+end
+
+--- What the certificate `der` says: its version, its subject's
+--- attributes and its extensions, as [`X509.Certificate`] names them.
+--- Nil and a [`Failure`] where AWS-LC cannot read it as one certificate
+--- or its parts are not where RFC 5280 puts them. It checks no
+--- signature: [`X509.verify`] does.
+---
+---     local cert = assert(X509.read(chain[1]))
+---     assert(cert.version == 3 and not cert.ca)
+function X509.read(der: string): (X509.Certificate) | (nil, Failure)
+  local readable, unread = http.check_certificate(der)
+  if not readable then return nil, Failure.new("x509: " .. unread) end
+  local outer = Der.sequence_of(der)
+  local tbs = if outer == nil then nil else outer[1] end
+  local fields = if tbs ~= nil and tbs.tag == 0x30 then Der.elements(tbs.content) else nil end
+  if fields == nil then return nil, Failure.new("x509: no TBSCertificate") end
+  -- version [0] is absent for v1, so every later field moves by one.
+  local version = 1
+  local at = 1
+  local first = fields[1]
+  if first ~= nil and first.tag == 0xa0 then
+    local number = Der.read(first.content, 1)
+    if number == nil or number.tag ~= 0x02 or #number.content ~= 1 then
+      return nil, Failure.new("x509: the version is not an INTEGER")
+    end
+    version = assert(number.content:byte(1)) + 1
+    at = 2
+  end
+  -- serialNumber, signature, issuer, validity, subject.
+  local subject = fields[at + 4]
+  local names = if subject ~= nil and subject.tag == 0x30 then attributes(subject.content) else nil end
+  if names == nil then return nil, Failure.new("x509: the subject is not a Name") end
+  local extensions: {X509.Extension} = {}
+  for i = at + 6, #fields do
+    local field = assert(fields[i])
+    if field.tag == 0xa3 then
+      local inner = Der.read(field.content, 1)
+      local found = if inner ~= nil and inner.tag == 0x30 then extensions_of(inner.content) else nil end
+      if found == nil then
+        return nil, Failure.new("x509: the extensions are not a list of Extension")
+      end
+      extensions = found
+    end
+  end
+  local ca = false
+  for _, extension in ipairs(extensions) do
+    if extension.oid == "2.5.29.19" then ca = says_ca(extension.value) end
+  end
+  return { version = version, subject = names, extensions = extensions, ca = ca }
 end
 
 return X509

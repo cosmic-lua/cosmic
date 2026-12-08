@@ -25,10 +25,14 @@
 ---     }))
 ---
 --- A credential's public key is one of ES256, EdDSA (Ed25519), RS256 or PS256.
---- No attestation is asked for, and of what an authenticator sends only
---- `none` and a packed self-attestation are taken: an app here trusts a
---- passkey for what it proves later, not for who made the
---- authenticator. Every function that checks takes the browser's JSON,
+--- No attestation is asked for unless the app asks (`attestation` in
+--- [`CreationOptions`]), and of what an authenticator sends only
+--- `none` and `packed` are taken: an app here trusts a passkey for what
+--- it proves later, not for who made the authenticator. A packed
+--- attestation is checked whole all the same: its signature, and where
+--- it carries a certificate chain (`x5c`), the attestation certificate's
+--- form (WebAuthn section 8.2.1) and, where the app names roots in
+--- [`Expected.attestation_anchors`], a chain to one of them. Every function that checks takes the browser's JSON,
 --- which is from anyone: what does not check returns nil and a reason,
 --- and nothing raises.
 ---
@@ -48,11 +52,13 @@
 --- @public
 
 local Cbor = require("cosmic.cbor")
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
+local X509 = require("cosmic.x509")
 
 local record Webauthn
   --- Whether the user must be verified by the authenticator (a PIN, a
@@ -124,6 +130,10 @@ local record Webauthn
     resident_key?: ResidentKey
     --- How long the browser waits, in milliseconds (300000).
     timeout_ms?: integer
+    --- Whether to ask the authenticator for its attestation ("direct"),
+    --- for an app that names [`Expected.attestation_anchors`]; false asks
+    --- for none, and the browser sends none.
+    attestation?: boolean
   end
 
   --- What [`Webauthn.request_options`] takes.
@@ -151,6 +161,12 @@ local record Webauthn
     rp_id: string
     --- Whether the user must have been verified (false).
     user_verification?: boolean
+    --- The roots, as DER, an authenticator's attestation certificate
+    --- must chain to, for an app that admits only authenticators of
+    --- makers it trusts (from the FIDO Metadata Service, say). When
+    --- nil, a chain is checked for its form and signature alone, and a
+    --- self-attestation is taken as before.
+    attestation_anchors?: {string}
   end
 
   --- What [`Webauthn.verify_authentication`] found.
@@ -240,7 +256,7 @@ function Webauthn.creation_options(opts: Webauthn.CreationOptions, challenge: st
       requireResidentKey = resident == "required",
       userVerification = opts.user_verification or "preferred",
     },
-    attestation = "none",
+    attestation = if opts.attestation == true then "direct" else "none" end,
   }
 end
 
@@ -475,6 +491,84 @@ local function checks(key: Jose.Jwk, alg: integer, message: string, signature: s
   return key.public:verify(message, signature)
 end
 
+--- The digest each COSE algorithm an attestation certificate's key may
+--- sign with is over, as [`X509.check_signature`] takes it.
+local X5C_DIGESTS: {integer: X509.Digest} = { [-7] = "sha256", [-8] = "none", [-257] = "sha256" }
+
+--- The most certificates an `x5c` may hold.
+local X5C_MAX <const> = 8
+
+--- The value of the attribute `oid` of `cert`'s subject, or nil.
+local function subject_value(cert: X509.Certificate, oid: string): string?
+  for _, attribute in ipairs(cert.subject) do
+    if attribute.oid == oid then return attribute.value end
+  end
+  return nil
+end
+
+--- Why the attestation certificate `cert` is not of the form WebAuthn
+--- section 8.2.1 asks of a packed attestation for the credential of
+--- `aaguid`, or nil when it is.
+local function attestation_form(cert: X509.Certificate, aaguid: string): string?
+  if cert.version ~= 3 then return "is not X.509 v3" end
+  -- C, O, OU "Authenticator Attestation" and CN.
+  for _, oid in ipairs({ "2.5.4.6", "2.5.4.10", "2.5.4.3" }) do
+    if subject_value(cert, oid) == nil then return "lacks a subject C, O or CN" end
+  end
+  if subject_value(cert, "2.5.4.11") ~= "Authenticator Attestation" then
+    return "has no subject OU of \"Authenticator Attestation\""
+  end
+  if cert.ca then return "is a CA's" end
+  for _, extension in ipairs(cert.extensions) do
+    -- id-fido-gen-ce-aaguid: an OCTET STRING of the AAGUID.
+    if extension.oid == "1.3.6.1.4.1.45724.1.1.4" then
+      if extension.critical then return "marks its AAGUID critical" end
+      if extension.value ~= "\x04\x10" .. aaguid then
+        return "names another AAGUID than the credential's"
+      end
+    end
+  end
+  return nil
+end
+
+--- Why the packed attestation `statement`, which holds `x5c`, does not
+--- check for the authenticator data `data` (of the credential of
+--- `aaguid`) and the client data hash `hash`, or nil when it does: its
+--- signature under the attestation certificate's key, that
+--- certificate's form, and its chain to `anchors` where given.
+local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, hash: string, aaguid: string,
+                           anchors?: {string}): string?
+  local items = x5c.items or {}
+  if x5c.kind ~= "array" or #items == 0 or #items > X5C_MAX then
+    return "the attestation's x5c is not 1 to 8 certificates"
+  end
+  local chain: mut {string} = {}
+  for _, item in ipairs(items) do
+    if item.kind ~= "bytes" then return "the attestation's x5c holds what is not a certificate" end
+    chain[#chain + 1] = assert(item.bytes)
+  end
+  local sig_alg, sig = Cbor.get(statement, "alg"), Cbor.get(statement, "sig")
+  local digest = if sig_alg == nil or sig_alg.integer == nil then nil else X5C_DIGESTS[assert(sig_alg.integer)] end
+  if digest == nil or sig == nil or sig.kind ~= "bytes" then
+    return "the packed attestation is not signed with ES256, EdDSA or RS256"
+  end
+  local leaf = assert(chain[1])
+  local cert, unreadable = X509.read(leaf)
+  if cert == nil then return "the attestation certificate: " .. unreadable.message end
+  local wrong = attestation_form(cert, aaguid)
+  if wrong ~= nil then return "the attestation certificate " .. wrong end
+  if not X509.check_signature(leaf, digest, data .. hash, assert(sig.bytes)) then
+    return "the packed attestation's signature does not check"
+  end
+  if anchors ~= nil then
+    local trusted, why = X509.verify(chain, { anchors = anchors, at_ns = Clock.now_ns() })
+    if not trusted then
+      return "the attestation certificate chains to no root named: " .. why.message
+    end
+  end
+  return nil
+end
+
 --- The strings of the array member `name` of `object`.
 local function strings(object: {string: Json.Value}, name: string): {string}
   local out: mut {string} = {}
@@ -525,17 +619,23 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
   local public, unusable = cose_key(cose)
   if public == nil then return nil, unusable end
   local key, alg = public.key, public.alg
+  local x5c = Cbor.get(statement, "x5c")
+  local anchors = expected.attestation_anchors
   if fmt.bytes == "none" then
     if #(statement.entries or {}) ~= 0 then
       return nil, "webauthn: a none attestation has a statement"
     end
+    if anchors ~= nil then
+      return nil, "webauthn: the authenticator sent no attestation, and roots are named"
+    end
+  elseif fmt.bytes == "packed" and x5c ~= nil then
+    -- Basic or AttCA attestation (section 8.2): signed by the
+    -- attestation certificate's key.
+    local refusal = x5c_refusal(statement, x5c, data_bytes, Hash.sha256(a.client_data), aaguid, anchors)
+    if refusal ~= nil then return nil, "webauthn: " .. refusal end
   elseif fmt.bytes == "packed" then
     -- Self-attestation (section 8.2): signed by the credential's own key.
-    if Cbor.get(statement, "x5c") ~= nil then
-      -- TODO: check a packed attestation's x5c chain once cosmic has an
-      -- X.509 verifier; today an authenticator that sends one is refused.
-      return nil, "webauthn: an attestation with a certificate chain is not taken"
-    end
+    if anchors ~= nil then return nil, "webauthn: a self-attestation chains to no root named" end
     local sig_alg, sig = Cbor.get(statement, "alg"), Cbor.get(statement, "sig")
     if sig_alg == nil or sig_alg.integer ~= alg or sig == nil or sig.kind ~= "bytes" then
       return nil, "webauthn: the packed attestation is not signed with the credential's algorithm"

@@ -274,3 +274,30 @@ local function test_check_signature_raises_on_a_digest_not_listed()
   local ok, why = pcall(raw_http.verify_signature, made.leaf.der, "md5", "message", "")
   assert(not ok and tostring(why):find("invalid option", 1, true) ~= nil, tostring(why))
 end
+
+local function test_read_names_the_version_subject_extensions_and_ca()
+  local made = x509_fixture.chain({ "leaf.example" }, true)
+  local root = assert(X509.read(made.root.der))
+  assert(root.version == 3 and root.ca and #root.subject == 1)
+  local cn = assert(root.subject[1])
+  assert(cn.oid == "2.5.4.3" and cn.value == "root")
+  local leaf = assert(X509.read(made.leaf.der))
+  assert(not leaf.ca and assert(leaf.subject[1]).value == "leaf")
+  local oids: mut {string} = {}
+  for _, extension in ipairs(leaf.extensions) do
+    oids[#oids + 1] = extension.oid .. (if extension.critical then "!" else "" end)
+  end
+  assert(table.concat(oids, " ") == "2.5.29.17 2.5.29.37", table.concat(oids, " "))
+  local named = x509_fixture.issue({ name = "x", serial = 7, subject = x509_fixture.name({
+    { "2.5.4.6", "US" }, { "1.3.6.1.4.1.45724.1.1.4", "deep arc" } }) })
+  local cert = assert(X509.read(named.der))
+  local deep = assert(cert.subject[2])
+  assert(deep.oid == "1.3.6.1.4.1.45724.1.1.4" and deep.value == "deep arc")
+end
+
+local function test_read_refuses_what_is_no_certificate()
+  for _, der in ipairs({ "", "not a certificate", der_of(P384_LEAF) .. "\0" }) do
+    local cert, why = X509.read(der)
+    assert(cert == nil and tostring(why):find("x509: not an X.509 certificate", 1, true) ~= nil, tostring(why))
+  end
+end
