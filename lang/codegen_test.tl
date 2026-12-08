@@ -1881,7 +1881,7 @@ end
 local function with_and_without_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local checks = BoundaryChecks.of(checked.result.boundaries, source, "t.tl")
+  local checks = BoundaryChecks.of(checked.result.boundaries, source, "t.tl").functions
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, checks)
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
@@ -1959,6 +1959,90 @@ local function test_a_return_that_is_a_tail_call_stays_one()
   local with = with_and_without_checks(source)
   -- Nothing wraps the `return`, so the call is the last thing the function does.
   assert(with:find("return g(n)\nend", 1, true) ~= nil, with)
+end
+
+-- Checks of the return values ------------------------------------------------------------------------------------------
+
+--- The Lua of `source` with the checks of both parameters and return values, and the Lua without any.
+local function with_return_checks(source: string): string, string
+  local checked = Programs.run(source)
+  assert(Programs.codes(checked) == "", Programs.codes(checked))
+  local made = BoundaryChecks.of(checked.result.boundaries, source, "t.tl")
+  local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, made.functions, nil, nil, nil,
+    made.returns)
+  assert(#with.errors == 0)
+  return with.text, Programs.lua(checked)
+end
+
+local function lines_of(text: string): integer
+  local _, n = text:gsub("\n", "")
+  return n
+end
+
+local function test_a_checked_return_binds_its_values_in_a_block_and_no_line_moves()
+  local source = table.concat({
+    "local function g(): string return \"x\" end",
+    "local function f(t: {string},",
+    "    a: integer): {string}, integer, string",
+    "  return t,",
+    "    a, g()",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  assert(lines_of(with) == lines_of(without), with)
+  assert(with:find('do local __cosmic_r1, __cosmic_r2 = t,\n   a if __cosmic_tc and (__cosmic_ty(__cosmic_r1) ~= "table" or ' ..
+      '__cosmic_mt(__cosmic_r2) ~= "integer") then __cosmic_tc(2, "r;t.tl:4;f;table;integer", __cosmic_r1, __cosmic_r2) end ' ..
+      'return __cosmic_r1, __cosmic_r2, g() end\n', 1, true) ~= nil, with)
+  -- A return of a call alone is left as it was: a tail call.
+  assert(with:find('local function g() return "x" end', 1, true) ~= nil, with)
+end
+
+local function test_a_checked_return_of_an_if_expression_assigns_the_local_in_each_arm()
+  local source = table.concat({
+    "local function f(a: integer, b: integer, up: boolean): integer",
+    "  return if up then a else b end",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  assert(lines_of(with) == lines_of(without), with)
+  assert(with:find("do local __cosmic_r1 if up then __cosmic_r1 = (a) else __cosmic_r1 = (b) end if __cosmic_tc", 1, true) ~= nil, with)
+end
+
+--- The checked return gives the values it gave before, the hook is called only for one of another kind, and in a loop
+--- whose body a `continue` ends, a `return` still ends the body.
+local function test_a_checked_return_gives_its_values_and_calls_the_hook_on_a_mismatch()
+  local source = table.concat({
+    "local function f(v: integer, n: integer): integer, integer, integer...",
+    "  for i = 1, n do",
+    "    if i == 2 then",
+    "      continue",
+    "    end",
+    "    if i == 3 then",
+    "      return v, i, n, n",
+    "    end",
+    "  end",
+    "  return v, 0",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")
+  local with = with_return_checks(source)
+  local hook = "local log = {} __cosmic_tc = function(n, spec, a, b) log[#log + 1] = spec .. ' ' .. tostring(a) end " ..
+    "local result = (function() "
+  local function ran(call: string): string
+    local env = "local ty, mt, tbl, ts = ... local _ENV = { __cosmic_ty = ty, __cosmic_mt = mt, table = tbl, tostring = ts } "
+    local chunk = assert(load(env .. hook .. with .. "\nreturn table.concat({ " .. call ..
+        " }, ',') end)() return result .. ' ' .. table.concat(log, ' ')", "=t", "t", {}))
+    return tostring(chunk(type, math.type, table, tostring))
+  end
+  local fits = ran("f(7, 5)")
+  assert(fits == "7,3,5,5 ", fits)
+  local lies = ran("f('x', 1)")
+  assert(lies == "x,0 p;t.tl:1;f;v=integer;n=integer x r;t.tl:10;f;integer x", lies)
 end
 
 local function test_a_variadic_parameter_self_and_an_any_parameter_get_no_check()

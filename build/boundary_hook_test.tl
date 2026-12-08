@@ -116,7 +116,7 @@ local function test_recording_a_violation_makes_no_call_to_assert()
   local before = Assertions.count()
   cross("f;probe/x.tl:1;field;integer", "text")
   cross("p;probe/x.tl:6;N.g;a=integer", "text")
-  cross("r;probe/x.tl:8;integer", "text")
+  cross("r;probe/x.tl:8;N.g;integer", "text")
   cross("n;probe/x.tl:7:1;v;string", "x")
   -- A fact the value breaks fails the read, which is its job; the count is what is read.
   local read_ok, _ = pcall(function() cross("n;probe/x.tl:9:1;w;integer", 1.5) end)

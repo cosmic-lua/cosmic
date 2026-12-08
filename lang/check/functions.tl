@@ -303,7 +303,7 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
     rest = f.rest
   end
   ctx.frames[#ctx.frames + 1] = {
-    alts = alts, rest = rest, chunk = false, declared = declared, narrows = narrows, narrowed_id = narrowed_id,
+    alts = alts, rest = rest, chunk = false, declared = declared, owner = owner, narrows = narrows, narrowed_id = narrowed_id,
     narrowed_name = narrowed_name, narrowed_type = narrowed_type,
   }
   local saved = ctx.lenient

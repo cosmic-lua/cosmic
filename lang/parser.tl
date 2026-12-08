@@ -2075,9 +2075,9 @@ local function parse_members(owner: string, open: integer, desc: string): {Ast.M
 end
 
 --- The `is` of a declaration: one or, for an interface, several supertypes.
-local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type
+local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
   local supers: mut {Ast.TypeName} = {}
-  local array: Ast.Type = nil -- checked: nil_not_allowed
+  local array: Ast.Type? = nil
   if S.text ~= "is" then
     return supers, array
   end
@@ -2550,7 +2550,7 @@ end
 
 --- The first use in `tree` of a name in `names`, or nil. A function inside
 --- that binds the name itself, as a parameter or a local, reads its own.
-local function find_read(tree: Ast.Node, names: {string: boolean}): Ast.Name
+local function find_read(tree: Ast.Node, names: {string: boolean}): Ast.Name?
   local found: mut {Ast.Name} = {}
   local stack: mut {Ast.Node} = { tree }
   local masks: mut {{string: boolean}} = { {} }
@@ -2579,7 +2579,7 @@ local function find_read(tree: Ast.Node, names: {string: boolean}): Ast.Name
       end)
     end
   end
-  return found[1] -- checked: index_may_be_nil
+  return found[1]
 end
 
 local function parse_repeat(): Ast.Stat
@@ -2598,7 +2598,7 @@ local function parse_repeat(): Ast.Stat
     local continue_line = S.ys[loop.continue_at]
     local fix = "wrap the code from `local " .. name .. "` to the end of the body in `do ... end`, so the local ends before `until`" -- checked: nil_not_allowed
     local read = find_read(cond, names)
-    if read ~= nil then -- checked: compare_disjoint
+    if read ~= nil then
       name = read.text
       fix = "`until` reads `" .. name .. "`: declare it before the `repeat`, or before the `continue` on line " .. continue_line -- checked: nil_not_allowed
     end

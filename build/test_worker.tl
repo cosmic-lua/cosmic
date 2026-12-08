@@ -409,7 +409,8 @@ end
 --- the global `__cosmic_tc` at each typed boundary ([`importer.compile`]'s
 --- `checks`), with the check's spec and the values crossing it: a string of
 --- fields joined by ";", the kind of boundary ("p" parameters, "r" return
---- values, "f" a record field written), the place, and for each value its
+--- values, "f" a record field written), the place, the name (of the
+--- function, or the field), and for each value its
 --- label and the kinds its declared type admits, joined by "|" (`type`'s
 --- names, and "integer" for a number that `math.type` says is one). The
 --- hook returns the values (the first, for a field) and records a value of
@@ -419,8 +420,9 @@ end
 --- standard library (a place under "cosmic/"): the call raises "parameter
 --- violated at <caller>: parameter <name> of <function> (<declaration>) is
 --- <kind>, declared <kinds>", so the first one fails the test that met it.
---- A return value and a field written, which a checked compile does not
---- check yet, and a parameter declared elsewhere are reported only.
+--- A return value (which a checked compile checks at a `return` of a
+--- declared list), a field written (which it does not check yet) and a
+--- parameter declared elsewhere are reported only.
 ---
 --- Another kind of check fails: "n", a read whose type a test narrowed (an
 --- `if x then`, a `~= nil`, an `is`, `assert`, a type test; the checker's
@@ -509,7 +511,7 @@ local function parse_check(text: string): Check
   -- What is left of `fields` after the kind, the place and any name is one field for each position.
   lua_remove(fields, 1)
   lua_remove(fields, 1)
-  if check.kind == "p" or check.kind == "f" then
+  if check.kind == "p" or check.kind == "f" or check.kind == "r" then
     local name = fields[1]
     if name == nil then lua_error("a check of no name") end
     check.name = name
@@ -611,7 +613,7 @@ local function note(check: Check, index: integer, value: any, absent: boolean)
   if check.kind == "p" then
     target = "parameter " .. label .. " of " .. check.name .. " (" .. check.at .. ")"
   elseif check.kind == "r" then
-    target = label
+    target = label .. " of " .. check.name
   else
     target = "field " .. check.name
   end
@@ -735,9 +737,10 @@ local function hook(_: integer, text: string, ...: any): any...
         -- A parameter of the standard library that meets a kind its declaration refuses ends the call, at the first
         -- one: either the caller or the declaration is wrong, and both are fixed.
         --
-        -- TODO: once the checker lists each declared return and field write and lang/codegen.tl writes a check for it
-        -- in a checked compile, raise for those kinds too: until then a return value or
-        -- field of cosmic/ that is of a kind its declaration refuses is recorded and let through.
+        -- TODO: raise for a return value of cosmic/ too, once the checked run meets none (`cosmic sql --build "SELECT *
+        -- FROM type_violations WHERE kind = 'return'"`: the reasons `T?, string` functions give as nil, cosmic/fs_test.tl
+        -- and cosmic/child_*_test.tl among them), and for a field once a checked compile checks field writes: until then
+        -- one of a kind its declaration refuses is recorded and let through.
         if noted and check.kind == "p" and lua_sub(check.at, 1, #LIBRARY) == LIBRARY and met ~= nil then
           lua_error("parameter violated at " .. met.at .. ": " .. met.target .. " is " .. met.actual ..
               ", declared " .. met.declared, 0)

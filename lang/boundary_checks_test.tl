@@ -15,8 +15,9 @@ local function listed(source: string): string
   assert(Programs.codes(run) == "", Programs.codes(run))
   local out: mut {string} = {}
   for _, row in ipairs(run.result.boundaries) do
-    assert(row.role == "parameter")
-    out[#out + 1] = row.owner .. "." .. row.name .. "=" .. Boundaries.spec(Boundaries.kinds(row.type))
+    if row.role == "parameter" then
+      out[#out + 1] = row.owner .. "." .. row.name .. "=" .. Boundaries.spec(Boundaries.kinds(row.type))
+    end
   end
   return table.concat(out, " ")
 end
@@ -57,7 +58,7 @@ end
 local function test_a_function_with_no_checked_parameter_has_no_statement()
   local source = "local function g(a: any, ...: integer) end\nlocal function h(x: integer) end\n"
   local run = Programs.run(source)
-  local checks = BoundaryChecks.of(run.result.boundaries, source, "t.tl")
+  local checks = BoundaryChecks.of(run.result.boundaries, source, "t.tl").functions
   local rows = run.result.boundaries
   assert(#rows == 1)
   local row = assert(rows[1])
@@ -72,7 +73,7 @@ end
 local function test_a_semicolon_in_a_file_name_does_not_split_the_spec()
   local source = "local function h(x: integer) end\n"
   local run = Programs.run(source)
-  local checks = BoundaryChecks.of(run.result.boundaries, source, "a;b.tl")
+  local checks = BoundaryChecks.of(run.result.boundaries, source, "a;b.tl").functions
   local row = assert(run.result.boundaries[1])
   assert(checks[row.id] == 'if __cosmic_tc and __cosmic_mt(x) ~= "integer" then __cosmic_tc(2, "p;a,b.tl:1;h;x=integer", x) end', tostring(checks[row.id]))
 end
@@ -90,7 +91,7 @@ end
 local function test_two_parameters_of_one_name_are_not_passed_on()
   local source = "local function h(_: string, _: integer, x: integer) end\n"
   local run = Programs.run(source)
-  local checks = BoundaryChecks.of(run.result.boundaries, source, "t.tl")
+  local checks = BoundaryChecks.of(run.result.boundaries, source, "t.tl").functions
   local row = assert(run.result.boundaries[1])
   assert(checks[row.id] == 'if __cosmic_tc and __cosmic_mt(x) ~= "integer" then __cosmic_tc(2, "p;t.tl:1;h;x=integer", x) end', tostring(checks[row.id]))
 end
@@ -106,6 +107,91 @@ local function test_a_boundary_row_is_kept_once_whatever_the_number_of_passes()
     "",
   }, "\n")
   assert(listed(source) == "outer.a=integer function.b=string")
+end
+
+--- The return values of `source` as `<owner>:<position>=<kinds>`, in order.
+local function returned(source: string): string
+  local run = Programs.run(source)
+  assert(Programs.codes(run) == "", Programs.codes(run))
+  local out: mut {string} = {}
+  for _, row in ipairs(run.result.boundaries) do
+    if row.role == "return" then
+      out[#out + 1] = row.owner .. ":" .. tostring(row.param) .. "=" .. Boundaries.spec(Boundaries.kinds(row.type))
+    end
+  end
+  return table.concat(out, " ")
+end
+
+local function test_each_value_a_return_gives_of_a_declared_list_is_listed()
+  assert(returned(table.concat({
+    "local function f(a: integer, s: string): integer, string",
+    "  return a, s",
+    "end",
+    "",
+  }, "\n")) == "f:1=integer f:2=string")
+end
+
+--- A literal's kind is seen by the checker, and a last call or `...` may give several values, so none is listed; nor is a
+--- `return` of a function whose return list is not written, or of a module.
+local function test_a_literal_a_last_call_and_an_undeclared_list_are_not_listed()
+  assert(returned(table.concat({
+    "local function g(): string",
+    "  return \"x\"",
+    "end",
+    "local function f(a: integer?): integer?, string",
+    "  if a == nil then",
+    "    return nil, g()",
+    "  end",
+    "  return a, g()",
+    "end",
+    "local h: function(integer): integer = function(n) return n end",
+    "local _ = h",
+    "return f",
+    "",
+  }, "\n")) == "f:1=integer|nil")
+end
+
+--- A position wants what every list of its length, or longer, declares there (a last call may give the rest): a `return`
+--- of one value of a function that answers `(integer) | (nil, string)` holds it to `integer | nil`, and one of two to the
+--- second list alone.
+local function test_a_position_wants_what_the_lists_of_the_return_s_length_declare()
+  assert(returned(table.concat({
+    "local function f(a: integer, why: string): integer | nil, string",
+    "  if a > 0 then",
+    "    return a, why",
+    "  end",
+    "  return a, why",
+    "end",
+    "local function g(a: integer, why: string): (integer) | (nil, string)",
+    "  if a > 0 then",
+    "    return a",
+    "  end",
+    "  local none: nil = nil",
+    "  return none, why",
+    "end",
+    "",
+  }, "\n")) == "f:1=integer|nil f:2=string f:1=integer|nil f:2=string g:1=integer|nil g:1=nil g:2=string")
+end
+
+local function test_a_return_binds_the_values_up_to_the_last_checked_and_checks_them()
+  local source = table.concat({
+    "local function g(): string return \"x\" end",
+    "local function f(t: {string}, a: integer): {string}, boolean, integer, string",
+    "  return t, true, a, g()",
+    "end",
+    "",
+  }, "\n")
+  local run = Programs.run(source)
+  local returns = BoundaryChecks.of(run.result.boundaries, source, "t.tl").returns
+  local found: mut {BoundaryChecks.Returned} = {}
+  for _, check in pairs(returns) do
+    found[#found + 1] = check
+  end
+  assert(#found == 1, tostring(#found))
+  local check = assert(found[1])
+  assert(check.count == 3, tostring(check.count))
+  assert(check.statement == 'if __cosmic_tc and (__cosmic_ty(__cosmic_r1) ~= "table" or __cosmic_mt(__cosmic_r3) ~= "integer") ' ..
+      'then __cosmic_tc(2, "r;t.tl:3;f;table;-;integer", __cosmic_r1, __cosmic_r2, __cosmic_r3) end', check.statement)
 end
 
 local ALL_KINDS <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
