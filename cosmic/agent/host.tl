@@ -583,23 +583,44 @@ local function cosmic_ran(verb: string, args: {string}): Host.Ran
     signal = Json.integer_of(got["signal"]), ok = got["ok"] == true, timed_out = got["timed_out"] == true }
 end
 
+--- What `cosmic <verb> --json <first> <paths...>` did, and the JSON objects it printed, one a line: the lines of its
+--- output that are none (its summary, a rebuild's note) are left out.
+local function cosmic_json(verb: string, first: string, paths?: {string}): Host.Ran, {{string: Json.Value}}
+  local args: mut {string} = { "--json", first }
+  for _, path in ipairs(paths or {}) do
+    args[#args + 1] = path
+  end
+  local ran = cosmic_ran(verb, args)
+  local printed: mut {{string: Json.Value}} = {}
+  for _, line in ipairs(Shell.split(ran.output)) do
+    if line:sub(1, 1) == "{" then
+      local value, _ = Json.decode(line)
+      local object = if value ~= nil then Json.object_of(value) else nil end
+      if object ~= nil then printed[#printed + 1] = object end
+    end
+  end
+  return ran, printed
+end
+
 --- Every place under `paths` (all of the tree where none) that refers to `symbol`, as `cosmic uses` finds them: a
 --- name as declared (`Money.format`) or by its last part (`format`), or a file (`doc/a.md`), which only links name.
 --- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
 --- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
 --- nothing refers to it; raises where the tree does not build. `uses` builds the tree first where no build has.
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
-  local args: mut {string} = { symbol }
-  for _, path in ipairs(paths or {}) do
-    args[#args + 1] = path
+  if symbol:sub(1, 1) == "-" then
+    error("host: uses: " .. symbol .. " is no symbol nor file: name one", 2)
   end
-  local ran = cosmic_ran("uses", args)
+  local ran, places = cosmic_json("uses", symbol, paths)
   if ran.cut then error("host: uses: its answer was cut; name paths to narrow it", 2) end
+  -- It exits 1 saying "nothing refers to" where none does; anything else that is not ok is a failure.
+  if not ran.ok and not (ran.code == 1 and ran.output:find("nothing refers to", 1, true) ~= nil) then
+    error("host: uses: " .. ran.output, 2)
+  end
   local hits: mut {Host.Hit} = {}
   local files: mut {string: {string}} = {}
-  for line in ran.output:gmatch("[^\n]+") do
-    local path, number = line:match("^([^:]+):(%d+): ")
-    local at = if number ~= nil then math.tointeger(tonumber(number)) else nil end
+  for _, place in ipairs(places) do
+    local path, at = Json.string_of(place["path"]), Json.integer_of(place["line"])
     if path ~= nil and at ~= nil then
       local lines = files[path]
       if lines == nil then
@@ -610,10 +631,6 @@ function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
       hits[#hits + 1] = { path = path, line = at, text = lines[at] or "", before = {}, after = {} }
     end
   end
-  -- It exits 1 saying "nothing refers to" where none does; anything else that is not ok is a failure.
-  if not ran.ok and not (ran.code == 1 and ran.output:find("nothing refers to", 1, true) ~= nil) then
-    error("host: uses: " .. ran.output, 2)
-  end
   return hits
 end
 
@@ -622,15 +639,11 @@ end
 --- `Module.name` (`Text.center`),
 --- in file and line order; raises where the tree does not build.
 function Host.unused(paths?: {string}): mut {string}
-  local args: mut {string} = { "--unused" }
-  for _, path in ipairs(paths or {}) do
-    args[#args + 1] = path
-  end
-  local ran = cosmic_ran("uses", args)
+  local ran, found = cosmic_json("uses", "--unused", paths)
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
   local names: mut {string} = {}
-  for line in ran.output:gmatch("[^\n]+") do
-    local name = line:match("^[^:]+:%d+: ([%w_.]+) %(used [^)]*%)$")
+  for _, unused in ipairs(found) do
+    local name = Json.string_of(unused["symbol"])
     if name ~= nil then names[#names + 1] = name end
   end
   return names

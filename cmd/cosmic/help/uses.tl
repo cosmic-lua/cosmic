@@ -15,7 +15,11 @@
 --- reads the last build instead. With `--unused` it lists each exported
 --- function no code outside its own file uses, tests left out, a
 --- `main` too, each marked with where it is used: `(used nowhere)` is
---- dead code, or a function reached by name. The tree is found as
+--- dead code, or a function reached by name. With `--json` each line it
+--- prints on standard output is one JSON object (`path`, `line`, and
+--- the place's fields) rather than text; the summary stays on standard
+--- error, and where nothing refers to the symbol it prints no line and
+--- exits 1, as without it. The tree is found as
 --- `test` finds it
 --- @public
 
@@ -31,6 +35,8 @@ local command: Flags.Command = {
   spec = {
     ["--unused"] = { about = "list each exported function that no code outside its own file uses, tests left " ..
         "out, with where it is used: what could be local or dropped" },
+    ["--json"] = { about = "print one JSON object per place found (ndjson): path, line and what it refers to, or for " ..
+        "--unused path, line, module, symbol, own_file and tests" },
   },
 }
 
