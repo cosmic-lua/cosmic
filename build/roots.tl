@@ -4,12 +4,12 @@
 --- `ca_roots` table, each the certificate's DER bytes under its SHA-256,
 --- the label the store gives it, and the date after which Mozilla trusts
 --- it for no server certificate issued (`distrust_after`), which
---- [`core/http.c`] enforces as it verifies a chain. A PEM bundle (curl's
+--- [`core/trust.c`] enforces as it verifies a chain. A PEM bundle (curl's
 --- cacert.pem, a file `cosmic refresh --cacert` is given) is read too,
 --- and names no such date.
 ---
 --- The database carries the bundle once, as DER, for every core the
---- artifact holds, rather than as PEM text in each core. [`core/http.c`]
+--- artifact holds, rather than as PEM text in each core. [`core/trust.c`]
 --- reads the rows out of the binary's own database the first time a
 --- request needs them and hands AWS-LC the chain it parsed, for every
 --- TLS connection and every proxy's alike. A project's database, though
@@ -257,7 +257,7 @@ end
 --- a binary never ships trusting nothing by accident.
 --- TODO: hold the tree's bundle to [`Http.check_certificate`] as
 --- `cosmic refresh` holds a fetched one, refusing a root the TLS stack
---- cannot read rather than shipping one [`core/http.c`] drops; the
+--- cannot read rather than shipping one [`core/trust.c`] drops; the
 --- fixtures build/roots_test.tl fills from are bytes that are no
 --- certificate, and would need real ones first.
 function roots.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, string

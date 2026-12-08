@@ -24,6 +24,7 @@
 #include "errnos.h"
 #include "guard.h"
 #include "http.h"
+#include "trust.h"
 #include "lauxlib.h"
 #include "meta.h"
 

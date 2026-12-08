@@ -19,7 +19,7 @@
 --- [`Vendor.kept`] under the PIN's rules), so a release refreshed in makes
 --- the table a build from that release would have. Every row is checked
 --- before anything is written: a certificate the TLS stack cannot read
---- ([`Http.check_certificate`], as [`core/http.c`] reads each root), or a
+--- ([`Http.check_certificate`], as [`core/trust.c`] reads each root), or a
 --- zone [`cosmic.time`] cannot read, refuses the release.
 ---
 --- The component's row records the release: its version, where it came
@@ -304,7 +304,7 @@ local cacert: refresh.Dataset = {
     if #found == 0 then
       return nil, path .. ": holds no certificate"
     end
-    -- A root the TLS stack cannot read is one [`core/http.c`] drops as it
+    -- A root the TLS stack cannot read is one [`core/trust.c`] drops as it
     -- loads them: left out here too, and named, so a bundle with one
     -- root this build cannot read still refreshes the rest. A bundle
     -- with none it can read would leave a binary trusting nothing.

@@ -454,6 +454,7 @@ const core_sources = [_][]const u8{
     "syscalls_fs.c",
     "text.c",
     "tls.c",
+    "trust.c",
     "vector.c",
     "vfs.c",
     "main.c",

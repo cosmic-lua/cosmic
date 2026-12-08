@@ -370,7 +370,7 @@ end
 ---   SSL_CERT_DIR, CURL_CA_BUNDLE and the proxy variables (HTTPS_PROXY,
 ---   HTTP_PROXY, NO_PROXY, ALL_PROXY, and their lower-case forms): how
 ---   a cold cache fetches. bin/cosmic-bootstrap's curl or wget read
----   them, core/http.c reads SSL_CERT_FILE, and build/c/init.tl's
+---   them, core/trust.c reads SSL_CERT_FILE, and build/c/init.tl's
 ---   `passed` names the same set for the C compiles.
 -- TODO: list what a macOS leg's zig and system shims read beyond these
 -- (TOOLCHAINS for xcrun, say) once a macOS leg's run has been read for

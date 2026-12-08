@@ -610,7 +610,7 @@ local function write_database(names: {string}, file: string, main: string?,
         end
       end
       -- The zones cosmic.time falls back on where the host has none, and
-      -- the roots core/http.c trusts and the files cosmic.web serves: carried
+      -- the roots core/trust.c trusts and the files cosmic.web serves: carried
       -- only for a program that holds the module that reads them.
       if zones then
         local copied, why = copy_rows(binary_db, db, "zoneinfo", { "name", "data" },
