@@ -1407,8 +1407,8 @@ local function test_spawn_credentials_refusal_leaks_no_resources(tmp: string)
   local credentials: raw_process.Credentials = { user = 65532, group = 65532 }
   local path = tmp .. "/never-executed"
   AllocationFixture.under_every_failure(function()
-    local pid, _, errno = process.spawn(path, { path }, { FIXTURE = "credentials" },
-      tmp, nil, nil, nil, false, nil, nil, credentials)
+    local pid, _, errno = process.spawn({ path = path, argv = { path }, environment = { FIXTURE = "credentials" },
+      cwd = tmp, credentials = credentials })
     assert(pid == nil and errno ~= nil) -- checked: compare_disjoint
   end)
   assert(AllocationFixture.next_descriptor(tmp) == before, "credential refusal leaked a descriptor")

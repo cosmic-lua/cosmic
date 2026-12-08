@@ -51,8 +51,8 @@ local function under(tmp: string, promises: {string}, args: {string}, probe?: st
   local program = probe or assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, trouble = process.spawn(program, argv_of(program, args), nil, nil, nil, output, output,
-    false, nil, { promises = promises })
+  local pid, trouble = process.spawn({ path = program, argv = argv_of(program, args), stdout = output,
+    stderr = output, sandbox = { promises = promises } })
   if pid == nil then
     sys.close(output)
     Test.skip("the kernel gives no seccomp filter: " .. tostring(trouble))
@@ -85,8 +85,7 @@ local function test_a_signal_to_itself_ends_it_and_to_another_is_refused(tmp: st
   local own = under(tmp, {}, { "signal", "TERM" }, probe)
   assert(own.signal == sys.SIGTERM, "its own pid is a signal it may send: " .. own.said)
   -- Another process, one of this test's own: the filter refuses it with EPERM, and it lives.
-  local sleeper = assert(process.spawn(probe, { probe, "sleep-forever" }, nil, nil, nil, nil, nil,
-    false))
+  local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   local other = under(tmp, {}, { "signal", "KILL", tostring(sleeper) }, probe)
   assert(sys.kill(sleeper, 0), "the other process is still there")
   assert(sys.kill(sleeper, sys.SIGKILL))
@@ -146,8 +145,8 @@ local function test_no_socket_is_made_but_a_socketpair(tmp: string)
   -- on its own, unless this worker is itself held by a filter (as one
   -- under the policy path is), which every process it starts has too.
   local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR, 420))
-  local pid = assert(process.spawn(probe, { probe, "connect-tcp", "127.0.0.1", "9" }, nil, nil, nil, plain,
-    plain, false))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "connect-tcp", "127.0.0.1", "9" }, stdout = plain,
+    stderr = plain }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   sys.close(plain)
   local said = assert(Fs.read(tmp .. "/plain"))
@@ -188,8 +187,8 @@ end
 local function filters(tmp: string, probe: string, sandbox?: raw_process.Sandbox): integer?
   local path = tmp .. "/filters"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid = process.spawn(probe, { probe, "status-field", "Seccomp_filters" }, nil, nil, nil,
-    output, output, false, nil, sandbox)
+  local pid = process.spawn({ path = probe, argv = { probe, "status-field", "Seccomp_filters" },
+    stdout = output, stderr = output, sandbox = sandbox })
   if pid == nil then
     sys.close(output)
     return nil

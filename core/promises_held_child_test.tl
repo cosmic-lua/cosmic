@@ -168,8 +168,8 @@ end
 --- or nil and why the start failed (empty text beside a pid).
 local function start(probe: string, sandbox: raw_process.Sandbox): integer?, string
   local null = assert(sys.open("/dev/null", sys.O_RDWR))
-  local pid, trouble = process.spawn(probe, { probe, "print", "started" }, nil, "/", nil, null, null, false,
-    nil, sandbox)
+  local pid, trouble = process.spawn({ path = probe, argv = { probe, "print", "started" }, cwd = "/",
+    stdout = null, stderr = null, sandbox = sandbox })
   sys.close(null)
   if pid == nil then return nil, trouble end
   assert(process.waitpid(pid, false))
@@ -220,8 +220,8 @@ local function test_a_path_swapped_for_a_directory_after_the_check_fails_the_sta
   assert(Fs.write(tmp .. "/swap-a", "x"))
   assert(Fs.mkdirs(tmp .. "/swap-b"))
   local null = assert(sys.open("/dev/null", sys.O_RDWR))
-  local racer, started = process.spawn(probe, { probe, "flip", tmp .. "/swap-a", tmp .. "/swap-b" },
-    nil, "/", nil, null, null, false, nil, nil)
+  local racer, started = process.spawn({ path = probe,
+    argv = { probe, "flip", tmp .. "/swap-a", tmp .. "/swap-b" }, cwd = "/", stdout = null, stderr = null })
   sys.close(null)
   assert(racer ~= nil, tostring(started))
   -- The racer puts a file and a directory at the path in turn, and leaves it

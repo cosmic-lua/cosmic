@@ -3951,8 +3951,8 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, path, run_argv, env, cwd, -- checked: overload_none -- untyped: call
-    slots[0], slots[1], slots[2], grouped, extra, sandbox, credentials, terminal, opts.ends_with_parent == true)
+  local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true })
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil

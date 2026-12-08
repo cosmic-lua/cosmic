@@ -71,9 +71,10 @@ local function read_file(path: string): string
 end
 
 --- Asserts calling `fn` with `...` raises rather than returning.
-local function raises(fn: any, ...: any)
-  local ok = pcall(fn as function(...: any): (any...), ...) -- checked: alternatives_as_value, cast_refused
+local function raises(fn: any, ...: any): string
+  local ok, why = pcall(fn as function(...: any): (any...), ...) -- checked: cast_refused
   assert(not ok, "a degenerate argument must raise")
+  return tostring(why)
 end
 
 --- Opens `path` for writing, creating it, and returns the descriptor.
@@ -629,12 +630,12 @@ local function test_a_child_s_descriptors_are_its_own(tmp: string)
   -- Handed above all of them, so the child closes every one on its way.
   target = target + 2
   local report = create(tmp .. "/report")
-  local pid = assert(process.spawn(probe, { probe, "append", "/dev/fd/" .. tostring(target), "mapped" },
-    nil, nil, nil, nil, nil, false, { [target] = report }))
+  local pid = assert(process.spawn({ path = probe,
+    argv = { probe, "append", "/dev/fd/" .. tostring(target), "mapped" }, fds = { [target] = report } }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   assert(assert(sys.pread(report, 64, 0)) == "mapped\n")
-  failed_with(sys.ENOENT, process.spawn(probe, { probe }, nil, tmp .. "/missing",
-    nil, nil, nil, false, { [target] = report }))
+  failed_with(sys.ENOENT, process.spawn({ path = probe, argv = { probe }, cwd = tmp .. "/missing",
+    fds = { [target] = report } }))
   for _, fd in ipairs(held) do
     assert(sys.fstat(fd) ~= nil, "a descriptor the child closed is still open here")
     sys.close(fd)
@@ -656,9 +657,8 @@ local function test_a_child_is_handed_only_the_descriptors_asked_for(tmp: string
     assert(sys.dup2(report, fd))
     assert(not closed_on_exec(fd))
   end
-  local pid = assert(process.spawn(probe, { probe, "handed-only", tostring(below), tostring(above),
-    tostring(handed), tostring(kept) },
-    nil, nil, nil, nil, nil, false, { [handed] = report, [kept] = kept }))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "handed-only", tostring(below), tostring(above),
+    tostring(handed), tostring(kept) }, fds = { [handed] = report, [kept] = kept } }))
   local status = assert(process.waitpid(pid, false))
   assert(status.code == 0, tostring(status.code))
   assert(assert(sys.pread(report, 64, 0)) == "handed\nkept\n")
@@ -674,7 +674,7 @@ local function test_a_relative_program_is_found_from_the_child_s_directory(tmp: 
   assert(sys.mkdir(tmp .. "/bin", 0x1c0))
   assert(Fake.place(probe_in(tmp), tmp .. "/bin/probe"))
   local function status_of(path: string, cwd: string): integer
-    local pid = assert(process.spawn(path, { path, "exit", "3" }, nil, cwd, nil, nil, nil, false))
+    local pid = assert(process.spawn({ path = path, argv = { path, "exit", "3" }, cwd = cwd }))
     return assert(process.waitpid(pid, false)).code
   end
   assert(status_of("probe", tmp .. "/bin") == 3)
@@ -684,8 +684,7 @@ local function test_a_relative_program_is_found_from_the_child_s_directory(tmp: 
   assert(sys.chdir(tmp))
   -- Put the directory back before anything below can raise: every test
   -- after this one runs in this same process.
-  local pid, trouble = process.spawn("../bin/probe", { "probe", "exit", "3" }, nil, "bin", nil,
-    nil, nil, false)
+  local pid, trouble = process.spawn({ path = "../bin/probe", argv = { "probe", "exit", "3" }, cwd = "bin" })
   sys.chdir(before)
   assert(pid ~= nil, trouble)
   assert(assert(process.waitpid(pid, false)).code == 3)
@@ -704,8 +703,8 @@ local function test_descriptors_handed_crosswise_are_each_where_asked(tmp: strin
     files[fd] = file
     assert(sys.dup2(file, fd))
   end
-  local pid = assert(process.spawn(probe, { probe, "write-fds", tostring(first), "first",
-    tostring(second), "second" }, nil, nil, nil, nil, nil, false, { [first] = second, [second] = first }))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "write-fds", tostring(first), "first",
+    tostring(second), "second" }, fds = { [first] = second, [second] = first } }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   local first_file, second_file = files[first], files[second]
   assert(first_file and second_file, "both descriptors were made")
@@ -722,8 +721,8 @@ local function test_a_child_s_process_group_is_its_own_where_asked(tmp: string)
   local probe = probe_in(tmp)
   local own = assert(sys.getpgid(0))
   for _, grouped in ipairs({ true, false }) do
-    local pid = assert(process.spawn(probe, { probe, "sleep", "10000" }, nil, nil, nil, nil, nil,
-      grouped))
+    local pid = assert(process.spawn({ path = probe, argv = { probe, "sleep", "10000" },
+      process_group = grouped }))
     local group = assert(sys.getpgid(pid))
     assert(sys.kill(pid, sys.SIGKILL))
     assert(assert(process.waitpid(pid, false)).signal == sys.SIGKILL)
@@ -736,9 +735,8 @@ end
 local function test_a_start_fails_with_the_errno_exec_failed_with(tmp: string)
   local plain = tmp .. "/plain"
   sys.close(create(plain))
-  failed_with(sys.EACCES, process.spawn(plain, { plain }, nil, nil, nil, nil, nil, false))
-  failed_with(sys.ENOENT, process.spawn(tmp .. "/missing", { "missing" }, nil, nil, nil, nil,
-    nil, false))
+  failed_with(sys.EACCES, process.spawn({ path = plain, argv = { plain } }))
+  failed_with(sys.ENOENT, process.spawn({ path = tmp .. "/missing", argv = { "missing" } }))
 end
 
 --- Every signal is blocked while a child starts, so none runs a handler
@@ -755,8 +753,8 @@ local function test_a_child_starts_with_this_process_s_signal_mask(tmp: string)
   local own = assert(sys.read(status, 65536))
   sys.close(status)
   local output = create(tmp .. "/status")
-  local pid = assert(process.spawn(probe, { probe, "cat", "/proc/self/status" },
-    nil, nil, nil, output, nil, false))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "cat", "/proc/self/status" },
+    stdout = output }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   local child = assert(sys.pread(output, 65536, 0))
   sys.close(output)
@@ -905,8 +903,8 @@ local function test_every_path_call_refuses_an_embedded_nul(tmp: string)
   raises(sys.execve, program, { "program" }, { A = "b\0c" })
   -- spawn refused a NUL before this rule existed, by raising, and
   -- [`cosmic.child`] relies on that; it never truncates either way.
-  raises(process.spawn, tmp .. "\0/program", { "program" }, nil, nil, nil, nil, nil, false)
-  raises(process.spawn, program, { "program" }, nil, tmp .. "\0x", nil, nil, nil, false)
+  raises(process.spawn, { path = tmp .. "\0/program", argv = { "program" } })
+  raises(process.spawn, { path = program, argv = { "program" }, cwd = tmp .. "\0x" })
   -- The file the truncated paths name is exactly as it was.
   local st = assert(sys.stat(file))
   assert(st.kind == "file" and st.mode & 511 == 420)
@@ -1689,6 +1687,27 @@ local function test_full_fsync_validates_its_descriptor()
   raises(sys.full_fsync, 1 << 40)
 end
 
+--- A field spawn's options do not name raises, naming it, before anything
+--- starts, at every level of the options: a misspelled field passed over
+--- would start a child without the hold it asked for.
+local function test_spawn_refuses_a_field_it_does_not_take()
+  local path, argv = "/never-started", { "/never-started" }
+  local function refused(why: string, says: string)
+    assert(why:find(says, 1, true) ~= nil, why)
+  end
+  refused(raises(process.spawn, { path = path, argv = argv, enviroment = { A = "b" } }),
+    "options: enviroment is not one of its fields")
+  refused(raises(process.spawn, { path = path, argv = argv, sandbox = { ofline = true } }),
+    "sandbox: ofline is not one of its fields")
+  refused(raises(process.spawn, { path = path, argv = argv, sandbox = { unveil = { read = { "/" } } } }),
+    "sandbox: unveil: read is not one of its fields")
+  refused(raises(process.spawn, { path = path, argv = argv,
+    sandbox = { unveil = { reads = { "/" }, binds = { { path = "/", writeable = true } } } } }),
+    "sandbox: a bind: writeable is not one of its fields")
+  refused(raises(process.spawn, { path = path, argv = argv, credentials = { user = 1, group = 1, groups = { 1 } } }),
+    "credentials: groups is not one of its fields")
+end
+
 --- The raw boundary validates both IDs independently of Child.Options.
 local function test_spawn_credentials_reject_incomplete_and_reserved_ids()
   for index, credentials in ipairs({ -- checked: cast_refused
@@ -1696,13 +1715,13 @@ local function test_spawn_credentials_reject_incomplete_and_reserved_ids()
       { user = 1, group = -1 }, { user = 4294967295, group = 1 },
       { user = 1.5, group = 1 } as raw_process.Credentials, -- checked: cast_refused
   } as {raw_process.Credentials}) do
-    local ok, why = pcall(process.spawn, "/never-started", { "/never-started" }, -- checked: overload_none
-      nil, nil, nil, nil, nil, false, nil, nil, credentials)
+    local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" }, -- checked: overload_none
+      credentials = credentials })
     assert(not ok and tostring(why):find("credentials", 1, true) ~= nil, tostring(index) .. ": " .. tostring(why))
   end
-  local ok, why = pcall(process.spawn, "/never-started", { "/never-started" }, -- checked: overload_none
-    nil, nil, nil, nil, nil, false, nil, { offline = true }, { user = 1, group = 1 })
-  assert(not ok and tostring(why):find("credentials exclude", 1, true) ~= nil, tostring(why))
+  local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" }, -- checked: overload_none
+    sandbox = { offline = true }, credentials = { user = 1, group = 1 } })
+  assert(not ok and tostring(why):find("credentials: exclude", 1, true) ~= nil, tostring(why))
 end
 
 --- Even when the platform or caller cannot set credentials, refusal
@@ -1710,16 +1729,16 @@ end
 local function test_spawn_credentials_runtime_refusal(tmp: string)
   local probe = probe_in(tmp)
   local marker = tmp .. "/credential-exec"
-  local pid, trouble, errno = process.spawn(probe, { probe, "append", marker, "wrong" },
-    nil, tmp .. "/absent", nil, nil, nil, false, nil, nil, { user = 65532, group = 65532 })
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "append", marker, "wrong" },
+    cwd = tmp .. "/absent", credentials = { user = 65532, group = 65532 } })
   failed(pid, trouble, errno)
   assert(not assert(Fs.status(marker)).exists)
 end
 
 --- What spawn raises for `sandbox` taken as a raw table, malformed.
 local function refused_sandbox(fields: any): string
-  local ok, trouble = pcall(process.spawn, "/missing", { "/missing" }, nil, nil, -- checked: overload_none
-    nil, nil, nil, false, nil, fields)
+  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
+    sandbox = fields })
   assert(not ok, "spawn took a malformed sandbox")
   return tostring(trouble)
 end
@@ -1807,8 +1826,8 @@ local function test_noexec_scratch_requires_a_boolean_and_unveiling()
   }) do
     assert(trouble:find("noexec_scratch must be a boolean", 1, true) ~= nil, trouble)
   end
-  local ok, trouble = pcall(process.spawn, "/missing", { "/missing" }, nil, nil, -- checked: overload_none
-    nil, nil, nil, false, nil, { noexec_scratch = true })
+  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
+    sandbox = { noexec_scratch = true } })
   assert(not ok and tostring(trouble):find("noexec_scratch requires unveil", 1, true) ~= nil,
     tostring(trouble))
 end

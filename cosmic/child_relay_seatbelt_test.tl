@@ -411,8 +411,8 @@ local function run_under(held: raw_process.Seatbelt, argv: {string}, tmp: string
   local process = require("cosmic.internal.process")
   -- Every caller passes the program as the first word.
   local program = Array.at(argv, 1)
-  local pid, why = process.spawn(program, argv, { COSMIC_STANDALONE = "1" }, "/", null, out, out, false, nil,
-    { seatbelt = held })
+  local pid, why = process.spawn({ path = program, argv = argv, environment = { COSMIC_STANDALONE = "1" }, cwd = "/", stdin = null, stdout = out, stderr = out,
+    sandbox = { seatbelt = held } })
   assert(sys.close(out))
   assert(sys.close(null))
   if pid == nil then return { refused = tostring(why), code = -1, output = "" } end

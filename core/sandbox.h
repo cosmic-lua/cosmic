@@ -211,9 +211,9 @@ rlim_t check_limit (lua_State *L, int index);
 
 const char *plain_string (lua_State *L, int index, const char *what);
 
-size_t checked_argv (lua_State *L, int index);
+size_t checked_argv (lua_State *L, int index, int arg);
 
-void checked_variable (lua_State *L, int index);
+void checked_variable (lua_State *L, int arg);
 
 bool restored_descriptor_limit (rlim_t least, struct rlimit *limits);
 

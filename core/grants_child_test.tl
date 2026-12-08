@@ -50,8 +50,8 @@ local function start(tmp: string, program: string, grants: {raw_process.Grant}, 
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local argv: mut {string} = { program }
   for _, word in ipairs(args) do argv[#argv + 1] = word end
-  local pid, trouble, number = process.spawn(program, argv, nil, nil, nil, output,
-    output, false, nil, { grants = grants, promises = promises })
+  local pid, trouble, number = process.spawn({ path = program, argv = argv, stdout = output,
+    stderr = output, sandbox = { grants = grants, promises = promises } })
   if pid == nil then
     sys.close(output)
     return { code = -1, signal = -1, said = "", refused = trouble, errno = number }
@@ -292,8 +292,8 @@ local function test_the_child_is_held_to_no_tcp_where_the_kernel_can(tmp: string
     assert(tcp.said:find("refused", 1, true), "unheld: " .. tcp.said)
   end
   local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR, 420))
-  local pid = assert(process.spawn(probe, { probe, "connect-tcp", "127.0.0.1", "9" }, nil, nil, nil, plain,
-    plain, false))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "connect-tcp", "127.0.0.1", "9" }, stdout = plain,
+    stderr = plain }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   sys.close(plain)
   assert(assert(Fs.read(tmp .. "/plain")):find("refused", 1, true), "unheld, it reaches the stack")
@@ -302,8 +302,7 @@ end
 local function test_a_signal_to_a_process_outside_is_refused_where_the_kernel_scopes_it(tmp: string)
   local abi = abi_or_skip()
   local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
-  local sleeper = assert(process.spawn(probe, { probe, "sleep-forever" }, nil, nil, nil, nil, nil,
-    false))
+  local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   -- The start may skip the test, which must not leave the sleeper running.
   local sent: Outcome? = nil
   local started, result = pcall(function()
@@ -370,8 +369,7 @@ end
 local function test_a_signal_outside_the_domain_is_refused_though_the_filter_lets_it_pass(tmp: string)
   abi_or_skip()
   local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
-  local sleeper = assert(process.spawn(probe, { probe, "sleep-forever" }, nil, nil, nil, nil, nil,
-    false))
+  local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   -- The start may skip the test, which must not leave the sleeper running.
   local sent: Outcome? = nil
   local started, result = pcall(function()

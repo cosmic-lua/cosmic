@@ -23,8 +23,8 @@ local process = require("cosmic.internal.process")
 local function raised(probe: string, name: string, value: any): boolean, string
   local sandbox: mut {string:any} = {}
   sandbox[name] = value
-  local started, why = pcall(process.spawn, probe, { probe }, nil, nil, nil, nil, nil, false, nil, -- checked: overload_none
-    sandbox as raw_process.Sandbox) -- checked: cast_refused
+  local started, why = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
+    sandbox = sandbox as raw_process.Sandbox }) -- checked: cast_refused
   return not started, tostring(why)
 end
 

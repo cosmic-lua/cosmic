@@ -29,8 +29,8 @@ local function test_a_refused_namespace_names_its_step(tmp: string)
   end
   local process = require("cosmic.internal.process")
   local probe = probe_in(tmp)
-  local pid, trouble, errno, stage = process.spawn(probe, { probe, "exit", "0" }, {}, "/", nil, nil,
-    nil, false, nil, { offline = true })
+  local pid, trouble, errno, stage = process.spawn({ path = probe, argv = { probe, "exit", "0" },
+    environment = {}, cwd = "/", sandbox = { offline = true } })
   if pid ~= nil then
     assert(process.waitpid(pid, false))
     Test.skip("this worker is held by nothing that refuses a namespace", "sandbox")
@@ -44,8 +44,8 @@ end
 --- has none to build.
 local function test_a_failure_of_the_program_names_no_step(tmp: string)
   local process = require("cosmic.internal.process")
-  local pid, _, errno, stage = process.spawn(tmp .. "/no-such-program", { "x" }, {}, "/", nil, nil,
-    nil, false)
+  local pid, _, errno, stage = process.spawn({ path = tmp .. "/no-such-program", argv = { "x" },
+    environment = {}, cwd = "/" })
   assert(pid == nil and errno == sys.ENOENT, tostring(errno))
   assert(stage == nil, tostring(stage))
 end

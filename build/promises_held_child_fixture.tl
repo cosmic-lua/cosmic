@@ -43,8 +43,8 @@ end
 function promises_held_child_fixture.under(tmp: string, probe: string, args: {string}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid = assert(process.spawn(probe, argv_of(probe, args), nil, nil, nil, output, output, false, nil,
-    { promises = {} }))
+  local pid = assert(process.spawn({ path = probe, argv = argv_of(probe, args), stdout = output, stderr = output,
+    sandbox = { promises = {} } }))
   local status = assert(process.waitpid(pid, false))
   local _, _ = sys.close(output)
   local got, _ = Fs.read(path)
@@ -59,8 +59,8 @@ function promises_held_child_fixture.in_sandbox(tmp: string, probe: string, sand
                                                 fds?: {integer:integer}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, trouble = process.spawn(probe, argv_of(probe, args), nil, "/", nil, output, output, false,
-    fds, sandbox)
+  local pid, trouble = process.spawn({ path = probe, argv = argv_of(probe, args), cwd = "/", stdout = output, stderr = output,
+    fds = fds, sandbox = sandbox })
   if pid == nil then
     local _, _ = sys.close(output)
     Test.skip("this host gives no such sandbox: " .. tostring(trouble))

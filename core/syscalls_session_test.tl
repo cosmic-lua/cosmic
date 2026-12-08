@@ -33,8 +33,8 @@ end
 local function in_own_session(tmp: string, name: string, args: {string}): string
   local report = create(tmp .. "/session")
   local started = Test.cosmic(test_child.words(tmp, "core.syscalls_session_test", name, args))
-  local pid = assert(process.spawn(assert(started.argv[1]), started.argv, started.options.env, tmp, nil, report,
-    report, false, TestSandboxFixture.spawn_fds(started)))
+  local pid = assert(process.spawn({ path = assert(started.argv[1]), argv = started.argv, environment = started.options.env, cwd = tmp, stdout = report,
+    stderr = report, fds = TestSandboxFixture.spawn_fds(started) }))
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(report, 65536, 0))
   sys.close(report)
@@ -73,8 +73,8 @@ test_child.register("autogroup", function(args: {string}): integer
   local program = assert(reads[1])
   local before = read("/proc/self/autogroup")
   local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
-  local pid, trouble = process.spawn(program, { program, "autogroup" },
-    nil, "/", nil, nil, nil, false, nil, sandbox)
+  local pid, trouble = process.spawn({ path = program, argv = { program, "autogroup" }, cwd = "/",
+    sandbox = sandbox })
   if pid == nil then
     print("refused " .. tostring(trouble))
     return 0

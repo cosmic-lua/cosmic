@@ -138,13 +138,13 @@ local cases: {string: function(at: integer, fd: integer)} = {
     -- The argument at `at` is `fd` (inside a table at 9, the fds map), every other optional one nil.
     local program, argv = "/nonexistent/program", { "program" }
     if at == 5 then
-      process.spawn(program, argv, nil, nil, fd)
+      process.spawn({ path = program, argv = argv, stdin = fd })
     elseif at == 6 then
-      process.spawn(program, argv, nil, nil, nil, fd)
+      process.spawn({ path = program, argv = argv, stdout = fd })
     elseif at == 7 then
-      process.spawn(program, argv, nil, nil, nil, nil, fd)
+      process.spawn({ path = program, argv = argv, stderr = fd })
     elseif at == 9 then
-      process.spawn(program, argv, nil, nil, nil, nil, nil, false, { [3] = fd })
+      process.spawn({ path = program, argv = argv, fds = { [3] = fd } })
     else
       error("spawn takes no descriptor at argument " .. tostring(at))
     end
@@ -211,14 +211,14 @@ local function test_spawn_hands_the_artifact_descriptor_on_only_to_a_relaunch()
   for name, value in pairs(relaunch.env) do env[name] = value end
   local slot = math.tointeger(tonumber(env["COSMIC_PORTABLE_ARTIFACT_FD"])) as integer -- checked: cast_refused
   refused("a map to another slot", function()
-    process.spawn(core, { core }, env, nil, nil, nil, nil, false, { [slot - 1] = fd })
+    process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot - 1] = fd } })
   end)
   refused("a map with no environment", function()
-    process.spawn(core, { core }, nil, nil, nil, nil, nil, false, { [slot] = fd })
+    process.spawn({ path = core, argv = { core }, fds = { [slot] = fd } })
   end)
   if sys.getcwd() == "/tree" then
     refused("a relaunch's map, held from running the program", function()
-      process.spawn(core, { core }, env, nil, nil, nil, nil, false, { [slot] = fd })
+      process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot] = fd } })
     end)
   end
 end

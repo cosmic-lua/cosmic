@@ -109,8 +109,8 @@ local function tried(tmp: string, script: string, sandbox: raw_process.Sandbox):
   local output, open_trouble = sys.open(tmp .. "/said", sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC,
     0x180)
   if output == nil then return false, open_trouble end
-  local pid, trouble, errno = process.spawn("/bin/sh", { "sh", "-c", script }, nil, tmp, nil,
-    output, output, false, nil, sandbox)
+  local pid, trouble, errno = process.spawn({ path = "/bin/sh", argv = { "sh", "-c", script }, cwd = tmp,
+    stdout = output, stderr = output, sandbox = sandbox })
   local _, _ = sys.close(output)
   if pid == nil then return false, SandboxProbe.errno_name(errno) .. " (" .. trouble .. ")" end
   local status, wait_trouble = process.waitpid(pid, false)
@@ -141,8 +141,9 @@ local function tried_from_outside(tmp: string, script: string, filters: string?,
     local _, _ = sys.close(ends.writer)
     return false, open_trouble
   end
-  local pid, trouble, errno = process.spawn("/bin/sh", { "sh", "-c", script .. " && read _" },
-    nil, tmp, ends.reader, output, output, false, nil, sandbox)
+  local pid, trouble, errno = process.spawn({ path = "/bin/sh",
+    argv = { "sh", "-c", script .. " && read _" }, cwd = tmp, stdin = ends.reader, stdout = output,
+    stderr = output, sandbox = sandbox })
   local _, _ = sys.close(output)
   local _, _ = sys.close(ends.reader)
   if pid == nil then

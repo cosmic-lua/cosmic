@@ -18,8 +18,8 @@ local process = require("cosmic.internal.process")
 local function writing_to_a_closed_pipe(probe: string): integer
   local ends = assert(sys.pipe())
   sys.close(ends.reader)
-  local pid = assert(process.spawn(probe, { probe, "write-fd", "3", "lost" }, nil, nil, nil, nil, nil,
-    false, { [3] = ends.writer }))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "write-fd", "3", "lost" },
+    fds = { [3] = ends.writer } }))
   sys.close(ends.writer)
   local status = assert(process.waitpid(pid, false))
   if status.signal > 0 then return status.signal end

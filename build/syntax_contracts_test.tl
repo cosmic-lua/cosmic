@@ -408,12 +408,8 @@ end
 local function test_the_raw_process_table_is_held_as_the_syscall_table_is()
   local process = "local process = require('cosmic.internal.process')\n"
   keeps({
-    process .. "local spawn = process.spawn\nprocess.spawn = function(path: string, argv: {string}, environment: {string:string}?,\n" ..
-      "    cwd: string?, stdin: integer?, stdout: integer?,\n" ..
-      "    stderr: integer?, process_group: boolean, fds?: {integer:integer},\n" ..
-      "    sandbox?: process.Sandbox, credentials?: process.Credentials): integer?, string, integer\n" ..
-      "  local pid, trouble, errno = spawn(path, argv, environment, cwd, stdin, stdout,\n" ..
-      "    stderr, process_group, fds, sandbox, credentials)\n  return pid, trouble, errno\nend",
+    process .. "local spawn = process.spawn\nprocess.spawn = function(options: process.SpawnOptions): integer?, string, integer\n" ..
+      "  local pid, trouble, errno = spawn(options)\n  return pid, trouble, errno\nend",
   })
   breaches("M.adopt: calls cosmic.internal.process.subreaper itself and answers a bare boolean", {
     process .. "local record M end\nfunction M.adopt(): boolean\n  local ok, _ = process.subreaper()\n  return ok\nend\nreturn M",
