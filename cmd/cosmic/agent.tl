@@ -535,9 +535,11 @@ end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
---- unless --new, and a fresh one starts where there is none, or another run holds it.
+--- unless --new, and a fresh one starts where there is none, or another run holds it. `items` are what the prompt
+--- carries beside its words: sound on a provider that takes none, or more than the session may keep, is refused before
+--- any session row.
 local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boolean,
-                       by_default: boolean): Opened?, string
+                       by_default: boolean, items: {Attachment.Item}): Opened?, string
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
@@ -610,6 +612,14 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   end
   local chosen, chosen_why = backend(r, got, kept_model)
   if chosen == nil then return refused(chosen_why) end
+  for _, item in ipairs(items) do
+    if item.kind == "audio" and not chosen.provider.takes_audio then
+      return refused("--audio: the " .. chosen.provider.name .. " provider takes no audio: use --provider openrouter " ..
+          "with a model that hears")
+    end
+  end
+  local room, room_why = Attachment.fits_session(held, items)
+  if not room then return refused(room_why) end
   local model, sign, base = chosen.model, chosen.sign, chosen.base
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
   local policy, policy_why = policy_of(r, got, here)
@@ -739,14 +749,14 @@ local function next_line(r: Run, s: Agent.Session, name: string, prompt: string,
 end
 
 local function with_session(r: Run, name: string, got: Flags.Parsed, go: function(s: Agent.Session): integer,
-                            newest?: boolean): integer
+                            newest?: boolean, items?: {Attachment.Item}): integer
   local db, why = store(r)
   if db == nil then
     r.complain(name .. ": " .. why)
     return bare.failed
   end
   -- ask and chat go on with the newest session here unless told not to.
-  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat")
+  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat", items or {})
   local code = bare.refused
   if opened == nil then
     r.complain(name .. ": " .. session_why)
@@ -939,12 +949,6 @@ local function ask(r: Run, got: Flags.Parsed): integer
   local events = if json then Show.json(liner(r.io)) else Show.text(liner(r.io), r.io.err, laid_out) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
     if json then emit(r, { type = "session", id = s.id or 0 }) end
-    -- Before the unfinished turn: that one is a paid request the audio's refusal should not follow.
-    if #clips > 0 and not s.provider.takes_audio then
-      r.complain("ask: --audio: the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
-          "with a model that hears")
-      return bare.refused
-    end
     -- A turn the last run left unfinished is finished first.
     if s:unfinished() then
       local ok, trouble = turn(r, s, events, resuming)
@@ -965,7 +969,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
       return bare.failed
     end
     return bare.ok
-  end)
+  end, false, attachments)
 end
 
 local function chat(r: Run, got: Flags.Parsed): integer

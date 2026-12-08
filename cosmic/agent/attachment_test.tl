@@ -147,3 +147,33 @@ local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
   assert(plain.session:prompt("hi", { (assert(Attachment.new(PNG))) }))
   assert(not Attachment.holds_audio(plain.session.messages))
 end
+
+local function test_a_session_past_its_total_refuses_more_and_keeps_nothing()
+  local k = agent_fixture.kept({ agent_fixture.text_reply("ok") })
+  -- The session already carries nearly all it may: one more image passes the total.
+  local big = string.rep("A", Attachment.SESSION_MAX - 8)
+  table.insert(k.session.messages, { role = "user", content = Json.array({ { type = "text", text = "look" },
+    { type = "image", source = { type = "base64", media_type = "image/png", data = big } } }) })
+  table.insert(k.session.messages, { role = "assistant", content = Json.array({ { type = "text", text = "seen" } }) })
+  assert(Attachment.carried(k.session.messages) == #big)
+  local ok, why = k.session:prompt("and this?", { (assert(Attachment.new(PNG))) })
+  assert(not ok and has(why, "already carries") and has(why, "--new") and has(why, "32 MB"), why)
+  assert(#k.session.messages == 2 and #k.api.sent == 0)
+  -- Words alone add nothing, so they go on.
+  local words, words_why = k.session:prompt("and now?")
+  assert(words, words_why)
+  assert(#k.api.sent == 1)
+end
+
+local function test_one_prompt_past_the_total_is_told_to_send_less()
+  local image = assert(Attachment.new(PNG))
+  local exact = Attachment.SESSION_MAX - (#PNG + 2) // 3 * 4
+  local held: {Json.Value} = { { role = "user", content = Json.array({
+    { type = "input_audio", input_audio = { data = string.rep("A", exact), format = "wav" } } }) } }
+  assert(Attachment.carried(held) == exact)
+  -- At the total exactly, it fits.
+  assert(Attachment.fits_session(held, { image }))
+  local fresh, fresh_why = Attachment.fits_session({}, { { kind = "image", media_type = "image/png",
+    data = string.rep("x", Attachment.SESSION_MAX) } })
+  assert(not fresh and has(fresh_why, "send fewer") and not has(fresh_why, "--new"), fresh_why)
+end

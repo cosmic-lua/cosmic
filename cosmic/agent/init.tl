@@ -1322,6 +1322,8 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   end
   local fits, fit_why = Attachment.check(items)
   if not fits then return false, fit_why end
+  local room, room_why = Attachment.fits_session(s.messages, items)
+  if not room then return false, room_why end
   s.stopped, s.spent = false, false
   local marked, mark_why = mark(s, 0, false)
   if not marked then return false, mark_why end

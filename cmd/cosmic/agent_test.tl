@@ -446,6 +446,13 @@ local function test_ask_sends_its_images_and_refuses_a_bad_one()
   assert(twice.code == Flags.REFUSED, twice.err)
   local stdin = cli({ "ask", "--new", "--image", "-", "x" }, KEYED, {})
   assert(stdin.code == Flags.REFUSED and stdin.err:find("standard input: not an image", 1, true) ~= nil, stdin.err)
+  -- Five large images pass what a session keeps: refused before the session starts.
+  local large = dir .. "/large.png"
+  assert(Fs.write(large, "\137PNG\r\n\26\n" .. string.rep("x", 3800000)))
+  local many = cli({ "ask", "--new", "--json", "--image", large, "--image", large, "--image", large, "--image", large,
+    "--image", large, "x" }, KEYED, {})
+  assert(many.code == Flags.REFUSED and many.out == "" and many.err:find("send fewer", 1, true) ~= nil,
+    many.out .. many.err)
   -- Only ask takes it.
   assert(cli({ "chat", "--image", png }, KEYED, {}).code == Flags.REFUSED)
 end
@@ -460,6 +467,15 @@ local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
   local refused, a = cli({ "ask", "--new", "--audio", wav, "what is said?" }, KEYED, { text_reply("never") })
   assert(refused.code ~= 0 and refused.err:find("takes no audio", 1, true) ~= nil, refused.err)
   assert(#a.sent == 0)
+  -- Refused before the session starts: --json shows no session event that no end event follows.
+  local json = cli({ "ask", "--new", "--json", "--audio", wav, "x" }, KEYED, {})
+  assert(json.code == Flags.REFUSED and json.out == "" and json.err:find("takes no audio", 1, true) ~= nil,
+    json.out .. json.err)
+  -- A session already started on the Messages API is refused alike, and keeps going without the clip.
+  assert(cli({ "ask", "--new", "hi" }, KEYED, { text_reply("hello") }).code == 0)
+  local kept = cli({ "ask", "--json", "--audio", wav, "x" }, KEYED, {})
+  assert(kept.code == Flags.REFUSED and kept.out == "" and kept.err:find("takes no audio", 1, true) ~= nil,
+    kept.out .. kept.err)
   local bad = cli({ "ask", "--new", "--audio", text, "x" }, KEYED, {})
   assert(bad.code == Flags.REFUSED and bad.err:find("not audio", 1, true) ~= nil and
       bad.err:find(text, 1, true) ~= nil, bad.err)
