@@ -17,7 +17,7 @@ local TARGETS <const> = { "h:1", "*:*", "h:*", "h:0", "h:65536", ":1", "h", "[::
 local ADDRESSES <const> = { "127.0.0.1", "127.255.255.255", "127.0.0.01", "127.0.0.256", "10.0.0.1", "127.1" }
 local NAMES <const> = { "A", "HOME", "", "A=B", "\0", "TMPDIR", "x y" }
 local ISOLATES <const> = { "file", "proc", "net" }
-local PROMISES <const> = { "fork", "jit", "fattr", "nest", "ptrace" }
+local PROMISES <const> = { "fork", "jit", "fattr", "nest", "setid", "ptrace" }
 local PROFILES <const> = { "system", "cosmic", "bogus" }
 local NUMBERS <const> = { 0, 1, 2, 64, 1024, -1 }
 local DIGESTS <const> = { string.rep("a", 64), string.rep("A", 64), "abc", string.rep("0", 63) }

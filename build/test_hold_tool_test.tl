@@ -50,6 +50,8 @@ local function test_a_hold_reads_back_as_written()
       "limit nofile 9\nlimit cpu 4", text)
   local back = assert(test_hold.decode(text))
   assert(test_hold.encode(back) == text)
+  local setid = assert(test_hold.decode("promise fattr\npromise setid"))
+  assert(table.concat(setid.promises, " ") == "fattr setid", table.concat(setid.promises, " "))
   for _, line in ipairs({ "promise nest", "path r relative", "limit stack 1" }) do
     local refused, why = test_hold.decode(line)
     assert(refused == nil and why:find(line, 1, true) ~= nil, why)

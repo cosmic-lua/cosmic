@@ -183,7 +183,7 @@ local command: Flags.Command = {
     ["--modules"] = { value = "a,b,...", about = "seal these modules (the first the main) and run on that" },
     ["--closure"] = { about = "seal a script and the modules it requires, and run it on that" },
     ["--isolate"] = { value = "file|proc", about = "a root of its own, or a process space of its own" },
-    ["--promise"] = { value = "name", about = "a system call it may make: fork, jit, fattr or nest" },
+    ["--promise"] = { value = "name", about = "a system call it may make: fork, jit, fattr, nest or setid" },
     ["--connect"] = { value = "host:port", about = "a host it may reach, through a relay (Linux only)" },
     ["--loopback"] = { value = "addr", about = "an address of 127/8 it uses in its own network" },
     ["--env"] = { value = "name", about = "pass this variable through from the environment" },
