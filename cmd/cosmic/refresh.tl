@@ -371,6 +371,20 @@ local revocations: refresh.Dataset = {
     if timestamp == nil then
       return nil, onecrl_feed .. ": names no timestamp for its state"
     end
+    -- Checked as Firefox checks it, so that a binary revokes only what Mozilla signed: the chain from Mozilla's
+    -- CDN alone, under its content-signing root. A file named by --onecrl is the caller's, and read as it is.
+    local chain_url, chain_why = onecrl.chain_url(text)
+    if chain_url == nil then
+      return nil, onecrl_feed .. ": " .. chain_why
+    end
+    local chain, chain_trouble = fetch_text(chain_url)
+    if chain == nil then
+      return nil, chain_trouble
+    end
+    local signed, signed_trouble = onecrl.check(text, chain)
+    if not signed then
+      return nil, onecrl_feed .. ": " .. tostring(signed_trouble)
+    end
     local path = scratch .. "/onecrl.json"
     local written, write_trouble = Fs.write(path, text)
     if not written then

@@ -45,6 +45,9 @@ local record x509_fixture
     subject?: string
     --- More extensions, each an Extension's DER.
     extensions?: {string}
+    --- The SubjectPublicKeyInfo DER it names in place of `key`'s, for a
+    --- certificate that carries a key whose secret nobody here holds.
+    spki?: string
   end
 end
 
@@ -114,7 +117,7 @@ function x509_fixture.issue(opts: x509_fixture.Options): x509_fixture.Issued
   local validity = Der.sequence(Der.element(0x17, opts.not_before or "250101000000Z"),
     Der.element(0x17, opts.not_after or "350101000000Z"))
   local tbs = Der.sequence(Der.element(0xa0, Der.unsigned("\2")), Der.unsigned(string.pack(">I4", opts.serial)),
-    ECDSA_SHA256, issuer_name, validity, subject, key.public:spki(),
+    ECDSA_SHA256, issuer_name, validity, subject, opts.spki or key.public:spki(),
     Der.element(0xa3, Der.sequence(table.unpack(extensions))))
   local der = Der.sequence(tbs, ECDSA_SHA256, Der.bits(x509_fixture.signature(signer, tbs)))
   return { der = der, key = key }
