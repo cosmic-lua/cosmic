@@ -579,6 +579,10 @@ static void refuse_unknown_keys (lua_State *L, int table, const char *const *kno
  * reads its field by its slot. The options table is left above them. */
 static void unpack_options (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
+  /* A C function is promised LUA_MINSTACK free slots beyond its
+   * arguments, and the start after this pushes as many as it did when
+   * its fields came as arguments: room for the fields comes first. */
+  luaL_checkstack(L, SPAWN_FIELD_COUNT + LUA_MINSTACK, "spawn's options");
   refuse_unknown_keys(L, 1, SPAWN_FIELDS, SPAWN_FIELD_COUNT, "options");
   lua_settop(L, 1);
   for (int i = 0; i < SPAWN_FIELD_COUNT; i++) {
