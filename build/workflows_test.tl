@@ -1303,6 +1303,63 @@ local function test_a_job_that_starts_a_leg_container_removes_it()
   assert(checked >= 4, "only " .. tostring(checked) .. " jobs start a leg's container")
 end
 
+--- The names of the variables `leg-shell` hands a step's script in the
+--- leg's container, as Lua patterns: the alternatives of the `case`
+--- line in .github/scripts/leg-container.sh that adds `-e "$name"`.
+local function leg_shell_passes(): {string}
+  local script = assert(Fs.read(".github/scripts/leg-container.sh"))
+  local line = script:match("\n%s*([^\n]-)%)%s*set %-%- \"%$@\" %-e \"%$name\"")
+  assert(line ~= nil, ".github/scripts/leg-container.sh has no case line that passes a variable on")
+  local patterns: mut {string} = {}
+  for alternative in line:gmatch("[^|%s]+") do
+    assert(alternative:match("^[%u%d_]+%*?$") ~= nil,
+      "leg-container.sh passes on " .. alternative .. ", which this test cannot read")
+    local literal = alternative:gsub("%*$", "")
+    patterns[#patterns + 1] = "^" .. literal .. (if alternative:sub(-1) == "*" then "" else "$" end)
+  end
+  assert(#patterns >= 4, "leg-container.sh passes on only " .. tostring(#patterns) .. " kinds of variable")
+  return patterns
+end
+
+--- A step that runs in a leg's container, through `leg-shell`, sees only
+--- the variables leg-container.sh hands it (GitHub's, the runner's and cosmic's own):
+--- any other a step's `env` sets stays on the runner, and the script
+--- reads it empty. So the merge queue's `verdicts-name` once read no
+--- VERDICTS, wrote no cache's name beside the verdicts, and the relay
+--- (relay.yml) saved none for days while every queue run restored a
+--- stale cache. Such a step names its variables as leg-shell passes
+--- them, or runs on the runner (`shell: sh`).
+local function test_a_step_in_a_leg_container_sets_only_what_leg_shell_passes()
+  local passes = leg_shell_passes()
+  local function passed(name: string): boolean
+    for _, pattern in ipairs(passes) do
+      if name:match(pattern) ~= nil then return true end
+    end
+    return false
+  end
+  local checked = 0
+  for path, workflow in pairs(decoded_workflows()) do
+    for job_name, job in pairs(workflow.jobs) do
+      -- The job's defaults over the workflow's.
+      local shell = ""
+      for _, defaults in ipairs(run_defaults(job, workflow)) do
+        if shell == "" then shell = defaults["shell"] or "" end
+      end
+      for _, step in ipairs(job.steps) do
+        local own = step.shell or shell
+        if step.run ~= nil and own:find("leg-shell", 1, true) ~= nil then
+          checked = checked + 1
+          for name, _ in pairs(map_of(step.env)) do
+            assert(passed(name), path .. " " .. job_name .. "'s step " .. tostring(step.name) .. " sets " .. name ..
+                ", which leg-shell does not pass into the leg's container: name it COSMIC_..., or run the step with shell sh")
+          end
+        end
+      end
+    end
+  end
+  assert(checked >= 20, "only " .. tostring(checked) .. " steps run through leg-shell")
+end
+
 --- A job a push to a branch starts and skips still shows as a
 --- check on the branch's PR, a skipped one whose matrix, if it has one,
 --- never expands in its name. So a job that runs only on main or on

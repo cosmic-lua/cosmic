@@ -598,6 +598,8 @@
           id: "verdicts-named",
           if: "github.event_name == 'merge_group' && job.status == 'success' && steps.release-suite.outcome == 'success' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
+          # On the runner: leg-shell passes VERDICTS into no leg's container.
+          shell: "sh",
           env: {VERDICTS: "${{ steps.verdicts.outputs.key }}"},
           run: "cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"",
         },
