@@ -7,7 +7,9 @@
  * against, and what Mozilla's root store and OneCRL say of a chain beyond
  * it ([`cosmic_roots_distrust`], which core/tls.c's connections ask too),
  * and the reading of one certificate for cosmic.http
- * (`check_certificate`, `public_key`, `roots`). The curl transfer that
+ * (`check_certificate`, `public_key`, `roots`), and the checking of a
+ * chain against the caller's own anchors for cosmic.x509
+ * (`verify_chain`, `verify_signature`). The curl transfer that
  * uses them is core/http.c's. */
 
 #include "trust.h"
@@ -25,7 +27,9 @@
 
 #include <openssl/asn1.h>
 #include <openssl/bio.h>
+#include <openssl/digest.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/sha.h>
 #include <openssl/x509.h>
@@ -656,4 +660,197 @@ int cosmic_trust_public_key (lua_State *L) {
     return failed(L, "its public key cannot be written");
   }
   return cosmic_succeeded(L);
+}
+
+/* The most certificates a chain, and a set of anchors, may hold. A
+ * chain past a few certificates is none a CA issues; the anchors are as
+ * many as a root bundle holds, with room to spare. */
+enum { chain_max = 16, anchors_max = 4096 };
+
+/* The strings of the list at argument `arg`, at most `max` of them,
+ * each pushed on the stack, and how many. Raises on a list that is
+ * none, too long or holds anything but strings. */
+static int push_strings (lua_State *L, int arg, int max, const char *what) {
+  luaL_checktype(L, arg, LUA_TTABLE);
+  lua_Integer count = luaL_len(L, arg);
+  if (count < 0 || count > max) {
+    return luaL_error(L, "x509: %s holds at most %d certificates, not %d", what, max, (int)count);
+  }
+  luaL_checkstack(L, (int)count, "x509: too many certificates");
+  for (lua_Integer i = 1; i <= count; i++) {
+    if (lua_rawgeti(L, arg, i) != LUA_TSTRING) {
+      return luaL_error(L, "x509: %s[%d] is not a string", what, (int)i);
+    }
+  }
+  return (int)count;
+}
+
+/* What one verification holds, released together. */
+struct chain_check {
+  X509_STORE *store;
+  STACK_OF(X509) *untrusted;
+  X509 *leaf;
+  X509_STORE_CTX *ctx;
+};
+
+static void chain_check_free (struct chain_check *check) {
+  X509_STORE_CTX_free(check->ctx);
+  X509_free(check->leaf);
+  sk_X509_pop_free(check->untrusted, X509_free);
+  X509_STORE_free(check->store);
+  ERR_clear_error();
+}
+
+/* The certificate of the string at stack index `at`, or NULL. */
+static X509 *read_at (lua_State *L, int at) {
+  size_t len;
+  const char *der = lua_tolstring(L, at, &len);
+  return read_der((const unsigned char *)der, len);
+}
+
+/* Fills `check` from the leaf at `chain_at`, the `untrusted` strings
+ * after it and the `anchors` strings at `anchors_at`, all on the stack.
+ * NULL, or why one is no certificate. Nothing here calls Lua. */
+static const char *chain_fill (lua_State *L, struct chain_check *check, int chain_at,
+                               int chain, int anchors_at, int anchors, char *why, size_t size) {
+  check->store = X509_STORE_new();
+  check->untrusted = sk_X509_new_null();
+  check->ctx = X509_STORE_CTX_new();
+  if (check->store == NULL || check->untrusted == NULL || check->ctx == NULL) return "";
+  for (int i = 0; i < anchors; i++) {
+    X509 *anchor = read_at(L, anchors_at + i);
+    if (anchor == NULL) {
+      snprintf(why, size, "anchor %d is not an X.509 certificate AWS-LC can read", i + 1);
+      return why;
+    }
+    int added = X509_STORE_add_cert(check->store, anchor);
+    X509_free(anchor);
+    if (!added) return "";
+  }
+  check->leaf = read_at(L, chain_at);
+  if (check->leaf == NULL) {
+    snprintf(why, size, "%s", "certificate 1 is not an X.509 certificate AWS-LC can read");
+    return why;
+  }
+  for (int i = 1; i < chain; i++) {
+    X509 *crt = read_at(L, chain_at + i);
+    if (crt == NULL) {
+      snprintf(why, size, "certificate %d is not an X.509 certificate AWS-LC can read", i + 1);
+      return why;
+    }
+    if (!sk_X509_push(check->untrusted, crt)) {
+      X509_free(crt);
+      return "";
+    }
+  }
+  return NULL;
+}
+
+/* verify_chain(chain, anchors, at, host?, code_signing?): true, "" when
+ * the certificates of `chain` (DER, the leaf first, then any
+ * intermediates in any order) chain to one of `anchors` (DER) at `at`,
+ * seconds since the epoch, with every signature, validity period, CA
+ * constraint and name constraint as RFC 5280 has them; and, when given,
+ * the leaf names DNS name `host` and its extended key usage holds
+ * id-kp-codeSigning. False and why otherwise. No purpose is checked
+ * beyond those: what a certificate is for is the caller's to ask.
+ * Mozilla's distrust dates and OneCRL are not asked: the anchors are
+ * the caller's, not the trust store's. Raises on arguments of the wrong
+ * shape and when there was no memory. */
+int cosmic_trust_verify_chain (lua_State *L) {
+  lua_Integer at = luaL_checkinteger(L, 3);
+  size_t host_len = 0;
+  const char *host = luaL_optlstring(L, 4, NULL, &host_len);
+  bool code_signing = lua_toboolean(L, 5);
+  lua_settop(L, 5);
+  int chain_at = lua_gettop(L) + 1;
+  int chain = push_strings(L, 1, chain_max, "the chain");
+  if (chain == 0) luaL_argerror(L, 1, "x509: the chain holds its leaf at least");
+  int anchors_at = lua_gettop(L) + 1;
+  int anchors = push_strings(L, 2, anchors_max, "the anchors");
+  struct chain_check check = {0};
+  char why[160];
+  ERR_clear_error();
+  const char *trouble = chain_fill(L, &check, chain_at, chain, anchors_at, anchors, why, sizeof why);
+  if (trouble == NULL && !X509_STORE_CTX_init(check.ctx, check.store, check.leaf, check.untrusted)) {
+    trouble = "";
+  }
+  if (trouble == NULL) {
+    X509_STORE_CTX_set_time_posix(check.ctx, 0, (int64_t)at);
+    if (host != NULL &&
+        !X509_VERIFY_PARAM_set1_host(X509_STORE_CTX_get0_param(check.ctx), host, host_len)) {
+      trouble = "";
+    }
+  }
+  if (trouble == NULL && X509_verify_cert(check.ctx) != 1) {
+    int error = X509_STORE_CTX_get_error(check.ctx);
+    int depth = X509_STORE_CTX_get_error_depth(check.ctx);
+    snprintf(why, sizeof why, "certificate %d: %s", depth + 1, X509_verify_cert_error_string(error));
+    trouble = why;
+  }
+  if (trouble == NULL && code_signing &&
+      ((X509_get_extension_flags(check.leaf) & EXFLAG_XKUSAGE) == 0 ||
+       (X509_get_extended_key_usage(check.leaf) & XKU_CODE_SIGN) == 0)) {
+    snprintf(why, sizeof why, "%s", "certificate 1 is not for code signing: no id-kp-codeSigning");
+    trouble = why;
+  }
+  bool no_memory = ran_out_of_memory();
+  chain_check_free(&check);
+  if (no_memory) return luaL_error(L, "x509: no memory to verify a chain");
+  if (trouble != NULL && trouble[0] == '\0') {
+    return luaL_error(L, "x509: AWS-LC could not set up a verification");
+  }
+  lua_settop(L, 5);
+  if (trouble != NULL) {
+    lua_pushboolean(L, 0);
+    lua_pushstring(L, trouble);
+    return 2;
+  }
+  return cosmic_done(L);
+}
+
+/* The digest a name of verify_signature's names, or NULL for "none". */
+static const EVP_MD *digest_named (lua_State *L, int arg) {
+  static const char *const names[] = {"none", "sha256", "sha384", "sha512", NULL};
+  switch (luaL_checkoption(L, arg, NULL, names)) {
+    case 1: return EVP_sha256();
+    case 2: return EVP_sha384();
+    case 3: return EVP_sha512();
+    default: return NULL;
+  }
+}
+
+/* verify_signature(cert, digest, message, signature): whether
+ * `signature` is one of `message` under the public key of `cert`, one
+ * certificate as DER: an ECDSA signature as DER (on any curve AWS-LC
+ * takes, P-256 and P-384 among them) or an RSA PKCS #1 v1.5 one over
+ * `message`'s `digest` ("sha256", "sha384" or "sha512"), or an Ed25519
+ * one over `message` itself with `digest` "none". False for a
+ * certificate AWS-LC cannot read, a key it cannot use or a signature
+ * that does not verify. Raises on another digest name. */
+int cosmic_trust_verify_signature (lua_State *L) {
+  size_t cert_len;
+  size_t message_len;
+  size_t signature_len;
+  const char *cert = luaL_checklstring(L, 1, &cert_len);
+  const EVP_MD *md = digest_named(L, 2);
+  const char *message = luaL_checklstring(L, 3, &message_len);
+  const char *signature = luaL_checklstring(L, 4, &signature_len);
+  ERR_clear_error();
+  X509 *crt = read_der((const unsigned char *)cert, cert_len);
+  EVP_PKEY *key = crt == NULL ? NULL : X509_get0_pubkey(crt);
+  bool verified = false;
+  /* An Ed25519 key signs the message itself, every other key a digest. */
+  bool pure = key != NULL && EVP_PKEY_id(key) == EVP_PKEY_ED25519;
+  if (key != NULL && pure == (md == NULL)) {
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    verified = ctx != NULL && EVP_DigestVerifyInit(ctx, NULL, md, NULL, key) == 1 &&
+               EVP_DigestVerify(ctx, (const uint8_t *)signature, signature_len,
+                                (const uint8_t *)message, message_len) == 1;
+    EVP_MD_CTX_free(ctx);
+  }
+  X509_free(crt);
+  ERR_clear_error();
+  lua_pushboolean(L, verified);
+  return 1;
 }

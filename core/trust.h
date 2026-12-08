@@ -54,4 +54,10 @@ int cosmic_trust_check_certificate (lua_State *L);
 int cosmic_trust_roots (lua_State *L);
 int cosmic_trust_public_key (lua_State *L);
 
+/* cosmic.internal.http's verify_chain and verify_signature, which
+ * cosmic.x509 wraps: a chain checked against the caller's own anchors,
+ * and a signature under a certificate's key. */
+int cosmic_trust_verify_chain (lua_State *L);
+int cosmic_trust_verify_signature (lua_State *L);
+
 #endif /* COSMIC_TRUST_H */

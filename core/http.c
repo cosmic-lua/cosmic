@@ -1644,6 +1644,8 @@ static const luaL_Reg module[] = {
   {"roots", cosmic_trust_roots},
   {"public_key", cosmic_trust_public_key},
   {"check_certificate", cosmic_trust_check_certificate},
+  {"verify_chain", cosmic_trust_verify_chain},
+  {"verify_signature", cosmic_trust_verify_signature},
   {"pump_fds", http_pump_fds},
   {"pump", http_pump},
   {NULL, NULL},
