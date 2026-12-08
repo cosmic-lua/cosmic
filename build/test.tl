@@ -1913,6 +1913,7 @@ local function launch(rec: Recording, job: Job): boolean
     return false
   end
   job.handle = handle
+  job.profile_fd = command.profile_fd
   return true
 end
 
@@ -2019,7 +2020,22 @@ local function units_of(jobs: {Job}, limits: State.Limits): mut {Unit}
 end
 
 --- Records `job`'s verdict, counting what recording it cost.
+--- Keeps the profiles `job`'s worker relayed, now that it has ended as `result` says, in the run's profile
+--- directory ([`worker.keep_relayed`]); a run error says what of them was lost. A worker ended unwaited, with no
+--- result, keeps none.
+local function keep_profiles(run: JobRun, job: Job, result: Child.Result?)
+  local fd, dir = job.profile_fd, run.rec.profile
+  if fd == nil or dir == nil or result == nil then return end
+  local relayed = result.captured[fd]
+  if relayed == nil or relayed == "" then return end
+  local trouble = worker.keep_relayed(relayed, dir)
+  if trouble ~= "" then
+    run.rec.errors[#run.rec.errors + 1] = job.m.path .. ": its worker's profiles were not all kept: " .. trouble
+  end
+end
+
 local function collect(run: JobRun, job: Job, result: Child.Result?, trouble: string)
+  keep_profiles(run, job, result)
   local own = run.own
   local recording = Clock.monotonic_ns()
   own.tests_ns = own.tests_ns + finish(run.rec, job, result, trouble)
@@ -2103,6 +2119,7 @@ local function start_unit(run: JobRun, unit: Unit)
     return
   end
   lead.handle = handle
+  lead.profile_fd = command.profile_fd
   if relay == nil then
     -- Its module's tests cannot share a worker: this one is the lead's own.
     run.running[#run.running + 1] = lead
@@ -2135,6 +2152,7 @@ end
 --- Ends `batch`, whose worker is gone or is ended here: the test whose copy ran fails by `ended` and `trouble`,
 --- and the tests it did not reach start again, together with `fork`.
 local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: string, fork: boolean)
+  keep_profiles(run, batch.lead, ended)
   local _, _ = sys.close(batch.reader)
   local flying = batch.flying
   if flying ~= nil then
@@ -2167,6 +2185,9 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
+  -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
+  -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
+  if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
   local chunks: mut {string} = { batch.buffer }
   local ended = false
   -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
@@ -2295,12 +2316,16 @@ local function serve(run: JobRun)
   end
   local readers: mut {integer} = {}
   local wanted: mut {integer} = {}
+  -- A forking worker that relays profiles has its relay read only as it is followed (`follow`), which its
+  -- writes do not wake: it is followed every 5 ms at most, so that its copies' profiles do not wait for a pipe.
+  local most_ns = Clock.ms(100)
   for i, batch in ipairs(run.batches) do
     readers[i], wanted[i] = batch.reader, sys.POLLIN
     local deadline = deadline_of(batch)
     if deadline < earliest then earliest = deadline end
+    if batch.lead.profile_fd ~= nil then most_ns = Clock.ms(5) end
   end
-  local left_ns = math.max(0, math.min(Clock.ms(100), earliest - Clock.monotonic_ns()))
+  local left_ns = math.max(0, math.min(most_ns, earliest - Clock.monotonic_ns()))
   local done: Child.Handle? = nil
   -- Why the wait failed, other than its time running out; "" for none.
   local trouble = ""

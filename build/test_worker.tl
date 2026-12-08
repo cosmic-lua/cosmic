@@ -184,7 +184,8 @@ local record worker
     --- its modules carry (`COSMIC_TEST_TYPES`).
     checks?: boolean
     --- The host directory, absolute, the worker writes its profile into (`COSMIC_PROFILE`), nil for none. A
-    --- sandboxed worker has it at [`worker.profile_place`], granted to write.
+    --- sandboxed worker is given no directory of the host's for it: it relays its profiles to the runner
+    --- ([`Command.profile_fd`]).
     profile?: string
     --- What a bench run asks of each `bench_*` function, as `COSMIC_TEST_BENCH` spells it: the
     --- nanoseconds a batch takes at least and the batches timed, "<target_ns> <rounds>"; nil for a run that
@@ -208,6 +209,10 @@ local record worker
   record Command
     argv: {string}
     options: Child.Options
+    --- The descriptor, as the worker has it, its processes relay their profiles on (core/profile.h's
+    --- COSMIC_PROFILE_FD), which its options capture: what [`worker.keep_relayed`] reads once it ends; nil for
+    --- none.
+    profile_fd?: integer
   end
 
   --- What `judge` reads a finished worker by.
@@ -278,13 +283,12 @@ local record worker
 
   --- The descriptor the report is written to.
   mut report_fd: integer
-  --- Where a sandboxed worker of a profiled run has the run's profile directory.
-  mut profile_place: string
 
   record_at: function(buffer: string, at: integer): Forked?
   forked_result: function(record: Forked, printed: string): Child.Result
   unreported_result: function(ended: Child.Result?, printed: string): Child.Result?
   forks_here: function(): boolean, string
+  keep_relayed: function(relayed: string, dir: string): string
 
   --- The stream a forking worker's records come to its runner on ([`worker.relay`]).
   record Relay
@@ -327,7 +331,6 @@ local record worker
 end
 
 worker.report_fd = 3
-worker.profile_place = "/profile"
 worker.go_on = "g"
 worker.stop = "s"
 
@@ -1562,10 +1565,11 @@ function worker.invocation(given: worker.Invocation): worker.Command
   env.COSMIC_COVERAGE_STARTUP = "1" -- checked: map_field
   env.COSMIC_TEST_TYPES = if given.checks == true then "1" else nil end -- checked: map_field
   -- A profiled run's workers write their profiles where it says, with the run's clock and rate; a variable
-  -- the runner was given already the core passes on as it starts the worker, so this is for `--profile`.
+  -- the runner was given already the core passes on as it starts the worker, so this is for `--profile`. A
+  -- sandboxed one relays them instead (below).
   local profile = given.profile
   if profile ~= nil then
-    env["COSMIC_PROFILE"] = if given.policy ~= nil then worker.profile_place else profile end
+    if given.policy == nil then env["COSMIC_PROFILE"] = profile end
     for _, name in ipairs({ "COSMIC_PROFILE_CLOCK", "COSMIC_PROFILE_HZ" }) do
       local value = Env.get(name)
       if value ~= nil and env[name] == nil then env[name] = value end
@@ -1602,14 +1606,23 @@ function worker.invocation(given: worker.Invocation): worker.Command
     for _, grant in ipairs(held.grants or {}) do
       grants[#grants + 1] = grant
     end
+    -- A sandboxed worker is given no profile directory, which would put a directory of the host in a root that is
+    -- to show none (a unix socket it makes is held by that below Landlock ABI 9: core/sandbox_rules.c's
+    -- `root_shows_no_socket`), and which a copy of a worker that holds itself could not open a file in: its
+    -- processes, its copies with it, relay their profiles on a descriptor the runner reads, the first free from 4.
+    local profile_fd: integer? = nil
     if profile ~= nil then
-      grants[#grants + 1] = { path = worker.profile_place, from = profile, letters = "rwc" }
+      local free = 4
+      while fds[free] ~= nil do free = free + 1 end
+      fds[free] = "capture"
+      env["COSMIC_PROFILE_FD"] = tostring(free)
+      profile_fd = free
     end
     local policy: Sandbox.Policy = { grants = grants, isolate = held.isolate, limits = held.limits,
       setup = { tmp = (held.setup or {}).tmp, database = (held.setup or {}).database, set_env = env } }
     -- `timeout_ns` is Child.FOREVER, which the harness cannot read: it
     -- requires no cosmic.child value. The runner ends a worker past its limit.
-    return { argv = argv, options = { timeout_ns = -1,
+    return { argv = argv, profile_fd = profile_fd, options = { timeout_ns = -1,
       policy = policy, cwd = given.cwd, stdin = "null", stdout = "capture", stderr = "stdout",
       fds = fds, process_group = false,
     } }
@@ -1618,6 +1631,72 @@ function worker.invocation(given: worker.Invocation): worker.Command
     env = env, cwd = given.cwd, stdin = "null", stdout = "capture", stderr = "stdout",
     fds = fds, process_group = true,
   } }
+end
+
+-- How many relayed profiles this runner has kept, which names the next.
+local relayed_kept = 0
+-- The most bytes one chunk holds (core/profile.c writes PIPE_BUF at most) and the most profiles one worker's relay
+-- makes files of: what a worker that writes its relay itself can make the runner do.
+local relay_chunk_max <const> = 65536
+local relay_files_max <const> = 10000
+
+--- Writes the profiles a worker's processes relayed (`relayed`, what its [`Command.profile_fd`] captured) into
+--- `dir`, each a file of its own, as a process that wrote there itself would. Each profile comes in chunks, which
+--- other processes' may come between (core/profile.c's `relay_chunks`): a line "cosmic-profile-chunk <id> <more>
+--- <size>" and that many bytes, `more` 0 at the profile's last. Answers why it stopped short, "" where it did not:
+--- a chunk cut off (skipped to the next, so only its profile is lost), a profile whose last chunk never came (its
+--- process ended as it wrote), one that is not a profile, more profiles than one worker makes, or a file it could
+--- not write.
+function worker.keep_relayed(relayed: string, dir: string): string
+  local parts: mut {string:mut {string}} = {}
+  local trouble = ""
+  local kept = 0
+  local at = 1
+  while at <= #relayed do
+    local id, more, size_text, after = relayed:match("^cosmic%-profile%-chunk (%S+) ([01]) (%d+)\n()", at)
+    local size = math.tointeger(tonumber(size_text))
+    local start = math.tointeger(after)
+    if id == nil or size == nil or start == nil or size > relay_chunk_max or size > #relayed - start + 1 then
+      -- What is not a whole chunk is skipped to the next one: one cut off loses its profile alone.
+      if trouble == "" then
+        trouble = "the relayed profiles are cut at byte " .. tostring(at) ..
+          (if at == 1 then " (their beginning may be past what a captured stream keeps)" else "" end)
+      end
+      local next_at = relayed:find("cosmic-profile-chunk ", at + 1, true)
+      if next_at == nil then break end
+      at = next_at
+    else
+      local so_far: mut {string} = parts[id] or {}
+      local part = relayed:sub(start, start + size - 1)
+      so_far[#so_far + 1] = part
+      parts[id] = so_far
+      at = start + size
+      if more == "0" then
+        parts[id] = nil
+        local profile = table.concat(so_far)
+        local pid = profile:match("^cosmic%-profile 1\nprocess (%d+) ")
+        if pid == nil or #pid > 10 then
+          if trouble == "" then trouble = "a relayed profile is not one: " .. profile:sub(1, 40) end
+        elseif kept >= relay_files_max then
+          return "a worker relayed more profiles than a worker may (" .. tostring(relay_files_max) .. "); the rest are dropped"
+        else
+          while true do
+            relayed_kept = relayed_kept + 1
+            local path = dir .. "/" .. pid .. "-relayed-" .. tostring(sys.getpid()) .. "-" ..
+              tostring(relayed_kept) .. ".prof"
+            local wrote, why = Fs.write_new(path, profile, 0x180) -- 0600, as core/profile.c makes one
+            if wrote then break end
+            if why.errno ~= sys.EEXIST then return tostring(why) end
+          end
+          kept = kept + 1
+        end
+      end
+    end
+  end
+  if trouble ~= "" then return trouble end
+  local unfinished = next(parts)
+  if unfinished ~= nil then return "the relayed profile " .. unfinished .. " has no last chunk" end
+  return ""
 end
 
 --- The modules of `modules`, a worker's [`Report.modules`], that it ran

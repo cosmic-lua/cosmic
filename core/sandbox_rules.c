@@ -77,6 +77,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "syscalls.h"
 #include "portable.h"
 #include "process.h"
+#include "profile.h"
 #include "rand.h"
 #include "retry.h"
 #include "startup.h"
@@ -1079,7 +1080,8 @@ static long first_child (int *error) {
 
 /* The first descriptor above 2 that is open, is not one of the `kept`
  * the caller names and is not one the runtime keeps itself
- * (`cosmic_store_holds_descriptor`, and `inspected`), or -1 for none; -2
+ * (`cosmic_store_holds_descriptor`, `cosmic_profile_holds_descriptor`
+ * and `inspected`), or -1 for none; -2
  * with the errno in `error` where it cannot be listed. The stream's own
  * descriptor is not counted. */
 static int unaccounted_descriptor (lua_State *L, const int *kept, int kept_count, int *error) {
@@ -1099,7 +1101,9 @@ static int unaccounted_descriptor (lua_State *L, const int *kept, int kept_count
       continue;
     bool accounted = false;
     for (int i = 0; i < kept_count; i++) accounted = accounted || kept[i] == number;
-    if (accounted || cosmic_store_holds_descriptor(L, (int)number)) continue;
+    if (accounted || cosmic_store_holds_descriptor(L, (int)number) ||
+        cosmic_profile_holds_descriptor((int)number))
+      continue;
     if (found < 0 || number < found) found = (int)number;
   }
   closedir(open_files);
@@ -1124,7 +1128,7 @@ static pid_t darwin_first_child (int *error) {
 
 /* The first descriptor above 2 that is open, is not one of the `kept` the
  * caller names and is not one the runtime keeps itself
- * (`cosmic_store_holds_descriptor`, core/store.c), or -1 for none; -2 with the errno in
+ * (`cosmic_store_holds_descriptor`, core/store.c; its profile, core/profile.c), or -1 for none; -2 with the errno in
  * `error` where they cannot be listed. libproc lists them, into a buffer a
  * guard on the stack holds, since the store's check calls into Lua; the
  * list is asked again, a few times, while it fills the room it is given. */
@@ -1159,7 +1163,8 @@ static int darwin_unaccounted_descriptor (lua_State *L, const int *kept, int kep
       if (fd <= 2 || (found >= 0 && fd >= found)) continue;
       bool accounted = false;
       for (int k = 0; k < kept_count; k++) accounted = accounted || kept[k] == fd;
-      if (!accounted && !cosmic_store_holds_descriptor(L, fd)) found = fd;
+      if (!accounted && !cosmic_store_holds_descriptor(L, fd) && !cosmic_profile_holds_descriptor(fd))
+        found = fd;
     }
     cosmic_guard_release(guard);
     return found;

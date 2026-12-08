@@ -59,3 +59,38 @@ local function test_the_profile_flag_profiles_the_command(tmp: string)
   assert(refused.code == 2 and refused.err:find("--profile takes a directory and the command", 1, true) ~= nil,
     refused.err)
 end
+
+--- COSMIC_PROFILE_FD names a relay (core/profile.h): the process writes its profile there in chunks, as a test
+--- runner joins them (build/test_worker.tl's `keep_relayed`), and none into the directory COSMIC_PROFILE names; one
+--- whose relay names another file at that number than the one it was handed -- a child the relay was closed in --
+--- takes it as none, and writes its profile into that directory.
+local function test_a_relay_takes_the_profile_in_chunks(tmp: string)
+  local function relayed(named: string): string
+    local vars = Test.environment()
+    vars["COSMIC_PROFILE"] = tmp .. "/dir"
+    vars["COSMIC_PROFILE_FD"] = named
+    local started = Test.cosmic({ "-e", CHUNK }, { env = vars, stdout = "capture", stderr = "capture",
+      fds = { [5] = "capture" }, timeout_ns = Clock.seconds(60) })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.ok, tostring(result.stderr))
+    return result.captured[5] or ""
+  end
+  local chunks = relayed("5")
+  local parts: mut {string} = {}
+  local at, last = 1, false
+  while at <= #chunks do
+    local more, size, after = chunks:match("^cosmic%-profile%-chunk %S+ ([01]) (%d+)\n()", at)
+    local start = assert(math.tointeger(after), chunks:sub(at, at + 80))
+    local stop = start + assert(math.tointeger(tonumber(size))) - 1
+    assert(#chunks:sub(at, stop) <= 4096 and not last, "each chunk is one pipe write, and the last is last")
+    parts[#parts + 1] = chunks:sub(start, stop)
+    at, last = stop + 1, more == "0"
+  end
+  assert(last and #parts > 1, tostring(#parts))
+  local profile = table.concat(parts)
+  assert(profile:match("^cosmic%-profile 1\nprocess %d+ ") ~= nil, profile:sub(1, 80))
+  assert(profile:find("\nsample ", 1, true) ~= nil, "the profile holds its samples")
+  assert(Fs.list(tmp .. "/dir") == nil, "the relay is the profile's only place")
+  assert(relayed("5:1:2") == "", "a relay named by another file's device and inode is not written to")
+  assert(#assert(Fs.list(tmp .. "/dir")) == 1, "the directory takes the profile instead")
+end

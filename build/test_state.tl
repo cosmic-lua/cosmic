@@ -100,6 +100,8 @@ local record test_state
     --- Whether the test's directory is one its worker makes in a tmpfs of its
     --- own ([`test_sandbox.Plan`]'s `own_scratch`), so the runner has none.
     mut own_scratch?: boolean
+    --- The descriptor its worker relays its profiles on ([`worker.Command`]'s `profile_fd`), nil for none.
+    mut profile_fd?: integer
     --- How its worker is sandboxed, when it is ([`build.test_sandbox`]).
     mut plan?: test_sandbox.Plan
     --- Sandboxed, the key its verdict is reached under, over its
