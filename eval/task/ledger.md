@@ -35,7 +35,7 @@ tool that summarizes a CSV file of transactions as JSON:
   whatever its date. A transaction outside `--from`/`--to` (below) is
   neither: it is not in `rows` and not in `skipped`.
 - Options, which may come before or after `<file>`:
-  - `--zone <name>`: an IANA time zone name such as `America/New_York`.
+  - `--zone <name>`: an IANA time zone name such as `"America/New_York"`.
     Months, and the dates below, are calendar dates in that zone; the
     default is UTC. An unknown zone is an error.
   - `--from <YYYY-MM-DD>` and `--to <YYYY-MM-DD>`: include only

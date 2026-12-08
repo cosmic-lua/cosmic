@@ -78,11 +78,3 @@ local function test_a_refusal_through_a_link_makes_nothing_inside_the_repository
   assert(laid == nil and trouble == "put the arena outside the repository", trouble)
   assert(not assert(Fs.status(dir .. "/repo/run")).exists)
 end
-
--- TODO: hold a task's paths to the same rule. Mirror's `sub/b.bin`,
--- `/sub/b.bin` and `./sub/b.bin`, pack's `sub/b.txt` and ledger's
--- `America/New_York` would be linked in a project holding such a
--- file, failing the grader's `fix --check` on TASK.md; quote them as
--- values (`"sub/b.bin"`) or lay TASK.md outside project/, and claim
--- every such file here. Pack's `data.bin` likewise links in a project
--- with a module `data` declaring `bin`.

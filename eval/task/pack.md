@@ -21,13 +21,13 @@ archive tool:
 - `create <archive> <dir>`: writes every regular file under `<dir>`,
   recursively, into a new archive at `<archive>`, each entry named by
   the file's path relative to `<dir>` with `/` between parts (so
-  `<dir>/sub/b.txt` is `sub/b.txt`). The format follows the archive's
+  `<dir>/sub/b.txt` is the entry `"sub/b.txt"`). The format follows the archive's
   name: `.tar` is an uncompressed tar, `.tar.gz` or `.tgz` a
   gzip-compressed tar, `.zip` a zip. Any other name is an error.
 - `list <archive>`: prints one line per file in the archive,
   `<size><TAB><path>`, sorted by path, where size is in bytes. It must
   work out the archive's format from its contents, not its name: a
-  `.tar.gz` renamed to `data.bin` still lists.
+  `.tar.gz` renamed to `"data.bin"` still lists.
 - `sum <archive>`: like `list`, but each line is
   `<sha256><TAB><path>`, the SHA-256 of the file's contents in
   lowercase hex.

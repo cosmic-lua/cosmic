@@ -28,8 +28,11 @@ end
 --- eval/journal.md after it, `eval` being eval/; nil and why when
 --- either cannot be read. It sits in the solver's project, whose
 --- `cosmic fix --check` the grader runs, so it is written for `fix` to
---- link no span naming the task's own module, whatever that module
---- declares ([`build/eval_task_links_test.tl`] of cosmic's own tree).
+--- link no span naming a module or a file under a directory, whatever
+--- the solver's project declares or holds: a path or file-like name is
+--- quoted as a value (`"sub/b.bin"`), and an API is named only as a
+--- list item's head before a `:` ([`build/eval_task_links_test.tl`] of
+--- cosmic's own tree).
 function Arena.task_text(eval: string, task: string): string?, string
   if task:find("/", 1, true) then
     return nil, "no task eval/task/" .. task .. ".md"
