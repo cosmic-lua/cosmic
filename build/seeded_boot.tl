@@ -51,9 +51,9 @@
 --- failed.
 
 -- TODO: hold the newest release to a provenance this script can check,
--- such as a signed attestation of the CI run that built it, and not to
--- its own SHA256SUMS alone: prerelease.yml publishes none, and the pinned
--- release has no verifier for one. Until then the newest release stays
+-- such as the signed attestation prerelease.yml's `attest` job publishes
+-- for each release, and not to its own SHA256SUMS alone: the pinned
+-- release has no verifier for one (Sigstore bundle, Fulcio chain, Rekor). Until then the newest release stays
 -- the default, and COSMIC_BOOT_SEED=pin takes the pinned release alone.
 -- TODO: run the two checks of the core's C a zig boot runs (build.zig's
 -- strnlen-check and environment-check) and install the host's

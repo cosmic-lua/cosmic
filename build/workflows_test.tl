@@ -2678,3 +2678,59 @@ local function test_the_gate_joins_the_checked_shares_c_functions()
   local join = step_named(gate, "fail for a C function no checked share entered")
   assert(tostring(join.run):find("cosmic-ci unentered-join", 1, true) ~= nil, tostring(join.run))
 end
+
+--- prerelease.yml's `attest` job alone holds the OIDC and attestation permissions, and holds nothing else: it follows a
+--- publish that succeeded, checks out nothing, and runs only the download of the SHA256SUMS `publish` handed it (tried
+--- twice, the wait between the one script) and the attestation over it, each action pinned by commit. No other job of the workflow holds either
+--- permission, so the candidate bytes `publish` smokes never run where an OIDC token can be minted.
+local function test_prerelease_attests_in_a_job_of_its_own()
+  local prerelease = assert(decoded_workflows()[DIR .. "/prerelease.yml"])
+  local attest = job_of(prerelease.jobs, "attest")
+  local held = map_of(attest.permissions)
+  local count = 0
+  for _ in pairs(held) do
+    count = count + 1
+  end
+  assert(count == 2 and held["id-token"] == "write" and held["attestations"] == "write", "attest's permissions")
+  local needs = needs_of(attest)
+  assert(#needs == 1 and needs[1] == "publish", "attest does not follow publish")
+  assert(attest["if"] == "!cancelled() && needs.publish.outputs.sums == 'success'", "attest runs where publish handed it no sums")
+  assert(#attest.steps == 4, "attest runs other steps than its download, tried twice, and attestation")
+  for _, step in ipairs(attest.steps) do
+    -- The one script is the wait between the download's two tries (test_a_gating_download_is_tried_twice).
+    local run = step.run
+    if run ~= nil then
+      assert(run == 'rm -rf "${{ runner.temp }}/sums"; sleep 30', "attest runs a script: " .. tostring(step.name))
+      continue
+    end
+    local uses = step.uses or ""
+    assert(uses:find("^actions/download%-artifact@" .. string.rep("%x", 40) .. "$") ~= nil or
+        uses:find("^actions/attest%-build%-provenance@" .. string.rep("%x", 40) .. "$") ~= nil,
+      "attest uses an action other than download-artifact and attest-build-provenance, or one not pinned: " .. uses)
+  end
+  local fetched = attest.steps[1]!.with or {}
+  assert(fetched["name"] == "release-sums" and fetched["run-id"] == nil and fetched["github-token"] == nil,
+    "attest downloads other than this run's release-sums")
+  assert((attest.steps[4]!.with or {})["subject-checksums"] == tostring(fetched["path"]) .. "/SHA256SUMS",
+    "attest signs other than the SHA256SUMS it downloaded")
+  -- publish hands it the sums once the release is published or verified, and says so in its output.
+  local publish = job_of(prerelease.jobs, "publish")
+  local published, handed = 0, 0
+  for i, step in ipairs(publish.steps) do
+    if step.name == "publish or verify the immutable prerelease" then published = i end
+    if (step.with or {})["name"] == "release-sums" then
+      handed = i
+      assert(step.id == "sums-upload" and (step.with or {})["path"] == "${{ runner.temp }}/release/SHA256SUMS",
+        "publish hands attest other than SHA256SUMS")
+    end
+  end
+  assert(published > 0 and handed > published, "publish hands attest the sums before the release is published")
+  assert(map_of(publish.outputs)["sums"] == "${{ steps.sums-upload.outcome }}", "publish does not say it handed the sums")
+  for name, job in pairs(prerelease.jobs) do
+    if name ~= "attest" then
+      local perms = map_of(job.permissions)
+      assert(perms["id-token"] == nil and perms["attestations"] == nil, name .. " holds the attestation permissions")
+    end
+  end
+  assert(map_of(prerelease.permissions)["id-token"] == nil, "prerelease.yml grants id-token to every job")
+end

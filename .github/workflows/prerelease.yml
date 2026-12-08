@@ -86,6 +86,11 @@
       },
       # After `sweep` too, which is skipped where a full run's end started this.
       needs: ["sweep"],
+      # Whether SHA256SUMS went to `attest`: the release is published or
+      # verified, whatever the vendor library bundles' steps after it do.
+      outputs: {
+        sums: "${{ steps.sums-upload.outcome }}",
+      },
       if: "!cancelled() && github.repository == 'cosmic-lua/cosmic' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) || needs.sweep.outputs.run_id != '')",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
@@ -177,6 +182,22 @@
           },
           run: "cosmic-ci prerelease-publish",
         },
+        # The release's SHA256SUMS, for `attest` to sign, once the release
+        # is published or verified: the one file of it attest needs, and not
+        # a byte that runs. `overwrite`, so a re-run of a failed attempt can
+        # hand it again.
+        {
+          name: "hand SHA256SUMS to attest",
+          id: "sums-upload",
+          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          with: {
+            name: "release-sums",
+            path: "${{ runner.temp }}/release/SHA256SUMS",
+            "retention-days": 1,
+            "if-no-files-found": "error",
+            overwrite: true,
+          },
+        },
         # The vendor library bundles a full run packed (ci.yml's "pack the
         # vendor library bundles") go to their own release, one per key
         # (ci/prerelease.tl publish_vendor_libs). A run of a commit
@@ -214,6 +235,65 @@
             VENDOR_LIBS: "${{ runner.temp }}/vendor-libs",
           },
           run: "cosmic-ci prerelease-vendor-libs",
+        },
+      ],
+    },
+
+    # A signed build provenance attestation of the published cosmic
+    # (GitHub's artifact attestations, Sigstore-signed with this run's
+    # OIDC identity). It says this workflow on main vouched for the digest,
+    # not which commit built it (ci.yml built it; source.json names the
+    # commit): check it with `gh attestation verify cosmic --repo
+    # cosmic-lua/cosmic --signer-workflow
+    # cosmic-lua/cosmic/.github/workflows/prerelease.yml`. A verifier of
+    # cosmic's own for build/seeded_boot.tl is to come. A job of its own,
+    # so the OIDC and attestation permissions are held where no candidate
+    # byte runs: it checks out nothing, and runs only the download (tried
+    # twice) and the attestation of the SHA256SUMS `publish` handed it once
+    # the release was published or verified. Run again for a release
+    # already published, it attests the same digest again, which adds an
+    # attestation and changes nothing else.
+    attest: {
+      needs: ["publish"],
+      if: "!cancelled() && needs.publish.outputs.sums == 'success'",
+      permissions: {
+        "id-token": "write",
+        attestations: "write",
+      },
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      steps: [
+        {
+          name: "take SHA256SUMS from publish",
+          id: "sums-download",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          with: {
+            name: "release-sums",
+            path: "${{ runner.temp }}/sums",
+          },
+        },
+        {
+          name: "take SHA256SUMS from publish: wait before the second try",
+          if: "steps.sums-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"${{ runner.temp }}/sums\"; sleep 30",
+        },
+        {
+          name: "take SHA256SUMS from publish: second try",
+          if: "steps.sums-download.outcome == 'failure'",
+          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          with: {
+            name: "release-sums",
+            path: "${{ runner.temp }}/sums",
+          },
+        },
+        {
+          name: "attest the build provenance of cosmic",
+          uses: "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8", # v4.2.2
+          with: {
+            "subject-checksums": "${{ runner.temp }}/sums/SHA256SUMS",
+          },
         },
       ],
     },
