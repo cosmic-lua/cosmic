@@ -23,8 +23,9 @@
 ---   prefer "ml-dsa-65". It signs the message itself (pure ML-DSA) under
 ---   an empty context string. Its keys and signatures are large (a
 ---   public key of 1952 bytes and a signature of 3309 for ML-DSA-65),
----   and few peers take it yet: no public CA issues for it, and its JOSE names
----   are still a draft, so [`cosmic.jose`] does not sign with it.
+---   and few peers take it yet: no public CA issues for it, and its
+---   JOSE names are still a draft, so [`cosmic.jose`] does not sign with
+---   it.
 ---
 ---     local key = Key.generate("ed25519")
 ---     local signature = key:sign("message")
