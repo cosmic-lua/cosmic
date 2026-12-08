@@ -98,6 +98,8 @@ local record Runs
     fixture: string
     --- True where AGENTS.md and CLAUDE.md are left out of each copy of the fixture (`--no-agents-md`).
     without_agents_md?: boolean
+    --- What drew the targets of the template tasks (`--seed`); nil for 0.
+    seed?: integer
   end
 
   --- A database of rounds, open.
@@ -122,15 +124,16 @@ CREATE TABLE IF NOT EXISTS arms (
 ]]
 
 --- The tables only an eval has, beside the shared `rounds` and `arms`. `agents_md` is 1 where the
---- round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave them out, and NULL for a round noted before the
---- column was.
+--- round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave them out; `seed` drew the template tasks' targets.
+--- Each is NULL for a round noted before its column was.
 local DDL <const> = [[
 CREATE TABLE IF NOT EXISTS eval_rounds (
   round TEXT PRIMARY KEY REFERENCES rounds (id),
   model TEXT NOT NULL,
   reps INTEGER NOT NULL,
   fixture TEXT NOT NULL,
-  agents_md INTEGER
+  agents_md INTEGER,
+  seed INTEGER
 );
 CREATE TABLE IF NOT EXISTS eval_arms (
   round TEXT NOT NULL,
@@ -219,14 +222,17 @@ local function columns(db: Runs.Store, name: string): ({string: boolean}) | (nil
   return names
 end
 
---- Brings a database made before `eval_rounds.agents_md` and `eval_arms` to the tables of now: the column is added, and
+--- Brings a database made before `eval_rounds.agents_md`, `eval_rounds.seed` and `eval_arms` to the tables of now: the
+--- columns are added, and
 --- the eval-only fields an older `arms` held are moved to `eval_arms`, so `arms` is the shared table again.
 local function upgrade(db: Runs.Store): (true) | (nil, Failure)
   local rounds, rounds_why = columns(db, "eval_rounds")
   if rounds == nil then return nil, rounds_why end
-  if rounds["agents_md"] ~= true then
-    local added, added_why = db:exec("ALTER TABLE eval_rounds ADD COLUMN agents_md INTEGER")
-    if not added then return nil, added_why end
+  for _, column in ipairs({ "agents_md", "seed" }) do
+    if rounds[column] ~= true then
+      local added, added_why = db:exec("ALTER TABLE eval_rounds ADD COLUMN " .. column .. " INTEGER")
+      if not added then return nil, added_why end
+    end
   end
   local arms, arms_why = columns(db, "arms")
   if arms == nil then return nil, arms_why end
@@ -281,21 +287,32 @@ end
 --- Notes the round `round` and its `arms`, or finds them noted by an earlier call, when a round goes on. A round that
 --- goes on with another model, reps, fixture or `--no-agents-md` is refused, with why, and so is an arm whose binary,
 --- effort, bullets or commands are not the ones noted: its runs would not measure one thing. All or none. A round
---- noted before `agents_md` was kept cannot be held to it, and takes this call's.
+--- noted before `agents_md` or `seed` was kept cannot be held to it, and takes this call's.
 function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true) | (nil, string)
   local ok, why = db:transact(function(): (true) | (nil, Failure)
     local noted, noted_why = db:run("INSERT OR IGNORE INTO rounds (id, started_ns) VALUES (?1, ?2)",
       { { text = round.id }, { integer = Clock.now_ns() } })
     if not noted then return nil, noted_why end
-    local evals, evals_why = db:run("INSERT OR IGNORE INTO eval_rounds (round, model, reps, fixture, agents_md) " ..
-        "VALUES (?1, ?2, ?3, ?4, ?5)", { { text = round.id }, { text = round.model }, { integer = round.reps },
-          { text = round.fixture }, { integer = keeps_agents_md(round) } })
+    local seed = round.seed or 0
+    local evals, evals_why = db:run("INSERT OR IGNORE INTO eval_rounds (round, model, reps, fixture, agents_md, seed) " ..
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6)", { { text = round.id }, { text = round.model }, { integer = round.reps },
+          { text = round.fixture }, { integer = keeps_agents_md(round) }, { integer = seed } })
     if not evals then return nil, evals_why end
-    -- A round noted before agents_md was kept takes this call's.
-    local filled, filled_why = db:run("UPDATE eval_rounds SET agents_md = ?2 WHERE round = ?1 AND agents_md IS NULL",
-      { { text = round.id }, { integer = keeps_agents_md(round) } })
+    -- A round noted before seed was kept ran each template task on its one old target: going on with drawn targets
+    -- would mix them under one rep.
+    local legacy, legacy_why = db:rows("SELECT 1 FROM eval_rounds WHERE round = ?1 AND seed IS NULL AND " ..
+        "EXISTS (SELECT 1 FROM runs WHERE runs.round = ?1)", { { text = round.id } })
+    if legacy == nil then return nil, legacy_why end
+    if #legacy > 0 then
+      return nil, Failure.new("round " .. round.id .. " began before --seed was kept, on each template task's old " ..
+          "target: begin another round")
+    end
+    -- A round noted before agents_md or seed was kept takes this call's.
+    local filled, filled_why = db:run("UPDATE eval_rounds SET agents_md = coalesce(agents_md, ?2), " ..
+        "seed = coalesce(seed, ?3) WHERE round = ?1", { { text = round.id }, { integer = keeps_agents_md(round) },
+          { integer = seed } })
     if not filled then return nil, filled_why end
-    local held, held_why = db:rows("SELECT model, reps, fixture, agents_md FROM eval_rounds WHERE round = ?1",
+    local held, held_why = db:rows("SELECT model, reps, fixture, agents_md, seed FROM eval_rounds WHERE round = ?1",
       { { text = round.id } })
     if held == nil then return nil, held_why end
     local was = held[1]
@@ -311,6 +328,10 @@ function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true)
     if was ~= nil and was:integer(4) ~= keeps_agents_md(round) then
       return nil, Failure.new("round " .. round.id .. " began " .. said(was:integer(4)) .. ", and is now asked " ..
           said(keeps_agents_md(round)) .. ": go on with the same, or begin another round")
+    end
+    if was ~= nil and was:integer(5) ~= seed then
+      return nil, Failure.new("round " .. round.id .. " began with --seed " .. tostring(was:integer(5)) ..
+          ", and is now asked for " .. tostring(seed) .. ": go on with the same, or begin another round")
     end
     for _, arm in ipairs(arms) do
       local found, found_why = db:rows("SELECT arms.binary, eval_arms.effort, eval_arms.drop_bullets, " ..

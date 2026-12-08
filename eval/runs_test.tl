@@ -88,7 +88,7 @@ local function test_an_earlier_round_is_found_by_tool_with_its_causes_and_the_ne
   assert(a.refused == 3 and a.runs == 2 and a.causes["lang: x"] == 3 and a.layers["lang"] == 3)
 end
 
-local function test_a_round_goes_on_only_with_its_fixture_and_its_agents_md()
+local function test_a_round_goes_on_only_with_its_fixture_its_agents_md_and_its_seed()
   local db = open()
   local round: Runs.Round = { id = "r1", model = "m", reps = 1, fixture = "/f" }
   assert(Runs.begin(db, round, {}))
@@ -97,6 +97,9 @@ local function test_a_round_goes_on_only_with_its_fixture_and_its_agents_md()
   local bare, bare_why = Runs.begin(db, { id = "r1", model = "m", reps = 1, fixture = "/f", without_agents_md = true }, {})
   assert(bare == nil and bare_why:find("began with AGENTS.md, and is now asked with --no-agents-md", 1, true) ~= nil,
     tostring(bare_why))
+  local seeded, seeded_why = Runs.begin(db, { id = "r1", model = "m", reps = 1, fixture = "/f", seed = 2 }, {})
+  assert(seeded == nil and seeded_why:find("began with --seed 0, and is now asked for 2", 1, true) ~= nil,
+    tostring(seeded_why))
   assert(Runs.begin(db, round, {}))
 end
 
@@ -156,6 +159,12 @@ INSERT INTO arms VALUES ('r1', 'a', 's1', '/c', 'low', 'Host.sed', 0);
   assert(Runs.begin(db, round, { { name = "a", sha = "s1", path = "/c", effort = "low", drop = "Host.sed" } }))
   local refused, _ = Runs.begin(db, round, { { name = "a", sha = "s1", path = "/c" } })
   assert(refused == nil)
+  -- A round of runs from before --seed was kept cannot go on: its template tasks ran on their old targets.
+  assert(Runs.put(db, "r1", { name = "a", sha = "s1", path = "/c" }, "m", result("a", "t", 1, "pass", 0)))
+  assert(db:exec("UPDATE eval_rounds SET seed = NULL"))
+  local legacy, legacy_why = Runs.begin(db, round, {})
+  assert(legacy == nil and legacy_why:find("began before --seed was kept", 1, true) ~= nil, tostring(legacy_why))
+  assert(db:exec("UPDATE eval_rounds SET seed = 0"))
   local kept, _ = Runs.begin(db, { id = "r1", model = "m", reps = 1, fixture = "f" }, {})
   assert(kept == nil)
   local shape = assert(db:rows("SELECT group_concat(name, ',') FROM pragma_table_info('arms')"))

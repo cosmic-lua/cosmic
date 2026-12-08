@@ -158,6 +158,8 @@ local record Data
     reps: integer
     --- The fixture tree's name.
     fixture: string
+    --- What drew each template task's target (`--seed`).
+    seed: integer
     --- The tools given an effort, as "name level, ...", when any.
     effort: string?
     --- Each tool over every task.

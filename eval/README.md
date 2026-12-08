@@ -482,6 +482,12 @@ how many of them were run). `<out>/report.md` gives, for each task and tool, the
 `<out>/results.json` has each run; `<out>/<tool>/<task>-<rep>.txt` has what the run left, the truth, the agent's
 words and its stderr. The exit status is 1 when a graded run failed.
 
+Nine tasks are templates (largest, todos, requires, tests, undocumented, imports, error-lines, longest-lines,
+append-many): each run draws the directory it reads from a short list, by `--seed N` (0 where not given), the task
+and the rep, so the reps of one round meet different directories and a prompt cannot fit one answer's shape. The
+same seed draws the same directories; a round goes on only with its seed, and the report names it. Compare two
+seeds' pass rates to see whether a change helps beyond the targets it was tuned on.
+
 `--no-agents-md` leaves AGENTS.md and CLAUDE.md out of every copy of the fixture (the truth's too), so the agent has
 only what the binary tells it, and the report says so. Run a round with it, for example:
 
