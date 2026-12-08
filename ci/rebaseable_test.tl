@@ -104,3 +104,40 @@ local function test_the_command_exits_by_the_answer()
   local failing, _ = fake(pull("false"))
   assert(Rebaseable.command({}, failing) == 1)
 end
+
+--- With `--refuse`, a pull request that no longer replays is taken out of the queue and its auto-merge turned off, by
+--- its node id, one request each, and the run still fails, saying so; one that replays is left as it is.
+local function test_refuse_takes_a_branch_that_no_longer_replays_out_of_the_queue()
+  local noded = '{"node_id":"PR_9","state":"open","mergeable":true,"rebaseable":false}'
+  local c, calls = fake(noded, '{"data":{}}', '{"data":{}}')
+  local ok, why = pcall(Rebaseable.refuse, c)
+  assert(not ok)
+  assert(tostring(why):find("does not replay onto main", 1, true) ~= nil, tostring(why))
+  assert(tostring(why):find("it is out of the merge queue; its auto-merge is off", 1, true) ~= nil, tostring(why))
+  assert(table.concat(calls, "|") == "GET /repos/owner/repo/pulls/4930|POST /graphql|POST /graphql",
+    table.concat(calls, "|"))
+  local passing, passed = fake(pull("true"))
+  local said = Rebaseable.refuse(passing)
+  assert(said:find("replays onto main", 1, true) ~= nil and #passed == 1, said)
+  local conflicting, _ = fake('{"node_id":"PR_9","state":"open","mergeable":false,"rebaseable":false}', '{"data":{}}')
+  local conflicted, conflict = pcall(Rebaseable.refuse, conflicting)
+  assert(not conflicted and tostring(conflict):find("conflicts with main", 1, true) ~= nil, tostring(conflict))
+  local by_flag, _ = fake(noded, '{"data":{}}')
+  assert(Rebaseable.command({ "--refuse" }, by_flag) == 1)
+  assert(Rebaseable.command({ "--refuse", "x" }, (fake(noded))) == 1)
+end
+
+--- Each ask GitHub refuses, by status or by a GraphQL `errors` answer, is told as failed, not as done; a pull request
+--- with no node id is left as it is, saying so.
+local function test_refuse_tells_an_ask_that_did_not_take()
+  local noded = '{"node_id":"PR_9","state":"open","mergeable":true,"rebaseable":false}'
+  local c, _ = fake(noded, '{"data":{"dequeuePullRequest":null},"errors":[{"message":"not accessible"}]}', "500")
+  local ok, why = pcall(Rebaseable.refuse, c)
+  assert(not ok)
+  assert(tostring(why):find("taking it out of the merge queue failed (GraphQL answered errors", 1, true) ~= nil,
+    tostring(why))
+  assert(tostring(why):find("turning its auto-merge off failed (GraphQL answered 500", 1, true) ~= nil, tostring(why))
+  local bare, calls = fake(pull("false"))
+  local refused, told = pcall(Rebaseable.refuse, bare)
+  assert(not refused and tostring(told):find("no node_id", 1, true) ~= nil and #calls == 1, tostring(told))
+end
