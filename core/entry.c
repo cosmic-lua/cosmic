@@ -38,31 +38,23 @@ int main (int argc, char **argv) {
    * so a script can name the core as its interpreter only in the joined
    * form. The joined form's slot is rewritten to the path, so the
    * runtime's argv begins with the path under either form.
+   * The kernel cuts a `#!` line short without saying so, so startup holds
+   * the joined form's path to name the artifact descriptor's file.
    *
-   * The joined form is taken only with the private contract in the
-   * environment, which every start it serves carries. Without it,
-   * portable startup could only refuse, and a host program's own first
-   * argument is its own. The kernel cuts a `#!` line short without
-   * saying so, so startup holds the joined form's path to name the
-   * artifact descriptor's file. */
+   * Both forms are taken only with the private contract in the
+   * environment, which every start that means one sets: the launcher,
+   * Proc.relaunch and ci/fixtures' runtime and identity cases. Without it
+   * portable startup could only refuse, so a host program's own first
+   * argument stays its own, and only a bare core is refused, below. */
   static const char joined[] = "--artifact=";
   bool private_environment = cosmic_startup_has_private_environment();
-  /* TODO: take `--artifact <path>` only with the private environment too,
-   * or look for the host trailer first: a host program handed `--artifact`
-   * as its first argument today loses it, and the next, to a portable
-   * startup that can only refuse. Every start that means it (the
-   * launcher, Proc.relaunch, ci/fixtures' runtime and identity cases)
-   * sets the environment; it waits on a change of its own that moves that
-   * refusal and runs ci/run-local's fixtures over it. */
   bool artifact_argument = argc >= 2 && strcmp(argv[1], "--artifact") == 0;
-  bool artifact_joined = private_environment && argc >= 2 &&
-                         strncmp(argv[1], joined, sizeof joined - 1) == 0;
-  if (artifact_argument || private_environment) {
+  if (private_environment) {
     if (artifact_argument && argc >= 3) {
       cosmic_startup_portable(&startup, argv[2]);
       return cosmic_runtime_entry(&startup, argc - 2, argv + 2);
     }
-    if (artifact_joined) {
+    if (argc >= 2 && strncmp(argv[1], joined, sizeof joined - 1) == 0) {
       argv[1] += sizeof joined - 1;
       cosmic_startup_portable(&startup, argv[1]);
       startup.artifact_path_names_descriptor = true;
@@ -81,6 +73,13 @@ int main (int argc, char **argv) {
     return cosmic_runtime_entry(&startup, argc, argv);
   }
   if (fd >= 0) close(fd);
+  /* A bare core handed `--artifact` without the private contract: portable
+   * startup names the field it lacks and refuses. */
+  if (artifact_argument) {
+    cosmic_startup_portable(&startup, argc >= 3 ? argv[2] : NULL);
+    int named = argc >= 3 ? 2 : 0;
+    return cosmic_runtime_entry(&startup, argc - named, argv + named);
+  }
   /* A bare core, which takes no program arguments of its own but `--boot`,
    * runs against a database file of its own when its first argument says
    * so. It comes after the host check, so a host program's own first
