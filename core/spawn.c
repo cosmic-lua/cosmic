@@ -1177,6 +1177,13 @@ struct spawn_root {
   char *resolved;
   char **resolved_paths;
   char **given_names;
+  /* The links the root makes, as the host has them ([`host_links`]):
+   * `link_count` places, each with where it leads, in one block of their
+   * own (`link_text`), NULL where there are none. */
+  char **link_places;
+  char **link_targets;
+  char *link_text;
+  int link_count;
   char path_abs[PATH_MAX];
   char cwd_abs[PATH_MAX];
 };
@@ -1185,16 +1192,164 @@ static int compare_names (const void *a, const void *b) {
   return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-/* Drops each given name that a placed path holds: the path itself, or
- * a directory above it (`/` holds every name), which shows the name
- * already and so needs no link to it (core/sandbox_root.c's
- * `build_root`). The placed paths are sorted once, and each ancestor of
- * a name is looked up in them, so a start with thousands of grants does
- * not compare every name with every path. Returns 0 or ENOMEM. */
+/* The links [`host_links`] gathers: each place and where it leads, as
+ * offsets into one growing block of text. */
+struct link_list {
+  char *text;
+  size_t used, room;
+  size_t *at;
+  int count, slots;
+};
+
+/* Adds the link `place` -> `target` to `list`, growing it. Returns 0 or
+ * ENOMEM. */
+static int add_link (struct link_list *list, const char *place, const char *target) {
+  size_t place_length = strlen(place), target_length = strlen(target);
+  size_t need = place_length + target_length + 2;
+  if (list->text == NULL || list->used + need > list->room) {
+    size_t room = list->room == 0 ? 1024 : list->room;
+    while (list->used + need > room) room *= 2;
+    char *grown = realloc(list->text, room);
+    if (grown == NULL) return ENOMEM;
+    list->text = grown;
+    list->room = room;
+  }
+  if (list->at == NULL || list->count == list->slots) {
+    int more = list->slots == 0 ? 16 : list->slots * 2;
+    size_t *grown = realloc(list->at, (size_t)more * 2 * sizeof *grown);
+    if (grown == NULL) return ENOMEM;
+    list->at = grown;
+    list->slots = more;
+  }
+  list->at[2 * list->count] = list->used;
+  memcpy(list->text + list->used, place, place_length + 1);
+  list->used += place_length + 1;
+  list->at[2 * list->count + 1] = list->used;
+  memcpy(list->text + list->used, target, target_length + 1);
+  list->used += target_length + 1;
+  list->count++;
+  return 0;
+}
+
+/* Whether an unveiled path placed at a name of its own (`at`) is at
+ * `place` or beneath it, where the root makes a directory for that bind
+ * and so can make no link. */
+static int holds_an_at (const struct spawn_options *o, const char *place) {
+  size_t length = strlen(place);
+  for (int i = 0; i < o->unveil_count; i++) {
+    const char *at = o->unveiled_at[i];
+    if (at != NULL && strncmp(at, place, length) == 0 && (at[length] == '\0' || at[length] == '/')) return 1;
+  }
+  return 0;
+}
+
+/* Orders two links' places, by name (`r->link_places` sorted along with
+ * where each leads). */
+static int compare_links (const void *a, const void *b) {
+  const char *const *x = a, *const *y = b;
+  return strcmp(x[0], y[0]);
+}
+
+/* The links the root makes so each name an unveiled path was given
+ * resolves there as it does on the host: each link the name passes
+ * through, at the place the host has it, to where it leads (resolved, so
+ * a link made later in the chain, or one the host swaps, does not move
+ * it). A lookup of any name beneath a link goes through it as on the
+ * host, so a program that refuses a link where it expects a directory (a
+ * portable launcher's cache, named through a link above it) finds the
+ * directory. A link at /tmp, which the root makes of its own, one where
+ * a bind at a name of its own (`at`) is or is beneath, or a chain past 40
+ * links, is not mirrored: the name as far as it was followed is linked
+ * whole to the path's resolution (past 40, through a link made already,
+ * which `make_link` then skips: the name is not served, as before). Each place is a name with no
+ * link above it, so no link is made through another; one place many
+ * names pass is made once, the links sorted by place. Returns 0, or the
+ * errno it failed with. */
+static int host_links (const struct spawn_options *o, struct spawn_root *r) {
+  struct link_list list = { NULL, 0, 0, NULL, 0, 0 };
+  int failure = 0;
+  char current[PATH_MAX], place[PATH_MAX], led[PATH_MAX], next[PATH_MAX];
+  for (int i = 0; !failure && i < o->unveil_count; i++) {
+    const char *given = r->given_names[i];
+    if (given == NULL) continue;
+    snprintf(current, sizeof current, "%s", given);
+    int whole = 1;
+    for (int hops = 0; !failure && hops < 40; hops++) {
+      size_t length = strlen(current);
+      memcpy(place, current, length + 1);
+      size_t n = 1;
+      int found = 0;
+      for (; n <= length; n++) {
+        if (current[n] != '/' && current[n] != '\0') continue;
+        place[n] = '\0';
+        struct stat st;
+        if (lstat(place, &st) == 0 && S_ISLNK(st.st_mode)) {
+          found = 1;
+          break;
+        }
+        place[n] = current[n];
+      }
+      if (!found) {
+        /* No link left: the name is the path's resolution, which the root places. */
+        whole = strcmp(current, r->resolved_paths[i]) != 0;
+        break;
+      }
+      /* The root makes its own /tmp, and a directory for a bind at a name
+       * of its own: no link can stand there. */
+      if (strcmp(place, "/tmp") == 0 || holds_an_at(o, place)) break;
+      if (realpath(place, led) == NULL) {
+        failure = errno;
+        break;
+      }
+      failure = add_link(&list, place, led);
+      const char *rest = current + n;
+      int made = snprintf(next, sizeof next, "%s%s", strcmp(led, "/") == 0 && rest[0] != '\0' ? "" : led, rest);
+      if (!failure && (made < 0 || (size_t)made >= sizeof next)) failure = ENAMETOOLONG;
+      if (!failure) memcpy(current, next, strlen(next) + 1);
+    }
+    if (!failure && whole) failure = add_link(&list, current, r->resolved_paths[i]);
+  }
+  /* Each pair is a place and where it leads, side by side, so a sort by
+   * place keeps them together. */
+  char **linked = NULL;
+  if (!failure && list.count > 0 && list.at != NULL && list.text != NULL) {
+    linked = malloc((size_t)list.count * 2 * sizeof *linked);
+    if (linked == NULL) failure = ENOMEM;
+  }
+  if (!failure && linked != NULL) {
+    for (int i = 0; i < list.count; i++) {
+      linked[2 * i] = list.text + list.at[2 * i];
+      linked[2 * i + 1] = list.text + list.at[2 * i + 1];
+    }
+    qsort(linked, (size_t)list.count, 2 * sizeof *linked, compare_links);
+    r->link_places = malloc((size_t)list.count * 2 * sizeof *r->link_places);
+    if (r->link_places == NULL) failure = ENOMEM;
+  }
+  if (!failure && linked != NULL && r->link_places != NULL) {
+    r->link_targets = r->link_places + list.count;
+    int kept = 0;
+    for (int i = 0; i < list.count; i++) {
+      if (kept > 0 && strcmp(r->link_places[kept - 1], linked[2 * i]) == 0) continue;
+      r->link_places[kept] = linked[2 * i];
+      r->link_targets[kept] = linked[2 * i + 1];
+      kept++;
+    }
+    r->link_count = kept;
+  }
+  free(linked);
+  free(list.at);
+  r->link_text = list.text;
+  return failure;
+}
+
+/* Drops each link whose place a placed path holds: the path itself, or
+ * a directory above it (`/` holds every name), which shows the host's
+ * own there already (core/sandbox_root.c's `build_root`). The placed
+ * paths are sorted once, and each ancestor of a place is looked up in
+ * them, so a start with thousands of grants does not compare every link
+ * with every path. Returns 0 or ENOMEM. */
 static int drop_held_names (const struct spawn_options *o, struct spawn_root *r) {
-  int named = 0;
-  for (int i = 0; i < o->unveil_count; i++) named = named || r->given_names[i] != NULL;
-  if (!named) return 0;
+  if (r->link_count == 0) return 0;
   const char **placed = malloc((size_t)o->unveil_count * sizeof *placed);
   if (placed == NULL) return ENOMEM;
   int root = 0;
@@ -1204,9 +1359,9 @@ static int drop_held_names (const struct spawn_options *o, struct spawn_root *r)
   }
   qsort(placed, (size_t)o->unveil_count, sizeof *placed, compare_names);
   char prefix[PATH_MAX];
-  for (int i = 0; i < o->unveil_count; i++) {
-    const char *name = r->given_names[i];
-    if (name == NULL) continue;
+  int kept = 0;
+  for (int i = 0; i < r->link_count; i++) {
+    const char *name = r->link_places[i];
     int held = root;
     size_t length = strlen(name);
     memcpy(prefix, name, length + 1);
@@ -1217,10 +1372,25 @@ static int drop_held_names (const struct spawn_options *o, struct spawn_root *r)
       held = bsearch(&key, placed, (size_t)o->unveil_count, sizeof *placed, compare_names) != NULL;
       prefix[n] = name[n];
     }
-    if (held) r->given_names[i] = NULL;
+    if (held) continue;
+    r->link_places[kept] = r->link_places[i];
+    r->link_targets[kept] = r->link_targets[i];
+    kept++;
   }
+  r->link_count = kept;
   free(placed);
   return 0;
+}
+
+/* Frees what [`resolve_root`] made of `r`. */
+static void free_root (struct spawn_root *r) {
+  free(r->resolved);
+  r->resolved = NULL;
+  free(r->link_places);
+  r->link_places = r->link_targets = NULL;
+  free(r->link_text);
+  r->link_text = NULL;
+  r->link_count = 0;
 }
 
 /* One unveiled path's place in the root: the name it is placed at (its
@@ -1413,6 +1583,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
       }
     }
   }
+  if (!prepare_error && o->unveil_count > 0) prepare_error = host_links(o, r);
   if (!prepare_error && o->unveil_count > 0) prepare_error = drop_held_names(o, r);
   if (!prepare_error && o->unveiling && !o->proc_only) {
     const char *base = getenv("TMPDIR");
@@ -1424,10 +1595,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
   }
   *path_given = path;
   *cwd_given = cwd;
-  if (prepare_error) {
-    free(r->resolved);
-    r->resolved = NULL;
-  }
+  if (prepare_error) free_root(r);
   return prepare_error;
 }
 
@@ -1760,6 +1928,9 @@ COSMIC_SYSCALL(spawn, 13) {
   root.given_names = tail_given;
   root.root_dir[0] = '\0';
   root.resolved = NULL;
+  root.link_places = root.link_targets = NULL;
+  root.link_text = NULL;
+  root.link_count = 0;
   if (o.unveiling || o.offline) {
     int prepare_error = resolve_root(&path, &cwd, &o, &root);
     if (prepare_error) {
@@ -1854,7 +2025,7 @@ COSMIC_SYSCALL(spawn, 13) {
     if (root_dir[0] != '\0') rmdir(root_dir);
     if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
     free(argv);
-    free(root.resolved);
+    free_root(&root);
     lua_pushnil(L);
     lua_pushstring(L, grant_message);
     lua_pushinteger(L, grant_error);
@@ -1881,7 +2052,8 @@ COSMIC_SYSCALL(spawn, 13) {
     .unveiled_unix = unveiled_unix,
     .sockets = o.sockets,
     .unveiled_noexec = o.unveiled_noexec, .root_dir = root_dir,
-    .resolved_paths = resolved_paths, .given_names = given_names, .bound_at = o.unveiled_at,
+    .resolved_paths = resolved_paths, .given_names = given_names, .link_places = root.link_places,
+    .link_targets = root.link_targets, .link_count = root.link_count, .bound_at = o.unveiled_at,
     .unveiled_writable = o.unveiled_writable, .unveil_count = o.unveil_count,
     .unveiled_idmap = o.idmapping ? o.unveiled_idmap : NULL, .idmap_fds = o.idmapping ? idmap_fds : NULL,
     .idmap_failed = &idmap_failed,
@@ -1928,7 +2100,7 @@ COSMIC_SYSCALL(spawn, 13) {
   free(argv);
   if (idmap_failed >= 0 && idmap_failed < o.unveil_count)
     snprintf(idmap_path, sizeof idmap_path, "%s", resolved_paths[idmap_failed]);
-  free(root.resolved);
+  free_root(&root);
 #if defined(__linux__)
   if (restore_error != 0) {
     /* Exec may already have succeeded. Keep ownership until the child

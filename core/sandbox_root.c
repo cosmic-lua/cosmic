@@ -590,6 +590,7 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
+                       char *const *link_places, char *const *link_targets, int link_count,
                        const char *const *at, const int *writable, const int *noexec,
                        const int *idmapped, const int *bound_fds, int count, int mapped,
                        int noexec_scratch, int strict,
@@ -744,12 +745,11 @@ static int build_root (const char *root, char *const *paths, char *const *names,
         return staged(STAGE_KIND, ESTALE);
     }
   }
-  for (int i = 0; i < count; i++) {
-    /* A name a placed path holds is not here: `spawn` dropped it. */
-    if (names[i] == NULL) continue;
-    int length = snprintf(target, sizeof target, "%s%s", root, names[i]);
+  /* A link a placed path holds is not here: `spawn` dropped it. */
+  for (int i = 0; i < link_count; i++) {
+    int length = snprintf(target, sizeof target, "%s%s", root, link_places[i]);
     if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
-    if ((number = make_link(target, strlen(root), paths[i])) != 0) return number;
+    if ((number = make_link(target, strlen(root), link_targets[i])) != 0) return number;
   }
   /* With /proc, the links into it a program expects in /dev, as a
    * container's root has them. */
@@ -1108,6 +1108,7 @@ static _Noreturn int start_program (void *argument) {
   } else if (!failure) {
     failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
+                                plan->link_places, plan->link_targets, plan->link_count,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
                                 plan->idmap_fds, plan->unveiled_fd != NULL ? plan->bind_fds : NULL,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,

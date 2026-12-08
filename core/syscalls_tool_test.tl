@@ -155,6 +155,43 @@ local function test_an_offline_child_s_loopback_is_up(tmp: string)
   assert(status.code == 0 and said == "up\n127.0.0.1:1: Connection refused\n", said)
 end
 
+--- An unveiled child given a path through links has each link on the way
+--- where the host has it, to where it leads, and each directory past it a
+--- directory: a program that refuses a link where it expects a directory
+--- (a portable launcher's cache, named through a link above it) finds the
+--- directory there, by the name given. A chain of two links is had link by
+--- link, and a link a placed path holds is the host's own.
+local function test_an_unveiled_child_has_each_link_where_the_host_has_it(tmp: string)
+  local probe = probe_in(tmp)
+  local base = assert(sys.realpath(tmp))
+  for _, dir in ipairs({ "/own", "/own/real", "/own/real/cache", "/own/deep" }) do
+    assert(sys.mkdir(base .. dir, 0x1ed))
+  end
+  local core = create(base .. "/own/real/cache/core")
+  assert(sys.write(core, "core\n") == 5)
+  sys.close(core)
+  local deep = create(base .. "/own/deep/x")
+  assert(sys.write(deep, "deep\n") == 5)
+  sys.close(deep)
+  assert(sys.symlink(base .. "/own/real", base .. "/linked"))
+  assert(sys.symlink(base .. "/own/deep", base .. "/own/real/l2"))
+  local reads = probe_reads(probe)
+  reads[#reads + 1] = base .. "/linked/cache/core"
+  reads[#reads + 1] = base .. "/linked/l2/x"
+  local report = create(tmp .. "/report")
+  local pid, trouble, errno = process.spawn(probe, { probe, "kinds", base .. "/linked", base .. "/linked/cache",
+    base .. "/own/real/l2", base .. "/linked/l2/x", base .. "/linked/cache/core" },
+    nil, "/", nil, report, report, false, nil, { unveil = { reads = reads }, offline = true })
+  if pid == nil then
+    sys.close(report)
+    refused("unveiling", trouble, errno)
+  end
+  assert(assert(process.waitpid(assert(pid), false)).code == 0)
+  local said = assert(sys.pread(report, 4096, 0))
+  sys.close(report)
+  assert(said == "link " .. base .. "/own/real\ndir\nlink " .. base .. "/own/deep\nfile\nfile\ncore\n", said)
+end
+
 --- An unveiled child has a root of its own holding only the paths it was
 --- given, at their own names once resolved: a path outside them is not
 --- there to stat, one given to read is read-only -- but /proc, a procfs

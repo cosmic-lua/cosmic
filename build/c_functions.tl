@@ -145,6 +145,12 @@ local exempt_on: {string: {string: string}} = {
     ["core/spawn.c:compare_placed"] = "resolve_root's resolve_unveiled sorts by it, and resolve_root runs only " ..
       "for an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
       "(cosmic/child_policy_isolate_test.tl)",
+    ["core/spawn.c:add_link"] = "resolve_root's host_links calls it, and resolve_root runs only for an " ..
+      "unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(core/syscalls_tool_test.tl)",
+    ["core/spawn.c:compare_links"] = "resolve_root's host_links sorts by it, and resolve_root runs only for an " ..
+      "unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(core/syscalls_tool_test.tl)",
   },
 }
 
