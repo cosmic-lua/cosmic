@@ -393,7 +393,7 @@ local function full_spec(hostdir: string): declared_key.Spec
     files = { ["suite/t_test.tl"] = true, ["suite/lib.tl"] = true },
     reads = { "suite/data/" }, runs = { "suite/data/" }, host = { hostdir .. "/host.txt" },
     env = { DECLARED = true }, network = { ["127.0.0.1"] = true },
-    tool = true, lua = true, nests = true, noexec = true,
+    tool = true, lua = true, nests = true, setid = true, noexec = true,
     noexec_ready = true, noexec_trouble = "no reason", store = true, system = true,
     cpu_features = true, store_text = true, pure = true, bare = true,
     caches = { "zig" }, cache_paths = { hostdir .. "/cache" }, parent = { "absent.txt" },
@@ -518,6 +518,8 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
         "closure (build.test_key's `sealed_for`)",
       nests = declaration .. ", and, where the module neither declares `tool` nor runs " ..
         "on a sealed database, `runs_tool` (build.test_key's `tool_use`)",
+      setid = declaration .. ": a promise of the worker's filter, which every key under a " ..
+        "policy holds by the declaration",
       caches = "content-addressed, which never changes a result (build.caches)",
       cache_paths = "where the host keeps its caches: content-addressed, which never " ..
         "changes a result (build.caches)",
