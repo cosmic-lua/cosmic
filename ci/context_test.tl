@@ -17,7 +17,8 @@ local function summarize(path: string, text: string): boolean, string
     return get(name)
   end
   local ok, why = pcall(function()
-    Context.summarize(text)
+    -- Paged exactly where a file is named.
+    assert(Context.summarize(text) == (path ~= ""))
   end)
   seams.env_get = get
   return ok, if ok then "" else tostring(why) end

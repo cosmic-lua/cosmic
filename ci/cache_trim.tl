@@ -6,6 +6,7 @@ local Launch = require("ci.launch")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
+local StepEnv = require("ci.step_env")
 local String = require("cosmic.string")
 local Signal = require("cosmic.signal")
 local Shape = require("cosmic.shape")
@@ -188,9 +189,8 @@ local function remove_snapshot(path: string): string
 end
 
 local function output(env: {string:string}, values: string): string
-  local path = env["GITHUB_OUTPUT"] or ""
-  if path == "" or values == "" then return "" end
-  local ok, why = Seams.calls().fs_append(path, values)
+  if values == "" then return "" end
+  local ok, why = StepEnv.output(env, values)
   return if ok then "" else why end
 end
 

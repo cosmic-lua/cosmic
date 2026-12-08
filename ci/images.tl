@@ -153,7 +153,8 @@ function Images.publish(env: {string:string}, out: integer): Images.Outcome
   local image = required(env, "IMAGE")
   local name = Images.name(required(env, "GITHUB_REPOSITORY"), image)
   local sha = required(env, "SOURCE_COMMIT")
-  local summary = required(env, "GITHUB_STEP_SUMMARY")
+  -- Checked before the push starts, not when the summary is written.
+  local _ = required(env, "GITHUB_STEP_SUMMARY")
   local token = required(env, "TOKEN")
   local argvs = Images.publish_argvs(name,
     required(env, "GITHUB_ACTOR"), sha, required(env, "ARCHES"))
@@ -170,7 +171,7 @@ function Images.publish(env: {string:string}, out: integer): Images.Outcome
   local seams = Seams.calls()
   local put, put_trouble = seams.fs_put(out, reference .. "\n")
   if not put then return { code = 1, trouble = put_trouble } end
-  local appended, append_trouble = seams.fs_append(summary,
+  local appended, append_trouble = StepEnv.summary(env,
     image .. ": `" .. reference .. "`\n")
   if not appended then return { code = 1, trouble = append_trouble } end
   return { code = 0, trouble = "" }
