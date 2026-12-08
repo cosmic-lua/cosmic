@@ -3,10 +3,14 @@
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local Time = require("cosmic.time")
+local X509 = require("cosmic.x509")
 local onecrl = require("build.onecrl")
 local schema = require("build.schema")
+local x509_fixture = require("build.x509_fixture")
 
 --- The tree's snapshot.
 Test.policy{ grants = { { path = "vendor/onecrl/onecrl.json", letters = "r" } } }
@@ -110,4 +114,177 @@ local function test_the_snapshot_revokes_the_emsign_intermediate()
     end
   end
   assert(met, "G3B is not among what the snapshot revokes")
+end
+
+-- A P-384 content-signing chain made with Python's cryptography for these
+-- tests, valid 2025 to 2045: a root, an intermediate, and a leaf for
+-- onecrl.content-signature.mozilla.org and code signing alone.
+local test_root <const> = [[
+-----BEGIN CERTIFICATE-----
+MIIBrzCCATWgAwIBAgIBATAKBggqhkjOPQQDAzAkMSIwIAYDVQQDDBl0ZXN0IGNv
+bnRlbnQgc2lnbmluZyByb290MB4XDTI1MDEwMTAwMDAwMFoXDTQ1MDEwMTAwMDAw
+MFowJDEiMCAGA1UEAwwZdGVzdCBjb250ZW50IHNpZ25pbmcgcm9vdDB2MBAGByqG
+SM49AgEGBSuBBAAiA2IABO+4X+HjQWp8oncXLX82Uw/UqKNcf0bUKQMS5rcMgMGh
+swzga/FnIxKz5lrEOB0WCloJ9fuUzCamyG0F4+I50qpPoTPB6jZvvq5EM0IVaHk7
+WRwoPRoK3+mSooBsPdBrS6M7MDkwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8E
+BAMCAQYwFgYDVR0lAQH/BAwwCgYIKwYBBQUHAwMwCgYIKoZIzj0EAwMDaAAwZQIx
+APiVB8YlPymE6Bw7pgAJOhbqScTI+zNf3w5hg1w3LOaObeaaD5x+bdz6z3dZqhve
+pwIwGE61E0VZxcLglWv4E7EUtzzXEe3gxPDBpMHK890UWpLbkvrGYbljDHSvnaTC
+laiF
+-----END CERTIFICATE-----
+]]
+local test_intermediate <const> = [[
+-----BEGIN CERTIFICATE-----
+MIIBtzCCAT2gAwIBAgIBAjAKBggqhkjOPQQDAzAkMSIwIAYDVQQDDBl0ZXN0IGNv
+bnRlbnQgc2lnbmluZyByb290MB4XDTI1MDEwMTAwMDAwMFoXDTQ1MDEwMTAwMDAw
+MFowLDEqMCgGA1UEAwwhdGVzdCBjb250ZW50IHNpZ25pbmcgaW50ZXJtZWRpYXRl
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEOUyzurUfTOmQ8TVyyUEbpdp0PUVMvHax
+JGbXBeZHxX1Itp9F2PzKyCl6R1oLMGOC9Nc9jezI0a/LdsJq68y+ddVx+FBqptDm
+K0X23n7PjAVOMI+CEgI4qvqCEyZZEAxeozswOTAPBgNVHRMBAf8EBTADAQH/MA4G
+A1UdDwEB/wQEAwIBBjAWBgNVHSUBAf8EDDAKBggrBgEFBQcDAzAKBggqhkjOPQQD
+AwNoADBlAjATx/Ztm8DN09TNb4WD/jyTrGGY7tdyhaUIwMYmN56dTUnNqpr/dzPH
+i3g0Oj2YH+kCMQDHQ++pO3j2Vbohb0xLmGq5WYUVzjd7eXxU6o01/5owNq/E0xqS
+vWYym6RUV59LHSA=
+-----END CERTIFICATE-----
+]]
+local test_leaf <const> = [[
+-----BEGIN CERTIFICATE-----
+MIIB3zCCAWWgAwIBAgIBAzAKBggqhkjOPQQDAzAsMSowKAYDVQQDDCF0ZXN0IGNv
+bnRlbnQgc2lnbmluZyBpbnRlcm1lZGlhdGUwHhcNMjUwMTAxMDAwMDAwWhcNNDUw
+MTAxMDAwMDAwWjAvMS0wKwYDVQQDDCRvbmVjcmwuY29udGVudC1zaWduYXR1cmUu
+bW96aWxsYS5vcmcwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQb7CtAveMk0ZbvRNv7
+WiWwu4+lLWK2GxTYRPBJrC5HjboJz8PWqloXeTmKImFwcFw4yzkZK/5OW/OT/4n2
+B5+A8FoT84i1GD6ZBhsPaQFjm3Tgr6Un7mrxcrFB/jAFKWijWDBWMC8GA1UdEQQo
+MCaCJG9uZWNybC5jb250ZW50LXNpZ25hdHVyZS5tb3ppbGxhLm9yZzATBgNVHSUE
+DDAKBggrBgEFBQcDAzAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwMDaAAwZQIw
+bwzPTqXLhbKycKuYuDlKdLC2nDTxNX1mqWXo9jyn9JZBQtRNrK2CRQj8mNgH1Q/U
+AjEApmyzUeq5sl5BldijRkWrXHsNLShNZL3aPS3w4CdmTNzZVpyYeItvWSL5vZ4m
+T0lp
+-----END CERTIFICATE-----
+]]
+
+--- The leaf's signature (base64url R and S) of the message
+--- [`test_a_changeset_signs_its_canonical_records`] names.
+local test_signature <const> = "yyvyuvtLVVETcpp_5AeNfNpZCdOkrvSg4NrMw-cgsCRbsEs1Hli1k4zGVdBi5ToVa2_226LpMMxv5Dt_36X2BjZw610YmGfuSHlhl5JtZhidEbBrwArJJjSJyGG_UJPd"
+
+--- The chain an x5u serves: the leaf first, then the intermediate.
+local test_chain <const> = test_leaf .. test_intermediate
+
+--- 2026-06-01, inside the test chain's validity.
+local function june_2026(): integer
+  return assert(Time.parse_rfc3339("2026-06-01T00:00:00Z"))
+end
+
+--- A changeset of a deleted change and two others, out of id order and
+--- with their members out of order, signed as `mode` with `signature`.
+local function signed(signature: string, mode?: string): string
+  return '{"timestamp":30,"metadata":{"signature":{"mode":"' .. (mode or "p384ecdsa") .. '",' ..
+    '"x5u":"https://content-signature-2.cdn.mozilla.net/g/chains/test.pem","signature":"' .. signature ..
+    '"}},"changes":[' ..
+    '{"serialNumber":"AQ==","last_modified":20,"issuerName":"MA==","id":"b","enabled":true},' ..
+    '{"id":"c","deleted":true,"last_modified":25},' ..
+    '{"subject":"MA==","pubKeyHash":"q83vEjRWeJA=","id":"a","last_modified":10,"details":{"why":"\u{e9}"}}]}'
+end
+
+--- What a changeset's signature signs: its changes that are not deleted,
+--- sorted by id, members sorted, every character past U+007E escaped in
+--- lowercase hex, with the state's timestamp as a string.
+local function test_a_changeset_signs_its_canonical_records()
+  local message = assert(onecrl.signed_message(signed(test_signature)))
+  assert(message == "Content-Signature:\0" .. [=[{"data":[{"details":{"why":"\u00e9"},"id":"a","last_modified":10,"pubKeyHash":"q83vEjRWeJA=","subject":"MA=="},{"enabled":true,"id":"b","issuerName":"MA==","last_modified":20,"serialNumber":"AQ=="}],"last_modified":"30"}]=], message)
+end
+
+--- U+007F and a character past U+FFFF are escaped too, the latter as a
+--- surrogate pair, as Firefox writes them; a null stays.
+local function test_a_signed_message_escapes_as_firefox_does()
+  local text = '{"timestamp":1,"changes":[{"id":"x","why":"\u{7f}~\u{1f600}","gone":null}]}'
+  local message = assert(onecrl.signed_message(text))
+  local want = 'Content-Signature:\0{"data":[{"gone":null,"id":"x","why":"\\u007f~\\ud83d\\ude00"}],' ..
+    '"last_modified":"1"}'
+  assert(message == want, message)
+end
+
+--- A changeset whose change names no id, or one id twice, has no signed
+--- form.
+local function test_a_changeset_without_unique_ids_signs_nothing()
+  local _, no_id = onecrl.signed_message('{"timestamp":1,"changes":[{"enabled":true}]}')
+  assert(no_id:find("%$.changes%[0%].id"), no_id)
+  local _, twice = onecrl.signed_message('{"timestamp":1,"changes":[{"id":"a"},{"id":"a","deleted":true}]}')
+  assert(twice:find('"a" is named twice', 1, true), twice)
+  local _, no_time = onecrl.signed_message('{"changes":[]}')
+  assert(no_time:find("timestamp", 1, true), no_time)
+end
+
+--- A changeset signed by a leaf that chains to the root checks; under
+--- Mozilla's own root, which signed no part of the test chain, it does not.
+local function test_a_signed_changeset_checks_under_its_chain()
+  local text = signed(test_signature)
+  assert(onecrl.check(text, test_chain, { root = test_root, at_ns = june_2026() }))
+  local _, why = onecrl.check(text, test_chain, { at_ns = june_2026() })
+  assert(tostring(why):find("signer's chain", 1, true), tostring(why))
+end
+
+--- An edited change, a signature of another mode or with a flipped bit,
+--- a chain without its intermediate, and a time past the chain's
+--- validity are each refused.
+local function test_a_changeset_that_does_not_match_is_refused()
+  local opts: onecrl.CheckOptions = { root = test_root, at_ns = june_2026() }
+  local edited = signed(test_signature):gsub('"AQ=="', '"Ag=="')
+  local _, edited_why = onecrl.check(edited, test_chain, opts)
+  assert(tostring(edited_why):find("does not verify", 1, true), tostring(edited_why))
+  local _, mode_why = onecrl.check(signed(test_signature, "rs256"), test_chain, opts)
+  assert(tostring(mode_why):find("p384ecdsa", 1, true), tostring(mode_why))
+  local raw = assert(Codec.unbase64url(test_signature))
+  local flipped = Codec.base64url(string.char(raw:byte(1)! ~ 1) .. raw:sub(2))
+  local _, flipped_why = onecrl.check(signed(flipped), test_chain, opts)
+  assert(tostring(flipped_why):find("does not verify", 1, true), tostring(flipped_why))
+  local _, short_why = onecrl.check(signed(test_signature:sub(1, 64)), test_chain, opts)
+  assert(tostring(short_why):find("96 bytes", 1, true), tostring(short_why))
+  local _, alone_why = onecrl.check(signed(test_signature), test_leaf, opts)
+  assert(tostring(alone_why):find("signer's chain", 1, true), tostring(alone_why))
+  local late = assert(Time.parse_rfc3339("2046-01-01T00:00:00Z"))
+  local _, late_why = onecrl.check(signed(test_signature), test_chain, { root = test_root, at_ns = late })
+  assert(tostring(late_why):find("signer's chain", 1, true), tostring(late_why))
+  local _, unsigned_why = onecrl.check('{"timestamp":1,"changes":[]}', test_chain, opts)
+  assert(tostring(unsigned_why):find("no metadata.signature", 1, true), tostring(unsigned_why))
+end
+
+--- The chain is fetched only from Mozilla's content-signature CDN, never
+--- from a host or path a changeset makes up.
+local function test_a_chain_url_is_on_mozillas_cdn()
+  assert(onecrl.chain_url(signed(test_signature)) == "https://content-signature-2.cdn.mozilla.net/g/chains/test.pem")
+  for _, x5u in ipairs({
+      "https://content-signature-2.cdn.mozilla.net.example/x.pem",
+      "http://content-signature-2.cdn.mozilla.net/x.pem",
+      "https://content-signature-2.cdn.mozilla.net/../x.pem",
+      "https://content-signature-2.cdn.mozilla.net/x.pem?u=1",
+      "https://example.com/https://content-signature-2.cdn.mozilla.net/",
+  }) do
+    local text = signed(test_signature):gsub("https://content%-signature%-2%.cdn%.mozilla%.net/g/chains/test%.pem", x5u)
+    local got, why = onecrl.chain_url(text)
+    assert(got == nil and why:find("not under", 1, true) ~= nil, x5u)
+  end
+end
+
+--- The pinned root is root-ca-production-amo, the content-signing root
+--- Firefox pins by this hash.
+local function test_the_pinned_root_is_mozillas_content_signing_root()
+  assert(onecrl.root_sha256() == "c8a80e9afaef4e219b6fb5d7a71d0f101223bac5001ac28f9b0d43dc59a106db",
+    onecrl.root_sha256())
+end
+
+--- The tree's snapshot verifies under the public key its metadata
+--- carries: its signed form is the bytes Mozilla's signer signed. (Its
+--- chain is served by the CDN alone, so the key stands in for its leaf.)
+local function test_the_snapshot_signature_verifies_under_its_key()
+  local text = assert(Fs.read("vendor/onecrl/onecrl.json"))
+  local feed = assert(Json.decode_object(text))
+  local signature = assert(Json.object_of(assert(Json.object_of(feed["metadata"]))["signature"]))
+  local spki = assert(Codec.unbase64(assert(Json.string_of(signature["public_key"]))))
+  local holder = x509_fixture.issue({ name = "snapshot signer", serial = 1, spki = spki })
+  local raw = assert(Codec.unbase64url(assert(Json.string_of(signature["signature"]))))
+  local der = assert(X509.ecdsa_der(raw))
+  local message = assert(onecrl.signed_message(text))
+  assert(X509.check_signature(holder.der, "sha384", message, der), "the snapshot does not verify")
+  assert(not X509.check_signature(holder.der, "sha384", message .. " ", der))
 end
