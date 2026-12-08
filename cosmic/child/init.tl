@@ -4091,7 +4091,8 @@ function Child.start(argv: {string}, opts: Options): (Handle) | (nil, Failure)
 end
 
 --- Each promise and socket family by its name, as spawn takes them.
-local PROMISE_OF <const>: {string:Rules.Promise} = { fork = "fork", jit = "jit", fattr = "fattr", nest = "nest" }
+local PROMISE_OF <const>: {string:Rules.Promise} = { fork = "fork", jit = "jit", fattr = "fattr", nest = "nest",
+  setid = "setid" }
 local SOCKET_OF <const>: {string:Rules.Socket} = { unix = "unix", inet = "inet" }
 
 --- How [`Child.layers`] names the directory `tmp` makes at the start, which

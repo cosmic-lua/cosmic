@@ -10,7 +10,6 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local launcher_cache_fixture = require("build.launcher_cache_fixture")
-local sys = require("cosmic.sys")
 
 --- The program itself, which its tests start through its launcher, and
 --- the host's programs the launcher runs: `sh`, and the `uname`, `id`,
@@ -25,6 +24,8 @@ local sys = require("cosmic.sys")
 --- design (build/artifact_test.tl), and what is checked here is what
 --- that script does, so no start past it will do.
 Test.policy{ profiles = { "cosmic" }, grants = {
+  -- The setgid cases set the bit, which a worker's filter refuses otherwise.
+  { calls = "setid" },
   { path = "/bin/sh", letters = "r" }, { path = "/usr/bin/sh", letters = "r" },
   { path = "/bin/uname", letters = "r" }, { path = "/usr/bin/uname", letters = "r" },
   { path = "/bin/mkdir", letters = "r" }, { path = "/usr/bin/mkdir", letters = "r" },
@@ -123,24 +124,11 @@ local function test_a_leaf_is_judged_by_its_owner_bits(tmp: string)
   assert(not r.ok and r.code == 126 and err:find("owner needs mode 7 or 5", 1, true) ~= nil, err)
 end
 
--- TODO: run the setgid cases here, and delete this skip, once a promise
--- lets a test that declares it set the special bits (core/promises.c's
--- `fattr` refuses them for good); ci/fixtures/launcher_test.tl holds them
--- meanwhile.
-
 --- A leaf made under a setgid parent can carry the bit and a readable
 --- group (2750), and is accepted; one a group can write (2770) is not.
 local function test_a_setgid_leaf_is_judged_without_the_bit(tmp: string)
   relaunch_or_skip()
   local program = assert(Proc.executable())
-  local probe = tmp .. "/probe"
-  assert(Fs.mkdirs(probe))
-  local set, why = Fs.chmod(probe, 0x5e8)
-  if not set then
-    assert(why.errno == sys.EPERM, tostring(why))
-    Test.skip("the worker's filter refuses a mode with a setgid bit: `fattr` never allows one")
-    return
-  end
   local r, err = launch_with_mode(program, tmp, "setgid-group-read", 0x5e8)
   assert(r.ok and r.stdout == "ok\n", err)
   local w, werr = launch_with_mode(program, tmp, "setgid-group-write", 0x5f8)

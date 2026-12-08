@@ -79,14 +79,16 @@ function test_policy.unmet(): string
     "so it cannot map the user a worker under a policy runs as (never root)"
 end
 
---- The promises of a worker: `base_promises`, and `nest` where its module
---- declares `nests`, whose tests build roots of their own.
-local function worker_promises(nests?: boolean): {Sandbox.Promise}
+--- The promises of a worker: `base_promises`, `nest` where its module
+--- declares `nests`, whose tests build roots of their own, and `setid`
+--- where it declares `setid`, whose tests make setuid or setgid files.
+local function worker_promises(nests: boolean, setid: boolean): {Sandbox.Promise}
   local out: mut {Sandbox.Promise} = {}
   for _, promise in ipairs(base_promises) do
     out[#out + 1] = promise
   end
-  if nests == true then out[#out + 1] = "nest" end
+  if nests then out[#out + 1] = "nest" end
+  if setid then out[#out + 1] = "setid" end
   return out
 end
 
@@ -126,7 +128,7 @@ local function shape(effective: test_inputs.Effective): Sandbox.Policy
     grants[#grants + 1] = { profile = "system" }
     grants[#grants + 1] = { profile = "programs" }
   end
-  for _, grant in ipairs(calls_of(worker_promises(effective.nests))) do
+  for _, grant in ipairs(calls_of(worker_promises(effective.nests == true, effective.setid == true))) do
     grants[#grants + 1] = grant
   end
   for _, address in ipairs(loopback) do
@@ -142,7 +144,7 @@ end
 --- a module declares is in its key already, by `effective`.
 --- @return the text
 function test_policy.common(): string
-  return "isolate file\npromises " .. table.concat(worker_promises(false), " ")
+  return "isolate file\npromises " .. table.concat(worker_promises(false, false), " ")
 end
 
 --- The letters a read of the plan at host path `path` is granted: `rx` for

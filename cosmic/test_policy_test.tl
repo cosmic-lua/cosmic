@@ -96,6 +96,7 @@ local SAME: {Same} = {
   { needs = "{ tool = true, system = true }",
     policy = 'Test.policy { profiles = { "system", "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }' },
   { needs = "{ nests = true }", policy = 'Test.policy { grants = { { calls = "nest" } } }' },
+  { needs = "{ setid = true }", policy = 'Test.policy { grants = { { calls = "setid" } } }' },
   { needs = '{ env = { "PATH", "HOME", "PATH" } }', policy = 'Test.policy { env = { "PATH", "HOME", "PATH" } }' },
   { needs = '{ network = { "127.0.0.1", "127.0.0.2" } }',
     policy = 'Test.policy { loopback = { "127.0.0.1", "127.0.0.2" } }' },

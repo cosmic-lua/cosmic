@@ -627,8 +627,10 @@ static const uint32_t madvise_advice[] = {
 
 /* The block of `rule`, entered with a call's arguments in the data.
  * `pid` is the process's own, which a rule about who a call is aimed at
- * compares with. */
-static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum cosmic_arch arch) {
+ * compares with. `setid` lets a mode the open and mknod rules read carry
+ * the setuid and setgid bits. */
+static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum cosmic_arch arch,
+                        bool setid) {
   struct block k = { .b = b, .patch_count = 0 };
   uint32_t denial = RETURN_ERRNO(LINUX_EPERM);
   switch (rule) {
@@ -811,8 +813,11 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
         load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
         mask(&k, O_TRUNC_BIT | O_ACCMODE_BITS);
         test(&k, OP_EQ, O_TRUNC_BIT, JUMP_DENY, JUMP_NEXT);
-        test(&k, OP_EQ, O_TRUNC_BIT | O_ACCMODE_BITS, JUMP_DENY, JUMP_NEXT);
+        test(&k, OP_EQ, O_TRUNC_BIT | O_ACCMODE_BITS, JUMP_DENY,
+             setid ? JUMP_ALLOW : JUMP_NEXT);
       }
+      /* With `setid` the truncating rules are RULE_ALLOW (program_for). */
+      if (setid) break;
       /* A mode is read only where the call creates a file. */
       load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
       test(&k, OP_ANY_SET, O_CREAT_BIT | O_TMPFILE_BIT, JUMP_NEXT, JUMP_ALLOW);
@@ -829,7 +834,7 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
     case RULE_MKNOD2:
     /* A file, a fifo or a socket, and never a device. */
     load(&k, DATA_ARGUMENT(rule == RULE_MKNOD1 ? 1 : 2) + DATA_LOW);
-    test(&k, OP_ANY_SET, SPECIAL_MODE_BITS, JUMP_DENY, JUMP_NEXT);
+    if (!setid) test(&k, OP_ANY_SET, SPECIAL_MODE_BITS, JUMP_DENY, JUMP_NEXT);
     mask(&k, FILE_TYPE_BITS);
     test(&k, OP_EQ, 0, JUMP_ALLOW, JUMP_NEXT);
     test(&k, OP_EQ, TYPE_REGULAR, JUMP_ALLOW, JUMP_NEXT);
@@ -989,6 +994,15 @@ static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
     rules[CALL_open] = RULE_OPEN_TRUNCATE;
     rules[CALL_openat] = RULE_OPENAT_TRUNCATE;
   }
+  bool setid = (promises & COSMIC_PROMISE_SETID) != 0;
+  if (setid) {
+    /* The mode rules read nothing else; open and mknod still check their
+     * flags and file type. */
+    for (int call = 0; call < CALL_COUNT; call++)
+      if (rules[call] == RULE_MODE1 || rules[call] == RULE_MODE2) rules[call] = RULE_ALLOW;
+    if (rules[CALL_open] == RULE_OPEN_TRUNCATE) rules[CALL_open] = RULE_ALLOW;
+    if (rules[CALL_openat] == RULE_OPENAT_TRUNCATE) rules[CALL_openat] = RULE_ALLOW;
+  }
 
   /* The calls this architecture has a number for, in number order. */
   struct entry entries[CALL_COUNT];
@@ -1025,7 +1039,7 @@ static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
   for (int rule = 0; rule < RULE_COUNT; rule++) {
     if (!needed[rule]) continue;
     blocks[rule] = b.length;
-    rule_block(&b, (enum rule)rule, pid, arch);
+    rule_block(&b, (enum rule)rule, pid, arch, setid);
   }
   for (size_t i = 0; i < pending_count; i++)
     b.code[pending[i].at].k = (uint32_t)(blocks[pending[i].rule] - pending[i].at - 1);
@@ -1111,6 +1125,7 @@ unsigned cosmic_promise_named (const char *name) {
   if (strcmp(name, "jit") == 0) return COSMIC_PROMISE_JIT;
   if (strcmp(name, "fattr") == 0) return COSMIC_PROMISE_FATTR;
   if (strcmp(name, "nest") == 0) return COSMIC_PROMISE_NEST;
+  if (strcmp(name, "setid") == 0) return COSMIC_PROMISE_SETID;
   return 0;
 }
 
@@ -1236,7 +1251,7 @@ COSMIC_SYSCALL(promise_filter, 3) {
   for (lua_Integer i = 1; i <= listed; i++) {
     lua_rawgeti(L, 1, i);
     unsigned bit = lua_type(L, -1) == LUA_TSTRING ? cosmic_promise_named(lua_tostring(L, -1)) : 0;
-    if (bit == 0) return luaL_argerror(L, 1, "a promise is \"fork\", \"jit\", \"fattr\" or \"nest\"");
+    if (bit == 0) return luaL_argerror(L, 1, "a promise is \"fork\", \"jit\", \"fattr\", \"nest\" or \"setid\"");
     promises |= bit;
     lua_pop(L, 1);
   }

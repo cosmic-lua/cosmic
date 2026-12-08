@@ -32,12 +32,16 @@ local record rules
   --- threads, the descriptors it was handed, the files its grants allow,
   --- running programs): `fork` starts processes, `jit` maps executable
   --- memory that is no file's, `fattr` changes a file's mode, times,
-  --- owner and attributes, `nest` builds a sandbox of its own.
+  --- owner and attributes, `nest` builds a sandbox of its own, `setid`
+  --- gives a file the setuid or setgid bit where a call that sets a mode
+  --- is allowed already (creating a file, and with `fattr` changing a
+  --- mode): without it the filter refuses those bits on Linux.
   enum Promise
     "fork"
     "jit"
     "fattr"
     "nest"
+    "setid"
   end
 
   --- One path a program may reach, and how: a [`rules.Grant`] that names a `path`.
@@ -384,7 +388,7 @@ local PROFILES <const>: {string} = { "proc", "programs", "system" }
 local NO_COSMIC <const> = "there is no profile \"cosmic\": a start of this program runs its core with no grant, " ..
   "as it runs any program with what it needs to start; a program that runs this program again grants its file by name"
 
-local PROMISES <const>: {string} = { "fattr", "fork", "jit", "nest" }
+local PROMISES <const>: {string} = { "fattr", "fork", "jit", "nest", "setid" }
 
 local function listed(name: string, names: {string}): boolean
   for _, known in ipairs(names) do

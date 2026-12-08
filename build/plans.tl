@@ -86,6 +86,8 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
       one.lua = true
     elseif field == "nests" then
       one.nests = true
+    elseif field == "setid" then
+      one.setid = true
     elseif field == "noexec" then
       one.noexec = true
     elseif field == "store" then

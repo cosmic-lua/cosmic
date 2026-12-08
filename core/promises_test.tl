@@ -558,6 +558,28 @@ local function test_a_file_is_never_made_setuid_or_setgid()
   })
 end
 
+local function test_setid_lets_a_mode_carry_setuid_and_setgid()
+  local made = {
+    call("openat", "allow", -100, 0, O_CREAT | 1, 0x9ed), call("openat", "allow", -100, 0, O_CREAT, 0x4ed),
+    call("open", "allow", 0, O_CREAT, 0x4ed), call("creat", "allow", 0, 0xded),
+    call("mkdir", "allow", 0, 0x9ed), call("mkdirat", "allow", -100, 0, 0x5ed),
+    call("mknod", "allow", 0, 0x1000 | 0x4ed), call("mknodat", "allow", -100, 0, 0x8000 | 0xded),
+    -- Only the bits: a device, and O_TRUNC that writes nothing, stay refused.
+    call("mknod", "EPERM", 0, 0x2000 | 0x4ed), call("mknodat", "EPERM", -100, 0, 0x6000 | 0x1a4),
+    call("openat", "EPERM", -100, 0, O_TRUNC), call("open", "EPERM", 0, O_TRUNC | 3),
+    -- chmod is still `fattr`'s.
+    call("chmod", "EPERM", 0, 0x9ed), call("fchmod", "EPERM", 3, 0x1a4),
+  }
+  holds_on_both({ "setid" }, made)
+  holds_on_both({ "setid" }, { call("openat", "allow", -100, 0, O_CREAT | O_TRUNC, 0x9ed) },
+    { truncate_held = true })
+  holds_on_both({ "fattr", "setid" }, {
+    call("chmod", "allow", 0, 0x9ed), call("fchmod", "allow", 3, 0x4ed),
+    call("fchmodat", "allow", -100, 0, 0xded), call("fchmodat2", "allow", -100, 0, 0x4ed),
+  })
+  holds_on_both({ "setid" }, never())
+end
+
 --- The namespaces `nest` lets a program make: user, mount, pid, IPC and network.
 local NEST_NAMESPACES: {integer} = { 0x00020000, 0x08000000, 0x10000000, 0x20000000, 0x40000000 }
 --- And those it never does: cgroup, UTS, and unshare's time namespace.

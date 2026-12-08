@@ -65,6 +65,9 @@ local record test_inputs
     --- Whether its worker is left unheld by Landlock, so a process it
     --- starts may have a root of its own ([`cosmic.test`]'s `nests`).
     mut nests?: boolean
+    --- Whether its worker's filter lets a mode carry the setuid or setgid
+    --- bit ([`cosmic.test`]'s `setid`).
+    mut setid?: boolean
     mut noexec?: boolean
     --- Whether this run proved private noexec scratch usable by this
     --- worker's identity, and why not when requested but unavailable.
@@ -386,6 +389,7 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
     out.tool, out.store = declared.tool, declared.store
     out.lua = declared.lua == true
     out.nests = declared.nests == true
+    out.setid = declared.setid == true
     out.noexec = declared.noexec == true
     out.system = declared.system == true
     out.cpu_features = declared.cpu_features == true
@@ -532,6 +536,7 @@ function test_inputs.canonical(maybe: PolicyRules.Declared?): string
   if declared.tool then lines[#lines + 1] = "tool true" end
   if declared.lua then lines[#lines + 1] = "lua true" end
   if declared.nests then lines[#lines + 1] = "nests true" end
+  if declared.setid == true then lines[#lines + 1] = "setid true" end
   if declared.noexec then lines[#lines + 1] = "noexec true" end
   if declared.store then lines[#lines + 1] = "store true" end
   if declared.system then lines[#lines + 1] = "system true" end
@@ -555,6 +560,7 @@ function test_inputs.as_declared(needs: inputs.Needs?): PolicyRules.Declared?
     env = needs.env or {}, network = needs.network or {},
     tool = needs.tool == true, lua = needs.lua == true,
     nests = needs.nests == true,
+    setid = needs.setid == true,
     noexec = needs.noexec == true,
     store = needs.store == true, system = needs.system == true,
     cpu_features = needs.cpu_features == true, store_text = needs.store_text == true,
