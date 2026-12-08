@@ -399,8 +399,8 @@ local RUN <const> = "tree-run"
 --- begun, and the salt of its keys; nil where it cannot be had, and each check then runs. A check reads the projection,
 --- the database a release binary carries of it, and `help` alone, so its lines are a function of the projection's
 --- signature (`meta`'s `projected`, which the writer writes again under no other), `help`, and the code that checks:
---- the import closure of this module in the projection ([`check_memo.closure_salt`]) and the running core
---- ([`tree_checks.core_digest`]), whose declarations the checks read the stdlib's against.
+--- the running tool's bytecode of this module's import closure and its core ([`check_memo.salt`]), which may be
+--- other than the tree's.
 local record RunMemo
   db: Sqlite.Handle
   salt: string
@@ -410,15 +410,13 @@ local function run_memo(root: string, db: Build, help?: {string: string}): RunMe
   local signed, _ = db:one("SELECT value FROM meta WHERE key = 'projected'")
   local projected = if signed ~= nil then signed:as_text(1) or "" else "" end
   if projected == "" then return nil end
-  local code, _ = check_memo.closure_salt(db, { "build.tree_checks" }, "tree run 1")
-  local core, _ = tree_checked.core_digest()
-  if code == nil or core == nil then return nil end
+  local code = check_memo.salt(root, { "build/tree_checks/init.tl" }, "tree run 1")
   local verbs: mut {string} = {}
   for verb in pairs(help) do
     verbs[#verbs + 1] = verb
   end
   table.sort(verbs)
-  local parts: mut {string} = { code, core, projected }
+  local parts: mut {string} = { code, projected }
   for _, verb in ipairs(verbs) do
     parts[#parts + 1] = verb .. "\0" .. (help[verb] or "")
   end
@@ -465,8 +463,9 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
       local text = check_memo.get(memo, RUN, check_memo.key(kept.salt, RUN, check.name))
       if text ~= nil then
         local said: mut {string} = {}
+        -- Each line is kept behind a mark, so that a blank one is a row of its own.
         for _, fields in ipairs(check_memo.decode(text)) do
-          said[#said + 1] = fields[1] or ""
+          said[#said + 1] = (fields[1] or ""):sub(2)
         end
         lines[check.name] = said
         count = count + 1
@@ -476,7 +475,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     run_held = { lines = lines, found = function(name: string, found: {string})
       local rows: mut {{string}} = {}
       for _, line in ipairs(found) do
-        rows[#rows + 1] = { line }
+        rows[#rows + 1] = { "L" .. line }
       end
       check_memo.put(memo, RUN, check_memo.key(kept.salt, RUN, name), check_memo.encode(rows))
     end }
