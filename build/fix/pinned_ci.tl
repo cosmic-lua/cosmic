@@ -16,7 +16,9 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local clock = require("build.clock")
+local paths = require("build.paths")
 local plural = require("build.plural")
+local sys = require("cosmic.sys")
 
 local record PinnedCi
   --- The checks started, each with what it is called in a finding.
@@ -25,6 +27,11 @@ local record PinnedCi
     handles: mut {Child.Handle}
     --- A check that could not start, in words: a finding.
     refused: mut {string}
+    --- The lock on the checkout's own stage, held until the check ends, or nil.
+    mut lock?: integer
+    --- A stage of this run's own and the release's build directory for it, both removed when the check ends, or nil.
+    mut scratch?: string
+    mut scratch_build?: string
   end
 end
 
@@ -64,10 +71,31 @@ local function pinned_base(env: {string:string}): string?
   return base
 end
 
---- The stage of `root`'s `ci/` beneath `base`: a directory of its own for each checkout, at the same path each run, since
---- the release keys its build directory by its project's path. Made afresh: `ci/` copied there, all but an `o/`.
-local function staged(root: string, base: string): (string) | (nil, string)
+--- Where `root`'s `ci/` is staged beneath `base`: a directory of its own for each checkout, at the same path each run, since
+--- the release keys its build directory by its project's path, so a run there builds on the last one's. Two runs of
+--- `fix` in one checkout at once would each remove that stage under the other, so the stage's lock file, `.lock`
+--- beside it, is held until the check ends: a run that finds it held stages in a fresh directory of its own, whose
+--- build starts cold, and removes it when its check ends. The lock fd and that directory go in `started`.
+function PinnedCi.stage_of(root: string, base: string, started: PinnedCi.Started): (string) | (nil, string)
   local stage = base .. "/stage-" .. Hash.hex_sha256(root):sub(1, 16)
+  local fd, open_why = sys.open(stage .. ".lock", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
+  if fd == nil then return nil, stage .. ".lock: " .. tostring(open_why) end
+  local locked, _ = sys.flock(fd, "exclusive", 0)
+  if locked then
+    started.lock = fd
+    return stage
+  end
+  local _, _ = sys.close(fd)
+  local scratch, made_why = sys.mkdtemp(stage .. ".XXXXXX")
+  if scratch == nil then return nil, stage .. ".XXXXXX: " .. tostring(made_why) end
+  started.scratch = scratch
+  local build, _ = paths.directory(scratch, { COSMIC_BUILD_HOME = base })
+  started.scratch_build = build
+  return scratch
+end
+
+--- Stages `root`'s `ci/` at `stage`, made afresh: `ci/` copied there, all but an `o/`.
+local function staged(root: string, stage: string): (string) | (nil, string)
   local removed, remove_trouble = Fs.remove_tree(stage)
   if not removed then return nil, tostring(remove_trouble) end
   local made, make_trouble = Fs.mkdirs(stage .. "/ci", 448)
@@ -98,7 +126,9 @@ function PinnedCi.start(root: string): PinnedCi.Started
     return started
   end
   env["COSMIC_BUILD_HOME"] = base
-  local stage, stage_trouble = staged(root, base)
+  local place, place_trouble = PinnedCi.stage_of(root, base, started)
+  local stage, stage_trouble: string?, string? = nil, place_trouble
+  if place ~= nil then stage, stage_trouble = staged(root, place) end
   if stage == nil then
     local refusal = "ci/: could not stage ci/ for " .. name .. ": " .. tostring(stage_trouble)
     started.refused[#started.refused + 1] = refusal
@@ -177,6 +207,11 @@ function PinnedCi.finish(started: PinnedCi.Started): {string}, {string}
         table.concat(lines, "\n  ")
     end
   end
+  local lock, scratch, scratch_build = started.lock, started.scratch, started.scratch_build
+  if lock ~= nil then local _, _ = sys.close(lock) end
+  if scratch ~= nil then local _, _ = Fs.remove_tree(scratch) end
+  if scratch_build ~= nil then local _, _ = Fs.remove_tree(scratch_build) end
+  started.lock, started.scratch, started.scratch_build = nil, nil, nil
   passed[#passed + 1] = "fix: ci/ checked on the pinned release, staged as CI runs it, " ..
     "beside the tree's checks: the run waited " .. clock.took(waiting) .. " for it after its own"
   return findings, passed
