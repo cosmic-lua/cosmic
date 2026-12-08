@@ -348,6 +348,26 @@ local function test_loaders_follows_macos_sh_to_the_shell_it_runs()
   assert(files[1] == "/bin/sh" and files[2] == variant, table.concat(files, " "))
 end
 
+--- An xcrun shim of macOS's /usr/bin (git here) cannot run on the files a
+--- start grants: loaders fails, naming the tool it runs in the developer
+--- directory, DEVELOPER_DIR's where the environment gives one. A program
+--- of /usr/bin that is no shim is its own start.
+local function test_loaders_refuses_an_xcrun_shim_naming_its_tool(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  if sys.stat("/usr/bin/git") == nil then Test.skip("this host has no /usr/bin/git") end
+  local none, why = Sandbox.loaders("/usr/bin/git")
+  assert(none == nil and tostring(why):find("/usr/bin/git is an xcrun shim", 1, true) ~= nil, tostring(why))
+  assert(Fs.mkdirs(tmp .. "/dev/usr/bin"))
+  assert(Fs.write(tmp .. "/dev/usr/bin/git", ""))
+  local tool = assert(sys.realpath(tmp .. "/dev/usr/bin/git"))
+  local _, given = Sandbox.loaders("/usr/bin/git", nil, { DEVELOPER_DIR = tmp .. "/dev", PATH = "/usr/bin:/bin" })
+  assert(tostring(given):find("start the tool it runs, " .. tool .. ", instead", 1, true), tostring(given))
+  local _, missing = Sandbox.loaders("/usr/bin/git", nil, { DEVELOPER_DIR = tmp .. "/nowhere", PATH = "/usr/bin:/bin" })
+  assert(tostring(missing):find("no tool named git was found", 1, true), tostring(missing))
+  local files = assert(Sandbox.loaders("/usr/bin/true"))
+  assert(#files == 1 and files[1] == "/usr/bin/true", table.concat(files, " "))
+end
+
 local function test_loaders_names_a_static_program_alone(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
   local files = assert(Sandbox.loaders(probe))

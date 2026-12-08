@@ -11,6 +11,8 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local build_paths = require("build.paths")
+local Net = require("cosmic.net")
+local sys = require("cosmic.sys")
 local Proc = require("cosmic.proc")
 -- The child loads these from the store; cosmic.csv, which only the child below requires, in its body and after the
 -- restriction, is in the closure all the same.
@@ -103,6 +105,38 @@ say("other", reads(%q))
   assert(said.lines["restrict"] == "true ", said.raw)
   assert(said.lines["granted"] == "alpha", said.raw)
   assert(said.lines["other"] == "denied: " .. DENIED, said.raw)
+end
+
+--- A `u` grant lets the restricted process connect to the socket it names,
+--- and to no other socket.
+--- The sockets are in a directory of /private/tmp: a test's own under
+--- /private/var/folders can pass the 103 bytes a socket's path may take.
+local function test_a_u_grant_connects_to_its_socket_and_no_other()
+  SeatbeltFixture.macos_only("a process")
+  local real = assert(sys.mkdtemp("/private/tmp/u-grant-XXXXXX"))
+  local granted = assert(Net.listen(Net.unix(real .. "/a.sock"), { timeout_ns = Clock.seconds(1) }))
+  local other = assert(Net.listen(Net.unix(real .. "/b.sock"), { timeout_ns = Clock.seconds(1) }))
+  local linked = real:sub(9)
+  local said = in_child(string.format([[
+local Net = require("cosmic.net")
+local function reach(path: string): string
+  local conn, why = Net.connect(Net.unix(path))
+  if conn == nil then return "refused: " .. tostring(why) end
+  local _, _ = conn:close()
+  return "connected"
+end
+do local ok, trouble = Sandbox.restrict({ grants = { { path = %q, letters = "u" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
+say("granted", reach(%q))
+say("linked", reach(%q))
+say("other", reach(%q))
+]], real .. "/a.sock", real .. "/a.sock", linked .. "/a.sock", real .. "/b.sock"))
+  assert(granted:close())
+  assert(other:close())
+  assert(Fs.remove_tree(real))
+  assert(said.lines["restrict"] == "true ", said.raw)
+  assert(said.lines["granted"] == "connected", said.raw)
+  assert(said.lines["linked"] == "connected", said.raw)
+  assert(assert(said.lines["other"]):find("^refused: ") ~= nil and assert(said.lines["other"]):find(DENIED, 1, true) ~= nil, said.raw)
 end
 
 --- The child of the test below: restricted, it loads a module from the store, which it had not loaded before. A module of
