@@ -73,6 +73,9 @@ local record X509
     extensions: {Extension}
     --- Whether its basicConstraints say it is a CA.
     ca: boolean
+    --- Its public key's kind: "p256", "p384" or "p521" for ECDSA on
+    --- that curve, "ed25519", "rsa", or "other".
+    key: string
   end
 
   --- What [`X509.verify`] takes.
@@ -166,15 +169,20 @@ function X509.pem_chain(text: string): ({string}) | (nil, Failure)
 end
 
 --- The dotted form of the OBJECT IDENTIFIER whose content is `content`,
---- or nil where it is not one.
+--- or nil where it is not one. An identifier with an arc past 2^56
+--- (a 2.25 UUID, say) is spelled "x" and its content's hex instead,
+--- which no dotted form equals: such a one is never one asked about.
 local function dotted(content: string): string?
   if #content == 0 then return nil end
+  local valid = (content:byte(#content) or 0x80) & 0x80 == 0 and content:find("[\0-\127]\128") == nil and
+    content:byte(1) ~= 0x80
+  if not valid then return nil end
   local arcs: mut {string} = {}
   local arc = 0
   for i = 1, #content do
     local byte = assert(content:byte(i))
     if arc == 0 and byte == 0x80 then return nil end
-    if arc > (math.maxinteger >> 7) then return nil end
+    if arc > (math.maxinteger >> 7) then return "x" .. Codec.hex(content) end
     arc = (arc << 7) | (byte & 0x7f)
     if byte & 0x80 == 0 then
       if #arcs == 0 then
@@ -233,6 +241,26 @@ local function extensions_of(content: string): {X509.Extension}?
   return found
 end
 
+--- The kind of key, as [`X509.Certificate`]'s `key` names it, of the
+--- SubjectPublicKeyInfo whose content is `content`.
+local CURVES <const>: {string: string} = {
+  ["1.2.840.10045.3.1.7"] = "p256", ["1.3.132.0.34"] = "p384", ["1.3.132.0.35"] = "p521",
+}
+local function key_kind(content: string): string
+  local parts = Der.elements(content)
+  local algorithm = if parts == nil then nil else parts[1] end
+  local ids = if algorithm ~= nil and algorithm.tag == 0x30 then Der.elements(algorithm.content) else nil end
+  local oid = if ids == nil then nil else ids[1] end
+  local param = if ids == nil then nil else ids[2] end
+  local name = if oid ~= nil and oid.tag == 0x06 then dotted(oid.content) else nil end
+  if name == "1.3.101.112" then return "ed25519" end
+  if name == "1.2.840.113549.1.1.1" then return "rsa" end
+  if name == "1.2.840.10045.2.1" and param ~= nil and param.tag == 0x06 then
+    return CURVES[dotted(param.content) or ""] or "other"
+  end
+  return "other"
+end
+
 --- Whether the basicConstraints value `value` says cA.
 local function says_ca(value: string): boolean
   local parts = Der.sequence_of(value)
@@ -271,10 +299,17 @@ function X509.read(der: string): (X509.Certificate) | (nil, Failure)
   local subject = fields[at + 4]
   local names = if subject ~= nil and subject.tag == 0x30 then attributes(subject.content) else nil end
   if names == nil then return nil, Failure.new("x509: the subject is not a Name") end
+  local spki = fields[at + 5]
+  if spki == nil or spki.tag ~= 0x30 then
+    return nil, Failure.new("x509: no SubjectPublicKeyInfo")
+  end
   local extensions: {X509.Extension} = {}
+  local seen_extensions = false
   for i = at + 6, #fields do
     local field = assert(fields[i])
     if field.tag == 0xa3 then
+      if seen_extensions then return nil, Failure.new("x509: the extensions are given twice") end
+      seen_extensions = true
       local inner = Der.read(field.content, 1)
       local found = if inner ~= nil and inner.tag == 0x30 then extensions_of(inner.content) else nil end
       if found == nil then
@@ -284,10 +319,16 @@ function X509.read(der: string): (X509.Certificate) | (nil, Failure)
     end
   end
   local ca = false
+  local oids: mut {string: boolean} = {}
   for _, extension in ipairs(extensions) do
+    -- RFC 5280 section 4.2: one instance of an extension at most.
+    if oids[extension.oid] == true then
+      return nil, Failure.new("x509: the extension " .. extension.oid .. " is given twice")
+    end
+    oids[extension.oid] = true
     if extension.oid == "2.5.29.19" then ca = says_ca(extension.value) end
   end
-  return { version = version, subject = names, extensions = extensions, ca = ca }
+  return { version = version, subject = names, extensions = extensions, ca = ca, key = key_kind(spki.content) }
 end
 
 return X509

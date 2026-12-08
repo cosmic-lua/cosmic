@@ -165,7 +165,9 @@ local record Webauthn
     --- must chain to, for an app that admits only authenticators of
     --- makers it trusts (from the FIDO Metadata Service, say). When
     --- nil, a chain is checked for its form and signature alone, and a
-    --- self-attestation is taken as before.
+    --- self-attestation is taken as before. A chain must be valid now:
+    --- an authenticator's certificate cannot be renewed, so a maker's
+    --- expired one refuses its authenticators. 1 to 4096 roots.
     attestation_anchors?: {string}
   end
 
@@ -491,9 +493,19 @@ local function checks(key: Jose.Jwk, alg: integer, message: string, signature: s
   return key.public:verify(message, signature)
 end
 
---- The digest each COSE algorithm an attestation certificate's key may
---- sign with is over, as [`X509.check_signature`] takes it.
-local X5C_DIGESTS: {integer: X509.Digest} = { [-7] = "sha256", [-8] = "none", [-257] = "sha256" }
+--- How each COSE algorithm an attestation certificate may sign with is
+--- checked: the kind of key the certificate must hold (as
+--- [`X509.Certificate`] names it) and the digest
+--- [`X509.check_signature`] takes.
+local record X5cAlg
+  key: string
+  digest: X509.Digest
+end
+local X5C_ALGS: {integer: X5cAlg} = {
+  [-7] = { key = "p256", digest = "sha256" }, [-35] = { key = "p384", digest = "sha384" },
+  [-36] = { key = "p521", digest = "sha512" }, [-8] = { key = "ed25519", digest = "none" },
+  [-257] = { key = "rsa", digest = "sha256" },
+}
 
 --- The most certificates an `x5c` may hold.
 local X5C_MAX <const> = 8
@@ -512,8 +524,10 @@ end
 local function attestation_form(cert: X509.Certificate, aaguid: string): string?
   if cert.version ~= 3 then return "is not X.509 v3" end
   -- C, O, OU "Authenticator Attestation" and CN.
-  for _, oid in ipairs({ "2.5.4.6", "2.5.4.10", "2.5.4.3" }) do
-    if subject_value(cert, oid) == nil then return "lacks a subject C, O or CN" end
+  local country, organization, common = subject_value(cert, "2.5.4.6"), subject_value(cert, "2.5.4.10"),
+    subject_value(cert, "2.5.4.3")
+  if country == nil or #country ~= 2 or organization == nil or organization == "" or common == nil or common == "" then
+    return "lacks a subject C of two letters, an O or a CN"
   end
   if subject_value(cert, "2.5.4.11") ~= "Authenticator Attestation" then
     return "has no subject OU of \"Authenticator Attestation\""
@@ -548,13 +562,17 @@ local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, h
     chain[#chain + 1] = assert(item.bytes)
   end
   local sig_alg, sig = Cbor.get(statement, "alg"), Cbor.get(statement, "sig")
-  local digest = if sig_alg == nil or sig_alg.integer == nil then nil else X5C_DIGESTS[assert(sig_alg.integer)] end
-  if digest == nil or sig == nil or sig.kind ~= "bytes" then
-    return "the packed attestation is not signed with ES256, EdDSA or RS256"
+  local how = if sig_alg == nil or sig_alg.integer == nil then nil else X5C_ALGS[assert(sig_alg.integer)] end
+  if how == nil or sig == nil or sig.kind ~= "bytes" then
+    return "the packed attestation is not signed with ES256, ES384, ES512, EdDSA or RS256"
   end
   local leaf = assert(chain[1])
   local cert, unreadable = X509.read(leaf)
   if cert == nil then return "the attestation certificate: " .. unreadable.message end
+  if cert.key ~= how.key then
+    return "the attestation certificate's key is not one its alg signs with"
+  end
+  local digest = how.digest
   local wrong = attestation_form(cert, aaguid)
   if wrong ~= nil then return "the attestation certificate " .. wrong end
   if not X509.check_signature(leaf, digest, data .. hash, assert(sig.bytes)) then
@@ -593,6 +611,10 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
                                       expected: Webauthn.Expected): Webauthn.Credential?, string
   if #user_handle == 0 or #user_handle > 64 then
     error("webauthn: user_handle is 1 to 64 bytes", 2)
+  end
+  local anchors_named = expected.attestation_anchors
+  if anchors_named ~= nil and (#anchors_named == 0 or #anchors_named > 4096) then
+    error("webauthn: attestation_anchors names 1 to 4096 roots", 2)
   end
   local a, why = answer_of(answer)
   if a == nil then return nil, why end

@@ -304,7 +304,7 @@ local function test_an_attestation_certificate_not_of_the_form_asked_is_refused(
     local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
     assert(credential == nil and why:find(says, 1, true) ~= nil, says .. ": " .. tostring(why))
   end
-  refused(attestation(x509_fixture.name({ { "2.5.4.3", "Maker Key 1" } })), "lacks a subject C, O or CN")
+  refused(attestation(x509_fixture.name({ { "2.5.4.3", "Maker Key 1" } })), "lacks a subject C of two letters")
   refused(attestation(x509_fixture.name({ { "2.5.4.6", "US" }, { "2.5.4.10", "Maker" }, { "2.5.4.11", "Other" },
     { "2.5.4.3", "Maker Key 1" } })), "no subject OU")
   refused(attestation(nil, nil, true), "is a CA's")
@@ -607,4 +607,55 @@ local function test_empty_expectations_raise()
   local answer = login(key, "x")
   Test.raises(function() Webauthn.verify_authentication(answer, credential, expected("")) end, "must not be empty")
   Test.raises(function() Webauthn.verify_registration(registration(key, "c"), "", expected("c")) end, "user_handle")
+end
+
+local function test_an_attestation_alg_must_be_its_certificates_key()
+  local key = key_new(-7)
+  local challenge = Webauthn.challenge()
+  local made = attestation()
+  local data = head_of({}, key.count, 0x45 | 0x08 | 0x10) .. ("\0"):rep(16) .. string.pack(">I2", #key.id) .. key.id ..
+    cose(key)
+  local cd = client_data("webauthn.create", challenge, {})
+  -- A P-256 certificate's signature, said to be RS256 or EdDSA.
+  for _, alg in ipairs({ -257, -8, -35 }) do
+    local statement = Cbor.map({
+      { Cbor.text("alg"), Cbor.integer(alg) },
+      { Cbor.text("sig"), Cbor.bytes(x509_fixture.signature(made.leaf.key, data .. Hash.sha256(cd))) },
+      { Cbor.text("x5c"), Cbor.array({ Cbor.bytes(made.leaf.der) }) },
+    })
+    local answer = registration(key, challenge, { fmt = "packed", statement = statement, data = data })
+    local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
+    assert(credential == nil and why:find("key is not one its alg signs with", 1, true) ~= nil, tostring(alg) .. ": " .. why)
+  end
+end
+
+local function test_an_x5c_that_is_no_list_of_one_to_eight_certificates_is_refused()
+  local key = key_new(-7)
+  local challenge = Webauthn.challenge()
+  local made = attestation()
+  local many: mut {string} = {}
+  for _ = 1, 9 do
+    many[#many + 1] = made.leaf.der
+  end
+  local answer = registration(key, challenge, { fmt = "packed", attest = made.leaf, x5c = many })
+  local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
+  assert(credential == nil and why:find("not 1 to 8 certificates", 1, true) ~= nil, why)
+  local statement = Cbor.map({
+    { Cbor.text("alg"), Cbor.integer(-7) }, { Cbor.text("sig"), Cbor.bytes("x") },
+    { Cbor.text("x5c"), Cbor.bytes(made.leaf.der) },
+  })
+  local flat, said = Webauthn.verify_registration(registration(key, challenge, { fmt = "packed", statement = statement }),
+    HANDLE, expected(challenge))
+  assert(flat == nil and said:find("not 1 to 8 certificates", 1, true) ~= nil, said)
+end
+
+local function test_no_attestation_anchors_or_too_many_raise()
+  local key = key_new(-7)
+  local challenge = Webauthn.challenge()
+  local answer = registration(key, challenge)
+  local empty: Webauthn.Expected = { challenge = challenge, origin = ORIGIN, rp_id = RP, attestation_anchors = {} }
+  local ok, why = pcall(function()
+    local _, _ = Webauthn.verify_registration(answer, HANDLE, empty)
+  end)
+  assert(not ok and tostring(why):find("attestation_anchors names 1 to 4096 roots", 1, true) ~= nil, tostring(why))
 end

@@ -301,3 +301,28 @@ local function test_read_refuses_what_is_no_certificate()
     assert(cert == nil and tostring(why):find("x509: not an X.509 certificate", 1, true) ~= nil, tostring(why))
   end
 end
+
+local function test_read_names_the_key_kind_and_reads_past_a_huge_arc()
+  local made = x509_fixture.chain()
+  assert(assert(X509.read(made.leaf.der)).key == "p256")
+  assert(assert(X509.read(der_of(P384_LEAF))).key == "p384")
+  local ed = x509_fixture.issue({ name = "ed", serial = 8, issuer = made.middle, key = Key.generate("ed25519") })
+  assert(assert(X509.read(ed.der)).key == "ed25519")
+  -- A 2.25 UUID arc, past 2^56, in an extension.
+  local uuid = Der.element(0x06, "\x69\x83\xf0\x9d\xa7\xeb\xcf\xde\xe0\xc7\xa1\xa7\xb2\xc0\x94\x8c\xc8\xf9\xd7\x76")
+  local huge = Der.sequence(uuid, Der.element(0x01, "\xff"), Der.element(0x04, "\5\0"))
+  local odd = x509_fixture.issue({ name = "odd", serial = 9, extensions = { huge } })
+  local cert = assert(X509.read(odd.der))
+  local last = assert(cert.extensions[#cert.extensions])
+  assert(last.oid:sub(1, 1) == "x" and last.critical, last.oid)
+end
+
+local function test_read_refuses_an_extension_given_twice()
+  local twice = x509_fixture.issue({ name = "twice", serial = 10, extensions = {
+    x509_fixture.extension("2.5.29.15", true, "\3\2\7\128"), x509_fixture.extension("2.5.29.15", true, "\3\2\7\128"),
+  } })
+  local cert, why = X509.read(twice.der)
+  -- AWS-LC refuses it first, or the reading does.
+  assert(cert == nil and (tostring(why):find("given twice", 1, true) ~= nil or
+    tostring(why):find("not an X.509 certificate", 1, true) ~= nil), tostring(why))
+end
