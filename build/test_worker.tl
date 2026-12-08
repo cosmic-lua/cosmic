@@ -410,8 +410,9 @@ end
 --- `checks`), with the check's spec and the values crossing it: a string of
 --- fields joined by ";", the kind of boundary ("p" parameters, "r" return
 --- values, "f" a record field written), the place, the name (of the
---- function, or the field), and for each value its
---- label and the kinds its declared type admits, joined by "|" (`type`'s
+--- function, or the field), and for each value the kinds its declared type
+--- admits (after the parameter's name and "=" for "p"; "-" for a value not
+--- checked), joined by "|" (`type`'s
 --- names, and "integer" for a number that `math.type` says is one). The
 --- hook returns the values (the first, for a field) and records a value of
 --- another kind: "absent" for a return value the `return` gave none of,

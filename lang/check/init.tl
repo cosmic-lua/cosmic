@@ -214,7 +214,7 @@ local record Check
     narrowed: {Narrowed}
     --- The typed boundaries the program declares, in source order ([`Check.Boundary`]): the parameters of every function
     --- whose body was checked, bar the variadic one, a `self`, one whose type is `any`, and one with no type written (a function
-    --- literal that takes its parameters' types from where it is passed).
+    --- literal that takes its parameters' types from where it is passed), and the values a `return` of a declared list gives.
     boundaries: {Boundary}
     --- The type of each expression that was typed, by the id of its node (empty where the check was asked not to keep them,
     --- `typed` false; kept by default): the type report the readers of the build take ([`build.driver`]). A name, a
