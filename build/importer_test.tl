@@ -2162,8 +2162,9 @@ local function test_the_compiler_modules_are_closed_under_require()
       "whole build before any key is looked up, and stores nothing",
     ["build.pipeline"] = "the compile with the new checker, keyed by the code that reads it " ..
       "(`code_identity.coded`) and not by the compiler's identity, which a default run keeps",
-    ["build.code_walk"] = "names which modules the identities of the code that reads hash, and which a test's store keeps",
-    ["build.code_text"] = "names a module by its code text, for the identities and the analyzer's name, and stores nothing",
+    ["build.code_walk"] = "names which modules the identities of the code that reads hash and hashes them by code text, " ..
+      "and which a test's store keeps",
+    ["build.code_hash"] = "hashes the modules of each walk of the code that reads by code text, and stores nothing",
     ["build.code_identity"] = "hashes the code that reads into every compile's key (`code_identity.coded`), and is a root " ..
       "of what it hashes (`CodeWalk.roots_of`), not of the compiler's identity",
     ["build.error_catalog"] = "writes the catalog of the checker's codes, held in every compile's key by the code that reads " ..

@@ -6,11 +6,8 @@
 --- `links_finder`). Each is a walk from roots over `require`, defined here once, so that the identities and the writer
 --- of a test's pure store ([`build.closure_store`]) reach the same modules: the pure store keeps the source of exactly the
 --- walks a test's closure declares it reads (it requires [`build.reads.pipeline`], `analyzer`, `receivers` or `links`).
-
--- TODO: hash the code text ([`build.code_text`]) of each module of a walk, not its source, in build.importer's
--- `receivers_identity` and build.work's `links_finder`, as build.code_identity's `identity` and build.importer's
--- `analyzer_named` do, so that a comment in a module of those walks moves no key either; the pure store would then keep
--- the code text in place of the source.
+--- Each identity hashes the modules of its walk one way, [`build.code_hash`]'s `identity`: by name and code text, so
+--- that a comment or layout in any of them moves no key.
 
 local record Walks
   --- The walk of the checker's readers, from [`build.pipeline`].

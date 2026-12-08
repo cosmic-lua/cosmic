@@ -8,6 +8,7 @@ local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local analysis_schema = require("build.analysis_schema")
 local bind = require("build.bind")
+local CodeHash = require("build.code_hash")
 local CodeWalk = require("build.code_walk")
 local tree = require("build.tree")
 local type work_schema = require("build.work_schema")
@@ -395,7 +396,7 @@ local function seed_code_hash(db: Database, bytes: string, path: string): string
     local row = if rows ~= nil then rows[1] else nil end
     if row ~= nil then return row:text(1) end
   end
-  local made = Hash.hex_sha256(require("build.code_text").of(bytes, path))
+  local made = CodeHash.text_hash(bytes, path)
   if by ~= nil then
     -- A cache: a database opened to be read keeps none and loses nothing.
     local _, _ = db:run("INSERT OR REPLACE INTO code_hashes (source_hash, by, code_hash) VALUES (?1, ?2, ?3)",
@@ -611,7 +612,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
       local sources = assert(db:rows("SELECT source FROM inputs WHERE source_hash = ?1 LIMIT 1",
         { text(source_hash) }))
       local source = assert(sources[1], "an input's source_hash names its source"):text(1)
-      code_hash = Hash.hex_sha256(require("build.code_text").of(source, file))
+      code_hash = CodeHash.text_hash(source, file)
       found[source_hash] = code_hash
       missed = true
     end

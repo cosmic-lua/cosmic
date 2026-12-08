@@ -4,6 +4,7 @@
 --- checker's hundred modules.
 
 local AnalysisSchema = require("build.analysis_schema")
+local CodeHash = require("build.code_hash")
 local CodeWalk = require("build.code_walk")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
@@ -46,17 +47,10 @@ local function identity(reader: Reader): string
     return reader.requires(name), ""
   end)
   assert(names, trouble)
-  -- Required here: a run whose compiles a cache holds takes the identity from the binary's stamps, and loads no lexer.
-  local code_text = require("build.code_text")
-  local parts: mut {string} = {}
-  for _, name in ipairs(names) do
-    local source = reader.source(name)
-    if source ~= nil then
-      parts[#parts + 1] = name .. "\n" .. code_text.of(source, name)
-    end
-  end
-  table.sort(parts)
-  return Hash.hex_sha256(table.concat(parts, "\n\0\n"))
+  local hash, refused = CodeHash.identity({ names = names, source = function(name: string): string?, string
+    return reader.source(name), ""
+  end })
+  return (assert(hash, refused))
 end
 
 --- The code as the running binary carries it.
