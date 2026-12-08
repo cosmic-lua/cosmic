@@ -1376,7 +1376,8 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: this program: " .. tostring(missing))
     return bare.refused
   end
-  local result, trouble = HeldRun.run({ program, table.unpack(argv) }, { policy = held_to, cwd = here })
+  local result, trouble = HeldRun.run({ program, table.unpack(argv) }, { policy = held_to, cwd = here,
+    timeout_ns = Child.FOREVER })
   if result == nil then
     local said = tostring(trouble)
     -- A wait that failed is of a session that started: not a refusal of its sandbox.

@@ -42,8 +42,10 @@
 --- cosmic/sandbox/term_filter.tl on its way to the caller's
 --- terminal, and where stdin is the terminal it is held raw for the run
 --- and put back as it was. A stream that is a pipe or a file is the
---- program's own, unfiltered. On macOS the program's Seatbelt profile
---- grants it that pty ([`Child.start_on_pty`]).
+--- program's own, unfiltered, but where a `--promise nest` lets the program
+--- give up Landlock: a file open for reading or writing alone (`> out.txt`)
+--- then goes through a pipe this process copies ([`HeldRun.run`]). On macOS
+--- the program's Seatbelt profile grants it that pty ([`Child.start_on_pty`]).
 ---
 --- THE RELAY: a `--connect` starts the network relay of [`Child.start`], whose
 --- decision line for each connection it allows or refuses (a refusal naming
@@ -86,7 +88,7 @@ local bare = require("build.bare")
 local connect_client = require("build.sandbox_connect")
 local plural = require("build.plural")
 local standalone = require("build.standalone")
-local TermRelay = require("cosmic.sandbox.term_relay")
+local HeldRun = require("cosmic.sandbox.held_run")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -605,27 +607,6 @@ local function failed_start(program: string, cwd: string?, why: string): integer
   return START_FAILED, said
 end
 
---- The two ends of the pipe the relay's decision lines go through.
-local record Notes
-  --- Non-blocking: [`TermRelay.run`] reads it.
-  reader: integer
-  --- The relay's standard error.
-  writer: integer
-end
-
---- Makes the pipe for [`Notes`], its read end non-blocking.
-local function notes_pipe(): Notes?, string
-  local ends, why = sys.pipe()
-  if ends == nil then return nil, why end
-  local unblocked, unblock_why = sys.set_nonblocking(ends.reader, true)
-  if not unblocked then
-    local _, _ = sys.close(ends.reader)
-    local _, _ = sys.close(ends.writer)
-    return nil, unblock_why
-  end
-  return { reader = ends.reader, writer = ends.writer }, ""
-end
-
 --- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does.
 local function run_child(argv: {string}, opts: Child.Options): Child.Result?, string
   local result, why = Child.run(argv, opts)
@@ -633,37 +614,24 @@ local function run_child(argv: {string}, opts: Child.Options): Child.Result?, st
   return result, ""
 end
 
---- [`Child.run`], through the pty relay ([`TermRelay.run`]) when one of
---- this process's standard streams is a terminal, so that the program is
---- given a terminal of its own for each rather than the caller's, whose
---- control sequences it could otherwise write and whose input it could
---- push into; a stream that is no terminal is the program's as it is.
---- Both return the program's [`Child.Result`].
----
---- The network relay's decision lines (`opts.relay_log`) go to this
---- process's standard error, which a sandboxed process may not hold as a
---- terminal: where that is one, the relay writes to a pipe instead and
---- [`TermRelay.run`] shows them on the terminal, beside the program's
---- output and not through it.
+--- The program run by [`HeldRun.run`], which relays what of this process's standard streams it may not hold: a
+--- terminal through a pty of its own ([`TermRelay.run`]), and under a policy that nests, a file open for reading or
+--- writing alone through a pipe. With neither, it is [`Child.run`]'s. Its failure is in words, as [`verb.Io`]'s `run` gives it, without HeldRun's own
+--- prefix.
 local function run_here(argv: {string}, opts: Child.Options): Child.Result?, string
-  if not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then return run_child(argv, opts) end
-  local terminal: TermRelay.Terminal?
-  local notes: Notes?
+  -- With no terminal to relay and no nest to copy a file for, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
-  local connects = policy ~= nil and #Sandbox.connects(policy) > 0
-  if opts.relay_log == "inherit" and connects and sys.isatty(2) then
-    local made, why = notes_pipe()
-    if made == nil then return nil, "the relay's log: " .. why end
-    notes = made
-    opts.relay_log = made.writer -- checked: field_fixed
-    terminal = { input = 0, output = 1, error = 2, notes = made.reader }
+  local nests = false
+  if policy ~= nil then
+    for _, promise in ipairs(Sandbox.calls(policy)) do
+      if promise == "nest" then nests = true end
+    end
   end
-  local result, why = TermRelay.run(argv, opts, terminal)
-  if notes ~= nil then
-    local _, _ = sys.close(notes.reader)
-    local _, _ = sys.close(notes.writer)
+  if not nests and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
+    return run_child(argv, opts)
   end
-  if result == nil then return nil, why end
+  local result, why = HeldRun.run(argv, opts)
+  if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
   return result, ""
 end
 
@@ -817,8 +785,8 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   end
   local run = to.run or run_child
   -- The child ends with this process where this one is ended by SIGKILL,
-  -- which no handler sees (`ends_with_parent`), and by SIGINT and SIGTERM
-  -- through Child.run's guard.
+  -- which no handler sees (`ends_with_parent`); SIGINT and SIGTERM are
+  -- passed on to it ([`HeldRun.run`]), which decides what they mean.
   -- The relay's decision lines go to this process's own standard error, not
   -- through the program's pty, so that a flow it refuses says why, with the
   -- remedy, where the caller reads it. The library's start drops them by

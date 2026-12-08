@@ -24,9 +24,9 @@ Test.policy{
 --- Child.run, and exits with its code, or 9 and why on standard error where the run failed. Where `ticked`, the held
 --- program waits a moment first, and the script writes "ticked" to standard error where its tick was called.
 local function script(relayed: boolean, ticked?: boolean): string
-  local runs = if ticked == true then 'HeldRun.run(argv, { policy = policy, cwd = "/", tick = function(): string ' ..
-      'ticks = ticks + 1 return "dropped" end })'
-    elseif relayed then 'HeldRun.run(argv, { policy = policy, cwd = "/" })' else
+  local runs = if ticked == true then 'HeldRun.run(argv, { policy = policy, cwd = "/", timeout_ns = Child.FOREVER }, ' ..
+      '{ tick = function(): string ticks = ticks + 1 return "dropped" end })'
+    elseif relayed then 'HeldRun.run(argv, { policy = policy, cwd = "/", timeout_ns = Child.FOREVER })' else
     'Child.run(argv, { policy = policy, cwd = "/", timeout_ns = Child.FOREVER })' end
   local wait = if ticked == true then 'local Clock = require(\\"cosmic.clock\\") local _, _ = Clock.sleep(Clock.ms(200)) ' else "" end
   return 'local Child = require("cosmic.child")\n' ..
