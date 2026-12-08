@@ -11,6 +11,7 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/mem.h>
+#include <openssl/mem.h>
 #include <openssl/nid.h>
 #include <openssl/rsa.h>
 #include <openssl/sha.h>
@@ -527,6 +528,27 @@ static int sign_mldsa_public (lua_State *L) {
   return 1;
 }
 
+/* The expanded private key (FIPS 204's skEncode: 2560, 4032 or 4896
+ * bytes) that a 32-byte seed expands to, for a reader to check a key
+ * file that holds both against its seed. */
+enum { mldsa_expanded_max = 4896 };
+
+static int sign_mldsa_expanded (lua_State *L) {
+  int nid = mldsa_nid(L, 1);
+  EVP_PKEY *key = mldsa_import(L, nid, 2);
+  uint8_t expanded[mldsa_expanded_max];
+  size_t length = sizeof expanded;
+  int ok = EVP_PKEY_get_raw_private_key(key, expanded, &length);
+  EVP_PKEY_free(key);
+  if (!ok) {
+    OPENSSL_cleanse(expanded, sizeof expanded);
+    raise_cleared(L, "sign: exporting an ML-DSA private key failed");
+  }
+  lua_pushlstring(L, (const char *)expanded, length);
+  OPENSSL_cleanse(expanded, sizeof expanded);
+  return 1;
+}
+
 /* The context string at argument `arg`, "" when none; raises past 255
  * bytes. */
 static const char *mldsa_context (lua_State *L, int arg, size_t *size) {
@@ -608,6 +630,7 @@ static const luaL_Reg module[] = {
   {"rsa_pss", sign_rsa_pss},
   {"rsa_pss_verify", sign_rsa_pss_verify},
   {"mldsa_public", sign_mldsa_public},
+  {"mldsa_expanded", sign_mldsa_expanded},
   {"mldsa", sign_mldsa},
   {"mldsa_verify", sign_mldsa_verify},
   {NULL, NULL},

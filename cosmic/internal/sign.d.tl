@@ -59,6 +59,9 @@ local record sign
   -- 32-byte seed expands to at level (44, 65 or 87). Raises on another
   -- level or a seed of another length.
   mldsa_public: function(level: integer, seed: string): string
+  -- The expanded ML-DSA private key (2560, 4032 or 4896 bytes) that a
+  -- 32-byte seed expands to at level. Raises as mldsa_public does.
+  mldsa_expanded: function(level: integer, seed: string): string
   -- The ML-DSA signature (2420, 3309 or 4627 bytes) of message at level
   -- under the key a 32-byte seed expands to, in the pure mode with
   -- context (empty when nil, at most 255 bytes) and hedged by fresh
