@@ -84,6 +84,20 @@ local function create(path: string): integer
   return fd
 end
 
+--- core_path names the core this process runs, by its real path, and opens nothing: no descriptor is left open past
+--- the ones open before it.
+local function test_core_path_names_the_running_core_and_opens_nothing()
+  local before = assert(sys.dup(0))
+  assert(sys.close(before))
+  local core = assert(sys.core_path())
+  assert(core:sub(1, 1) == "/" and sys.realpath(core) == core, core)
+  local st = assert(sys.stat(core))
+  assert(st.kind == "file", core)
+  local after = assert(sys.dup(0))
+  assert(sys.close(after))
+  assert(after == before, "a descriptor was left open: " .. tostring(before) .. " then " .. tostring(after))
+end
+
 local function test_open_and_close(tmp: string)
   local fd = create(tmp .. "/a")
   local closed, trouble = sys.close(fd)

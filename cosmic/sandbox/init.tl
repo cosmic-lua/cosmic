@@ -616,7 +616,7 @@ end
 --- or nil for none. Each is recorded with its relative paths made
 --- absolute against the directory the call was made in, which is where
 --- the kernel opened them, and on macOS with the runtime's own grants
---- the profile adds (the store's files and this program's). A process
+--- the profile adds (the store's files, this program's and its core's). A process
 --- started under a policy by [`Child.start`] is held to that policy too,
 --- which this does not know.
 ---
@@ -834,6 +834,7 @@ end
 -- A database handle's methods are its class's, which Teal code cannot
 -- replace; a Lua chunk could, as it could the core's own methods.
 local executable_path <const> = Proc.executable
+local core_path <const> = sys.core_path
 local store_paths <const> = Store.paths
 local store_databases <const> = Store.databases
 local stat <const> = sys.stat
@@ -997,10 +998,10 @@ end
 --- it; and this program's own file ([`Proc.executable`]), read and run.
 --- A write-ahead log is read alone, never written or made: one this
 --- process could write would change what the store reads (and the
---- restriction refuses a database in WAL mode, which has one).
--- TODO: grant a portable start's unpacked core too, once its path can be
--- had without opening it: [`Proc.relaunch`] names it, but holds a descriptor
--- on it from then on, which the restriction's check of descriptors refuses.
+--- restriction refuses a database in WAL mode, which has one). A portable
+--- start runs a core unpacked from its file, which its file's path does not
+--- name: that core ([`sys.core_path`], which opens nothing) is read and run
+--- too, so the process may start itself again.
 local function runtime_grants(): {Sandbox.Path}
   local grants: mut {Sandbox.Path} = {}
   for _, path in ipairs(store_paths()) do
@@ -1011,6 +1012,10 @@ local function runtime_grants(): {Sandbox.Path}
   end
   local executable, _ = executable_path()
   if executable ~= nil then grants[#grants + 1] = { path = executable, letters = "rx" } end
+  local core, _ = core_path()
+  if core ~= nil and core ~= executable then
+    grants[#grants + 1] = { path = core, letters = "rx" }
+  end
   return grants
 end
 

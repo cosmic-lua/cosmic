@@ -117,6 +117,17 @@ COSMIC_SYSCALL(executable, 0) {
   return 1;
 }
 
+COSMIC_SYSCALL(core_path, 0) {
+  char resolved[PATH_MAX];
+  errno = 0; /* as for executable */
+  if (!cosmic_executable_path(resolved, sizeof resolved)) {
+    int number = errno;
+    return cosmic_fail(L, number == 0 ? ENAMETOOLONG : number);
+  }
+  lua_pushstring(L, resolved);
+  return 1;
+}
+
 COSMIC_SYSCALL(stream_pair, 0) {
   lua_createtable(L, 2, 0);
   int pair[2];
