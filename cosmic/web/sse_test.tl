@@ -287,6 +287,68 @@ local function test_a_topic_that_dropped_newer_events_makes_a_replay_across_topi
   end)
 end
 
+--- A ring nothing has published to for `idle_ns` is dropped while its
+--- topic has no subscriber, and kept while one listens.
+local function test_the_ring_of_an_idle_topic_with_no_subscriber_is_dropped()
+  Poll.run(function()
+    local now = 0
+    local hub = Sse.new_hub({ replay = 4, idle_ns = 100, now = function(): integer return now end })
+    hub:publish("old", { data = "o1" })
+    hub:publish("kept", { data = "k1" })
+    local listening = assert(hub:subscribe({ "kept" }))
+    now = 60
+    hub:publish("fresh", { data = "f1" })
+    local early = assert(hub:subscribe({ "old" }, { after = "1" }))
+    assert(not early.gap, "a ring younger than idle_ns is kept")
+    early:close()
+    now = 170
+    hub:publish("fresh", { data = "f2" })
+    local late = assert(hub:subscribe({ "old" }, { after = "1" }))
+    assert(late.gap and event_of(late, 0).event == "reset", "an idle ring with no subscriber is dropped")
+    late:close()
+    local resumed = assert(hub:subscribe({ "kept" }, { after = "2" }))
+    assert(not resumed.gap, "a ring whose topic has a subscriber is kept")
+    local again = assert(hub:subscribe({ "fresh" }, { after = "3" }))
+    assert(not again.gap and event_of(again, 0).data == "f2", "a ring published to within idle_ns is kept")
+    listening:close()
+  end)
+  assert(Test.raises(function() local _ = Sse.new_hub({ idle_ns = 0 }) end):find("idle_ns", 1, true))
+end
+
+--- A resume across topics, one of whose rings was dropped, is a gap: the
+--- event it missed there is gone, though another topic holds its id.
+local function test_a_resume_older_than_a_dropped_ring_is_a_gap()
+  Poll.run(function()
+    local now = 0
+    local hub = Sse.new_hub({ replay = 4, idle_ns = 100, now = function(): integer return now end })
+    hub:publish("a", { data = "a1" })
+    hub:publish("b", { data = "b2" })
+    hub:publish("a", { data = "a3" })
+    now = 120
+    hub:publish("b", { data = "b4" })
+    local sub = assert(hub:subscribe({ "a", "b" }, { after = "2" }))
+    assert(sub.gap and event_of(sub, 0).event == "reset", "a3, in the dropped ring of a, was missed")
+    local newer = assert(hub:subscribe({ "b" }, { after = "4" }))
+    assert(not newer.gap, "a resume newer than what was dropped lost nothing")
+  end)
+end
+
+--- Idle time counts from the leaving of a topic's last subscriber, so a
+--- quiet topic whose listener blinks out can still be resumed.
+local function test_a_ring_is_kept_for_idle_ns_after_its_last_subscriber_leaves()
+  Poll.run(function()
+    local now = 0
+    local hub = Sse.new_hub({ replay = 4, idle_ns = 100, now = function(): integer return now end })
+    hub:publish("quiet", { data = "q1" })
+    local listener = assert(hub:subscribe({ "quiet" }))
+    now = 500
+    listener:close()
+    hub:publish("other", { data = "o2" })
+    local back = assert(hub:subscribe({ "quiet" }, { after = "1" }))
+    assert(not back.gap, "the ring is kept for idle_ns after its subscriber left")
+  end)
+end
+
 local function test_the_ring_boundary_is_oldest_minus_one_against_oldest()
   Poll.run(function()
     local hub = Sse.new_hub({ replay = 3 })
