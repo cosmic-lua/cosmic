@@ -546,18 +546,24 @@ static const char *const SPAWN_FIELDS[] = {
 enum { SPAWN_FIELD_COUNT = sizeof SPAWN_FIELDS / sizeof SPAWN_FIELDS[0] };
 
 /* Raises, naming `what` and the key, for a key of the table at `table`
- * that `known` does not list: a misspelled sandbox field passed over
- * would start the child without the hold its caller asked for. */
+ * that `known` does not list, whole, NUL and all: a misspelled sandbox
+ * field passed over would start the child without the hold its caller
+ * asked for. A table with a metatable raises too, since its fields are
+ * read raw and one its metatable answers for would be passed over. */
 static void refuse_unknown_keys (lua_State *L, int table, const char *const *known, size_t count,
                                  const char *what) {
   table = lua_absindex(L, table);
+  if (lua_getmetatable(L, table))
+    luaL_argerror(L, 1, lua_pushfstring(L, "%s: must be a plain table, with no metatable", what));
   lua_pushnil(L);
   while (lua_next(L, table) != 0) {
     lua_pop(L, 1);
     bool listed = false;
     if (lua_type(L, -1) == LUA_TSTRING) {
-      const char *key = lua_tostring(L, -1);
-      for (size_t i = 0; i < count && !listed; i++) listed = strcmp(key, known[i]) == 0;
+      size_t length;
+      const char *key = lua_tolstring(L, -1, &length);
+      for (size_t i = 0; i < count && !listed; i++)
+        listed = strlen(known[i]) == length && memcmp(key, known[i], length) == 0;
       if (!listed)
         luaL_argerror(L, 1, lua_pushfstring(L, "%s: %s is not one of its fields", what, key));
     } else {

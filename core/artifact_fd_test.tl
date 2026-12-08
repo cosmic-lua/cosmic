@@ -134,21 +134,6 @@ local cases: {string: function(at: integer, fd: integer)} = {
   restrict_self = function(_: integer, fd: integer)
     process.restrict_self({ grants = {}, promises = {}, rlimits = {} }, { fd })
   end,
-  spawn = function(at: integer, fd: integer)
-    -- The argument at `at` is `fd` (inside a table at 9, the fds map), every other optional one nil.
-    local program, argv = "/nonexistent/program", { "program" }
-    if at == 5 then
-      process.spawn({ path = program, argv = argv, stdin = fd })
-    elseif at == 6 then
-      process.spawn({ path = program, argv = argv, stdout = fd })
-    elseif at == 7 then
-      process.spawn({ path = program, argv = argv, stderr = fd })
-    elseif at == 9 then
-      process.spawn({ path = program, argv = argv, fds = { [3] = fd } })
-    else
-      error("spawn takes no descriptor at argument " .. tostring(at))
-    end
-  end,
 }
 
 --- The bindings whose parameters `descriptor` names but that are
@@ -185,6 +170,17 @@ local function test_every_descriptor_argument_refuses_the_artifact_descriptor()
   assert(#missing == 0, "bindings that take a descriptor with no case here: " ..
       table.concat(missing, ", "))
   assert(tried >= 18, "only " .. tostring(tried) .. " descriptor arguments were tried")
+end
+
+--- spawn takes its descriptors as fields of one options table, which the
+--- walk above does not see: each field refuses the artifact's.
+local function test_each_descriptor_field_of_spawn_refuses_the_artifact_descriptor()
+  local fd = artifact_fd_or_skip()
+  local program, argv = "/nonexistent/program", { "program" }
+  refused("spawn's stdin", function() process.spawn({ path = program, argv = argv, stdin = fd }) end)
+  refused("spawn's stdout", function() process.spawn({ path = program, argv = argv, stdout = fd }) end)
+  refused("spawn's stderr", function() process.spawn({ path = program, argv = argv, stderr = fd }) end)
+  refused("spawn's fds", function() process.spawn({ path = program, argv = argv, fds = { [3] = fd } }) end)
 end
 
 local function test_a_descriptor_batch_refuses_the_retained_artifact_as_payload()

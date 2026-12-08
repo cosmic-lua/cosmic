@@ -1706,6 +1706,9 @@ local function test_spawn_refuses_a_field_it_does_not_take()
     "sandbox: a bind: writeable is not one of its fields")
   refused(raises(process.spawn, { path = path, argv = argv, credentials = { user = 1, group = 1, groups = { 1 } } }),
     "credentials: groups is not one of its fields")
+  -- A key is matched whole: one that names a field up to a NUL is none.
+  refused(raises(process.spawn, { path = path, argv = argv,
+    credentials = { ["user"] = 1, ["group"] = 1, ["group\0"] = 2 } }), "is not one of its fields")
 end
 
 --- The raw boundary validates both IDs independently of Child.Options.
