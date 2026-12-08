@@ -197,9 +197,9 @@ end
 --- U+007F and a character past U+FFFF are escaped too, the latter as a
 --- surrogate pair, as Firefox writes them; a null stays.
 local function test_a_signed_message_escapes_as_firefox_does()
-  local text = '{"timestamp":1,"changes":[{"id":"x","why":"\u{7f}~\u{1f600}","gone":null}]}'
+  local text = '{"timestamp":1,"changes":[{"id":"x","why":"\u{7f}~\u{1f600}","gone":null,"e":{},"f":[],"n":1.0}]}'
   local message = assert(onecrl.signed_message(text))
-  local want = 'Content-Signature:\0{"data":[{"gone":null,"id":"x","why":"\\u007f~\\ud83d\\ude00"}],' ..
+  local want = 'Content-Signature:\0{"data":[{"e":{},"f":[],"gone":null,"id":"x","n":1,"why":"\\u007f~\\ud83d\\ude00"}],' ..
     '"last_modified":"1"}'
   assert(message == want, message)
 end
@@ -211,6 +211,8 @@ local function test_a_changeset_without_unique_ids_signs_nothing()
   assert(no_id:find("%$.changes%[0%].id"), no_id)
   local _, twice = onecrl.signed_message('{"timestamp":1,"changes":[{"id":"a"},{"id":"a","deleted":true}]}')
   assert(twice:find('"a" is named twice', 1, true), twice)
+  local _, wide = onecrl.signed_message('{"timestamp":1,"changes":[{"id":"\u{e9}"}]}')
+  assert(wide:find("not ASCII", 1, true), wide)
   local _, no_time = onecrl.signed_message('{"changes":[]}')
   assert(no_time:find("timestamp", 1, true), no_time)
 end
@@ -238,6 +240,11 @@ local function test_a_changeset_that_does_not_match_is_refused()
   local flipped = Codec.base64url(string.char(raw:byte(1)! ~ 1) .. raw:sub(2))
   local _, flipped_why = onecrl.check(signed(flipped), test_chain, opts)
   assert(tostring(flipped_why):find("does not verify", 1, true), tostring(flipped_why))
+  local s_flipped = Codec.base64url(raw:sub(1, 95) .. string.char(raw:byte(96)! ~ 1))
+  local _, s_why = onecrl.check(signed(s_flipped), test_chain, opts)
+  assert(tostring(s_why):find("does not verify", 1, true), tostring(s_why))
+  local _, long_why = onecrl.check(signed(test_signature), string.rep(test_intermediate, 17), opts)
+  assert(tostring(long_why):find("more than 16", 1, true), tostring(long_why))
   local _, short_why = onecrl.check(signed(test_signature:sub(1, 64)), test_chain, opts)
   assert(tostring(short_why):find("96 bytes", 1, true), tostring(short_why))
   local _, alone_why = onecrl.check(signed(test_signature), test_leaf, opts)
@@ -259,8 +266,13 @@ local function test_a_chain_url_is_on_mozillas_cdn()
       "https://content-signature-2.cdn.mozilla.net/../x.pem",
       "https://content-signature-2.cdn.mozilla.net/x.pem?u=1",
       "https://example.com/https://content-signature-2.cdn.mozilla.net/",
+      "https://content-signature-2.cdn.mozilla.net/%2e%2e/x.pem",
+      "https://content-signature-2.cdn.mozilla.net/./x.pem",
+      "https://content-signature-2.cdn.mozilla.net/x\\u0001.pem",
+      "https://content-signature-2.cdn.mozilla.net/",
   }) do
-    local text = signed(test_signature):gsub("https://content%-signature%-2%.cdn%.mozilla%.net/g/chains/test%.pem", x5u)
+    local text = signed(test_signature):gsub("https://content%-signature%-2%.cdn%.mozilla%.net/g/chains/test%.pem",
+      function(_: string): string return x5u end)
     local got, why = onecrl.chain_url(text)
     assert(got == nil and why:find("not under", 1, true) ~= nil, x5u)
   end
