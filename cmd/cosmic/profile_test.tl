@@ -103,6 +103,31 @@ local function test_a_directory_and_one_process()
   assert(missing.code == 5 and missing.err:find("no profile of process 30", 1, true) ~= nil, missing.err)
 end
 
+--- A torn file of a directory (another writer's line cut into it) is left out with a complaint and counted in the
+--- head, so one bad file does not refuse the whole run; a file named directly still must be a profile.
+local function test_a_torn_file_of_a_directory_is_left_out()
+  local torn = A .. "sample [outer];ma"
+  local files = { ["d/10.prof"] = torn, ["d/20.prof"] = B }
+  local dirs = { d = { "10.prof", "20.prof" } }
+  local ran = run({ "d" }, files, dirs)
+  assert(ran.code == 0, ran.err)
+  assert(ran.err:find("d/10.prof", 1, true) ~= nil and ran.err:find("; left out\n") ~= nil, ran.err)
+  assert(ran.out:find("^1 process, .*, 1 left out %(no profile: cut short or torn%)\n") ~= nil, ran.out)
+  local named = run({ "d/10.prof" }, files)
+  assert(named.code == 5 and named.err:find("d/10.prof", 1, true) ~= nil, named.err)
+  local only = run({ "d" }, { ["d/10.prof"] = torn }, { d = { "10.prof" } })
+  assert(only.code == 5 and only.err:find("no profile in d (d/10.prof", 1, true) ~= nil, only.err)
+  local two = run({ "d" }, { ["d/10.prof"] = torn, ["d/30.prof"] = "x\n" }, { d = { "10.prof", "30.prof" } })
+  assert(two.code == 5 and two.err:find("; and 1 more left out)", 1, true) ~= nil, two.err)
+  local both = run({ "d", "d/10.prof" }, files, dirs)
+  assert(both.code == 5, both.out .. both.err)
+  local older = run({ "--by", "span", "--against", "d", "b.prof" }, { ["b.prof"] = B, ["d/10.prof"] = torn,
+    ["d/20.prof"] = B }, dirs)
+  assert(older.code == 0 and older.err:find("; left out of the older run\n") ~= nil, older.err)
+  local stdin = run({ "-" }, { ["-"] = torn })
+  assert(stdin.code == 5, stdin.err)
+end
+
 --- The report with no `--by` has the totals, the spans and both lists; an empty file counts as killed.
 local function test_the_whole_report()
   local ran = run({ "a.prof", "e.prof" }, { ["a.prof"] = A, ["e.prof"] = "" })

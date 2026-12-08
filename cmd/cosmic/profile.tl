@@ -3,10 +3,13 @@
 --- time in their stack, the lines, the processes, or folded stacks for a flame graph tool. It only reads.
 ---
 --- [`verb.read`] reads one file's text into a [`verb.Process`]; [`verb.report`] adds processes up and prints them.
---- An empty file is a process a signal killed, which wrote nothing: it is counted and left out.
+--- An empty file is a process a signal killed, which wrote nothing: it is counted and left out. A file of a
+--- directory that is no profile -- one cut short, or torn by another writer -- is left out too, with a complaint
+--- that names it, and counted: the rest of the run still has its report. A file named itself must be one.
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the report. Exit 0 is ok, 2 a command line it
---- refuses, 5 a file it cannot read, one that is not a profile, or a write that failed. Complaints go to standard
+--- refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile left, or a write that
+--- failed. Complaints go to standard
 --- error as `cosmic: profile: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.profile")
@@ -79,6 +82,8 @@ local record verb
     against?: {Process}
     --- What places a chunk numbered by instruction: [`Io.chunk`].
     chunk?: function(name: string): string?
+    --- How many files of the directories read were no profile and were left out.
+    skipped?: integer
   end
 
   --- Where `run` reads and writes: what a test stands in for.
@@ -553,6 +558,10 @@ function verb.report(processes: {verb.Process}, options: verb.Options, empty?: i
     if (empty or 0) > 0 then
       head = head .. (", %d empty (killed by a signal)"):format(empty or 0)
     end
+    local skipped = options.skipped or 0
+    if skipped > 0 then
+      head = head .. (", %d left out (no profile: cut short or torn)"):format(skipped)
+    end
     parts[1] = { head }
     parts[#parts + 1] = span_lines(processes, false, options.per_process, options.against)
     parts[#parts + 1] = ranked(own, "own time", total, top)
@@ -596,49 +605,69 @@ local standard: verb.Io = {
   end,
 }
 
---- What the profiles a command line names hold: their processes, and how many files were empty.
+--- What the profiles a command line names hold: their processes, how many files were empty, and why each file of
+--- a directory that is no profile was left out.
 local record Gathered
   processes: {verb.Process}
   empty: integer
+  skipped: {string}
 end
 
 --- The processes the profiles `words` name hold (a directory stands for its `.prof` files, `-` for standard input),
---- the process `only` alone where it is set; nil and why where one could not be read or is no profile, or none is
---- left.
+--- the process `only` alone where it is set; nil and why where one could not be read, a file named itself is no
+--- profile, or none is left. A file of a directory that is no profile is left out, and why is kept.
 local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, string
   local files: mut {string} = {}
+  local listed: mut {boolean} = {}
   for _, word in ipairs(words) do
     local names = if word == "-" then nil else to.list(word) end
     if names == nil then
       files[#files + 1] = word
+      listed[#listed + 1] = false
     else
       for _, name in ipairs(names) do
-        if name:match("%.prof$") ~= nil then files[#files + 1] = word .. "/" .. name end
+        if name:match("%.prof$") ~= nil then
+          local file = word .. "/" .. name
+          files[#files + 1] = file
+          listed[#listed + 1] = true
+        end
       end
     end
   end
   local processes: mut {verb.Process} = {}
+  local skipped: mut {string} = {}
   local empty = 0
-  for _, file in ipairs(files) do
+  for i, file in ipairs(files) do
     local text, why = to.read(file)
     if text == nil then return nil, why end
     if text == "" then
       empty = empty + 1
     else
       local p, read_why = verb.read(text, file)
-      if p == nil then return nil, read_why end
-      if only == nil or p.pid == only then processes[#processes + 1] = p end
+      if p == nil and listed[i] ~= true then return nil, read_why end
+      if p == nil then
+        skipped[#skipped + 1] = read_why
+      elseif only == nil or p.pid == only then
+        processes[#processes + 1] = p
+      end
     end
   end
   if #processes == 0 then
-    return nil, if only ~= nil then ("no profile of process %d"):format(only)
-      else "no profile in " .. table.concat(words, ", ") end
+    if only ~= nil then return nil, ("no profile of process %d"):format(only) end
+    local first = ""
+    if #skipped == 1 then
+      first = " (" .. skipped[1] .. ")"
+    elseif #skipped > 1 then
+      first = (" (%s; and %d more left out)"):format(skipped[1], #skipped - 1)
+    end
+    return nil, "no profile in " .. table.concat(words, ", ") .. first
   end
-  return { processes = processes, empty = empty }, ""
+  return { processes = processes, empty = empty, skipped = skipped }, ""
 end
 
 --- `cosmic profile [options] <dir|file|->...`: prints the report of the profiles named, and returns the exit code:
---- 0 ok, 2 a command line it refuses, 5 a file it cannot read or that is not a profile, or a write that failed.
+--- 0 ok, 2 a command line it refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile
+--- left, or a write that failed.
 --- @param argv the command line, `profile` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -688,10 +717,16 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       return bare.undone
     end
     against = older.processes
+    for _, left_out in ipairs(older.skipped) do
+      complain(left_out .. "; left out of the older run")
+    end
+  end
+  for _, left_out in ipairs(gathered.skipped) do
+    complain(left_out .. "; left out")
   end
   local report = verb.report(gathered.processes, { by = BYS[by or ""], top = parsed.integers["--top"] or 25,
     folded = parsed.set["--folded"] == true, per_process = parsed.set["--per-process"] == true,
-    against = against, chunk = to.chunk }, gathered.empty)
+    against = against, chunk = to.chunk, skipped = #gathered.skipped }, gathered.empty)
   return bare.written(complain, to.out(report))
 end
 
@@ -703,7 +738,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "options and the profile directories or files",
-  exits = "`profile` prints its report and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a file is not a profile, or a write fails.",
+  exits = "`profile` prints its report and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a file named itself is not a profile, no profile is left, or a write fails.",
   passthrough = "it reads profiles a profiled run wrote, so its exit status is the verdict (cmd/cosmic/profile_test.tl)",
 }
 
