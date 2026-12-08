@@ -1036,14 +1036,14 @@ local spawn_fields <const>: {string:boolean} = {
 --- `options` with its environment, directory and sandbox replaced: what
 --- a stand-in hands the real `spawn` in place of what it was given. The
 --- options themselves where nothing is replaced; and where a field is
---- one the core does not take, for the core to refuse, since a copy
---- would pass over it.
+--- one the core does not take, or a metatable answers for fields, for
+--- the core to refuse, since a copy would pass over it.
 local function started_as(options: raw_process.SpawnOptions, environment: {string:string}?, cwd: string?,
                           sandbox: raw_process.Sandbox?): raw_process.SpawnOptions
   if environment == options.environment and cwd == options.cwd and sandbox == options.sandbox then
     return options
   end
-  if not only_fields(options, spawn_fields) then return options end
+  if getmetatable(options) ~= nil or not only_fields(options, spawn_fields) then return options end
   return { path = options.path, argv = options.argv, environment = environment, cwd = cwd,
     stdin = options.stdin, stdout = options.stdout, stderr = options.stderr,
     process_group = options.process_group, fds = options.fds, sandbox = sandbox,
