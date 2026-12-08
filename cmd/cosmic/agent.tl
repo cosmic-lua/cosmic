@@ -97,6 +97,7 @@ local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.agent")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Grant = require("cosmic.relay.grant")
@@ -596,6 +597,17 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     kept_model = loaded.model
     if fork then forked, id, restarts = id, nil, 0 end
   end
+  -- The branches the session (or the one it forks) pushed in an earlier run are its own to move forward, and each it
+  -- pushes now is kept for a later run: read before a new session's row, so a refused read leaves none.
+  local pushed: mut {string: mut {string: string}} = {}
+  local pushed_by = forked or id
+  if github ~= nil and pushed_by ~= nil then
+    local read, read_why = Sessions.pushed(db, pushed_by)
+    if read == nil then
+      return refused("session " .. tostring(pushed_by) .. ": its pushed branches: " .. tostring(read_why))
+    end
+    pushed = read
+  end
   local chosen, chosen_why = backend(r, got, kept_model)
   if chosen == nil then return refused(chosen_why) end
   local model, sign, base = chosen.model, chosen.sign, chosen.base
@@ -641,13 +653,21 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
         ", " .. model .. unfinished .. "); --new starts a fresh one")
   end
+  local forge_of_session: AgentGithub.Forge? = nil
+  if github ~= nil then
+    local session_id = assert(id)
+    forge_of_session = { ...github, pushed = pushed,
+      keep = function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
+        return Sessions.keep_push(db, session_id, repo, branch, oid)
+      end }
+  end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, cwd = here,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
-    mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")

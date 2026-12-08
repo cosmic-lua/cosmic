@@ -257,6 +257,14 @@ local DROP_KEPT <const> = [[
 DROP TABLE kept;
 ]]
 
+--- What version 4 adds: each branch a session pushed to GitHub (cosmic.agent.github), in which repository
+--- (`owner/name`), and the commit it pushed, so a
+--- session gone on with or forked moves its own branch forward.
+local PUSHED <const> = [[
+CREATE TABLE pushed (session INTEGER NOT NULL REFERENCES sessions (id), repo TEXT NOT NULL, branch TEXT NOT NULL,
+  oid TEXT NOT NULL, PRIMARY KEY (session, repo, branch));
+]]
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -327,7 +335,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -346,8 +354,8 @@ function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: 
 end
 
 --- A new session in `cwd` with `model`, begun at `seconds` (Unix time), that holds all session `from` kept: its
---- messages, its tools' outputs (so a turn it left unfinished settles as it would), and whether its last turn ended; its
---- id, or nil and why. All or none, in one transaction.
+--- messages, its tools' outputs (so a turn it left unfinished settles as it would), the branches it pushed, and whether
+--- its last turn ended; its id, or nil and why. All or none, in one transaction.
 function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer): integer?, string
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
@@ -363,7 +371,8 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
     for _, copy in ipairs({
         "INSERT INTO messages (session, seq, message) SELECT ?2, seq, message FROM messages WHERE session = ?1",
         "INSERT INTO outputs (session, tool, input, text, is_error, call, shown) " ..
-          "SELECT ?2, tool, input, text, is_error, call, shown FROM outputs WHERE session = ?1 ORDER BY id" }) do
+          "SELECT ?2, tool, input, text, is_error, call, shown FROM outputs WHERE session = ?1 ORDER BY id",
+        "INSERT INTO pushed (session, repo, branch, oid) SELECT ?2, repo, branch, oid FROM pushed WHERE session = ?1" }) do
       local copied, copy_why = db:run(copy, { { integer = from }, { integer = id } })
       if not copied then return nil, copy_why end
     end
@@ -371,6 +380,33 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
   end)
   if not transacted then return nil, tostring(transact_why) end
   return made, ""
+end
+
+--- Each repository session `id` pushed to, each branch it pushed there, and the commit it pushed last (as
+--- cosmic.agent.github's Forge.pushed holds them); a row whose commit is no object name is left out. Nil and why where
+--- they cannot be read.
+function Sessions.pushed(db: Sqlite.Handle, id: integer): (mut {string: mut {string: string}}) | (nil, Failure)
+  local rows, why = db:rows("SELECT repo, branch, oid FROM pushed WHERE session = ?1", { { integer = id } })
+  if rows == nil then return nil, why end
+  local out: mut {string: mut {string: string}} = {}
+  for _, row in ipairs(rows) do
+    local repo, oid = row:text(1), row:text(3)
+    if oid:find("^%x+$") ~= nil and (#oid == 40 or #oid == 64) then
+      local branches = out[repo] or {}
+      branches[row:text(2)] = oid
+      out[repo] = branches
+    end
+  end
+  return out
+end
+
+--- Keeps that session `id` pushed `oid` to `branch` of `repo`, in place of what it pushed there before.
+function Sessions.keep_push(db: Sqlite.Handle, id: integer, repo: string, branch: string, oid: string):
+    (true) | (nil, Failure)
+  local ok, why = db:run("INSERT OR REPLACE INTO pushed (session, repo, branch, oid) VALUES (?1, ?2, ?3, ?4)",
+    { { integer = id }, { text = repo }, { text = branch }, { text = oid } })
+  if not ok then return nil, why end
+  return true
 end
 
 --- Keeps `message` as the next of session `id`, and `model` as the
