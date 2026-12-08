@@ -9,6 +9,7 @@ local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
 local Images = require("ci.images")
+local ImagesPrune = require("ci.images_prune")
 local Islands = require("ci.islands")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
@@ -185,6 +186,8 @@ local commands: {string:Command} = {
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",
     usage = "", handler = Images.publish_command },
+  ["image-prune"] = { about = "delete old versions of the CI images from GHCR, keeping the newest 20 builds and the pinned ones",
+    usage = "", handler = ImagesPrune.command },
   review = { about = "run the weekly review's agent, for review.yml",
     usage = "", handler = Review.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
