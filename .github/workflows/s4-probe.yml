@@ -1,0 +1,15 @@
+{
+  name: "s4-probe",
+  on: { push: { branches: ["claude/s4-probe-*"] } },
+  permissions: { contents: "read" },
+  jobs: {
+    probe: {
+      "runs-on": "macos-15",
+      "timeout-minutes": 15,
+      steps: [
+        { uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd" },
+        { run: "sh .github/probe/s4.sh" },
+      ],
+    },
+  },
+}
