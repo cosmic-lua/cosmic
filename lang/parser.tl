@@ -75,11 +75,11 @@ local record Parser
     "duplicate_field"
     -- a function body, or a statement of no declaration, in a declaration file
     "body_in_declaration" "statement_in_declaration"
-    -- the cut forms: `mut` of what is no collection, `f"s"`, `T...`, `? T`,
+    -- the cut forms: `mut` of what is no collection, `f"s"`, `T...`, `? T`, a `readonly` field,
     -- a tuple type, a bare `function` type,
     -- `metamethod`, several supertypes, a type parameter on a function
     -- literal, an attribute that is not `const` or `close`
-    "mut_needs_collection" "string_call" "variadic_type" "optional_type" "tuple_type"
+    "mut_needs_collection" "string_call" "variadic_type" "optional_type" "tuple_type" "readonly_field"
     "bare_function_type" "metamethod" "several_supers"
     "generic_function_literal" "bad_attribute"
     -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
@@ -1754,6 +1754,17 @@ local function parse_params(): {Ast.Param}
       expect(":", "after `...`", "write the type of the rest parameter: `...: any`")
       local t = parse_annotation()
       list[#list + 1] = { kind = "Param", id = 0, first = first, last = end_of(), optional = false, variadic = true, type = t }
+    elseif S.text == "?" then
+      -- The old form of an omittable parameter, its type alone: the name is what makes one omittable.
+      report("optional_type", first, "`? T` is not in the grammar: a parameter is made omittable by its name",
+        "write `name?: T`, naming the parameter")
+      advance()
+      local t = parse_annotation()
+      if S.text == "..." then
+        -- `? T...` is both old forms at once: the one finding says what to write, and the `...` is taken with it.
+        advance()
+      end
+      list[#list + 1] = { kind = "Param", id = 0, first = first, last = end_of(), optional = true, variadic = false, type = t }
     else
       local name = binding("a parameter")
       local optional = false
@@ -1762,11 +1773,20 @@ local function parse_params(): {Ast.Param}
         advance()
       end
       local t: Ast.Type = nil -- checked: nil_not_allowed
+      local variadic = false
       if S.text == ":" then
         advance()
         t = parse_annotation()
+        if S.text == "..." then
+          -- The old form of a rest parameter, its type followed by `...`.
+          report("variadic_type", S.pos, "`T...` is not in the grammar as the type of a parameter",
+            "write the rest parameter `...: " .. quoted_text(base_of(t).first, base_of(t).last) .. "`")
+          advance()
+          variadic = true
+        end
       end
-      list[#list + 1] = { kind = "Param", id = 0, first = first, last = end_of(), name = name, optional = optional, variadic = false, type = t }
+      list[#list + 1] = { kind = "Param", id = 0, first = first, last = end_of(), name = name, optional = optional,
+        variadic = variadic, type = t }
     end
     if S.text == "," then
       advance()
@@ -1856,6 +1876,17 @@ local function parse_field(first: integer, seen: {string: boolean}): Ast.Member
     report("expected_name", S.pos, "expected a field name, found " .. shown(S.pos),
       "write `name: Type` for a field, `function name(self) ... end` for a method of a class, or `end` to close the body")
     name = { kind = "Binding", id = 0, first = nfirst, last = nfirst - 1, name = "" }
+  end
+  if name.name == "readonly" and is_field_word() and same_line(S.pos) then
+    -- The old form of a field no code writes: a field is fixed unless it is declared `mut`.
+    report("readonly_field", nfirst, "`readonly` is not in the grammar: a field is fixed unless it is declared `mut`",
+      "delete `readonly`: write `" .. S.text .. ": T`")
+    if S.text == "mut" and peek_text(1) ~= ":" and peek_text(1) ~= "?" then
+      mutable = true
+      advance()
+    end
+    name = { kind = "Binding", id = 0, first = S.pos, last = S.pos, name = S.text }
+    advance()
   end
   local omittable = false
   if S.text == "?" then
@@ -3162,7 +3193,7 @@ Parser.codes = {
   "statement_after_return", "chained_optional", "chained_is", "is_union", "bare_function",
   "bare_declaration", "function_path", "global_in_program", "userdata_in_program", "duplicate_field",
   "body_in_declaration", "statement_in_declaration", "mut_needs_collection", "string_call", "variadic_type",
-  "optional_type", "tuple_type", "bare_function_type", "metamethod", "several_supers",
+  "optional_type", "tuple_type", "readonly_field", "bare_function_type", "metamethod", "several_supers",
   "generic_function_literal", "bad_attribute", "type_argument", "inline_record", "if_needs_else", "match_needs_call", "method_needs_self",
   "method_path", "close_repeated", "trailing_comma", "arm_on_same_line", "unreachable_arm", "duplicate_binding", "reserved_method",
   "suffix_needs_parens", "nested_in_interface",

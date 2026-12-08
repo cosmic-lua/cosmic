@@ -8,11 +8,10 @@ defines the target; once something ships, it leaves this file.
 
 ## language and self-check
 
-- give three forms from Teal's own grammar a finding that names the fix,
-  then drop their list from [doc/guides/project.md](guides/project.md):
-  `-a ^ b` compiles as `-(a ^ b)` with no finding; `readonly f: T` gets
-  "write the field's type: `readonly: T`"; `(a: T...)` and `(? T)` get a
-  parse error that does not name `...: T` or `name?: T`.
+- decide whether `-a ^ b`, which compiles as `-(a ^ b)` as Lua reads it,
+  gets a finding (it is the reading of mathematics, so `-x ^ 2` is right as
+  it stands), then drop its line from
+  [doc/guides/project.md](guides/project.md).
 - integer enums (`enum E: integer`): [`cosmic.protobuf`]'s `message_of` and
   `enum_of` take only enums of strings, and [`cosmic.shape`] has no validator of
   one. An integer enum nested in a nested record, or in a generic record, has no

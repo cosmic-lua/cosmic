@@ -257,6 +257,11 @@ SyntaxCodes.catalog = {
     fix = "write `<name>?: <type>`, naming the parameter",
   },
   {
+    code = "readonly_field", stage = "parser", rule = LEFT_OUT,
+    why = "a field is fixed unless it is declared `mut`, so `readonly` says nothing a field does not",
+    fix = "delete `readonly`: write `<field>: <type>`",
+  },
+  {
     code = "tuple_type", stage = "parser", rule = LEFT_OUT,
     why = "a tuple type has no form: a function answers values or a record answers a record",
     fix = "write a record with a field for each position, or `{A | B}` for an array of either",
