@@ -1238,7 +1238,7 @@ local function worker(r: Run, got: Flags.Parsed): integer
     r.complain("worker: " .. why)
     return bare.refused
   end
-  return require("cmd.cosmic.agent_worker").main(modules)
+  return require("cmd.cosmic.agent_worker").main(modules, got.all["--held"] or {})
 end
 
 --- The subcommands that run a session, which run held ([`held`]).

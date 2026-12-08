@@ -267,21 +267,30 @@ end
 --- Why a snippet's write of `path` failed with `why`, where the policy [`Policy.of`] made in --sandbox write for the
 --- working directory `root` holds that path read-only (a checkout's launcher, or a source the tool rebuilds itself
 --- from): which name holds it, why, and the `--grant` that reopens it, where one does. nil where the failure is not
---- a refusal (EROFS, EACCES or EPERM), `root` is not a checkout of cosmic, or neither holds the path. It does not
---- know the run's grants: a source a --grant reopened that refuses a write for another reason is told as held.
-function Policy.held_why(root: string, path: string, why: Failure): string?
+--- a refusal (EROFS, EACCES or EPERM), `root` is not a checkout of cosmic, or neither holds the path. `held` is what
+--- the sandbox holds read-only, each cap's `at_most` ([`Sandbox.caps`]): where given, a name is told as held only
+--- where one of those holds it, so a source a --grant reopened is not. Where nil, every source is told as held.
+function Policy.held_why(root: string, path: string, why: Failure, held?: {string}): string?
   if why.errno == 0 or REFUSALS[sys.errno_name(why.errno) or ""] == nil then return nil end
   local real_root, _ = Fs.absolute(root)
   if real_root == nil or not is_file(real_root .. "/bin/cosmic-bootstrap") then return nil end
   local at = reached(if path:sub(1, 1) == "/" then path else real_root .. "/" .. path end)
+  -- Whether the sandbox holds `name` read-only: a cap at it or above it.
+  local function holds(name: string): boolean
+    if held == nil then return true end
+    for _, cap in ipairs(held) do
+      if Fs.within(real_root .. "/" .. name, reached(cap)) then return true end
+    end
+    return false
+  end
   for _, name in ipairs(LAUNCHER) do
-    if Fs.within(at, real_root .. "/" .. name) then
+    if Fs.within(at, real_root .. "/" .. name) and holds(name) then
       return name .. " is the checkout's launcher, which the next bin/cosmic runs outside the sandbox, so a snippet " ..
         "never writes it, and no --grant reopens it"
     end
   end
   for _, name in ipairs(SOURCES) do
-    if Fs.within(at, real_root .. "/" .. name) then
+    if Fs.within(at, real_root .. "/" .. name) and holds(name) then
       return name .. " is read-only to snippets in a checkout of cosmic, since the next bin/cosmic rebuilds itself " ..
         "from it; the person reopens it by running the agent with --grant " .. name .. ":rwc (or every source with " ..
         "--grant .:rwxc)"

@@ -332,6 +332,34 @@ local function test_a_refused_write_says_what_holds_it()
   assert(Policy.held_why(dir, "cosmic/agent/x.tl", Failure.new("no match")) == nil, "not a system call's")
 end
 
+--- Told what the sandbox holds read-only, a refused write is told as held only where the sandbox holds it: a source
+--- a --grant reopened is not, and the launcher still is.
+local function test_a_source_a_grant_reopened_is_not_told_as_held()
+  local dir = scratch()
+  for _, name in ipairs({ "bin", "cosmic/agent", "build" }) do
+    assert(Fs.mkdirs(dir .. "/" .. name))
+  end
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  assert(Fs.write(dir .. "/bin/cosmic", "x"))
+  local refused = Failure.system(sys.EACCES)
+  local function held_of(grants: {Sandbox.Path}): {string}
+    local p = assert(Policy.of(dir, { mode = "write", network = false, grants = grants }))
+    local out: mut {string} = {}
+    for _, cap in ipairs(Sandbox.caps(p)) do
+      out[#out + 1] = cap.at_most
+    end
+    return out
+  end
+  local plain = held_of({})
+  assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, plain) ~= nil, "held where no grant reopens it")
+  local reopened = held_of({ { path = dir .. "/cosmic", letters = "rwc" } })
+  assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, reopened) == nil, "a grant of cosmic:rwc reopens it")
+  assert(Policy.held_why(dir, "build/x.tl", refused, reopened) ~= nil, "another source stays held")
+  local launcher = assert(Policy.held_why(dir, "bin/cosmic", refused, held_of({ { path = dir, letters = "rwxc" } })))
+  assert(launcher:find("launcher", 1, true) ~= nil, launcher)
+  assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, {}) == nil, "nothing held, nothing told")
+end
+
 --- A run holds an absent .git empty and takes it away at its end: the last of the runs in one directory removes it,
 --- whichever made it, where it is still empty; one that was there before, or now holds anything, stays.
 local function test_a_held_dot_git_goes_with_the_last_run()
