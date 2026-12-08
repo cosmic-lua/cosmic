@@ -486,6 +486,16 @@ local function test_merge_writes_a_path_once_and_joins_its_spellings()
   assert(seen["/"] == "rx" and #assert(out.grants) == 4)
 end
 
+--- Each spelling is written once, the ones already clean as they are.
+local function test_merge_cleans_each_spelling_of_a_path()
+  for given, want in pairs({ ["a"] = "a", ["a/b"] = "a/b", ["/a"] = "/a", ["/"] = "/", ["."] = ".", ["./"] = ".",
+      ["a/."] = "a", ["./a"] = "a", ["a/./b"] = "a/b", ["a/"] = "a", ["a//b"] = "a/b", ["/a/."] = "/a", ["//a"] = "/a",
+      ["/."] = "/", ["//"] = "/", ["/./a"] = "/a", ["a/b/."] = "a/b", [".a"] = ".a", ["a."] = "a.", ["a/.b"] = "a/.b", ["/a/b./"] = "/a/b." }) do
+    local paths = Sandbox.paths(PolicyMerge.merged({ grants = { { path = given, letters = "r" } } }))
+    assert(Array.at(paths, 1).path == want, given .. " is written " .. Array.at(paths, 1).path .. ", not " .. want)
+  end
+end
+
 local function test_a_dot_dot_in_a_grant_path_is_refused_naming_the_field()
   for _, path in ipairs({ "..", "/a/../b", "a/b/..", "../x", "/data/x/link/.." }) do
     local verdict = Sandbox.check({ grants = { { path = path, letters = "r" } } })

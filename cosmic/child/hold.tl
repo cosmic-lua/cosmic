@@ -606,21 +606,21 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
   local idmap: mut {integer: boolean} = {}
   for index, grant in ipairs(Rules.paths(merged)) do
     local named_at = named(grant.from or grant.path, base)
-    local real, _ = sys.realpath(named_at)
-    local st: sys.Stat?
-    if real ~= nil then
-      local got, _ = sys.stat(real)
-      st = got
-    end
-    if real ~= nil and st ~= nil then
+    -- stat follows links as realpath does; the real path is read only
+    -- where it is said or walked, not for each of thousands of grants.
+    local st, _ = sys.stat(named_at)
+    if st ~= nil then
       local reach = Rules.reach(grant.letters, st, user.uid, user.gid)
-      local what = "grant " .. string.format("%q", grant.path) .. " (" .. real .. ")"
+      local function what(): string
+        local real, _ = sys.realpath(named_at)
+        return "grant " .. string.format("%q", grant.path) .. " (" .. (real or named_at) .. ")"
+      end
       if reach.by == "" then
-        return nil, what .. " cannot be used by the user a root caller's program runs as, " ..
+        return nil, what() .. " cannot be used by the user a root caller's program runs as, " ..
           "user " .. tostring(user.uid) .. ": " .. reach.lacks .. "; change its mode so it may"
       elseif reach.by == "owner" then
         if not file then
-          return nil, what .. " is owned by user " .. tostring(st.uid) .. " and not open to the user a " ..
+          return nil, what() .. " is owned by user " .. tostring(st.uid) .. " and not open to the user a " ..
             "root caller's program runs as, user " .. tostring(user.uid) .. ", which is not its owner, so " ..
             "it cannot use it: change its mode, or isolate \"file\", which mounts it so that " ..
             "user owns it"
@@ -633,9 +633,10 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
         -- group, where it is the owner's).
         idmap[index] = true
       elseif not file then
-        local above = unsearchable_above(real, user)
+        local real, _ = sys.realpath(named_at)
+        local above = if real ~= nil then unsearchable_above(real, user) else "" end
         if above ~= "" then
-          return nil, what .. " is beneath the directory " .. above .. ", which the user a " ..
+          return nil, what() .. " is beneath the directory " .. above .. ", which the user a " ..
             "root caller's program runs as cannot search: change its mode, or isolate " ..
             "\"file\", which gives the program a root holding only what is granted"
         end

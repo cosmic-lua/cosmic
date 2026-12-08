@@ -336,9 +336,16 @@ local refuse <const> = Failure.refuser("sandbox")
 
 local LETTERS <const> = "rwxcu"
 
+--- [`canonical_letters`] of each string of letters it took: a policy names
+--- few sets of letters, and a start with thousands of grants asks for each.
+--- Only strings of "rwxcu", 8 at most, are kept, so it is bounded.
+local canonical_of: mut {string: string} = {}
+
 --- `letters` as a set in the order of "rwxcu", each letter once; nil for
 --- none or a letter outside it.
 local function canonical_letters(letters: string): string?
+  local known = canonical_of[letters]
+  if known ~= nil then return known end
   local seen: mut {string:boolean} = {}
   for i = 1, #letters do
     local letter = letters:sub(i, i)
@@ -351,7 +358,19 @@ local function canonical_letters(letters: string): string?
     if seen[letter] == true then out[#out + 1] = letter end
   end
   if #out == 0 then return nil end
-  return table.concat(out)
+  local canonical = table.concat(out)
+  if #letters <= 8 then canonical_of[letters] = canonical end
+  return canonical
+end
+
+--- Whether `path` has a ".." segment, which the kernel reads past a link
+--- and not lexically.
+local function climbs(path: string): boolean
+  if path:find("..", 1, true) == nil then return false end
+  for segment in path:gmatch("[^/]+") do
+    if segment == ".." then return true end
+  end
+  return false
 end
 
 --- Whether `name` can be an environment variable's name.
@@ -478,10 +497,8 @@ local function invalid(p: rules.Policy, exact: boolean): string
       if cap_path == "" or cap_path:find("\0", 1, true) ~= nil then
         return at({ "grants", i, "at_most" }, "a cap names a path that is not empty and holds no NUL")
       end
-      for segment in cap_path:gmatch("[^/]+") do
-        if segment == ".." then
-          return at({ "grants", i, "at_most" }, "\"..\" is not allowed; name the directory itself")
-        end
+      if climbs(cap_path) then
+        return at({ "grants", i, "at_most" }, "\"..\" is not allowed; name the directory itself")
       end
       local capped = canonical_letters(grant.letters)
       if capped ~= "r" and capped ~= "rx" then
@@ -497,10 +514,8 @@ local function invalid(p: rules.Policy, exact: boolean): string
     if grant.path == nil or grant.path == "" or grant.path:find("\0", 1, true) ~= nil then -- checked: compare_disjoint
       return at({ "grants", i, "path" }, "a grant names a path that is not empty and holds no NUL, or calls")
     end
-    for segment in grant.path:gmatch("[^/]+") do
-      if segment == ".." then
-        return at({ "grants", i, "path" }, "\"..\" is not allowed; name the directory itself")
-      end
+    if climbs(grant.path) then
+      return at({ "grants", i, "path" }, "\"..\" is not allowed; name the directory itself")
     end
     local canonical = if grant.letters ~= nil then canonical_letters(grant.letters) else nil end -- checked: compare_disjoint
     if canonical == nil then
@@ -558,10 +573,8 @@ local function invalid(p: rules.Policy, exact: boolean): string
       return at({ "setup", "database", "path" }, "\"" .. path .. "\" is relative: the program's directory is not the " ..
           "one this is read from, so name the file by its absolute path")
     end
-    for segment in path:gmatch("[^/]+") do
-      if segment == ".." then
-        return at({ "setup", "database", "path" }, "\"..\" is not allowed; name the file itself")
-      end
+    if climbs(path) then
+      return at({ "setup", "database", "path" }, "\"..\" is not allowed; name the file itself")
     end
     local digest = given.sha256
     if digest ~= nil and not (digest:find("^%x+$") ~= nil and #digest == 64 and digest:lower() == digest) then
@@ -598,6 +611,12 @@ end
 --- kernel reads after a link; [`invalid`] refuses it. An empty result
 --- is "." (relative) or "/".
 local function clean_path(path: string): string
+  -- Most paths are written once already: no "//", no "." segment, and no
+  -- trailing "/" but the root's.
+  if path == "/" or path ~= "" and path:sub(-1) ~= "/" and path:find("//", 1, true) == nil and
+      path ~= "." and path:find("^%./") == nil and path:find("/%./") == nil and path:find("/%.$") == nil then
+    return path
+  end
   local parts: mut {string} = {}
   for part in path:gmatch("[^/]+") do
     if part ~= "." then parts[#parts + 1] = part end
