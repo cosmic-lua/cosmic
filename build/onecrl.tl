@@ -371,7 +371,7 @@ function onecrl.check(text: string, chain_pem: string, opts?: onecrl.CheckOption
     return nil, Failure.new("onecrl: the signer's chain: " .. tostring(chain_why))
   end
   if #chain > 16 then
-    return nil, Failure.new(("onecrl: the signer's chain holds %d certificates, more than 16"):format(#chain))
+    return nil, Failure.new(("onecrl: the signer's chain is longer than 16: the count of its certificates is %d"):format(#chain))
   end
   local verified, verify_why = X509.verify(chain, { anchors = { assert(roots[1]) }, at_ns = o.at_ns,
     host = onecrl.signer, code_signing = true })
