@@ -85,7 +85,7 @@ local function least_policy(program: string, scratch: string,
     sandbox = { unveil = { reads = reads, writes = { scratch },
       at = { [scratch] = test_sandbox.scratch } }, offline = true },
     env = environment, over = 0, trouble = "", runs = { [program] = true },
-    own_scratch = false, why_shared = "",
+    store = test_sandbox.held_store, own_scratch = false, why_shared = "",
   }
   local policy = test_policy.worker(plan, effective)
   policy.setup = { tmp = (policy.setup or {}).tmp, set_env = environment } -- checked: field_fixed

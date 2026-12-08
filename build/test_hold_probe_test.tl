@@ -11,6 +11,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
@@ -64,4 +65,28 @@ local function test_a_held_worker_runs_its_core_by_no_name()
   end
   -- A test that lays out a program reads the core's bytes.
   assert(readable > 0, "no name of the core reads: " .. table.concat(names, " "))
+end
+
+--- The store a held worker attaches is read through the descriptor its
+--- start opened, never by its name: the hold grants none, and the store
+--- sits beneath no path the hold grants either, the worker's own /tmp
+--- among them ([`build.test_sandbox`]'s `held_store`).
+local function test_a_held_worker_opens_its_store_by_no_name()
+  local opened: mut {string} = {}
+  local tried = 0
+  for _, path in ipairs(Store.paths()) do
+    local there, _ = sys.stat(path)
+    if there ~= nil and there.kind == "file" then
+      tried = tried + 1
+      local fd, trouble = sys.open(path, sys.O_RDONLY)
+      if fd ~= nil then
+        sys.close(fd)
+        opened[#opened + 1] = path
+      else
+        assert(tostring(trouble):find("Permission denied", 1, true) ~= nil, path .. ": " .. tostring(trouble))
+      end
+    end
+  end
+  assert(tried > 0, "no file of the store to open: " .. table.concat(Store.paths(), " "))
+  assert(#opened == 0, "the store opens by name: " .. table.concat(opened, " "))
 end

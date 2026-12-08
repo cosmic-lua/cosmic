@@ -3343,7 +3343,7 @@ local function place_sandboxed(s: Starting): Prepared?
   end
   job.plan = plan
   -- Where its sandbox gives it the store, whichever that is.
-  s.attached = build_paths.under(test_sandbox.output).projection
+  s.attached = plan.store
   if plan.own_scratch then
     -- Its worker makes its directory in a tmpfs of its own, where no
     -- host directory is in its root: the runner keeps none, and nothing
@@ -3456,7 +3456,8 @@ local function police(s: Starting): Prepared?
     return cannot("its sandbox " .. held, false, nil)
   end
   if s.hold == "forbid" then
-    local hold_text, text_trouble = test_hold.encode(test_hold.of_merged(merged))
+    local hold_text, text_trouble = test_hold.encode(test_hold.of_merged(merged,
+      if s.job.own_scratch == true then test_sandbox.scratch else nil end))
     if hold_text == nil then
       return cannot(text_trouble, true, nil)
     end

@@ -5,6 +5,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local type Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local confine = require("build.confine")
 local test_hold = require("build.test_hold")
@@ -56,6 +57,23 @@ local function test_a_hold_reads_back_as_written()
   local newline, newline_why = test_hold.encode({ paths = { { path = "/a\nb", letters = "r" } }, promises = {},
     rlimits = {}, sockets = false, runner_pids = "", runner_net = "" })
   assert(newline == nil and newline_why:find("newline", 1, true) ~= nil, newline_why)
+end
+
+--- A worker whose scratch directory is its own in the sandbox's /tmp is
+--- held to that directory in /tmp's place, and any other keeps /tmp.
+local function test_an_own_scratch_hold_grants_its_directory_not_tmp()
+  local merged: Sandbox.Policy = { grants = { { path = "/tmp", letters = "rwxc" }, { path = "/tree", letters = "r" } } }
+  local function paths(hold: test_hold.Hold): string
+    local out: mut {string} = {}
+    for _, grant in ipairs(hold.paths) do
+      out[#out + 1] = grant.letters .. " " .. grant.path
+    end
+    return table.concat(out, ", ")
+  end
+  local own = paths(test_hold.of_merged(merged, "/tmp/scratch"))
+  assert(own == "rwxc /tmp/scratch, r /tree", own)
+  local shared = paths(test_hold.of_merged(merged))
+  assert(shared == "rwxc /tmp, r /tree", shared)
 end
 
 --- A process restricted with `x` taken off the program cannot run it by

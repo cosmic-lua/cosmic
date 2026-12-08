@@ -128,8 +128,10 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   local plan = test_sandbox.plan(root, scratch, inputs, {})
   local unveil = assert(plan.sandbox.unveil)
   assert(plan.over == 0 and plan.sandbox.offline == true)
+  -- Held from running the program, it has the store beneath nothing its hold grants.
   assert(support.holds(unveil.reads, support.build_dir(root) .. "/cosmic.db") and
-      (unveil.at or {})[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.output .. "/cosmic.db")
+      (unveil.at or {})[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.held_store and
+      plan.store == test_sandbox.held_store)
   assert(support.holds(unveil.reads, root .. "/a/x.tl") and (unveil.at or {})[root .. "/a/x.tl"] == "/tree/a/x.tl")
   assert(support.holds(unveil.reads, root .. "/data") and (unveil.at or {})[root .. "/data"] == "/tree/data")
   assert(not support.holds(unveil.reads, root .. "/a/missing.tl"))
@@ -147,19 +149,20 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   assert(not support.holds(unveil.reads, "/usr"))
   -- Declaring `system` gives the system's own paths too: see
   -- build/test_sandbox_system_test.tl, whose worker has them to give.
-  -- Given the store of its closure, a worker has it at its build
-  -- directory's cosmic.db in
-  -- the projection's place, which it has nowhere; declaring `store`
-  -- keeps the projection.
+  -- Given the store of its closure, a worker held from running the
+  -- program has it at [`test_sandbox.held_store`], and the projection
+  -- nowhere; declaring `store` keeps the projection, at its build
+  -- directory's cosmic.db.
   assert(Fs.mkdirs(support.build_dir(root) .. "/stores"))
   local closure_store = support.build_dir(root) .. "/stores/closure.db"
   assert(Fs.write(closure_store, "c"))
   local closed = test_sandbox.plan(root, scratch, inputs, {}, closure_store)
-  assert((assert(closed.sandbox.unveil).at or {})[closure_store] == test_sandbox.output .. "/cosmic.db" and
+  assert((assert(closed.sandbox.unveil).at or {})[closure_store] == test_sandbox.held_store and
       not support.holds(assert(closed.sandbox.unveil).reads, support.build_dir(root) .. "/cosmic.db"))
   inputs.store = true
   local whole = test_sandbox.plan(root, scratch, inputs, {}, closure_store)
   assert((assert(whole.sandbox.unveil).at or {})[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.output .. "/cosmic.db" and
+      whole.store == test_sandbox.output .. "/cosmic.db" and
       not support.holds(assert(whole.sandbox.unveil).reads, closure_store))
   inputs.store = false
   -- A declared path not there yet is given nothing.

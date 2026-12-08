@@ -2,7 +2,9 @@
 --- `tool` holds itself before anything of its test loads: to the paths,
 --- promises and limits of the policy it was started under
 --- ([`build.test_policy`]), with `x` taken off this very program (which
---- stays readable) and no grant at the store, by the restriction
+--- stays readable) and no grant at the store, which its start placed
+--- beneath no directory the hold grants ([`test_sandbox.held_store`]),
+--- by the restriction
 --- [`Sandbox.restrict`] puts up (core/process.h's `restrict_self`). What the program would run, the tool's own modules,
 --- is no input of the test's key, so the test may not run it.
 ---
@@ -75,13 +77,20 @@ function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
 end
 
 --- [`test_hold.of`] of a policy [`Sandbox.union`] has merged already.
+--- A worker whose scratch directory is one it makes in the sandbox's own
+--- /tmp (`own_tmp`, that directory) is held to it alone in /tmp's place:
+--- the start grants /tmp whole only so the worker can make it, and /tmp
+--- holds what else the start bound there, the sealed database its core
+--- runs on among them, which the worker reads through descriptors alone.
 --- @param merged the worker's merged policy
+--- @param own_tmp its scratch directory in the sandbox's own /tmp, where it has one
 --- @return the hold
-function test_hold.of_merged(merged: Sandbox.Policy): test_hold.Hold
+function test_hold.of_merged(merged: Sandbox.Policy, own_tmp?: string): test_hold.Hold
   local Policies = require("cosmic.sandbox")
   local paths: mut {test_hold.Path} = {}
   for _, grant in ipairs(Policies.paths(merged)) do
-    paths[#paths + 1] = { path = grant.path, letters = grant.letters }
+    local path = if own_tmp ~= nil and grant.path == "/tmp" then own_tmp else grant.path end
+    paths[#paths + 1] = { path = path, letters = grant.letters }
   end
   for _, kind in ipairs(merged.isolate or {}) do
     if kind == "file" then paths[#paths + 1] = { path = "/proc", letters = "r" } end

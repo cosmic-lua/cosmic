@@ -28,7 +28,7 @@ local function plan_of(reads: {string}, writes: {string}, at: {string:string},
     running[path] = true
   end
   return { sandbox = { unveil = { reads = reads, writes = writes, at = at }, offline = true },
-    env = {}, over = 0, trouble = "", runs = running, own_scratch = false, why_shared = "" }
+    env = {}, over = 0, trouble = "", runs = running, store = test_sandbox.held_store, own_scratch = false, why_shared = "" }
 end
 
 --- The grant of `policy` at `path`, or nil.
