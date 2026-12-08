@@ -59,7 +59,7 @@ The rules of the spread (`literal_spread`, `cosmic docs literal_spread`):
 - The source is evaluated once, before the values after it, which are evaluated in the order written. Only the declared
   fields are copied.
 
-`readonly f: T` is a form of the old grammar. The parser refuses it (`expected_token`): write `f: T`.
+`readonly f: T` is a form of the old grammar. The parser refuses it (`readonly_field`): write `f: T`.
 
 ## a keyword names a field
 

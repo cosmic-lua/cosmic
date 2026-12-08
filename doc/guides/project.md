@@ -664,11 +664,8 @@ assert(add(db, "a"))
 
 The checker holds a project outside the tree to every rule, with no ceiling. So fix each finding; do not count it. A
 cast or an `any` is not a fix. A finding names the file, the line and, for most forms, what to write instead. Code
-written for Teal's own checker meets these forms, whose findings do not yet name the fix:
-
-- `-a ^ b` is read as Lua reads it, `-(a ^ b)`, with no finding. Write the parentheses the program means.
-- `readonly f: T` is refused; write `f: T`. A field is fixed unless it is declared `mut`.
-- `T...` as a parameter's type is `...: T`, and `? T` is a named optional parameter, `name?: T`.
+written for Teal's own checker meets one form with no finding: `-a ^ b` is read as Lua reads it, `-(a ^ b)`. Write the
+parentheses the program means.
 
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl

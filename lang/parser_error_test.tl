@@ -179,6 +179,12 @@ local CASES <const>: {Case} = {
   { code = "string_call", source = "local x = f\"s\"", y = 1, x = 12, says = "a string in place of its arguments", fix = "`f(\"s\")`" },
   { code = "variadic_type", source = "local x: function(T...)", y = 1, x = 20, says = "`T...` is not in the grammar", fix = "`...: T`" },
   { code = "optional_type", source = "local x: function(? T)", y = 1, x = 19, says = "`? T` is not in the grammar", fix = "write `name?: T`" },
+  { code = "variadic_type", source = "local function f(a: integer...)\nend", y = 1, x = 28, says = "`T...` is not in the grammar",
+    fix = "write the rest parameter `...: integer`" },
+  { code = "optional_type", source = "local function f(? integer)\nend", y = 1, x = 18, says = "`? T` is not in the grammar",
+    fix = "write `name?: T`" },
+  { code = "readonly_field", source = "local record R\n  readonly f: integer\nend", y = 2, x = 3,
+    says = "`readonly` is not in the grammar", fix = "delete `readonly`: write `f: T`" },
   { code = "tuple_type", source = "local x: {A, B}", y = 1, x = 12, says = "a tuple type `{A, B}`", fix = "`{A | B}` for an array of either" },
   { code = "bare_function_type", source = "local x: function", y = 1, x = 18, says = "a bare `function` is not a type", fix = "write the signature: `function(x: T): U`" },
   { code = "metamethod", source = "local record R\n  metamethod __close: function(R)\nend", y = 2, x = 3,
@@ -257,6 +263,29 @@ local function test_every_code_of_the_parser_has_a_case()
   for _, code in ipairs(Parser.codes) do
     assert(covered[code] == true or lexer[code] == true or lowered[code] == true, "no case for " .. code)
   end
+end
+
+--- The old Teal forms each get the one finding that names their fix, and the field named `readonly` is still a field.
+local function test_old_teal_forms_get_one_finding_and_a_field_named_readonly_is_none()
+  local function codes_of(source: string): string
+    local found: mut {string} = {}
+    for i, e in ipairs(parse(source, "tl").errors) do
+      found[i] = e.code
+    end
+    return table.concat(found, " ")
+  end
+  for _, source in ipairs({ "local record R\n  readonly: boolean\nend", "local record R\n  readonly?: boolean\nend",
+      "local record R\n  mut readonly: boolean\nend" }) do
+    assert(codes_of(source) == "", codes_of(source) .. " in\n" .. source)
+  end
+  -- `readonly` alone on its line is a field missing its type, not the old form.
+  assert(codes_of("local record R\n  readonly\n  f: integer\nend") ~= "readonly_field")
+  assert(codes_of("local record R\n  readonly mut f: {integer}\nend") == "readonly_field")
+  assert(codes_of("local class C\n  readonly f: integer\nend") == "readonly_field")
+  -- The parameters after an old form parse as they are.
+  assert(codes_of("local function f(? integer, b: string)\nend") == "optional_type")
+  assert(codes_of("local function f(a: string, b: integer...)\nend") == "variadic_type")
+  assert(codes_of("local function f(? integer...)\nend") == "optional_type")
 end
 
 local function test_the_parser_goes_on_past_an_error_to_the_next_statement()
