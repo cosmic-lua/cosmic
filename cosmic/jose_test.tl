@@ -134,6 +134,31 @@ local function test_rs256_signs_and_verifies()
   assert(key.public:thumbprint() == signer.public:thumbprint())
 end
 
+--- An RSA key whose JWK names PS256 checks RSASSA-PSS tokens and no
+--- RS256 one; one whose JWK names no alg checks RS256 alone.
+local function test_ps256_signs_and_verifies_under_a_key_that_names_it()
+  local signer = Key.generate("rsa")
+  local token = Jose.sign(signer, { sub = "ada" }, { alg = "PS256", kid = "p" })
+  local jwk: mut {string: Json.Value} = {}
+  for name, value in pairs(Jose.jwk(signer.public, "p")) do
+    jwk[name] = value
+  end
+  jwk["alg"] = "PS256"
+  local key = assert(Jose.key(jwk))
+  assert(key.alg == "PS256")
+  local jws = assert(Jose.verify(token, { key }))
+  assert(jws.alg == "PS256")
+  local rs256 = assert(Jose.key(Jose.jwk(signer.public, "p")))
+  local refused, why = Jose.verify(token, { rs256 })
+  assert(refused == nil and tostring(why):find("no PS256 key", 1, true) ~= nil, why)
+  local other, other_why = Jose.verify(Jose.sign(signer, { sub = "ada" }, { kid = "p" }), { key })
+  assert(other == nil and tostring(other_why):find("no RS256 key", 1, true) ~= nil, other_why)
+  local not_allowed, allowed_why = Jose.verify(token, { key }, { algs = { "RS256" } })
+  assert(not_allowed == nil and tostring(allowed_why):find("not allowed", 1, true) ~= nil, allowed_why)
+  Test.raises(function() local _ = Jose.sign(Key.generate("p256"), {}, { alg = "PS256" }) end,
+    "jose: a p256 key signs ES256, not PS256")
+end
+
 local function test_keys_refused_by_jwk()
   local function refused(jwk: {string: Json.Value}, says: string)
     local key, why = Jose.key(jwk)

@@ -47,6 +47,13 @@ local record sign
   -- fewer than 2048 bits or more than 4096, and for one whose public
   -- exponent is more than 33 bits.
   rsa_verify: function(public: string, message: string, signature: string): boolean
+  -- The RSASSA-PSS signature of message under a DER RSAPrivateKey: SHA-256,
+  -- MGF1 over SHA-256 and a 32-byte salt drawn anew (JWS PS256), as long
+  -- as the modulus. Raises as rsa does.
+  rsa_pss: function(secret: string, message: string): string
+  -- Whether signature is the RSASSA-PSS signature rsa_pss makes of message
+  -- under the DER RSAPublicKey, its salt 32 bytes; false as rsa_verify is.
+  rsa_pss_verify: function(public: string, message: string, signature: string): boolean
 end
 
 return sign

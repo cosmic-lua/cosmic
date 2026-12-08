@@ -9,6 +9,7 @@
 #include <openssl/ec_key.h>
 #include <openssl/ecdsa.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <openssl/mem.h>
 #include <openssl/nid.h>
 #include <openssl/rsa.h>
@@ -427,6 +428,55 @@ static int sign_rsa_verify (lua_State *L) {
   return 1;
 }
 
+/* RSASSA-PSS (RFC 8017 section 8.1) with SHA-256, MGF1 over SHA-256
+ * and a salt as long as the digest, as JWS PS256 has it (RFC 7518
+ * section 3.5). */
+static int sign_rsa_pss (lua_State *L) {
+  size_t size;
+  const char *message = luaL_checklstring(L, 2, &size);
+  RSA *rsa = rsa_import(L);
+  uint8_t digest[SHA256_DIGEST_LENGTH];
+  SHA256((const uint8_t *)message, size, digest);
+  uint8_t signature[rsa_signature_max];
+  size_t length = 0;
+  int ok = RSA_size(rsa) <= sizeof signature &&
+           RSA_sign_pss_mgf1(rsa, &length, signature, sizeof signature, digest, sizeof digest,
+                             EVP_sha256(), EVP_sha256(), SHA256_DIGEST_LENGTH);
+  RSA_free(rsa);
+  if (!ok) {
+    raise_cleared(L, "sign: RSA-PSS signing failed");
+  }
+  lua_pushlstring(L, (const char *)signature, length);
+  return 1;
+}
+
+/* Whether argument 3 is the RSASSA-PSS signature [`sign_rsa_pss`] makes
+ * of argument 2 under the DER RSAPublicKey at argument 1: a salt of any
+ * other length is refused. Never raises, as [`sign_rsa_verify`]. */
+static int sign_rsa_pss_verify (lua_State *L) {
+  size_t public_length;
+  size_t message_length;
+  size_t signature_length;
+  const char *public = luaL_checklstring(L, 1, &public_length);
+  const char *message = luaL_checklstring(L, 2, &message_length);
+  const char *signature = luaL_checklstring(L, 3, &signature_length);
+  bool verified = false;
+  RSA *rsa = public_length > rsa_public_max
+                 ? NULL
+                 : RSA_public_key_from_bytes((const uint8_t *)public, public_length);
+  if (rsa != NULL && rsa_sized(rsa) && signature_length == RSA_size(rsa)) {
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+    SHA256((const uint8_t *)message, message_length, digest);
+    verified = RSA_verify_pss_mgf1(rsa, digest, sizeof digest, EVP_sha256(), EVP_sha256(),
+                                   SHA256_DIGEST_LENGTH, (const uint8_t *)signature,
+                                   signature_length) == 1;
+  }
+  RSA_free(rsa);
+  ERR_clear_error();
+  lua_pushboolean(L, verified);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"ed25519_public", sign_ed25519_public},
   {"ed25519", sign_ed25519},
@@ -439,6 +489,8 @@ static const luaL_Reg module[] = {
   {"rsa_public", sign_rsa_public},
   {"rsa", sign_rsa},
   {"rsa_verify", sign_rsa_verify},
+  {"rsa_pss", sign_rsa_pss},
+  {"rsa_pss_verify", sign_rsa_pss_verify},
   {NULL, NULL},
 };
 

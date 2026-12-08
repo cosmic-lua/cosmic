@@ -47,6 +47,13 @@ function Sign.rsa(s: string, message: string): string return secret_key("rsa", s
 function Sign.rsa_verify(public: string, message: string, signature: string): boolean
   return verify("rsa", public, message, signature)
 end
+function Sign.rsa_pss(s: string, message: string): string
+  return secret_key("rsa", s):sign_pss(message)
+end
+function Sign.rsa_pss_verify(public: string, message: string, signature: string): boolean
+  local key, _ = Key.public("rsa", public)
+  return key ~= nil and key:verify_pss(message, signature)
+end
 
 local record Vector
   name: string
@@ -612,6 +619,49 @@ local function test_an_rsa_key_or_signature_of_the_wrong_shape_answers_false()
   end
   -- A key of 1024 bits is refused, though its signature is good.
   assert(not Sign.rsa_verify(bytes(rsa_1024_public), "sample", bytes(rsa_1024_signature)))
+end
+
+--- The RSASSA-PSS signatures (SHA-256, MGF1 over SHA-256) of "sample"
+--- under `rsa_secret` that OpenSSL (through Python's cryptography)
+--- makes: with the 32-byte salt PS256 takes, and with a 20-byte one.
+local rsa_pss_signature <const> =
+  "614f2b1e70cabe6288a689fb89ab56c79646734d0e55b82156b6646b255b603236a551dc7f7fef509a1708b7f3172666" ..
+  "af9cf0423dc3a2c6ccbf16bf73a8341c77c221b194c31c9bd603bea684f9cb48511fd7e99d612d98853c40ccd118da67" ..
+  "c81e7a233afbc7562e2c94d5050406777c3aae494959cdfafb07bc9b9778e05e6b5fea51d762cc7213cf54cc57f22d2c" ..
+  "0de25565d652dc62c581b73edf8e58794df97ad092ec007cc1e5cd83134dadbd604ab9efcb42994fc9f4252df4394b1e" ..
+  "187e7f90b5ca5dd13fb8201a84212035a5cd14a2d3d980e0564eaf00fcdcbeff2913ce2bafcede392e03284e453cab32" ..
+  "c374af40aabd7a5408dbb9a3f23031c8"
+local rsa_pss_salt_20 <const> =
+  "3f45e4af04f34eed7b7dd21347865918b5e960257b58f2232b1f8c2b1860c35c02ce6ad8538eddfa774f229d11469835" ..
+  "3d13b60f4a117ce2d77d5ff0d62925a53e47e1e4b2646f2d1f22e488fa8ba9c83798eb2b36eb57806ebe3bf24afc04b3" ..
+  "6af2afbbb01f070378bcbb339b48f414a9fdc7c95b52d7b4a42cf63e11d304a081ba100f9ac5443a5cfd22a12d8481df" ..
+  "86aa20f774511c5139a0e0c66158bec19fbb3b84961359d83f048d7345c4cfe2fb7d84f1f01c8728348d28a48a402827" ..
+  "f677e29dd226ef7e85e08ab2aadb34b8fc7eb977d56b679646bb286e64c0a9781c582b3f3ea41629f6c4979bfaa9df73" ..
+  "7aa68a3591f226dd2429e03c72e3ad3e"
+
+local function test_an_rsa_pss_signature_of_openssl_verifies_and_one_of_another_salt_does_not()
+  local public = bytes(rsa_public)
+  assert(Sign.rsa_pss_verify(public, "sample", bytes(rsa_pss_signature)))
+  assert(not Sign.rsa_pss_verify(public, "samplf", bytes(rsa_pss_signature)))
+  assert(not Sign.rsa_pss_verify(public, "sample", bytes(rsa_pss_salt_20)), "a 20-byte salt")
+  -- Neither padding checks as the other.
+  assert(not Sign.rsa_pss_verify(public, "sample", bytes(rsa_signature)))
+  assert(not Sign.rsa_verify(public, "sample", bytes(rsa_pss_signature)))
+  for at = 1, 256, 17 do
+    assert(not Sign.rsa_pss_verify(public, "sample", flipped(bytes(rsa_pss_signature), at, at % 8)),
+      "signature byte " .. tostring(at))
+  end
+  for i, key in ipairs({ "", "not a key", public:sub(1, 200), bytes(rsa_1024_public), bytes(rsa_secret) }) do
+    assert(not Sign.rsa_pss_verify(key, "sample", bytes(rsa_pss_signature)), "key " .. tostring(i))
+  end
+end
+
+local function test_an_rsa_pss_signature_draws_its_salt_anew_and_verifies()
+  local secret = bytes(rsa_secret)
+  local one, two = Sign.rsa_pss(secret, "a\0b"), Sign.rsa_pss(secret, "a\0b")
+  assert(#one == 256 and one ~= two, "each signature draws its own salt")
+  assert(Sign.rsa_pss_verify(bytes(rsa_public), "a\0b", one) and Sign.rsa_pss_verify(bytes(rsa_public), "a\0b", two))
+  assert(not Sign.rsa_pss_verify(bytes(rsa_4096_public), "a\0b", one))
 end
 
 --- The DER RSAPrivateKey of `rsa_secret` with n and d alone, every
