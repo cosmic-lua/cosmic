@@ -2,7 +2,7 @@
 --- where it is longer than the run's own (`--timeout`, COSMIC_TEST_TIMEOUT).
 --- It is no way to hold a test to less, and the verdict's key holds the
 --- limit the test ran under. A slow host's COSMIC_TEST_SLOWDOWN multiplies
---- every limit.
+--- every limit. A module whose tests start this program has 30 s at least.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -104,6 +104,28 @@ local function test_a_slow_hosts_slowdown_multiplies_every_limit(tmp: string)
   assert(longer:find("3 tests passed", 1, true), longer)
   assert(longer:find("1 stood", 1, true), longer)
   assert(longer:find("2 ran", 1, true), longer)
+end
+
+--- A module whose tests start this program (`profiles = { "cosmic" }` gives it `lua`; `tool` too) is held to 30 s at least
+--- ([`build.test_key`]'s `starts_program_ns`): under `--timeout 1` its two seconds pass, where a module that starts
+--- nothing times out.
+local function test_a_module_that_starts_the_program_has_thirty_seconds_at_least(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root .. "/suite"))
+  for name, policy in pairs({ starts = 'Test.policy { profiles = { "cosmic" } }', plain = "" }) do
+    local head = if policy == "" then "" else 'local Test = require("cosmic.test")\n' .. policy .. "\n" end
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", head .. [[
+
+local function test_sleeps()
+  local _, _ = require("cosmic.clock").sleep(2000000000)
+  assert(true)
+end
+]]))
+  end
+  local text = invoke(root, tmp .. "/starts.out", { "--timeout", "1" })
+  assert(text:find("1 of 2 tests failed", 1, true), text)
+  assert(text:find("test: FAIL  suite.plain_test test_sleeps: timed out after 1 s", 1, true), text)
+  assert(not text:find("FAIL  suite.starts_test", 1, true), text)
 end
 
 --- A slowdown that is no whole number from 1 to 20 is refused before any test runs, and the run says why.

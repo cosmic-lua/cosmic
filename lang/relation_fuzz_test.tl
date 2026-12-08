@@ -15,7 +15,8 @@ local Test = require("cosmic.test")
 local Types = require("lang.types")
 local TypesPrograms = require("lang.types_programs")
 
-Test.policy{}
+-- A fuzz case runs many checks: 10 s ended one in a full suite on a loaded host.
+Test.policy{ timeout = 30 }
 
 local function gen_draws(src: Fuzz.Source): string
   local out: mut {string} = {}

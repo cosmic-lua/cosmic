@@ -359,7 +359,7 @@ local record test_state
     --- holds in place of the harness's code, and the timeout each worker
     --- runs under ([`Limits.timeout_ns`]), which every key holds too: a
     --- pass reached under a longer one need not come under a shorter. A
-    --- module's own `timeout` can lengthen it, and the host's slowdown
+    --- module's own `timeout` can lengthen it, as starting this program does, and the host's slowdown
     --- ([`Limits.slowdown`]) multiplies it (`timeout_ns_of` of build/test_key.tl).
     mut epoch: string
     mut timeout_ns: integer
