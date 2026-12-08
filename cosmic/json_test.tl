@@ -1552,6 +1552,16 @@ local function bench_encode_1000_records(b: Bench.B)
   end
 end
 
+--- A 64 KB string, mostly not ASCII, which the encoder checks is UTF-8 before it writes it.
+local function bench_encode_utf8_64k(b: Bench.B)
+  local text = string.rep("h\u{e9}llo w\u{f6}rld \u{6771}\u{4eac} \u{1f600} ", 2048)
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(Json.encode(text))
+  end
+end
+
 local function bench_encode_small(b: Bench.B)
   local value = decoded(SMALL)!
   b.reset()

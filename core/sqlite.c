@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/uio.h>
 
+#include "chars.h"
 #include "check.h"
 #include "compress.h"
 #include "fail.h"
@@ -796,7 +797,6 @@ int cosmic_sqlite_functions (sqlite3 *db) {
  * URI on the stack and returns it. */
 static const char *immutable_uri (lua_State *L, const char *path,
                                   size_t path_len) {
-  static const char hex[] = "0123456789ABCDEF";
   luaL_Buffer b;
   luaL_buffinit(L, &b);
   luaL_addstring(&b, "file:");
@@ -807,14 +807,12 @@ static const char *immutable_uri (lua_State *L, const char *path,
   }
   for (size_t i = 0; i < path_len; i++) {
     unsigned char c = (unsigned char)path[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' ||
-        c == '~' || c == '/') {
+    if (cosmic_uri_plain(c, true)) {
       luaL_addchar(&b, (char)c);
     } else {
-      luaL_addchar(&b, '%');
-      luaL_addchar(&b, hex[c >> 4]);
-      luaL_addchar(&b, hex[c & 15]);
+      char escape[3];
+      cosmic_percent_escape(c, escape);
+      luaL_addlstring(&b, escape, sizeof escape);
     }
   }
   luaL_addstring(&b, "?immutable=1");

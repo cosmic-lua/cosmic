@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "bytes.h"
+#include "chars.h"
 #include "guard.h"
 #include "lauxlib.h"
 #include "memory.h"
@@ -50,51 +51,15 @@
 
 typedef uint32_t u32;
 
-/* The text a match reads is UTF-8; a byte that does not start a
- * well-formed sequence is one character, U+FFFD, a byte wide. Decodes
- * the character at `s`, which has `n` bytes left, to `*cp` and returns its
- * width, or 0 where the bytes are not well-formed UTF-8 (overlong,
- * surrogate, past U+10FFFF, or cut short). */
-static size_t utf8_decode (const unsigned char *s, size_t n, u32 *cp) {
-  u32 c = s[0];
-  if (c < 0x80) {
-    *cp = c;
-    return 1;
-  }
-  if (c >= 0xC2 && c <= 0xDF) {
-    if (n < 2 || (s[1] & 0xC0) != 0x80) return 0;
-    *cp = ((c & 0x1Fu) << 6) | (s[1] & 0x3Fu);
-    return 2;
-  }
-  if (c >= 0xE0 && c <= 0xEF) {
-    if (n < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) return 0;
-    u32 v = ((c & 0x0Fu) << 12) | ((s[1] & 0x3Fu) << 6) | (s[2] & 0x3Fu);
-    if (v < 0x800 || (v >= 0xD800 && v <= 0xDFFF)) return 0;
-    *cp = v;
-    return 3;
-  }
-  if (c >= 0xF0 && c <= 0xF4) {
-    if (n < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 ||
-        (s[3] & 0xC0) != 0x80) {
-      return 0;
-    }
-    u32 v = ((c & 0x07u) << 18) | ((s[1] & 0x3Fu) << 12) |
-            ((s[2] & 0x3Fu) << 6) | (s[3] & 0x3Fu);
-    if (v < 0x10000 || v > UNICODE_MAX) return 0;
-    *cp = v;
-    return 4;
-  }
-  return 0;
-}
-
-/* The character of the subject at `s`: U+FFFD, a byte wide, for bytes
- * that are not UTF-8. */
+/* The character of the subject at `s`, which is read as UTF-8
+ * (core/chars.h): U+FFFD, a byte wide, for a byte that does not start a
+ * well-formed sequence. */
 static size_t subject_char (const unsigned char *s, size_t n, u32 *cp) {
   if (s[0] < 0x80) {
     *cp = s[0];
     return 1;
   }
-  size_t width = utf8_decode(s, n, cp);
+  size_t width = cosmic_utf8_decode(s, n, cp);
   if (width == 0) {
     *cp = REPLACEMENT_CHAR;
     return 1;
@@ -577,16 +542,10 @@ static void skip_blanks (struct compiler *c) {
   }
 }
 
-static int hex_value (unsigned char ch) {
-  if (ch >= '0' && ch <= '9') return ch - '0';
-  if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-  if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-  return -1;
-}
 
 /* Reads the character of the pattern at the position. */
 static bool read_char (struct compiler *c, u32 *cp) {
-  size_t width = utf8_decode(c->source + c->pos, c->length - c->pos, cp);
+  size_t width = cosmic_utf8_decode(c->source + c->pos, c->length - c->pos, cp);
   if (width == 0) return refuse(c, c->pos, "the pattern is not valid UTF-8");
   c->pos += width;
   return true;
@@ -646,8 +605,8 @@ static bool parse_escape (struct compiler *c, bool in_class, struct rset *set,
       if (!at_end(c) && peek(c) == '{') {
         c->pos++;
         size_t digits = 0;
-        while (!at_end(c) && hex_value(peek(c)) >= 0) {
-          v = v * 16 + (u32)hex_value(peek(c));
+        while (!at_end(c) && cosmic_hex_digit(peek(c)) >= 0) {
+          v = v * 16 + (u32)cosmic_hex_digit(peek(c));
           if (v > UNICODE_MAX) return refuse(c, at, "the character is past U+10FFFF");
           digits++;
           c->pos++;
@@ -657,11 +616,11 @@ static bool parse_escape (struct compiler *c, bool in_class, struct rset *set,
         }
         c->pos++;
       } else {
-        if (c->length - c->pos < 2 || hex_value(c->source[c->pos]) < 0 ||
-            hex_value(c->source[c->pos + 1]) < 0) {
+        if (c->length - c->pos < 2 || cosmic_hex_digit(c->source[c->pos]) < 0 ||
+            cosmic_hex_digit(c->source[c->pos + 1]) < 0) {
           return refuse(c, at, "\\x needs two hexadecimal digits, or {...}");
         }
-        v = (u32)(hex_value(c->source[c->pos]) * 16 + hex_value(c->source[c->pos + 1]));
+        v = (u32)(cosmic_hex_digit(c->source[c->pos]) * 16 + cosmic_hex_digit(c->source[c->pos + 1]));
         c->pos += 2;
       }
       if (v >= 0xD800 && v <= 0xDFFF) return refuse(c, at, "a surrogate is not a character");

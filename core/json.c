@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "bytes.h"
+#include "chars.h"
 #include "fail.h"
 #include "fault.h"
 #include "guard.h"
@@ -759,11 +760,7 @@ static void read_failure (lua_State *L, const char *text, size_t len,
 static long hex4 (const char *s) {
   long v = 0;
   for (int k = 0; k < 4; k++) {
-    char c = s[k];
-    int digit = c >= '0' && c <= '9'   ? c - '0'
-                : c >= 'a' && c <= 'f' ? c - 'a' + 10
-                : c >= 'A' && c <= 'F' ? c - 'A' + 10
-                                       : -1;
+    int digit = cosmic_hex_digit((unsigned char)s[k]);
     if (digit < 0) return -1;
     v = v * 16 + digit;
   }
@@ -1249,44 +1246,25 @@ static bool any_special (const unsigned char *s, bool ascii) {
   return __builtin_reduce_or(hit) != 0;
 }
 
-/* Whether s[0..n) is UTF-8: no overlong form, no surrogate, nothing
- * past U+10FFFF. */
-static int is_utf8 (const unsigned char *s, size_t n) {
+/* Whether s[0..n) is UTF-8 (core/chars.h), its ASCII runs skipped
+ * sixteen bytes at a time. */
+static bool is_utf8 (const unsigned char *s, size_t n) {
   size_t i = 0;
   while (i < n) {
     if (n - i >= 16 && !any_high(s + i)) {
       i += 16;
       continue;
     }
-    unsigned char c = s[i];
-    if (c < 0x80) {
+    if (s[i] < 0x80) {
       i++;
       continue;
     }
-    size_t need;
-    unsigned char lo = 0x80;
-    unsigned char hi = 0xbf;
-    if (c >= 0xc2 && c <= 0xdf) {
-      need = 1;
-    } else if (c >= 0xe0 && c <= 0xef) {
-      need = 2;
-      if (c == 0xe0) lo = 0xa0;
-      if (c == 0xed) hi = 0x9f;
-    } else if (c >= 0xf0 && c <= 0xf4) {
-      need = 3;
-      if (c == 0xf0) lo = 0x90;
-      if (c == 0xf4) hi = 0x8f;
-    } else {
-      return 0;
-    }
-    if (n - i <= need) return 0;
-    if (s[i + 1] < lo || s[i + 1] > hi) return 0;
-    for (size_t k = 2; k <= need; k++) {
-      if (s[i + k] < 0x80 || s[i + k] > 0xbf) return 0;
-    }
-    i += need + 1;
+    uint32_t code;
+    size_t width = cosmic_utf8_decode(s + i, n - i, &code);
+    if (width == 0) return false;
+    i += width;
   }
-  return 1;
+  return true;
 }
 
 static const char hex[] = "0123456789abcdef";

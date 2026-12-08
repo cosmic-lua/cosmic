@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "cache_owner.h"
+#include "chars.h"
 #include "crypto.h"
 #include "executable.h"
 #include "environment.h"
@@ -60,13 +61,9 @@ static bool hex_digest (const char *text,
   for (size_t i = 0; i < COSMIC_PORTABLE_SHA256_LENGTH; i++) {
     unsigned value = 0;
     for (unsigned half = 0; half < 2; half++) {
-      unsigned char c = (unsigned char)text[i * 2 + half];
-      unsigned digit;
-      if (c >= '0' && c <= '9') digit = c - '0';
-      else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
-      else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
-      else return false;
-      value = value * 16 + digit;
+      int digit = cosmic_hex_digit((unsigned char)text[i * 2 + half]);
+      if (digit < 0) return false;
+      value = value * 16 + (unsigned)digit;
     }
     out[i] = (unsigned char)value;
   }

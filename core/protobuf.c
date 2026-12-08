@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "chars.h"
 #include "crypto.h"
 #include "lauxlib.h"
 #include "meta.h"
@@ -485,57 +486,12 @@ static int message_bytes (lua_State *L) {
   return 1;
 }
 
-/* Whether `size` bytes at `text` are UTF-8 as Lua's `utf8.len` takes
- * it: no byte that begins nothing, no sequence cut short or longer than
- * its character needs, no surrogate and nothing past U+10FFFF. */
-static bool is_utf8 (const unsigned char *text, size_t size) {
-  size_t at = 0;
-  while (at < size) {
-    unsigned char lead = text[at];
-    size_t more;
-    uint32_t least;
-    uint32_t code;
-    if (lead < 0x80) {
-      at += 1;
-      continue;
-    } else if (lead >= 0xc2 && lead <= 0xdf) {
-      more = 1;
-      least = 0x80;
-      code = lead & 0x1fu;
-    } else if (lead >= 0xe0 && lead <= 0xef) {
-      more = 2;
-      least = 0x800;
-      code = lead & 0x0fu;
-    } else if (lead >= 0xf0 && lead <= 0xf4) {
-      more = 3;
-      least = 0x10000;
-      code = lead & 0x07u;
-    } else {
-      return false;
-    }
-    if (size - at <= more) {
-      return false;
-    }
-    for (size_t i = 1; i <= more; i++) {
-      unsigned char next = text[at + i];
-      if ((next & 0xc0) != 0x80) {
-        return false;
-      }
-      code = (code << 6) | (next & 0x3fu);
-    }
-    if (code < least || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
-      return false;
-    }
-    at += more + 1;
-  }
-  return true;
-}
 
 static int message_string (lua_State *L) {
   struct message *m = self_of(L);
   struct entry *e = find(L, m, wire_len);
   if (e == NULL ||
-      !is_utf8((const unsigned char *)m->data + e->value, e->length)) {
+      !cosmic_is_utf8((const unsigned char *)m->data + e->value, e->length)) {
     lua_pushnil(L);
     return 1;
   }
@@ -1113,7 +1069,7 @@ static int writer_string (lua_State *L) {
   struct writer *w = writer_of(L);
   size_t size;
   const char *body = luaL_checklstring(L, 3, &size);
-  if (!is_utf8((const unsigned char *)body, size)) {
+  if (!cosmic_is_utf8((const unsigned char *)body, size)) {
     if (!w->troubled) {
       lua_pushfstring(L, "protobuf: field %s: a string that is not UTF-8",
                       luaL_tolstring(L, 2, NULL));
