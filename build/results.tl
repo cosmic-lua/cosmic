@@ -4,7 +4,7 @@
 --- A round is one run of a comparison or a timing. An arm is one binary a round ran, named by the lowercase hex sha256
 --- of its bytes, so two rounds compare by what they ran and not by the name they gave it. `rounds` and `arms` are
 --- shared: the agent evals keep their rounds in a database of the same shape (eval/runs.tl), with what only an eval has
---- in tables of its own (`eval_rounds`), as `bench_runs` is a bench's. Times are integer nanoseconds.
+--- in tables of its own (`eval_rounds`, `eval_arms`), as `bench_runs` is a bench's. Times are integer nanoseconds.
 ---
 --- `cosmic test --bench` keeps a round of one arm, "this", with every timed batch of each bench a row of
 --- `bench_runs`. `cosmic test --bench --against` keeps a round of two arms, "old" and "new", with each round's best

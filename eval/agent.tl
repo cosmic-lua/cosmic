@@ -1618,6 +1618,36 @@ function Agent.renamed(earlier: {string: Agent.Earlier}, renames: {string: strin
   return out
 end
 
+--- `earlier` with each tool of `shas` (its name and the sha256 of the binary its arm runs) that `earlier` has no tool
+--- of its name for given the earlier tool that ran the same binary, where that one's name is none of `shas`': an arm
+--- renamed since is set against itself with no `--against-as`. A binary that two earlier tools, or two tools of
+--- `shas` with none of their names, ran is matched to none: which pairs up would be a guess.
+function Agent.by_sha(earlier: {string: Agent.Earlier}, shas: {string: string}): {string: Agent.Earlier}
+  local out: mut {string: Agent.Earlier} = {}
+  -- The earlier tool of each binary, false where two ran it.
+  local ran: mut {string: string | boolean} = {}
+  for name, e in pairs(earlier) do
+    out[name] = e
+    local sha = e.sha
+    if sha ~= nil and shas[name] == nil then
+      ran[sha] = if ran[sha] == nil then name else false end
+    end
+  end
+  -- How many tools of `shas` with no earlier tool of their name ran each binary.
+  local wanting: mut {string: integer} = {}
+  for name, sha in pairs(shas) do
+    if earlier[name] == nil then wanting[sha] = (wanting[sha] or 0) + 1 end
+  end
+  for name, sha in pairs(shas) do
+    local was = ran[sha]
+    if earlier[name] == nil and was is string and wanting[sha] == 1 then
+      out[name] = earlier[was]!
+      out[was] = nil
+    end
+  end
+  return out
+end
+
 --- What to say where `earlier` names none of `options`' tools, as the report's comparison would then show nothing and
 --- say nothing of why; nil where at least one matches.
 function Agent.unmatched(options: Agent.Options, earlier: {string: Agent.Earlier}): string?
@@ -2094,11 +2124,12 @@ local function real(out: string): Agent.System
   return { run = run, fresh = fresh, discard = discard, spent = spent, put = put, serve = serve, retarget = retarget }
 end
 
---- Copies the binary of `tool` to <out>/<name>/tool/cosmic, where there is no copy yet, and gives the round that copy
---- to run: a rebuild of the tree it came from, while the round runs, changes no arm. Where the copy is there (the round goes
---- on), it is kept, and `note` says if the tool's path now holds another binary. A script ([`bin/cosmic`] is one) cannot be
---- copied out of its tree, and runs as it is. The arm names the binary by its sha256.
-function Agent.freeze(tool: Agent.Tool, out: string): (Agent.Frozen) | (nil, string)
+--- Copies the binary of `tool` to <out>/<name>/tool/cosmic and gives the round that copy to run: a rebuild of the tree
+--- it came from, while the round runs, changes no arm. Where the round goes on and the copy is the binary `noted` (the
+--- sha256 the round noted for the arm), it is kept, and `note` says if the tool's path now holds another binary; any
+--- other copy, such as one an earlier round left in the same `--out`, is made again. A script ([`bin/cosmic`] is one)
+--- cannot be copied out of its tree, and runs as it is. The arm names the binary by its sha256.
+function Agent.freeze(tool: Agent.Tool, out: string, noted?: string): (Agent.Frozen) | (nil, string)
   local source = tool.path
   if source:find("/", 1, true) == nil then
     local found, _ = Proc.find(source)
@@ -2113,7 +2144,10 @@ function Agent.freeze(tool: Agent.Tool, out: string): (Agent.Frozen) | (nil, str
   local note: string? = nil
   local have = false
   local status, _ = Fs.status(copy)
-  if status ~= nil then have = status.exists end
+  if status ~= nil and status.exists and noted ~= nil then
+    local was, _ = Hash.hex_file("sha256", copy)
+    have = was == noted
+  end
   if bytes:sub(1, 2) == "#!" then
     path = source
     note = "tool " .. tool.name .. " is a script, which runs from where it is: a change to its tree reaches the round"
@@ -2130,9 +2164,8 @@ function Agent.freeze(tool: Agent.Tool, out: string): (Agent.Frozen) | (nil, str
     local moved, moved_why = Fs.rename(partial, copy)
     if moved == nil then return nil, copy .. ": " .. tostring(moved_why) end
   else
-    local was, _ = Hash.hex_file("sha256", copy)
     local now, _ = Hash.hex_file("sha256", source)
-    if was ~= now then
+    if noted ~= now then
       note = "tool " .. tool.name .. ": " .. tool.path .. " is not the binary this round began with, which it goes on with (" ..
         copy .. ")"
     end
@@ -2193,9 +2226,16 @@ local function wanted(options: Agent.Options, all: {Agent.Result}): {Agent.Resul
   return kept
 end
 
+--- Whether the process of an arm that ended with `code` (nil for a signal) ended as an arm does: 0 where its runs were
+--- made, or where it stopped early, which the database notes for the call that started it to read. Any other code is
+--- a crash or a refusal (an uncaught error exits 1), and is told as one.
+function Agent.arm_ended(code: integer?): boolean
+  return code == 0
+end
+
 --- Runs the arms `names` of the round, each in a process of its own, at most `jobs` at a time: this program again, given
---- `argv` and `--arm`. Each shares the database. Nil and why where one cannot start; a process that fails
---- is told of, and the round goes on with the others.
+--- `argv` and `--arm`. Each shares the database. Nil and why where one cannot start, or where one ended other than as
+--- an arm does ([`Agent.arm_ended`]): the others run to their end first, and the round writes no report.
 local function in_processes(argv: {string}, names: {string}, jobs: integer, log: function(string)): (true) | (nil, string)
   local again, again_why = Proc.relaunch()
   if again == nil then
@@ -2253,7 +2293,7 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
         local code = (if res ~= nil then res.code else nil end)
         log("arm " .. name .. " ended with exit " .. tostring(code))
         running[name] = nil
-        if code ~= 0 and code ~= 1 then
+        if not Agent.arm_ended(code) then
           failed[#failed + 1] = name .. " (exit " .. tostring(code) .. ")"
         end
       end
@@ -2287,10 +2327,9 @@ function Agent.main(argv: {string}): integer
     local stamp = Time.format_rfc3339(Clock.now_ns(), nil, { digits = 0 })
     local _, _ = Fs.append(out .. "/round.log", stamp .. " " .. round .. " " .. line .. "\n")
   end
-  local earlier: {string: Agent.Earlier}? = nil
+  local before: {string: Agent.Earlier}? = nil
   local against = options.against
   if against ~= nil then
-    local before: {string: Agent.Earlier}? = nil
     if against:sub(-3) == ".db" then
       local adb, open_why = Sqlite.open(against)
       if adb == nil then return complain("--against " .. against .. ": " .. tostring(open_why)) end
@@ -2309,11 +2348,6 @@ function Agent.main(argv: {string}): integer
       if found == nil then return complain("--against " .. against .. ": " .. bad) end
       before = found
     end
-    earlier = Agent.renamed(before, options.against_as)
-    local note = Agent.unmatched(options, earlier)
-    if note ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "eval/agent: --against " .. against .. ": " .. note .. "\n")
-    end
   end
   local db, db_why = Runs.open(options.db or out .. "/runs.db")
   if db == nil then return complain(db_why) end
@@ -2328,7 +2362,9 @@ function Agent.main(argv: {string}): integer
   local selected: mut {string} = {}
   for _, tool in ipairs(options.tools) do
     if options.arms == nil or only[tool.name] == true then
-      local frozen, freeze_why = Agent.freeze(tool, out)
+      local said, noted = Runs.noted(db, round, tool.name)
+      if not said then return complain(noted) end
+      local frozen, freeze_why = Agent.freeze(tool, out, noted)
       if frozen == nil then return complain(freeze_why) end
       running[#running + 1] = frozen.tool
       arms[#arms + 1] = frozen.arm
@@ -2344,8 +2380,21 @@ function Agent.main(argv: {string}): integer
     end
   end
   local began, began_why = Runs.begin(db, { id = round, model = options.model, reps = options.reps,
-    fixture = options.fixture }, arms)
+    fixture = options.fixture, without_agents_md = options.without_agents_md }, arms)
   if began == nil then return complain(began_why) end
+  local earlier: {string: Agent.Earlier}? = nil
+  -- Only the call that names every arm writes the report, and knows every arm's binary to match by.
+  if against ~= nil and before ~= nil and options.arms == nil then
+    local shas: mut {string: string} = {}
+    for name, arm in pairs(by_name) do
+      shas[name] = arm.sha
+    end
+    earlier = Agent.by_sha(Agent.renamed(before, options.against_as), shas)
+    local note = Agent.unmatched(options, earlier)
+    if note ~= nil then
+      local _, _ = Fs.put(Fs.stderr, "eval/agent: --against " .. against .. ": " .. note .. "\n")
+    end
+  end
   if options.arms == nil then
     local reopened, reopened_why = Runs.reopen(db, round)
     if reopened == nil then return complain(reopened_why) end
@@ -2360,9 +2409,11 @@ function Agent.main(argv: {string}): integer
   else
     local store: Agent.Store = {
       known = function(tool: string, task: string, rep: integer): Agent.Result?
-        local held = Runs.known(db, round, tool, task, rep)
+        local said, held = Runs.known(db, round, tool, task, rep)
+        -- A database that cannot say ends the round: a run taken for not committed would be paid for twice.
+        if not said then error(held, 0) end
         -- A run that did not reach the model is made again: its cause was the harness's, which may be mended.
-        if held ~= nil and held.grade == "broken" then return nil end
+        if held == nil or held.grade == "broken" then return nil end
         return held
       end,
       record = function(tool: Agent.Tool, result: Agent.Result)
@@ -2384,16 +2435,20 @@ function Agent.main(argv: {string}): integer
     end, store)
     local last = results[#results]
     stopped = last and last.stopped
-    local _, _ = Runs.finish(db, round, stopped)
+    local finished, finish_why = Runs.finish(db, round, stopped)
     if stopped ~= nil then log("stopped: " .. stopped) end
+    -- An arm's stop reaches the call that started it through the database alone.
+    if finished == nil and stopped ~= nil and options.arms ~= nil then
+      return complain("the stop could not be noted: " .. tostring(finish_why))
+    end
   end
   if options.arms ~= nil then
     -- Part of a round: the report waits for a call that names every arm.
     log("arms " .. table.concat(selected, ", ") .. " done")
     local _, _ = db:close()
+    -- A stop is noted in the database, where the call that started the arms reads it: an exit of 1 is a crash's.
     if stopped ~= nil then
       local _, _ = Fs.put(Fs.stderr, "eval/agent: stopped: " .. stopped .. "\n")
-      return 1
     end
     return 0
   end

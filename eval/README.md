@@ -496,14 +496,19 @@ database is the source of truth: report.md and results.json are built from it. A
 the name of `--out` where not given), so the same command, run again, goes on where the round stopped: it skips each
 run the database holds, and runs again each run that was "broken". Each arm's binary is copied to
 `<out>/<arm>/tool/cosmic` when the round begins, so a rebuild of the tree under the round does not change an arm, and
-a round refuses an arm whose binary is not the one it began with. `<out>/round.log` says what each step did.
+a round refuses an arm whose binary is not the one it began with (a new round id in the same `--out` copies each
+binary again). A round also goes on only with the model, reps, `--fixture` and `--no-agents-md` it began with, and a
+database that cannot say whether a run was made (it is locked, say) ends the round rather than pay for the run again.
+`<out>/round.log` says what each step did.
 
 `--jobs N` runs N arms at once, each in a process of its own (`--arm NAME` runs one arm alone and writes only the
-database, for a round spread over calls). `--drop BULLETS` (or `--drop NAME=BULLETS`) leaves bullets out of the run
+database, for a round spread over calls; it exits 0 when it stops early, as the database notes the stop, so any other
+exit is a crash, and the round that started it writes no report). `--drop BULLETS` (or `--drop NAME=BULLETS`) leaves bullets out of the run
 text of an arm, by their first words, such as `--drop Host.sed,Host.sort` (COSMIC_RUN_TEXT_DROP): the ablation of a
 bullet is a round that differs from another in this flag alone. `--against FILE` (a runs.db or a results.json) sets the report against an earlier
 round, from a runs.db (the newest other round in it, or `--against-round ID`) or a results.json; `--against-as NEW=OLD`
-names the arm of that round an arm here is set against, and the report says when no arm matches.
+names the arm of that round an arm here is set against, and the report says when no arm matches. From a runs.db, an
+arm renamed since is matched by the sha256 of its binary with no `--against-as`.
 
 Give `--out` a directory in /tmp, then copy report.md and results.json where they should stay: on a network mount
 (such as the project's) every run ends with "cache leaf has a different owner". A run that ends with an error before

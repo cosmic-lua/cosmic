@@ -3,8 +3,11 @@
 --- that ended early goes on from it, as each run is committed alone, once graded.
 ---
 --- `runs` has a row for each round, arm, task and rep: its grade, its spending, and its refusal causes (as JSON
---- objects, which `json_each` reads: the `causes` view lists them a row each). `arms` names the binary of each arm by its
---- sha256, so two rounds' arms compare by what they ran and not by the name they were given.
+--- objects, which `json_each` reads: the `causes` view lists them a row each). `rounds` and `arms` are the tables any
+--- kind of round shares, as [`build.results`]'s `SHARED` declares them (build/ is the tool's, so eval/ cannot require
+--- it: eval/runs_test.tl holds the two the same): `arms` names the binary of each arm by its sha256, so two
+--- rounds' arms compare by what they ran and not by the name they were given. What only an eval has is in tables of its
+--- own: `eval_rounds` (model, reps, fixture) and `eval_arms` (effort, the bullets dropped, commands).
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -68,6 +71,9 @@ local record Runs
     mut runs: integer
     causes: mut {string: integer}
     layers: mut {string: integer}
+    --- The sha256 of the binary the tool's arm ran, where the round noted one: what an arm of another name that ran
+    --- the same binary is matched by.
+    mut sha?: string
   end
 
   --- An arm of a round: the name its runs have in the report, and what ran them.
@@ -90,34 +96,50 @@ local record Runs
     model: string
     reps: integer
     fixture: string
+    --- True where AGENTS.md and CLAUDE.md are left out of each copy of the fixture (`--no-agents-md`).
+    without_agents_md?: boolean
   end
 
   --- A database of rounds, open.
   type Store = Sqlite.Handle
 end
 
-local DDL <const> = [[
+--- The tables any kind of round shares, as [`build.results`]'s `SHARED` declares them, word for word.
+local SHARED <const> = [[
 CREATE TABLE IF NOT EXISTS rounds (
   id TEXT PRIMARY KEY,
   started_ns INTEGER NOT NULL,
   finished_ns INTEGER,
   stopped TEXT
 );
-CREATE TABLE IF NOT EXISTS eval_rounds (
-  round TEXT PRIMARY KEY REFERENCES rounds (id),
-  model TEXT NOT NULL,
-  reps INTEGER NOT NULL,
-  fixture TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS arms (
   round TEXT NOT NULL REFERENCES rounds (id),
   name TEXT NOT NULL,
   binary TEXT NOT NULL,
   path TEXT NOT NULL,
+  PRIMARY KEY (round, name)
+);
+]]
+
+--- The tables only an eval has, beside the shared `rounds` and `arms`. `agents_md` is 1 where the
+--- round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave them out, and NULL for a round noted before the
+--- column was.
+local DDL <const> = [[
+CREATE TABLE IF NOT EXISTS eval_rounds (
+  round TEXT PRIMARY KEY REFERENCES rounds (id),
+  model TEXT NOT NULL,
+  reps INTEGER NOT NULL,
+  fixture TEXT NOT NULL,
+  agents_md INTEGER
+);
+CREATE TABLE IF NOT EXISTS eval_arms (
+  round TEXT NOT NULL,
+  name TEXT NOT NULL,
   effort TEXT,
   drop_bullets TEXT,
   commands INTEGER,
-  PRIMARY KEY (round, name)
+  PRIMARY KEY (round, name),
+  FOREIGN KEY (round, name) REFERENCES arms (round, name)
 );
 CREATE TABLE IF NOT EXISTS runs (
   round TEXT NOT NULL REFERENCES rounds (id),
@@ -186,28 +208,95 @@ local function maybe_text(row: Sqlite.Row, i: integer): string?
   return row:text(i)
 end
 
+--- The names of the columns of the table `name` in `db`.
+local function columns(db: Runs.Store, name: string): ({string: boolean}) | (nil, Failure)
+  local found, why = db:rows("SELECT name FROM pragma_table_info(?1)", { { text = name } })
+  if found == nil then return nil, why end
+  local names: mut {string: boolean} = {}
+  for _, row in ipairs(found) do
+    names[row:text(1)] = true
+  end
+  return names
+end
+
+--- Brings a database made before `eval_rounds.agents_md` and `eval_arms` to the tables of now: the column is added, and
+--- the eval-only fields an older `arms` held are moved to `eval_arms`, so `arms` is the shared table again.
+local function upgrade(db: Runs.Store): (true) | (nil, Failure)
+  local rounds, rounds_why = columns(db, "eval_rounds")
+  if rounds == nil then return nil, rounds_why end
+  if rounds["agents_md"] ~= true then
+    local added, added_why = db:exec("ALTER TABLE eval_rounds ADD COLUMN agents_md INTEGER")
+    if not added then return nil, added_why end
+  end
+  local arms, arms_why = columns(db, "arms")
+  if arms == nil then return nil, arms_why end
+  if arms["effort"] == true then
+    local copied, copied_why = db:exec("INSERT OR IGNORE INTO eval_arms (round, name, effort, drop_bullets, commands) " ..
+        "SELECT round, name, effort, drop_bullets, commands FROM arms")
+    if not copied then return nil, copied_why end
+    -- Dropped once copied: the table is then the shared one, and a later open has nothing to bring over.
+    local dropped, dropped_why = db:exec("ALTER TABLE arms DROP COLUMN effort; ALTER TABLE arms DROP COLUMN drop_bullets; " ..
+        "ALTER TABLE arms DROP COLUMN commands")
+    if not dropped then return nil, dropped_why end
+  end
+  return true
+end
+
 --- Opens the database at `path`, made with its tables where it is new. Many processes may share it: one for each
 --- arm of a round.
 function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
   if db == nil then return nil, "runs database " .. path .. ": " .. tostring(why) end
-  local made, made_why = db:exec(DDL)
-  if not made then return nil, "runs database " .. path .. ": " .. tostring(made_why) end
+  local made, made_why = db:transact(function(): (true) | (nil, Failure)
+    local tables, tables_why = db:exec(SHARED .. DDL)
+    if not tables then return nil, tables_why end
+    return upgrade(db)
+  end)
+  if not made then
+    local _, _ = db:close()
+    return nil, "runs database " .. path .. ": " .. tostring(made_why)
+  end
   return db
 end
 
---- Notes the round `round` and its `arms`, or finds them noted by an earlier call, when a round goes on. An arm whose
---- binary is not the one noted is refused, with why: its runs would not be of one binary. All or none.
+--- True and the sha256 of the binary the arm `name` of `round` was noted with, or nil where it was not; false and why
+--- where the database cannot say. A round that goes on keeps its arm's copy of the binary only where this is the copy's.
+function Runs.noted(db: Runs.Store, round: string, name: string): (true, string?) | (false, string)
+  local found, why = db:rows("SELECT binary FROM arms WHERE round = ?1 AND name = ?2", { { text = round }, { text = name } })
+  if found == nil then return false, "runs database: " .. tostring(why) end
+  local row = found[1]
+  if row == nil then return true, nil end
+  return true, row:text(1)
+end
+
+--- 1 where a round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave them out.
+local function keeps_agents_md(round: Runs.Round): integer
+  return if round.without_agents_md == true then 0 else 1 end
+end
+
+local function said(kept: integer): string
+  return if kept == 1 then "with AGENTS.md" else "with --no-agents-md" end
+end
+
+--- Notes the round `round` and its `arms`, or finds them noted by an earlier call, when a round goes on. A round that
+--- goes on with another model, reps, fixture or `--no-agents-md` is refused, with why, and so is an arm whose binary,
+--- effort, bullets or commands are not the ones noted: its runs would not measure one thing. All or none. A round
+--- noted before `agents_md` was kept cannot be held to it, and takes this call's.
 function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true) | (nil, string)
   local ok, why = db:transact(function(): (true) | (nil, Failure)
     local noted, noted_why = db:run("INSERT OR IGNORE INTO rounds (id, started_ns) VALUES (?1, ?2)",
       { { text = round.id }, { integer = Clock.now_ns() } })
     if not noted then return nil, noted_why end
-    local evals, evals_why = db:run("INSERT OR IGNORE INTO eval_rounds (round, model, reps, fixture) " ..
-        "VALUES (?1, ?2, ?3, ?4)", { { text = round.id }, { text = round.model }, { integer = round.reps },
-          { text = round.fixture } })
+    local evals, evals_why = db:run("INSERT OR IGNORE INTO eval_rounds (round, model, reps, fixture, agents_md) " ..
+        "VALUES (?1, ?2, ?3, ?4, ?5)", { { text = round.id }, { text = round.model }, { integer = round.reps },
+          { text = round.fixture }, { integer = keeps_agents_md(round) } })
     if not evals then return nil, evals_why end
-    local held, held_why = db:rows("SELECT model, reps FROM eval_rounds WHERE round = ?1", { { text = round.id } })
+    -- A round noted before agents_md was kept takes this call's.
+    local filled, filled_why = db:run("UPDATE eval_rounds SET agents_md = ?2 WHERE round = ?1 AND agents_md IS NULL",
+      { { text = round.id }, { integer = keeps_agents_md(round) } })
+    if not filled then return nil, filled_why end
+    local held, held_why = db:rows("SELECT model, reps, fixture, agents_md FROM eval_rounds WHERE round = ?1",
+      { { text = round.id } })
     if held == nil then return nil, held_why end
     local was = held[1]
     if was ~= nil and (was:text(1) ~= round.model or was:integer(2) ~= round.reps) then
@@ -215,20 +304,34 @@ function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true)
           tostring(was:integer(2)) .. " reps, and is now asked for " .. round.model .. " and " .. tostring(round.reps) ..
           ": go on with the same, or begin another round")
     end
+    if was ~= nil and was:text(3) ~= round.fixture then
+      return nil, Failure.new("round " .. round.id .. " began with --fixture " .. was:text(3) .. ", and is now asked for " ..
+          round.fixture .. ": go on with the same, or begin another round")
+    end
+    if was ~= nil and was:integer(4) ~= keeps_agents_md(round) then
+      return nil, Failure.new("round " .. round.id .. " began " .. said(was:integer(4)) .. ", and is now asked " ..
+          said(keeps_agents_md(round)) .. ": go on with the same, or begin another round")
+    end
     for _, arm in ipairs(arms) do
-      local found, found_why = db:rows("SELECT binary, effort, drop_bullets, commands FROM arms WHERE round = ?1 AND name = ?2",
-        { { text = round.id }, { text = arm.name } })
+      local found, found_why = db:rows("SELECT arms.binary, eval_arms.effort, eval_arms.drop_bullets, " ..
+          "eval_arms.commands, eval_arms.name FROM arms LEFT JOIN eval_arms USING (round, name) " ..
+          "WHERE arms.round = ?1 AND arms.name = ?2", { { text = round.id }, { text = arm.name } })
       if found == nil then return nil, found_why end
       local row = found[1]
       if row == nil then
-        local put, put_why = db:run("INSERT INTO arms (round, name, binary, path, effort, drop_bullets, commands) " ..
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", { { text = round.id }, { text = arm.name }, { text = arm.sha },
-              { text = arm.path }, text_or_null(arm.effort), text_or_null(arm.drop),
-              { integer = (if arm.commands == true then 1 else 0 end) } })
+        local put, put_why = db:run("INSERT INTO arms (round, name, binary, path) VALUES (?1, ?2, ?3, ?4)",
+          { { text = round.id }, { text = arm.name }, { text = arm.sha }, { text = arm.path } })
         if not put then return nil, put_why end
+        local extra, extra_why = db:run("INSERT INTO eval_arms (round, name, effort, drop_bullets, commands) " ..
+            "VALUES (?1, ?2, ?3, ?4, ?5)", { { text = round.id }, { text = arm.name }, text_or_null(arm.effort),
+              text_or_null(arm.drop), { integer = (if arm.commands == true then 1 else 0 end) } })
+        if not extra then return nil, extra_why end
       elseif row:text(1) ~= arm.sha then
         return nil, Failure.new("arm " .. arm.name .. " of round " .. round.id .. " ran binary " .. row:text(1) ..
             ", and --tool now names " .. arm.sha .. ": go on with the same binary, or begin another round")
+      elseif row:is_null(5) then
+        return nil, Failure.new("arm " .. arm.name .. " of round " .. round.id .. " has no eval_arms row, so its " ..
+            "--effort, --drop and --commands are not known: begin another round")
       elseif maybe_text(row, 2) ~= arm.effort or maybe_text(row, 3) ~= arm.drop or
           (not row:is_null(4) and row:integer(4) == 1) ~= (arm.commands == true) then
         return nil, Failure.new("arm " .. arm.name .. " of round " .. round.id .. " ran with another --effort, " ..
@@ -294,13 +397,16 @@ local function result_of(row: Sqlite.Row): Runs.Result
   return result
 end
 
---- The run of the round, arm, task and rep that was committed, or nil: what a round that goes on skips.
-function Runs.known(db: Runs.Store, round: string, arm: string, task: string, rep: integer): Runs.Result?
-  local found, _ = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 AND arm = ?2 AND task = ?3 AND rep = ?4",
+--- True and the run of the round, arm, task and rep that was committed, or nil where none was: what a round that goes
+--- on skips. False and why where the database cannot say (it is locked, say): a run taken for not committed would be
+--- paid for twice.
+function Runs.known(db: Runs.Store, round: string, arm: string, task: string, rep: integer): (true, Runs.Result?) | (false, string)
+  local found, why = db:rows("SELECT " .. COLUMNS .. " FROM runs WHERE round = ?1 AND arm = ?2 AND task = ?3 AND rep = ?4",
     { { text = round }, { text = arm }, { text = task }, { integer = rep } })
-  local row = found and found[1]
-  if row == nil then return nil end
-  return result_of(row)
+  if found == nil then return false, "runs database: " .. tostring(why) end
+  local row = found[1]
+  if row == nil then return true, nil end
+  return true, result_of(row)
 end
 
 --- Every run of `round`, in the order they were committed.
@@ -334,7 +440,7 @@ function Runs.latest(db: Runs.Store, except: string?): string?
   return row:text(1)
 end
 
---- What `round` says of each arm: refused snippets, causes and layers. An arm none of whose runs kept a spending is left
+--- What `round` says of each arm: refused snippets, causes and layers, and the binary it ran. An arm none of whose runs kept a spending is left
 --- out. Nil and why for a round with no runs.
 function Runs.earlier(db: Runs.Store, round: string): ({string: Runs.Earlier}) | (nil, string)
   local found, why = Runs.results(db, round)
@@ -356,6 +462,12 @@ function Runs.earlier(db: Runs.Store, round: string): ({string: Runs.Earlier}) |
       end
       by_arm[name] = into
     end
+  end
+  local shas, shas_why = db:rows("SELECT name, binary FROM arms WHERE round = ?1", { { text = round } })
+  if shas == nil then return nil, tostring(shas_why) end
+  for _, row in ipairs(shas) do
+    local into = by_arm[row:text(1)]
+    if into ~= nil then into.sha = row:text(2) end
   end
   return by_arm
 end
