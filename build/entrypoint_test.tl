@@ -49,9 +49,14 @@ local function checkout(tmp: string): string, string
   end
   assert(Fs.write(root .. "/build/paths.tl", "-- read by the stand-in, never run\n"))
   -- bin/cosmic-bootstrap runs build/paths.tl standalone only where the checkout lists it.
-  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "build/paths.tl\n"))
+  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "build/paths.tl\nbuild/zig.tl\n"))
+  assert(Fs.write(root .. "/build/zig.tl", "-- checked by the stand-in, never run\n"))
   local bootstrap = tmp .. "/bootstrap cosmic"
   assert(Fs.write(bootstrap, [[#!/bin/sh
+if [ "$1" = --standalone ] && [ "$2" = --check ] && [ "$#" -eq 3 ]; then
+  [ -z "${ZIG_TL_REFUSED:-}" ] || { echo "$3:1:2: refused" >&2; exit 4; }
+  exit 0
+fi
 [ "$1" = --standalone ] && [ "$2" = "$3/build/paths.tl" ] && [ "$#" -eq 3 ] || exit 64
 printf '%s/o\n' "$3"
 ]], 0x1ed))
@@ -133,6 +138,20 @@ local function test_a_failed_boot_answers_its_status(tmp: string)
   assert(result.stdout == "", tostring(result.stdout))
   assert(tostring(result.stderr):find("bin/zig build boot failed (status 5)", 1, true),
     tostring(result.stderr))
+end
+
+--- A failed boot whose build/zig.tl the pinned release's checker refuses says that the file runs on the pinned
+--- release, not on the tree; one that failed with the file accepted says nothing more. Either keeps the boot's status.
+local function test_a_boot_the_pinned_release_refuses_names_the_pin(tmp: string)
+  local root, bootstrap = checkout(tmp)
+  local note = "bin/cosmic: build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release " ..
+    "ci/cosmic-driver.pin names, not on the tree"
+  local refused = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = "1", ZIG_TL_REFUSED = "1" })
+  assert(refused.code == 5, tostring(refused.stderr))
+  assert(tostring(refused.stderr):find(note, 1, true), tostring(refused.stderr))
+  local other = run(tmp, root, bootstrap, root .. "/sub/dir", { "test" }, { BOOT_FAILS = "1" })
+  assert(other.code == 5, tostring(other.stderr))
+  assert(not tostring(other.stderr):find(note, 1, true), tostring(other.stderr))
 end
 
 --- The bootstrap refuses the entrypoint as its stand-in, which would ask

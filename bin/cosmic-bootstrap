@@ -141,8 +141,15 @@ case "${1-}" in
     die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to ci/bootstrap-files.txt, so it is refused here"
     ;;
   --standalone)
-    [ "$#" -ge 2 ] && [ -n "$2" ] || die "--standalone names no file"
-    check_listed "$2"
+    # `--standalone --check <file>` type-checks the file without running
+    # it (as check-islands asks), held to the list all the same.
+    if [ "${2-}" = --check ]; then
+      [ "$#" -ge 3 ] && [ -n "$3" ] || die "--standalone --check names no file"
+      check_listed "$3"
+    else
+      [ "$#" -ge 2 ] && [ -n "$2" ] || die "--standalone names no file"
+      check_listed "$2"
+    fi
     ;;
   *.tl)
     if [ "${COSMIC_STANDALONE-}" = 1 ]; then
