@@ -32,7 +32,8 @@
 --- With DRY_RUN=true it says what it would delete and deletes nothing.
 ---
 --- It reads REPOSITORY, IMAGES (blank-separated, as "ubuntu alpine"),
---- PINS (the directory to read pins from; ../.github where unset) and
+--- PINS (the directory to read pins from, required: cosmic-ci runs from a
+--- staged copy of ci/, so no path relative to it names the checkout) and
 --- DRY_RUN from its environment, with the client GH_TOKEN makes. A
 --- request GitHub refuses fails the job; the deletes before it stay done.
 local Env = require("cosmic.env")
@@ -255,7 +256,7 @@ function ImagesPrune.context(env: {string:string}): ImagesPrune.Context
   local dry = env["DRY_RUN"] or ""
   assert(dry == "" or dry == "true" or dry == "false", "DRY_RUN is " .. dry .. ", not true or false")
   local root = env["PINS"] or ""
-  if root == "" then root = "../.github" end
+  assert(root ~= "", "PINS is not set")
   return { client = assert(GithubApi.live(env)), repository = repository, images = images,
     pins = ImagesPrune.pins_in(root), dry_run = dry == "true" }
 end

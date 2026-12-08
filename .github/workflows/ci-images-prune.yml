@@ -59,6 +59,9 @@
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",
             IMAGES: "ubuntu alpine",
+            # The checkout's, by its whole path: cosmic-ci runs from a
+            # staged copy of ci/, where ../.github names nothing.
+            PINS: "${{ github.workspace }}/.github",
             DRY_RUN: "${{ inputs.dry_run == true }}",
           },
           run: "cosmic-ci image-prune",
