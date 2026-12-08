@@ -1460,6 +1460,45 @@ local function test_stamper_identity_follows_the_stamping_code_by_its_code_text(
   assert(stamper_identity() ~= fresh, "an edit to the code of a module build.stamps reaches did not move its identity")
 end
 
+--- The links' code identity is build.link_index and every module it reaches, each by its code text: an edit to a
+--- comment of one leaves it, an edit to the code of one moves it, and an edit to the rest of the writer (build.writer,
+--- which requires build.link_index) leaves it while it moves the writer's, so a tool that writes its database again
+--- after such an edit resolves no link again.
+local function test_linker_identity_follows_the_link_code_and_not_the_rest_of_the_writer()
+  local root = assert(Fs.mkdtemp("cosmic-importer-test-linker-identity-"))
+  for _, dir in ipairs({ "build", "core", "cosmic", "cmd/cosmic", "lang",
+      "patch/lua", "vendor/lua", "bin" }) do
+    assert(Fs.mkdirs(root .. "/" .. dir))
+  end
+  assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
+  assert(Fs.write(root .. "/cosmic/codec.tl", "local record codec\nend\nreturn codec\n"))
+  assert(Fs.write(root .. "/build/link_index.tl",
+    "local codec = require(\"cosmic.codec\")\nlocal record link_index\nend\nlink_index.codec = codec\nreturn link_index\n"))
+  assert(Fs.write(root .. "/build/writer.tl",
+    "local link_index = require(\"build.link_index\")\nlocal record writer\nend\nwriter.link_index = link_index\n" ..
+      "return writer\n"))
+  local function identities(): identity.Identities
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = true }))
+    assert(importer.derive(handle))
+    local found = assert(identity.record_identities(handle.db))
+    work.close(handle)
+    return found
+  end
+  local fresh = identities()
+  assert(identities().linker == fresh.linker, "a second open of the same tree moved the links' code identity")
+  assert(Fs.write(root .. "/build/writer.tl",
+    "local link_index = require(\"build.link_index\")\nlocal record writer\nend\nwriter.link_index = link_index\n" ..
+      "writer.edited = true\nreturn writer\n"))
+  local writer_edited = identities()
+  assert(writer_edited.writer ~= fresh.writer, "an edit to build.writer did not move the writer's identity")
+  assert(writer_edited.linker == fresh.linker, "an edit to build.writer moved the links' code identity")
+  assert(Fs.write(root .. "/cosmic/codec.tl", "-- A comment, and another layout.\nlocal   record codec\n  end\n\nreturn codec\n"))
+  assert(identities().linker == fresh.linker, "an edit to a comment of a module build.link_index reaches moved it")
+  assert(Fs.write(root .. "/cosmic/codec.tl", "local _ = \"edited\"\nlocal record codec\nend\nreturn codec\n"))
+  assert(identities().linker ~= fresh.linker, "an edit to the code of a module build.link_index reaches did not move it")
+end
+
 --- A write of new code hashes drops the rows of a source no input holds any longer: an edit leaves its old source's
 --- row behind otherwise, and a long-lived checkout's working database would keep one for every edit.
 local function test_code_hashes_drop_the_rows_of_sources_no_longer_staged()

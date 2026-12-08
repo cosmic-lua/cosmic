@@ -81,3 +81,21 @@ local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
   assert(#wrong == 0, "move the require, or the case in ci/fixtures/fixed_point_test.tl and here: " ..
       table.concat(wrong, "; "))
 end
+
+--- The links' code identity ([`identity.linker_modules`]) is a part of the writer's: every module of it is in the writer's,
+--- and the rest of the writer is not in it, so an edit to build.writer, build.bom or the JSON codec the bill of materials
+--- reaches resolves no link again.
+local function test_the_link_code_is_a_part_of_the_writer_and_leaves_the_rest_out()
+  local writer = set_of((assert(identity.writer_modules(store_lookups.requires))))
+  local linker = assert(identity.linker_modules(store_lookups.requires))
+  assert(#linker > 0, "the links' code holds no module")
+  local found = set_of(linker)
+  assert(found["build.link_index"] == true, "build.link_index is not in the links' code")
+  for _, name in ipairs(linker) do
+    assert(writer[name] == true, name .. " is in the links' code but not in the writer's")
+  end
+  for _, name in ipairs({ "build.writer", "build.identity", "build.bom", "cosmic.json" }) do
+    assert(writer[name] == true, name .. " is not in the writer's identity, so this test checks nothing of it")
+    assert(not (found[name] == true), name .. " is in the links' code: an edit to it would resolve every link again")
+  end
+end
