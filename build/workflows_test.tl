@@ -702,10 +702,18 @@ end
 
 --- What an `actions/checkout` step brings in: nil for the whole tree,
 --- else the paths its `sparse-checkout` names, without their slashes at
---- either end.
-local function checked_out(step: Step): {string}?
-  local sparse = with_of(step)["sparse-checkout"]
-  if not sparse is string then return nil end
+--- either end. A `${{ env.NAME }}` value is read from `env`, the job's
+--- variables over the workflow's; a name neither sets fails.
+local function checked_out(step: Step, env: {string: string}): {string}?
+  local given = with_of(step)["sparse-checkout"]
+  if not given is string then return nil end
+  local sparse: string = given
+  local named = sparse:match("^%${{%s*env%.([%w_]+)%s*}}$")
+  if named ~= nil then
+    local value = env[named]
+    assert(value ~= nil, "a checkout's sparse-checkout names env." .. named .. ", which no job or workflow sets")
+    sparse = value
+  end
   local paths: mut {string} = {}
   for line in sparse:gmatch("[^\n]+") do
     paths[#paths + 1] = (line:gsub("^%s*/?", ""):gsub("/?%s*$", ""))
@@ -737,6 +745,8 @@ end
 local record Walk
   mut checkout: boolean
   mut sparse?: {string}
+  --- The variables a step's expressions read: the job's over the workflow's.
+  mut env: {string: string}
   scripts: mut {string}
   actions: mut {string: boolean}
 end
@@ -752,7 +762,7 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
   for _, step in ipairs(steps) do
     local uses = step.uses
     if uses is string and uses:match("^actions/checkout@") ~= nil then
-      walk.checkout, walk.sparse = true, checked_out(step)
+      walk.checkout, walk.sparse = true, checked_out(step, walk.env)
     elseif uses is string and uses:match("^%./") ~= nil then
       local dir = normal(uses)
       assert(walk.checkout, where .. " uses " .. dir .. " before any checkout")
@@ -824,9 +834,15 @@ end
 -- that needs each script to declare what it reads (a header line the
 -- test could parse), since finding it in the shell text is guesswork.
 local function scripts_run(path: string, workflow: Workflow): {string}, {string: boolean}
-  local walk: Walk = { checkout = false, scripts = {}, actions = {} }
+  local walk: Walk = { checkout = false, scripts = {}, actions = {}, env = {} }
   for name, job in pairs(workflow.jobs) do
-    walk.checkout, walk.sparse = false, nil
+    local env: mut {string: string} = {}
+    for _, given in ipairs({ workflow.env or {}, job.env or {} }) do
+      for key, value in pairs(given) do
+        env[key] = value
+      end
+    end
+    walk.checkout, walk.sparse, walk.env = false, nil, env
     walk_steps(path .. ": job " .. name, job.steps, run_defaults(job, workflow), walk)
   end
   return walk.scripts, walk.actions
@@ -884,9 +900,10 @@ end
 
 --- What [`scripts_run`] refuses in a workflow of one job with `steps`,
 --- or "" when it takes it.
-local function refusal(steps: {Step}): string
+local function refusal(steps: {Step}, env?: {string: string}): string
   local ok, err = pcall(scripts_run, "w.yml", read_as(WORKFLOW, "w.yml",
-    '{"name":"w","on":{},"jobs":{"j":{"steps":' .. assert(Json.encode_any(steps)) .. '}}}'))
+    '{"name":"w","on":{},"env":' .. assert(Json.encode_any(env or { KEPT = "" })) ..
+      ',"jobs":{"j":{"steps":' .. assert(Json.encode_any(steps)) .. '}}}'))
   if ok then return "" end
   return tostring(err)
 end
@@ -898,6 +915,46 @@ local function test_a_local_action_needs_a_checkout_before_it()
   local got = refusal({ { uses = DRIVER }, { uses = CHECKOUT } })
   assert(got:find("job j uses .github/actions/cosmic-driver before any checkout", 1, true), got)
   assert(refusal({ { uses = CHECKOUT }, { uses = DRIVER } }) == "")
+end
+
+--- Every job that checks out only what the pinned CI driver needs (a
+--- sparse checkout holding .github/scripts/cosmic-driver.sh) checks out
+--- the same paths, in whichever workflow: GitHub shares no value between
+--- workflows, so each keeps its own copy, and a file the driver comes to
+--- need is added to all of them or the jobs that lack it fail on main.
+local function test_every_driver_only_checkout_holds_the_same_paths()
+  local first, first_where: string?, string = nil, ""
+  local count = 0
+  for path, workflow in pairs(decoded_workflows()) do
+    for name, job in pairs(workflow.jobs) do
+      local env: mut {string: string} = {}
+      for _, given in ipairs({ workflow.env or {}, job.env or {} }) do
+        for key, value in pairs(given) do
+          env[key] = value
+        end
+      end
+      for _, step in ipairs(job.steps) do
+        local uses = step.uses
+        local paths = if uses is string and uses:match("^actions/checkout@") ~= nil then checked_out(step, env) else nil end
+        if paths ~= nil and holds(paths, ".github/scripts/cosmic-driver.sh") then
+          local sorted: mut {string} = {}
+          for _, p in ipairs(paths) do
+            sorted[#sorted + 1] = p
+          end
+          table.sort(sorted)
+          local key = table.concat(sorted, "\n")
+          local where = path .. " job " .. name
+          count = count + 1
+          if first == nil then
+            first, first_where = key, where
+          else
+            assert(key == first, where .. " checks out\n" .. key .. "\nfor the driver, " .. first_where .. "\n" .. first)
+          end
+        end
+      end
+    end
+  end
+  assert(count >= 4, "only " .. tostring(count) .. " driver-only checkouts")
 end
 
 local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
@@ -916,6 +973,13 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
   assert(got:find("does not hold ci, where a step runs", 1, true), got)
   assert(refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"),
     { uses = DRIVER } }) == "")
+  -- A list in the workflow's env is read as one in the step.
+  local whole = "/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
+  assert(refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = whole }) == "")
+  got = refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = "/ci/\n" })
+  assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver", 1, true), got)
+  got = refusal({ sparse("${{ env.ELSEWHERE }}"), { uses = DRIVER } }, { FILES = whole })
+  assert(got:find("names env.ELSEWHERE, which no job or workflow sets", 1, true), got)
 end
 
 --- A job whose `run` steps default to a shell of their own -- one that

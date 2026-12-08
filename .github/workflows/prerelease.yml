@@ -30,6 +30,14 @@
 
   permissions: {contents: "read"},
 
+  # What a job that runs only the pinned CI driver checks out: ci/, and
+  # what the cosmic-driver action and its script read. One list for the
+  # three such jobs, which build/workflows_test.tl reads through this
+  # value as it reads one written in the step.
+  env: {
+    DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+  },
+
   jobs: {
     # A full run `follow` starts with the job's token fires no
     # workflow_run when it ends (GitHub starts no workflow from an event
@@ -56,7 +64,7 @@
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
           with: {
-            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout": "${{ env.DRIVER_FILES }}",
             "sparse-checkout-cone-mode": false,
             "persist-credentials": false,
           },
@@ -119,7 +127,7 @@
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
           with: {
             ref: "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
-            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout": "${{ env.DRIVER_FILES }}",
             "sparse-checkout-cone-mode": false,
             "persist-credentials": false,
           },
@@ -323,7 +331,7 @@
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
           with: {
-            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout": "${{ env.DRIVER_FILES }}",
             "sparse-checkout-cone-mode": false,
             "persist-credentials": false,
           },
