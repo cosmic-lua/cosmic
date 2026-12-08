@@ -301,9 +301,6 @@ end
 --- What a single read of the source asks for at most.
 local CHUNK <const> = 64 * 1024
 
---- A byte no header value holds: a control other than HTAB, or DEL.
-local VALUE_CONTROL <const> = "[%z\1-\8\10-\31\127]"
-
 --- The reason phrase of each status this server names.
 local REASONS <const>: {integer:string} = {
   [100] = "Continue", [101] = "Switching Protocols",
@@ -355,11 +352,6 @@ function wire.fill(input: wire.Input): (boolean) | (nil, Failure)
   return true
 end
 
---- Whether `text` holds a byte no header value holds.
-function wire.controls(text: string): boolean
-  return text:find(VALUE_CONTROL) ~= nil
-end
-
 --- One header line, without its line end, as a [`wire.Field`]; nil and
 --- a Failure where it is no header line.
 local function field(text: string): (wire.Field) | (nil, Failure)
@@ -386,7 +378,7 @@ local function field(text: string): (wire.Field) | (nil, Failure)
   end
   -- %c, a test in C, finds a tab and every control byte: the class is
   -- tried only where it finds one.
-  if value:find("%c") and value:find(VALUE_CONTROL) then
+  if value:find("%c") and Fields.controls(value) then
     return nil, Failure.new("header " .. name .. " holds a control byte")
   end
   return { name = name:lower(), value = value }
@@ -580,7 +572,7 @@ end
 local function chunk_size(text: string): (wire.ChunkSize) | (nil, Failure)
   local hex, rest = text:match("^(%x+)(.*)$")
   if hex == nil or rest == nil then return nil, Failure.new("a chunk's size is not hex") end
-  if rest ~= "" and (not rest:find("^[ \t]*;") or rest:find(VALUE_CONTROL) ~= nil) then
+  if rest ~= "" and (not rest:find("^[ \t]*;") or Fields.controls(rest)) then
     return nil, Failure.new("a chunk's extension is malformed")
   end
   -- Zeros before a size are counted too: a size line of nothing else
@@ -683,25 +675,12 @@ function wire.body(input: wire.Input, head: wire.Head, on_first_read?: function(
   return r
 end
 
---- True, or nil and why the server cannot send `headers` as given: a name that is
---- no token, a value holding CR, LF or NUL, or a header the server
---- writes itself.
+--- True, or nil and why the server cannot send `headers` as given: a
+--- line [`Fields.sendable`] refuses, or a header the server writes itself.
 local function headers_trouble(headers: {string: string | {string}}): (true) | (nil, Failure)
   for name, value in pairs(headers) do
-    if not Fields.token(name) then
-      return nil, Failure.new(("header %q: its name is no token"):format(name))
-    end
-    if value is string then
-      if value:find("[\r\n%z]") then
-        return nil, Failure.new(("header %s: its value holds CR, LF or NUL"):format(name))
-      end
-    else
-      for _, entry in ipairs(value) do
-        if entry:find("[\r\n%z]") then
-          return nil, Failure.new(("header %s: its value holds CR, LF or NUL"):format(name))
-        end
-      end
-    end
+    local fine, why = Fields.sendable(name, value)
+    if not fine then return nil, Failure.new(why) end
     if OWNED[name:lower()] == true then
       return nil, Failure.new(("header %s: the server writes it itself"):format(name))
     end
@@ -1043,7 +1022,9 @@ local function first_line(p: StepParser, text: string): wire.Event?
       return refuse(p, 400, "the status line is not protocol, status and reason")
     end
     if status < "100" then return refuse(p, 400, "the status is below 100") end
-    if wire.controls(rest) then return refuse(p, 400, "the reason phrase holds a control byte") end
+    if Fields.controls(rest) then
+      return refuse(p, 400, "the reason phrase holds a control byte")
+    end
     protocol = name
     p.first, p.second, p.third = name, status, rest:sub(2)
   else

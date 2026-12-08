@@ -41,6 +41,41 @@ function Fields.token(text: any): boolean
   return text is string and text:find(WHOLE_TOKEN) ~= nil
 end
 
+--- A byte no header value holds: a control other than HTAB, or DEL.
+local VALUE_CONTROL <const> = "[%z\1-\8\10-\31\127]"
+
+--- Whether `text` holds a byte no header value holds: a control byte
+--- other than a tab (CR, LF and NUL among them), or DEL.
+function Fields.controls(text: string): boolean
+  return text:find(VALUE_CONTROL) ~= nil
+end
+
+--- True, or nil and why the header line `name: value` cannot be written:
+--- a name that is no token (an empty one, one holding a space, a `:`, CR,
+--- LF or NUL), or a value holding a byte [`Fields.controls`] finds, which
+--- could end the line early and smuggle in another. A list is checked
+--- value by value. The one rule of what cosmic sends: the client's
+--- requests, the server's replies and cosmic.http.message's.
+---
+---     assert(Fields.sendable("X-Id", "a b"))
+---     assert(not Fields.sendable("X-Id", "a\r\nX-Evil: 1"))
+--- @param name string The header's name
+--- @param value string | {string} Its value, or its values
+--- @return true | nil True where it can be written
+--- @return string | nil Why it cannot
+function Fields.sendable(name: string, value: string | {string}): (true) | (nil, string)
+  if not Fields.token(name) then
+    return nil, ("header %q: its name is no token"):format(name)
+  end
+  local list: {string} = if value is string then { value } else value end
+  for _, entry in ipairs(list) do
+    if Fields.controls(entry) then
+      return nil, ("header %s: its value holds a control byte"):format(name)
+    end
+  end
+  return true
+end
+
 --- Whether byte `b` is a space or a tab, RFC 9110's OWS; nil, past the
 --- text's end, is not.
 function Fields.ows(b: integer?): boolean

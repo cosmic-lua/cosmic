@@ -19,7 +19,7 @@ end
 local function test_check_names_what_the_server_would_refuse()
   assert(trouble_of({ status = 200, body = "hi", length = 5 }):find("Content-Length is 5", 1, true))
   assert(trouble_of({ status = 204, body = "oops" }):find("204", 1, true))
-  assert(trouble_of({ status = 200, headers = { ["X-A"] = "a\r\nb" } }):find("CR, LF or NUL", 1, true))
+  assert(trouble_of({ status = 200, headers = { ["X-A"] = "a\r\nb" } }):find("holds a control byte", 1, true))
   assert(trouble_of({ status = 200, headers = { Connection = "close" } }):find("writes it itself", 1, true))
   assert(trouble_of({ status = 200, headers = { ["Content-Length"] = "2" } }):find("no body", 1, true))
   assert(trouble_of({ status = 99 }):find("status", 1, true))

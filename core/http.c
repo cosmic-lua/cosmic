@@ -636,49 +636,6 @@ static const char *http_ready (lua_State *L) {
   return NULL;
 }
 
-/* ---- request validation ------------------------------------------ */
-
-/* Refuses anything that could smuggle a second header (or a request
- * line) past curl, or send other than what was given: a name or value
- * carrying CR or LF, or a NUL, which would end the C string curl reads
- * early and silently drop the rest; a name containing ':' (which would
- * fold into the value on the wire); or an empty name. Returns NULL if
- * `name`/`value` are fine to send as-is, or a static description of
- * why not. */
-static const char *header_problem (const char *name, size_t name_len,
-                                   const char *value, size_t value_len) {
-  if (name_len == 0) return "a header name is empty";
-  for (size_t i = 0; i < name_len; i++) {
-    if (name[i] == '\r' || name[i] == '\n') {
-      return "a header name must not contain CR or LF";
-    }
-    if (name[i] == '\0') return "a header name must not contain a NUL byte";
-    if (name[i] == ':') return "a header name must not contain ':'";
-  }
-  for (size_t i = 0; i < value_len; i++) {
-    if (value[i] == '\r' || value[i] == '\n') {
-      return "a header value must not contain CR or LF";
-    }
-    if (value[i] == '\0') return "a header value must not contain a NUL byte";
-  }
-  return NULL;
-}
-
-/* True when `method` is an HTTP token (RFC 9110 5.6.2), so it cannot
- * carry a space or line break into the request line -- nor a NUL, which
- * would cut the C string curl reads short. */
-static int is_token (const char *method, size_t len) {
-  if (len == 0) return 0;
-  for (size_t i = 0; i < len; i++) {
-    char c = method[i];
-    if (c == '\0' || (!isalnum((unsigned char)c) &&
-                      strchr("!#$%&'*+-.^_`|~", c) == NULL)) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
 /* ---- option helpers: the options table is always at index 2 ------- */
 
 /* An option of the wrong shape -- a wrong Lua type, a non-integer, a
@@ -1810,29 +1767,6 @@ static void headers_check (lua_State *L) {
   }
 }
 
-/* Pushes why a header in the table on the stack top cannot be sent and
- * returns 1, or returns 0 when every one can. */
-static int headers_problem (lua_State *L) {
-  lua_pushnil(L);
-  while (lua_next(L, -2) != 0) {
-    size_t name_len, value_len;
-    const char *name = lua_tolstring(L, -2, &name_len);
-    const char *value = lua_tolstring(L, -1, &value_len);
-    const char *problem = header_problem(name, name_len, value, value_len);
-    lua_pop(L, 1);
-    if (problem != NULL) {
-      /* the key, NULs and all, goes into the message */
-      lua_pushliteral(L, "invalid header ");
-      lua_insert(L, -2);
-      lua_pushliteral(L, ": ");
-      lua_pushstring(L, problem);
-      lua_concat(L, 4);
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /* Whether the header `name`, of `len` bytes, goes on past a redirect to
  * another origin: one of the few that describe the request and carry no
  * credential, in any case, or a conditional If-*. Every other name might
@@ -1934,10 +1868,10 @@ static int http_open (lua_State *L) {
 
   /* Then what they say: a value curl could not send as given is
    * `nil, err`. curl takes C strings, so a NUL anywhere would silently
-   * send something shorter. */
-  if (r.method != NULL && !is_token(r.method, method_len)) {
-    return failed(L, "invalid method: must be an HTTP token");
-  }
+   * send something shorter. The method and the header lines are checked
+   * by cosmic.http, the one caller, with the rule of every header line
+   * cosmic writes (Fields.sendable): a token, a value with no control
+   * byte. */
   if (memchr(r.url, '\0', url_len) != NULL) {
     return failed(L, "invalid url: contains a NUL byte");
   }
@@ -1954,15 +1888,6 @@ static int http_open (lua_State *L) {
   }
   if (r.pin != NULL && (pin_len == 0 || memchr(r.pin, '\0', pin_len) != NULL)) {
     return failed(L, "invalid pin: empty or contains a NUL byte");
-  }
-  if (has_headers) {
-    lua_pushvalue(L, 5);
-    if (headers_problem(L)) {
-      lua_pushnil(L);
-      lua_insert(L, -2);
-      return 2;
-    }
-    lua_pop(L, 1);
   }
   const char *trouble = http_ready(L);
   if (trouble != NULL) return failed(L, trouble);

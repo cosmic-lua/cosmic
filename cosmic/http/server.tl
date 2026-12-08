@@ -111,7 +111,8 @@ local record Server
   --- `Connection` itself. A handler may give `Content-Length` too, as
   --- `length` or a header: it must be the body's size, and the server
   --- writes it once. A reply naming `Date`, `Connection` or
-  --- `Transfer-Encoding`, a header holding CR, LF or NUL, a
+  --- `Transfer-Encoding`, a header line [`Fields.sendable`] refuses (a
+  --- name that is no token, a value holding a control byte), a
   --- Content-Length that is no digits, past 18 of them, named twice in
   --- different cases, other than `length`, given a 204, or not the
   --- body's size, a body for a 204 or 304, or anything but such a

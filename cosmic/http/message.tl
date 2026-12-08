@@ -566,9 +566,8 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   local coded = false
   for _, header in ipairs(header_lines) do
     local name, value = header.name, header.value
-    if not Fields.token(name) then
-      return nil, Failure.new(("header %q: its name is no token"):format(name))
-    end
+    local fine, why = Fields.sendable(name, value)
+    if not fine then return nil, Failure.new(why) end
     local lower = name:lower()
     if lower == "content-length" then
       if given ~= nil then return nil, Failure.new("Content-Length is given twice") end
@@ -606,9 +605,6 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
     local name, value = header.name, header.value
     local list: {string} = if value is string then { value } else value end
     for _, entry in ipairs(list) do
-      if wire.controls(entry) then
-        return nil, Failure.new(("header %s: its value holds a control byte"):format(name))
-      end
       lines[#lines + 1] = name .. ": " .. entry
     end
   end
@@ -653,7 +649,7 @@ function Message.format_response(parts: Message.ResponseParts): (string) | (nil,
     return nil, Failure.new("the status is not from 100 to 999")
   end
   local reason = parts.reason or wire.reason(status)
-  if wire.controls(reason) then
+  if Fields.controls(reason) then
     return nil, Failure.new("the reason phrase holds a control byte")
   end
   local bodiless = status < 200 or status == 204 or status == 304
