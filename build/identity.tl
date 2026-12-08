@@ -358,6 +358,29 @@ function identity.is_tool(file: string, own_tree: boolean): boolean
     carried_teal(file, own_tree)
 end
 
+--- The files of the core's own C (and its headers and Lua under core/): of what the image hash holds
+--- ([`identity.record_fingerprint`]), the part a C-only edit moves.
+local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')"
+
+--- The files of the core's own C through which a projection's bytes pass as it is written: its SQLite bindings and the SQL
+--- functions they add (`deflate`, `sha256`, the vector functions), the hashes, the compressors, and the decoders the
+--- rows of the CA roots and revocations are parsed with (JSON, base64), and the store and regular expressions the
+--- writer's modules call. A C-only edit to one of them moves [`identity.writer_code`], so no projection is reused across
+--- it; an edit to any other core C file does not.
+local projection_core <const> = "path IN (" ..
+  "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/hash.c', 'core/hash.h', " ..
+  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/simd_base64.cpp', 'core/simd_base64.h', " ..
+  "'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
+  "'core/vfs.c', 'core/vfs.h')"
+
+--- The rest of what the image hash holds beside the seed: how the core is built (build.zig, the zig pin) and laid out,
+--- and the vendored trees' pins and patches -- the SQLite, zlib and zstd whose bytes a projection holds.
+local image_rest <const> = "path IN ('build.zig', 'build/aws_lc.zig', 'build.zig.zon', " ..
+  "'bin/zig', 'bin/zig.pin', 'build/artifact.tl', 'build/launcher.tl', " ..
+  "'build/patch.tl', 'build/tree.tl', 'build/seed.txt') OR " ..
+  "path GLOB 'vendor/*/PIN' OR " ..
+  "path GLOB 'patch/*'"
+
 --- The hash over some of the rows of `tool`, in path order.
 function identity.hash_over(db: Sqlite.Handle, where: string): string?, string
   local rows, trouble = db:rows(
@@ -442,13 +465,7 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
   if seed == nil then
     return nil, seed_trouble
   end
-  local image, image_trouble = identity.hash_over(db,
-    "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl') OR " ..
-      "path IN ('build.zig', 'build/aws_lc.zig', 'build.zig.zon', " ..
-      "'bin/zig', 'bin/zig.pin', 'build/artifact.tl', 'build/launcher.tl', " ..
-      "'build/patch.tl', 'build/tree.tl', 'build/seed.txt') OR " ..
-      "path GLOB 'vendor/*/PIN' OR " ..
-      "path GLOB 'patch/*'")
+  local image, image_trouble = identity.hash_over(db, core_sources .. " OR " .. image_rest)
   if image == nil then
     return nil, image_trouble
   end
@@ -824,6 +841,15 @@ local function writer_identity(db: Database): string?, string
   end
   return hash_of(db, names,
     "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
+end
+
+--- What a projection is made by beside its rows, less most of the core's own C: the hash of every file of the tool
+--- (`tool`: the Teal of the writer and checker, the build of the core, the vendored pins and patches, the records of the
+--- bill of materials) but the core's own C (`core_sources`), and of the core C a projection's bytes pass through
+--- (`projection_core`). Two writes whose code identities are the same differ at most in core C that writes no byte of a
+--- projection ([`build.writer`]'s `reusable`); nil and why where it cannot be taken.
+function identity.writer_code(db: Database): string?, string
+  return identity.hash_over(db, "NOT " .. core_sources .. " OR " .. projection_core)
 end
 
 --- The stamping code's identity ([`Identities.stamper`]) over what the working database holds now, recorded nowhere:
