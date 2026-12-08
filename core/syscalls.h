@@ -458,6 +458,16 @@ COSMIC_SYSCALL(mkdtemp, 1);
 COSMIC_SYSCALL(executable, 0);
 
 /*
+ * --- Returns the real path of the core this process runs: for a portable program the cached native core, which
+ * --- `executable`'s artifact path is not. It opens nothing, so it leaves no descriptor behind (a relaunch's
+ * --- `core_fd` is one, which a restriction's check of open descriptors refuses).
+ * ---@return string|nil path the running core's path, or nil on failure
+ * ---@return string error what went wrong, when path is nil
+ * ---@return integer errno the error number, when path is nil
+ */
+COSMIC_SYSCALL(core_path, 0);
+
+/*
  * --- Reads one environment variable.
  * ---@param name string the variable to read
  * ---@return string|nil value the value, or nil when it is not set

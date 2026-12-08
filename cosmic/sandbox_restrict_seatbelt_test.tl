@@ -139,6 +139,27 @@ say("other", reach(%q))
   assert(assert(said.lines["other"]):find("^refused: ") ~= nil and assert(said.lines["other"]):find(DENIED, 1, true) ~= nil, said.raw)
 end
 
+--- A restricted process starts this program again: its file and, for a portable start, the core unpacked from it
+--- ([`sys.core_path`]) are granted beside the policy, read and run. The second start goes through the launcher, which
+--- runs the core from the cache by name only where its default leaf under HOME is warm and stamped (as the first
+--- start just left it); a start that is no portable one runs as its own core and is skipped.
+local function test_the_restricted_process_starts_this_program_again()
+  SeatbeltFixture.macos_only("a process")
+  local said = in_child([[
+local Proc = require("cosmic.proc")
+local program = assert(Proc.executable())
+say("core", sys.core_path() ~= program)
+do local ok, trouble = Sandbox.restrict({ grants = { { profile = "system" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
+local result, why = Child.run({ program, "-e", "print(6 * 7)" }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
+if result ~= nil then say("again", result.ok, result.stdout, result.stderr) else say("again", nil, tostring(why)) end
+]])
+  if said.lines["core"] ~= "true" then
+    Test.skip("this program runs as its own core: no portable start")
+  end
+  assert(said.lines["restrict"] == "true ", said.raw)
+  assert(assert(said.lines["again"]):find("^true 42") ~= nil, said.raw)
+end
+
 --- The child of the test below: restricted, it loads a module from the store, which it had not loaded before. A module of
 --- this one's closure that nothing at its top level requires, so that the check that it is not loaded yet cannot pass
 --- vacuously.
