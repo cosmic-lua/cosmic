@@ -599,6 +599,13 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
     out, ok = ran(tmp, wrapper, cosmic, { "--standalone", file })
     assert(ok and out == "ran\n" .. physical(tmp) .. "\n--standalone\n" .. file .. "\n", file .. ": " .. out)
   end
+  -- `--standalone --check <file>` is held to the list by the file, from inside the checkout too.
+  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/build/listed.tl" })
+  assert(ok and out == "ran\n" .. physical(root) .. "\n--standalone\n--check\n" .. root .. "/build/listed.tl\n", out)
+  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/build/unlisted.tl" })
+  assert(not ok and out == refusal, out)
+  out, ok = ran(tmp, wrapper, cosmic, { "--standalone", "--check" })
+  assert(not ok and out == "bin/cosmic-bootstrap: --standalone --check names no file\n", out)
   -- With no list at all, the checkout's files are refused rather than let by.
   assert(Fs.remove(root .. "/ci/bootstrap-files.txt"))
   out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/build/listed.tl" })
