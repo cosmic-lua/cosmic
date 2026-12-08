@@ -27,6 +27,7 @@ local record Fields
   noexec?: boolean
   store?: boolean
   store_text?: boolean
+  setid?: boolean
 end
 
 --- A declaration of what `fields` names, the rest left out.
@@ -35,7 +36,8 @@ local function declaring(fields: Fields): PolicyRules.Declared
     env = fields.env or {}, network = fields.network or {},
     tool = fields.tool == true, lua = fields.lua == true, nests = false,
     noexec = fields.noexec == true, store = fields.store == true,
-    system = false, caches = {}, requires = {}, store_text = fields.store_text == true }
+    system = false, caches = {}, requires = {}, store_text = fields.store_text == true,
+    setid = fields.setid == true }
 end
 
 --- A tree of four modules: a test requiring a helper, which requires a
@@ -454,4 +456,19 @@ local function test_store_text_is_part_of_the_canonical_text()
   assert(of({ store_text = false }) == "")
   assert(of({ store_text = true }) == test_inputs.canonical(declaring({ store_text = true })))
   assert(of({ store_text = true }) ~= of({ store = true }))
+end
+
+--- `setid` is a part of the canonical text too, and of what a worker of a
+--- module that declares it is: a promise its filter holds.
+local function test_setid_is_part_of_the_canonical_text_and_the_effective()
+  local function of(needs: declared_inputs.Needs?): string
+    return test_inputs.canonical(test_inputs.as_declared(needs))
+  end
+  assert(of({ setid = true }) == "setid true", of({ setid = true }))
+  assert(of({ setid = false }) == "")
+  assert(of({ setid = true }) == test_inputs.canonical(declaring({ setid = true })))
+  local m, by_path = tree(declaring({ setid = true }))
+  assert(test_inputs.effective(m, by_path, {}).setid == true)
+  local plain, plain_by_path = tree(declaring({}))
+  assert(test_inputs.effective(plain, plain_by_path, {}).setid == false)
 end

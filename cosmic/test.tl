@@ -150,6 +150,11 @@ local record Test
     --- worker is held, so a test that
     --- confines without it passes there and fails on a Linux leg.
     mut nests?: boolean
+    --- Whether the tests give a file the setuid or setgid bit: by chmod,
+    --- by creating it with one, or by mknod. A worker's filter refuses
+    --- those bits on Linux, with EPERM, unless its module declares it
+    --- (`{ calls = "setid" }`). Landlock still holds which files they reach.
+    mut setid?: boolean
     --- Requests private writable scratch at COSMIC_TEST_NOEXEC whose
     --- files cannot execute. Ordinary scratch is unchanged. Reading,
     --- interpreting or copying the bytes elsewhere remains possible.
@@ -476,7 +481,8 @@ end
 --- files, the variables, loopback addresses, the program (profile
 --- "cosmic": `lua`, run on a sealed database of the closure; with the grant of o/bin,
 --- `tool`, itself), the system (profile "system") and nesting (the grant
---- `{ calls = "nest" }`). What it cannot say is refused, naming the field, rather than
+--- `{ calls = "nest" }`) and setuid and setgid bits (`{ calls = "setid" }`). What it cannot say
+--- is refused, naming the field, rather than
 --- accepted as a declaration that moves no key: `isolate`, `limits`, and
 --- a grant of other letters or from another path. A `connect` grant is
 --- refused outright, since no test reaches a host but loopback, and so is
@@ -505,7 +511,7 @@ function Test.needs_of(given: any): Test.Needs?, string
     reads = listed(found.reads), runs = listed(found.runs), host = listed(found.host), env = listed(found.env),
     network = listed(found.network), requires = listed(found.requires), caches = listed(found.caches),
     parent = listed(found.parent), tool = flag(found.tool), lua = flag(found.lua),
-    nests = flag(found.nests), noexec = flag(found.noexec), store = flag(found.store),
+    nests = flag(found.nests), setid = flag(found.setid), noexec = flag(found.noexec), store = flag(found.store),
     system = flag(found.system), cpu_features = flag(found.cpu_features),
     store_text = flag(found.store_text), timeout = found.timeout,
   }, ""
@@ -534,7 +540,8 @@ end
 --- no other path of the tree; the profile "system" is `system`,
 --- "cosmic" is `lua`, "proc" is the host path /proc (the grant
 --- `{ path = "/proc", letters = "r" }`; on macOS, which has no /proc, a host
---- path not there is given and keyed as none); the grant `{ calls = "nest" }` is `nests`; `loopback` is
+--- path not there is given and keyed as none); the grant `{ calls = "nest" }` is `nests`, and
+--- `{ calls = "setid" }` is `setid`; `loopback` is
 --- `network`. Five grants, written exactly so, are the fields they
 --- stand for rather than reads: `{ path = "o/cosmic.db", letters = "r" }`
 --- is `store = true`, `{ path = "/noexec", letters = "rwc" }` is

@@ -35,6 +35,8 @@ local record policy_rules
     mut tool: boolean
     mut lua: boolean
     mut nests: boolean
+    --- Whether its tests give a file the setuid or setgid bit ([`cosmic.test`]'s `setid`).
+    mut setid?: boolean
     mut noexec: boolean
     mut store: boolean
     mut system: boolean
@@ -159,7 +161,7 @@ function policy_rules.declared(data: policy_rules.PolicyData, line: integer): po
   if not fine then return nil, why end
   return {
     line = line, reads = found.reads, runs = found.runs, host = found.host, env = found.env, network = found.network,
-    tool = found.tool, lua = found.lua, nests = found.nests, noexec = found.noexec, store = found.store,
+    tool = found.tool, lua = found.lua, nests = found.nests, setid = found.setid, noexec = found.noexec, store = found.store,
     system = found.system, cpu_features = found.cpu_features, store_text = found.store_text,
     caches = found.caches, parent = found.parent, requires = found.requires, timeout = found.timeout,
   }, ""

@@ -96,7 +96,7 @@ end
 --- A worker is held to the root of its own, a /proc of its own among it
 --- (`isolate` "file"), and to the promises every worker has; `nest`
 --- only where its module declares `nests`, since it gives up the ruleset
---- that holds the paths. The loopback addresses it declares are its
+--- that holds the paths, and `setid` only where it declares `setid`. The loopback addresses it declares are its
 --- own, in order; the system, a profile.
 local function test_the_declaration_beside_the_paths_is_the_policys_other_fields()
   local plan = plan_of({}, { "/host/scratch" }, { ["/host/scratch"] = test_sandbox.scratch }, {})
@@ -105,13 +105,16 @@ local function test_the_declaration_beside_the_paths_is_the_policys_other_fields
   assert(#assert(policy.isolate) == 1 and assert(policy.isolate)[1] == "file")
   local promises = Sandbox.calls(policy)
   assert(support.holds(promises, "fork") and support.holds(promises, "fattr") and
-      support.holds(promises, "jit") and not support.holds(promises, "nest"),
+      support.holds(promises, "jit") and not support.holds(promises, "nest") and
+      not support.holds(promises, "setid"),
     table.concat(promises, ","))
   assert(#Sandbox.profiles(policy) == 0 and #Sandbox.loopback(policy) == 0)
   policy = worker_of(plan, { ...inputs, nests = true, system = true, tool = true,
     network = { ["127.0.0.3"] = true, ["127.0.0.1"] = true } })
   promises = Sandbox.calls(policy)
-  assert(support.holds(promises, "nest"), table.concat(promises, ","))
+  assert(support.holds(promises, "nest") and not support.holds(promises, "setid"), table.concat(promises, ","))
+  promises = Sandbox.calls(worker_of(plan, { ...inputs, setid = true }))
+  assert(support.holds(promises, "setid") and not support.holds(promises, "nest"), table.concat(promises, ","))
   assert(table.concat(Sandbox.profiles(policy), ",") == "system,programs", table.concat(Sandbox.profiles(policy), ","))
   local loopback = Sandbox.loopback(policy)
   assert(table.concat(loopback, " ") == "127.0.0.1 127.0.0.3", table.concat(loopback, " "))
@@ -127,7 +130,7 @@ local function test_what_every_policy_has_alike_is_text()
   local text = test_policy.common()
   assert(text == test_policy.common())
   assert(text:find("isolate file", 1, true) ~= nil and text:find("fork", 1, true) ~= nil and
-      not text:find("nest", 1, true), text)
+      not text:find("nest", 1, true) and not text:find("setid", 1, true), text)
 end
 
 --- A worker's policy gives it the descriptors the runner may hold, for a

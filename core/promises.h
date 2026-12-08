@@ -34,14 +34,18 @@ extern const int cosmic_promise_headers_end;
 /* The promises, as a set of bits: `fork` is fork and clone without a
  * namespace flag, `jit` anonymous executable memory, `fattr` changing a
  * file's mode, times, owner and extended attributes, `nest` building a
- * sandbox of its own. */
+ * sandbox of its own, `setid` a mode with the setuid or setgid bit in the
+ * calls that set one and are allowed already (open, mknod, and beside
+ * `fattr` chmod). */
 #define COSMIC_PROMISE_FORK 0x1u
 #define COSMIC_PROMISE_JIT 0x2u
 #define COSMIC_PROMISE_FATTR 0x4u
 #define COSMIC_PROMISE_NEST 0x8u
+#define COSMIC_PROMISE_SETID 0x10u
 
 /* The promise `name` names, as one bit of the set [`cosmic_promises_apply`]
- * takes, or 0 for a name that is none: "fork", "jit", "fattr" or "nest". */
+ * takes, or 0 for a name that is none: "fork", "jit", "fattr", "nest" or
+ * "setid". */
 unsigned cosmic_promise_named (const char *name);
 
 /* The socket families a filter lets a process make with socket(): the

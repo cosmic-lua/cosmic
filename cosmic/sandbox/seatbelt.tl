@@ -112,9 +112,11 @@ local function unsupported(policy: rules.Policy): string
   if #(policy.isolate or {}) > 0 then return "isolate needs namespaces, which macOS has none of" end
   if #rules.loopback(policy) > 0 then return "loopback needs a network namespace of its own" end
   -- A promise the profile has no rule for would be dropped from it, not
-  -- held: each is named here or refused.
+  -- held: each is named here or refused. `setid` needs no rule: Seatbelt
+  -- has no operation that tells a mode's setuid or setgid bit apart, so
+  -- `fattr`'s file-write-mode allows them already.
   for _, promise in ipairs(rules.calls(policy)) do
-    if promise ~= "fork" and promise ~= "jit" and promise ~= "fattr" then
+    if promise ~= "fork" and promise ~= "jit" and promise ~= "fattr" and promise ~= "setid" then
       return "calls " .. tostring(promise) .. " cannot be held by Seatbelt"
     end
   end

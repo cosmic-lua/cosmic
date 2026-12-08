@@ -38,7 +38,7 @@ local record test_hold
   --- What a worker holds itself to.
   record Hold
     paths: {Path}
-    --- The promises its filter allows: "fork", "jit", "fattr".
+    --- The promises its filter allows: "fork", "jit", "fattr", "setid".
     promises: {string}
     --- The limits, by the names restriction takes them (`core`, `nofile`, `fsize`, `cpu`).
     rlimits: {string:integer}
@@ -177,7 +177,7 @@ function test_hold.decode(text: string): test_hold.Hold?, string
       runner_net = namespace
     elseif letters ~= nil and path ~= nil then
       paths[#paths + 1] = { path = path, letters = letters }
-    elseif promise == "fork" or promise == "jit" or promise == "fattr" then
+    elseif promise == "fork" or promise == "jit" or promise == "fattr" or promise == "setid" then
       promises[#promises + 1] = promise
     elseif name ~= nil and number ~= nil and known[name] == true then
       rlimits[name] = number

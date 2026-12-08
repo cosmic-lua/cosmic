@@ -15,8 +15,8 @@ local record test_policy
     --- A path of the tree, relative to its root (the worker's directory),
     --- or an absolute path of the host's.
     mut path?: string
-    --- System calls beyond the basics: "nest" is `nests`; "fork", "jit" and "fattr" are accepted and change nothing
-    --- yet. A grant with `calls` has no other field.
+    --- System calls beyond the basics: "nest" is `nests`, "setid" is `setid`; "fork", "jit" and "fattr" are
+    --- accepted and change nothing yet. A grant with `calls` has no other field.
     mut calls?: string
     --- A host to reach. Refused: no test reaches a host but loopback.
     mut connect?: string
@@ -112,6 +112,7 @@ local record test_policy
     tool: boolean
     lua: boolean
     nests: boolean
+    setid: boolean
     noexec: boolean
     store: boolean
     system: boolean
@@ -231,16 +232,18 @@ local function parent_fault(relative: string): string
   return ""
 end
 
---- The calls a policy's grants make: "nest" is `nests`; the others are
---- accepted and change nothing, since no worker holds them yet.
-local PROMISES <const>: {string:boolean} = { nest = true, fork = true, jit = true, fattr = true }
+--- The calls a policy's grants make: "nest" is `nests` and "setid" is
+--- `setid`; the others are accepted and change nothing, since every
+--- worker holds them.
+local PROMISES <const>: {string:boolean} = { nest = true, setid = true, fork = true, jit = true, fattr = true }
 
 --- What `policy` stands for, or nil and why, naming the field: reads of
 --- the tree and host files (grants of "r"), runs of the tree (grants of
 --- "rx" on a path of it), the variables, loopback
 --- addresses, the program (profile "cosmic": `lua`; with the grant of
 --- o/bin, `tool`), the system (profile "system"), /proc (profile
---- "proc", in `host`) and nesting (the grant `{ calls = "nest" }`). What it cannot say is
+--- "proc", in `host`), nesting (the grant `{ calls = "nest" }`) and
+--- setuid and setgid bits (`{ calls = "setid" }`). What it cannot say is
 --- refused rather than accepted as a declaration that moves no key:
 --- `isolate`, `limits`, and a grant of other letters or from another path.
 --- A `connect` grant is refused outright, and a field of the sandbox's
@@ -259,6 +262,7 @@ function test_policy.declared(policy: test_policy.Policy,
   local caches: mut {string} = {}
   local parent: mut {string} = {}
   local system, nests, store, noexec, bin, cosmic, proc = false, false, false, false, false, false, false
+  local setid = false
   for _, profile in ipairs(policy.profiles or {}) do
     if profile == "system" then
       system = true
@@ -282,9 +286,10 @@ function test_policy.declared(policy: test_policy.Policy,
         return nil, at .. " names calls and a path: a grant is one or the other"
       end
       if PROMISES[calls] == nil then
-        return nil, at .. ".calls: no calls " .. calls .. "; the calls are fattr, fork, jit, nest"
+        return nil, at .. ".calls: no calls " .. calls .. "; the calls are fattr, fork, jit, nest, setid"
       end
       if calls == "nest" then nests = true end
+      if calls == "setid" then setid = true end
       continue
     end
     local path, letters = grant.path or "", grant.letters or ""
@@ -363,7 +368,7 @@ function test_policy.declared(policy: test_policy.Policy,
   return {
     reads = reads, runs = runs, host = host, env = policy.env or {}, network = policy.loopback or {}, caches = caches,
     parent = parent, requires = policy.requires or {}, tool = cosmic and bin, lua = lua, nests = nests,
-    noexec = noexec, store = store, system = system, cpu_features = policy.cpu_features == true,
+    setid = setid, noexec = noexec, store = store, system = system, cpu_features = policy.cpu_features == true,
     store_text = policy.store_text == true, timeout = timeout,
   }, ""
 end

@@ -839,7 +839,7 @@ unsigned read_promises (lua_State *L, int list, int arg) {
   for (lua_Integer i = 1; i <= promised; i++) {
     lua_rawgeti(L, list, i);
     unsigned bit = lua_type(L, -1) == LUA_TSTRING ? cosmic_promise_named(lua_tostring(L, -1)) : 0;
-    if (bit == 0) luaL_argerror(L, arg, "a promise is \"fork\", \"jit\", \"fattr\" or \"nest\"");
+    if (bit == 0) luaL_argerror(L, arg, "a promise is \"fork\", \"jit\", \"fattr\", \"nest\" or \"setid\"");
     bits |= bit;
     lua_pop(L, 1);
   }

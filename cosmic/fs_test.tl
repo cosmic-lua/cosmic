@@ -5,6 +5,10 @@ local sys = require("cosmic.sys")
 local Bench = require("cosmic.bench")
 local Rand = require("cosmic.rand")
 
+-- `setid`: two tests set a setuid and setgid mode, which a worker's filter
+-- refuses otherwise.
+Test.policy{ grants = { { calls = "setid" } } }
+
 --- A read that fails returns nil and a failure that names the path and the errno.
 local function test_read_answers_a_failure_with_the_path_and_the_errno(tmp: string)
   local text, why = Fs.read(tmp .. "/absent")
@@ -465,30 +469,10 @@ local function test_set_mtime_defaults_to_a_whole_second_and_checks_ns(tmp: stri
   Test.raises(function() local _, _ = Fs.set_mtime(path, 4000, -1) end)
 end
 
---- Why a test skips where the worker's filter refuses a setuid mode.
-local SPECIAL_BITS = "the worker's filter refuses a mode with a setuid bit: `fattr` never allows one"
-
---- Whether a chmod of `path` to `mode`, which has a setuid bit, is refused
---- by the worker's seccomp filter, which `fattr` never lets set one: EPERM,
---- where a process may set the bits of its own file. A test that meets it
---- skips with `SPECIAL_BITS`, after what it can check without one.
--- TODO: set a setuid mode again under the policy path, and delete this
--- skip, once a promise lets a test that declares it set the special bits
--- (core/promises.c's `fattr` refuses them for good): a process the test
--- starts is held by the same filter, so no other process can set them.
-local function special_bits_refused(path: string, mode: integer): boolean
-  local set, _, errno = sys.chmod(path, mode)
-  return not set and errno == sys.EPERM
-end
-
 local function test_chmod_sets_the_bits_stat_reads_back(tmp: string)
   local path = tmp .. "/file"
   assert(Fs.write(path, "contents", 0x1a4))
   local bits = 0x9c0
-  -- What the rest of the case checks needs no special bit, so it runs
-  -- before the skip.
-  local refused = special_bits_refused(path, bits)
-  if refused then bits = 0x1c0 end
   local set, trouble = Fs.chmod(path, bits)
   assert(set, tostring(trouble))
   assert(assert(Fs.stat(path)).mode & 0xfff == bits)
@@ -501,7 +485,6 @@ local function test_chmod_sets_the_bits_stat_reads_back(tmp: string)
 
   local missing, missing_trouble = Fs.chmod(tmp .. "/missing", 0x1a4)
   assert(not missing and missing_trouble.path == tmp .. "/missing" and missing_trouble.errno == sys.ENOENT)
-  if refused then Test.skip(SPECIAL_BITS) end
 end
 
 local function test_fsync_reports_bad_descriptor(tmp: string)
@@ -910,10 +893,6 @@ end
 
 local function test_copy_tree_drops_setuid_and_setgid(tmp: string)
   assert(Fs.write(tmp .. "/run", "#!/bin/sh\n", 0x1ed))
-  if special_bits_refused(tmp .. "/run", 0x9ed) then
-    Test.skip(SPECIAL_BITS)
-    return
-  end
   assert(sys.chmod(tmp .. "/run", 0x9ed))
   assert(Fs.copy_tree(tmp .. "/run", tmp .. "/copy"))
   assert(assert(Fs.stat(tmp .. "/copy")).mode & 0xfff == 0x1ed)
