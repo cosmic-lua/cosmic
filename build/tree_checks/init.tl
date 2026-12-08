@@ -280,16 +280,19 @@ local function tree_took(timing: TreeTiming, name: string)
 end
 
 --- What the CI legs' promises say against the requirements the tree's
---- test modules declare ([`tree_build.promises`]), and the modules granted
+--- test modules declare ([`tree_build.promises`]) and the CI driver's fixtures declare
+--- ([`tree_build.fixture_promises`]), and the modules granted
 --- the zig cache with no `pinned_zig` ([`tree_build.unguarded_zig`]), the
 --- declarations read from the working database the projection just wrote.
 local function promise_findings(root: string): {string}
   local build, open_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
   if build == nil then return { "tree checks: " .. tostring(open_trouble) } end
   local declared, declared_trouble = tree_build.requirements(build)
+  local fixtures, fixtures_trouble = tree_build.fixture_requirements(build)
   local unguarded, unguarded_trouble = tree_build.unguarded_zig(build)
   local _, _ = build:close()
   if declared == nil then return { "tree checks: " .. declared_trouble } end
+  if fixtures == nil then return { "tree checks: " .. fixtures_trouble } end
   if unguarded == nil then return { "tree checks: " .. unguarded_trouble } end
   for key, name in pairs(c_functions.prerequisites()) do
     declared["C function " .. key] = { name } -- checked: view_written
@@ -298,6 +301,13 @@ local function promise_findings(root: string): {string}
   if legs == nil then return { "tree checks: " .. legs_trouble } end
   local out: mut {string} = {}
   for _, line in ipairs(tree_build.promises(declared, legs)) do
+    out[#out + 1] = "promises: " .. line
+  end
+  local driver, driver_trouble = Fs.read(root .. "/ci/orchestration.tl")
+  if driver == nil then
+    return { "tree checks: ci/orchestration.tl: " .. tostring(driver_trouble) }
+  end
+  for _, line in ipairs(tree_build.fixture_promises(fixtures, legs, driver)) do
     out[#out + 1] = "promises: " .. line
   end
   for _, line in ipairs(unguarded) do
