@@ -11,8 +11,9 @@
 --- names no dates) and the time zones
 --- it carries (tzdata, as PyPI's tzdata sdist holds them), and the
 --- certificates it refuses as revoked (onecrl, Mozilla's OneCRL, as its
---- remote settings feed serves it, its content signature checked under
---- Mozilla's content-signing root as Firefox checks it). Each named
+--- remote settings feed serves it; one fetched has its content signature
+--- checked under Mozilla's content-signing root, as Firefox checks it).
+--- Each named
 --- dataset is fetched upstream, its newest release; one given a file is
 --- read from it, with no network; with neither, every dataset is
 --- fetched. Every row is checked before anything is written, the

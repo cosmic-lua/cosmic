@@ -17,6 +17,7 @@
 --- into vendor/onecrl, for a pull request.
 ---
 --- `cosmic refresh` checks the changeset it fetches before it reads it
+--- (a file given with `--onecrl` is the caller's, read as it is)
 --- ([`onecrl.check`]): its `metadata.signature`, a P-384 content
 --- signature under a chain that Mozilla's content-signing root
 --- ([`onecrl.root`]) vouches for, as Firefox checks it.
@@ -227,7 +228,8 @@ onecrl.chains = "https://content-signature-2.cdn.mozilla.net/"
 
 --- `text` with each character past U+007E written as a lowercase
 --- `\uxxxx` escape (a pair above U+FFFF), as Firefox's canonical JSON
---- writes it. Only strings hold such characters in JSON text.
+--- writes it. Only strings hold such characters in JSON text, and
+--- `text` is UTF-8 throughout: [`Json.decode`] refuses a lone surrogate.
 local function ascii_escaped(text: string): string
   return (text:gsub("[\127\194-\244][\128-\191]*", function(char: string): string
     local code = assert(utf8.codepoint(char))
@@ -268,6 +270,9 @@ function onecrl.signed_message(text: string): string?, string
     if change == nil or id == nil then
       return nil, ("not a OneCRL changeset: $.changes[%d].id: want string"):format(i - 1)
     end
+    if id:find("[\128-\255]") ~= nil then
+      return nil, ("not a OneCRL changeset: $.changes[%d].id: not ASCII"):format(i - 1)
+    end
     if by_id[id] ~= nil then
       return nil, ("not a OneCRL changeset: $.changes[%d].id: %s is named twice"):format(i - 1, Json.quote(id))
     end
@@ -276,7 +281,7 @@ function onecrl.signed_message(text: string): string?, string
       ids[#ids + 1] = id
     end
   end
-  -- Every id is ASCII in the feed; byte order is then UTF-16 order, as Firefox sorts them.
+  -- Every id is ASCII, so byte order is UTF-16 order, as Firefox sorts them.
   table.sort(ids)
   local data: mut {Json.Value} = {}
   for _, id in ipairs(ids) do
@@ -321,14 +326,18 @@ end
 
 --- The URL of the signer's chain the changeset `text` names, its
 --- `metadata.signature.x5u`; nil and why when it names none, or one off
---- Mozilla's content-signature CDN ([`onecrl.chains`]).
+--- Mozilla's content-signature CDN ([`onecrl.chains`]): a path of
+--- letters, digits, `-`, `_`, `.` and `/` alone, with no `.` or `..`
+--- segment.
 function onecrl.chain_url(text: string): string?, string
   local signature, why = signature_of(text)
   if signature == nil then
     return nil, why
   end
   local x5u = assert(signature["x5u"])
-  if x5u:sub(1, #onecrl.chains) ~= onecrl.chains or x5u:find("[%s?#@\\]") ~= nil or x5u:find("%.%./") ~= nil then
+  local rest = x5u:sub(#onecrl.chains + 1)
+  if x5u:sub(1, #onecrl.chains) ~= onecrl.chains or rest:match("^[%w%-_./]+$") == nil or
+      ("/" .. rest .. "/"):find("/%.%.?/") ~= nil then
     return nil, "metadata.signature.x5u is not under " .. onecrl.chains .. ": " .. x5u
   end
   return x5u, ""
@@ -361,12 +370,18 @@ function onecrl.check(text: string, chain_pem: string, opts?: onecrl.CheckOption
   if chain == nil then
     return nil, Failure.new("onecrl: the signer's chain: " .. tostring(chain_why))
   end
+  if #chain > 16 then
+    return nil, Failure.new(("onecrl: the signer's chain holds %d certificates, more than 16"):format(#chain))
+  end
   local verified, verify_why = X509.verify(chain, { anchors = { assert(roots[1]) }, at_ns = o.at_ns,
     host = onecrl.signer, code_signing = true })
   if not verified then
     return nil, Failure.new("onecrl: the signer's chain: " .. tostring(verify_why))
   end
-  local der = assert(X509.ecdsa_der(assert(signature["raw"])))
+  local der, der_why = X509.ecdsa_der(assert(signature["raw"]))
+  if der == nil then
+    return nil, Failure.new("onecrl: " .. tostring(der_why))
+  end
   if not X509.check_signature(assert(chain[1]), "sha384", message, der) then
     return nil, Failure.new("onecrl: metadata.signature does not verify under the signer's key")
   end
