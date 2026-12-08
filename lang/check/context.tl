@@ -49,24 +49,30 @@ end
 
 local enum Role
   "parameter"
+  "return"
 end
 
 --- A value that crosses a typed boundary of the program, for a run that checks it at the boundary
---- ([`lang.boundary_checks`]). Only parameters are listed so far: `id` is the id of the node of the function (its [`Types.Fn`],
---- or the `Method` of a class), and a function with several checked parameters has a row for each, by `param`.
+--- ([`lang.boundary_checks`]): a parameter of a function, or a value a `return` gives of one whose return list the program
+--- writes. For a parameter `id` is the id of the node of the function (its [`Types.Fn`], or the `Method` of a class), and a
+--- function with several checked parameters has a row for each, by `param`. For a return value `id` is the id of the
+--- [`Ast.Return`], and a `return` has a row for each value it checks, by `param`: only the values written before a last
+--- call or `...` (which may give several), and not a literal, whose kind the checker has seen.
 local record Boundary
   id: integer
   role: Role
-  --- The name of the parameter, and its position among the function's parameters, from 1.
+  --- The name of the parameter (`""` for a return value), and its position among the function's parameters or the values
+  --- of the `return`, from 1.
   name: string
   param: integer
   --- The function as the program calls it (`f`, `R.m`, `C.m`, or `function` for one with no name).
   owner: string
   --- The type the program declares there, and whether the parameter is optional (`name?: T`), which admits nil as well. It
-  --- is turned into the kinds of Lua value only where a run checks it ([`lang.boundaries`]'s `kinds`).
+  --- is turned into the kinds of Lua value only where a run checks it ([`lang.boundaries`]'s `kinds`). For a return value
+  --- it is what the position wants of every list the function answers with that many values.
   type: Type
   optional: boolean
-  --- The offset of the first token of the function.
+  --- The offset of the first token of the function, or of the `return`.
   at: integer
 end
 
@@ -221,8 +227,10 @@ local record Frame
   rest: Type?
   --- Whether it is the module's own chunk, whose `return` is what `require` returns.
   chunk: boolean
-  --- Whether the return list was written, for the message.
+  --- Whether the return list was written, for the message, and so whether a `return` is a boundary to check.
   declared: boolean
+  --- The function as the program calls it ([`Boundary`]'s `owner`); "" for the chunk.
+  owner: string
 end
 
 --- What one `check` holds.
@@ -383,7 +391,8 @@ local record Ctx
   --- The comparisons, by the id of the node, that run code of the program, as a call does: of two values of a class,
   --- which call its `__lt` or `__le`, and of two of a type parameter bounded by `Ordered`, which a class may meet.
   runs: mut {integer: boolean}
-  --- The parameters of the functions checked, by the id of the binding of the parameter.
+  --- The parameters of the functions checked, by the id of the binding of the parameter, and the return values, by the id
+  --- of the value's expression.
   boundaries: mut {integer: Boundary}
   --- The type of each expression typed, by the id of its node, and the warnings found.
   types: mut {integer: Type}

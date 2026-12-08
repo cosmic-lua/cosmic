@@ -22,6 +22,18 @@
 ---
 --- A parameter is left out where its type says nothing of its value (`any`, a type variable), and so are the variadic
 --- one and `self`; a function with none left has no statement.
+---
+--- A `return` of a function whose return list the program writes checks the values it gives ([`Check.Boundary`] of role
+--- "return"): the values up to the last one checked are bound to locals first, on the lines they are on, and
+---
+--- ```text
+--- do local __cosmic_r1, __cosmic_r2 = <value 1>, <value 2> if __cosmic_tc and (<mismatch>) then
+---   __cosmic_tc(2, "r;<file>:<line>;<function>;<kinds 1>;<kinds 2>", __cosmic_r1, __cosmic_r2) end
+---   return __cosmic_r1, __cosmic_r2, <the values after> end
+--- ```
+---
+--- where `<line>` is the line of the `return` and a position not checked is "-". A last value that may give several (a call,
+--- `...`) is never bound, so `return f(x)` stays a tail call and is checked, where `f` is typed, at `f`'s own `return`.
 -- TODO: check the parameters of a function literal that takes its types from where it is passed, and the class a table
 -- parameter is an instance of ([`Boundaries.Kinds.classes`]), once a report of either is shown to hold no row a test planted:
 -- only the parameters a program types are checked, and only by the kinds of Lua value their types admit.
@@ -29,6 +41,13 @@ local Boundaries = require("lang.boundaries")
 local Check = require("lang.check")
 
 local record BoundaryChecks
+  --- The check of a `return`: how many of its values are bound to locals (`__cosmic_r1` on) and the statement that checks
+  --- them, which reads those locals.
+  record Returned
+    count: integer
+    statement: string
+  end
+
   --- The Lua test that the value of the variable `name` is none of `kinds` (the list of [`Boundaries.Kinds`]): true of
   --- exactly the values the worker's hook records as a violation of them.
   mismatch: function(name: string, kinds: {string}): string
@@ -37,9 +56,20 @@ local record BoundaryChecks
   --- by `param`), placed `at` the line the function begins on of the file `file`; nil where no parameter is checked.
   statement: function(rows: {Check.Boundary}, file: string, line: integer): string?
 
-  --- The statement of every function of `boundaries` (the functions of a module whose text is `source`, named `file`), by
-  --- the id of the function's node: the `checks` of [`lang.codegen`]'s `generate`.
-  of: function(boundaries: {Check.Boundary}, source: string, file: string): {integer: string}
+  --- The check of the `return` whose checked values are `rows` (all the rows of one `return`, by `param`), on the line
+  --- `line` of the file `file`; nil where no value is checked.
+  returned: function(rows: {Check.Boundary}, file: string, line: integer): Returned?
+
+  --- The checks of a module: the `checks` and `returns` of [`lang.codegen`]'s `generate`.
+  record Checks
+    --- The statement of every function that checks its parameters, by the id of the function's node.
+    functions: {integer: string}
+    --- The check of every `return` that checks its values, by the id of its node.
+    returns: {integer: Returned}
+  end
+
+  --- The checks of `boundaries`, the boundaries of a module whose text is `source`, named `file`.
+  of: function(boundaries: {Check.Boundary}, source: string, file: string): Checks
 end
 
 --- `text` as a Lua string literal, on one line.
@@ -129,8 +159,47 @@ function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: in
   return "if __cosmic_tc and " .. joined .. " then __cosmic_tc(2, " .. quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end"
 end
 
-function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: string): {integer: string}
-  -- The rows of one function are together: the list is in the order of `at`, then of the function, then of the parameter.
+--- The name of the local a checked `return` binds its value at `position` to.
+local function bound(position: integer): string
+  return "__cosmic_r" .. tostring(position)
+end
+
+function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: integer): BoundaryChecks.Returned?
+  local first = rows[1]
+  if first == nil then
+    return nil
+  end
+  local declared: mut {integer: string} = {}
+  local tests: mut {string} = {}
+  local count = 0
+  for _, row in ipairs(rows) do
+    local kinds = Boundaries.kinds(row.type)
+    if kinds ~= nil then
+      declared[row.param] = Boundaries.spec(kinds)
+      tests[#tests + 1] = BoundaryChecks.mismatch(bound(row.param), kinds.list)
+      count = math.max(count, row.param)
+    end
+  end
+  if count == 0 then
+    return nil
+  end
+  local spec: mut {string} = { "r", field(file) .. ":" .. tostring(line), field(first.owner) }
+  local names: mut {string} = {}
+  for position = 1, count do
+    spec[#spec + 1] = declared[position] or "-"
+    names[position] = bound(position)
+  end
+  local joined = table.concat(tests, " or ")
+  if #tests > 1 then
+    joined = "(" .. joined .. ")"
+  end
+  return { count = count, statement = "if __cosmic_tc and " .. joined .. " then __cosmic_tc(2, " ..
+      quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end" }
+end
+
+function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: string): BoundaryChecks.Checks
+  -- The rows of one function or `return` are together: the list is in the order of `at`, then of the node, then of the
+  -- position.
   local groups: mut {mut {Check.Boundary}} = {}
   local last = -1
   for _, row in ipairs(boundaries) do
@@ -144,7 +213,8 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: s
     end
   end
   local checks: mut {integer: string} = {}
-  -- The functions are in source order: the line is carried from one to the next.
+  local returns: mut {integer: BoundaryChecks.Returned} = {}
+  -- The functions and returns are in source order: the line is carried from one to the next.
   local line, scanned, at = 1, 1, 1
   for _, group in ipairs(groups) do
     local first = group[1]
@@ -160,13 +230,20 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: s
         end
         line, scanned = line + 1, newline + 1
       end
-      local written = BoundaryChecks.statement(group, file, line)
-      if written ~= nil then
-        checks[first.id] = written
+      if first.role == "return" then
+        local written = BoundaryChecks.returned(group, file, line)
+        if written ~= nil then
+          returns[first.id] = written
+        end
+      else
+        local written = BoundaryChecks.statement(group, file, line)
+        if written ~= nil then
+          checks[first.id] = written
+        end
       end
     end
   end
-  return checks
+  return { functions = checks, returns = returns }
 end
 
 return BoundaryChecks

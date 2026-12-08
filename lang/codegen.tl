@@ -68,6 +68,7 @@
 -- TODO: write `local _ = require("m")` as nothing where `m` returns a type, and an `is` of an imported enum as a
 -- test for a string and of an imported userdata record as one for userdata, once the new checker's type report
 -- reaches the generator: this generator is given a single file, and knows nothing of what a required module returns.
+local type BoundaryChecks = require("lang.boundary_checks")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
@@ -124,12 +125,16 @@ local record Codegen
   --- `spreads` names, by the id of a table literal that begins with a spread, the fields the spread copies, in the order
   --- the record declares them ([`lang.check`]'s [`Checked.spreads`]): the literal is then a function called on the spot with
   --- the spread's value and the other items' values, so each is evaluated once and in the order written.
+  --- `returns` names, by the id of an [`Ast.Return`], the check of the values it gives ([`lang.boundary_checks`]): the values
+  --- up to the last one checked are bound to locals in a `do` block on the lines they are on, the statement checks them,
+  --- and the `return` gives the locals and the values after them.
   --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
   --- loops over the values of an array, which is written as `for _, x in ipairs(list) do`.
   generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                      classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                      kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
-                     spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean}): Generated
+                     spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
+                     returns?: {integer: BoundaryChecks.Returned}): Generated
 
   --- `lua`, the Lua of this generator, once the layout of a `continue` is set aside: the `::continue::` that ends a
   --- loop is deleted, and a line's trailing blanks are ignored. Two texts that are equal then are the same Lua, line for
@@ -188,6 +193,8 @@ local record State
   mut served: boolean
   --- The statement that checks the parameters of a function, by the id of its node.
   mut checks: {integer: string}
+  --- The check of the values a `return` gives, by the id of its node.
+  mut returns: {integer: BoundaryChecks.Returned}
   --- How `v is R` tests a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).
   mut tags: {integer: {string}}
   --- The names of the fields the spread of a table literal copies, by the id of the literal.
@@ -202,7 +209,7 @@ local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
   truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
-  checks = {}, spreads = {}, lists = {},
+  checks = {}, returns = {}, spreads = {}, lists = {},
 }
 
 local base_of <const> = Ast.base
@@ -1188,6 +1195,41 @@ local function hoisted_if(node: Ast.IfExp, head: string, tail: string): Output
   return out
 end
 
+--- The `return` `s`, whose values up to `returned.count` are bound to locals and checked ([`lang.boundary_checks`]) before
+--- it gives them: a `do` block, so that it ends the block it is in as the `return` did. `hoisted` is its one value where
+--- that is an `if` expression the arms of which assign the local.
+local function checked_return(s: Ast.Return, returned: BoundaryChecks.Returned, hoisted: Ast.IfExp?): Output
+  local out = new(line_of(s.first))
+  local names: mut {string} = {}
+  for position = 1, returned.count do
+    names[position] = "__cosmic_r" .. tostring(position)
+  end
+  local bound = table.concat(names, ", ")
+  if hoisted ~= nil then
+    put(out, "do local " .. bound)
+    add_child(out, hoisted_if(hoisted, bound .. " = (", ")"), " ", G.indent)
+  else
+    put(out, "do local " .. bound .. " =")
+    local head: mut {Ast.Exp} = {}
+    for position = 1, returned.count do
+      head[position] = assert(s.values[position], "a checked return value the return does not give")
+    end
+    add_child(out, exps(head, line_of(assert(head[1]).first)), " ")
+  end
+  put(out, " " .. returned.statement .. " return " .. bound)
+  local rest: mut {Ast.Exp} = {}
+  for position = returned.count + 1, #s.values do
+    rest[#rest + 1] = assert(s.values[position])
+  end
+  local after = rest[1]
+  if after ~= nil then
+    put(out, ",")
+    add_child(out, exps(rest, line_of(after.first)), " ")
+  end
+  add_child(out, text(line_of(s.last), "end"), " ", G.indent)
+  return out
+end
+
 local function leaf(e: Ast.Exp): Output
   local first = base_of(e).first
   local y = line_of(first)
@@ -1903,6 +1945,10 @@ stat = function(s: Ast.Stat): Output
   elseif (s.kind == "Return") then
     local only = s.values[1]
     local hoisted = if #s.values == 1 and only ~= nil then hoistable(only) else nil end
+    local returned = G.returns[s.id]
+    if returned ~= nil then
+      return checked_return(s, returned, hoisted)
+    end
     if hoisted ~= nil then
       -- The `return` of each arm ends the block as this one did, so a loop's `::continue::` may follow.
       return hoisted_if(hoisted, "return (", ")")
@@ -1967,10 +2013,12 @@ end
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
-                          spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean}): Codegen.Generated
+                          spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
+                          returns?: {integer: BoundaryChecks.Returned}): Codegen.Generated
   G.tokens, G.scoped = chunk.tokens, scoped
   G.tags = tags or {}
   G.checks = checks or {}
+  G.returns = returns or {}
   G.spreads = spreads or {}
   G.lists = lists or {}
   G.served = served == true
@@ -1993,6 +2041,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body, G.classes =
     NO_TOKENS, {}, {}, {}, nil, nil, {}
   G.enums, G.wraps, G.kinds, G.served, G.checks, G.spreads, G.tags, G.lists = {}, {}, {}, false, {}, {}, {}, {}
+  G.returns = {}
   return { text = written, errors = errors }
 end
 

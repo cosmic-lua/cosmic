@@ -1579,9 +1579,35 @@ local function list_fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolea
   return true
 end
 
+--- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
+local function literal_kind(e: Ast.Exp): boolean
+  local k = e.kind
+  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
+end
+
+--- Lists the values of the `return` `s` a checked run checks ([`Check.Boundary`]), each against `wants`, what its position
+--- wants of the lists the function `owner` answers: the values written before a last call or `...`, which may give
+--- several, and not a literal.
+local function returned_boundaries(ctx: Ctx, s: Ast.Return, wants: {integer: Type}, owner: string)
+  local n = #s.values
+  local last = s.values[n]
+  if last ~= nil and (last.kind == "Call" or last.kind == "MethodCall" or last.kind == "Vararg") then
+    n = n - 1
+  end
+  local at = Lexer.offset(ctx.tokens, s.first)
+  for i = 1, n do
+    local e, want = s.values[i], wants[i]
+    if e ~= nil and want ~= nil and want.tag ~= "any" and not literal_kind(e) then
+      ctx.boundaries[e.id] = { id = s.id, role = "return", name = "", param = i, owner = owner, type = want,
+        optional = false, at = at }
+    end
+  end
+end
+
 local function check_return(ctx: Ctx, s: Ast.Return)
-  local frame = ctx.frames[#ctx.frames]
-  if frame.chunk then -- checked: nil_not_allowed
+  -- A `return` is walked inside a function or the chunk, each of which has its frame.
+  local frame = ctx.frames[#ctx.frames]!
+  if frame.chunk then
     -- Reports the value `node`, of type `got`, that an entry point returns ([`Declarations.Input.entry`]), where the run
     -- would refuse it: cmd/cosmic/dispatch.tl's `run` calls a function, or a record's `main`, with the command line's words,
     -- `{string}`, and reads what it returns as the exit code (build/exit_status.tl: nil, a whole number or text naming
@@ -1659,7 +1685,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     end
     return
   end
-  local alts = frame.alts -- checked: nil_not_allowed
+  local alts = frame.alts
   local n = #s.values
   if #alts == 0 then
     local _ = values_of(ctx, s.values, nil, nil)
@@ -1693,6 +1719,9 @@ local function check_return(ctx: Ctx, s: Ast.Return)
       rest_want = alt.tail
     end
   end
+  if frame.declared and ctx.quiet == 0 then
+    returned_boundaries(ctx, s, wants, frame.owner)
+  end
   local vals = values_of(ctx, s.values, wants, rest_want)
   if #candidates > 1 then
     -- A boolean written as the value tells the lists apart: `true` and `false` are types of their own here.
@@ -1724,7 +1753,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     if #alt.items == 0 and alt.tail == nil then
       if #vals.types > 0 or vals.tail ~= nil then
         report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. plural(#vals.types, "value"),
-          if frame.declared then "remove the value" elseif returns_call(s) then UNDECLARED_CALL_FIX else UNDECLARED_RETURN_FIX end) -- checked: nil_not_allowed
+          if frame.declared then "remove the value" elseif returns_call(s) then UNDECLARED_CALL_FIX else UNDECLARED_RETURN_FIX end)
       end
       return
     end
@@ -2865,7 +2894,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end
   end
   ctx.frames[1] = {
-    alts = {}, rest = store.string, chunk = true, declared = false, narrows = nil, narrowed_id = 0, narrowed_name = "",
+    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "",
     narrowed_type = nil,
   }
   block(ctx, input.chunk.body)

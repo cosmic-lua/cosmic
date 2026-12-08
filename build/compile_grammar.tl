@@ -229,10 +229,12 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   local kinds, refusals = type_facts(build.program, result, lowered, counted)
   local wraps: {integer: string}? = nil
   local boundary_checks: {integer: string}? = nil
+  local return_checks: {integer: BoundaryChecks.Returned}? = nil
   local wrap_count, check_count = 0, 0
   if facts == true then
     wraps = FactWraps.of(checked.narrowed, result.text, result.source.filename, result.chunk)
-    boundary_checks = BoundaryChecks.of(checked.boundaries, result.text, result.source.filename)
+    local made = BoundaryChecks.of(checked.boundaries, result.text, result.source.filename)
+    boundary_checks, return_checks = made.functions, made.returns
     for _ in pairs(wraps) do
       wrap_count = wrap_count + 1
     end
@@ -241,7 +243,7 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     end
   end
   local generated = Codegen.generate(result.chunk, result.scoped, result.never_false, classes, Check.enums(lowered), wraps, kinds,
-    served == true, boundary_checks, checked.spreads, checked.tags, checked.lists)
+    served == true, boundary_checks, checked.spreads, checked.tags, checked.lists, return_checks)
   local lines: mut {string} = {}
   for _, e in ipairs(generated.errors) do
     lines[#lines + 1] = tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. "): " .. e.fix

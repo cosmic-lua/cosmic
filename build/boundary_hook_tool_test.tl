@@ -1,8 +1,8 @@
---- `cosmic test --check-types` end to end for the declared parameters of a function: a project's source is read, checked
---- and written by the new checker, each function with typed parameters begins with a check of them
---- ([`lang.boundary_checks`]), and the tool's worker runs the tests with the hook that records a value of another kind
+--- `cosmic test --check-types` end to end for the declared parameters and return values of a function: a project's source
+--- is read, checked and written by the new checker, each function with typed parameters begins with a check of them and
+--- each `return` of a declared list checks its values ([`lang.boundary_checks`]), and the tool's worker runs the tests with the hook that records a value of another kind
 --- ([`build.test_worker`]'s `install_checks`). A violation is reported at the line of the caller in the summary and in the working
---- database's `type_violations`, as kind "parameter", and fails nothing, since the project declares it outside cosmic/ (a parameter declared there
+--- database's `type_violations`, as kind "parameter" (and a value returned, at the `return`, as kind "return"), and fails nothing, since the project declares it outside cosmic/ (a parameter declared there
 --- fails the test, [`build.boundary_hook_test`]); a correct call reports nothing.
 ---
 --- The project is compiled by the tool the test starts, in the new mode.
@@ -45,7 +45,8 @@ local LIB <const> = table.concat({
 }, "\n")
 
 --- The tests of the project: sound calls pass; a call that sends an integer for the string and a float for the integer is
---- one row each at the line of the call, and the functions run on. The calls are made by chunks of Lua text, which a
+--- one row each at the line of the call, and the functions run on: `half` of the float returns a float, one more row, at
+--- its `return`. The calls are made by chunks of Lua text, which a
 --- program of the checker's grammar may `load` and pass a function to (an argument of `...: any`): the chunk is not
 --- checked against the types of the function it calls, as a library written in C would not be.
 local SUITE <const> = table.concat({
@@ -95,7 +96,7 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
   local checked, text = invoke(root, tmp, { "test", "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
-  assert(text:find("run-time types: 2 violations, 2 distinct, at 2 places", 1, true) ~= nil, text)
+  assert(text:find("run-time types: 3 violations, 3 distinct, at 3 places", 1, true) ~= nil, text)
 
   local rows = violations(root)
   local seen: mut {string} = {}
@@ -105,10 +106,12 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
   local want = {
     "parameter | boundary_test.tl:10 | parameter name of take (lib.tl:1) | string | integer | 1",
     "parameter | boundary_test.tl:12 | parameter n of half (lib.tl:5) | integer | float | 1",
+    "return | lib.tl:6 | return value 1 of half | integer | float | 1",
   }
-  assert(#seen == 2, table.concat(seen, "\n"))
-  assert(seen[1] == want[1], seen[1])
-  assert(seen[2] == want[2], seen[2])
+  assert(#seen == 3, table.concat(seen, "\n"))
+  for i, line in ipairs(want) do
+    assert(seen[i] == line, seen[i])
+  end
 end
 
 --- An unchecked run writes no check: the same calls report nothing, because the Lua carries no call of the hook.

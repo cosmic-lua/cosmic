@@ -119,20 +119,24 @@ local function test_a_checked_run_reports_a_false_value_and_changes_no_verdict(t
 
   local checked, text = invoke(root, tmp, { "test", "--check-types" })
   assert(checked.ok and text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
-  assert(text:find("run-time types: 1 violation, 1 distinct, at 1 place", 1, true), text)
+  assert(text:find("run-time types: 2 violations, 2 distinct, at 2 places", 1, true), text)
   assert(text:find("greet_test.tl:5: parameter name of function (greet.tl:6) declared string|nil got integer (1 time)", 1,
     true), text)
+  -- The function runs on with the integer, and returns it where it declares a string.
+  assert(text:find("greet.tl:8: return value 1 of function declared string got integer (1 time)", 1, true), text)
   assert(text:find("2 ran, 0 stood", 1, true), "a standing verdict hid a test from the report: " .. text)
 
   local rows = violations(root)
-  assert(#rows == 1, tostring(#rows) .. " rows")
-  local row = Array.at(rows, 1)
+  assert(#rows == 2, tostring(#rows) .. " rows")
+  local returned = table.concat(Array.at(rows, 1):as_texts(), " | ")
+  assert(returned == "return | greet.tl:8 | return value 1 of function | string | integer | 1", returned)
+  local row = Array.at(rows, 2)
   assert(table.concat(row:as_texts(), " | ") == "parameter | greet_test.tl:5 | parameter name of function (greet.tl:6) | string|nil | integer | 1",
     table.concat(row:as_texts(), " | "))
 
   -- The same variable asks for the same.
   local variable, variable_text = invoke(root, tmp, { "test" }, { COSMIC_TEST_CHECK_TYPES = "1" })
-  assert(variable.ok and variable_text:find("run-time types: 1 violation", 1, true) ~= nil, variable_text)
+  assert(variable.ok and variable_text:find("run-time types: 2 violations", 1, true) ~= nil, variable_text)
 end
 
 --- A second checked run stands on the first's verdicts, but for the test that met a violation: it runs again, so
@@ -144,9 +148,9 @@ local function test_a_second_checked_run_stands_but_for_the_test_that_met_a_viol
   local second, second_text = invoke(root, tmp, { "test", "--check-types" })
   assert(second.ok, second_text)
   assert(second_text:find("1 ran, 1 stood", 1, true) ~= nil, "the clean test did not stand: " .. second_text)
-  assert(second_text:find("run-time types: 1 violation, 1 distinct, at 1 place", 1, true) ~= nil,
+  assert(second_text:find("run-time types: 2 violations, 2 distinct, at 2 places", 1, true) ~= nil,
     "a standing verdict hid the violation: " .. second_text)
-  assert(#violations(root) == 1, tostring(#violations(root)) .. " rows")
+  assert(#violations(root) == 2, tostring(#violations(root)) .. " rows")
   -- An unchecked run stands on none of the checked run's verdicts, and a checked run is told apart from it.
   local plain, plain_text = invoke(root, tmp, { "test" })
   assert(plain.ok and plain_text:find("2 ran, 0 stood", 1, true) ~= nil, plain_text)
@@ -182,7 +186,7 @@ local function test_a_pass_that_meets_a_violation_takes_its_verdict_out(tmp: str
   assert(stood.ok and stood_text:find("0 ran, 1 stood", 1, true) ~= nil, stood_text)
   assert(Fs.write(flag, "bad"))
   local met, met_text = invoke(root, tmp, { "test", "--check-types", "--all" })
-  assert(met.ok and met_text:find("run-time types: 1 violation", 1, true) ~= nil, met_text)
+  assert(met.ok and met_text:find("run-time types: 2 violations", 1, true) ~= nil, met_text)
   assert(Fs.write(flag, "ok"))
   local after, after_text = invoke(root, tmp, { "test", "--check-types" })
   assert(after.ok, after_text)
@@ -198,12 +202,15 @@ local function test_a_checked_run_counts_the_tests_that_met_a_violation(tmp: str
   assert(checked.ok, text)
   assert(text:find("run-time types: 1 test met one (", 1, true), text)
   local db = assert(Sqlite.open(assert(build_paths.directory(root)) .. "/build.db"))
-  local rows = assert(db:rows("SELECT test, kind, count FROM type_violation_tests"))
+  local rows = assert(db:rows("SELECT test, kind, count FROM type_violation_tests ORDER BY kind"))
   assert(db:close())
-  assert(#rows == 1, tostring(#rows) .. " rows")
+  -- The one test met a parameter and the value the function returned.
+  assert(#rows == 2, tostring(#rows) .. " rows")
   local row = assert(rows[1]):as_texts()
   assert(assert(row[1]):find("test_hello_with_a_value_of_another_kind", 1, true) ~= nil, row[1])
   assert(row[2] == "parameter" and row[3] == "1", table.concat(row, " | "))
+  local returned = assert(rows[2]):as_texts()
+  assert(returned[1] == row[1] and returned[2] == "return" and returned[3] == "1", table.concat(returned, " | "))
 end
 
 --- Neither a checked run nor the variable that asks for one puts a check
