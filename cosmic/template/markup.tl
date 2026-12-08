@@ -258,6 +258,10 @@ local record Markup
     --- whether the literal text and slots so far end in the middle of an
     --- identifier after a `#` or `.`, where a selector slot may stand.
     mut ident: boolean
+    --- In such a value, whether literal text ended inside a CSS escape or
+    --- a character reference that text after it could finish: no slot
+    --- may stand in the rest of the value.
+    mut stuck: boolean
     --- After a `json` slot, which is the whole value: set until the value
     --- ends.
     mut sole: boolean
@@ -425,7 +429,7 @@ local ANIMATION <const>: {string: boolean} = {
 }
 
 local function start(attributes: dialect.Table): Place
-  return { dialect = attributes, ident = false, sole = false, sole_trail = false, phase = "text", tag = "", attr = "", closing = false, fresh = false, stack = "", murky = false,
+  return { dialect = attributes, ident = false, stuck = false, sole = false, sole_trail = false, phase = "text", tag = "", attr = "", closing = false, fresh = false, stack = "", murky = false,
     select = false, frameset = false, fontattr = false, slash = false, after_url = false, colon = false, bare = false, rooted = false,
     lead = "", pinned = false, seg = "", query = false, amp = false, wait = false, equiv = false,
     meta_line = 0, meta_col = 0, late = "", late_line = 0, late_col = 0, raw_tail = "",
@@ -434,7 +438,7 @@ end
 
 local function copy(p: Place): Place
   local off = p.off
-  return { dialect = p.dialect, ident = p.ident, sole = p.sole, sole_trail = p.sole_trail, phase = p.phase, tag = p.tag, attr = p.attr, closing = p.closing, fresh = p.fresh, stack = p.stack,
+  return { dialect = p.dialect, ident = p.ident, stuck = p.stuck, sole = p.sole, sole_trail = p.sole_trail, phase = p.phase, tag = p.tag, attr = p.attr, closing = p.closing, fresh = p.fresh, stack = p.stack,
     murky = p.murky, select = p.select, frameset = p.frameset, fontattr = p.fontattr, slash = p.slash, after_url = p.after_url, colon = p.colon, bare = p.bare,
     rooted = p.rooted, lead = p.lead, pinned = p.pinned, seg = p.seg, query = p.query, amp = p.amp, wait = p.wait, equiv = p.equiv,
     meta_line = p.meta_line, meta_col = p.meta_col, late = p.late, late_line = p.late_line,
@@ -444,11 +448,11 @@ end
 
 local function key(p: Place): string
   local off = p.off
-  return string.format("%s %q %q %s %s %q %s %s %s %s %s %s %s %s %s %s %d %d %q %d %d %q %s %s %s %q %q %s %q %q %s %s %s %s %s %s", p.phase, p.tag,
+  return string.format("%s %q %q %s %s %q %s %s %s %s %s %s %s %s %s %s %d %d %q %d %d %q %s %s %s %q %q %s %q %q %s %s %s %s %s %s %s", p.phase, p.tag,
     p.attr, p.closing, p.fresh, p.stack, p.murky, p.select, p.frameset, p.fontattr, p.slash, p.after_url, p.colon, p.bare,
     p.rooted, p.equiv, p.meta_line, p.meta_col, p.late, p.late_line, p.late_col, p.raw_tail, p.escaped, p.double, p.split, p.alts,
     off and key(off) or "-", p.pinned, p.lead, p.seg, p.query, p.amp, p.wait,
-    p.ident, p.sole, p.sole_trail)
+    p.ident, p.stuck, p.sole, p.sole_trail)
 end
 
 --- The phases in which the tag and whether it is an end tag mean something;
@@ -766,6 +770,7 @@ local function join(a: Place, b: Place)
   end
   a.fresh = a.fresh and b.fresh
   a.ident = a.ident and b.ident
+  a.stuck = a.stuck or b.stuck
   a.sole = a.sole or b.sole
   a.sole_trail = a.sole_trail or b.sole_trail
   a.after_url = a.after_url or b.after_url
@@ -799,6 +804,52 @@ local function join(a: Place, b: Place)
     set[k] = true
   end
   a.alts = alts_of(a, set)
+end
+
+--- Whether a slot after `text`, literal text of a selector attribute,
+--- stands inside a CSS identifier: true where the last byte outside
+--- one is a `#` or `.`; nil where every byte is in one, so the answer
+--- is the one before `text`. A CSS escape (`\.`, `\2c `) is a byte of
+--- the identifier, and a character reference (`&#32;`, `&#32`) a byte
+--- outside one, as the browser decodes it before htmx reads the
+--- selector. The second result is true where `text` ends in an escape
+--- (`\`, `\2c` with no space after it) or a reference (`&`, `&#3`)
+--- that the text after it could finish, or holds a `\` before a
+--- reference: then no slot may follow in the value.
+local function selector_ident(text: string): boolean?, boolean
+  local mark: boolean? = nil
+  local at, n = 1, #text
+  while at <= n do
+    local b = text:byte(at)
+    if b == 92 then
+      local hex = text:match("^%x+", at + 1)
+      if at == n or text:byte(at + 1) == 38 then return false, true end
+      if hex ~= nil then
+        local digits = math.min(#hex, 6)
+        local after = at + 1 + digits
+        if after > n then return false, true end
+        local ended = text:match("^\r\n", after) or text:match("^[ \t\n\r\f]", after)
+        at = after + (if ended ~= nil then #ended else 0 end)
+      elseif text:find("^[\n\r\f]", at + 1) then
+        mark = false
+        at = at + 1
+      else
+        at = at + 2
+      end
+    elseif b == 38 then
+      mark = false
+      local _, stop = text:find("^&#[xX]?%x*;?", at)
+      if stop == nil then _, stop = text:find("^&%w*;?", at) end
+      at = assert(stop) + 1
+      if at > n and text:byte(n) ~= 59 then return false, true end
+    elseif text:find("^[%w_%-\128-\255]", at) then
+      at = at + 1
+    else
+      mark = b == 35 or b == 46
+      at = at + 1
+    end
+  end
+  return mark, false
 end
 
 --- Whether byte `b` is an HTML space; nil, a read past the end, is not.
@@ -1148,6 +1199,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
         p.phase = if b == 34 then "value_dq" else "value_sq" end
         p.fresh = true
         p.ident = false
+        p.stuck = false
         p.sole = false
         p.sole_trail = false
         p.lead = ""
@@ -1199,21 +1251,10 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       if URL_ATTRS[p.attr] == true or class == "url" or class == "url_local" then
         track(p, text:sub(i, last))
       elseif class == "selector" then
-        -- The value is in an identifier if its last byte that is not an
-        -- identifier byte is a `#` or `.`, or if it has none and the value was.
-        -- TODO: the scan does not read `\` escapes. A slot after one is
-        -- refused when the literal text before it ends in the escape or in
-        -- the space that ends a hex escape (`#a\{{x}}`, `#a\2c {{x}}`,
-        -- `#a\2c b{{x}}`), though each stands in an identifier; one whose
-        -- escaped byte is `.` or `#` (`#a\.{{x}}`, `#a\#{{x}}`) is accepted,
-        -- as the scan takes that byte for the start of an identifier, which
-        -- the slot is in either way. Waiting on a CSS-aware scan, if anyone
-        -- writes selectors with escapes.
-        local stop = text:sub(i, last):match(".*()[^%w_%-\128-\255]")
-        if stop ~= nil then
-          local mark = text:byte(i + stop - 1)
-          p.ident = mark == 35 or mark == 46
-        end
+        local ident, stuck = selector_ident(text:sub(i, last))
+        if ident ~= nil then p.ident = ident end
+        if stuck then p.stuck = true end
+        if p.stuck then p.ident = false end
       end
       if close == nil then
         return
@@ -1232,6 +1273,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       p.phase = "before_attr"
       p.fresh = false
       p.ident = false
+      p.stuck = false
       p.sole = false
       p.lead = ""
       p.pinned = false

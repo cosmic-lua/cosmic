@@ -1541,9 +1541,10 @@ local SELECTOR_ATTRS <const>: {string} = {
 }
 
 --- What may stand before a selector slot, and after it. The text before
---- ends in a `#` or `.` or in an identifier after one, and neither holds
---- the quote of the attribute.
-local SELECTOR_LEADS <const>: {string} = { "#", ".", "#row-", ".tab-", "closest #card-", "body, #", "#a b > .c-", "p:not(#" }
+--- ends in a `#` or `.` or in an identifier after one, which may hold a
+--- whole CSS escape, and neither holds the quote of the attribute.
+local SELECTOR_LEADS <const>: {string} = { "#", ".", "#row-", ".tab-", "closest #card-", "body, #", "#a b > .c-", "p:not(#",
+  "#a\\2c ", ".x\\.", "#\\31 0-", "#a\\2c\tb" }
 local SELECTOR_TRAILS <const>: {string} = { "", " p", ", #x", ":abort", ")", " > .y", "\\", "-more" }
 
 --- Values a selector may be given.
