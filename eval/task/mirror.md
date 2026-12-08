@@ -25,8 +25,8 @@ server over HTTP/1.1 and a client that mirrors a directory from one:
   serving until it is sent SIGTERM or SIGINT, when it exits 0.
   `<source>` is a directory, or an archive file whose name ends in
   `.tar`, `.tar.gz`, `.tgz` or `.zip`, served read-only as if it were
-  the directory its entries were made from: an entry `sub/b.bin` is
-  served at `/sub/b.bin` (as is an entry `./sub/b.bin`), and `sub` is
+  the directory its entries were made from: an entry `"sub/b.bin"` is
+  served at `"/sub/b.bin"` (as is an entry `"./sub/b.bin"`), and `sub` is
   a directory whether or not the archive holds an entry of its own for
   it. Entries other than files and directories are left out. A source that is neither, or an
   archive that cannot be read or holds an entry whose path starts with

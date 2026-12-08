@@ -13,9 +13,11 @@ Test.policy{ grants = { { path = "eval/task/", letters = "r" }, { path = "eval/j
 --- A project at /p whose module `task` declares every name asked of
 --- it (`jobs.Plan`, `jobs.anything`), in <task>.tl, and whose every
 --- capitalized name is a type of that module with every member asked
---- of it (`Plan.order`), as `cosmic docs` shows a type's member. It
---- holds nothing else: no other module's symbol, file or directory,
---- which a task's span would name only by chance.
+--- of it (`Plan.order`), as `cosmic docs` shows a type's member. Any
+--- other module a span names declares what it asks too (`data.bin`),
+--- and every file under a directory a span names is there
+--- (`sub/b.bin`, `America/New_York`): a solver's project may hold any
+--- of them.
 local function implementing_everything(task: string): link_resolve.Context
   local function declared(module: string, symbol: string): {link_resolve.Symbol}
     return { { module = module, symbol = symbol, file = module .. ".tl" } }
@@ -24,7 +26,10 @@ local function implementing_everything(task: string): link_resolve.Context
     root = "/p",
     kind = function(path: string): string?
       if path == "/p" then return "dir" end
-      if path == "/p/" .. task .. ".tl" then return "file" end
+      -- The module of every symbol asked, the task's and any other.
+      if path:match("^/p/[%l_][%w_]*%.tl$") ~= nil then return "file" end
+      -- A file under a directory, which no module's symbol is named like.
+      if path:match("^/p/[^/]+/.") ~= nil then return "file" end
       return nil
     end,
     read = function(_: string): string? return nil end,
@@ -33,14 +38,12 @@ local function implementing_everything(task: string): link_resolve.Context
     symbols = function(query: string): {link_resolve.Symbol}?, string
       local module, symbol = query:match("^([^.:]+)[.:](.+)$")
       if module == nil or symbol == nil then return {}, "" end
-      if module == task then return declared(task, symbol), "" end
       if module:match("^%u") ~= nil then
         return declared(task, module .. "." .. symbol), ""
       end
-      return {}, ""
+      return declared(module, symbol), ""
     end,
     member = function(module: string, member: string): {link_resolve.Symbol}?, string
-      if module ~= task then return {}, "" end
       return declared(module, member), ""
     end,
   }
@@ -65,6 +68,9 @@ end
 local function test_fix_links_nothing_in_any_task()
   -- Such a project links an API named mid-sentence, or heading a list item with no `:` after it.
   assert(#would_link("jobs", "- `jobs.Status`, an enum.\n") == 1)
+  -- And a file under a directory, or another module's symbol, the project may hold.
+  assert(#would_link("jobs", "Served at `/sub/b.bin`.\n") == 1)
+  assert(#would_link("jobs", "Renamed to `data.bin`.\n") == 1)
   assert(#would_link("jobs", "Each `Plan.order` is sorted.\n") == 1)
   local tasks = assert(Fs.list("eval/task"))
   table.sort(tasks) -- checked: overload_none
