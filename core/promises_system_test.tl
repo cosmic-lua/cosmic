@@ -3,10 +3,10 @@
 --- core/promises_child_test.tl, a static core, does not. The loader's
 --- calls -- on aarch64 an mprotect that adds PROT_EXEC with PROT_BTI --
 --- must pass the basics, or a program that needs them does not start.
---- Where the host has no /bin/sh or no sandbox the tests are skipped, as
---- they require both of the host (off Linux, no sandbox, they are not
---- applicable); where the kernel still gives no seccomp filter, each skips
---- itself.
+--- Where the host has no /bin/sh or holds no child to a seccomp filter
+--- the tests are skipped, as they require both of the host (off Linux,
+--- which has no filter to give, they are not applicable); they need no
+--- more of the sandbox.
 
 local Test = require("cosmic.test")
 -- Required, so the module whose loader is handed the raw table is of this
@@ -15,11 +15,9 @@ local type _ = require("cosmic.child")
 
 --- The shell, which the host must have; its loader and libraries come
 --- with the grant ([`build.host_program`]).
--- TODO: require a seccomp filter alone once build/host_names.tl names one:
--- these tests need no more of the sandbox, which `sandbox` asks for whole.
 Test.policy{
   grants = { { path = "/bin/sh", letters = "r" } },
-  requires = { "sandbox", "path:/bin/sh" },
+  requires = { "seccomp", "path:/bin/sh" },
 }
 
 local process = require("cosmic.internal.process")

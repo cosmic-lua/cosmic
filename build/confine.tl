@@ -27,6 +27,9 @@ local sandbox_platform, may_map_ids, own_proc, landlock_abi = process.sandbox_pl
 --- The process table's own `spawn`, as this module loads -- before any
 --- stand-in for it (see `enter`) is put in its place.
 local own_spawn = process.spawn
+--- What [`confine.seccomp_available`] starts: no exec can run a path
+--- beneath a file that is not a directory.
+local seccomp_probe_path <const> = "/dev/null/cosmic-seccomp-probe"
 local unix_socket, close_socket = process.unix_socket, sys.close
 local listen, datagram = socket.listen, socket.datagram
 
@@ -461,6 +464,34 @@ function confine.unix_socket_available(): boolean, string
     error("the Unix socket creation probe failed: " .. why, 0)
   end
   return false, why
+end
+
+--- Whether this host holds a child to a seccomp filter, as `spawn`'s
+--- `promises` asks (core/promises.c), with no more of the sandbox. Only a
+--- start can tell, so it starts a child under the basics alone, whose
+--- program is a path no exec can run, beneath /dev/null: on Linux the
+--- child applies the filter and then executes the path, so ENOTDIR says
+--- the filter was applied and the exec alone failed, and no program runs,
+--- to hang or to need a grant in a sandboxed worker. (An ENOENT is no such
+--- answer: a start can fail so before its fork.) A failure to apply it is the kernel's refusal of
+--- a filter -- one built without it (EINVAL), or a filter already holding
+--- this process that refuses seccomp (ENOSYS, EPERM, EACCES) -- and is
+--- absent; any other failure cannot tell, and raises.
+function confine.seccomp_available(): boolean, string
+  local null, null_why = asked.open("/dev/null", sys.O_RDWR)
+  if null == nil then error("the seccomp probe: /dev/null: " .. null_why, 0) end
+  local pid, why, errno = own_spawn(seccomp_probe_path, { seccomp_probe_path }, {}, nil, null, null, null, false,
+    nil, { promises = {} })
+  local _, _ = asked.close(null)
+  if pid ~= nil then
+    local _, _ = process.waitpid(pid, false)
+    error("the seccomp probe ran " .. seccomp_probe_path .. ", which no exec can run", 0)
+  end
+  if errno == sys.ENOTDIR then return true, "" end
+  if errno == sys.EINVAL or errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES then
+    return false, why
+  end
+  error("the seccomp probe failed: " .. why, 0)
 end
 
 --- Whether this host permits loopback sockets: a TCP listener bound to
