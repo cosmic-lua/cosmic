@@ -123,6 +123,33 @@ The release suite keeps its 10-second per-test deadline; that deadline had
 interrupted these process-heavy correctness cases on Linux and macOS. The
 checked suite retains its separate 120-second per-test deadline.
 
+## Timing a tool by hand
+
+Time a copy of the tool, not the tool in its build directory. In a
+project that is not cosmic's own, a tool run from its build directory
+holds itself to the checkout it was built from before most verbs
+(`cosmic f.tl`, `test`, `build`, `fix`, `pack`, and the verbs that read,
+such as `docs` and `sql`): it reads the checkout's working database and
+stats the inputs the tool was built from, to see whether it must
+rebuild. It skips that check while another run holds the checkout's
+rebuild lock, so a time taken during a test run there is not one taken
+at rest either. A release runs no such check, and neither does a copy
+outside the build directory, which a rebuild would not replace.
+[`bin/perf`] copies both tools for this reason. Time the copy in a
+project of its own, not in a cosmic checkout.
+
+From the checkout's root:
+
+```sh
+cp "$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")/bin/cosmic" /tmp/cosmic-timed
+cd /some/project && time /tmp/cosmic-timed f.tl
+```
+
+Measured on 2026-12-08 (4 cores, `print("hi")` in a project of its own,
+calls counted with `strace -c`): the build directory's tool made 1306
+stat and open calls and took 52 ms a run; the copy made 46 calls and took
+27 ms.
+
 [`bin/cosmic`]: ../bin/cosmic
 [`ci/fixtures/performance_test.tl`]: ../ci/fixtures/performance_test.tl
 
