@@ -382,6 +382,55 @@ local function test_loaders_stops_at_a_cycle_and_refuses_what_is_missing(tmp: st
   assert(dangling == nil and tostring(trouble):find("nowhere", 1, true) ~= nil, trouble)
 end
 
+--- A `#!` line's interpreter is named with the rest of its line, and an
+--- ELF's PT_INTERP alone; a file with neither names none.
+local function test_interpreter_names_a_shebang_and_the_rest_of_its_line(tmp: string)
+  assert(Fs.write(tmp .. "/script", "#!  /x/env  python3 -u \nbody\n", 493))
+  local named = assert(Sandbox.interpreter(tmp .. "/script"))
+  assert(named.path == "/x/env" and named.rest == "python3 -u", named.path .. "|" .. named.rest .. "|")
+  assert(Fs.write(tmp .. "/plain", "plain text\n"))
+  assert(Sandbox.interpreter(tmp .. "/plain") == nil)
+  assert(Sandbox.interpreter(tmp .. "/absent") == nil)
+end
+
+--- Given the environment a program will run in, a `#!` line that runs a
+--- name through env names the program env finds on its PATH, after env's
+--- own chain, and a PATH that holds none fails the start; without the
+--- environment, or for a line env reads as more than a name, the files
+--- stop at env's.
+local function test_loaders_follow_env_to_the_program_it_finds(tmp: string)
+  local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
+  assert(Fs.mkdirs(tmp .. "/bin"))
+  assert(Fs.mkdirs(tmp .. "/sbin"))
+  assert(Fs.write(tmp .. "/bin/env", assert(Fs.read(probe)), 493))
+  assert(Fs.write(tmp .. "/sbin/tool", assert(Fs.read(probe)), 493))
+  assert(Fs.write(tmp .. "/script", "#!" .. tmp .. "/bin/env tool\nbody\n", 493))
+  local script = assert(sys.realpath(tmp .. "/script"))
+  local env_file = assert(sys.realpath(tmp .. "/bin/env"))
+  local tool = assert(sys.realpath(tmp .. "/sbin/tool"))
+  local files = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. "/nowhere:" .. tmp .. "/sbin" }))
+  assert(#files == 3 and files[1] == script and files[2] == env_file and files[3] == tool,
+    table.concat(files, " "))
+  local bare = assert(Sandbox.loaders(tmp .. "/script"))
+  assert(#bare == 2 and bare[2] == env_file, table.concat(bare, " "))
+  local none, why = Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. "/nowhere" })
+  assert(none == nil and tostring(why):find("^sandbox: ") ~= nil and
+      tostring(why):find("no directory of the PATH it will run with (" .. tmp .. "/nowhere) holds tool as", 1,
+        true) ~= nil, why)
+  -- With no PATH, env searches its own path, which holds no such tool.
+  local unset, default_why = Sandbox.loaders(tmp .. "/script", nil, {})
+  assert(unset == nil and tostring(default_why):find("env's own search path", 1, true) ~= nil, default_why)
+  -- A PATH with a relative entry is searched where env runs, which a
+  -- start cannot know: it does not refuse there.
+  local relative = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = "bin:" .. tmp .. "/nowhere" }))
+  assert(#relative == 2, table.concat(relative, " "))
+  for _, line in ipairs({ "-S tool -x", "VAR=1 tool", "tool -x", "./tool" }) do
+    assert(Fs.write(tmp .. "/script", "#!" .. tmp .. "/bin/env " .. line .. "\n", 493))
+    local stops = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. "/nowhere" }))
+    assert(#stops == 2, line .. ": " .. table.concat(stops, " "))
+  end
+end
+
 --- An ELF header of `class` (1 or 2) and `data` (1 little, 2 big endian)
 --- whose one program header is a PT_INTERP naming `interpreter`, or a
 --- PT_LOAD where it is nil. `claimed` is the program header size the

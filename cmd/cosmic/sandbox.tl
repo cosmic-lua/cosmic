@@ -575,8 +575,10 @@ end
 --- What Child adds to a name it could not find, which the verb, that
 --- looks a name up on the PATH itself, makes no use of.
 local function without_hint(why: string): string
-  return (why:gsub(': "[^"]*" is run as a path, with no PATH search; Proc%.find%b() answers ' ..
-      'where a shell would find it$', ""))
+  local stripped = why:gsub(': "[^"]*" is run as a path, with no PATH search; Proc%.find%b() answers ' ..
+      'where a shell would find it: [^:]*$', "")
+  return (stripped:gsub(': "[^"]*" is run as a path, with no PATH search, and no directory of ' ..
+      "this process's PATH holds a program it may run there either$", ""))
 end
 
 --- The exit status of a start that failed with `why`, and `why` as the

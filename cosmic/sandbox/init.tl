@@ -49,11 +49,11 @@
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local interpreter = require("cosmic.internal.interpreter")
 local Proc = require("cosmic.proc")
 local rules = require("cosmic.sandbox.policy")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Store = require("cosmic.store")
-local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 -- What holds the running process lives in the raw process table, under
@@ -141,6 +141,10 @@ local record Sandbox
     --- With no one, what its owner lacks, as words.
     lacks: string
   end
+
+  --- The file the kernel reads to start a program, past its own bytes
+  --- ([`Sandbox.interpreter`]).
+  type Interpreter = interpreter.Found
 
   --- What [`Sandbox.restrict`] takes beside the policy.
   record RestrictOptions
@@ -637,51 +641,8 @@ end
 --- as the kernel does (it follows four).
 local MAX_CHAIN <const> = 4
 
---- How much of a program's start is read for its `#!` line or its ELF
---- header and program headers.
-local HEAD <const> = 4096
-
-local PT_INTERP <const> = 3
-
---- The unsigned integer of `width` bytes at `position` of `bytes`, written
---- little-endian where `little` and big-endian otherwise.
-local function unsigned(bytes: string, position: integer, width: integer, little: boolean): integer
-  local value = 0
-  for i = 0, width - 1 do
-    local byte = String.byte_at(bytes, if little then position + width - 1 - i else position + i end)
-    value = value << 8 | byte
-  end
-  return value
-end
-
---- The ELF interpreter `head` (the start of the file `fd` is open on) names,
---- from its PT_INTERP segment; nil for a file that is not an ELF, has none,
---- or whose segment this cannot read.
-local function elf_interpreter(fd: integer, head: string): string?
-  if head:sub(1, 4) ~= "\127ELF" or #head < 64 then return nil end
-  local class, data = head:byte(5), head:byte(6)
-  if (class ~= 1 and class ~= 2) or (data ~= 1 and data ~= 2) then return nil end
-  local little = data == 1
-  local wide = class == 2
-  local offset = if wide then unsigned(head, 33, 8, little) else unsigned(head, 29, 4, little) end
-  local size = unsigned(head, if wide then 55 else 43 end, 2, little)
-  local count = unsigned(head, if wide then 57 else 45 end, 2, little)
-  -- An entry too small for its class would be read past its end below.
-  if size < (if wide then 56 else 32 end) or count > 256 then return nil end
-  for i = 0, count - 1 do
-    local entry, _ = sys.pread(fd, size, offset + i * size)
-    if entry == nil or #entry < size then return nil end
-    if unsigned(entry, 1, 4, little) == PT_INTERP then
-      local at = if wide then unsigned(entry, 9, 8, little) else unsigned(entry, 5, 4, little) end
-      local length = if wide then unsigned(entry, 33, 8, little) else unsigned(entry, 17, 4, little) end
-      if length < 2 or length > 4096 then return nil end
-      local name, _ = sys.pread(fd, length, at)
-      if name == nil then return nil end
-      return (name:match("^[^%z]+"))
-    end
-  end
-  return nil
-end
+--- The file the kernel reads to start a program ([`cosmic.internal.interpreter`]).
+local interpreter_of <const> = interpreter.of
 
 --- `path` made absolute against `cwd` (the process's own when nil).
 local function absolute(path: string, cwd?: string): (string) | (nil, Failure)
@@ -695,18 +656,43 @@ local function absolute(path: string, cwd?: string): (string) | (nil, Failure)
   return base .. "/" .. path
 end
 
---- The file the kernel reads to start a program, past its own bytes: the
---- `#!` interpreter or the ELF interpreter it names, as written.
-local function interpreter_of(path: string): string?
-  local fd, _ = sys.open(path, sys.O_RDONLY)
-  if fd == nil then return nil end
-  local head, _ = sys.read(fd, HEAD)
-  local found: string?
-  if head ~= nil then
-    found = head:match("^#!%s*([^%s]+)") or elf_interpreter(fd, head)
+--- What a start of the program at `path` reads after its own bytes, as
+--- the program names it: a script's `#!` interpreter, with the words that
+--- follow it, or an ELF's loader. Nil for a file that names neither, or
+--- that cannot be read.
+---
+---     print(Sandbox.interpreter("/cosmic/no/such/program") == nil) -- true
+function Sandbox.interpreter(path: string): Sandbox.Interpreter?
+  return interpreter_of(path)
+end
+
+--- The search path env(1) runs a name on where the environment has no PATH:
+--- execvp's own, which is macOS's /usr/bin:/bin and glibc's and musl's
+--- /bin:/usr/bin (musl adds /usr/local/bin first, which a start that
+--- finds nothing there loses nothing by).
+local function default_path(): string
+  if rules.on_macos() then return "/usr/bin:/bin" end
+  return "/usr/local/bin:/bin:/usr/bin"
+end
+
+--- Whether every entry of `search`, a PATH, is absolute: an empty or
+--- relative one names a directory relative to where env runs, which a
+--- start here cannot search for it.
+local function all_absolute(search: string): boolean
+  for dir in (search .. ":"):gmatch("([^:]*):") do
+    if dir:sub(1, 1) ~= "/" then return false end
   end
-  local _, _ = sys.close(fd)
-  return found
+  return true
+end
+
+--- The program name a `#!/usr/bin/env name` line runs, where `found`, a
+--- script's interpreter, is an env and the rest of its line a lone name:
+--- nil for any other line (an option, a variable, more words, a path).
+local function env_name(found: Sandbox.Interpreter): string?
+  if found.path:match("[^/]+$") ~= "env" then return nil end
+  local rest = found.rest
+  if rest == "" or rest:find("[%s/=]") ~= nil or rest:sub(1, 1) == "-" then return nil end
+  return rest
 end
 
 --- The link macOS's /bin/sh reads to find the shell it runs.
@@ -721,39 +707,65 @@ local SH_VARIANT <const> = "/private/var/select/sh"
 --- names does not exist. On macOS /bin/sh is followed by the shell it
 --- runs, the one /private/var/select/sh names.
 ---
---- A script that starts with `#!/usr/bin/env python3` names /usr/bin/env;
---- the program env then finds is its own start, which this cannot know.
--- TODO: name the program `env` finds, searching the policy's own PATH
--- (`set_env` or the caller's `env`), for a `#!/usr/bin/env` script, so a
--- policy that omits it fails the start rather than the script's run,
--- once a start knows the environment the program will run in.
+--- A script that starts with `#!/usr/bin/env python3` names /usr/bin/env,
+--- and the program env then finds is its start too: given `env`, the
+--- environment the program will run in, the files name that program, found
+--- on `env`'s PATH (/bin:/usr/bin without one) as env finds it, and its
+--- interpreters after env's, and a PATH that holds none fails here rather
+--- than in the script's run. Without `env` they stop at env's own.
 ---
 ---     local files = assert(Sandbox.loaders("/bin/sh"))
 ---     print(#files >= 1) -- true
-function Sandbox.loaders(path: string, cwd?: string): ({string}) | (nil, Failure)
+function Sandbox.loaders(path: string, cwd?: string, env?: {string:string}): ({string}) | (nil, Failure)
   local files: mut {string} = {}
   local seen: mut {string:boolean} = {}
-  local at = path
-  for _ = 0, MAX_CHAIN do
+  local at: string? = path
+  local after: string? = nil
+  -- Two chains, the program's and the one env finds, each as long as the
+  -- kernel follows.
+  for _ = 0, 2 * MAX_CHAIN + 1 do
+    if at == nil then
+      at, after = after, nil
+      if at == nil then break end
+    end
     local whole, why = absolute(at, cwd)
     if whole == nil then return refuse(tostring(why)) end
     local real, trouble = sys.realpath(whole)
     if real == nil then return refuse(whole .. ": " .. trouble) end
-    if seen[real] == true then break end
-    seen[real] = true
-    files[#files + 1] = real
-    local next_file = interpreter_of(real)
-    if next_file == nil and real == "/bin/sh" and rules.on_macos() then
-      -- macOS's /bin/sh is a stub that runs the shell /private/var/select/sh
-      -- names (bash, unless the admin chose another), as an exec of its own.
-      -- TODO: follow the other macOS stubs that exec a tool of their own,
-      -- the xcrun shims (/usr/bin/git, /usr/bin/python3), which an r-only
-      -- "system" profile does not let run the tool they find.
-      local variant, _ = sys.realpath(SH_VARIANT)
-      if variant ~= nil and variant ~= real then next_file = variant end
+    if seen[real] == true then
+      at = nil
+    else
+      seen[real] = true
+      files[#files + 1] = real
+      local found = Sandbox.interpreter(real)
+      local next_file: string? = if found ~= nil then found.path else nil end
+      if next_file == nil and real == "/bin/sh" and rules.on_macos() then
+        -- macOS's /bin/sh is a stub that runs the shell /private/var/select/sh
+        -- names (bash, unless the admin chose another), as an exec of its own.
+        -- TODO: follow the other macOS stubs that exec a tool of their own,
+        -- the xcrun shims (/usr/bin/git, /usr/bin/python3), which an r-only
+        -- "system" profile does not let run the tool they find.
+        local variant, _ = sys.realpath(SH_VARIANT)
+        if variant ~= nil and variant ~= real then next_file = variant end
+      end
+      local name = if env ~= nil and found ~= nil and after == nil then env_name(found) else nil end
+      if env ~= nil and found ~= nil and name ~= nil then
+        local given = env["PATH"]
+        local search = given or default_path()
+        local program, _ = Proc.find(name, search)
+        if program == nil and all_absolute(search) then
+          local which = if given ~= nil then "the PATH it will run with (" .. search .. ")"
+            else "env's own search path (" .. search .. "), as it will run with no PATH" end
+          return refuse(real .. " starts through `#!" .. found.path .. " " .. name .. "`, and " ..
+              "no directory of " .. which .. " holds " .. name ..
+              " as a program it may run: set PATH in the policy's set_env, or grant PATH in its env")
+        end
+        -- A relative PATH entry finds a name relative to where env runs,
+        -- which this cannot know.
+        if program ~= nil and program:sub(1, 1) == "/" then after = program end
+      end
+      at = next_file
     end
-    if next_file == nil then break end
-    at = next_file
   end
   return files
 end
