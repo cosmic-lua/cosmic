@@ -102,6 +102,16 @@ local STALL_MS <const> = 1000
 --- offered to a terminal that takes nothing.
 local RESET_MS <const> = 200
 
+--- A descriptor of the caller's own that the relay's loop waits on beside its own, so that the caller's work on it
+--- goes on while the program runs. [`HeldRun.run`] copies a stream the program may not hold this way.
+local record Watch
+  --- Asked before each wait: the descriptor and the `sys.POLL*` events to wait for (-1 or no events: none this
+  --- turn). It may not wait.
+  wants: function(): integer, integer
+  --- Called with what the wait answered for the descriptor, where that is any. It may not wait.
+  ready: function(revents: integer)
+end
+
 --- The caller's own standard streams, as descriptors.
 local record Terminal
   --- The caller's stdin, 0 by default.
@@ -126,11 +136,15 @@ local record Terminal
   tick?: function(): string
   --- False to start the program's pty with canonical input and echo off ([`Child.PtyOptions`] `cooked`).
   cooked?: boolean
+  --- Descriptors of the caller's own the loop waits on beside its own, each turn (nil for none): see [`Watch`].
+  watches?: {Watch}
 end
 
 local record TermRelay
   --- The caller's standard streams.
   type Terminal = Terminal
+  --- A descriptor of the caller's the loop waits on.
+  type Watch = Watch
   run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
   note_lines: function(held: string, data: string): TermRelay.Notes
   --- What [`note_lines`] returns.
@@ -256,6 +270,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local errors = if terminal ~= nil then terminal.error else 2 end
   local notes = if terminal ~= nil then terminal.notes else nil end
   local tick = if terminal ~= nil then terminal.tick else nil end
+  local watches: {Watch} = if terminal ~= nil then terminal.watches or {} else {} end
   local streams: mut {integer} = {}
   for number, fd in ipairs({ input, output, errors }) do
     if sys.isatty(fd) then streams[#streams + 1] = number - 1 end
@@ -502,11 +517,21 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     local notes_fd = (if relay.notes_open and room then notes else nil end) or -1
     local head = relay.queue[1]
     local out_fd = if head ~= nil then head.fd else -1 end
-    local ready, poll_why = sys.poll({ keys_fd, master_fd, notes_fd, out_fd },
-      { sys.POLLIN, master_events, sys.POLLIN, sys.POLLOUT }, TICK_MS)
+    local fds: mut {integer} = { keys_fd, master_fd, notes_fd, out_fd }
+    local wanted: mut {integer} = { sys.POLLIN, master_events, sys.POLLIN, sys.POLLOUT }
+    for _, watch in ipairs(watches) do
+      local fd, events = watch.wants()
+      fds[#fds + 1] = if events ~= 0 then fd else -1 end
+      wanted[#wanted + 1] = events
+    end
+    local ready, poll_why = sys.poll(fds, wanted, TICK_MS)
     if ready == nil then
       relay.failure = "terminal: waiting: " .. poll_why
       break
+    end
+    for number, watch in ipairs(watches) do
+      local answered = ready[4 + number] or 0
+      if answered ~= 0 then watch.ready(answered) end
     end
     local master_ready = assert(ready[2], "poll answers a slot for each descriptor given")
     if master_ready ~= 0 then
