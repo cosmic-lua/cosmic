@@ -72,6 +72,13 @@ local record Flow
   --- The state of a body's first statement: live, with nothing known.
   start: function(): State
 
+  --- How many facts the walks of the states have read since the process began: each walk over the facts of a state
+  --- (gathering the levels in one table, a removal, a join, an entry, a comparison, a merge of levels, a copy of the
+  --- lengths, tombstones or unset locals) adds the entries it walks, and a lookup the levels it reads. A count of work
+  --- and not a time, so a speed test ([`lang.check_speed_test`]) holds the walks to the input's size on any machine,
+  --- however loaded. It counts what this module walks, and nothing of the checker around it.
+  visits: function(): integer
+
   --- The fact of the place `key`, or nil.
   get: function(f: State, key: string): Fact?
 
@@ -145,6 +152,13 @@ local NO_LENS: {string: Flow.Fact} = {}
 local NO_UNSET: {integer: boolean} = {}
 local NO_GONE: {string: Scopes.Place} = {}
 
+--- The facts walked so far ([`Flow.visits`]).
+local visited = 0
+
+function Flow.visits(): integer
+  return visited
+end
+
 local function is_path(key: string): boolean
   return key:find(".", 1, true) ~= nil
 end
@@ -185,6 +199,7 @@ end
 --- The fact of `key` in `facts`, the newest level first.
 local function lookup(facts: Flow.Facts, key: string): Flow.Fact?
   local levels = facts.levels
+  visited = visited + #levels
   for i = #levels, 1, -1 do
     local fact = levels[i]![key]
     if fact ~= nil then
@@ -220,6 +235,7 @@ local function merged(older: {string: Flow.Fact}, newer: {string: Flow.Fact}): {
     end
     out[k] = v
   end
+  visited = visited + n
   return out, n
 end
 
@@ -241,6 +257,7 @@ local function flat(facts: Flow.Facts): {string: Flow.Fact}
       out[k] = v
     end
   end
+  visited = visited + facts.count
   facts.flat = out
   return out
 end
@@ -284,22 +301,29 @@ local function drop(facts: Flow.Facts, doomed: {string}): Flow.Facts
   for _, k in ipairs(doomed) do
     out[k] = nil
   end
+  visited = visited + facts.count
   return one_level(out, facts.count - #doomed)
 end
 
 local function copy_gone(gone: {string: Scopes.Place}): {string: Scopes.Place}
   local out: mut {string: Scopes.Place} = {}
+  local n = 0
   for k, v in pairs(gone) do
     out[k] = v
+    n = n + 1
   end
+  visited = visited + n
   return out
 end
 
 local function copy_unset(unset: {integer: boolean}): {integer: boolean}
   local out: mut {integer: boolean} = {}
+  local n = 0
   for k, v in pairs(unset) do
     out[k] = v
+    n = n + 1
   end
+  visited = visited + n
   return out
 end
 
@@ -328,6 +352,18 @@ function Flow.narrow(f: Flow.State, key: string, narrowed: Type, declared: Type)
   return made(f.live, facts, paths, f.lens, f.unset, f.unsets, gone)
 end
 
+--- A copy of the facts of lengths `lens`, to add to.
+local function copy_lens(lens: {string: Flow.Fact}): mut {string: Flow.Fact}
+  local out: mut {string: Flow.Fact} = {}
+  local n = 0
+  for k, fact in pairs(lens) do
+    out[k] = fact
+    n = n + 1
+  end
+  visited = visited + n
+  return out
+end
+
 function Flow.know_length(f: Flow.State, key: string, n: integer, marker: Type, declared: Type): Flow.State
   local wanted: mut {string} = {}
   for i = 1, math.min(n, MOST) do
@@ -339,10 +375,7 @@ function Flow.know_length(f: Flow.State, key: string, n: integer, marker: Type, 
   if #wanted == 0 then
     return f
   end
-  local lens: mut {string: Flow.Fact} = {}
-  for k, fact in pairs(f.lens) do
-    lens[k] = fact
-  end
+  local lens = copy_lens(f.lens)
   for _, at in ipairs(wanted) do
     lens[at] = { type = marker, declared = declared }
   end
@@ -354,10 +387,7 @@ function Flow.know_key(f: Flow.State, key: string, id: integer, marker: Type, de
   if f.lens[at] ~= nil then
     return f
   end
-  local lens: mut {string: Flow.Fact} = {}
-  for k, fact in pairs(f.lens) do
-    lens[k] = fact
-  end
+  local lens = copy_lens(f.lens)
   lens[at] = { type = marker, declared = declared }
   return made(f.live, f.facts, f.paths, lens, f.unset, f.unsets, f.gone)
 end
@@ -393,18 +423,22 @@ local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.Sta
       doomed[#doomed + 1] = k
     end
   end
+  local walked = f.facts.count
   local doomed_lens: mut {string} = {}
   for k in pairs(f.lens) do
+    walked = walked + 1
     if is_rooted(k, id) or keyed_by(k, id) then
       doomed_lens[#doomed_lens + 1] = k
     end
   end
   local old: mut {string} = {}
   for k in pairs(f.gone) do
+    walked = walked + 1
     if is_rooted(k, id) then
       old[#old + 1] = k
     end
   end
+  visited = visited + walked
   if #doomed == 0 and #doomed_lens == 0 and (why ~= nil or #old == 0) then
     return f
   end
@@ -490,6 +524,7 @@ function Flow.enter(f: Flow.State, unfixed: {integer: boolean}?): Flow.State
         doomed[#doomed + 1] = k
       end
     end
+    visited = visited + facts.count
     if #doomed > 0 then
       facts = drop(facts, doomed)
       for _, k in ipairs(doomed) do
@@ -546,6 +581,7 @@ local function meet_facts(a: Flow.Facts, b: Flow.Facts, unite: function(Type, Ty
   local count = 0
   local paths = 0
   local fewer = if a.count <= b.count then a else b end
+  visited = visited + fewer.count
   for key in pairs(flat(fewer)) do
     local fa = lookup(a, key)
     local fb = lookup(b, key)
@@ -567,7 +603,9 @@ local function meet(a: {string: Flow.Fact}, b: {string: Flow.Fact}, unite: funct
                     covers: function(Type, Type): boolean): {string: Flow.Fact}, integer
   local out: mut {string: Flow.Fact} = {}
   local paths = 0
+  local walked = 0
   for key, fa in pairs(a) do
+    walked = walked + 1
     local fb = b[key]
     if fb ~= nil then
       local t = fa.type
@@ -584,6 +622,7 @@ local function meet(a: {string: Flow.Fact}, b: {string: Flow.Fact}, unite: funct
       end
     end
   end
+  visited = visited + walked
   return out, paths
 end
 
@@ -624,12 +663,16 @@ function Flow.join(a: Flow.State, b: Flow.State, unite: function(Type, Type): Ty
       gone[key] = held ~= nil and earlier(held, place) or place -- checked: and_ternary, view_written
     end
   end
+  local noted = 0
   for key, place in pairs(a.gone) do
     note(key, place)
+    noted = noted + 1
   end
   for key, place in pairs(b.gone) do
     note(key, place)
+    noted = noted + 1
   end
+  visited = visited + noted
   if next(gone) == nil then
     gone = NO_GONE
   end
@@ -659,6 +702,8 @@ function Flow.same(a: Flow.State, b: Flow.State): boolean
   elseif a.live ~= b.live or a.unsets ~= b.unsets then
     return false
   end
+  -- Charged whole, before the walks, whose early ends would make the count hang on the order `pairs` takes.
+  visited = visited + a.facts.count + b.facts.count
   if a.facts.count ~= b.facts.count or not same_facts(flat(a.facts), flat(b.facts)) or not same_facts(a.lens, b.lens) then
     return false
   end
