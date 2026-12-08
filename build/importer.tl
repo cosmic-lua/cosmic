@@ -2127,14 +2127,14 @@ end
 ---
 --- `wraps` says the checks are the calls of `__fact` that the new checker's code
 --- generator writes at the reads a test narrowed ([`lang.fact_wraps`]) and the calls of
---- `__cosmic_tc` at the typed parameters of a function ([`lang.boundary_checks`]), and not
+--- `__cosmic_tc` at the typed parameters of a function and the values of a `return`
+--- ([`lang.boundary_checks`]), and not
 --- the fork's `__cosmic_tc`: the Lua of the two differs, so their keys do. The key holds
---- what the compile adds, so a list of checks that grows (the returns and the fields written,
---- later) moves it and no entry compiled with fewer is used. A
+--- what the compile adds, so a list of checks that grows (the fields written, later) moves it and no entry compiled with fewer is used. A
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
 function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0counted" else "\0run-time-checks" end))
+  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0counted" else "\0run-time-checks" end))
 end
 
 --- What a compile that asked to be reused stood on, and what it made.
