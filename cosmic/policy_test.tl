@@ -159,6 +159,26 @@ local function test_encode_decode_encode_is_the_identity()
   end
 end
 
+--- A cap is a grant the text keeps: dropped, a decoded policy would give
+--- more beneath its path than the one encoded.
+local function test_encode_keeps_caps()
+  local text = PolicyJson.encode(PolicyMerge.merged({ grants = { { path = "/w", letters = "rwc" },
+    { at_most = "/w/.git", letters = "r" } } }))
+  assert(text == '{"grants":[{"letters":"rwc","path":"/w"},{"at_most":"/w/.git","letters":"r"}]}', text)
+  local back = assert(PolicyJson.decode(text))
+  assert(#Sandbox.caps(back) == 1, text)
+end
+
+--- The text writes the record by what it holds, so a value of `set_env`
+--- must not ride out beside the setup fields it keeps.
+local function test_encode_keeps_no_value_beside_every_setup_field()
+  local text = PolicyJson.encode(PolicyMerge.merged({ setup = { set_env = { TOKEN = "hunter2" }, tmp = true,
+    user = 1000, group = 1000 } }))
+  assert(not text:find("hunter2", 1, true) and not text:find('"set_env"', 1, true), text)
+  assert(text == '{"setup":{"group":1000,"set_env_digests":{"TOKEN":"' .. Hash.hex_sha256("hunter2") ..
+      '"},"tmp":true,"user":1000}}', text)
+end
+
 local function test_encode_raises_for_what_is_not_merged()
   Test.raises(function() PolicyJson.encode({ grants = { { profile = "system" } } }) end, "merged")
   local bad, trouble = pcall(PolicyJson.encode, { grants = { { path = "a", letters = "z" } } })
