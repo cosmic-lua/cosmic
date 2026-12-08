@@ -19,8 +19,11 @@
 --- block of type `image` with its bytes in base64, and a sound as a block
 --- of type `input_audio` (the form OpenRouter takes); each request sends
 --- them again (the cache holds them), so a long session that carries many
---- costs more input. [`cosmic.agent.openrouter`] sends an image as an
---- `image_url` of a data URL; a model there that takes no images is
+--- costs more input. A request takes at most 32 MB, so a session keeps at
+--- most 24 MiB of them in base64 ([`Attachment.SESSION_MAX`]): a prompt
+--- whose attachments would pass that is refused, and a fresh session (or
+--- a prompt without them) goes on. [`cosmic.agent.openrouter`] sends an
+--- image as an `image_url` of a data URL; a model there that takes no images is
 --- refused by the provider, and the error says so. Only OpenRouter takes
 --- sound: the Messages API takes none, so a session on it refuses a prompt
 --- that carries one.
@@ -74,7 +77,12 @@ local record Attachment
 
   --- The limits of each kind.
   LIMITS: Attachment.Kinds
+  --- The most bytes of base64 the images and sounds of one session may be, all together: each request sends them
+  --- all again, and a request takes at most 32 MB.
+  SESSION_MAX: integer
 end
+
+Attachment.SESSION_MAX = 24 * 1024 * 1024
 
 Attachment.LIMITS = {
   -- The API takes 5 MiB of base64, which is 3/4 of that in bytes.
@@ -154,6 +162,49 @@ function Attachment.holds_audio(messages: {Json.Value}): boolean
     end
   end
   return false
+end
+
+--- The bytes of base64 the images and sounds of the conversation's `messages` (the Messages API's form) hold.
+function Attachment.carried(messages: {Json.Value}): integer
+  local total = 0
+  for _, entry in ipairs(messages) do
+    local message, _ = Json.to_object(entry)
+    for _, b in ipairs(Json.array_of(message and message["content"]) or {}) do
+      local block, _ = Json.to_object(b)
+      local kind = block and block["type"]
+      local held: Json.Value? = nil
+      if block ~= nil and kind == "image" then
+        local source = Json.object_of(block["source"])
+        held = source and source["data"]
+      elseif block ~= nil and kind == "input_audio" then
+        local heard = Json.object_of(block["input_audio"])
+        held = heard and heard["data"]
+      end
+      if held is string then total = total + #held end
+    end
+  end
+  return total
+end
+
+--- Whether `items` may join a session whose `messages` already carry images or sounds: true, or false and why, where
+--- all of them in base64 would pass [`Attachment.SESSION_MAX`].
+function Attachment.fits_session(messages: {Json.Value}, items: {Attachment.Item}): boolean, string
+  if #items == 0 then return true, "" end
+  local held = Attachment.carried(messages)
+  local adding = 0
+  for _, item in ipairs(items) do
+    adding = adding + (#item.data + 2) // 3 * 4
+  end
+  if held + adding <= Attachment.SESSION_MAX then return true, "" end
+  if held == 0 then
+    return false, "the images and clips are " .. String.counted(adding, "byte") .. " in base64, and a session keeps " ..
+      "at most " .. String.counted(Attachment.SESSION_MAX, "byte") .. " of them, since each request sends them all " ..
+      "again and a request takes at most 32 MB: send fewer or smaller ones"
+  end
+  return false, "the session already carries " .. String.counted(held, "byte") .. " of images and clips in base64, " ..
+    "and these add " .. String.counted(adding, "byte") .. ": a session keeps at most " ..
+    String.counted(Attachment.SESSION_MAX, "byte") .. ", since each request sends them all again and a request " ..
+    "takes at most 32 MB; start a fresh session (--new) for them, or go on without them"
 end
 
 --- Whether `items` may go with one prompt: true, or false and why (too many of a kind, too many bytes, or a media
