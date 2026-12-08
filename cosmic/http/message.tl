@@ -538,42 +538,30 @@ function Message.reader(opts?: Message.Options): Message.Reader
   }
 end
 
---- A header line to be written, from fields or headers.
-local record Line
-  name: string
-  value: string | {string}
-end
-
 --- The message of `first` line, `fields` then `headers`, and `body` as
 --- bytes, or nil and a [`Failure`] that says why it cannot be written.
 --- `bodiless` is a response whose status takes no body, `chunkable` a
 --- message of HTTP/1.1.
 local function written(first: string, fields: {Message.Field}, headers: {string: string | {string}},
                        body: string?, bodiless: boolean, chunkable: boolean): (string) | (nil, Failure)
-  local header_lines: mut {Line} = {}
+  local header_lines: mut {wire.Line} = {}
   for _, field in ipairs(fields) do
     header_lines[#header_lines + 1] = { name = field.name, value = field.value }
   end
-  local names: mut {string} = {}
-  for name in pairs(headers) do
-    names[#names + 1] = name
+  for _, line in ipairs(wire.lines(headers)) do
+    header_lines[#header_lines + 1] = line
   end
-  table.sort(names)
-  for _, name in ipairs(names) do
-    header_lines[#header_lines + 1] = { name = name, value = assert(headers[name]) }
-  end
-  local given: string? = nil
+  local sendable, trouble = wire.lines_trouble(header_lines)
+  if not sendable then return nil, trouble end
+  local given: integer? = nil
   local coded = false
   for _, header in ipairs(header_lines) do
-    local name, value = header.name, header.value
-    local fine, why = Fields.sendable(name, value)
-    if not fine then return nil, Failure.new(why) end
-    local lower = name:lower()
+    local value = header.value
+    local lower = header.name:lower()
     if lower == "content-length" then
       if given ~= nil then return nil, Failure.new("Content-Length is given twice") end
-      if value is string and value:find("^%d+$") ~= nil and #value <= 18 then
-        given = value
-      else
+      given = wire.length_of(value)
+      if given == nil then
         return nil, Failure.new("Content-Length is not one value of at most 18 digits")
       end
     elseif lower == "transfer-encoding" then
@@ -596,20 +584,15 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   if bodiless and body ~= nil and body ~= "" then
     return nil, Failure.new("no body goes with the status")
   end
-  if given ~= nil and body ~= nil and not bodiless and math.tointeger(tonumber(given)) ~= #body then
+  if given ~= nil and body ~= nil and not bodiless and given ~= #body then
     local size = String.counted(#body, "byte")
-    return nil, Failure.new(("the Content-Length is %s, but the body is %s"):format(given, size))
+    return nil, Failure.new(("the Content-Length is %d, but the body is %s"):format(given, size))
   end
   local lines: mut {string} = { first }
-  for _, header in ipairs(header_lines) do
-    local name, value = header.name, header.value
-    local list: {string} = if value is string then { value } else value end
-    for _, entry in ipairs(list) do
-      lines[#lines + 1] = name .. ": " .. entry
-    end
-  end
+  wire.write_lines(lines, header_lines)
   if body ~= nil and given == nil and not bodiless then
-    lines[#lines + 1] = "Content-Length: " .. tostring(#body)
+    local length = "Content-Length: " .. tostring(#body)
+    lines[#lines + 1] = length
   end
   return table.concat(lines, "\r\n") .. "\r\n\r\n" .. (body or "")
 end

@@ -721,6 +721,17 @@ local function test_a_response_is_written_from_its_parts()
   assert(head == "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n", head)
 end
 
+--- A Content-Length is held to the rule its reader holds to: zeros
+--- before the digits count toward no size.
+local function test_a_content_length_with_leading_zeros_is_written_as_its_reader_reads_it()
+  local zeros = ("0"):rep(18) .. "3"
+  local text = assert(Message.format_request({ method = "PUT", target = "/", body = "abc",
+    headers = { ["Content-Length"] = zeros } }))
+  assert(text:find("\r\nContent%-Length: " .. zeros .. "\r\n\r\nabc$") ~= nil, text)
+  local read = Message.request_reader():feed(text)
+  assert(read.status == "done" and assert(read.request).body == "abc", read.status)
+end
+
 --- What a formatter refuses, with a fragment of why.
 local function test_parts_a_reader_would_refuse_are_not_written()
   local function request_why(parts: Message.RequestParts): string
