@@ -1205,6 +1205,40 @@ local function test_a_generic_use_with_a_related_argument_is_told_the_arguments_
     e.msg)
 end
 
+local function test_a_missing_optional_parameter_fix_says_to_write_it_omittable()
+  local head = "local function f(a: integer, b: string?): integer\n  return a\nend\n"
+  local fix = error_of(head .. "local v = f(1)\n", "arity").fix
+  assert(has(fix, "declare parameter 2 `name?: string`: `name: string?` takes nil but must be passed"), fix)
+  -- A required parameter after it keeps the general fix: leaving out the one before it is no choice.
+  local before = error_of("local function h(a: integer, b: string?, c: integer): integer\n  return a + c\nend\n" ..
+      "local v = h(1)\n", "arity").fix
+  assert(has(before, "declare the parameter `name?: T`"), before)
+  -- A method counts from after its receiver.
+  local method = error_of("local class M\n  function f(self, a: integer, b: string?): integer\n    return a\n  end\nend\n" ..
+      "local function g(m: M): integer\n  return m:f(1)\nend\n", "arity").fix
+  assert(has(method, "declare parameter 2 `name?: string`"), method)
+  -- A parameter that takes no nil keeps the general fix.
+  local plain = error_of("local function g(a: integer, b: string): integer\n  return a\nend\nlocal v = g(1)\n", "arity").fix
+  assert(has(plain, "declare the parameter `name?: T`"), plain)
+end
+
+local function test_a_field_none_is_near_lists_the_members_in_its_fix()
+  local head = "local record R\n  alpha: integer\n  beta: integer\nend\nlocal r: R = { alpha = 1, beta = 2 }\n"
+  local fix = error_of(head .. "local v = r.zzzz\n", "field_unknown").fix
+  assert(fix == "declare `zzzz` in `R`; the members of `R` are `alpha`, `beta`", fix)
+  -- A near name is the fix alone.
+  assert(not has(error_of(head .. "local v = r.alpa\n", "field_unknown").fix, "the members of"))
+  -- Past eight members it counts the rest.
+  local wide = "local record W\n"
+  local values = "local w: W = { "
+  for i = 1, 10 do
+    wide = wide .. "  f" .. tostring(i) .. ": integer\n"
+    values = values .. "f" .. tostring(i) .. " = 1, "
+  end
+  local many = error_of(wide .. "end\n" .. values .. "}\nlocal v = w.zzzz\n", "field_unknown").fix
+  assert(has(many, " and 2 more"), many)
+end
+
 local function test_a_pcall_taken_as_a_value_in_a_test_file_names_test_raises()
   local source = "local function f()\nend\nlocal ok = pcall(f)\n"
   local in_test = Programs.runner()(source, "t_test")
@@ -1216,6 +1250,10 @@ local function test_a_pcall_taken_as_a_value_in_a_test_file_names_test_raises()
   end
   assert(named ~= nil and has(named, "match pcall(f) do"), tostring(named))
   assert(has(named, "`Test.raises(function() f(x) end, says?)`"), named)
+  -- It leads the fix, ahead of binding the values.
+  local at_raises = named:find("Test.raises", 1, true)
+  local at_bind = named:find("bind its values", 1, true)
+  assert(at_raises ~= nil and at_bind ~= nil and at_raises < at_bind, named)
   assert(not has(error_of(source, "alternatives_as_value").fix, "Test.raises"))
   -- A name that only ends in `_test.tl` is no test file.
   local other = Programs.runner()(source, "t_test.tlx")

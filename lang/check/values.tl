@@ -105,9 +105,11 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
     return ctx.store.never
   elseif #alts > 1 then
     local call = Naming.call(ctx, node)
+    -- A protected call in a test most often checks that a call raises, which [`Test.raises`] does in one step: it leads.
     local raises = ""
     if ctx.filename:sub(-8) == "_test.tl" and call:find("^x?pcall%(") ~= nil then
-      raises = "; to check that a call raises, `Test.raises(function() f(x) end, says?)` runs it and answers the message it raised"
+      raises = "to check that a call raises, write `Test.raises(function() f(x) end, says?)`, which runs it and answers " ..
+        "the message it raised; else "
     end
     -- Where `must` tells the lists apart, `call!` takes the value, raising with the failure's reason.
     local protected = call:find("^x?pcall%(") ~= nil
@@ -115,8 +117,8 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
         "where it fails," else "" end
     report(ctx, "alternatives_as_value", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) ..
         " lists of values, which is no value",
-      "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
-        " or match the call: `match " .. call .. " do | ... end`" .. raises .. Naming.json_hint(call))
+      raises .. "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
+        " or match the call: `match " .. call .. " do | ... end`" .. Naming.json_hint(call))
     return ctx.invalid
   end
   local alt = alts[1]

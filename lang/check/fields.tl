@@ -37,6 +37,9 @@ local takes_receiver = Lookup.takes_receiver
 local record Fields
 end
 
+--- How many members a `field_unknown` fix lists when no name is near the one written.
+local FIELDS_SHOWN <const> = 8
+
 --- The integer enum declared as `name` inside `decl`, a record or class with no type parameters, whose table holds the
 --- enum's table under that name ([`lang.codegen`]'s `record_table`); nil where it declares none. A declaration of
 --- another module is asked of the store's loader.
@@ -164,6 +167,19 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
     -- is told here, so the next try needs no lookup.
     told = Naming.members_told(ctx, t, name, close)
     declare = told or ("`cosmic docs " .. t.decl.module .. "` lists what " .. owner .. " has")
+  end
+  if close == "" and told == nil and #names > 0 then
+    -- No name is near: the members it has are the choices, so the next try needs no lookup.
+    local shown: mut {string} = {}
+    for i, each in ipairs(names) do
+      if i > FIELDS_SHOWN then
+        break
+      end
+      shown[i] = quoted(each)
+    end
+    local more = #names - #shown
+    declare = declare .. "; the members of " .. owner .. " are " .. table.concat(shown, ", ") ..
+      (if more > 0 then " and " .. tostring(more) .. " more" else "" end)
   end
   local advised = if (t.tag == "named") then Refusals.advice[t.decl.module .. " " .. t.decl.name .. " ." .. name] else nil end
   report(ctx, "field_unknown", node, owner .. " has no field " .. quoted(name) ..

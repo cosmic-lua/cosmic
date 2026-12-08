@@ -45,7 +45,10 @@ directory with the worktree.
    with `-Dboot-cores=all` ([`doc/contributing.md`]).
 2. Edit, then `bin/cosmic fix <changed-paths>`: it checks and builds as
    `cosmic test` does and rewrites the layout of the files it is given, so
-   commit what it wrote. Before pushing a change to what the tree checks
+   commit what it wrote. It prints every checker finding of a file at once,
+   each with its fix, so run `bin/cosmic fix <file>` on a new file before
+   any test or boot.
+   Before pushing a change to what the tree checks
    read, run `bin/cosmic fix --check .`, as CI does: only the whole tree
    runs [`build/tree_checks/`].
 3. A tool older than the tree rebuilds itself when a verb runs (`fix`,

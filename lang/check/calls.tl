@@ -355,10 +355,23 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
         "type", { Types.display(f, ctx.binders, ctx.fn_names) })
   else
     local missing = f.params[n + off + 1]
+    -- A parameter typed `T?` takes nil but is still passed: only `name?: T` lets a call leave it out, and only where every
+    -- parameter after it may be left out too.
+    local declare = "declare the parameter `name?: T`"
+    local later_omittable = true
+    for pos, p in ipairs(f.params) do
+      if pos > n + off + 1 and p.omittable ~= true then
+        later_omittable = false
+      end
+    end
+    if missing ~= nil and later_omittable and missing.type.tag == "union" and missing.type.nilable then
+      declare = "declare parameter " .. tostring(n + 1) .. " `name?: " .. show(ctx, ctx.store:non_nil(missing.type)) ..
+        "`: `name: " .. show(ctx, missing.type) .. "` takes nil but must be passed"
+    end
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
       "pass the missing argument " .. tostring((n + 1)) .. (if missing ~= nil then ", " .. tq(ctx, missing.type) else "" end) ..
-        ", or declare the parameter `name?: T`", { Types.display(f, ctx.binders, ctx.fn_names) })
+        ", or " .. declare, { Types.display(f, ctx.binders, ctx.fn_names) })
   end
 end
 

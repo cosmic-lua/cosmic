@@ -311,6 +311,9 @@ local function test_a_marker_for_a_code_no_file_held_is_told_the_rule_has_no_exc
       "this rule has no exceptions, so fix the code and write no marker"), verdict.lines[1])
   assert(has(verdict.lines[2], "build/b.tl: 1 of its markers hold checked map_field and the merge base held 0; a marker is " ..
       "never added"), verdict.lines[2])
+  -- Each names the change the checker's catalog says fixes the finding.
+  assert(has(verdict.lines[2], "fix the finding instead (the catalog's fix, `<...>` the names of the code: write `<m>[\"<k>\"]`, or declare a record for the fields)"),
+    verdict.lines[2])
 end
 
 --- A code the merge base held in another stage is not closed: a marker for it in this stage is told as a count that only falls.
