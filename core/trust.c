@@ -144,27 +144,16 @@ static bool trust_text (const unsigned char *text, size_t len) {
   if (bio == NULL) return false;
   bool ok = true;
   for (;;) {
-    char *name = NULL;
-    char *header = NULL;
-    unsigned char *der = NULL;
-    long der_len = 0;
     ERR_clear_error();
-    if (!PEM_read_bio(bio, &name, &header, &der, &der_len)) {
+    bool found;
+    X509 *crt = cosmic_x509_next_pem(bio, &found);
+    if (crt != NULL) {
+      ok = trust(crt);
+      X509_free(crt);
+    } else {
       ok = !ran_out_of_memory();
-      break;
+      if (!found) break;
     }
-    if (strcmp(name, "CERTIFICATE") == 0 && der_len > 0) {
-      X509 *crt = read_der(der, (size_t)der_len);
-      if (crt != NULL) {
-        ok = trust(crt);
-        X509_free(crt);
-      } else {
-        ok = !ran_out_of_memory();
-      }
-    }
-    OPENSSL_free(name);
-    OPENSSL_free(header);
-    OPENSSL_free(der);
     if (!ok) break;
   }
   BIO_free(bio);
@@ -577,7 +566,7 @@ static void crt_release (void *resource) {
  * other blocks are passed over. `*found` says whether there was a
  * CERTIFICATE block at all. PEM_read_bio_X509 would take DER with bytes
  * after it, and leave extensions undecoded. */
-static X509 *next_pem_certificate (BIO *bio, bool *found) {
+X509 *cosmic_x509_next_pem (BIO *bio, bool *found) {
   *found = false;
   for (;;) {
     char *name = NULL;
@@ -612,10 +601,10 @@ static X509 *read_one_pem (const char *cert, size_t len, char *why, size_t size,
   }
   ERR_clear_error();
   bool found;
-  X509 *crt = next_pem_certificate(bio, &found);
+  X509 *crt = cosmic_x509_next_pem(bio, &found);
   /* A second CERTIFICATE block is refused whether it reads or not. */
   bool more = false;
-  X509 *second = crt != NULL ? next_pem_certificate(bio, &more) : NULL;
+  X509 *second = crt != NULL ? cosmic_x509_next_pem(bio, &more) : NULL;
   X509_free(second);
   BIO_free(bio);
   if (crt == NULL) {

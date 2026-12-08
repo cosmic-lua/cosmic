@@ -4,6 +4,7 @@
 --- were made.
 
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Tls = require("cosmic.tls")
@@ -27,6 +28,26 @@ local function test_a_leaf_names_its_hosts_and_its_dates()
   assert(#b.names == 1 and b.names[1] == "b.test")
   local none, why = Tls.leaf("not a certificate")
   assert(none == nil and tostring(why):find("^tls: the certificate: ") ~= nil, why)
+end
+
+--- A certificate is read as the trust store reads one: one whose DER has bytes after it is refused, where
+--- AWS-LC's own PEM reading took it.
+local function test_a_certificate_with_bytes_after_it_is_refused()
+  local pem = fixture("a.pem")
+  local body = assert(pem:match("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-\n(.-)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-"))
+  local der = assert(Codec.unbase64_lines(body))
+  local function as_pem(bytes: string): string
+    local lines: mut {string} = { "-----BEGIN CERTIFICATE-----" }
+    local text = Codec.base64(bytes)
+    for at = 1, #text, 64 do
+      lines[#lines + 1] = text:sub(at, at + 63)
+    end
+    lines[#lines + 1] = "-----END CERTIFICATE-----"
+    return table.concat(lines, "\n") .. "\n"
+  end
+  assert(Tls.leaf(as_pem(der)), "the certificate itself reads")
+  local none, why = Tls.leaf(as_pem(der .. "\0"))
+  assert(none == nil and tostring(why):find("^tls: the certificate: ") ~= nil, tostring(why))
 end
 
 local function test_a_load_serves_the_pairs_and_says_when_they_renew()
