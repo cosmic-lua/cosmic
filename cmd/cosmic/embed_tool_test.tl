@@ -752,9 +752,9 @@ local function test_a_host_program_is_the_core_itself(tmp: string)
 end
 
 --- A host program's arguments are its own, a first one that reads as the
---- core's `--artifact=<path>` included: without the private startup
---- contract, the core takes no artifact from its command line.
-local function test_a_host_program_is_handed_a_joined_artifact_argument(tmp: string)
+--- core's `--artifact=<path>` or `--artifact <path>` included: without the
+--- private startup contract, the core takes no artifact from its command line.
+local function test_a_host_program_is_handed_an_artifact_argument(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/echo"))
   assert(Fs.write(tmp .. "/cmd/echo/main.tl", [[
 return function(argv: {string}): integer
@@ -768,6 +768,10 @@ end
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
   assert(r.ok, "exit " .. tostring(r.code) .. ": " .. tostring(r.stderr))
   assert(r.stdout == "--artifact=x|y\n", tostring(r.stdout))
+  local split = assert(Child.run({ support.build_dir(tmp) .. "/bin/echo", "--artifact", "x", "y" }, {
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(split.ok, "exit " .. tostring(split.code) .. ": " .. tostring(split.stderr))
+  assert(split.stdout == "--artifact|x|y\n", tostring(split.stdout))
 end
 
 --- The environment a verb run in a fixture project takes.

@@ -65,6 +65,20 @@ local function test_the_joined_artifact_argument_without_a_path_is_refused()
   end
 end
 
+--- Without the private contract a bare core takes neither form of
+--- `--artifact` as a start, yet still refuses it after it finds no host
+--- trailer of its own, saying which field of the contract is missing; only
+--- a host program keeps the argument for itself (cmd/cosmic/embed_tool_test.tl).
+local function test_a_bare_core_refuses_an_artifact_argument_without_the_contract()
+  local relaunch = relaunch_or_skip()
+  local core, artifact = argv_at(relaunch, 1), argv_at(relaunch, 3)
+  local r = assert(Child.run({ core, "--artifact", artifact, "-e", "print(1)" }, {
+    env = startup_fixture.environment(), stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(r.code == 2, "exit " .. tostring(r.code))
+  assert(r.stdout == "", tostring(r.stdout))
+  assert((assert(r.stderr)):find("cosmic: portable launcher target field is invalid", 1, true), tostring(r.stderr))
+end
+
 --- The joined form's path must name the artifact its descriptor holds:
 --- the kernel cuts a `#!` line past what it reads without a word, and the
 --- program would then run under a name that is not its own.
