@@ -8,7 +8,7 @@
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
-local Sse = require("cosmic.web.sse")
+local Sse = require("cosmic.http.sse")
 
 local record Stream
   --- Reads the next bytes of the stream: `false` at its end, nil and a

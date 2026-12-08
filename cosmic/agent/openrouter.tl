@@ -25,7 +25,7 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
-local Sse = require("cosmic.web.sse")
+local Sse = require("cosmic.http.sse")
 
 local record OpenRouter
   --- OpenRouter's chat completions API.
