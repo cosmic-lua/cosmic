@@ -28,19 +28,20 @@ local record resolv
     complete?: boolean
   end
 
-  --- One numeric endpoint: a numeric `host` and a `port`
-  --- ([`Net.Endpoint`]).
+  --- One numeric endpoint: a numeric `host`, a `port` and, for a
+  --- link-local IPv6 server, its `interface` ([`Net.Endpoint`]).
   record Endpoint
     host: string
     port: integer
+    interface?: string
   end
 end
 
---- One entry of c-ares's server list: the numeric host and the TCP port,
---- or nil for an entry of none of the list's forms or a link-local server
---- written with its interface (a "%" and its name), which an
---- [`resolv.Endpoint`] cannot carry.
-local function nameserver_of(entry: string): resolv.Endpoint?
+--- One entry of c-ares's server list: the numeric host, the TCP port
+--- and the interface of a link-local IPv6 server (written after the
+--- port, a "%" and its name), or nil for an entry of none of the list's
+--- forms.
+function resolv.nameserver_of(entry: string): resolv.Endpoint?
   local host, port, rest: string?, string?, string?
   local uri = entry:match("^dns://(.*)$")
   if uri ~= nil then
@@ -53,45 +54,61 @@ local function nameserver_of(entry: string): resolv.Endpoint?
     host, port, rest = entry:match("^%[([%x:%.]+)%]:(%d+)(.*)$")
     if host == nil then host, port, rest = entry:match("^([%d%.]+):(%d+)(.*)$") end
   end
-  if host == nil or port == nil or rest ~= "" then return nil end
+  if host == nil or port == nil or rest == nil then return nil end
+  local interface: string? = nil
+  if rest ~= "" then
+    interface = rest:match("^%%(.+)$")
+    if interface == nil or not resolv.interface_name(interface) or not host:find(":", 1, true) then
+      return nil
+    end
+  end
   local number = math.tointeger(tonumber(port))
   if number == nil or number < 1 or number > 65535 or Address.parse(host) == nil then
     return nil
   end
-  return { host = host, port = number }
+  return { host = host, port = number, interface = interface }
+end
+
+--- Whether `name` may name an interface in a server list: 1 to 15
+--- letters, digits, `.`, `-` and `_`, as a Linux interface name is
+--- (IFNAMSIZ less its NUL) and none of the list's own punctuation.
+function resolv.interface_name(name: string): boolean
+  return #name >= 1 and #name <= 15 and name:find("^[%w%.%-_]+$") ~= nil
+end
+
+--- The entry of c-ares's server list that names `server`: its host, in
+--- brackets when IPv6, its port and, for a link-local server, its
+--- interface after a "%".
+function resolv.server_entry(server: resolv.Endpoint): string
+  local host = if server.host:find(":", 1, true) then "[" .. server.host .. "]" else server.host end
+  local entry = host .. ":" .. tostring(server.port)
+  if server.interface ~= nil then entry = entry .. "%" .. server.interface end
+  return entry
 end
 
 --- The name servers the system's configuration names, as [`Net.resolve`]
 --- reads it (resolv.conf; on macOS, the system's DNS configuration alone,
 --- which `resolv_conf` does not replace), each a numeric endpoint at its
---- TCP port, 53 for every server resolv.conf names. With none configured,
---- the resolver's default, 127.0.0.1 at 53. A link-local server written
---- with its interface is left out, as an endpoint carries no interface;
---- where every server is, the result is nil and why.
---- Nil and why where they cannot be listed: the system's words where the
---- configuration cannot be read.
+--- TCP port, 53 for every server resolv.conf names, and a link-local
+--- one with the interface it is reached on. With none configured, the
+--- resolver's default, 127.0.0.1 at 53. Nil and why where they cannot be
+--- listed: the system's words where the configuration cannot be read.
 --- @param resolv_conf string|nil A resolv.conf to read in place of the system's
 --- @return {Endpoint}|nil The servers
 --- @return string Why there are none, "" otherwise
--- TODO: list a link-local name server (fe80::1%eth0) once an Endpoint
--- carries an interface, which Net.resolve's `servers` would then take.
 function resolv.nameservers(resolv_conf?: string): {resolv.Endpoint}?, string
   local listed, trouble = raw.nameservers(resolv_conf)
   if listed == nil then return nil, trouble end
   local servers: mut {resolv.Endpoint} = {}
-  local skipped = ""
   for entry in listed:gmatch("[^,]+") do
-    local server = nameserver_of(entry)
-    if server ~= nil then
-      servers[#servers + 1] = server
-    elseif entry:find("%", 1, true) ~= nil then
-      skipped = "net: the name server " .. entry .. " is scoped to an interface, which an endpoint cannot carry"
-    else
+    local server = resolv.nameserver_of(entry)
+    if server == nil then
       return nil, "net: the resolver lists a server as " .. entry
     end
+    servers[#servers + 1] = server
   end
   if #servers == 0 then
-    return nil, if skipped ~= "" then skipped else "net: the resolver lists no name server" end
+    return nil, "net: the resolver lists no name server"
   end
   return servers, ""
 end
