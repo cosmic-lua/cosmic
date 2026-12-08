@@ -206,7 +206,7 @@ say("held", #assert(held.grants))
     for _, probe in ipairs({ { "read", "r" }, { "write", "w" } }) do
       local verb, letter = assert(probe[1]), assert(probe[2])
       local line = assert(said.lines[verb .. "_" .. dir], said.raw)
-      local allowed = Sandbox.allows(both, file, letter)
+      local allowed = Sandbox.allows(both, file, letter).ok
       assert((line:find("^denied") == nil) == allowed, verb .. " " .. dir .. ": " .. line .. "\n" .. said.raw)
     end
   end

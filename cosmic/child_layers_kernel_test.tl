@@ -99,9 +99,9 @@ end
 local function predicted(met: Sandbox.Policy, dirs: {string}): string
   local out: mut {string} = {}
   for _, dir in ipairs(dirs) do
-    out[#out + 1] = dir .. " r=" .. tostring((Sandbox.allows(met, dir .. "/f", "r"))) ..
-      " w=" .. tostring((Sandbox.allows(met, dir .. "/f", "w"))) ..
-      " c=" .. tostring((Sandbox.allows(met, dir, "c"))) .. "\n"
+    out[#out + 1] = dir .. " r=" .. tostring((Sandbox.allows(met, dir .. "/f", "r").ok)) ..
+      " w=" .. tostring((Sandbox.allows(met, dir .. "/f", "w").ok)) ..
+      " c=" .. tostring((Sandbox.allows(met, dir, "c").ok)) .. "\n"
   end
   return table.concat(out)
 end

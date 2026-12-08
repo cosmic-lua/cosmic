@@ -179,8 +179,8 @@ local cases: {Case} = {
 for _, case in ipairs(cases) do
   local plan = test_sandbox.plan(root, scratch, case.inputs, {}, nil)
   local policy = test_policy.worker(plan, case.inputs)
-  local ok, trouble = Sandbox.check(policy)
-  assert(ok, case.name .. ": " .. tostring(trouble))
+  local verdict = Sandbox.check(policy)
+  assert(verdict.ok, case.name .. ": " .. verdict.why)
   if case.name ~= "tool" then
     local unveil = assert(plan.sandbox.unveil)
     assert(plan.program == artifact, case.name .. " is told " .. tostring(plan.program))

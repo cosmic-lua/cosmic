@@ -17,11 +17,13 @@ end
 
 local function test_check_holds_letters_to_the_canonical_order_only_when_exact()
   local grant: Sandbox.Policy = { grants = { { path = "a", letters = "xr" } } }
-  assert(Sandbox.check(grant))
-  local ok, why = Sandbox.check(grant, true)
+  assert(Sandbox.check(grant).ok)
+  local verdict = Sandbox.check(grant, true)
+  local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("^sandbox: %$%.grants%[0%]%.letters: ") ~= nil and why:find('"rx"', 1, true) ~= nil, why)
-  assert(Sandbox.check({ grants = { { path = "a", letters = "rx" } } }, true))
-  local bad, trouble = Sandbox.check({ grants = { { connect = "nope" } } })
+  assert(Sandbox.check({ grants = { { path = "a", letters = "rx" } } }, true).ok)
+  verdict = Sandbox.check({ grants = { { connect = "nope" } } })
+  local bad, trouble = verdict.ok, verdict.why
   assert(not bad and trouble:find("$.grants[0].connect", 1, true) ~= nil, trouble)
 end
 
@@ -29,20 +31,23 @@ end
 local function test_a_loopback_conflict_of_the_merged_policy_is_named_by_its_path()
   local none, why = Sandbox.union({ grants = { { loopback = "127.0.0.1" } } }, { grants = { { connect = "127.0.0.1:80" } } })
   assert(none == nil and tostring(why):find("^sandbox: %$%.grants: in the merged policy, \"127%.0%.0%.1\"") ~= nil, why)
-  local ok, own = Sandbox.check({ grants = { { connect = "127.0.0.1:80" }, { loopback = "127.0.0.2" }, { loopback = "127.0.0.1" } } })
+  local verdict = Sandbox.check({ grants = { { connect = "127.0.0.1:80" }, { loopback = "127.0.0.2" }, { loopback = "127.0.0.1" } } })
+  local ok, own = verdict.ok, verdict.why
   assert(not ok and own:find("^sandbox: %$%.grants%[2%]%.loopback: ") ~= nil, own)
 end
 
 local function test_check_reads_each_loopback_octet_as_a_number_up_to_255()
   for _, address in ipairs({ "127.0.0.1", "127.255.255.255", "127.0.0.255" }) do
-    local ok, why = Sandbox.check({ grants = { { loopback = address } } })
+    local verdict = Sandbox.check({ grants = { { loopback = address } } })
+    local ok, why = verdict.ok, verdict.why
     assert(ok, address .. ": " .. tostring(why))
   end
   -- Octets past 255, of any length (one is more digits than an integer holds),
   -- or with a leading zero, or not digits, are refused with the address named.
   for _, address in ipairs({ "127.0.0.256", "127.0.0.1000", "127.0.0.99999999999999999999",
       "127.0.0.01", "127.0.0.", "127.0.0.x" }) do
-    local ok, why = Sandbox.check({ grants = { { loopback = address } } })
+    local verdict = Sandbox.check({ grants = { { loopback = address } } })
+    local ok, why = verdict.ok, verdict.why
     assert(not ok, address)
     assert(why:find("is not an address of 127/8", 1, true), why)
   end
@@ -50,10 +55,12 @@ end
 
 local function test_check_takes_an_ipv6_connect_host_in_brackets_only()
   for _, target in ipairs({ "[::1]:80", "[::]:80", "[1::]:80", "[1:2:3:4:5:6:7:8]:80", "[::ffff:1.2.3.4]:80", "[2001:db8::1]:*", "1.2.3.4:80", "example.com:443", "*:*", "*:443" }) do
-    local ok, why = Sandbox.check({ grants = { { connect = target } } })
+    local verdict = Sandbox.check({ grants = { { connect = target } } })
+    local ok, why = verdict.ok, verdict.why
     assert(ok, target .. ": " .. tostring(why))
   end
-  local bad, why = Sandbox.check({ grants = { { connect = "::1:80" } } })
+  local verdict = Sandbox.check({ grants = { { connect = "::1:80" } } })
+  local bad, why = verdict.ok, verdict.why
   assert(not bad and why:find("brackets", 1, true) ~= nil, why)
 end
 
@@ -83,12 +90,13 @@ end
 
 local function test_allows_names_the_cap_that_cut_a_letter()
   local merged = PolicyMerge.merged({ grants = { { path = "/w", letters = "rwc" }, { at_most = "/w/.git", letters = "r" } } })
-  assert(Sandbox.allows(merged, "/w/a", "w"))
-  assert(Sandbox.allows(merged, "/w/.git/config", "r"))
-  local ok, why = Sandbox.allows(merged, "/w/.git/config", "w")
+  assert(Sandbox.allows(merged, "/w/a", "w").ok)
+  assert(Sandbox.allows(merged, "/w/.git/config", "r").ok)
+  local verdict = Sandbox.allows(merged, "/w/.git/config", "w")
+  local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("the cap of /w/.git leaves no w", 1, true) ~= nil, why)
-  assert(not Sandbox.allows(merged, "/w/.git", "c"))
-  assert(Sandbox.allows(merged, "/w/.gitignore", "w"))
+  assert(not Sandbox.allows(merged, "/w/.git", "c").ok)
+  assert(Sandbox.allows(merged, "/w/.gitignore", "w").ok)
 end
 
 local function test_live_caps_are_the_caps_a_grant_above_gives_more_than()
@@ -107,14 +115,16 @@ end
 
 local function test_check_refuses_a_cap_that_leaves_more_than_r_or_rx()
   for _, bad in ipairs({ "rw", "x", "", "rxc" }) do
-    local ok, why = Sandbox.check({ grants = { { at_most = ".git", letters = bad } } })
+    local verdict = Sandbox.check({ grants = { { at_most = ".git", letters = bad } } })
+    local ok, why = verdict.ok, verdict.why
     assert(not ok and tostring(why):find("letters", 1, true) ~= nil, bad .. ": " .. tostring(why))
   end
-  local up, up_why = Sandbox.check({ grants = { { at_most = "a/../b", letters = "r" } } })
+  local verdict = Sandbox.check({ grants = { { at_most = "a/../b", letters = "r" } } })
+  local up, up_why = verdict.ok, verdict.why
   assert(not up and tostring(up_why):find("..", 1, true) ~= nil, tostring(up_why))
-  assert(not Sandbox.check({ grants = { { at_most = "", letters = "r" } } }))
-  assert(not Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }, true))
-  assert(Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }))
+  assert(not Sandbox.check({ grants = { { at_most = "", letters = "r" } } }).ok)
+  assert(not Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }, true).ok)
+  assert(Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }).ok)
 end
 
 local function test_merge_keeps_a_path_with_another_host_path_apart()
@@ -258,7 +268,8 @@ local function test_a_loopback_address_a_connect_target_names_is_refused()
   local none, why = Sandbox.union({ grants = { { loopback = "127.0.0.1" } } }, { grants = { { connect = "127.0.0.1:8080" } } })
   assert(none == nil and tostring(why):find("$.grants: in the merged policy", 1, true) ~= nil and tostring(why):find("127.0.0.2", 1, true) ~= nil,
     tostring(why))
-  local ok, checked = Sandbox.check({ grants = { { connect = "127.0.0.1:80" }, { loopback = "127.0.0.2" } } })
+  local verdict = Sandbox.check({ grants = { { connect = "127.0.0.1:80" }, { loopback = "127.0.0.2" } } })
+  local ok, checked = verdict.ok, verdict.why
   assert(ok, checked)
   assert(PolicyMerge.merged({ grants = { { connect = "127.0.0.3:80" }, { connect = "[::1]:80" }, { connect = "example.com:80" }, { loopback = "127.0.0.2" } } }))
 end
@@ -477,7 +488,8 @@ end
 
 local function test_a_dot_dot_in_a_grant_path_is_refused_naming_the_field()
   for _, path in ipairs({ "..", "/a/../b", "a/b/..", "../x", "/data/x/link/.." }) do
-    local ok, why = Sandbox.check({ grants = { { path = path, letters = "r" } } })
+    local verdict = Sandbox.check({ grants = { { path = path, letters = "r" } } })
+    local ok, why = verdict.ok, verdict.why
     assert(not ok and why:find("$.grants[0].path", 1, true) ~= nil and why:find('".." is not allowed', 1, true) ~= nil, why)
     local none, trouble = Sandbox.union({ grants = { { path = "ok", letters = "r" }, { path = path, letters = "r" } } })
     assert(none == nil and tostring(trouble):find("$.grants[1].path", 1, true) ~= nil and tostring(trouble):find("..", 1, true) ~= nil, trouble)
@@ -615,16 +627,21 @@ end
 
 local function test_check_refuses_a_database_that_is_not_a_file_by_its_absolute_path(tmp: string)
   local path = database_file(tmp)
-  assert(Sandbox.check({ setup = { database = { path = path } } }))
-  local ok, why = Sandbox.check({ setup = { database = { path = "program.db" } } })
+  assert(Sandbox.check({ setup = { database = { path = path } } }).ok)
+  local verdict = Sandbox.check({ setup = { database = { path = "program.db" } } })
+  local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("$.setup.database", 1, true) ~= nil and why:find("relative", 1, true) ~= nil, why)
-  ok, why = Sandbox.check({ setup = { database = { path = tmp .. "/absent.db" } } })
+  verdict = Sandbox.check({ setup = { database = { path = tmp .. "/absent.db" } } })
+  ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("$.setup.database", 1, true) ~= nil and why:find("absent.db", 1, true) ~= nil, why)
-  ok, why = Sandbox.check({ setup = { database = { path = tmp .. "/../" .. assert(tmp:match("[^/]+$")) .. "/program.db" } } })
+  verdict = Sandbox.check({ setup = { database = { path = tmp .. "/../" .. assert(tmp:match("[^/]+$")) .. "/program.db" } } })
+  ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("\"..\"", 1, true) ~= nil, why)
-  ok, why = Sandbox.check({ setup = { database = { path = tmp } } })
+  verdict = Sandbox.check({ setup = { database = { path = tmp } } })
+  ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("not a regular file", 1, true) ~= nil, why)
-  ok, why = Sandbox.check({ setup = { database = { path = "" } } })
+  verdict = Sandbox.check({ setup = { database = { path = "" } } })
+  ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("$.setup.database", 1, true) ~= nil, why)
 end
 
@@ -698,20 +715,21 @@ local function test_intersect_with_itself_is_the_merged_policy()
   local both = assert(Sandbox.intersect(p, p))
   for _, path in ipairs({ "/a", "/a/b", "/a/b/c", "/z" }) do
     for _, letters in ipairs({ "r", "w", "x", "rwx" }) do
-      local want = Sandbox.allows(merged, path, letters)
-      assert(Sandbox.allows(both, path, letters) == want, path .. " " .. letters)
+      local want = Sandbox.allows(merged, path, letters).ok
+      assert(Sandbox.allows(both, path, letters).ok == want, path .. " " .. letters)
     end
   end
 end
 
 local function test_allows_reads_a_grant_as_landlock_does()
   local p: Sandbox.Policy = { grants = { { path = "/srv", letters = "rw" }, { path = "rel/dir", letters = "r" } } }
-  assert(Sandbox.allows(p, "/srv", "rw"))
-  assert(Sandbox.allows(p, "/srv/a//b/", "r"))
-  assert(not Sandbox.allows(p, "/srvx", "r"))
-  assert(not Sandbox.allows(p, "/srv/a", "x"))
-  assert(Sandbox.allows(p, "rel/dir/f", "r") and not Sandbox.allows(p, "/rel/dir/f", "r"))
-  local ok, why = Sandbox.allows(p, "/etc/passwd", "r")
+  assert(Sandbox.allows(p, "/srv", "rw").ok)
+  assert(Sandbox.allows(p, "/srv/a//b/", "r").ok)
+  assert(not Sandbox.allows(p, "/srvx", "r").ok)
+  assert(not Sandbox.allows(p, "/srv/a", "x").ok)
+  assert(Sandbox.allows(p, "rel/dir/f", "r").ok and not Sandbox.allows(p, "/rel/dir/f", "r").ok)
+  local verdict = Sandbox.allows(p, "/etc/passwd", "r")
+  local ok, why = verdict.ok, verdict.why
   assert(not ok and why == "sandbox: no grant gives r on /etc/passwd", why)
 end
 
@@ -744,8 +762,9 @@ end
 
 local function test_allows_refuses_letters_outside_rwxcu_or_none()
   local p: Sandbox.Policy = { grants = { { path = "/srv", letters = "rw" } } }
-  assert(not Sandbox.allows(p, "/srv", ""))
-  local ok, why = Sandbox.allows(p, "/srv", "rz")
+  assert(not Sandbox.allows(p, "/srv", "").ok)
+  local verdict = Sandbox.allows(p, "/srv", "rz")
+  local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("rwxcu", 1, true) ~= nil, why)
 end
 

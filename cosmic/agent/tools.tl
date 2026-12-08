@@ -409,8 +409,7 @@ end
 local function read_alone(context: Tools.Context, name: string): Failure?
   local policy = context.policy
   if policy == nil then return nil end
-  local writes, _ = Sandbox.allows(policy, context.cwd, "w")
-  if writes then return nil end
+  if Sandbox.allows(policy, context.cwd, "w").ok then return nil end
   return Failure.new(name .. ": the sandbox lets this session read the working directory alone")
 end
 

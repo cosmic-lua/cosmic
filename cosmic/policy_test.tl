@@ -271,7 +271,8 @@ local function test_merge_joins_database_digests_with_their_paths(tmp: string)
   local none, why = Sandbox.union({ setup = { database = { path = path, sha256 = digest } } },
     { setup = { database = { path = path, sha256 = other } } })
   assert(none == nil and tostring(why):find("two digests", 1, true) ~= nil, tostring(why))
-  local ok, bad = Sandbox.check({ setup = { database = { path = path, sha256 = "XYZ" } } })
+  local verdict = Sandbox.check({ setup = { database = { path = path, sha256 = "XYZ" } } })
+  local ok, bad = verdict.ok, verdict.why
   assert(not ok and bad:find("$.setup.database.sha256", 1, true) ~= nil, bad)
   local absent, absent_why = Sandbox.database(tmp .. "/absent.db")
   assert(absent == nil and tostring(absent_why):find("database", 1, true) ~= nil, tostring(absent_why))

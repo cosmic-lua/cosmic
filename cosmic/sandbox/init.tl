@@ -103,6 +103,10 @@ local record Sandbox
   --- apart ([`rules.Live`]).
   type Live = rules.Live
 
+  --- A policy's answer to [`Sandbox.check`] or [`Sandbox.allows`]: `ok`, or
+  --- not and `why` ([`rules.Verdict`]).
+  type Verdict = rules.Verdict
+
   --- Resource limits on every process the program starts
   --- ([`rules.Limits`]).
   type Limits = rules.Limits
@@ -152,8 +156,8 @@ end
 --- under its name.
 local refuse <const> = Failure.refuser("sandbox")
 
---- Whether the values of `p` are ones a policy may hold: `true`, or
---- `false` and why, naming the field by its path
+--- Whether the values of `p` are ones a policy may hold: a [`Sandbox.Verdict`],
+--- `ok`, or not `ok` and `why`, naming the field by its path
 --- (`$.grants[0].letters: ...`, arrays counted from 0). What a
 --- type holds is not looked at again, only what it does not stop: an
 --- unknown profile, a letter outside "rwxcu", a malformed address, a
@@ -161,12 +165,12 @@ local refuse <const> = Failure.refuser("sandbox")
 --- order of "rwxcu", each once, as the text [`PolicyJson.decode`] reads is;
 --- [`Sandbox.union`] takes any order and writes this one.
 ---
---- A verdict, not a failure: the reason says why a policy is not valid, as
---- text, so `false` here is an answer and not an error.
+--- A verdict, not a failure: its reason says why a policy is not valid, as
+--- text, so a verdict that is not `ok` is an answer and not an error.
 ---
----     local ok, why = Sandbox.check({ grants = { { path = "x", letters = "xr" } } }, true)
----     print(ok, why) -- false  sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
-function Sandbox.check(p: Sandbox.Policy, exact?: boolean): boolean, string
+---     local verdict = Sandbox.check({ grants = { { path = "x", letters = "xr" } } }, true)
+---     print(verdict.ok, verdict.why) -- false  sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
+function Sandbox.check(p: Sandbox.Policy, exact?: boolean): Sandbox.Verdict
   return rules.check(p, exact)
 end
 
@@ -344,8 +348,9 @@ function Sandbox.intersect(...: Sandbox.Policy): (Sandbox.Policy) | (nil, Failur
 end
 
 --- Whether `policy` lets a program do each of `letters` at `path`, as
---- Landlock reads its grants: true where a grant of `path`, or of a
---- directory above it, gives every letter; false and why otherwise. The
+--- Landlock reads its grants: a [`Sandbox.Verdict`], `ok` where a grant of
+--- `path`, or of a directory above it, gives every letter, and otherwise not
+--- `ok`, with `why`. The
 --- policy is merged first, so it may grant profiles. `path` is compared
 --- as written, cleaned: to check a real file, resolve its links first,
 --- since the kernel reads the path it opens. Each letter is checked at
@@ -356,13 +361,13 @@ end
 --- "rwxcu", or none, are refused. A second layer for code that runs in a
 --- process no kernel layer holds, never the only one.
 ---
---- A verdict, not a failure: `false` and why is the answer "no", not an error.
+--- A verdict, not a failure: one that is not `ok` is the answer "no", not an error.
 ---
 ---     local p = { grants = { { path = "/srv", letters = "rw" } } }
----     print((Sandbox.allows(p, "/srv/a/b", "r")), (Sandbox.allows(p, "/etc", "r"))) -- true  false
-function Sandbox.allows(policy: Sandbox.Policy, path: string, letters: string): boolean, string
+---     print(Sandbox.allows(p, "/srv/a/b", "r").ok, Sandbox.allows(p, "/etc", "r").ok) -- true  false
+function Sandbox.allows(policy: Sandbox.Policy, path: string, letters: string): Sandbox.Verdict
   local merged, why = rules.merge(policy)
-  if merged == nil then return false, tostring(why) end
+  if merged == nil then return { ok = false, why = tostring(why) } end
   return rules.allows(merged, path, letters)
 end
 
@@ -524,17 +529,17 @@ function Sandbox.permits(policy: Sandbox.Policy, path: string, action: string, c
     local real_at, _ = Sandbox.real(at)
     grants[#grants + 1] = { at_most = real_at or at, letters = cap.letters }
   end
-  local allowed, allow_why = rules.allows({ grants = grants }, checked, letter)
-  if allowed and creates then
+  local verdict = rules.allows({ grants = grants }, checked, letter)
+  if verdict.ok and creates then
     -- Opening a new name to write it needs w on it and c in its directory.
-    allowed, allow_why = rules.allows({ grants = grants }, checked, "c")
+    verdict = rules.allows({ grants = grants }, checked, "c")
   end
-  if not allowed then
+  if not verdict.ok then
     local note = ""
     if #skipped > 0 then
       note = " (" .. table.concat(skipped, ", ") .. ", so names other files inside the sandbox)"
     end
-    return nil, Failure.new(string.format("sandbox: the policy does not permit %s %s: %s%s", action, named, allow_why, note))
+    return nil, Failure.new(string.format("sandbox: the policy does not permit %s %s: %s%s", action, named, verdict.why, note))
   end
   return named
 end

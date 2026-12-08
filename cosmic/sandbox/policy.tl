@@ -294,6 +294,15 @@ local record rules
     rlimits: {string:integer}
   end
 
+  --- A policy's answer to a question about itself ([`rules.check`], [`rules.allows`]): yes, or no and why not. An
+  --- answer, not a failure: it never shares the `(T) | (nil, Failure)` shape of a call that went wrong.
+  record Verdict
+    --- Whether the answer is yes.
+    ok: boolean
+    --- Why not, under the module's name ("sandbox: ..."); "" where `ok`, never nil.
+    why: string
+  end
+
   --- A cap that a grant above it gives more than ([`rules.live_caps`]): what a
   --- kernel holds apart, since the grant alone would reach the cap's path whole.
   record Live
@@ -578,10 +587,10 @@ end
 
 --- Whether the values of `p` are ones a policy may hold: [`Sandbox.check`],
 --- which says how.
-function rules.check(p: rules.Policy, exact?: boolean): boolean, string
+function rules.check(p: rules.Policy, exact?: boolean): rules.Verdict
   local bad = invalid(p, exact == true)
-  if bad ~= "" then return false, "sandbox: " .. bad end
-  return true, ""
+  if bad ~= "" then return { ok = false, why = "sandbox: " .. bad } end
+  return { ok = true, why = "" }
 end
 
 --- `path` written once: no repeated or trailing "/" and no "." segment.
@@ -1232,9 +1241,10 @@ function rules.intersect(...: rules.Policy): (rules.Policy) | (nil, Failure)
 end
 
 --- [`Sandbox.allows`] of a policy already merged.
-function rules.allows(p: rules.Policy, path: string, letters: string): boolean, string
+function rules.allows(p: rules.Policy, path: string, letters: string): rules.Verdict
   if letters == "" or letters:find("[^" .. LETTERS .. "]") ~= nil then
-    return false, "sandbox: letters are of \"" .. LETTERS .. "\", at least one: " .. string.format("%q", letters)
+    return { ok = false, why = "sandbox: letters are of \"" .. LETTERS .. "\", at least one: " ..
+        string.format("%q", letters) }
   end
   local at = clean_path(path)
   local given = ""
@@ -1255,11 +1265,11 @@ function rules.allows(p: rules.Policy, path: string, letters: string): boolean, 
     if not given:find(letter, 1, true) then wanting[#wanting + 1] = letter end
   end
   local missing = table.concat(wanting)
-  if missing == "" then return true, "" end
+  if missing == "" then return { ok = true, why = "" } end
   if cut_by ~= nil then
-    return false, "sandbox: the cap of " .. cut_by .. " leaves no " .. missing .. " on " .. at
+    return { ok = false, why = "sandbox: the cap of " .. cut_by .. " leaves no " .. missing .. " on " .. at }
   end
-  return false, "sandbox: no grant gives " .. missing .. " on " .. at
+  return { ok = false, why = "sandbox: no grant gives " .. missing .. " on " .. at }
 end
 
 --- The caps of the merged policy `merged` that a grant above gives more than, each with
