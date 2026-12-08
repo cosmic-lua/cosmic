@@ -758,13 +758,11 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- the other's bind shows it already, at the same place and the same
   -- file ([`shown_by`]): a closure's source beneath a declared directory
   -- of the tree, a `host` path beneath the system's.
-  -- TODO: bind a path given to write inside one given to read at a
-  -- mount point of the sandbox's own (core/sandbox_root.c's build_root: the
-  -- path bound first at a name in its tmpfs, then moved into place), so
-  -- no mount point is the host's dentry: a cache declared beneath a
-  -- `host` directory would meet the same ENOENT were the host to rename
-  -- another over it as a worker starts, which nothing in a run does
-  -- today.
+  -- A cache given to write inside a path given to read is still mounted
+  -- onto the host's dentry there, and would meet the same ENOENT were
+  -- the host to rename another over it as a worker starts, which nothing
+  -- in a run does. Binding it first at a name of the sandbox's own and
+  -- moving it into place would not help: the move locks the same dentry.
   local given_reads: mut {string} = {}
   for _, path in ipairs(reads) do
     local held_by_cache = false
