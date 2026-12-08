@@ -33,20 +33,16 @@ local function fixture_module(module: string): boolean
   return identity.is_driver_fixture((module:gsub("%.", "/")))
 end
 
---- The requirements each test module of the tree declares
---- ([`Test.policy`]'s `requires`), by the module's path, as the working
---- database `build` (`build.db`) holds them: the projection has no
---- declarations. A fixture of the CI driver is left out.
---- @param build the working database
---- @return the names a module declares, for each that declares any
-function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, string
+--- The requirements the test modules `keep` takes declare ([`Test.policy`]'s `requires`), by the module's path, as the
+--- working database `build` holds them.
+local function requirements_of(build: Sqlite.Handle, keep: function(module: string): boolean): {string:{string}}?, string
   local rows, trouble = build:rows(
     "SELECT i.path, t.value FROM test_inputs t JOIN inputs i ON i.source_hash = t.source_hash " ..
       "WHERE t.field = 'requires' ORDER BY i.path, t.ordinal")
   if rows == nil then return nil, "reading the declared requirements: " .. tostring(trouble) end
   local out: mut {string:mut {string}} = {}
   for _, row in ipairs(rows) do
-    if not fixture_module(row:text(1)) then
+    if keep(row:text(1)) then
       local names = out[row:text(1)] or {}
       out[row:text(1)] = names
       local second = row:text(2)
@@ -54,6 +50,27 @@ function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, stri
     end
   end
   return out, ""
+end
+
+--- The requirements each test module of the tree declares
+--- ([`Test.policy`]'s `requires`), by the module's path, as the working
+--- database `build` (`build.db`) holds them: the projection has no
+--- declarations. A fixture of the CI driver is left out
+--- ([`tree_build.fixture_requirements`] has those).
+--- @param build the working database
+--- @return the names a module declares, for each that declares any
+function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, string
+  return requirements_of(build, function(module: string): boolean
+    return not fixture_module(module)
+  end)
+end
+
+--- The requirements each fixture of the CI driver (ci/fixtures/) declares, as [`tree_build.requirements`] reads the
+--- tree's: by the module's path, from the working database `build`.
+--- @param build the working database
+--- @return the names a fixture declares, for each that declares any
+function tree_build.fixture_requirements(build: Sqlite.Handle): {string:{string}}?, string
+  return requirements_of(build, fixture_module)
 end
 
 --- The test modules granted the zig cache (`caches = { "zig" }`) that do not require `pinned_zig`, one finding each,
@@ -204,9 +221,31 @@ function tree_build.legs(root: string): {string:{string}}?, string
   return capabilities.legs, ""
 end
 
--- TODO: hold the requirements ci/fixtures declare to the same check: it
--- reads the tree's declarations, which ci/'s own tests are part of, and
--- the fixtures are projects of their own that the tree does not build.
+--- The requirements of `declared` that no name of `all`, every name a leg promises, meets, one line each, by module.
+local function unpromised(declared: {string:{string}}, all: {string}): {string}
+  local out: mut {string} = {}
+  local modules: mut {string} = {}
+  for module in pairs(declared) do
+    modules[#modules + 1] = module
+  end
+  table.sort(modules)
+  for _, module in ipairs(modules) do
+    for _, name in ipairs(lookup_in(declared, module)) do
+      -- Every system `os:` takes has a leg, where it is present. No leg
+      -- promises one: the release cosmic some legs run refuses a name it
+      -- does not know in COSMIC_TEST_PROMISES.
+      local spec, _ = host_names.parse(name)
+      local os_name = spec ~= nil and spec.base == "os"
+      if not os_name and not host_names.promised(all, name) then
+        out[#out + 1] = string.format("%s requires %s, which no CI leg promises " ..
+            "(ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
+            "nowhere, with no held run to fail for it", module, name)
+      end
+    end
+  end
+  return out
+end
+
 --- What the CI legs' promises ([`legs`]) and the tree's declared
 --- requirements ([`requirements`]) say against each other, one line a
 --- finding: a name a leg promises that the table of
@@ -234,6 +273,36 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
       end
     end
   end
+  for _, line in ipairs(unpromised(declared, all)) do
+    out[#out + 1] = line
+  end
+  return out
+end
+
+--- Whether `text`, a Teal source, names `word` (letters, digits and "_") whole on a line, before any `--` on it. A
+--- `--` inside a string hides what follows it, so a name there is missed, never wrongly found; the lines inside a
+--- block comment (`--[[`) are read as code, and ci/orchestration.tl has none.
+local function named_in_code(text: string, word: string): boolean
+  local pattern = "%f[%w_]" .. word .. "%f[^%w_]"
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    local code = line:gsub("%-%-.*$", "")
+    if code:find(pattern) ~= nil then return true end
+  end
+  return false
+end
+
+--- What the requirements the CI driver's fixtures declare (`declared`, [`tree_build.fixture_requirements`]) say
+--- against what runs them, one line a finding. An `env:` name is set by the driver, not promised by a leg: one that
+--- ci/orchestration.tl (`driver`, its text) names on no line of code is a finding, as the driver never sets it and
+--- the fixture would be n/a on every leg. Every other name is held to the legs' promises as
+--- [`tree_build.promises`] holds a test module's.
+--- @param declared the requirements each fixture declares
+--- @param legs the names each CI leg promises
+--- @param driver the text of ci/orchestration.tl
+--- @return the findings, none when every name is set or promised
+function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:{string}}, driver: string): {string}
+  local out: mut {string} = {}
+  local rest: mut {string:mut {string}} = {}
   local modules: mut {string} = {}
   for module in pairs(declared) do
     modules[#modules + 1] = module
@@ -241,17 +310,29 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
   table.sort(modules)
   for _, module in ipairs(modules) do
     for _, name in ipairs(lookup_in(declared, module)) do
-      -- Every system `os:` takes has a leg, where it is present. No leg
-      -- promises one: the release cosmic some legs run refuses a name it
-      -- does not know in COSMIC_TEST_PROMISES.
-      local spec, _ = host_names.parse(name)
-      local os_name = spec ~= nil and spec.base == "os"
-      if not os_name and not host_names.promised(all, name) then
-        out[#out + 1] = string.format("%s requires %s, which no CI leg promises " ..
-            "(ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
-            "nowhere, with no held run to fail for it", module, name)
+      local variable = name:match("^env:([%w_]+)$")
+      if variable ~= nil then
+        if not named_in_code(driver, variable) then
+          out[#out + 1] = string.format("%s requires %s, which ci/orchestration.tl never sets: the fixture would " ..
+              "be n/a on every leg; set it where the driver runs the fixture, or drop the requirement", module, name)
+        end
+      else
+        local names = rest[module] or {}
+        rest[module] = names
+        names[#names + 1] = name
       end
     end
+  end
+  -- A name a leg promises that the table refuses is told by [`tree_build.promises`], once, and meets nothing here.
+  local all: mut {string} = {}
+  for _, names in pairs(legs) do
+    for _, name in ipairs(names) do
+      local spec, _ = host_names.parse(name)
+      if spec ~= nil then all[#all + 1] = name end
+    end
+  end
+  for _, line in ipairs(unpromised(rest, all)) do
+    out[#out + 1] = line
   end
   return out
 end

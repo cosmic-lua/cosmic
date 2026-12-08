@@ -712,6 +712,27 @@ local function test_a_requirement_no_leg_promises_is_refused()
   assert(#refused == 1 and refused[1]:find("leg linux promises \"nope\", which is refused", 1, true) ~= nil, refused[1])
 end
 
+--- A fixture of the CI driver is held apart: an `env:` name it requires is one ci/orchestration.tl sets on a line of
+--- code (a comment is not one), and any other name is one a leg promises, as a test module's is.
+local function test_a_fixture_requirement_the_driver_never_sets_or_no_leg_promises_is_refused()
+  local legs: {string:{string}} = { ["linux"] = { "sandbox", "landlock:3" } }
+  local driver = "local extra = { COSMIC_FIXTURE_TARGET = target }\n-- COSMIC_FIXTURE_GONE is only a comment\n"
+  local declared: {string:{string}} = {
+    ["ci.fixtures.a_test"] = { "env:COSMIC_FIXTURE_TARGET", "landlock:2" },
+    ["ci.fixtures.b_test"] = { "env:COSMIC_FIXTURE_GONE", "root", "os:linux" },
+  }
+  local found = tree_build.fixture_promises(declared, legs, driver)
+  assert(#found == 2, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("ci.fixtures.b_test requires env:COSMIC_FIXTURE_GONE, which ci/orchestration.tl " ..
+      "never sets", 1, true), found[1])
+  assert(support.nth(found, 2):find("ci.fixtures.b_test requires root, which no CI leg promises", 1, true), found[2])
+  assert(#tree_build.fixture_promises({}, { linux = { "nope" } }, driver) == 0, "a refused promise is told once")
+  local longer = tree_build.fixture_promises({ ["ci.fixtures.c_test"] = { "env:COSMIC_FIXTURE_TARG", "nope" } },
+    { linux = { "nope" } }, driver)
+  assert(#longer == 2, "a longer name set is not the name, and a refused promise meets nothing: " ..
+      table.concat(longer, "\n"))
+end
+
 --- The legs are read out of ci/capabilities.json, and a file
 --- that holds no `legs` of lists of names is refused.
 local function test_the_legs_are_read_from_the_capabilities_file(dir: string)
@@ -737,11 +758,17 @@ local function test_the_declared_requirements_are_read_by_module()
   assert(db:exec("INSERT INTO inputs VALUES ('m.a_test', 'h1'), ('m.b_test', 'h2')"))
   assert(db:exec("INSERT INTO test_inputs VALUES ('h1', 1, 'line', '3'), ('h1', 2, 'requires', 'nest'), " ..
       "('h1', 3, 'requires', 'proc'), ('h2', 1, 'host', '/proc')"))
+  assert(db:exec("INSERT INTO inputs VALUES ('ci.fixtures.f_test', 'h3')"))
+  assert(db:exec("INSERT INTO test_inputs VALUES ('h3', 1, 'requires', 'env:COSMIC_FIXTURE_ROOT')"))
   local found = assert(tree_build.requirements(db))
   local needs = found["m.a_test"]
   assert(needs, "m.a_test has requirements")
   assert(#needs == 2 and needs[1] == "nest" and needs[2] == "proc")
-  assert(found["m.b_test"] == nil)
+  assert(found["m.b_test"] == nil and found["ci.fixtures.f_test"] == nil)
+  local fixtures = assert(tree_build.fixture_requirements(db))
+  local declared_by = fixtures["ci.fixtures.f_test"]
+  assert(declared_by ~= nil and #declared_by == 1 and declared_by[1] == "env:COSMIC_FIXTURE_ROOT" and
+      fixtures["m.a_test"] == nil)
   local _, _ = db:close()
 end
 
