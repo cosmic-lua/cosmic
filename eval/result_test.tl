@@ -4,7 +4,6 @@
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Result = require("eval.result")
-local Fake = require("cosmic.fake")
 
 local function line(value: {string: Json.Value}): string
   return (assert(Json.encode(value)))
@@ -113,14 +112,17 @@ local function test_the_encoding_is_json_in_the_readmes_order()
   assert(clean:find('"contamination": []', 1, true), "nothing flagged is an empty list, not {}")
 end
 
---- git is found on the PATH given, not run as a bare name, which
---- Child.run would not search for.
-local function test_the_harness_commit_comes_from_the_git_on_the_path(dir: string)
-  local probe = assert(Fake.build(dir .. "/fake", Fake.REPLY))
-  assert(Fs.mkdirs(dir .. "/bin"))
-  assert(Fake.reply(probe, dir .. "/bin/git", { ["*"] = { stdout = "0123456789abcdef0123456789abcdef01234567\n" } }))
-  assert(Result.git_head("/anywhere", dir .. "/bin") == "0123456789abcdef0123456789abcdef01234567")
-  assert(Result.git_head("/anywhere", dir .. "/nowhere") == nil)
+--- The harness commit is HEAD, read by cosmic.git with no git process;
+--- nil for a branch with no commit yet.
+local function test_the_harness_commit_is_read_without_git(dir: string)
+  local oid = "0123456789abcdef0123456789abcdef01234567"
+  assert(Fs.mkdirs(dir .. "/repo/.git/objects"))
+  assert(Fs.mkdirs(dir .. "/repo/.git/refs/heads"))
+  assert(Fs.write(dir .. "/repo/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/repo/.git/config", "[core]\n\trepositoryformatversion = 0\n"))
+  assert(Result.git_head(dir .. "/repo") == nil)
+  assert(Fs.write(dir .. "/repo/.git/refs/heads/main", oid .. "\n"))
+  assert(Result.git_head(dir .. "/repo") == oid)
 end
 
 local function test_a_null_in_a_transcript_list_is_kept_not_dropped()
