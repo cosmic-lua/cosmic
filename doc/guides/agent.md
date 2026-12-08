@@ -609,8 +609,13 @@ written before it is shown.
   commands on standard input and events on standard output.
 - `cosmic agent serve` runs one session, as `rpc` does, and shows it as
   a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
-  with a secret token; open it once and the browser keeps a cookie. The
-  page sends prompts, steers and stops a turn. Close the page and the
+  with a secret token; open it once and the browser keeps a cookie. A
+  restart of `serve` on the same port keeps the sign-in, so an
+  installed page opens without the URL. Its secret is a file in the
+  agent's data directory, `serve-<port>.sid` (under
+  `$XDG_DATA_HOME/cosmic/agent`, else `~/.local/share/cosmic/agent`):
+  remove it and start `serve` again to sign every browser out. With a
+  `--bind` past the loopback the sign-in is not kept. The page sends prompts, steers and stops a turn. Close the page and the
   session goes on; reopen it and the page shows what happened.
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
@@ -627,7 +632,7 @@ much the same.
 1. Make a volume that holds all the container keeps: a Linux cosmic at
    `/work/bin/cosmic`, the checkout the agent works in at
    `/work/cosmic`, and a home for the session at `/work/home`. The home
-   holds the data directory (sessions and sign-in) and the key, in
+   holds the data directory (sessions) and the key, in
    `/work/home/.config/anthropic/key` (mode 0600).
 2. Put this script in the volume as `/work/entrypoint.sh`. It makes an
    unprivileged user, and runs `serve` as that user with no
@@ -663,7 +668,8 @@ container run -d --name cosmic-agent -c 2 -m 3G \
 
 `--bind 0.0.0.0` is needed because a published port reaches the
 container's own address, not its loopback. `serve` says so when it
-starts: any machine that reaches the port may try the token. Thus the
+starts: any machine that reaches the port may try the token, and the
+sign-in is not kept past a restart. Thus the
 `-p` line names `127.0.0.1`. The container's own address is still
 reached from its network (the Mac, other containers and VMs), and
 there the token is the only guard.

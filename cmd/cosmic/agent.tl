@@ -104,6 +104,7 @@ local sys = require("cosmic.sys")
 local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
 local Json = require("cosmic.json")
+local Net = require("cosmic.net")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
 local Poll = require("cosmic.poll")
@@ -1421,7 +1422,31 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       command[#command + 1] = word
     end
   end
-  return require("cmd.cosmic.agent_serve").main(command, port, r.complain, nil, bind)
+  -- The sign-in is kept in the agent's data directory, so a browser (an installed app) stays signed in past a restart;
+  -- not for an address past the loopback, where the cookie may cross a network in clear text.
+  local Serve = require("cmd.cosmic.agent_serve")
+  local sid: string? = nil
+  local kept_here = bind == nil or Net.is_loopback(bind)
+  local dir, dir_why = Fs.data_dir("cosmic", { environment = r.environment })
+  if not kept_here then
+    dir = nil
+  elseif dir ~= nil then
+    dir = dir .. "/agent"
+    local made, made_why = Fs.mkdirs(dir, 0x1c0)
+    if not made then dir, dir_why = nil, made_why end
+  end
+  if dir == nil then
+    r.complain("serve: the sign-in is not kept past this run: " .. (if kept_here then tostring(dir_why) else
+      "the cookie of an address past the loopback may cross a network in clear text" end))
+  else
+    local kept, kept_why = Serve.kept_sid(dir, port)
+    if kept == nil then
+      r.complain("serve: the sign-in: " .. tostring(kept_why))
+      return bare.refused
+    end
+    sid = kept
+  end
+  return Serve.main({ command = command, port = port, say = r.complain, host = bind, sid = sid })
 end
 
 --- `path` by its real name, where only some of it is there: its nearest

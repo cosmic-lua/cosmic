@@ -19,6 +19,7 @@ local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
 local Csp = require("cosmic.web.csp")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Json = require("cosmic.json")
@@ -27,6 +28,7 @@ local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
@@ -43,6 +45,25 @@ local record Serve
     send: function(line: string): boolean, string
     --- The port the page is served at, which its Origin names.
     port: integer
+    --- The secret the sign-in cookie holds: a new one where nil, which a restart does not keep. [`Serve.kept_sid`]
+    --- keeps one past a restart.
+    sid?: string
+  end
+
+  --- How [`Serve.main`] runs a session.
+  record Run
+    --- The session's command line: `cosmic agent rpc ...`.
+    command: {string}
+    --- The port the page is served at.
+    port: integer
+    --- Writes a line to the person.
+    say: function(line: string)
+    --- How long the session may take to write its first line (START_NS where nil).
+    start_ns?: integer
+    --- The numeric address it listens at: 127.0.0.1 where nil.
+    host?: string
+    --- The sign-in cookie's secret, as [`Serve.Options`] `sid`.
+    sid?: string
   end
 
   --- A built page.
@@ -69,14 +90,21 @@ local record Serve
   --- How long the session may take to write its first line before serve refuses it, where `main` is given no other.
   START_NS: integer
 
+  --- How long a browser keeps the sign-in cookie: 400 days, the most browsers take.
+  COOKIE_SECONDS: integer
+
   build: function(options: Serve.Options): Serve.Built
-  --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` of `host` (127.0.0.1 where nil) until
-  --- it ends or a signal comes. `say` writes a line to the person. The session has `start_ns` (START_NS) to write its
-  --- first line, before which no URL is printed. A `host` that is not the loopback is said, since any machine that
-  --- reaches it may try the token: it is for a container whose port is published to the host's loopback. The URL
-  --- printed, and the Host and Origin the page takes, stay 127.0.0.1 and `port`.
-  main: function(command: {string}, port: integer, say: function(line: string), start_ns?: integer,
-                 host?: string): integer
+  --- The sign-in secret of the server at `port`, kept in `dir` (the agent's data directory) as `serve-<port>.sid`,
+  --- so a browser signed in before a restart stays signed in: read where it is there, else made (0600). A link, a
+  --- file that group or others may read, or one that holds no secret this made, is refused. Removing the file and
+  --- starting serve again signs every browser out: a running serve holds the secret it read.
+  kept_sid: function(dir: string, port: integer): (string) | (nil, Failure)
+  --- Runs `run.command` (`cosmic agent rpc ...`) and serves its session at `run.port` of `run.host` until it ends or a
+  --- signal comes. The session has `run.start_ns` to write its first line, before which no URL is printed. A host
+  --- that is not the loopback is said, since any machine that reaches it may try the token: it is for a container
+  --- whose port is published to the host's loopback. The URL printed, and the Host and Origin the page takes, stay
+  --- 127.0.0.1 and the port.
+  main: function(run: Serve.Run): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
@@ -85,6 +113,7 @@ Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
 Serve.START_NS = 60 * 1000 * 1000 * 1000
+Serve.COOKIE_SECONDS = 400 * 24 * 60 * 60
 
 local INDEX <const> = [==[<!doctype html>
 <html lang="en">
@@ -281,9 +310,40 @@ local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
 end
 
+function Serve.kept_sid(dir: string, port: integer): (string) | (nil, Failure)
+  local path = dir .. "/serve-" .. tostring(port) .. ".sid"
+  local function remove_it(why: string): (nil, Failure)
+    return nil, Failure.new(why .. "; remove it, and serve makes a new one, which signs every browser out", path)
+  end
+  for _ = 1, 2 do
+    -- Looked at with no link followed: a link here is refused, never read through.
+    local st, stat_trouble, stat_errno = sys.lstat(path)
+    if st == nil and stat_errno ~= sys.ENOENT then
+      return nil, Failure.of_errno(stat_errno, stat_trouble, path)
+    end
+    if st == nil then
+      local made = random_text()
+      local wrote, why = Fs.write_new(path, made, 0x180)
+      if wrote then return made end
+      -- Another serve on the port made it first: read that one.
+      if why.errno ~= sys.EEXIST then return nil, why end
+    else
+      if st.kind ~= "file" then return remove_it("not a file (a link is refused)") end
+      if st.mode & 0x3f ~= 0 then return remove_it("group or others may read it") end
+      if st.uid ~= sys.getuid() then return remove_it("another user owns it") end
+      local text, why = Fs.read(path, 256)
+      if text == nil then return nil, why end
+      local secret = text:match("^([%w_-]+)%s*$")
+      if secret == nil or #secret ~= 32 then return remove_it("it holds no secret serve made") end
+      return secret
+    end
+  end
+  return nil, Failure.new("it went away as it was read", path)
+end
+
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
-  local sid = random_text()
+  local sid = options.sid or random_text()
   -- Cookies of a host do not part by port, so the port names this server's cookie:
   -- two servers on one machine keep apart, and one does not take the other's sid.
   local cookie = "agent_serve_" .. tostring(options.port)
@@ -341,7 +401,8 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
       end
       local res = Web.redirect("/")
-      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, same_site = "Strict", path = "/" })
+      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, same_site = "Strict", path = "/",
+        max_age = Serve.COOKIE_SECONDS })
       if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
       return res
     end),
@@ -432,10 +493,10 @@ function Serve.build(options: Serve.Options): Serve.Built
 end
 
 --- A new random text, which only this process knows: the token of the URL.
-function Serve.main(command: {string}, port: integer, say: function(line: string), start_ns?: integer,
-                    host?: string): integer
-  local start = start_ns or Serve.START_NS
-  local at = host or "127.0.0.1"
+function Serve.main(run: Serve.Run): integer
+  local command, port, say = run.command, run.port, run.say
+  local start = run.start_ns or Serve.START_NS
+  local at = run.host or "127.0.0.1"
   if not Net.is_loopback(at) then
     say("serve: listening at " .. at .. ", not the loopback: any machine that reaches this address (a container's " ..
         "is reached from its network) may try the token; publish the port to the host's loopback, the same number " ..
@@ -485,6 +546,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local built = Serve.build{
     token = token,
     port = port,
+    sid = run.sid,
     send = function(line: string): boolean, string
       if over then return false, "its process ended" end
       local ok, trouble = stdin:write(line .. "\n")

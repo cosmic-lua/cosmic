@@ -40,7 +40,11 @@
 ---   event, with `"warm": true`.
 --- - `serve` runs one session, as `rpc` does, and shows it as a web page on
 ---   this machine (`--port`, default 8765). It prints a URL with a secret
----   token: open it once, and the browser keeps a cookie. The page sends
+---   token: open it once, and the browser keeps a cookie, which a restart
+---   of serve on the same port still takes (its secret is kept in the
+---   agent's data directory, `agent/serve-<port>.sid`, but not with a
+---   `--bind` past the loopback; remove that file and start serve again
+---   to sign every browser out). The page sends
 ---   prompts, steers and stops a turn. The server holds no key and runs no
 ---   tool; the session behind it does, held to the sandbox as every
 ---   session is. Close the page and the session goes on; reopen it and the

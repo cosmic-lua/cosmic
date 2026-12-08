@@ -1,6 +1,7 @@
 --- The page of `cosmic agent serve` ([`cmd.cosmic.agent_serve`]): who may open it,
 --- what a command must come with, and what a page that loads late is given.
 
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Serve = require("cmd.cosmic.agent_serve")
 local Stream = require("cosmic.stream")
@@ -79,6 +80,8 @@ local function test_the_token_gives_a_strict_cookie_and_the_page()
     local login = get(client, "/login", { query = { token = TOKEN } })
     local cookie = login.headers["set-cookie"] or ""
     assert(cookie:find("HttpOnly", 1, true) ~= nil and cookie:find("SameSite=Strict", 1, true) ~= nil, cookie)
+    -- Kept by the browser, so an installed app stays signed in past a restart of the browser.
+    assert(cookie:find("Max-Age=" .. tostring(Serve.COOKIE_SECONDS), 1, true) ~= nil, cookie)
     local page = get(client, "/")
     assert(page.status == 200 and page.body:find("/app.js", 1, true) ~= nil)
     local policy = page.headers["content-security-policy"] or ""
@@ -219,6 +222,42 @@ local function test_the_end_of_the_session_reaches_the_page_once()
   end)
 end
 
+--- The sign-in secret is kept per port, so a server started again takes the cookie a browser kept; a file that others
+--- may read, or that holds no secret serve made, is refused and says to remove it.
+local function test_the_sign_in_is_kept_past_a_restart(tmp: string)
+  local first = assert(Serve.kept_sid(tmp, 8765))
+  assert(#first == 32 and assert(Fs.stat(tmp .. "/serve-8765.sid")).mode & 0x1ff == 0x180)
+  assert(Serve.kept_sid(tmp, 8765) == first)
+  assert(Serve.kept_sid(tmp, 8766) ~= first)
+  -- A browser signed in to the first server is signed in to the next one with the same secret.
+  local function built(): Serve.Built
+    return Serve.build{ token = TOKEN, port = 8765, sid = first, send = function(_: string): boolean, string
+      return true, ""
+    end }
+  end
+  local cookie = ""
+  Web.with_client(built().app, function(client: Web.TestClient)
+    local login = get(client, "/login", { query = { token = TOKEN } })
+    cookie = (login.headers["set-cookie"] or ""):match("^([^;]+)") or ""
+  end)
+  Web.with_client(built().app, function(client: Web.TestClient)
+    assert(get(client, "/", { headers = { cookie = cookie } }).status == 200, cookie)
+  end)
+  assert(Fs.chmod(tmp .. "/serve-8765.sid", 0x1a0))
+  local got, why = Serve.kept_sid(tmp, 8765)
+  assert(got == nil and tostring(why):find("group or others may read it; remove it, and serve makes a new one", 1,
+    true) ~= nil, tostring(why))
+  -- A secret kept with a line end (written by hand) is read; a link is refused, never read through.
+  assert(Fs.write(tmp .. "/serve-8768.sid", first .. "\n", 0x180))
+  assert(Serve.kept_sid(tmp, 8768) == first)
+  assert(Fs.symlink(tmp .. "/serve-8768.sid", tmp .. "/serve-8769.sid"))
+  got, why = Serve.kept_sid(tmp, 8769)
+  assert(got == nil and tostring(why):find("not a file (a link is refused)", 1, true) ~= nil, tostring(why))
+  assert(Fs.write(tmp .. "/serve-8767.sid", "short", 0x180))
+  got, why = Serve.kept_sid(tmp, 8767)
+  assert(got == nil and tostring(why):find("it holds no secret serve made", 1, true) ~= nil, tostring(why))
+end
+
 local function test_the_cookie_is_named_by_the_port()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
@@ -261,8 +300,8 @@ end
 --- serve prints no login URL and exits with the session's code.
 local function test_a_session_that_does_not_start_is_refused_before_the_url()
   local said: mut {string} = {}
-  local code = Serve.main({ "/bin/sh", "-c", "echo 'cosmic: agent: the session sandbox: no' >&2; exit 2" }, 0,
-    function(line: string) said[#said + 1] = line end)
+  local code = Serve.main({ command = { "/bin/sh", "-c", "echo 'cosmic: agent: the session sandbox: no' >&2; exit 2" },
+    port = 0, say = function(line: string) said[#said + 1] = line end })
   local text = table.concat(said, "\n")
   assert(code == 2 and text:find("/login", 1, true) == nil, text)
   assert(text:find("serve: the session did not start: the rpc process ended, code 2; no page is served", 1, true) ~= nil,
@@ -275,15 +314,15 @@ local function test_an_address_past_the_loopback_is_said()
   local said: mut {string} = {}
   local function say(line: string) said[#said + 1] = line end
   local refused = { "/bin/sh", "-c", "exit 2" }
-  assert(Serve.main(refused, 8765, say, nil, "0.0.0.0") == 2)
+  assert(Serve.main({ command = refused, port = 8765, say = say, host = "0.0.0.0" }) == 2)
   local text = table.concat(said, "\n")
   assert(text:find("serve: listening at 0.0.0.0, not the loopback: any machine that reaches this address", 1, true) ~=
       nil and text:find("(container run -p 127.0.0.1:8765:8765)", 1, true) ~= nil, text)
   said = {}
-  assert(Serve.main(refused, 8765, say, nil, "::") == 2)
+  assert(Serve.main({ command = refused, port = 8765, say = say, host = "::" }) == 2)
   assert(table.concat(said, "\n"):find("listening at ::, not the loopback", 1, true) ~= nil, table.concat(said, "\n"))
   said = {}
-  assert(Serve.main(refused, 8765, say, nil, "127.0.0.2") == 2)
+  assert(Serve.main({ command = refused, port = 8765, say = say, host = "127.0.0.2" }) == 2)
   text = table.concat(said, "\n")
   assert(text:find("not the loopback", 1, true) == nil, text)
 end
@@ -291,9 +330,9 @@ end
 --- A session that writes no first line in time is ended, and no URL is printed.
 local function test_a_session_silent_past_its_start_is_ended_before_the_url()
   local said: mut {string} = {}
-  local code = Serve.main({ "/bin/sh", "-c", "sleep 30" }, 0, function(line: string)
+  local code = Serve.main({ command = { "/bin/sh", "-c", "sleep 30" }, port = 0, say = function(line: string)
     said[#said + 1] = line
-  end, 1000 * 1000 * 1000)
+  end, start_ns = 1000 * 1000 * 1000 })
   local text = table.concat(said, "\n")
   assert(code ~= 0 and text:find("/login", 1, true) == nil, text)
   assert(text:find("serve: the session did not start: it wrote no line in 1 second; ", 1, true) ~= nil, text)
