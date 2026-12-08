@@ -2812,6 +2812,235 @@ local function tmpdir_kept(chosen?: string): boolean
   return chosen:find("//", 1, true) == nil and chosen:sub(-1) ~= "/"
 end
 
+--- What [`held_to`] starts a relaunch `given` from under `nest` (`nest`
+--- true): `given` as it is elsewhere.
+--- A core on a database is started with no descriptor, so `nest` may
+--- run it: the root binds the core and the database read-only (no `w`,
+--- no `c`), and once the child makes a user namespace of its own the
+--- kernel locks those binds (MNT_LOCK_READONLY, MNT_LOCKED). The
+--- database is bound from the descriptor the start would have handed
+--- (this process's own, on a relaunch of a core on a database), or one
+--- opened here ([`Hold.database_fd`]), never from the path again: what
+--- the child opens there is the file this process holds, and hashed.
+--- A portable artifact hands its artifact and core as descriptors, which
+--- [`nest_descriptors`] must refuse: a file open for reading alone may be
+--- opened again for writing through /proc/self/fd where its owner may.
+--- Under `nest` it is handed none, and its startup opens the artifact by
+--- its path and the core by itself (core/startup.c's [`by_path`]), in the
+--- root, which binds both read-only and locks the binds as a database's.
+--- `bound` is the database's descriptor, and `merged` is `policy` with the
+--- grant of an artifact opened by its path. Nil and why where it cannot.
+local record NestRelaunch
+  found: Proc.Relaunch?
+  bound: integer?
+  merged: Rules.Policy
+end
+
+local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules.Policy): NestRelaunch?, string
+  local database_bound: integer? = nil
+  local found, merged = given, policy
+  if found ~= nil and nest and found.argv[2] == "--database" then
+    local stripped, handed = without_database_fd(found)
+    found = stripped
+    local bound_at = assert(found.argv[3], "a database start names its database")
+    if handed == nil then
+      local opened, open_trouble = Hold.database_fd(bound_at)
+      if opened == nil then return nil, "sandbox: database " .. bound_at .. ": " .. open_trouble end
+      handed = opened
+    end
+    database_bound = handed
+  elseif found ~= nil and nest and next(found.fds) ~= nil then
+    found = by_path(found)
+    -- It opens its artifact itself, which the root then must hold. This
+    -- comes before the core's grant, which is told apart from the
+    -- policy's by its own table.
+    local named_artifact = found.argv[3]
+    if found.argv[2] ~= "--artifact" or named_artifact == nil then
+      return nil, "sandbox: this program's relaunch names no artifact to open by its path"
+    end
+    -- The launcher names it as it was run (`$PWD/$0`, which may hold `..`
+    -- or a link); the root binds the real path, which is what it opens.
+    local artifact, artifact_trouble = sys.realpath(named_artifact)
+    if artifact == nil then
+      return nil, "sandbox: " .. named_artifact .. ": " .. artifact_trouble
+    end
+    local words: mut {string} = {}
+    for i, word in ipairs(found.argv) do
+      words[#words + 1] = if i == 3 then artifact else word end
+    end
+    found = { argv = words, env = found.env, fds = found.fds, cwd = found.cwd }
+    local widened, widen_trouble = Rules.union(merged, { grants = { { path = artifact, letters = "r" } } })
+    if widened == nil then return nil, "sandbox: " .. tostring(widen_trouble) end
+    merged = widened
+  end
+  return { found = found, bound = database_bound, merged = merged }, ""
+end
+
+--- The program [`held_to`] runs for `argv`, or the relaunch's core where
+--- `relaunch` is given. A bare name is found on this process's PATH and run by its real path,
+--- so what is granted is what runs; a name with a slash is run as
+--- written (a virtual environment's interpreter link keeps its
+--- prefix), and its grants are the real path's, which is what the
+--- kernel opens. Under `isolate` file it is run as written where the
+--- root shows the same file there ([`root_shows`]), else by its real
+--- path.
+--- `link_name` and `link_real` are a name with a slash and the real path
+--- it reaches, where they differ under `isolate` file. Nil and why where
+--- it cannot be found.
+local record Program
+  path: string
+  link_name: string?
+  link_real: string
+end
+
+local function program_of(argv: {string}, relaunch: Proc.Relaunch?, file: boolean, base?: string): Program?, string
+  local path = assert(argv[1], "a start names a program")
+  local link_name, link_real: string?, string = nil, ""
+  if relaunch ~= nil then
+    path = assert(relaunch.argv[1], "a relaunch leads with its core")
+  elseif not path:find("/", 1, true) then
+    local real, find_trouble = found_program(path)
+    if real == nil then return nil, find_trouble end
+    path = real
+  elseif file then
+    local written = named(path, (assert(base, "isolate file starts in a directory")))
+    local real, real_trouble = sys.realpath(written)
+    if real == nil then return nil, path .. ": " .. real_trouble end
+    if real ~= written then link_name, link_real = written, real end
+    path = real
+  end
+  return { path = path, link_name = link_name, link_real = link_real }, ""
+end
+
+--- The root [`held_to`] builds under `isolate` file, binding the database
+--- from `database_bound` where it is given: nil and "" with no `isolate`
+--- file, nil and why where the root cannot hold what `merged` grants.
+local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: boolean}, nest: boolean,
+                         tmp_exec: boolean, file: boolean, database_bound: integer?,
+                         relaunch: Proc.Relaunch?): raw_process.Unveil?, string
+  if not file then
+    -- [`unmet`] refuses `nest` without `isolate` file, which alone holds a nested child.
+    assert(not nest, "nest needs isolate file")
+    return nil, ""
+  end
+  local here = assert(base, "isolate file starts in a directory")
+  if isolated_unix(merged) then
+    local unheld = unix_unheld(merged, here, nest)
+    if unheld ~= "" then return nil, "sandbox: " .. unheld end
+  end
+  if nest then
+    local unheld = nest_unheld(merged, here)
+    if unheld ~= "" then return nil, "sandbox: " .. unheld end
+  end
+  local held: {string:integer}? = nil
+  if database_bound ~= nil and relaunch ~= nil then
+    held = { [assert(relaunch.argv[3])] = database_bound }
+  end
+  local made, root_trouble = root_of(merged, here, idmap, nest, tmp_exec, held)
+  if made == nil then return nil, "sandbox: " .. root_trouble end
+  -- The hash below is of that descriptor, so the root must bind from it.
+  if database_bound ~= nil then
+    local from_it = false
+    for _, bind in ipairs(made.binds or {}) do
+      if bind.fd == database_bound then from_it = true end
+    end
+    if not from_it then
+      local named_db = if relaunch ~= nil then relaunch.argv[3] else nil end
+      return nil, "sandbox: the database " .. tostring(named_db) .. " is not bound " ..
+        "from the descriptor it was checked through: grant it at its own real path, with no " ..
+        "`from`, and not idmapped"
+    end
+  end
+  return made, ""
+end
+
+--- The grants spawn holds [`held_to`]'s child to, and the layer its core
+--- holds itself to at boot, of `merged`, with whether any grants `u`.
+--- A cosmic child's core holds itself at boot to the grants without its
+--- own `rx`, so a policy with no `x` runs no program, the core included.
+--- Under `isolate` file the layer names each grant where the root binds
+--- it: a grant with `from` at its `path`, from the directory the program
+--- starts in, and one without at the real path of that name, where the
+--- root places it (a link at the name may be missing). It holds
+--- what the root makes of its own beside them: its /proc to read and the
+--- /tmp of `tmp`, as the first ruleset does (core/sandbox_root.c's
+--- `own_rules`). Under `nest` no ruleset holds the child.
+local function grants_of(merged: Rules.Policy, base?: string, file: boolean, core_grant: Rules.Path?,
+                         reruns: boolean, relaunch: Proc.Relaunch?,
+                         root: raw_process.Unveil?): mut {raw_process.Grant}, mut {raw_process.Grant}, boolean
+  local grants: mut {raw_process.Grant} = {}
+  local layer: mut {raw_process.Grant} = {}
+  local unix = false
+  local within = if file then assert(base, "isolate file starts in a directory") else "" end
+  for _, grant in ipairs(Rules.paths(merged)) do
+    local at = grant.from or grant.path
+    if base ~= nil and at:sub(1, 1) ~= "/" then at = base .. "/" .. at end
+    grants[#grants + 1] = { path = at, access = grant.letters }
+    if grant ~= core_grant or reruns then
+      if file then
+        local name = named(grant.path, within)
+        local placed: string = name
+        if grant.from == nil then
+          local real, _ = sys.realpath(name)
+          placed = real or name
+        end
+        layer[#layer + 1] = { path = placed, access = grant.letters }
+      else
+        -- The child reads each path from where it starts, so it is handed
+        -- the real one, not one relative to this process's directory.
+        local real, _ = sys.realpath(at)
+        layer[#layer + 1] = { path = real or at, access = grant.letters }
+      end
+    end
+    if lettered(grant.letters, "u") then unix = true end
+  end
+  -- A root caller's child runs a copy of the core ([`Hold.relaunch_of`]), and
+  -- runs that copy again where it runs this program: a grant of `x` on
+  -- this process's own core is a grant of the copy the child runs.
+  if relaunch ~= nil then
+    local copy = assert(relaunch.argv[1], "a relaunch leads with its core")
+    local copies, _ = copies_granted_core(copy, Rules.paths(merged), core_grant, base)
+    if copies then
+      layer[#layer + 1] = { path = copy, access = "rx" }
+    end
+  end
+  if root ~= nil then
+    for _, read in ipairs(root.reads) do
+      if read == "/proc" then layer[#layer + 1] = { path = "/proc", access = "r" } end
+    end
+    if root.tmp ~= nil then
+      layer[#layer + 1] = { path = "/tmp", access = if root.tmp_exec == true then "rwxc" else "rwc" end }
+    end
+  end
+  return grants, layer, unix
+end
+
+--- What spawn is handed, counted once every path the start adds is in:
+--- its core's, a database's, the program's start files, the directory
+--- `tmp` makes, and under `isolate` file the root's own /proc. A start
+--- past the most is refused here, with the count, and not raised inside
+--- spawn ("too many grants", "too many unveiled paths").
+--- "" where [`held_to`]'s start is within it; `boots` says whether the
+--- child's core is sent `layer`.
+local function count_refused(merged: Rules.Policy, nest: boolean, file: boolean, boots: boolean,
+                             grants: {raw_process.Grant}, layer: {raw_process.Grant},
+                             root: raw_process.Unveil?): string
+  local made_tmp = if setup_of(merged).tmp == true and not file then 1 else 0 end
+  local handed = (if nest then 0 else #grants end) + made_tmp
+  local laid = if boots then #layer + made_tmp else 0 end
+  -- A root's reads, writes and binds are one list of spawn's (core/spawn.c `read_unveil`).
+  local unveiled = 0
+  if root ~= nil then unveiled = #root.reads + #(root.writes or {}) + #(root.binds or {}) end
+  local most_held = math.max(handed, laid, unveiled)
+  if most_held > MAX_GRANTS then
+    return "sandbox: grants: with the paths the start adds (the program's start files, its core, a " ..
+      "database and " .. (if file then "the sandbox's /proc" else "tmp's directory" end) .. ", where it has " ..
+      "them), the start holds " .. tostring(most_held) .. ", past the most a start takes, " .. tostring(MAX_GRANTS) ..
+      "; grant a directory above them instead"
+  end
+  return ""
+end
+
 --- Makes a policy's start: merges it, refuses what is not yet available
 --- and a program its grants do not let start, then builds the
 --- environment, the limits, what isolates it and, for `tmp`, the
@@ -2867,82 +3096,19 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local database: string = named_database and named_database.path -- checked: nil_not_allowed
   local found, relaunch_trouble = core_of(argv, opts, merged, user, base, Rules.paths(merged))
   if found == nil and relaunch_trouble ~= "" then return nil, relaunch_trouble end
-  -- A core on a database is started with no descriptor, so `nest` may
-  -- run it: the root binds the core and the database read-only (no `w`,
-  -- no `c`), and once the child makes a user namespace of its own the
-  -- kernel locks those binds (MNT_LOCK_READONLY, MNT_LOCKED). The
-  -- database is bound from the descriptor the start would have handed
-  -- (this process's own, on a relaunch of a core on a database), or one
-  -- opened here ([`Hold.database_fd`]), never from the path again: what
-  -- the child opens there is the file this process holds, and hashed.
-  -- A portable artifact hands its artifact and core as descriptors, which
-  -- [`nest_descriptors`] must refuse: a file open for reading alone may be
-  -- opened again for writing through /proc/self/fd where its owner may.
-  -- Under `nest` it is handed none, and its startup opens the artifact by
-  -- its path and the core by itself (core/startup.c's [`by_path`]), in the
-  -- root, which binds both read-only and locks the binds as a database's.
-  local database_bound: integer? = nil
-  if found ~= nil and nest and found.argv[2] == "--database" then
-    local stripped, handed = without_database_fd(found)
-    found = stripped
-    local bound_at = assert(found.argv[3], "a database start names its database")
-    if handed == nil then
-      local opened, open_trouble = Hold.database_fd(bound_at)
-      if opened == nil then return nil, "sandbox: database " .. bound_at .. ": " .. open_trouble end
-      handed = opened
-    end
-    database_bound = handed
-  elseif found ~= nil and nest and next(found.fds) ~= nil then
-    found = by_path(found)
-    -- It opens its artifact itself, which the root then must hold. This
-    -- comes before the core's grant, which is told apart from the
-    -- policy's by its own table.
-    local named_artifact = found.argv[3]
-    if found.argv[2] ~= "--artifact" or named_artifact == nil then
-      return nil, "sandbox: this program's relaunch names no artifact to open by its path"
-    end
-    -- The launcher names it as it was run (`$PWD/$0`, which may hold `..`
-    -- or a link); the root binds the real path, which is what it opens.
-    local artifact, artifact_trouble = sys.realpath(named_artifact)
-    if artifact == nil then
-      return nil, "sandbox: " .. named_artifact .. ": " .. artifact_trouble
-    end
-    local words: mut {string} = {}
-    for i, word in ipairs(found.argv) do
-      words[#words + 1] = if i == 3 then artifact else word end
-    end
-    found = { argv = words, env = found.env, fds = found.fds, cwd = found.cwd }
-    local widened, widen_trouble = Rules.union(merged, { grants = { { path = artifact, letters = "r" } } })
-    if widened == nil then return nil, "sandbox: " .. tostring(widen_trouble) end
-    merged = widened
-  end
+  local nested, nest_trouble = nest_relaunch(found, nest, merged)
+  if nested == nil then return nil, nest_trouble end
+  found, merged = nested.found, nested.merged
+  local database_bound = nested.bound
   local core_grant: Rules.Path?
   if found ~= nil then
     relaunch = found
     core_grant = granting_relaunch(merged, assert(found.argv[1], "a relaunch leads with its core"), found)
   end
-  -- A bare name is found on this process's PATH and run by its real path,
-  -- so what is granted is what runs; a name with a slash is run as written
-  -- (a virtual environment's interpreter link keeps its prefix), and its
-  -- grants are the real path's, which is what the kernel opens. Under
-  -- `isolate` file it is run as written where the root shows the same
-  -- file there ([`root_shows`]), else by its real path.
-  local path = argv[1]
-  local link_name, link_real: string?, string = nil, ""
-  if relaunch ~= nil then
-    path = relaunch.argv[1]
-  elseif not path:find("/", 1, true) then -- checked: nil_not_allowed
-    local real, find_trouble = found_program(path) -- checked: nil_not_allowed
-    if real == nil then return nil, find_trouble end
-    path = real
-  elseif file then
-    local real, real_trouble = sys.realpath(named(path, base)) -- checked: nil_not_allowed
-    if real == nil then return nil, path .. ": " .. real_trouble end -- checked: nil_not_allowed
-    local written = named(assert(path, "a start names a program"), base)
-    if real ~= written then link_name, link_real = written, real end
-    path = real
-  end
-  local files, loader_trouble = Rules.loaders(path, base) -- checked: nil_not_allowed
+  local program, program_trouble = program_of(argv, relaunch, file, base)
+  if program == nil then return nil, program_trouble end
+  local path, link_name, link_real = program.path, program.link_name, program.link_real
+  local files, loader_trouble = Rules.loaders(path, base)
   if files == nil then return nil, tostring(loader_trouble) end
   -- What the program needs to start is the starter's need, not a right
   -- of the program's: the start grants a host program and each
@@ -3010,37 +3176,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       drop = user
     end
   end
-  local root: raw_process.Unveil?
-  if file and isolated_unix(merged) then
-    local unheld = unix_unheld(merged, base, nest)
-    if unheld ~= "" then return nil, "sandbox: " .. unheld end
-  end
-  if nest then
-    local unheld = nest_unheld(merged, base)
-    if unheld ~= "" then return nil, "sandbox: " .. unheld end
-  end
-  if file then
-    local held: {string:integer}? = nil
-    if database_bound ~= nil and relaunch ~= nil then
-      held = { [assert(relaunch.argv[3])] = database_bound }
-    end
-    local made, root_trouble = root_of(merged, base, idmap, nest, tmp_exec, held)
-    if made == nil then return nil, "sandbox: " .. root_trouble end
-    -- The hash below is of that descriptor, so the root must bind from it.
-    if database_bound ~= nil then
-      local from_it = false
-      for _, bind in ipairs(made.binds or {}) do
-        if bind.fd == database_bound then from_it = true end
-      end
-      if not from_it then
-        local named_db = if relaunch ~= nil then relaunch.argv[3] else nil end
-        return nil, "sandbox: the database " .. tostring(named_db) .. " is not bound " ..
-          "from the descriptor it was checked through: grant it at its own real path, with no " ..
-          "`from`, and not idmapped"
-      end
-    end
-    root = made
-  end
+  local root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch)
+  if root_trouble ~= "" then return nil, root_trouble end
   -- Under `isolate` file the program runs from where the host has it, so
   -- only a grant at its own name gives it: one with `from` shows another.
   local checked = Rules.paths(merged)
@@ -3061,59 +3198,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       "beneath or above a grant: grant it, or start in a directory that is"
   end
 
-  local grants: mut {raw_process.Grant} = {}
-  -- A cosmic child's core holds itself at boot to the grants without its
-  -- own `rx`, so a policy with no `x` runs no program, the core included.
-  -- Under `isolate` file the layer names each grant where the root binds
-  -- it: a grant with `from` at its `path`, from the directory the program
-  -- starts in, and one without at the real path of that name, where the
-  -- root places it (a link at the name may be missing). It holds
-  -- what the root makes of its own beside them: its /proc to read and the
-  -- /tmp of `tmp`, as the first ruleset does (core/sandbox_root.c's
-  -- `own_rules`). Under `nest` no ruleset holds the child.
   local reruns = core_grant ~= nil and reruns_core(merged, core_grant, base)
-  local layer: mut {raw_process.Grant} = {}
-  local unix = false
-  for _, grant in ipairs(Rules.paths(merged)) do
-    local at = grant.from or grant.path
-    if base ~= nil and at:sub(1, 1) ~= "/" then at = base .. "/" .. at end -- checked: compare_disjoint
-    grants[#grants + 1] = { path = at, access = grant.letters }
-    if grant ~= core_grant or reruns then
-      if file then
-        local name = named(grant.path, base)
-        local placed: string = name
-        if grant.from == nil then
-          local real, _ = sys.realpath(name)
-          placed = real or name
-        end
-        layer[#layer + 1] = { path = placed, access = grant.letters }
-      else
-        -- The child reads each path from where it starts, so it is handed
-        -- the real one, not one relative to this process's directory.
-        local real, _ = sys.realpath(at)
-        layer[#layer + 1] = { path = real or at, access = grant.letters }
-      end
-    end
-    if lettered(grant.letters, "u") then unix = true end
-  end
-  -- A root caller's child runs a copy of the core ([`Hold.relaunch_of`]), and
-  -- runs that copy again where it runs this program: a grant of `x` on
-  -- this process's own core is a grant of the copy the child runs.
-  if relaunch ~= nil then
-    local copy = assert(relaunch.argv[1], "a relaunch leads with its core")
-    local copies, _ = copies_granted_core(copy, Rules.paths(merged), core_grant, base)
-    if copies then
-      layer[#layer + 1] = { path = copy, access = "rx" }
-    end
-  end
-  if root ~= nil then
-    for _, read in ipairs(root.reads) do
-      if read == "/proc" then layer[#layer + 1] = { path = "/proc", access = "r" } end
-    end
-    if root.tmp ~= nil then
-      layer[#layer + 1] = { path = "/tmp", access = if root.tmp_exec == true then "rwxc" else "rwc" end }
-    end
-  end
+  local grants, layer, unix = grants_of(merged, base, file, core_grant, reruns, relaunch, root)
   local env = given_env(merged)
   if relayed then
     for name, value in pairs(RelayConfig.proxy_env(Rules.loopback(merged), nil, nil, Rules.connects(merged))) do
@@ -3179,28 +3265,12 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch, database_bound)
     if not holds then return nil, "sandbox: " .. held_why end
   end
-  -- What spawn is handed, counted once every path the start adds is in:
-  -- its core's, a database's, the program's start files, the directory
-  -- `tmp` makes, and under `isolate` file the root's own /proc. A start
-  -- past the most is refused here, with the count, and not raised inside
-  -- spawn ("too many grants", "too many unveiled paths").
-  local made_tmp = if setup_of(merged).tmp == true and not file then 1 else 0 end
-  local handed = (if nest then 0 else #grants end) + made_tmp
   -- The boot ruleset counts only where it is sent: a cosmic child (a relaunched core, or this
   -- program where it is a host program, its own core), not under `nest`.
   local boots = (relaunch ~= nil or own_program ~= nil) and not nest
-  local laid = if boots then #layer + made_tmp else 0 end
-  -- A root's reads, writes and binds are one list of spawn's (core/spawn.c `read_unveil`).
-  local unveiled = 0
-  if root ~= nil then unveiled = #root.reads + #(root.writes or {}) + #(root.binds or {}) end
-  local most_held = math.max(handed, laid, unveiled)
-  if most_held > MAX_GRANTS then
-    return nil, "sandbox: grants: with the paths the start adds (the program's start files, its core, a " ..
-      "database and " .. (if file then "the sandbox's /proc" else "tmp's directory" end) .. ", where it has " ..
-      "them), the start holds " .. tostring(most_held) .. ", past the most a start takes, " .. tostring(MAX_GRANTS) ..
-      "; grant a directory above them instead"
-  end
-  return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp == true and not file, -- checked: nil_not_allowed
+  local over_count = count_refused(merged, nest, file, boots, grants, layer, root)
+  if over_count ~= "" then return nil, over_count end
+  return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp == true and not file,
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
@@ -3579,6 +3649,197 @@ end
 --- also makes it the child's controlling terminal.
 local begin_relay: function(RelayPrep, integer?): RelayLaunch?, string
 
+--- What [`start`]'s held child is to reach the network through: the relay
+--- `held` names, started before the program. Its preparation, the
+--- program's end of the channel it waits on (Linux), and the relay's
+--- launch, each nil where `held` names no relay; nil and why where the
+--- relay cannot start, with everything it made ended.
+local record StartedRelay
+  prep: RelayPrep?
+  channel: {integer}?
+  early: RelayLaunch?
+end
+
+local function start_relay(held: Held, opts: Options,
+                           begin: function(RelayPrep, integer?): RelayLaunch?, string): StartedRelay?, string
+  local held_relay = held.relay
+  local prep: RelayPrep?
+  local channel: {integer}?
+  local early: RelayLaunch?
+  if held_relay ~= nil and held.seatbelt == true then
+    -- The relay starts first on the listening sockets the preparation
+    -- bound, opens its database, which is then removed, and serves before
+    -- the program exists, whose profile and environment name its port.
+    local made, relay_trouble = prepare_relay(held_relay, opts, true)
+    if made == nil then
+      return nil, relay_trouble
+    end
+    prep = made
+    local began_ok, began, began_trouble = pcall(begin, made, nil)
+    local launched: RelayLaunch? = began -- checked: any_use
+    local launch_trouble = began_trouble
+    if not began_ok then launched, launch_trouble = nil, tostring(began) end
+    abandon_relay(made)
+    local started = launched
+    if started ~= nil then
+      local awaited, served, await_trouble = pcall(await_relay, started, made.log)
+      launch_trouble = await_trouble
+      if not awaited then
+        kill_relay(started.handle)
+        served, launch_trouble = false, tostring(served) -- checked: any_use
+      end
+      if not served then launched = nil end -- checked: any_use
+    end
+    local served_relay = launched
+    if served_relay ~= nil then
+      launch_trouble = relay_held(held, assert(made.port), assert(made.token))
+      if launch_trouble ~= "" then
+        kill_relay(served_relay.handle)
+        launched = nil
+      end
+    end
+    if launched == nil then
+      made.handover.close()
+      return nil, launch_trouble -- checked: nil_not_allowed
+    end
+    -- The program gets no descriptor of the relay's listeners: Seatbelt
+    -- does not refuse accept() on one inherited, and any user of the
+    -- host can connect to the port, so the program would have a way in
+    -- that passes neither the token nor the relay.
+    -- TODO: end the program the moment its relay dies, before another
+    -- process can listen at the port its profile reaches (the relay_lost
+    -- TODO); today the port is free from the relay's death, and this
+    -- process's if it goes too, until the program's next wait.
+    early = launched
+  elseif held_relay ~= nil then
+    -- The relay starts first and opens its database before the program
+    -- exists: the database is then removed, so no program can swap it
+    -- while the relay opens it. The relay waits for the program's
+    -- listeners on its end of this channel.
+    local made, relay_trouble = prepare_relay(held_relay, opts, false)
+    if made == nil then
+      return nil, relay_trouble
+    end
+    prep = made
+    local pair, pair_trouble = raw.stream_pair()
+    if pair == nil then
+      abandon_relay(made)
+      made.handover.close()
+      return nil, pair_trouble
+    end
+    channel = pair
+    local began_ok, began, began_trouble = pcall(begin, made, pair[2])
+    local launched: RelayLaunch? = began -- checked: any_use
+    local launch_trouble = began_trouble
+    if not began_ok then launched, launch_trouble = nil, tostring(began) end
+    local _, _ = sys.close(pair[2]) -- checked: index_may_be_nil
+    abandon_relay(made)
+    if launched == nil then
+      local _, _ = sys.close(pair[1]) -- checked: index_may_be_nil
+      made.handover.close()
+      return nil, launch_trouble -- checked: nil_not_allowed
+    end
+    early = launched
+  end
+  return { prep = prep, channel = channel, early = early }, ""
+end
+
+--- What [`start`] adds to `trouble`, spawn's refusal with `errno`, to say
+--- why it may have come: "" where it knows nothing to add. `path` is the
+--- file the start ran.
+local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {string}, opts: Options,
+                          path: string?, slots: {integer:integer}): string
+  if held ~= nil and held.seatbelt == true and errno == sys.ENOSYS then
+    return ": this system has no sandbox_init_with_parameters, which holds a " ..
+      "policy's child by Seatbelt"
+  elseif held ~= nil and held.seatbelt == true and errno == sys.EPERM and
+      trouble:find("execve", 1, true) ~= nil then
+    -- The profile held the start itself: what it runs is the one thing it
+    -- must grant.
+    return ": a child held by Seatbelt needs an `rx` grant for its program, " ..
+      "and the \"system\" profile for the host's own files it loads; a start with `limits` " ..
+      "or a pty runs this program first, which a cosmic child under a policy is granted " ..
+      "`r` and not `rx`"
+  elseif held ~= nil and errno == sys.ENOSYS then
+    return ": a policy is held by Landlock and seccomp, which only Linux gives"
+  elseif (errno == sys.ENOENT or errno == sys.ENOTDIR) and missing_cwd(opts) then
+    return ": cwd " .. string.format("%q", opts.cwd) .. " does not exist"
+  elseif errno == sys.ENOENT and unfound_name(argv[1], opts.cwd) then -- checked: index_may_be_nil
+    return ": " .. string.format("%q", argv[1]) ..
+      " is run as a path, with no PATH search; Proc.find(" ..
+      string.format("%q", argv[1]) .. ") answers where a shell would find it"
+  elseif errno == sys.EINVAL or errno == sys.EMFILE then
+    return descriptor_limit_hint(slots)
+  elseif (errno == sys.EACCES or errno == sys.EPERM) and not string.find(tostring(trouble), ":", 1, true) and
+      opts.credentials == nil then
+    -- A bare refusal, with no step of the start named: the run of the
+    -- program, or entering its directory. Name the file the start ran,
+    -- which is not always argv[1]: a cosmic program runs by its core,
+    -- and a root caller's child by a copy of it (cosmic/child/hold.tl's `shared_core`).
+    return ": running " .. string.format("%q", tostring(path)) ..
+      " (the program, or the interpreter it starts through)" ..
+      (if held ~= nil then
+        ": a program to run needs an `rx` grant on it in this start's policy, and in any sandbox holding this process"
+        else
+        ": a sandbox holding this process gives no `rx` there, or the file's mode refuses it"
+        end) ..
+      (if opts.cwd ~= nil then "; or its directory, " .. string.format("%q", opts.cwd) .. ", cannot be entered" else "" end)
+  end
+  return ""
+end
+
+--- The descriptors past stdio that [`start`] hands the child, from
+--- `slots` and `held`'s relaunch, once it has refused a terminal on any
+--- the child would hold under a policy (which may inject input, TIOCSTI,
+--- into the caller's session) and a descriptor `nest` may not take. Nil
+--- and why where it refuses.
+local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {integer:integer}?, string
+  if held ~= nil then
+    -- A terminal on any descriptor the child holds, not only stdio, lets it
+    -- inject input (TIOCSTI) into the caller's session. The descriptors the
+    -- runtime retains of its own (its artifact and core) are files, and
+    -- every binding refuses them by raising; any other raise is rethrown.
+    for number = 0, 2 do
+      local fd = slots[number] or number
+      if not (pty ~= nil and pty.streams[number] == true) and isatty(fd) then
+        return nil, "terminal stdio[" .. tostring(number) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)"
+      end
+    end
+    for number, fd in pairs(slots) do
+      local looked, terminal = true, false
+      if number > 2 then looked, terminal = pcall(isatty, fd) end -- checked: any_use
+      if not looked and not tostring(terminal):find("retained", 1, true) then error(terminal, 0) end
+      if looked and terminal then
+        return nil, "terminal fds[" .. tostring(number) .. "] is a terminal, which a held program may not hold: pass a pipe"
+      end
+    end
+  end
+  if held ~= nil and held.nests then
+    local why = nest_descriptors(slots)
+    if why ~= "" then
+      return nil, why
+    end
+  end
+  local extra: mut {integer:integer}?
+  for number, fd in pairs(slots) do
+    if number > 2 then
+      extra = extra or {}
+      extra[number] = fd -- checked: nil_not_allowed
+    end
+  end
+  if held ~= nil and held.fds ~= nil then
+    for number, fd in pairs(held.fds) do
+      if slots[number] ~= nil then
+        return nil, "fds[" .. tostring(number) .. "] is a descriptor this program's " ..
+          "relaunch hands it (its artifact, core or database) on: name another"
+      end
+      extra = extra or {}
+      extra[number] = fd -- checked: nil_not_allowed
+    end
+  end
+  return extra, ""
+end
+
 local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: integer, relays?: boolean): Handle?, string -- checked: not_assigned
   -- Refuse an explicit terminal before inspecting any platform policy:
   -- it needs a relay even on a host that cannot apply that policy.
@@ -3615,52 +3876,10 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     unwire(wiring, false)
     return refuse("start: " .. wire_trouble)
   end
-  if held ~= nil then
-    -- A terminal on any descriptor the child holds, not only stdio, lets it
-    -- inject input (TIOCSTI) into the caller's session. The descriptors the
-    -- runtime retains of its own (its artifact and core) are files, and
-    -- every binding refuses them by raising; any other raise is rethrown.
-    for number = 0, 2 do
-      local fd = slots[number] or number
-      if not (pty ~= nil and pty.streams[number] == true) and isatty(fd) then
-        unwire(wiring, false)
-        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)")
-      end
-    end
-    for number, fd in pairs(slots) do
-      local looked, terminal = true, false
-      if number > 2 then looked, terminal = pcall(isatty, fd) end -- checked: any_use
-      if not looked and not tostring(terminal):find("retained", 1, true) then error(terminal, 0) end
-      if looked and terminal then
-        unwire(wiring, false)
-        return refuse("start: sandbox: terminal fds[" .. tostring(number) .. "] is a terminal, which a held program may not hold: pass a pipe")
-      end
-    end
-  end
-  if held ~= nil and held.nests then
-    local why = nest_descriptors(slots)
-    if why ~= "" then
-      unwire(wiring, false)
-      return refuse("start: sandbox: " .. why)
-    end
-  end
-  local extra: mut {integer:integer}?
-  for number, fd in pairs(slots) do
-    if number > 2 then
-      extra = extra or {}
-      extra[number] = fd -- checked: nil_not_allowed
-    end
-  end
-  if held ~= nil and held.fds ~= nil then
-    for number, fd in pairs(held.fds) do
-      if slots[number] ~= nil then
-        unwire(wiring, false)
-        return refuse("start: sandbox: fds[" .. tostring(number) .. "] is a descriptor this program's " ..
-            "relaunch hands it (its artifact, core or database) on: name another")
-      end
-      extra = extra or {}
-      extra[number] = fd -- checked: nil_not_allowed
-    end
+  local extra, slots_trouble = held_slots(held, slots, pty)
+  if slots_trouble ~= "" then
+    unwire(wiring, false)
+    return refuse("start: sandbox: " .. slots_trouble)
   end
   -- TODO: offer spawn's `grants` and `promises` apart from a policy's
   -- start once a caller wants a child held to one alone:
@@ -3691,87 +3910,14 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     if drop ~= nil then credentials = { user = drop.uid, group = drop.gid } end
     local held_cwd = held.cwd
     if held_cwd ~= nil then cwd = held_cwd end
-    local held_relay = held.relay
-    if held_relay ~= nil and held.seatbelt == true then
-      -- The relay starts first on the listening sockets the preparation
-      -- bound, opens its database, which is then removed, and serves before
-      -- the program exists, whose profile and environment name its port.
-      local made, relay_trouble = prepare_relay(held_relay, opts, true)
-      if made == nil then
-        unwire(wiring, false)
-        return refuse("start: sandbox: relay: " .. relay_trouble)
-      end
-      prep = made
-      local began_ok, began, began_trouble = pcall(begin_relay, made, nil)
-      local launched: RelayLaunch? = began -- checked: any_use
-      local launch_trouble = began_trouble
-      if not began_ok then launched, launch_trouble = nil, tostring(began) end
-      abandon_relay(made)
-      local started = launched
-      if started ~= nil then
-        local awaited, served, await_trouble = pcall(await_relay, started, made.log)
-        launch_trouble = await_trouble
-        if not awaited then
-          kill_relay(started.handle)
-          served, launch_trouble = false, tostring(served) -- checked: any_use
-        end
-        if not served then launched = nil end -- checked: any_use
-      end
-      local served_relay = launched
-      if served_relay ~= nil then
-        launch_trouble = relay_held(held, assert(made.port), assert(made.token))
-        if launch_trouble ~= "" then
-          kill_relay(served_relay.handle)
-          launched = nil
-        end
-      end
-      if launched == nil then
-        unwire(wiring, false)
-        made.handover.close()
-        return refuse("start: sandbox: relay: " .. launch_trouble) -- checked: nil_not_allowed
-      end
-      -- The program gets no descriptor of the relay's listeners: Seatbelt
-      -- does not refuse accept() on one inherited, and any user of the
-      -- host can connect to the port, so the program would have a way in
-      -- that passes neither the token nor the relay.
-      -- TODO: end the program the moment its relay dies, before another
-      -- process can listen at the port its profile reaches (the relay_lost
-      -- TODO); today the port is free from the relay's death, and this
-      -- process's if it goes too, until the program's next wait.
-      early = launched
-    elseif held_relay ~= nil then
-      -- The relay starts first and opens its database before the program
-      -- exists: the database is then removed, so no program can swap it
-      -- while the relay opens it. The relay waits for the program's
-      -- listeners on its end of this channel.
-      local made, relay_trouble = prepare_relay(held_relay, opts, false)
-      if made == nil then
-        unwire(wiring, false)
-        return refuse("start: sandbox: relay: " .. relay_trouble)
-      end
-      prep = made
-      local pair, pair_trouble = raw.stream_pair()
-      if pair == nil then
-        unwire(wiring, false)
-        abandon_relay(made)
-        made.handover.close()
-        return refuse("start: sandbox: relay: " .. pair_trouble)
-      end
-      channel = pair
-      local began_ok, began, began_trouble = pcall(begin_relay, made, pair[2])
-      local launched: RelayLaunch? = began -- checked: any_use
-      local launch_trouble = began_trouble
-      if not began_ok then launched, launch_trouble = nil, tostring(began) end
-      local _, _ = sys.close(pair[2]) -- checked: index_may_be_nil
-      abandon_relay(made)
-      if launched == nil then
-        unwire(wiring, false)
-        local _, _ = sys.close(pair[1]) -- checked: index_may_be_nil
-        made.handover.close()
-        return refuse("start: sandbox: relay: " .. launch_trouble) -- checked: nil_not_allowed
-      end
-      early = launched
-      sandbox.relay = { fd = pair[1], ports = { RelayConfig.http_port, RelayConfig.socks_port } } -- checked: field_fixed, index_may_be_nil
+    local relay, relay_trouble = start_relay(held, opts, begin_relay)
+    if relay == nil then
+      unwire(wiring, false)
+      return refuse("start: sandbox: relay: " .. relay_trouble)
+    end
+    prep, channel, early = relay.prep, relay.channel, relay.early
+    if channel ~= nil then
+      sandbox.relay = { fd = channel[1], ports = { RelayConfig.http_port, RelayConfig.socks_port } } -- checked: field_fixed, index_may_be_nil
     end
     if held.wants_tmp then
       local why = make_tmp(held)
@@ -3816,42 +3962,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     if held ~= nil and held.tmp ~= "" then
       local _, _ = Fs.remove_tree(held.tmp)
     end
-    if held ~= nil and held.seatbelt == true and errno == sys.ENOSYS then
-      trouble = trouble .. ": this system has no sandbox_init_with_parameters, which holds a " ..
-        "policy's child by Seatbelt"
-    elseif held ~= nil and held.seatbelt == true and errno == sys.EPERM and
-        trouble:find("execve", 1, true) then -- untyped: call
-      -- The profile held the start itself: what it runs is the one thing it
-      -- must grant.
-      trouble = trouble .. ": a child held by Seatbelt needs an `rx` grant for its program, " ..
-        "and the \"system\" profile for the host's own files it loads; a start with `limits` " ..
-        "or a pty runs this program first, which a cosmic child under a policy is granted " ..
-        "`r` and not `rx`"
-    elseif held ~= nil and errno == sys.ENOSYS then
-      trouble = trouble .. ": a policy is held by Landlock and seccomp, which only Linux gives"
-    elseif (errno == sys.ENOENT or errno == sys.ENOTDIR) and missing_cwd(opts) then
-      trouble = trouble .. ": cwd " .. string.format("%q", opts.cwd) .. " does not exist"
-    elseif errno == sys.ENOENT and unfound_name(argv[1], opts.cwd) then -- checked: index_may_be_nil
-      trouble = trouble .. ": " .. string.format("%q", argv[1]) ..
-        " is run as a path, with no PATH search; Proc.find(" ..
-        string.format("%q", argv[1]) .. ") answers where a shell would find it"
-    elseif errno == sys.EINVAL or errno == sys.EMFILE then
-      trouble = trouble .. descriptor_limit_hint(slots)
-    elseif (errno == sys.EACCES or errno == sys.EPERM) and not string.find(tostring(trouble), ":", 1, true) and
-        opts.credentials == nil then
-      -- A bare refusal, with no step of the start named: the run of the
-      -- program, or entering its directory. Name the file the start ran,
-      -- which is not always argv[1]: a cosmic program runs by its core,
-      -- and a root caller's child by a copy of it (cosmic/child/hold.tl's `shared_core`).
-      trouble = trouble .. ": running " .. string.format("%q", path) ..
-        " (the program, or the interpreter it starts through)" ..
-        (if held ~= nil then
-          ": a program to run needs an `rx` grant on it in this start's policy, and in any sandbox holding this process"
-          else
-          ": a sandbox holding this process gives no `rx` there, or the file's mode refuses it"
-          end) ..
-        (if opts.cwd ~= nil then "; or its directory, " .. string.format("%q", opts.cwd) .. ", cannot be entered" else "" end)
-    end
+    trouble = trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
     return refuse("start: " .. trouble)
   end
   local deadline: integer?
