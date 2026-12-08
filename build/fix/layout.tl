@@ -53,13 +53,16 @@
 --- [`build.fix.breaks`]. A statement that follows another on its line begins a line, and a block is opened to its
 --- full form (each body's first statement and each word that ends a body on a line of its own) unless it is to stay
 --- on one line. A statement that moves takes its continuation lines with it, as they are indented from the line the
---- statement is on. The layout does not wrap, and removes no break.
+--- statement is on. The layout does not wrap, and removes no break. Neither break is added in a line a marker
+--- holds (`-- checked: code`, [`build.markers`]): the marker holds the findings of its line, and a break could leave it
+--- on a line that has none, so a block written on such a line stays on it, a `for` loop too.
 
 local Ast = require("lang.ast")
 local Blocks = require("build.fix.blocks")
 local Breaks = require("build.fix.breaks")
 local Continuation = require("build.fix.continuation")
 local Lexer = require("lang.lexer")
+local Markers = require("build.markers")
 local Parser = require("lang.parser")
 local Roles = require("build.fix.roles")
 local Trivia = require("build.fix.trivia")
@@ -271,7 +274,7 @@ end
 --- The text of `placed`, the items of `source` in the order they are written, laid out by `roled` and `cursor`,
 --- whose `plan` and levels are those of the tree that `source` parses to, whose tokens are `tokens`.
 local function laid_out(source: string, placed: {Placed}, shebang: string?, tokens: Lexer.Tokens, roled: Roles.Roled,
-                        cursor: Continuation.Cursor, breaks: Breaks.Plan): string
+                        cursor: Continuation.Cursor, breaks: Breaks.Plan, held: {integer: boolean}): string
   local out: mut {string} = {}
   local line: Writer = { col = 0 }
   local function put(text: string)
@@ -319,9 +322,24 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
 
   -- The tokens a break is due before whether or not the source has one: the statements that share a line, and the
   -- pieces of each block once it is opened.
+  -- A line a marker holds is not broken: the marker holds a finding on that line, and which of its pieces has the
+  -- finding is the checker's to know, so a break could leave the marker on a line without it.
   local forced: mut {integer: boolean} = {}
   for t, _ in pairs(breaks.parted) do
-    forced[t] = true
+    if held[Lexer.y(tokens, t)] ~= true then
+      forced[t] = true
+    end
+  end
+  --- Whether opening `block` would break a line a marker holds: a piece that shares such a line. The block then stays as
+  --- the source has it, whole, so that it is never half opened.
+  local function breaks_held(block: Breaks.Construct): boolean
+    for _, piece in ipairs(block.pieces) do
+      local y = Lexer.y(tokens, piece)
+      if held[y] == true and piece > 1 and Lexer.yend(tokens, piece - 1) == y then
+        return true
+      end
+    end
+    return false
   end
   local at_index: mut {integer: integer} = {}
   for i, one in ipairs(placed) do
@@ -353,7 +371,7 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     local one_break = one.newlines > 0
     if item.kind == "token" and not one.comma then
       local block = breaks.constructs[item.token]
-      if block ~= nil and block.shares then
+      if block ~= nil and block.shares and not breaks_held(block) then
         local last = at_index[block.last]
         local end_col = if block.bounded and block.inline and block.flat and last ~= nil then
           flat_end(index, last) else 0 end
@@ -424,7 +442,13 @@ function Layout.of(source: string, name: string, dialect?: Ast.Dialect): string?
   local plan = Continuation.of(parsed.chunk)
   local placed = without_semicolons(with_commas(with_operators(stream, plan), plan))
   local breaks = Breaks.of(parsed.chunk)
-  return laid_out(source, placed, stream.shebang, lexed.tokens, roled, Continuation.start(plan, levels), breaks), ""
+  local held: mut {integer: boolean} = {}
+  if Markers.mentions(source) then
+    for _, mark in ipairs(Markers.read(source, name).marks) do
+      held[mark.line] = true
+    end
+  end
+  return laid_out(source, placed, stream.shebang, lexed.tokens, roled, Continuation.start(plan, levels), breaks, held), ""
 end
 
 return Layout
