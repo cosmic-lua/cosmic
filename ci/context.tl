@@ -1,5 +1,6 @@
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
+local StepEnv = require("ci.step_env")
 local State = require("ci.state")
 
 -- Every driver subcommand reads its context from the environment, not from
@@ -65,16 +66,18 @@ function Context.database(): string
   return scratch_path() .. "/operations.db"
 end
 
---- Appends `text` to the run's summary page, the file
---- GITHUB_STEP_SUMMARY names, or writes it to stdout when that is unset.
-function Context.summarize(text: string)
+--- Appends `text` to the run's summary page ([`StepEnv.summary`]), or
+--- writes it to stdout when the step has none: true where it went to the
+--- page.
+function Context.summarize(text: string): boolean
   local seams = Seams.calls()
-  local output = seams.env_get("GITHUB_STEP_SUMMARY")
-  if output ~= nil and output ~= "" then
-    assert(seams.fs_append(output, text))
-  else
-    assert(seams.fs_put(Fs.stdout, text))
-  end
+  local paged = true
+  local env: {string:string} = { GITHUB_STEP_SUMMARY = seams.env_get("GITHUB_STEP_SUMMARY") or "" }
+  assert(StepEnv.summary(env, text, function(unpaged: string)
+    paged = false
+    assert(seams.fs_put(Fs.stdout, unpaged))
+  end))
+  return paged
 end
 
 return Context

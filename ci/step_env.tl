@@ -1,6 +1,7 @@
 --- Reads of a workflow step's environment that the steps share, and
 --- the shape of a driver command that runs one.
 local Fs = require("cosmic.fs")
+local Seams = require("ci.seams")
 
 local record StepEnv
 end
@@ -21,6 +22,38 @@ function StepEnv.whole(env: {string:string}, name: string, default: integer): in
   local value = math.tointeger(tonumber(text))
   if value == nil or value < 0 then return nil, name .. " is no whole number: " .. text end
   return value, ""
+end
+
+--- Appends `text`, as given, to the file the step variable `name` names in
+--- `env`, through [`Seams.calls`] so a test can stand in for the write. Where
+--- `name` is unset or empty, `fallback` takes the text (a run by hand), or
+--- nothing does. True, or false and why.
+local function append(env: {string:string}, name: string, text: string,
+                      fallback?: function(text: string)): boolean, string
+  local path = env[name]
+  if path == nil or path == "" then
+    if fallback ~= nil then fallback(text) end
+    return true, ""
+  end
+  return Seams.calls().fs_append(path, text)
+end
+
+--- Appends `text` to the step's outputs, $GITHUB_OUTPUT (`name=value` lines),
+--- as [`append`] does.
+function StepEnv.output(env: {string:string}, text: string, fallback?: function(text: string)): boolean, string
+  return append(env, "GITHUB_OUTPUT", text, fallback)
+end
+
+--- Appends `text` to the job's summary page, $GITHUB_STEP_SUMMARY, as
+--- [`append`] does.
+function StepEnv.summary(env: {string:string}, text: string, fallback?: function(text: string)): boolean, string
+  return append(env, "GITHUB_STEP_SUMMARY", text, fallback)
+end
+
+--- Appends `text` to the variables the job's later steps get, $GITHUB_ENV
+--- (`NAME=value` lines), as [`append`] does.
+function StepEnv.variables(env: {string:string}, text: string, fallback?: function(text: string)): boolean, string
+  return append(env, "GITHUB_ENV", text, fallback)
 end
 
 --- Runs `action` as `driver.tl NAME`, which takes no arguments (`argv`

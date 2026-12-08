@@ -440,7 +440,7 @@ function Fuzz.fuzz(_argv: {string}): integer
     temp = Context.required("RUNNER_TEMP"),
     env = Env.all(),
     log = Fs.stdout,
-    summarize = Context.summarize,
+    summarize = function(text: string) local _ = Context.summarize(text) end,
   })
 end
 
@@ -460,9 +460,7 @@ function Fuzz.cancelled(_argv: {string}): integer
     if not read then error(raised) end
   end
   local text = Fuzz.cancelled_summary(tail, scanned)
-  Context.summarize(text)
-  local page = Env.get("GITHUB_STEP_SUMMARY") or ""
-  if page ~= "" then
+  if Context.summarize(text) then
     assert(Fs.put(Fs.stdout, text))
   end
   return 0

@@ -47,6 +47,7 @@
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local StepEnv = require("ci.step_env")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Clock = require("cosmic.clock")
@@ -317,21 +318,14 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
   end
   env_lines[#env_lines + 1] = "COSMIC_HOST_ID=" .. id
   local prefix = "verdicts-" .. name .. "-" .. Hash.hex_sha256(id):sub(1, 16) .. "-"
-  local function write(file: string?, lines: {string}): boolean
-    local text = table.concat(lines, "\n") .. "\n"
-    if file == nil or file == "" then
-      say(text)
-      return true
-    end
-    local ok, trouble = Fs.append(file, text)
+  local function wrote(ok: boolean, trouble: string): boolean
     if not ok then
-      local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. tostring(trouble) .. "\n")
+      local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. trouble .. "\n")
     end
-    return ok == true
+    return ok
   end
-  if not write(env["GITHUB_ENV"], env_lines) then return 1 end
-  if not write(env["GITHUB_OUTPUT"], { "prefix=" .. prefix,
-      "verdicts=" .. prefix .. HostId.kernel(facts) .. "-" }) then
+  if not wrote(StepEnv.variables(env, table.concat(env_lines, "\n") .. "\n", say)) then return 1 end
+  if not wrote(StepEnv.output(env, "prefix=" .. prefix .. "\nverdicts=" .. prefix .. HostId.kernel(facts) .. "-\n", say)) then
     return 1
   end
   local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. name .. " host\n" .. HostId.describe(facts))

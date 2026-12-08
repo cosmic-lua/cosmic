@@ -4,6 +4,7 @@
 --- the API through [`GithubApi`], whose token comes from GH_TOKEN or
 --- GITHUB_TOKEN in the environment and goes to the API's origin alone.
 local Fs = require("cosmic.fs")
+local StepEnv = require("ci.step_env")
 local GithubApi = require("ci.github_api")
 local Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
@@ -107,21 +108,15 @@ function Github.live(env: {string:string}, test?: GithubApi.Live): Github.Host
     sleep = function(seconds: integer)
       local _, _ = Clock.sleep(Clock.seconds(seconds))
     end,
-    -- $GITHUB_OUTPUT, standard output for a run by hand.
+    -- Standard output for a run by hand.
     output = function(text: string)
-      local file = env["GITHUB_OUTPUT"]
-      if file ~= nil and file ~= "" then
-        local _, _ = Fs.append(file, text .. "\n")
-      else
-        line(Fs.stdout, text)
-      end
+      local _, _ = StepEnv.output(env, text .. "\n", function(unset: string)
+        local _, _ = Fs.put(Fs.stdout, unset)
+      end)
     end,
     print = function(text: string) line(Fs.stdout, text) end,
     summary = function(text: string)
-      local file = env["GITHUB_STEP_SUMMARY"]
-      if file ~= nil and file ~= "" then
-        local _, _ = Fs.append(file, text .. "\n")
-      end
+      local _, _ = StepEnv.summary(env, text .. "\n")
     end,
   }
 end
