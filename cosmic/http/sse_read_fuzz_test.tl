@@ -1,9 +1,9 @@
---- Fuzz and table properties for reading an event stream ([`Sse.events`], [`Sse.splitter`], [`Sse.read`]): the
---- splitter gives the events a stream holds however it is cut, holds no more than its limit, and the reader hands
---- them on alike. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
+--- Fuzz and table properties for reading an event stream ([`Sse.events`], [`Sse.read`]): the reader gives the
+--- events a stream holds however it is cut, alike to a read of it whole, and holds no more than its limit. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
-local Sse = require("cosmic.web.sse")
+local Failure = require("cosmic.failure")
+local Sse = require("cosmic.http.sse")
 
 --- Event streams as a server sends them, to mutate: every line end, an event cut off by the end, one the end's CR
 --- completes, a byte order mark, a NUL, and blank lines with no event between.
@@ -14,35 +14,36 @@ local STREAMS <const>: {string} = {
   "\239\187\191data: bom\n\ndata: n\0ul\n\n\n\n\ndata:x\ndata\n\n",
 }
 
---- The events the splitter gives for `text` fed in pieces of the sizes `cuts` cycles through, and then its end; a
---- piece of size 0 is an empty chunk.
-local function split(text: string, cuts: {integer}): {string}?
-  local splitter = Sse.splitter()
+--- The events [`Sse.read`] hands on for `text` read in pieces of the sizes `cuts` cycles through, and then its
+--- end; a piece of size 0 is an empty chunk. Nil and the failure where the read failed.
+local function split(text: string, cuts: {integer}, max_bytes?: integer): ({string}) | (nil, Failure)
   local out: mut {string} = {}
   local at, i = 1, 1
-  while at <= #text do
+  -- Set once the read is handed the end: an event after that is one the end completes.
+  local over = false
+  local ok, why = Sse.read(function(): (string | false) | (nil, Failure)
+    if at > #text then
+      over = true
+      return false
+    end
     local size = assert(cuts[(i - 1) % #cuts + 1])
     local chunk = text:sub(at, at + size - 1)
     if chunk:sub(-1) == "\r" and at + size <= #text then Fuzz.label("CR ends a chunk") end
-    local got = splitter.feed(chunk)
-    if got == nil then return nil end
-    for _, each in ipairs(got) do
-      out[#out + 1] = each
-    end
     at = at + size
     i = i + 1
     -- Only empty chunks: give the rest in one piece.
     if i > #cuts * 2 and at == 1 then cuts = { #text } end
-  end
-  local last = splitter.finish()
-  if #last > 0 then Fuzz.label("the end completes an event") end
-  for _, each in ipairs(last) do
-    out[#out + 1] = each
-  end
+    return chunk
+  end, function(data: string): (boolean) | (nil, Failure)
+    if over then Fuzz.label("the end completes an event") end
+    out[#out + 1] = data
+    return true
+  end, { max_bytes = max_bytes })
+  if ok == nil then return nil, why end
   return out
 end
 
---- What [`Sse.events`] and the splitter read of streams whose events are known.
+--- What [`Sse.events`] and [`Sse.read`] read of streams whose events are known.
 local function test_events_are_read_as_the_format_has_them()
   local function same(a: {string}, b: {string}): boolean
     if #a ~= #b then return false end
@@ -79,33 +80,24 @@ local function test_events_are_read_as_the_format_has_them()
       assert(same(got, want), text .. " cut every " .. tostring(size))
     end
   end
-  -- The end, given twice or with nothing before it, gives no event again.
-  local splitter = Sse.splitter()
-  assert(#assert(splitter.feed("data: a\r")) == 0)
-  assert(#assert(splitter.feed("\r")) == 0)
-  assert(same(splitter.finish(), { "a" }))
-  assert(#splitter.finish() == 0)
-  assert(#Sse.splitter().finish() == 0)
+  -- A CR the last chunk ends in, which a LF may have followed, ends its line at the stream's end.
+  local got = assert(split("data: a\r\r", { 8, 1 }))
+  assert(same(got, { "a" }))
+  assert(#assert(split("", { 1 })) == 0)
 end
 
 --- An event as long as the limit (4 MiB) is read; one byte more held is refused, and the end never is.
-local function test_the_splitter_holds_no_more_than_its_limit()
+local function test_a_read_holds_no_more_than_its_limit()
   local MAX <const> = 4 * 1024 * 1024
   local whole = "data: " .. string.rep("a", MAX - 7) .. "\n"
   assert(#whole == MAX)
-  local splitter = Sse.splitter()
-  for at = 1, #whole, 65536 do
-    assert(splitter.feed(whole:sub(at, at + 65535)))
-  end
-  local got = assert(splitter.feed("\n"))
+  local got = assert(split(whole .. "\n", { 65536 }))
   assert(#got == 1 and #assert(got[1]) == MAX - 7)
-  local over = Sse.splitter()
-  assert(over.feed(whole) ~= nil)
-  assert(over.feed("a") == nil, "one byte more than the limit is refused")
+  local over, why = split(whole .. "a", { MAX, 1 })
+  assert(over == nil and tostring(why):find("longer than max_bytes", 1, true) ~= nil, "one byte more is refused")
   -- Held to the limit, a CR at the end, and then the end: not refused, and nothing whole to give.
-  local edge = Sse.splitter()
-  assert(edge.feed(whole:sub(1, -2) .. "a\r") ~= nil)
-  assert(#edge.finish() == 0)
+  local edge = assert(split(whole:sub(1, -2) .. "a\r", { MAX + 1 }))
+  assert(#edge == 0)
 end
 
 local function fuzz_a_stream_splits_alike_however_it_is_cut(): Fuzz.Target
@@ -129,7 +121,7 @@ local function fuzz_a_stream_splits_alike_however_it_is_cut(): Fuzz.Target
       if #cuts == 0 then cuts[1] = 1 end
       local whole = Sse.events(text)
       local pieces = split(text, cuts)
-      if pieces == nil then return false, "the splitter refused a stream shorter than its limit" end
+      if pieces == nil then return false, "the read refused a stream shorter than its limit" end
       if #whole > 0 then Fuzz.label("events") end
       if #pieces ~= #whole then
         return false, "cut, the stream gave " .. tostring(#pieces) .. " events; whole, " .. tostring(#whole)

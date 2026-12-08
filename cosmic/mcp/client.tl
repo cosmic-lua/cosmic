@@ -45,7 +45,7 @@ local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
-local Sse = require("cosmic.web.sse")
+local Sse = require("cosmic.http.sse")
 local wire = require("cosmic.mcp.wire")
 
 local record McpClient
