@@ -184,6 +184,9 @@ local commands: Flags.Option = { about = "let snippets run programs (Host.bash),
 local modules: Flags.Option = { value = "list",
   about = "what snippets may load code from, by commas: cosmic (the standard library), a directory (its tree's " ..
     "modules, . the working directory's; --grant another), or none (default cosmic,.)" }
+local held: Flags.Option = { value = "path",
+  about = "a path the worker's sandbox holds read-only, so a write refused there says so (repeat it); the agent " ..
+    "sets it from its policy" }
 local budget: Flags.Option = { value = "limits",
   about = "the most each turn may spend, such as tokens=200000,cost=0.50,turns=20,time=10m; the first reached ends it" }
 local mcp: Flags.Option = { value = "file",
@@ -246,7 +249,8 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
-    worker = { about = "the process that runs the snippets; the agent starts it", spec = { ["--modules"] = modules } },
+    worker = { about = "the process that runs the snippets; the agent starts it",
+      spec = { ["--modules"] = modules, ["--held"] = held } },
   },
 }
 

@@ -221,12 +221,17 @@ local noted: Host.Noted? = nil
 --- What checks a file's text; nil outside a worker.
 local checks: Host.Checks? = nil
 
---- Sends each later call by `through`, tells `changes` each file Host.edit and Host.write change, and checks a file
---- for [`Host.check`] by `check`: the worker calls it before it runs a snippet.
-function Host.connect(through: Host.Transport, changes?: Host.Noted, check?: Host.Checks)
+--- What the worker's sandbox holds read-only ([`Policy.held_why`]); nil where that is not known.
+local holds: {string}? = nil
+
+--- Sends each later call by `through`, tells `changes` each file Host.edit and Host.write change, checks a file for
+--- [`Host.check`] by `check`, and tells a write refused beneath one of `held`, what the sandbox holds read-only, as
+--- held: the worker calls it before it runs a snippet.
+function Host.connect(through: Host.Transport, changes?: Host.Noted, check?: Host.Checks, held?: {string})
   transport = through
   noted = changes
   checks = check
+  holds = held
 end
 
 --- The agent's reply to the call `name` with `args`, or why there is none: no agent, a call it does not serve, or
@@ -274,7 +279,7 @@ end
 local function raise_write(name: string, path: string, why: Failure): never
   -- The policy module is loaded only for a failed write; where it cannot be, the failure is told as it is.
   local ok, held = pcall(function(): string?
-    return require("cosmic.agent.policy").held_why(".", path, why)
+    return require("cosmic.agent.policy").held_why(".", path, why, holds)
   end)
   if ok and held ~= nil then error("host: " .. name .. ": " .. tostring(why) .. ": " .. held, 3) end
   error("host: " .. name .. ": " .. tostring(why), 3)

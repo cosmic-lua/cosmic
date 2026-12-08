@@ -11,6 +11,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
+local sys = require("cosmic.sys")
 local _ = require("build.standalone")
 --- What `cosmic agent worker` loads, which the store of this module's run must hold: the tests start that verb of
 --- this program. cmd.cosmic.verb_list names every verb's module, so an edit to any of them reruns these tests.
@@ -955,6 +956,37 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   local last = assert(listed[#listed])
   assert(last.more ~= nil and last.more > 0 and #listed < 80, many.text)
   worker_close(w)
+end
+
+--- A write refused beneath what the worker was told its sandbox holds (`--held`) says which name holds it and the
+--- --grant that reopens it; refused elsewhere, as beneath a source a grant reopened, it says nothing of a grant.
+local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_it()
+  -- Root writes past a mode, so the refusal below needs another user: CI's runners are one.
+  if sys.geteuid() == 0 then
+    Test.skip("root writes past a directory's mode")
+    return
+  end
+  local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
+  assert(Fs.mkdirs(dir .. "/bin"))
+  assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  assert(Fs.chmod(dir .. "/cosmic", 0x16d))
+  local code = "Host.write(\"cosmic/x.tl\", \"x\")\n"
+  -- The mode comes back however the cases end, so the scratch directory can go.
+  local ok, trouble = pcall(function()
+    for _, case in ipairs({ { held = dir .. "/cosmic", told = true }, { held = dir .. "/build", told = false } }) do
+      local started = Test.cosmic({ "agent", "worker", "--held", case.held }, { env = Test.environment(),
+        timeout_ns = -1 })
+      local w = Worker.new(started.argv, started.options)
+      local answer = assert(worker_run(w, code, { cwd = dir, seconds = 60 }))
+      local why = tostring(answer["error"])
+      assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil, shown(answer))
+      assert((why:find("--grant cosmic:rwc", 1, true) ~= nil) == case.told, why)
+      worker_close(w)
+    end
+  end)
+  assert(Fs.chmod(dir .. "/cosmic", 0x1ed))
+  assert(ok, trouble)
 end
 
 --- What `answer` returned, as JSON text: "null" for nothing.

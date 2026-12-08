@@ -58,8 +58,9 @@ local sys = require("cosmic.sys")
 
 local record worker
   --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
-  --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
-  main: function(modules?: {string}): integer
+  --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil;
+  --- `held` what its sandbox holds read-only, so a write refused there is told as held ([`Policy.held_why`]).
+  main: function(modules?: {string}, held?: {string}): integer
 end
 
 --- A response line, as it is sent.
@@ -320,6 +321,8 @@ local record Loading
   carried: Driver.Provider
   options: Pipeline.Options
   mut kept: Pipeline.Kept
+  --- What the worker's sandbox holds read-only ([`Host.connect`]); nil where it was not told.
+  held?: {string}
 end
 
 --- A function of an MCP server's module, as it runs: what the snippet's checker reads as the tool's own types.
@@ -674,7 +677,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- Connected anew for each request: a snippet that connects Host itself changes only its own run.
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading))
+  end, checks_of(loading), loading.held)
   local trouble = provide(modules, code)
   if trouble ~= nil then return { id = id, refused = Json.array({ trouble }) } end
   local refusals = unloadable(loading, code)
@@ -748,7 +751,7 @@ local function capture_on(output: integer, null: integer): Capture
   }
 end
 
-function worker.main(given?: {string}): integer
+function worker.main(given?: {string}, held?: {string}): integer
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
@@ -792,12 +795,12 @@ function worker.main(given?: {string}): integer
   -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
   options.lax = true
   local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
-    kept = Pipeline.kept_alone(SNIPPET, options) }
+    kept = Pipeline.kept_alone(SNIPPET, options), held = held }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading))
+  end, checks_of(loading), loading.held)
   while true do
     local line = line_of(channel)
     if line == nil then break end

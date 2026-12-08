@@ -258,6 +258,13 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
+  -- What the policy holds read-only, so a write refused there is told as held, and one a grant reopened is not.
+  if policy ~= nil then
+    for _, cap in ipairs(Sandbox.caps(policy)) do
+      argv[#argv + 1] = "--held"
+      argv[#argv + 1] = cap.at_most
+    end
+  end
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true,
     env = if base ~= nil then base.env else nil end,
