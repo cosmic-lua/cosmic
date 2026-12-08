@@ -51,7 +51,7 @@
       # As ci.yml's checked job on linux-x86_64's host: its image, started
       # by leg-setup as every Linux leg's is (.github/scripts/leg-container.sh:
       # the userns switch off, the narrowed seccomp profile,
-      # apparmor=unconfined), so a fuzzed test confines its children as the
+      # the cosmic-leg AppArmor profile), so a fuzzed test confines its children as the
       # suite's do there and its workers see the tree at /tree
       # (build/test_sandbox.tl); every `run` step runs in it as the
       # unprivileged `runner`, through `leg-shell`.
