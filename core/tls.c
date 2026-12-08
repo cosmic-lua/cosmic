@@ -224,6 +224,29 @@ static bool pem_ended (void) {
   return false;
 }
 
+/* The next certificate of `in`, read strictly as core/trust.c reads
+ * one (`cosmic_x509_next_pem`), or NULL: `*found` says whether there was
+ * a CERTIFICATE block at all, and `*no_memory` whether the read ran out
+ * of memory. A certificate that cannot be read leaves one error in the
+ * library's queue: the read's own, or a decode error where the strict
+ * read refused bytes after the certificate or an extension it cannot
+ * decode, which queue none. */
+static X509 *next_certificate (BIO *in, bool *found, bool *no_memory) {
+  ERR_clear_error();
+  *no_memory = false;
+  X509 *crt = cosmic_x509_next_pem(in, found);
+  if (crt != NULL || !*found) return crt;
+  uint32_t last = cosmic_aws_drain(no_memory);
+  if (*no_memory) {
+    TLS_PUT_ERROR(CRYPTO, ERR_R_MALLOC_FAILURE);
+  } else if (last != 0) {
+    ERR_put_error(ERR_GET_LIB(last), 0, ERR_GET_REASON(last), "core/tls.c", __LINE__);
+  } else {
+    TLS_PUT_ERROR(ASN1, ASN1_R_DECODE_ERROR);
+  }
+  return NULL;
+}
+
 /* Reads the PEM chain `pem` into `p`: its leaf, and the certificates
  * after it. False, the library's error left, where any cannot be read
  * or none is there. */
@@ -232,10 +255,12 @@ static bool chain_read (const char *pem, size_t size, struct pair *p) {
   if (in == NULL) return false;
   bool ok = false;
   for (;;) {
-    X509 *crt = PEM_read_bio_X509(in, NULL, no_password, NULL);
+    bool found;
+    bool no_memory;
+    X509 *crt = next_certificate(in, &found, &no_memory);
     if (crt == NULL) {
-      ok = p->leaf != NULL && pem_ended();
-      if (p->leaf == NULL && pem_ended()) {
+      ok = !found && p->leaf != NULL && pem_ended();
+      if (!found && p->leaf == NULL && pem_ended()) {
         TLS_PUT_ERROR(PEM, PEM_R_NO_START_LINE);
       }
       break;
@@ -456,19 +481,13 @@ static int roots_set (lua_State *L, struct config *c, const char *pem,
   int added = 0;
   if (in != NULL) {
     for (;;) {
-      X509 *crt = PEM_read_bio_X509(in, NULL, no_password, NULL);
+      bool found;
+      bool no_memory;
+      X509 *crt = next_certificate(in, &found, &no_memory);
       if (crt == NULL) {
-        uint32_t code = ERR_peek_last_error();
-        /* A block that is no certificate is skipped; the end, or a
-         * failure to read on, ends it. */
-        if (ERR_GET_LIB(code) == ERR_LIB_PEM &&
-            ERR_GET_REASON(code) == PEM_R_NO_START_LINE) {
-          break;
-        }
-        if (ERR_GET_LIB(code) != ERR_LIB_ASN1 &&
-            ERR_GET_LIB(code) != ERR_LIB_X509) {
-          break;
-        }
+        /* A certificate that cannot be read is skipped; the end, a
+         * failure to read on, or no memory to read one, ends it. */
+        if (!found || no_memory) break;
         ERR_clear_error();
         continue;
       }
@@ -586,7 +605,9 @@ static int tls_leaf (lua_State *L) {
   X509 *crt = NULL;
   BIO *in = BIO_new_mem_buf(pem, (ossl_ssize_t)size);
   if (in != NULL) {
-    crt = PEM_read_bio_X509(in, NULL, no_password, NULL);
+    bool found;
+    bool no_memory;
+    crt = next_certificate(in, &found, &no_memory);
     BIO_free(in);
   }
   if (crt == NULL) {

@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 
+#include <openssl/bio.h>
 #include <openssl/x509.h>
 
 #include "lauxlib.h"
@@ -28,6 +29,17 @@ struct cosmic_distrust_note {
  * Before the trust store is loaded (`roots` of cosmic.internal.http) it
  * refuses none. Defined in core/trust.c. */
 bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
+
+/* The next CERTIFICATE block of `bio`, read strictly, as the trust
+ * store reads DER: NULL for a certificate with bytes after it, or with an
+ * extension AWS-LC cannot decode (decoded here, not left until a chain
+ * holding it is verified), and when there is none; blocks of
+ * other names are passed over. `*found` says whether there was a
+ * CERTIFICATE block at all: NULL with it false is the end of the PEM,
+ * or PEM that cannot be read on, as the library's error queue tells,
+ * which also tells a read that ran out of memory. The one reading of a
+ * PEM certificate in core/: the trust store's and core/tls.c's. */
+X509 *cosmic_x509_next_pem (BIO *bio, bool *found);
 
 /* Reads the trust store the first time it is asked for: the binary's own
  * roots, its distrust dates, OneCRL and $SSL_CERT_FILE. NULL, or why it
