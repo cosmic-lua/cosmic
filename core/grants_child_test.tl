@@ -299,6 +299,25 @@ local function test_the_child_is_held_to_no_tcp_where_the_kernel_can(tmp: string
   assert(assert(Fs.read(tmp .. "/plain")):find("refused", 1, true), "unheld, it reaches the stack")
 end
 
+local function test_the_child_is_held_to_no_udp_where_the_kernel_can(tmp: string)
+  local abi = abi_or_skip()
+  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local udp = under(tmp, probe, {}, { "send-udp", "127.0.0.1", "9" })
+  -- ABI 10 refuses the bind to an ephemeral port and the send, and no grant
+  -- gives either; below it the datagram leaves, as nothing holds UDP.
+  if abi >= 10 then
+    assert(udp.said:find(DENIED, 1, true), "held: " .. udp.said)
+  else
+    assert(udp.code == 0 and udp.said == "sent\n", "unheld: " .. udp.said)
+  end
+  local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR, 420))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "send-udp", "127.0.0.1", "9" }, stdout = plain,
+    stderr = plain }))
+  assert(assert(process.waitpid(pid, false)).code == 0)
+  sys.close(plain)
+  assert(assert(Fs.read(tmp .. "/plain")) == "sent\n", "unheld, the datagram leaves")
+end
+
 local function test_a_signal_to_a_process_outside_is_refused_where_the_kernel_scopes_it(tmp: string)
   local abi = abi_or_skip()
   local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))

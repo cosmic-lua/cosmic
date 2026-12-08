@@ -471,8 +471,9 @@ uint64_t grant_rights (unsigned letters, long abi) {
   return rights;
 }
 
-/* Every filesystem right a kernel of this ABI knows, up to ABI 9's.
- * TODO: a kernel past ABI 9 has rights this does not handle, so a ruleset
+/* Every filesystem right a kernel of this ABI knows, up to ABI 10, which
+ * brings none ([`grants_net_handled`] has its UDP rights).
+ * TODO: a kernel past ABI 10 has rights this does not handle, so a ruleset
  * built here leaves them allowed: add each as the ABI that brings it is
  * met (refusing a start on a newer kernel instead would break every new
  * one). */
@@ -482,6 +483,19 @@ static uint64_t grants_handled (long abi) {
   if (abi >= 3) handled |= LANDLOCK_ACCESS_FS_TRUNCATE;
   if (abi >= 5) handled |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
   if (abi >= LANDLOCK_ABI_RESOLVE_UNIX) handled |= LANDLOCK_ACCESS_FS_RESOLVE_UNIX;
+  return handled;
+}
+
+/* Every network right a kernel of this ABI knows, for a child that is to
+ * make no inet socket: TCP's (ABI 4) and UDP's (ABI 10). Handled with no
+ * rule, each is refused, so a socket the child was handed, which the
+ * promises filter's refusal of socket(AF_INET) does not reach, binds no
+ * port and connects or sends to none. 0 where the ABI has none. */
+static uint64_t grants_net_handled (long abi) {
+  uint64_t handled = 0;
+  if (abi >= 4) handled |= LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
+  if (abi >= LANDLOCK_ABI_UDP)
+    handled |= LANDLOCK_ACCESS_NET_BIND_UDP | LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP;
   return handled;
 }
 
@@ -536,11 +550,12 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * [`root_shows_no_socket`]).
  *
  * The ruleset handles every filesystem right the kernel's ABI knows, up
- * to ABI 9 ([`grants_handled`]), so what no grant gives is refused: EACCES, and EXDEV for a rename or link
+ * to ABI 10 ([`grants_handled`]), so what no grant gives is refused: EACCES, and EXDEV for a rename or link
  * between grants that REFER does not allow. Beyond the filesystem it
  * scopes the child where the kernel can: no abstract unix socket and no
- * signal reaches a process outside its domain (ABI 6), and TCP is
- * handled with no rule, so a bind or a connect is refused (ABI 4) --
+ * signal reaches a process outside its domain (ABI 6), and TCP (ABI 4)
+ * and UDP (ABI 10) are handled with no rule, so a bind, a connect or a
+ * send to an address is refused ([`grants_net_handled`]) --
  * unless `inet`, a child in a network namespace of its own with a
  * loopback it is to use, whose namespace is the hold instead.
  * Below those ABIs the ruleset holds what the kernel's does, and the
@@ -603,7 +618,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
   attr.handled_access_fs = grants_handled(abi);
   size_t size = sizeof attr.handled_access_fs;
   if (abi >= 4 && !inet) {
-    attr.handled_access_net = LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
+    attr.handled_access_net = grants_net_handled(abi);
     size = offsetof(struct grants_attr, handled_access_net) + sizeof attr.handled_access_net;
   }
   if (abi >= 6) {
@@ -1209,7 +1224,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   /* `sockets` and `pids` leave sockets, and the calls that name another
    * process by pid, to the hold the process is under already, which the
    * caller has checked (build/test_hold.tl): the filter allows unix and
-   * inet sockets and the ruleset handles no TCP right, and the filter
+   * inet sockets and the ruleset handles no TCP or UDP right, and the filter
    * lets getpgid, getsid, setpgid and capget take any pid. Filters and
    * rulesets stack, so what the earlier hold refuses stays refused. */
   lua_pushliteral(L, "sockets");
@@ -1515,13 +1530,15 @@ COSMIC_SYSCALL(maps_id, 1) {
 #endif
 }
 
-COSMIC_SYSCALL(may_map_ids, 0) {
+COSMIC_SYSCALL(may_map_ids, 1) {
+  luaL_checktype(L, 1, LUA_TBOOLEAN);
 #if defined(__linux__)
+  bool namespace = lua_toboolean(L, 1);
   if (geteuid() != 0) return cosmic_fail_effect(L, EPERM);
   struct __user_cap_header_struct header = { _LINUX_CAPABILITY_VERSION_3, 0 };
   struct __user_cap_data_struct data[2];
   if (syscall(SYS_capget, &header, data) != 0) return cosmic_fail_effect(L, errno);
-  uint32_t needed = (1u << CAP_SETGID) | (1u << CAP_SETUID) | (1u << CAP_SETFCAP);
+  uint32_t needed = (1u << CAP_SETGID) | (1u << CAP_SETUID) | (namespace ? 1u << CAP_SETFCAP : 0);
   if ((data[0].effective & needed) != needed) return cosmic_fail_effect(L, EPERM);
   return cosmic_ok(L);
 #else

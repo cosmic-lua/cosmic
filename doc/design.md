@@ -1667,7 +1667,7 @@ on Linux, Landlock carries the path and port rules, and seccomp
 carries the rest. (today `spawn`'s `grants` hold paths. its
 `offline` namespace holds the network, the same on every kernel.)
 `network none` denies `socket` for the internet families, because
-Landlock cannot see UDP at all. `no new processes` denies `clone`. it
+Landlock sees no UDP below ABI 10. `no new processes` denies `clone`. it
 does not deny `execve`, because that would refuse the box its own
 launch, and a self-replacing exec is not a new process. every denial
 returns one errno on both OSes, chosen once, whatever kernel

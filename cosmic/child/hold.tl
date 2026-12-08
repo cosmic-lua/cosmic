@@ -504,9 +504,11 @@ local effective_group = Hold.effective_group
 --- another `user` or `group` than its own then; where it is root and may,
 --- `merged`'s `user` and `group`, or else a user of its own from
 --- [`Sandbox.user_id`]'s pool; nil and why where it is root but may not
---- map one -- it needs CAP_SETUID, CAP_SETGID and CAP_SETFCAP, and a user
---- namespace that maps the user.
-function Hold.mapped_user(merged: Rules.Policy): MappedUser?, string
+--- run its program as one -- it needs CAP_SETUID and CAP_SETGID, and, where
+--- `namespaced` (the start makes a namespace, which the user is mapped
+--- into from outside), CAP_SETFCAP too; and a user namespace that maps the
+--- user.
+function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser?, string
   local setup = merged.setup or {}
   local platform, _, _ = raw.sandbox_platform()
   local own = effective_user()
@@ -530,16 +532,18 @@ function Hold.mapped_user(merged: Rules.Policy): MappedUser?, string
     end
     return nil, ""
   end
-  local mayed, _, _ = raw.may_map_ids()
-  -- TODO: ask only CAP_SETUID and CAP_SETGID of a policy that makes no
-  -- namespace, whose child gives root up directly and maps nothing, once
-  -- this is told the policy: a container that leaves out CAP_SETFCAP
-  -- refuses that start today for a capability it does not use.
-  if not mayed then
+  -- A start that makes no namespace gives root up for its user directly,
+  -- mapping nothing, so it asks no CAP_SETFCAP, which a container may leave out.
+  local mayed, _, _ = raw.may_map_ids(namespaced)
+  if not mayed and namespaced then
     return nil, "this process is root, and a program of a policy never runs as root: it runs " ..
       "as a user of its own, mapped into its user namespace from outside, which needs " ..
       "CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect here (a container may leave out " ..
-      "CAP_SETFCAP: add it, or start from another user)"
+      "CAP_SETFCAP: add it, start from another user, or use a policy that makes no namespace)"
+  elseif not mayed then
+    return nil, "this process is root, and a program of a policy never runs as root: it gives " ..
+      "root up for a user of its own, which needs CAP_SETUID and CAP_SETGID in effect here: " ..
+      "add them, or start from another user"
   end
   local uid_map, _ = Fs.read("/proc/self/uid_map")
   local gid_map, _ = Fs.read("/proc/self/gid_map")
@@ -566,6 +570,12 @@ function Hold.mapped_user(merged: Rules.Policy): MappedUser?, string
   if id == nil then return nil, tostring(why) end
   return { uid = id, gid = id }, ""
 end
+
+--- How a root caller's refusal of a grant it could use as another user
+--- ends: a caller that is not root runs its program as itself, with its own
+--- access, so a grant of that caller's own files needs no change of mode.
+local OR_NOT_ROOT <const> = "; or start the sandbox as a user other than root, whose program " ..
+  "runs as that user and reaches what that user may"
 
 --- Whether every directory above `path`, an absolute real path, may be
 --- searched by `user`, the user of a root caller's sandbox, as it must to
@@ -624,7 +634,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
           return nil, what() .. " is owned by user " .. tostring(st.uid) .. " and not open to the user a " ..
             "root caller's program runs as, user " .. tostring(user.uid) .. ", which is not its owner, so " ..
             "it cannot use it: change its mode, or isolate \"file\", which mounts it so that " ..
-            "user owns it"
+            "user owns it" .. OR_NOT_ROOT
         end
         -- The mount shows the grant's owner as the program's user, and so
         -- cannot show that user's own files as its own too: a user
@@ -639,7 +649,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
         if above ~= "" then
           return nil, what() .. " is beneath the directory " .. above .. ", which the user a " ..
             "root caller's program runs as cannot search: change its mode, or isolate " ..
-            "\"file\", which gives the program a root holding only what is granted"
+            "\"file\", which gives the program a root holding only what is granted" .. OR_NOT_ROOT
         end
       end
     end

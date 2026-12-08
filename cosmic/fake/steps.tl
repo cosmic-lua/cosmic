@@ -269,6 +269,20 @@ function Steps.connect_tcp(host: string, port: integer): integer?
   return Steps.print("connected")
 end
 
+--- Sends one datagram from a socket bound to an ephemeral port to UDP port
+--- `port` of `host`, printing "sent" or why it was refused.
+function Steps.send_udp(host: string, port: integer): integer?
+  if port < 0 or port > 65535 then
+    return Steps.fail("send-udp", "no port " .. tostring(port))
+  end
+  local socket, trouble = Net.datagram(Net.udp(host, 0))
+  if socket == nil then return Steps.print(tostring(trouble)) end
+  local sent, why = socket:send("x", Net.udp(host, port))
+  local _, _ = socket:close()
+  if not sent then return Steps.print(tostring(why)) end
+  return Steps.print("sent")
+end
+
 --- Its own pid and a newline, as the whole of file `path`.
 function Steps.write_pid(path: string): integer?
   return Steps.write(path, tostring(sys.getpid()))

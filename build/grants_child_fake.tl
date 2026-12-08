@@ -45,6 +45,9 @@ local cases: {string:function({string}): integer} = {
   ["connect-tcp"] = function(words: {string}): integer
     return Steps.connect_tcp(words[1]!, int(words[2]!)) or 0
   end,
+  ["send-udp"] = function(words: {string}): integer
+    return Steps.send_udp(words[1]!, int(words[2]!)) or 0
+  end,
   ["sleep-forever"] = function(_: {string}): integer return Steps.sleep_forever() end,
   -- Sends signal `words[1]` to pid `words[2]`, or to itself.
   signal = function(words: {string}): integer

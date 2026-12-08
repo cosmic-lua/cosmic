@@ -3086,7 +3086,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- as an unprivileged caller's child runs as it, so it needs no procfs
   -- of its own, which a container masking /proc refuses. One that makes a
   -- namespace maps the user into it from outside.
-  local user, user_trouble = mapped_user(merged)
+  local namespaced = file or proc or #Rules.loopback(merged) > 0 or relayed or isolated_unix(merged)
+  local user, user_trouble = mapped_user(merged, namespaced)
   -- This program, granted, runs by a relaunch of its core, which is granted
   -- with it: what runs is the file the grant names, through its core. On a
   -- `database` it is the core and that file alone, so this program's own
@@ -3164,7 +3165,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     local reached, reach_trouble = reached_by(merged, here, file, user)
     if reached == nil then return nil, "sandbox: " .. reach_trouble end
     idmap = reached
-    if file or proc or #Rules.loopback(merged) > 0 or relayed or isolated_unix(merged) then
+    if namespaced then
       proc = true
       -- The namespace is mapped from outside with this process's own group
       -- beside the program's, which may not be one id twice.
