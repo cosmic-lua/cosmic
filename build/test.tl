@@ -3154,8 +3154,11 @@ local function select_tests(ctx: Run): integer?
   end
   ctx.selected_modules, ctx.selected_tests = selected_modules, selected_tests
   -- Whether this run chose every test of the tree: what only the whole
-  -- suite covers is checked on such a run alone.
-  ctx.whole = #selectors == 0 and shard == nil
+  -- suite covers is checked on such a run alone. A deep fuzz run or a
+  -- bench run of the tree chooses only its fuzz properties or benches,
+  -- so it is none (fuzz.yml's run failed on every C function the rest
+  -- of the suite enters).
+  ctx.whole = #selectors == 0 and shard == nil and ctx.fuzz_deep ~= true and ctx.bench == nil
   -- A share of the whole suite writes the C functions its tests did not
   -- enter where COSMIC_TEST_UNENTERED names a file: a function no share
   -- entered is one the whole suite does not, which a join of every
@@ -3852,6 +3855,10 @@ local function settle(ctx: Run)
         "the %s it did not enter are in %s, for the join of every share",
       entered.entered, entered.total - entered.exempted - #entered.unavailable, this_share.index, this_share.count,
       plural.count(#entered.unentered, "function"), out)
+  elseif ctx.own_tree == true and #assert(ctx.selectors) == 0 and #functions > 0 and ctx.shard == nil then
+    function_lines[1] = "test: C functions not checked: " ..
+      (if ctx.fuzz_deep == true then "a deep fuzz run" else "a bench run" end) ..
+      " runs only part of the suite, and only a whole run enters every one"
   elseif ctx.own_tree == true and #assert(ctx.selectors) == 0 and #functions > 0 then
     -- A share's tests enter only some of them; a whole run, which CI's
     -- merge queue makes on every leg, holds the core to all of them.
