@@ -2454,6 +2454,21 @@ local function phase_self_rebuild(p: PlatformContext): integer
   return self_rebuild_fixture(p, source)
 end
 
+--- What ci/run-local's `performance` phase runs: the performance lifecycle regression ([`fixtures/performance_test.tl`]) on
+--- the product, made from the booted tree (`build`) as `assemble` makes it, without the rest of `assemble` or `fixtures`.
+--- A build-history break in build/perf.tl or the builds rows was found only in PR CI (#4742): this runs it on this
+--- machine in a few minutes. The phase makes the product again, so run `assemble` again before a later `fixtures`.
+local function phase_performance(p: PlatformContext): integer
+  -- Made again each time, as `self-rebuild` makes them: a product left by `assemble` or a run before is refused.
+  for _, name in ipairs({ "product", "product-setup" }) do
+    local removed, why = Fs.remove_tree(p.work .. "/" .. name)
+    assert(removed, tostring(why))
+  end
+  assert(ProductSetup.build(p.root, p.product, p.work .. "/product-setup") == p.product,
+    "product setup returned the wrong product")
+  return performance_fixture(p.operation, p.work, "release", p.product .. "/cosmic")
+end
+
 local function phase_attest(p: PlatformContext): integer
   local work = p.work
   local product = p.product
@@ -2515,6 +2530,8 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_fixtures(p)
   elseif phase == "self-rebuild" then
     return phase_self_rebuild(p)
+  elseif phase == "performance" then
+    return phase_performance(p)
   elseif phase == "attest" then
     return phase_attest(p)
   elseif phase == "vendor-libs" then

@@ -33,6 +33,9 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
+local Launch = require("ci.launch")
+local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 
 local record Islands
@@ -41,6 +44,24 @@ local record Islands
     complaints: {string}
     checked: integer
   end
+  --- Why the binary at `path` may not be the release `pin` (the text of ci/cosmic-driver.pin) names, for a run that
+  --- found complaints: "" where its sha256 is the pin's third line, or where either cannot be read; else a line that
+  --- says the findings may be that binary's own, and how to fetch the pinned one. A stale local copy of the driver
+  --- once gave a false finding that cost a rerun.
+  unpinned: function(path: string, pin: string): string
+end
+
+function Islands.unpinned(path: string, pin: string): string
+  local lines = Islands.paths(pin)
+  local want = lines[3]
+  if want == nil or want:find("^%x+$") == nil then return "" end
+  local bytes, _ = Fs.read(path)
+  if bytes == nil then return "" end
+  local got = Hash.hex_sha256(bytes)
+  if got == want:lower() then return "" end
+  return "the driver that ran (" .. path .. ", sha256 " .. got:sub(1, 12) .. ") is not the pinned release (sha256 " ..
+    want:sub(1, 12) .. "), so these findings may be its own: fetch the pinned driver (COSMIC_BOOTSTRAP_VERIFY=1 sh " ..
+    "bin/cosmic-bootstrap) and run the check again"
 end
 
 --- Whether `line` is a comment of a shell, YAML, Lua or Teal file.
@@ -234,9 +255,12 @@ function Islands.verdict(root: string): integer
   if #complaints > 0 then
     -- A complaint holds the compiler's lines: each is indented under its file.
     local indented = table.concat(complaints, "\n"):gsub("\n", "\n  ")
+    -- A host program of the driver (a test) runs another cosmic, which is no copy of the release.
+    local self = if Launch.cosmic() == nil then (Proc.executable()) else nil end
+    local stale = if self ~= nil then Islands.unpinned(self, pin) else "" end
     local _, _ = Fs.put(Fs.stderr, "check-islands: " .. String.counted(#complaints, "island") ..
         " not clean under the pinned cosmic-driver (ci/cosmic-driver.pin, release " .. pin:sub(1, 12) ..
-        "):\n  " .. indented .. "\n")
+        "):\n  " .. indented .. "\n" .. (if stale ~= "" then "check-islands: " .. stale .. "\n" else "" end))
     return 1
   end
   local _, _ = Fs.put(Fs.stdout, "check-islands: " .. String.counted(checked, "file") ..
