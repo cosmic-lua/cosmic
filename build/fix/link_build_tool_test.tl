@@ -56,3 +56,49 @@ local function test_a_failed_build_still_checks_a_standard_librarys_members(tmp:
   assert(found == "fix: FAIL  a.tl:3: link: Fs.nosuch does not resolve (cosmic.fs has no nosuch)",
     found)
 end
+
+--- The lines of `cosmic fix --check` of `paths` in the project at `root` that name a link, and whether the run passed.
+local function check_paths(root: string, paths: {string}): string, boolean
+  local args: mut {string} = { "fix", "--check" }
+  for _, path in ipairs(paths) do
+    args[#args + 1] = path
+  end
+  local started = Test.cosmic(args, { cwd = root, stdout = "capture", stderr = "stdout",
+    timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local out: mut {string} = {}
+  for line in String.lines(assert(result.stdout)) do
+    if line:find(": link: ", 1, true) ~= nil then out[#out + 1] = line end
+  end
+  return table.concat(out, "\n"), result.ok
+end
+
+--- A run over some paths that built the project afresh reads what a link names from that build as it stands, with no
+--- restamp of it (the run's `ctx.fresh`): a symbol renamed in another file since the last build, which the named file's
+--- link still names, fails the next run, and naming it again passes.
+local function test_a_fresh_build_reads_the_links_as_the_tree_stands(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  local function other(name: string)
+    assert(Fs.write(root .. "/other.tl", "local record other\nend\n\n--- Answers one.\n" ..
+        "function other.one(): integer\n  return 1\nend\n\n--- Answers two.\n" ..
+        "function other." .. name .. "(): integer\n  return 2\nend\n\nreturn other\n"))
+  end
+  local function a(name: string)
+    assert(Fs.write(root .. "/a.tl", 'local Other = require("other")\n\n' ..
+        "--- Two, as [`Other." .. name .. "`] answers.\n" ..
+        "local function two(): integer\n  return Other.one() + 1\nend\n\nreturn two\n"))
+  end
+  other("thing")
+  a("thing")
+  local first, first_ok = check_paths(root, { "a.tl" })
+  assert(first_ok and first == "", "built:\n" .. first)
+  other("thang")
+  local renamed, renamed_ok = check_paths(root, { "a.tl" })
+  assert(not renamed_ok, "a link to a renamed symbol passed")
+  assert(renamed:find("a.tl:3: link: ", 1, true) ~= nil and renamed:find("Other.thing", 1, true) ~= nil,
+    "renamed:\n" .. renamed)
+  a("thang")
+  local mended, mended_ok = check_paths(root, { "a.tl" })
+  assert(mended_ok and mended == "", "mended:\n" .. mended)
+end
