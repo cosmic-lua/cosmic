@@ -18,6 +18,11 @@ local record Proc
   --- The message of [`Proc.user`]'s failure for a name no account has.
   NO_ACCOUNT: string
 
+  --- The message of [`Proc.relaunch`]'s failure for a native start: a
+  --- core run with no artifact, a database or a host program to start
+  --- again.
+  NO_ARTIFACT: string
+
   --- What [`Proc.exec`] reads.
   record ExecOptions
     --- The program's whole environment, by name: it replaces this
@@ -64,6 +69,7 @@ end
 local cached: Cached = {}
 
 Proc.NO_ACCOUNT = "no such account"
+Proc.NO_ARTIFACT = "this process has no artifact to start again"
 
 --- Ends the process with a status. This is the explicit replacement for
 --- os.exit; it does not run finalizers and does not return.
@@ -118,22 +124,25 @@ end
 
 --- The start [`Proc.relaunch`] returns, before a source run's script is
 --- added to it.
-local function started(): Proc.Relaunch?, string
-  local found, trouble = raw.relaunch(ARTIFACT_FD, CORE_FD)
-  if found == nil then return nil, trouble end
+local function started(): (Proc.Relaunch) | (nil, Failure)
+  local found, _, errno = raw.relaunch(ARTIFACT_FD, CORE_FD)
+  if found == nil then
+    if errno == sys.ENOSYS then return nil, Failure.new(Proc.NO_ARTIFACT) end
+    return nil, Failure.system(errno)
+  end
   local database = found.database
   if database ~= nil then
     -- The descriptor this core reads its database through, which it
     -- checked: the child reads that file and never opens the path again.
     local held = found.database_fd
     if held == nil then
-      return { argv = { found.path, "--database", database }, env = {}, fds = {}, cwd = found.cwd }, ""
+      return { argv = { found.path, "--database", database }, env = {}, fds = {}, cwd = found.cwd }
     end
     return { argv = { found.path, "--database", database }, env = { [DATABASE_FD_NAME] = tostring(DATABASE_FD) },
-      fds = { [DATABASE_FD] = held }, cwd = found.cwd }, ""
+      fds = { [DATABASE_FD] = held }, cwd = found.cwd }
   end
   if found.host == true then
-    return { argv = { found.path }, env = {}, fds = {}, cwd = found.cwd }, ""
+    return { argv = { found.path }, env = {}, fds = {}, cwd = found.cwd }
   end
   -- One core descriptor serves every relaunch; it is closed on exec, so
   -- nothing but a child it is handed to ever inherits it.
@@ -142,7 +151,7 @@ local function started(): Proc.Relaunch?, string
     env = assert(found.environment),
     fds = { [ARTIFACT_FD] = assert(found.artifact_fd), [CORE_FD] = assert(found.core_fd) },
     cwd = found.cwd,
-  }, ""
+  }
 end
 
 --- How to start this same program again exactly: the same native core,
@@ -158,8 +167,10 @@ end
 --- process checked and never opens the path again. Append the
 --- child's own arguments to `argv`, add `env` to its environment, and pass
 --- `fds` to [`Child.start`]. Returns nil and a [`Failure`] when this
---- process has no artifact to start again, or its executable or core
---- cannot be reopened.
+--- process cannot start again: [`Proc.NO_ARTIFACT`] for a native start, a
+--- core run with no artifact, which a caller may take for the absence it
+--- is, and one of kind "system" where its executable or core cannot be
+--- reopened, which is a defect.
 ---
 --- Under a source run (`cosmic <file.tl>`) the program is cosmic: `argv`
 --- starts cosmic, as a script that drives cosmic's verbs needs, and
@@ -174,7 +185,7 @@ function Proc.relaunch(): (Proc.Relaunch) | (nil, Failure)
   local relaunch = cached.relaunch
   if relaunch == nil then
     local found, trouble = started()
-    if found == nil then return nil, Failure.new(trouble) end
+    if found == nil then return nil, trouble end
     relaunch = found
   end
   -- Read on each call: one the tool makes before it loads the file finds

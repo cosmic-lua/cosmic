@@ -14,6 +14,8 @@
 --- - `own_proc`: a sandbox gets a procfs of its own;
 --- - `proc`: /proc is mounted;
 --- - `portable`: this run is a portable artifact, not a native start;
+--- - `relaunch`: this program can start itself again, which a native
+---   start cannot;
 --- - `os:<name>`: the host's operating system is `linux` or `darwin`. A
 ---   module whose tests mean nothing elsewhere requires it, rather than
 ---   skipping each test on `sys.uname().sysname`: the policy then says it,
@@ -126,6 +128,7 @@ local shapes: {string:Shape} = {
   own_proc = { class = "platform", argument = false, optional = false },
   proc = { class = "platform", argument = false, optional = false },
   portable = { class = "platform", argument = false, optional = false },
+  relaunch = { class = "platform", argument = false, optional = false },
   os = { class = "platform", argument = true, optional = false },
   checked = { class = "platform", argument = false, optional = false },
   all_cores = { class = "host", argument = false, optional = false },

@@ -25,18 +25,15 @@ local ChildPolicy = require("build.child_policy_fixture")
 --- [`Store.databases()`], which a worker without the store is not given
 --- (the grant of o/cosmic.db). The core is started past its launcher
 --- (the grant of o/bin). The sealed program under `nest` builds a root of its
---- own, which a worker held by Landlock cannot ("nest").
--- TODO: declare `relaunch` and drop the `core_path() == nil` returns of
--- these tests once build/host_requires.tl has the name (its own TODO): a
--- host program, which has no core to start bare, is not told apart from a
--- failure to reopen the program until Proc.relaunch can say which.
+--- own, which a worker held by Landlock cannot ("nest"). The tests start
+--- this program's core bare, which a native start has none of (`relaunch`).
 Test.policy{
   profiles = { "cosmic" },
   grants = {
     { path = "o/bin", letters = "rx" },
     { path = "o/cosmic.db", letters = "r" }, { calls = "nest" },
   },
-  requires = { "sandbox" },
+  requires = { "sandbox", "relaunch" },
 }
 
 --- Ends the test where a host that gives the sandbox refuses a namespace of
@@ -55,10 +52,6 @@ end
 --- read this program's own file, and starts again as the same core on the
 --- same database.
 local function test_a_policy_runs_a_sealed_database_under_a_sandbox(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local executable = assert(Proc.executable())
@@ -82,10 +75,6 @@ end
 --- digest is of the descriptor the core is handed and reads, so the right
 --- one runs it and any other is refused before anything starts.
 local function test_a_policy_holds_the_database_to_its_digest(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local executable = assert(Proc.executable())
@@ -110,10 +99,6 @@ end
 --- anything starts, as is a grant that reaches this program's own file,
 --- which holds modules the database leaves out.
 local function test_a_database_policy_refuses_another_program_and_this_ones_own_file(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local executable = assert(Proc.executable())
@@ -140,10 +125,6 @@ end
 --- start holds the file to it: one changed since the text was read is
 --- refused, not run.
 local function test_a_decoded_policy_refuses_a_database_that_changed_since(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local merged = assert(Sandbox.union({ setup = { database = assert(Sandbox.database(path)) } }))
@@ -212,10 +193,6 @@ end
 --- the child confines a grandchild on the same database, which runs the
 --- sealed main, and neither writes either file.
 local function test_a_sealed_program_under_nest_confines_children_of_its_own(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local out = under_nest(tmp, "child", {})
   assert(out["main"] == "fixture.main", tostring(out["main"]))
   assert(out["own_file"] == "false", "the child read this program's own file")
@@ -234,10 +211,6 @@ end
 --- `nest` promise for a child of its own that names no `database`: the child
 --- is on this process's core and database, bound read-only all the same.
 local function test_a_sealed_program_under_nest_starts_a_nest_child_with_no_database(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local out = under_nest(tmp, "relay", {})
   assert(out["grand_refused"] == nil, tostring(out["grand_refused"]))
   assert(out["grand_code"] == "0", tostring(out["grand_code"]) .. ": " .. tostring(out["grand_stderr"]))
@@ -250,10 +223,6 @@ end
 --- binds like the program's: the read-only bind of the database the program
 --- is given, which comes after, is the one the child sees.
 local function test_a_policy_grant_of_the_database_does_not_make_it_writable(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   local out = under_nest(tmp, "child", { grants = { { path = path, letters = "rwc" } } })
   assert_unwritable(out, "")
@@ -264,10 +233,6 @@ end
 --- of its own: the bind is read-only, and the kernel locks that for a mount
 --- seen from a namespace below its owner's.
 local function test_a_nest_child_cannot_remount_the_database_writable(tmp: string)
-  if fixture.core_path() == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local out = under_nest(tmp, "remount", {})
   refuse_or_skip("unshare of a user and mount namespace", tostring(out["unshare"]))
   refuse_or_skip("the write of its ids", tostring(out["mapped"]))

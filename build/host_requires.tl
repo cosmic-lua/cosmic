@@ -26,6 +26,11 @@
 --- - `portable`: this run is a portable artifact (`runtime_context`
 ---   "portable-v1", which the runner hands in as `portable`), not a native
 ---   start or a core with a database;
+--- - `relaunch`: this program can start itself again ([`Proc.relaunch`]):
+---   a portable artifact, a core run on a database or a host program. A
+---   native start, a core run with no artifact, has none to start again
+---   ([`Proc.NO_ARTIFACT`]), and the outcome there is `na`; a program that
+---   has one and cannot reopen it is a defect, which raises;
 --- - `checked`: this core is the checked build (`checked`, which the runner
 ---   reads from [`cosmic.internal.testing`]'s `configuration`): another
 ---   core has none of the instruments such a test uses, so it is n/a there;
@@ -81,10 +86,6 @@
 --- `program:` or `path:` absence would fail hosts that never promised the
 --- tool. What a held run holds beyond the promises is the sandbox, as it
 --- always did.
--- TODO: add a `relaunch` name (a program that can start itself again, as
--- `Proc.relaunch() == nil` tests ask) once Proc.relaunch tells a native
--- start from a failure to reopen: both return nil today, so a probe cannot
--- make the one n/a and raise on the other.
 --- Each probe runs once per [`host_requires.Host`], in the process that
 --- asks (the runner's, never a test's), and a probe that cannot tell raises
 --- rather than say present or absent, since a wrong "present" would run
@@ -96,6 +97,7 @@
 --- it reaches the host through the raw bindings and the libraries `library`
 --- names, and takes what it calls of them as locals when it loads.
 
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
@@ -105,6 +107,7 @@ local host_names = require("build.host_names")
 
 local find_program, status = Proc.find, Fs.status
 local relaunch, getuid, realpath, getenv = Proc.relaunch, sys.getuid, Fs.absolute, sys.getenv
+local NO_ARTIFACT <const> = Proc.NO_ARTIFACT
 local sandbox_platform, may_map_ids = confine.sandbox_platform, confine.may_map_ids
 local own_proc_given, landlock_abi = confine.own_proc_given, confine.landlock_abi
 local unix_socket_available = confine.unix_socket_available
@@ -197,6 +200,9 @@ local record host_requires
     --- does): this module cannot read the store, which the harness would
     --- carry with it. Nil is a native start.
     portable?: boolean
+    --- How this program would start itself again, which `relaunch` asks;
+    --- [`Proc.relaunch`] by default. A test stands in for it.
+    relaunch?: function(): (Proc.Relaunch) | (nil, Failure)
     --- Whether this core is the checked build, which the runner reads from
     --- `configuration` ("sanitized"); nil is no.
     checked?: boolean
@@ -594,6 +600,19 @@ local table_of: {string:Entry} = {
         error("host_requires: a portable artifact cannot start again: " .. tostring(trouble), 0)
       end
       return present("artifact")
+    end },
+  relaunch = { platform_has = function(host: host_requires.Host): boolean
+    -- A native start never has a program to start again; what has one and
+    -- fails to reopen it gets to the probe, which raises.
+    local found, trouble = (host.context.relaunch or relaunch)()
+    return found ~= nil or trouble.message ~= NO_ARTIFACT
+  end,
+    probe = function(_: string, host: host_requires.Host): Found
+      local found, trouble = (host.context.relaunch or relaunch)()
+      if found == nil then
+        error("host_requires: this program cannot start again: " .. tostring(trouble), 0)
+      end
+      return present("relaunch")
     end },
   checked = { platform_has = function(host: host_requires.Host): boolean
     return host.context.checked == true
