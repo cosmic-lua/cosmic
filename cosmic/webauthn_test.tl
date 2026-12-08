@@ -12,6 +12,7 @@ local Rand = require("cosmic.rand")
 local Sign = require("cosmic.internal.sign")
 local Test = require("cosmic.test")
 local Webauthn = require("cosmic.webauthn")
+local x509_fixture = require("build.x509_fixture")
 
 local RP <const> = "example.com"
 local ORIGIN <const> = "https://example.com"
@@ -129,6 +130,10 @@ local record Twist
   data?: string
   --- The attestation object whole.
   object?: string
+  --- The attestation certificate a packed statement is signed under,
+  --- and the x5c it sends (the certificate alone when nil).
+  attest?: x509_fixture.Issued
+  x5c?: {string}
 end
 
 local function client_data(kind: string, challenge: string, t: Twist): string
@@ -151,7 +156,18 @@ local function registration(key: Key, challenge: string, twist?: Twist): {string
     (t.cose or cose(key)) .. (t.tail or ""))
   local cd = client_data("webauthn.create", challenge, t)
   local statement = t.statement or Cbor.map({})
-  if t.fmt == "packed" and t.statement == nil then
+  local attest = t.attest
+  if t.fmt == "packed" and t.statement == nil and attest ~= nil then
+    local certs: mut {Cbor.Item} = {}
+    for _, der in ipairs(t.x5c or { attest.der }) do
+      certs[#certs + 1] = Cbor.bytes(der)
+    end
+    statement = Cbor.map({
+      { Cbor.text("alg"), Cbor.integer(-7) },
+      { Cbor.text("sig"), Cbor.bytes(x509_fixture.signature(attest.key, data .. Hash.sha256(cd))) },
+      { Cbor.text("x5c"), Cbor.array(certs) },
+    })
+  elseif t.fmt == "packed" and t.statement == nil then
     statement = Cbor.map({
       { Cbor.text("alg"), Cbor.integer(key.alg) },
       { Cbor.text("sig"), Cbor.bytes(signed(key, data .. Hash.sha256(cd))) },
@@ -232,7 +248,91 @@ local function test_a_packed_self_attestation()
   })
   local chained, said = Webauthn.verify_registration(registration(key, challenge, { fmt = "packed", statement = chain }),
     HANDLE, expected(challenge))
-  assert(chained == nil and said:find("certificate chain", 1, true) ~= nil, said)
+  assert(chained == nil and said:find("the attestation certificate: x509:", 1, true) ~= nil, said)
+end
+
+--- The subject WebAuthn section 8.2.1 asks of an attestation certificate.
+local ATTESTATION_SUBJECT <const> = x509_fixture.name({
+  { "2.5.4.6", "US" }, { "2.5.4.10", "Maker" }, { "2.5.4.11", "Authenticator Attestation" },
+  { "2.5.4.3", "Maker Key 1" },
+})
+
+--- The AAGUID extension of `aaguid`, critical when `critical`.
+local function aaguid_extension(aaguid: string, critical?: boolean): string
+  return x509_fixture.extension("1.3.6.1.4.1.45724.1.1.4", critical == true, "\x04\x10" .. aaguid)
+end
+
+--- A maker's root and an attestation certificate under it, of `subject`
+--- (the one section 8.2.1 asks for when nil) with `extensions`.
+local function attestation(subject?: string, extensions?: {string}, ca?: boolean): x509_fixture.Chain
+  local root = x509_fixture.issue({ name = "Maker Root", serial = 1, ca = true })
+  local leaf = x509_fixture.issue({ name = "attestation", serial = 2, issuer = root, subject = subject or ATTESTATION_SUBJECT,
+    extensions = extensions, ca = ca })
+  return { root = root, middle = root, leaf = leaf }
+end
+
+local function test_a_packed_attestation_with_a_certificate_chain_is_checked_whole()
+  local key = key_new(-7)
+  local made = attestation(nil, { aaguid_extension(("\0"):rep(16)) })
+  local challenge = Webauthn.challenge()
+  local answer = registration(key, challenge, { fmt = "packed", attest = made.leaf })
+  local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
+  assert(credential ~= nil and credential.alg == -7, why)
+  -- Where the app names roots, the chain must reach one.
+  local anchored: Webauthn.Expected = { challenge = challenge, origin = ORIGIN, rp_id = RP,
+    attestation_anchors = { made.root.der } }
+  assert(Webauthn.verify_registration(answer, HANDLE, anchored) ~= nil)
+  local other = x509_fixture.issue({ name = "Other Root", serial = 1, ca = true })
+  local elsewhere: Webauthn.Expected = { challenge = challenge, origin = ORIGIN, rp_id = RP,
+    attestation_anchors = { other.der } }
+  local refused, said = Webauthn.verify_registration(answer, HANDLE, elsewhere)
+  assert(refused == nil and said:find("chains to no root named", 1, true) ~= nil, said)
+  -- A self-attestation, or none, proves no maker.
+  for _, fmt in ipairs({ "packed", "none" }) do
+    local plain = registration(key, challenge, { fmt = fmt })
+    local unmade, told = Webauthn.verify_registration(plain, HANDLE, anchored)
+    assert(unmade == nil and (told:find("no root named", 1, true) ~= nil or told:find("roots are named", 1, true) ~= nil),
+      told)
+  end
+end
+
+local function test_an_attestation_certificate_not_of_the_form_asked_is_refused()
+  local key = key_new(-7)
+  local challenge = Webauthn.challenge()
+  local function refused(made: x509_fixture.Chain, says: string)
+    local answer = registration(key, challenge, { fmt = "packed", attest = made.leaf })
+    local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
+    assert(credential == nil and why:find(says, 1, true) ~= nil, says .. ": " .. tostring(why))
+  end
+  refused(attestation(x509_fixture.name({ { "2.5.4.3", "Maker Key 1" } })), "lacks a subject C, O or CN")
+  refused(attestation(x509_fixture.name({ { "2.5.4.6", "US" }, { "2.5.4.10", "Maker" }, { "2.5.4.11", "Other" },
+    { "2.5.4.3", "Maker Key 1" } })), "no subject OU")
+  refused(attestation(nil, nil, true), "is a CA's")
+  refused(attestation(nil, { aaguid_extension(("\1"):rep(16)) }), "names another AAGUID")
+  refused(attestation(nil, { aaguid_extension(("\0"):rep(16), true) }), "marks its AAGUID critical")
+end
+
+local function test_a_packed_attestation_signed_by_another_key_is_refused()
+  local key = key_new(-7)
+  local challenge = Webauthn.challenge()
+  local made = attestation()
+  -- The statement is signed under a key that is not the certificate's.
+  local stranger = attestation()
+  local forged: x509_fixture.Issued = { der = made.leaf.der, key = stranger.leaf.key }
+  local answer = registration(key, challenge, { fmt = "packed", attest = forged })
+  local credential, why = Webauthn.verify_registration(answer, HANDLE, expected(challenge))
+  assert(credential == nil and why:find("signature does not check", 1, true) ~= nil, why)
+  local empty = registration(key, challenge, { fmt = "packed", attest = made.leaf, x5c = {} })
+  local none, said = Webauthn.verify_registration(empty, HANDLE, expected(challenge))
+  assert(none == nil and said:find("not 1 to 8 certificates", 1, true) ~= nil, said)
+end
+
+local function test_creation_options_ask_for_an_attestation_only_when_told()
+  local base: Webauthn.CreationOptions = { rp_id = RP, rp_name = "Example", user_id = HANDLE, user_name = "ada" }
+  assert(Webauthn.creation_options(base, Webauthn.challenge())["attestation"] == "none")
+  local asking: Webauthn.CreationOptions = { rp_id = RP, rp_name = "Example", user_id = HANDLE, user_name = "ada",
+    attestation = true }
+  assert(Webauthn.creation_options(asking, Webauthn.challenge())["attestation"] == "direct")
 end
 
 local function test_registrations_that_are_refused()
