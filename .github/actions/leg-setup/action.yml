@@ -48,11 +48,6 @@
       # the host can be set up for spawn's sandbox first
       # (.github/scripts/leg-container.sh, ci/README.md's "the Linux
       # legs' container").
-      # TODO: run the container under an AppArmor profile of
-      # docker-default's with mount allowed in place of
-      # apparmor=unconfined, if the runner lets a step load one
-      # (apparmor_parser, as root, before the container starts) and
-      # the probe finds every part holds under it.
       {
         name: "start the leg's container",
         if: "inputs.image != ''",

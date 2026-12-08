@@ -764,8 +764,10 @@ of them, and each item says what failed without it:
    therefore skips the idmapped-mount tests (19 sandbox tests), which the leg
    refuses with EINVAL; the todo `ci-leg-idmapped-mount-skips` tracks the cause.
 3. Docker's default AppArmor profile denies mount: with the narrowed
-   seccomp profile alone, unveil still failed with EACCES. So the
-   container runs unconfined by AppArmor.
+   seccomp profile alone, unveil still failed with EACCES. So
+   `leg-container.sh` loads `cosmic-leg`, docker-default's rules with
+   mount, umount, pivot_root and userns allowed, and starts the
+   container under it; docker-default's other denials hold.
 4. Docker's masked `/proc` paths keep a confined child from a procfs of
    its own, so the container starts with `systempaths=unconfined`.
 

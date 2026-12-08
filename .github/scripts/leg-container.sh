@@ -56,12 +56,49 @@ if [ "${1-}" = start ]; then
   # What spawn's sandbox needs of the host and the container, each said
   # in ci.yml's comment on the platform job's sandbox: the host's
   # restriction of unprivileged user namespaces off, a seccomp profile
-  # that lets a user namespace be made, and no AppArmor profile. Every
-  # option the container starts with is here, so the hash of this file
-  # names it (ci.yml's "name the leg's container").
+  # that lets a user namespace be made, and an AppArmor profile that
+  # lets it mount. Every option the container starts with is here, so
+  # the hash of this file names it (ci.yml's "name the leg's container").
   [ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] ||
     sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
   sh .github/scripts/seccomp-profile.sh "$RUNNER_TEMP/seccomp.json"
+  # The container's AppArmor profile: Docker's own (docker-default, as
+  # moby's profiles/apparmor/template.go writes it) with mount, umount,
+  # pivot_root and userns allowed, which a confined child needs to place
+  # its own root and /proc (core/sandbox_root.c); the rest of
+  # docker-default's denials (writes under /proc and /sys, /proc/kcore,
+  # /sys/firmware, /sys/kernel/security) hold, where
+  # apparmor=unconfined dropped them all.
+  sudo apparmor_parser -r /dev/stdin <<'PROFILE'
+#include <tunables/global>
+profile cosmic-leg flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  network,
+  capability,
+  file,
+  umount,
+  mount,
+  pivot_root,
+  userns,
+  signal (receive) peer=unconfined,
+  signal (send,receive) peer=cosmic-leg,
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+  ptrace (trace,read,tracedby,readby) peer=cosmic-leg,
+}
+PROFILE
   # systempaths=unconfined: Docker masks parts of a container's /proc
   # (binding /dev/null over /proc/kcore, /proc/keys and the like, and
   # /proc/sys read-only), and the kernel lets a user namespace mount a
@@ -73,7 +110,7 @@ if [ "${1-}" = start ]; then
   # user is unprivileged for every step but the builder's creation, and
   # its /proc/sys is root's to write, as on the host.
   docker run -d --name "$container" --init --security-opt systempaths=unconfined \
-    --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=unconfined \
+    --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg \
     -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
     --entrypoint tail "$image" -f /dev/null
   # What a later step's PATH adds to this one's is what the steps
