@@ -10,6 +10,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -134,6 +136,15 @@ static const char *clock_name = "cpu";
 static char *command;
 /* The directory, absolute, for a fork's own file. */
 static char *profile_dir;
+/* Whether `out_fd` is a relay (COSMIC_PROFILE_FD): a pipe or socket the
+ * process was handed, which every process of the profile shares, each
+ * writing its profile in chunks ([`relay_chunks`]). */
+static bool relaying;
+/* The device and inode of `out_fd`, which [`cosmic_profile_holds_descriptor`]
+ * asks of a descriptor at its number: another file opened there once it
+ * closed is not the profile's. */
+static dev_t out_dev;
+static ino_t out_ino;
 /* The profile's variables for a child, `NAME=value` each. */
 static char *child_entries[3];
 static size_t child_entry_count;
@@ -508,6 +519,11 @@ size_t cosmic_profile_entries (char *const **entries) {
   return out_fd >= 0 || profiled == getpid() ? child_entry_count : 0;
 }
 
+bool cosmic_profile_holds_descriptor (int fd) {
+  struct stat st;
+  return fd >= 0 && fd == out_fd && fstat(fd, &st) == 0 && st.st_dev == out_dev && st.st_ino == out_ino;
+}
+
 int cosmic_profile_signal (void) {
   return timer_signal;
 }
@@ -579,6 +595,15 @@ static void stop_timer (void) {
   timer_signal = 0;
 }
 
+/* Notes the device and inode of `out_fd`, where it is open. */
+static void note_out (void) {
+  struct stat st;
+  if (out_fd >= 0 && fstat(out_fd, &st) == 0) {
+    out_dev = st.st_dev;
+    out_ino = st.st_ino;
+  }
+}
+
 /* A new file for this process's profile in `dir`, or -1. */
 static int open_profile (const char *dir) {
   char path[4096];
@@ -600,9 +625,91 @@ static int open_profile (const char *dir) {
   return -1;
 }
 
+/* The descriptor COSMIC_PROFILE_FD names (`given`), or -1 where it names
+ * none this process may write a profile to: a pipe open for writing,
+ * whose writes of PIPE_BUF bytes or fewer no other writer's cut. As the
+ * runner gives it, the number alone; this process then names it by its
+ * device and inode too ("N:dev:ino"), so that an image
+ * an exec starts, which keeps the descriptor, takes it, and a process that
+ * finds another file at that number -- one a start closed it in and
+ * reused it -- takes none. */
+static int relay_descriptor (const char *given) {
+  char *end = NULL;
+  errno = 0;
+  long number = strtol(given, &end, 10);
+  if (end == given || errno != 0 || number < 3 || number > INT_MAX) return -1;
+  int fd = (int)number;
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) return -1;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY) return -1;
+  if (*end == ':') {
+    unsigned long long dev = 0, ino = 0;
+    char extra = 0;
+    if (sscanf(end, ":%llu:%llu%c", &dev, &ino, &extra) != 2) return -1;
+    if (dev != (unsigned long long)st.st_dev || ino != (unsigned long long)st.st_ino) return -1;
+    return fd;
+  }
+  if (*end != '\0') return -1;
+  char named[96];
+  snprintf(named, sizeof named, "%d:%llu:%llu", fd, (unsigned long long)st.st_dev,
+           (unsigned long long)st.st_ino);
+  if (setenv("COSMIC_PROFILE_FD", named, 1) != 0) return -1;
+  return fd;
+}
+
+/* Writes `size` bytes, PIPE_BUF or fewer, to the pipe `fd` in one write,
+ * which the kernel keeps whole among other writers' (waiting where the
+ * pipe does not block and is full): false where it cannot. */
+static bool write_whole (int fd, const char *bytes, size_t size) {
+  for (;;) {
+    ssize_t wrote = write(fd, bytes, size);
+    if (wrote == (ssize_t)size) return true;
+    if (wrote >= 0) return false;
+    if (errno == EINTR) continue;
+    if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+    struct pollfd ready = {.fd = fd, .events = POLLOUT};
+    if (poll(&ready, 1, 1000) < 0 && errno != EINTR) return false;
+  }
+}
+
+/* Writes the profile `bytes` to the relay `fd` in chunks, each one write
+ * of PIPE_BUF bytes at most, so that no other process writing to the
+ * relay at once cuts one: a line "cosmic-profile-chunk <id> <more> <size>",
+ * where `id` names this profile among all written there (the pid and a
+ * draw of the clock) and `more` is 1 before its last chunk and 0 at it,
+ * then `size` bytes of the profile. [`build.test_worker`]'s `keep_relayed`
+ * joins them. A chunk not written ends the profile there: the reader finds
+ * no last chunk of it. */
+static void relay_chunks (int fd, const char *bytes, size_t size) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  /* The pid alone repeats: each sandbox's worker is pid 2 of its own
+   * namespace, and an exec keeps it. The clock and a count of this
+   * process's profiles beside it. */
+  static unsigned relayed_count;
+  char id[64];
+  snprintf(id, sizeof id, "%ld-%lx-%lx-%u", (long)getpid(), (unsigned long)now.tv_sec,
+           (unsigned long)now.tv_nsec, ++relayed_count);
+  char chunk[PIPE_BUF];
+  size_t at = 0;
+  do {
+    /* Room for the longest line: the prefix, the id, a flag, a size. */
+    size_t room = sizeof chunk - 96;
+    size_t part = size - at < room ? size - at : room;
+    int head = snprintf(chunk, 96, "cosmic-profile-chunk %s %d %zu\n", id, at + part < size ? 1 : 0, part);
+    if (head <= 0 || head >= 96) return;
+    memcpy(chunk + head, bytes + at, part);
+    if (!write_whole(fd, chunk, (size_t)head + part)) return;
+    at += part;
+  } while (at < size);
+}
+
 void cosmic_profile_prepare (int argc, char **argv) {
   const char *dir = getenv("COSMIC_PROFILE");
-  if (dir == NULL || dir[0] == '\0' || out_fd >= 0) return;
+  const char *relay = getenv("COSMIC_PROFILE_FD");
+  bool relayed = relay != NULL && relay[0] != '\0';
+  if ((!relayed && (dir == NULL || dir[0] == '\0')) || out_fd >= 0) return;
   const char *clock = getenv("COSMIC_PROFILE_CLOCK");
   if (clock != NULL && strcmp(clock, "wall") == 0) clock_name = "wall";
   const char *given = getenv("COSMIC_PROFILE_HZ");
@@ -610,39 +717,51 @@ void cosmic_profile_prepare (int argc, char **argv) {
     long n = strtol(given, NULL, 10);
     if (n > 0 && n <= 100000) hz = (int)n;
   }
-  /* The directory is made where it is missing; one that is there is
-   * used as it is. */
-  if (mkdir(dir, 0700) != 0 && errno != EEXIST) return;
-  /* A new file of this user's alone: never one that is there already,
-   * nor a symbolic link at the path's last name, so the variable cannot
-   * aim the write at a file that exists. The image an exec starts keeps
-   * the pid, so its profile takes the next free name. Opened here, before
-   * a sandbox layer holds the process, so a sandboxed process writes its
-   * profile too. */
-  out_fd = open_profile(dir);
-  if (out_fd < 0) return;
-  /* Absolute, since a child may start in another directory. */
-  char absolute[4096];
-  char here[4096];
-  const char *named = dir;
-  if (dir[0] != '/' && getcwd(here, sizeof here) != NULL) {
-    int made = snprintf(absolute, sizeof absolute, "%s/%s", here, dir);
-    if (made > 0 && made < (int)sizeof absolute) named = absolute;
-  }
-  size_t dir_size = strlen(named) + 1;
-  profile_dir = cosmic_malloc(dir_size);
-  if (profile_dir != NULL) memcpy(profile_dir, named, dir_size);
-  const char *values[3][2] = {{"COSMIC_PROFILE", named}, {"COSMIC_PROFILE_CLOCK", clock_name},
-    {"COSMIC_PROFILE_HZ", NULL}};
-  char rate[32];
-  snprintf(rate, sizeof rate, "%d", hz);
-  values[2][1] = rate;
-  for (size_t i = 0; i < 3; i++) {
-    size_t size = strlen(values[i][0]) + 1 + strlen(values[i][1]) + 1;
-    char *entry = cosmic_malloc(size);
-    if (entry == NULL) break;
-    snprintf(entry, size, "%s=%s", values[i][0], values[i][1]);
-    child_entries[child_entry_count++] = entry;
+  /* A relay, where one is named that is this process's; one that is not
+   * -- a child of a relayed process, which a start closed the relay in --
+   * is as none, and COSMIC_PROFILE decides. */
+  int relay_fd = relayed ? relay_descriptor(relay) : -1;
+  if (relay_fd < 0 && (dir == NULL || dir[0] == '\0')) return;
+  if (relay_fd >= 0) {
+    out_fd = relay_fd;
+    relaying = true;
+    note_out();
+  } else {
+    /* The directory is made where it is missing; one that is there is
+     * used as it is. */
+    if (mkdir(dir, 0700) != 0 && errno != EEXIST) return;
+    /* A new file of this user's alone: never one that is there already,
+     * nor a symbolic link at the path's last name, so the variable cannot
+     * aim the write at a file that exists. The image an exec starts keeps
+     * the pid, so its profile takes the next free name. Opened here, before
+     * a sandbox layer holds the process, so a sandboxed process writes its
+     * profile too. */
+    out_fd = open_profile(dir);
+    if (out_fd < 0) return;
+    note_out();
+    /* Absolute, since a child may start in another directory. */
+    char absolute[4096];
+    char here[4096];
+    const char *named = dir;
+    if (dir[0] != '/' && getcwd(here, sizeof here) != NULL) {
+      int made = snprintf(absolute, sizeof absolute, "%s/%s", here, dir);
+      if (made > 0 && made < (int)sizeof absolute) named = absolute;
+    }
+    size_t dir_size = strlen(named) + 1;
+    profile_dir = cosmic_malloc(dir_size);
+    if (profile_dir != NULL) memcpy(profile_dir, named, dir_size);
+    const char *values[3][2] = {{"COSMIC_PROFILE", named}, {"COSMIC_PROFILE_CLOCK", clock_name},
+      {"COSMIC_PROFILE_HZ", NULL}};
+    char rate[32];
+    snprintf(rate, sizeof rate, "%d", hz);
+    values[2][1] = rate;
+    for (size_t i = 0; i < 3; i++) {
+      size_t size = strlen(values[i][0]) + 1 + strlen(values[i][1]) + 1;
+      char *entry = cosmic_malloc(size);
+      if (entry == NULL) break;
+      snprintf(entry, size, "%s=%s", values[i][0], values[i][1]);
+      child_entries[child_entry_count++] = entry;
+    }
   }
   size_t n = 1;
   for (int i = 0; i < argc; i++) n += strlen(argv[i]) + 1;
@@ -671,9 +790,12 @@ void cosmic_profile_report (void) {
   int fd = out_fd;
   /* Written once: the atexit call after an earlier one finds nothing. */
   out_fd = -1;
-  FILE *f = fdopen(fd, "w");
+  /* A relay's frame is written whole, once its size is known. */
+  char *relayed = NULL;
+  size_t relayed_size = 0;
+  FILE *f = relaying ? open_memstream(&relayed, &relayed_size) : fdopen(fd, "w");
   if (f == NULL) {
-    close(fd);
+    if (!relaying) close(fd);
     return;
   }
   int64_t wall = now_ns(CLOCK_MONOTONIC) - started_wall_ns;
@@ -715,6 +837,11 @@ void cosmic_profile_report (void) {
     fprintf(f, " %s %lu\n", texts[s->ids[s->depth - 1]].text, s->us);
   }
   fclose(f);
+  if (relaying && relayed != NULL) {
+    /* The relay stays open: an image an exec starts takes it again. */
+    relay_chunks(fd, relayed, relayed_size);
+    free(relayed);
+  }
 }
 
 /* Starts the timer `timer_which`, which sends `timer_signal`. */
@@ -769,11 +896,15 @@ void cosmic_profile_release (lua_State *L) {
 }
 
 void cosmic_profile_forked (pid_t pid) {
-  if (pid != 0 || stacks == NULL || profile_dir == NULL || profiled == getpid()) return;
+  if (pid != 0 || stacks == NULL || (profile_dir == NULL && !relaying) || profiled == getpid()) return;
   /* The parent's file and totals are the parent's: this process writes
-   * a file of its own, of what it does from here. */
-  if (out_fd >= 0) close(out_fd);
-  out_fd = open_profile(profile_dir);
+   * a file of its own, of what it does from here, or its own frame to
+   * the relay they share. */
+  if (!relaying) {
+    if (out_fd >= 0) close(out_fd);
+    out_fd = open_profile(profile_dir);
+    note_out();
+  }
   if (out_fd < 0) {
     /* Nothing to write to: no sampling, and no children told to. */
     stop_timer();

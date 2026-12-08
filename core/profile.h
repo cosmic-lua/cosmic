@@ -76,7 +76,16 @@
 
 /* Opens the profile's file when COSMIC_PROFILE names a directory, first
  * thing as the process starts: before a sandbox layer holds it, so a
- * sandboxed process writes its profile too. */
+ * sandboxed process writes its profile too. Where COSMIC_PROFILE_FD names
+ * a descriptor instead -- a pipe or socket it was handed, open for
+ * writing -- it is a relay: the process, each fork of it, and an image an
+ * exec starts that keeps it, writes its profile there in chunks, each one
+ * write of PIPE_BUF bytes at most that no other writer cuts (core/profile.c's
+ * `relay_chunks`). One that names no such descriptor of its own -- a
+ * child started with the relay closed, as [`Child.start`] closes what it
+ * is not given -- is as none, and COSMIC_PROFILE decides. A test runner
+ * hands one to each sandboxed worker ([`build.test_worker`]), whose root a
+ * profile directory would put a host directory in. */
 void cosmic_profile_prepare (int argc, char **argv);
 
 /* Starts the timer, sampling `L` and the coroutines it runs, where
@@ -97,8 +106,8 @@ size_t cosmic_profile_entries (char *const **entries);
 
 /* Called on both sides of a fork that goes on running Lua, with what
  * fork answered: in the child (`pid` 0) it starts a profile of its own,
- * a new file in the same directory, and the timer, which a fork does
- * not keep. Nothing in the parent, or where no profile is taken. */
+ * a new file in the same directory (or its own chunks to the relay),
+ * and the timer, which a fork does not keep. Nothing in the parent, or where no profile is taken. */
 void cosmic_profile_forked (pid_t pid);
 
 /* Whether this process takes a profile, with its tables made: spans are
@@ -113,6 +122,12 @@ int64_t cosmic_profile_span_open (const char *prefix, const char *name);
 /* Closes the span `token` names, with every span opened in it and left
  * open; false where it is not open. */
 bool cosmic_profile_span_close (int64_t token);
+
+/* Whether `fd` is the file this process writes its profile to, the same
+ * file still (its device and inode) and not another opened at its number: a
+ * descriptor the runtime keeps itself, which a restriction
+ * (core/sandbox_rules.c) does not ask its caller to name. */
+bool cosmic_profile_holds_descriptor (int fd);
 
 /* Writes the profile, once, in the process that took it; nothing where
  * none is taken. atexit calls it; a path that leaves by _exit or exec

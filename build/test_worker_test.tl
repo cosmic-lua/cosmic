@@ -5,6 +5,7 @@
 local type Child = require("cosmic.child")
 local type Sandbox = require("cosmic.sandbox")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Globals = require("cosmic.internal.globals")
 local worker = require("build.test_worker")
 local test_key = require("build.test_key")
@@ -368,29 +369,57 @@ local function test_a_nesting_worker_is_handed_no_descriptor_of_the_program()
   assert(assert(plain.options.fds)[254] == 7 and assert(plain.options.fds)[255] == 8)
 end
 
---- A profiled run's worker writes its profile into the run's directory: unsandboxed by its host path, sandboxed at
---- [`worker.profile_place`], which its policy grants to write from the host's. A run that profiles nothing adds neither.
-local function test_a_profiled_worker_writes_into_the_run_directory()
+--- A profiled run's unsandboxed worker writes its profile into the run's directory by its host path. A sandboxed one
+--- is granted no directory of the host's for it, which would put one in its root: its processes relay their profiles
+--- on a captured descriptor, the first free from 4, which the command names; [`worker.keep_relayed`] writes them
+--- into the run's directory, joining each profile's chunks, which another process's may come between. A run that
+--- profiles nothing adds none of it.
+local function test_a_profiled_worker_writes_into_the_run_directory(tmp: string)
   local function started(profile?: string, policy?: Sandbox.Policy): worker.Command
     return worker.invocation({
-      start = { argv = { "/bin/cosmic" }, env = {}, fds = {} }, env = {}, root = "/tree",
+      start = { argv = { "/bin/cosmic" }, env = {}, fds = { [4] = 7 } }, env = {}, root = "/tree",
       module_path = "suite.a_test", name = "test_x", scratch = "/tmp", needs = "", hold = "none",
       closure = {}, tree = {}, profile = profile, policy = policy,
     })
   end
   local plain = started("/runs/prof")
-  assert(assert(plain.options.env)["COSMIC_PROFILE"] == "/runs/prof")
+  assert(assert(plain.options.env)["COSMIC_PROFILE"] == "/runs/prof" and plain.profile_fd == nil)
   local held = started("/runs/prof", { isolate = { "file" }, grants = { { calls = "fork" } } })
   local policy = assert(held.options.policy)
-  assert(assert(assert(policy.setup).set_env)["COSMIC_PROFILE"] == worker.profile_place)
-  local granted = false
+  local env = assert(assert(policy.setup).set_env)
+  assert(env["COSMIC_PROFILE"] == nil and env["COSMIC_PROFILE_FD"] == "5", tostring(env["COSMIC_PROFILE_FD"]))
+  assert(held.profile_fd == 5 and assert(held.options.fds)[5] == "capture" and assert(held.options.fds)[4] == 7)
   for _, grant in ipairs(policy.grants or {}) do
-    if grant is Sandbox.Path and grant.path == worker.profile_place then
-      granted = grant.from == "/runs/prof" and grant.letters == "rwc"
-    end
+    assert(not (grant is Sandbox.Path and grant.from == "/runs/prof"), "no profile directory is granted")
   end
-  assert(granted, "the sandbox grants the profile directory to write")
-  assert(assert(started().options.env)["COSMIC_PROFILE"] == nil)
+  assert(assert(started().options.env)["COSMIC_PROFILE"] == nil and started().profile_fd == nil)
+  local first, second = "cosmic-profile 1\nprocess 2 parent 0\n", "cosmic-profile 1\nprocess 3 parent 2\n"
+  local function chunk(id: string, more: string, bytes: string): string
+    return "cosmic-profile-chunk " .. id .. " " .. more .. " " .. tostring(#bytes) .. "\n" .. bytes
+  end
+  -- The second process's chunks come between the first's.
+  local relayed = chunk("2-a", "1", first:sub(1, 10)) .. chunk("3-b", "0", second) .. chunk("2-a", "0", first:sub(11))
+  assert(worker.keep_relayed(relayed, tmp) == "")
+  assert(worker.keep_relayed(relayed, tmp) == "", "a name taken already is not written over")
+  local names = assert(Fs.list(tmp))
+  assert(#names == 4, table.concat(names, " "))
+  for _, name in ipairs(names) do
+    local wanted = if name:match("^2%-relayed%-") then first elseif name:match("^3%-relayed%-") then second else nil end
+    assert(wanted ~= nil and assert(Fs.read(tmp .. "/" .. name)) == wanted, name)
+  end
+  assert(Fs.mkdirs(tmp .. "/none"))
+  local cut = worker.keep_relayed(relayed:sub(1, #relayed - 3), tmp .. "/none")
+  assert(cut:find("cut at byte", 1, true) ~= nil, cut)
+  local unfinished = worker.keep_relayed(chunk("2-a", "1", first), tmp .. "/none")
+  assert(unfinished:find("no last chunk", 1, true) ~= nil, unfinished)
+  local garbage = worker.keep_relayed(chunk("4-c", "0", "hello"), tmp .. "/none")
+  assert(garbage:find("is not one", 1, true) ~= nil, garbage)
+  -- A size that would pass the end is no chunk, however large, and what follows it is still read.
+  assert(Fs.mkdirs(tmp .. "/forged"))
+  local forged = worker.keep_relayed("cosmic-profile-chunk 5-d 0 9223372036854775807\nxx" .. chunk("3-b", "0", second),
+    tmp .. "/forged")
+  assert(forged:find("cut at byte 1", 1, true) ~= nil, forged)
+  assert(#assert(Fs.list(tmp .. "/forged")) == 1, "the whole chunk after a forged one is kept")
 end
 
 --- A test that said it could not check what it exists to check
