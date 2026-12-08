@@ -72,6 +72,33 @@ function PolicyJson.decode(json: string): Sandbox.Policy?, string
   return policy, ""
 end
 
+--- `value` with what holds nothing left out, as [`PolicyJson.encode`]
+--- writes it: false, and an array or object that is empty once its own
+--- members are pruned, are nil, so a field is written only where it says
+--- something.
+local function pruned(value: Json.Value): Json.Value?
+  if value == false then return nil end
+  local object = Json.object_of(value)
+  if object ~= nil then
+    local out: mut {string: Json.Value} = {}
+    for name, each in pairs(object) do
+      local kept = pruned(each)
+      if kept ~= nil then out[name] = kept end
+    end
+    return if next(out) ~= nil then out else nil end
+  end
+  local list = Json.array_of(value)
+  if list ~= nil then
+    local out: mut {Json.Value} = {}
+    for _, each in ipairs(list) do
+      local kept = pruned(each)
+      if kept ~= nil then out[#out + 1] = kept end
+    end
+    return if #out > 0 then Json.array(out) else nil end
+  end
+  return value
+end
+
 --- A merged policy as canonical JSON: keys in byte order, lists sorted,
 --- a field with nothing in it left out, profile grants resolved away, and
 --- `set_env`'s values written as `set_env_digests`, so the text names a
@@ -108,35 +135,6 @@ function PolicyJson.encode(p: Sandbox.Policy): string
   for name, value in pairs(setup.set_env or {}) do
     digests[name] = Hash.hex_sha256(value)
   end
-  local fields: mut {string: Json.Value} = {}
-  local function put(name: string, list: {string})
-    if #list > 0 then fields[name] = Json.array(list) end
-  end
-  put("isolate", merged.isolate or {})
-  local grants: mut {Json.Value} = {}
-  for _, grant in ipairs(merged.grants or {}) do
-    if grant is Sandbox.Calls then
-      grants[#grants + 1] = { calls = grant.calls }
-    elseif grant is Sandbox.Connect then
-      grants[#grants + 1] = { connect = grant.connect }
-    elseif grant is Sandbox.Env then
-      grants[#grants + 1] = { env = grant.env }
-    elseif grant is Sandbox.Loopback then
-      grants[#grants + 1] = { loopback = grant.loopback }
-    elseif grant is Sandbox.Path then
-      local written: mut {string: Json.Value} = { path = grant.path, letters = grant.letters }
-      local from = grant.from
-      if from ~= nil then written["from"] = from end
-      grants[#grants + 1] = written
-    end
-  end
-  if #grants > 0 then fields["grants"] = Json.array(grants) end
-  local set_up: mut {string: Json.Value} = {}
-  if next(digests) ~= nil then set_up["set_env_digests"] = digests end
-  if setup.tmp == true then set_up["tmp"] = true end
-  local user, group = setup.user, setup.group
-  if user ~= nil then set_up["user"] = user end
-  if group ~= nil then set_up["group"] = group end
   local database = setup.database
   if database ~= nil then
     local digest = database.sha256
@@ -150,22 +148,25 @@ function PolicyJson.encode(p: Sandbox.Policy): string
       error("sandbox: encode: database " .. database.path .. " is not the one the policy " ..
           "names: its SHA-256 has changed since", 2)
     end
-    set_up["database"] = { path = database.path, sha256 = digest }
   end
-  if next(set_up) ~= nil then fields["setup"] = set_up end
-  local limits = merged.limits or {}
-  if limits.open_files ~= nil or limits.file_bytes ~= nil or limits.cpu_seconds ~= nil or
-      limits.processes ~= nil then
-    local written: mut {string: Json.Value} = {}
-    local open_files, file_bytes = limits.open_files, limits.file_bytes
-    local cpu_seconds, processes = limits.cpu_seconds, limits.processes
-    if open_files ~= nil then written["open_files"] = open_files end
-    if file_bytes ~= nil then written["file_bytes"] = file_bytes end
-    if cpu_seconds ~= nil then written["cpu_seconds"] = cpu_seconds end
-    if processes ~= nil then written["processes"] = processes end
-    fields["limits"] = written
+  -- The record as it is, but for `set_env`, whose values the text holds
+  -- as digests.
+  local whole = assert(Json.to_object(merged))
+  local fields: mut {string: Json.Value} = {}
+  for name, value in pairs(whole) do
+    fields[name] = value
   end
-  return (assert(Json.encode(fields)))
+  local set_up = Json.object_of(whole["setup"])
+  if set_up ~= nil then
+    local given: mut {string: Json.Value} = { set_env_digests = digests }
+    for name, value in pairs(set_up) do
+      if name ~= "set_env" and name ~= "set_env_digests" then given[name] = value end
+    end
+    fields["setup"] = given
+  end
+  local kept = pruned(fields)
+  if kept == nil then return "{}" end
+  return (assert(Json.encode(kept)))
 end
 
 return PolicyJson
