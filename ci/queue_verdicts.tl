@@ -12,6 +12,8 @@
 --- the artifact, and merges its rows into the verdicts it restored
 --- (`verdicts-merge`), before its suites. Its suites then stand on what
 --- the queue reached and run only the tests whose keys differ.
+--- The queue's next entries, built on that commit once it is on main,
+--- take them in the same way ([`QueueVerdicts.find_base`]).
 ---
 --- A row is keyed by everything its test was given (build/declared_key.tl):
 --- the host, the runtime, the harness, the store and the test. A row
@@ -259,6 +261,53 @@ local function on_main(host: Github.Host, repository: string, sha: string): bool
   local compared, _ = COMPARE_ROW:decode_into((pages or {})[1] or "")
   if compared == nil then return false end
   return compared.status == "identical" or compared.status == "ahead"
+end
+
+--- `driver.tl queue-base-run`: as `queue-run` ([`QueueVerdicts.find`]),
+--- for a merge-queue entry's base, SHA: the newest merge-queue run that
+--- tested it and uploaded ARTIFACT, where SHA is on main. The entry's
+--- legs take those rows in before their suites, so a test the entry's
+--- change does not reach stands. Main's restored cache cannot give them:
+--- an entry starts as its base merges, before the relay (relay.yml) saves
+--- that run's rows a minute or more later, and macOS has no relay at all.
+--- Only a base on main: an entry queued behind another is built on that
+--- one's commit, which may never merge, and the code a run ran can write
+--- any row ([`find_tried`]'s rule). On main, its run passed the gate,
+--- `queue-ref` among it, and it is the commit main's push and the relay
+--- take the same rows of. Where it finds none it says why
+--- and writes nothing. It writes `run=<id>` and `artifact=<id>`, as
+--- `queue-tried-run` does. 2 as `queue-run`, else 0.
+function QueueVerdicts.find_base(env: {string:string}, host: Github.Host): integer
+  local sha, name, repository = env["SHA"] or "", env["ARTIFACT"] or "", env["GITHUB_REPOSITORY"] or ""
+  if not Github.is_commit(sha) or not name:match("^[%w._-]+$") or not repository:match("^[%w._-]+/[%w._-]+$") then
+    local _, _ = Fs.put(Fs.stderr, "queue-base-run: SHA, ARTIFACT and GITHUB_REPOSITORY must name a commit, " ..
+        "an artifact and a repository\n")
+    return 2
+  end
+  local why = sha .. " is not on main (an entry ahead of this one, or GitHub did not say)"
+  if on_main(host, repository, sha) then
+    local ids, trouble = queue_runs(host, repository, sha)
+    why = if ids == nil then trouble else "no merge-queue run of this repository tested " .. sha end
+    for _, id in ipairs(ids or {}) do
+      -- By the id the lookup checked, as [`find_tried`]'s: a run attempted
+      -- again holds a newer artifact of the same name.
+      local held, absent = tried_artifact(host, repository, id, name)
+      if held ~= nil then
+        host.output("run=" .. tostring(id))
+        host.output("artifact=" .. tostring(held))
+        host.print("merge-queue run " .. tostring(id) .. " tested " .. sha .. ", the entry's base, and uploaded " .. name)
+        return 0
+      end
+      why = absent
+    end
+  end
+  Github.say(host, "no verdicts from the entry's base: " .. why .. "; the suites run what they would have answered")
+  return 0
+end
+
+function QueueVerdicts.find_base_command(_argv: {string}): integer
+  local env = Env.all()
+  return QueueVerdicts.find_base(env, Github.live(env))
 end
 
 --- What a comparison's changed file is read for.

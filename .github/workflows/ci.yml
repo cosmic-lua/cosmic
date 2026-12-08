@@ -179,7 +179,8 @@
       "runs-on": "${{ matrix.runner }}",
       # packages: to pull the Linux legs' images from GHCR. actions: for
       # main's push to find and download the merge queue's verdicts of
-      # its commit ("find the merge queue's run of this commit").
+      # its commit ("find the merge queue's run of this commit"), and for
+      # a queue entry to find those of its base and its failed try.
       permissions: {contents: "read", packages: "read", actions: "read"},
       "timeout-minutes": 60,
       env: {
@@ -263,8 +264,8 @@
         # A key holds everything its verdict was reached under, so these
         # decide how many tests stand, never whether one is right; none of
         # the three fails the leg.
-        # A push only, so never beside leg-verdicts' take-in of a failed
-        # try, which runs only in the merge queue.
+        # A push only, so never beside leg-verdicts' take-in of a base's
+        # or a failed try's, which run only in the merge queue.
         {
           name: "find the merge queue's run of this commit",
           id: "queue-run",
@@ -601,9 +602,10 @@
           env: {VERDICTS: "${{ steps.verdicts.outputs.key }}"},
           run: "cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"",
         },
-        # Read by the relay (relay.yml) and main's push of this commit
-        # ("find the merge queue's run of this commit"), once the queue
-        # merges it.
+        # Read by the relay (relay.yml), main's push of this commit
+        # ("find the merge queue's run of this commit") and the queue
+        # entries built on it (leg-verdicts' "find the merge queue's run
+        # of this entry's base"), once the queue merges it.
         {
           name: "upload the merge queue's verdicts",
           if: "github.event_name == 'merge_group' && job.status == 'success' && steps.release-suite.outcome == 'success' && steps.verdicts-trim.outputs.digest != ''",

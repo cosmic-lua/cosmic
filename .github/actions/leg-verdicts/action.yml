@@ -3,10 +3,10 @@
 #
 # A leg job's verdicts, after leg-setup (the host's name runs the CI
 # driver): name the host, restore main's newest verdicts for it, and in
-# the merge queue take in what this pull request's last failed try
-# reached. A job uses it as one step with `id: verdicts`; its saves read
-# `key` and `matched-key`. A restore decides how many tests stand, never
-# whether a verdict is right.
+# the merge queue take in what the entry's base's run left and what this
+# pull request's last failed try reached. A job uses it as one step with
+# `id: verdicts`; its saves read `key` and `matched-key`. A restore
+# decides how many tests stand, never whether a verdict is right.
 #
 # Neither a job's `defaults.run` nor its `working-directory` reaches a
 # composite action's steps (cosmic-driver's header), so the job passes
@@ -69,6 +69,43 @@
           key: "${{ steps.host-id.outputs.verdicts }}",
           "restore-keys": "${{ steps.host-id.outputs.verdicts }}\n",
         },
+      },
+      # A merge-queue entry whose base is on main takes in the rows its
+      # base's queue run left (ci/queue_verdicts.tl's `find_base`): it
+      # starts as the base merges, before the relay saves them as main's,
+      # and macOS has no relay. Only a job that reads a passed try's
+      # artifact (`passed`). None of the three fails the job.
+      {
+        name: "find the merge queue's run of this entry's base",
+        id: "base-run",
+        if: "github.event_name == 'merge_group' && inputs.passed != ''",
+        "working-directory": "ci",
+        shell: "sh",
+        "continue-on-error": true,
+        env: {SHA: "${{ github.event.merge_group.base_sha }}", ARTIFACT: "${{ inputs.passed }}", GH_TOKEN: "${{ github.token }}"},
+        run: "cosmic-ci queue-base-run",
+      },
+      {
+        name: "download the base's verdicts",
+        id: "base-download",
+        if: "steps.base-run.outputs.artifact != ''",
+        "continue-on-error": true,
+        uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+        with: {
+          "artifact-ids": "${{ steps.base-run.outputs.artifact }}",
+          "merge-multiple": true,
+          path: "${{ runner.temp }}/base-verdicts",
+          "run-id": "${{ steps.base-run.outputs.run }}",
+          "github-token": "${{ github.token }}",
+        },
+      },
+      {
+        name: "take in the base's verdicts",
+        if: "steps.base-download.outcome == 'success'",
+        "working-directory": "ci",
+        shell: "${{ inputs.shell }}",
+        "continue-on-error": true,
+        run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/base-verdicts\"",
       },
       # A merge-queue run takes in what the last failed try of its pull
       # request, built on main with the same change, reached (ci/queue_verdicts.tl's
