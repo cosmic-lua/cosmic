@@ -5,6 +5,7 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local roots = require("build.roots")
+local roots_fixture = require("build.roots_fixture")
 local schema = require("build.schema")
 
 --- The tree's CA bundle.
@@ -28,6 +29,8 @@ local function block(bytes: string): string
 end
 
 local bundle <const> = "vendor/cacert/certdata.txt"
+
+local certificate = roots_fixture.certificate
 
 --- Fills a fresh database from `pem`, written as the bundle under
 --- `tmp`: the rows, as `label` and hex DER in digest order, or nil and
@@ -54,14 +57,14 @@ local function test_each_certificate_is_its_der_under_its_label(tmp: string)
     "",
     "First Root",
     "==========",
-    block(string.rep("\1", 100)),
+    block(certificate(1)),
     "",
-    block("\2\3"),
+    block(certificate(2)),
     "",
     "Third Root",
     "==========",
     "# Fingerprint (SHA-256): 04:04",
-    block("\4"),
+    block(certificate(4)),
     "",
   }, "\n")))
   local by_der: mut {string:string} = {}
@@ -69,9 +72,12 @@ local function test_each_certificate_is_its_der_under_its_label(tmp: string)
     by_der[row:text(2)] = row:text(1)
   end
   assert(#rows == 3)
-  assert(by_der[string.rep("01", 100)] == "First Root")
-  assert(by_der["0203"] == "", "a block with no label has none")
-  assert(by_der["04"] == "Third Root", "a comment after the underline is no label")
+  local function hex(serial: integer): string
+    return Codec.hex(certificate(serial)):upper()
+  end
+  assert(by_der[hex(1)] == "First Root")
+  assert(by_der[hex(2)] == "", "a block with no label has none")
+  assert(by_der[hex(4)] == "Third Root", "a comment after the underline is no label")
 end
 
 local function test_a_broken_bundle_is_refused(tmp: string)
@@ -87,22 +93,33 @@ end
 
 local function test_fill_writes_one_row_per_distinct_certificate(tmp: string)
   assert(Fs.mkdirs(tmp .. "/vendor/cacert"))
-  assert(Fs.write(tmp .. "/" .. bundle, "A\n=\n" .. block("\5\6") .. "\n" ..
-      "B\n=\n" .. block("\7") .. "\n" .. "A again\n=\n" .. block("\5\6") .. "\n"))
+  local a, b = certificate(5), certificate(7)
+  assert(Fs.write(tmp .. "/" .. bundle, "A\n=\n" .. block(a) .. "\n" ..
+      "B\n=\n" .. block(b) .. "\n" .. "A again\n=\n" .. block(a) .. "\n"))
   local db = database()
   assert(roots.fill(db, tmp, "main."))
   local rows = assert(db:rows(
     "SELECT hex(sha256), label, hex(der) FROM ca_roots ORDER BY rowid"))
   assert(db:close())
   assert(#rows == 2, "a certificate listed twice is one root")
-  local first, second = Hash.sha256("\5\6"), Hash.sha256("\7")
-  local low = if first < second then "0506" else "07" end
+  local a_hex, b_hex = Codec.hex(a):upper(), Codec.hex(b):upper()
+  local low = if Hash.sha256(a) < Hash.sha256(b) then a_hex else b_hex end
   assert(Array.at(rows, 1):text(3) == low, "rows go in in digest order")
   for _, row in ipairs(rows) do
-    local der = if row:text(3) == "0506" then "\5\6" else "\7" end
-    assert(row:text(1) == Hash.hex_sha256(der):upper(), "a row is keyed by its digest")
-    assert(row:text(2) == (if der == "\7" then "B" else "A" end), "the first label a certificate has is kept")
+    local one = if row:text(3) == a_hex then a else b end
+    assert(row:text(1) == Hash.hex_sha256(one):upper(), "a row is keyed by its digest")
+    assert(row:text(2) == (if one == b then "B" else "A" end), "the first label a certificate has is kept")
   end
+end
+
+--- A root the TLS stack cannot read fails the fill, naming it, rather
+--- than shipping a root the binary drops as it loads them.
+local function test_a_root_the_tls_stack_cannot_read_is_refused(tmp: string)
+  local _, why = filled(tmp, "Good\n=\n" .. block(certificate(1)) .. "\n" ..
+      "Broken\n=\n" .. block("\2\3") .. "\n")
+  assert(why:find("certificate 2 (Broken) is one the TLS stack cannot read", 1, true), why)
+  local _, unlabelled = filled(tmp, block(certificate(1) .. "\0"))
+  assert(unlabelled:find("certificate 1 (unlabelled)", 1, true), unlabelled)
 end
 
 local function test_a_tree_without_a_bundle_has_no_roots_but_an_empty_one_fails(tmp: string)
@@ -243,8 +260,8 @@ end
 local function test_a_distrust_date_is_carried_in_the_row(tmp: string)
   assert(Fs.mkdirs(tmp .. "/vendor/cacert"))
   assert(Fs.write(tmp .. "/" .. bundle, certdata({
-    { label = "Plain Root", der = "\1", serial = "\1", server = "CKT_NSS_TRUSTED_DELEGATOR" },
-    { label = "Dated Root", der = "\2", serial = "\2", server = "CKT_NSS_TRUSTED_DELEGATOR",
+    { label = "Plain Root", der = certificate(1), serial = "\1", server = "CKT_NSS_TRUSTED_DELEGATOR" },
+    { label = "Dated Root", der = certificate(2), serial = "\2", server = "CKT_NSS_TRUSTED_DELEGATOR",
       distrust = "260415235959Z" },
   })))
   local db = database()
