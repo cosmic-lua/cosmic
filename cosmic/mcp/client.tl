@@ -33,6 +33,7 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -143,7 +144,14 @@ local record McpClient
     discover: function(Session): (Mcp.Discovery) | (nil, Failure)
     --- Every tool the server offers, page after page. Over HTTP, a tool
     --- whose schema names an `x-mcp-header` the transport refuses is
-    --- left out, as the protocol has a client do.
+    --- left out, as the protocol has a client do. The list is kept for
+    --- as long as the server's `ttlMs` says (the least of its pages),
+    --- and asked again after; a server that gives none or 0 is asked
+    --- each time; none is kept past a day. A
+    --- `notifications/tools/list_changed` heard by [`Session.listen`]
+    --- lets the kept list go at once. The session is one connection,
+    --- so a list of either `cacheScope` is kept. The list kept is the
+    --- one each call returns: do not change it.
     tools: function(Session): ({Mcp.Tool}) | (nil, Failure)
     --- Calls the tool `name` with `arguments`, as `opts` says. A tool that ran and
     --- failed is a result with `isError`; a call the server refused is
@@ -245,6 +253,13 @@ local record State
   mut mirrors: {string: {Mcp.Mirror}}
   --- The `outputSchema` of each tool listed with one this client can check, compiled, by its name.
   mut outputs: {string: JsonSchema.Schema}
+  --- The tools last listed, kept until `kept_until` ([`Clock.monotonic_ns`]) as the server's `ttlMs` said; nil for
+  --- none kept.
+  mut kept_tools?: {Mcp.Tool}
+  mut kept_until: integer
+  --- Counts the lists asked for and the list_changed notices heard: a list keeps what it got only where none came
+  --- after it was asked, so an older list never stands over a newer one or a notice.
+  mut listing: integer
   --- Ends the transport.
   finish: function(): (true) | (nil, Failure)
   mut closed: boolean
@@ -391,13 +406,36 @@ local function stopped(why: Failure): Step
   return { failure = why }
 end
 
-local function tools(self: State): ({Mcp.Tool}) | (nil, Failure)
+--- The longest a list is kept, whatever a server says: a day.
+local MAX_TTL_MS <const> = 24 * 60 * 60 * 1000
+
+--- How long, in milliseconds, a list result says a client may keep it: its `ttlMs`, at most [`MAX_TTL_MS`]; 0 where
+--- it gives none or one that is no count of milliseconds.
+local function ttl_of(result: any): integer
+  local fields, _ = Json.to_object(result)
+  local ttl = if fields ~= nil then math.tointeger(fields["ttlMs"]) else nil end
+  if ttl == nil or ttl < 0 then return 0 end
+  return math.min(ttl, MAX_TTL_MS)
+end
+
+local function tools(self: State, fresh_only?: boolean): ({Mcp.Tool}) | (nil, Failure)
+  local kept = self.kept_tools
+  if kept ~= nil and not self.closed and fresh_only ~= true and Clock.monotonic_ns() < self.kept_until then
+    return kept
+  end
+  self.kept_tools = nil
+  self.listing = self.listing + 1
+  local mine = self.listing
+  local ttl: integer? = nil
   local out: mut {Mcp.Tool} = {}
   local fresh: mut {string: {Mcp.Mirror}} = {}
   local outputs: mut {string: JsonSchema.Schema} = {}
+  local asked = Clock.monotonic_ns()
   local ok, why = follow(self, "tools/list", function(result: any): Step
     local page, bad = wire.tools(result)
     if page == nil then return stopped(bad) end
+    local page_ttl, least = ttl_of(result), ttl
+    if least == nil or page_ttl < least then ttl = page_ttl end
     for _, raw in ipairs(page.tools) do
       local tool, wrong = wire.tool_of(raw)
       if tool == nil then return stopped(wrong) end
@@ -418,10 +456,18 @@ local function tools(self: State): ({Mcp.Tool}) | (nil, Failure)
     return next_of(page.nextCursor)
   end)
   if not ok then return nil, why end
+  -- A list asked for after this one, or a list_changed notice, came while it was out: what it got is older than
+  -- what is known, so it is returned and keeps nothing.
+  if self.listing ~= mine then return out end
   -- The headers of the tools as they are now: one listed before and
   -- gone or changed since sends what it sends now, or nothing.
   self.mirrors = fresh
   self.outputs = outputs
+  -- Kept from when it was asked, so a slow list is not kept past what the server said.
+  local keep_ms = ttl or 0
+  if keep_ms > 0 then
+    self.kept_tools, self.kept_until = out, asked + Clock.ms(keep_ms)
+  end
   return out
 end
 
@@ -463,8 +509,8 @@ local function call(self: State, name: string, arguments?: {string: Json.Value},
   if response ~= nil then return checked(self, name, response.result) end
   if not (self.http and failed.code == Mcp.HEADER_MISMATCH) then return nil, failed end
   -- The tool's schema may have changed since it was listed: list again,
-  -- and send the headers it names now.
-  local listed, lwhy = tools(self)
+  -- not from what is kept, and send the headers it names now.
+  local listed, lwhy = tools(self, true)
   if listed == nil then return nil, lwhy end
   local again, awhy = mirrored()
   if again == nil then return nil, awhy end
@@ -593,6 +639,8 @@ local function listen(self: State, wanted: McpClient.Subscription, on_notice: fu
       if uri is string and named[uri] == true then on_notice({ kind = kind, uri = uri }) end
     elseif (kind == "tools" and wanted.tools == true) or (kind == "prompts" and wanted.prompts == true) or
         (kind == "resources" and wanted.resources == true) then
+      -- The tools kept are the old list now.
+      if kind == "tools" then self.kept_tools, self.listing = nil, self.listing + 1 end
       on_notice({ kind = kind })
     end
   end
@@ -647,7 +695,7 @@ local function session(send: Send, opts?: McpClient.Options, http: boolean,
                        finish: function(): (true) | (nil, Failure)): McpClient.Session
   local o: McpClient.Options = opts or {}
   local running: Running = {
-    state = { send = send, info = o.info or DEFAULT_INFO, http = http, next_id = 0, mirrors = {}, outputs = {}, finish = finish,
+    state = { send = send, info = o.info or DEFAULT_INFO, http = http, next_id = 0, mirrors = {}, outputs = {}, kept_until = 0, listing = 0, finish = finish,
       closed = false, elicit = o.elicit },
   }
   return running

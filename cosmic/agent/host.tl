@@ -390,8 +390,8 @@ function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
       "tool UNINDEXED, fn UNINDEXED, about UNINDEXED, teal UNINDEXED, tokenize = 'porter unicode61')")
   if not made then raise("search", made_why) end
   local skipped: mut {string} = {}
-  -- TODO: keep each server's tools for the session, until it says they changed (notifications/tools/list_changed):
-  -- each search lists every server's anew.
+  -- The agent's session to each server keeps its list for as long as the server's ttlMs says ([`cosmic.mcp.client`]);
+  -- one that gives no ttl is listed anew.
   for _, server in ipairs(names) do
     local tools, why = tools_of(server)
     if tools == nil then
