@@ -29,6 +29,7 @@
 
 local AllocationFixture = require("build.allocation_fixture")
 local rsa_fixture = require("build.rsa_fixture")
+local x509_fixture = require("build.x509_fixture")
 local Bigint = require("cosmic.bigint")
 local Cipher = require("cosmic.cipher")
 -- The raw X25519 on bytes, whose allocations are checked here.
@@ -1204,6 +1205,36 @@ local function test_check_certificate_tells_no_memory_from_no_certificate()
   assert(wrong == nil, wrong)
   assert(ended > 0, "reading a certificate allocates")
   assert_c_heap(bytes, blocks, "reading a certificate under refusal")
+end
+
+--- Checking a chain as cosmic.x509 does, whenever one of AWS-LC's
+--- allocations fails: the refusal raises "no memory", never reads as a
+--- chain that does not verify, and leaves nothing on the C heap; and
+--- checking a signature under the leaf answers true or, refused, false
+--- with nothing left behind.
+local function test_verify_chain_tells_no_memory_from_a_bad_chain()
+  local made = x509_fixture.chain()
+  local chain = { made.leaf.der, made.middle.der }
+  local anchors = { made.root.der }
+  local at = 1893456000
+  local signature = x509_fixture.signature(made.leaf.key, "message")
+  local wrong: string? = nil
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local ran, ok, why = pcall(raw_http.verify_chain, chain, anchors, at, "leaf.example", false)
+    if not ran then
+      if not tostring(ok):find("no memory", 1, true) and not tostring(ok):find("not enough memory", 1, true) then
+        wrong = "a check raised other than for memory: " .. tostring(ok)
+      end
+      error(ok, 0)
+    end
+    if ok ~= true then wrong = "a good chain was refused: " .. tostring(why) end
+    raw_http.verify_signature(made.leaf.der, "sha256", "message", signature)
+  end)
+  assert(wrong == nil, wrong)
+  assert(ended > 0, "checking a chain allocates")
+  assert_c_heap(bytes, blocks, "checking a chain under refusal")
 end
 
 --- Loading the trust store whenever one of AWS-LC's allocations fails:

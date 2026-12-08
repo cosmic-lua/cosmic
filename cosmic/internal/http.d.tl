@@ -148,6 +148,19 @@ local record http
   -- and its reason when it does not. Raises when there was no memory
   -- to read it.
   check_certificate: function(der: string): boolean, string
+
+  -- True and "" when `chain` (DER, the leaf first) chains to one of
+  -- `anchors` (DER) at `at`, seconds since the epoch, and, when given,
+  -- the leaf names DNS name `host` and is for code signing; false and
+  -- why otherwise. Raises on a list of the wrong shape or length, and
+  -- when there was no memory.
+  verify_chain: function(chain: {string}, anchors: {string}, at: integer, host?: string,
+    code_signing?: boolean): boolean, string
+
+  -- Whether `signature` is one of `message` under the key of `cert`
+  -- (DER): DER ECDSA or RSA PKCS #1 v1.5 over `digest`, or Ed25519 with
+  -- `digest` "none". Raises on another digest.
+  verify_signature: function(cert: string, digest: string, message: string, signature: string): boolean
 end
 
 return http
