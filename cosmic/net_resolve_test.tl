@@ -113,10 +113,18 @@ local function test_a_link_local_name_server_is_read_with_its_interface()
   assert(Resolv.server_entry(server) == "[fe80::1]:53%eth0")
   local plain = assert(Resolv.nameserver_of("192.0.2.53:53"))
   assert(plain.interface == nil and Resolv.server_entry(plain) == "192.0.2.53:53")
-  for _, entry in ipairs({ "192.0.2.53:53%eth0", "[fe80::1]:53%", "[fe80::1]:53%a,b", "[fe80::1]:53%" ..
-        string.rep("e", 16) }) do
+  local uri = assert(Resolv.nameserver_of("dns://[fe80::1%eth0]:53?tcpport=5353"))
+  assert(uri.host == "fe80::1" and uri.port == 5353 and uri.interface == "eth0")
+  -- Read as c-ares reads one, though Net.resolve takes no such name.
+  local long = assert(Resolv.nameserver_of("[fe80::1]:53%" .. string.rep("e", 16)))
+  assert(long.interface == string.rep("e", 16) and not Resolv.interface_name(assert(long.interface)))
+  for _, entry in ipairs({ "192.0.2.53:53%eth0", "[fe80::1]:53%", "[fe80::1]:53%a b", "[fe80::1]:53 %eth0",
+      "dns://[fe80::1%]:53" }) do
     assert(Resolv.nameserver_of(entry) == nil, entry)
   end
+  assert(Resolv.link_local("fe80::1") and Resolv.link_local("febf::1"))
+  assert(not Resolv.link_local("fec0::1") and not Resolv.link_local("2001:db8::1") and
+      not Resolv.link_local("192.0.2.1"))
 end
 
 --- A link-local server is handed to the resolver with its interface:
@@ -132,5 +140,15 @@ local function test_a_link_local_server_is_asked_on_its_interface()
   end)
   Test.raises(function()
     local _, _ = Net.resolve("example.test", { servers = { { host = "fe80::1", port = 53, interface = "lo,x" } } })
+  end)
+  Test.raises(function()
+    local _, _ = Net.resolve("example.test", { servers = { { host = "2001:db8::1", port = 53, interface = "lo" } } })
+  end)
+  Test.raises(function()
+    local _, _ = Net.resolve("example.test", { servers = { { host = "fe80::1", port = 53 } } })
+  end)
+  Test.raises(function()
+    local _, _ = Net.resolve("example.test", { servers = { { host = "fe80::1", port = 53,
+      interface = string.rep("e", 16) } } })
   end)
 end
