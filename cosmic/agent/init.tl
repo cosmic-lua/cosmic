@@ -1125,11 +1125,16 @@ end
 
 --- Runs the loop from where `s` is, until the model ends its turn, or
 --- its budget is spent.
+--- The most replies in a row that may hold a broken tool call before the turn ends.
+local BROKEN_MOST <const> = 3
+
 local function loop(s: Agent.Session): boolean, string
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
   local most_seconds = if budget ~= nil then budget.seconds else nil end
   local deadline = if most_seconds ~= nil then spent.started + math.floor(most_seconds * 1e9) else nil end
+  -- How many replies in a row held a broken call: past a few, the model is not getting it right.
+  local broken_replies = 0
   while true do
     if stopped(s) then return stop(s) end
     local over = spent_why(s, spent)
@@ -1149,7 +1154,14 @@ local function loop(s: Agent.Session): boolean, string
     local said = Json.array(content or {})
     -- An empty reply is no turn: the API takes no empty assistant message back.
     if #said > 0 then
-      local added, add_why = add(s, { role = "assistant", content = said })
+      local answer: mut {string: Json.Value} = { role = "assistant", content = said }
+      -- A provider's own record of the model's reasoning (OpenRouter's), kept to send back with the message.
+      local thought = reply["reasoning_details"]
+      if thought ~= nil then
+        -- With the model that wrote it: another model is not sent it.
+        answer["reasoning_details"], answer["reasoning_model"] = thought, s.model
+      end
+      local added, add_why = add(s, answer)
       if not added then
         local _, _ = keep_request(s, request)
         return false, add_why
@@ -1166,6 +1178,10 @@ local function loop(s: Agent.Session): boolean, string
     local calls = false
     -- What a snippet gave by Host.reply: the turn ends with it as the model's reply.
     local reply_given: string? = nil
+    -- The calls whose input came broken (cut off by max_tokens, say), by id: each is told to the model, not run.
+    local bad_calls = Json.object_of(reply["bad_calls"]) or {}
+    local cut_off = reply["stop_reason"] == "max_tokens"
+    broken_replies = if next(bad_calls) ~= nil then broken_replies + 1 else 0 end
     for _, item in ipairs(content or {}) do
       local block, _ = Json.to_object(item)
       if block ~= nil and block["type"] == "tool_use" then calls = true end
@@ -1200,6 +1216,16 @@ local function loop(s: Agent.Session): boolean, string
             "Not run: the agent could not keep what came before." elseif #sent > 0 then
             "Skipped: the user sent a message instead." else "Skipped: a snippet before it gave the answer." end
           results[#results + 1] = { type = "tool_result", tool_use_id = call_id, content = why_not, is_error = true }
+        elseif bad_calls[call_id] is string then
+          -- Never run, nor shown to hooks: its input is not what the model meant.
+          local called = if name is string then name else "?" end
+          local result: Tools.Result = { text = "Not run: the call of " .. called .. " came broken: " ..
+              tostring(bad_calls[call_id]) .. "\n" ..
+              (if cut_off then "The reply ran past max_tokens, which cut the call off: send it again, smaller " ..
+                  "(split the work into several calls)." else "Send it again, with its input as one JSON object." end),
+            is_error = true }
+          tell(s, { kind = "result", name = called, result = result })
+          results[#results + 1] = { type = "tool_result", tool_use_id = call_id, content = result.text, is_error = true }
         else
           local called = if name is string then name else "?" end
           local input, _ = Json.to_object(block["input"])
@@ -1283,6 +1309,10 @@ local function loop(s: Agent.Session): boolean, string
       end
     end
     if failed ~= "" then return false, failed end
+    if broken_replies >= BROKEN_MOST then
+      return finish(s, false, "the model sent a broken tool call in " .. String.counted(broken_replies, "reply", "replies") .. " in a row" ..
+          (if cut_off then ", each cut off by max_tokens" else "" end))
+    end
     if halted and spent_reason ~= nil then
       s.spent = true
       return finish(s, false, spent_reason)
@@ -1298,7 +1328,10 @@ local function loop(s: Agent.Session): boolean, string
     end
     local stop_reason = reply["stop_reason"]
     if stop_reason == "refusal" then return finish(s, false, "the model refused") end
-    if stop_reason == "max_tokens" then return finish(s, false, "the reply ran past max_tokens") end
+    -- A call that max_tokens cut off is told to the model, which sends it again: the turn goes on.
+    if stop_reason == "max_tokens" and next(bad_calls) == nil then
+      return finish(s, false, "the reply ran past max_tokens")
+    end
     if #results == 0 then
       if stopped(s) then return stop(s) end
       -- What the user sent while the model wrote is the next of the turn.

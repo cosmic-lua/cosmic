@@ -128,3 +128,54 @@ local function test_the_words_stream_to_on_before_the_whole_text()
   assert(table.concat(order, ",") == "delta,delta,text", table.concat(order, ","))
   assert(table.concat(pieces) == "hello there", table.concat(pieces, "|"))
 end
+
+local function test_a_call_cut_off_by_max_tokens_is_told_to_the_model()
+  local cut: Json.Value = { type = "tool_use", id = "t1", name = "say", raw_input = '{"text":"a long thi' }
+  local s, a = kept({ { content = { cut }, stop_reason = "max_tokens" }, text_reply("smaller then") })
+  local ok, why = s:prompt("go")
+  assert(ok, why)
+  -- The call was not run, and the model read why, and what to do, in its result.
+  local next_request = said(a, 2)
+  assert(next_request:find('"tool_use_id":"t1"', 1, true) ~= nil and next_request:find("Not run", 1, true) ~= nil and
+      next_request:find("max_tokens", 1, true) ~= nil and next_request:find('"is_error":true', 1, true) ~= nil,
+    next_request)
+  -- The conversation keeps the call with an empty input, which any provider takes back.
+  assert(next_request:find('"input":{}', 1, true) ~= nil, next_request)
+  -- A reply cut off with no broken call still ends the turn.
+  local plain = kept({ text_reply("cut", "max_tokens") })
+  local done, done_why = plain:prompt("go")
+  assert(not done and done_why:find("max_tokens", 1, true) ~= nil, done_why)
+end
+
+local function test_a_providers_reasoning_is_kept_on_the_message()
+  local thought = Json.array({ { type = "reasoning.text", text = "hm", index = 0 } })
+  local s, a = kept({ { content = { say_call("t1", "one") }, stop_reason = "tool_use", reasoning_details = thought },
+    text_reply("ok") })
+  assert(s:prompt("go"))
+  local answer = assert(Json.object_of(s.messages[2]))
+  assert(assert(Json.encode(answer["reasoning_details"]!)) == '[{"index":0,"text":"hm","type":"reasoning.text"}]')
+  assert(answer["reasoning_model"] == "m")
+  -- The Messages API is not sent it.
+  assert(not said(a, 2):find("reasoning_details", 1, true), said(a, 2))
+end
+
+local function test_a_broken_call_beside_a_whole_one_and_again_and_again()
+  -- A malformed call is told; the whole one beside it runs.
+  local bad: Json.Value = { type = "tool_use", id = "b1", name = "say", raw_input = '[1, 2]' }
+  local s, a = kept({ { content = { bad, say_call("t2", "two") }, stop_reason = "tool_use" }, text_reply("ok") })
+  local seen = agent_fixture.events()
+  s.on = seen.on
+  assert(s:prompt("go"))
+  local next_request = said(a, 2)
+  assert(next_request:find("Send it again, with its input as one JSON object", 1, true) ~= nil and
+      next_request:find("max_tokens", 1, true) == nil and next_request:find('"content":"two"', 1, true) ~= nil,
+    next_request)
+  -- The broken call was never shown as one run.
+  assert(table.concat(seen.tools, ",") == "say", table.concat(seen.tools, ","))
+  -- A model that sends broken calls reply after reply has its turn ended.
+  local cut: Json.Value = { type = "tool_use", id = "c", name = "say", raw_input = '{"text":"a lo' }
+  local again = kept({ { content = { cut }, stop_reason = "max_tokens" }, { content = { cut }, stop_reason = "max_tokens" },
+    { content = { cut }, stop_reason = "max_tokens" }, text_reply("never") })
+  local ok, why = again:prompt("go")
+  assert(not ok and why:find("3 replies in a row", 1, true) ~= nil and why:find("max_tokens", 1, true) ~= nil, why)
+end

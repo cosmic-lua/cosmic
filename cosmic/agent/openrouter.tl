@@ -13,7 +13,11 @@
 --- it as chat messages: the system prompt first, a tool's result as a
 --- message of role tool, a thinking block left out. A reply's chunks are
 --- put back together as one message: its text, then each tool call with
---- its input decoded. The usage is OpenRouter's own: its `cost` (USD) is
+--- its input decoded (a call whose arguments are not JSON, cut off by
+--- max_tokens say, is named in the message's `bad_calls`, so the model
+--- is told and sends it again), and its `reasoning_details`, which the
+--- conversation keeps on the message and sends back, so a reasoning
+--- model keeps its thinking across tool turns. The usage is OpenRouter's own: its `cost` (USD) is
 --- the request's cost, so any model has one. --effort goes as the
 --- request's reasoning effort (xhigh and max as high). There is no
 --- server-side compaction, so a conversation that outgrows the model's
@@ -175,6 +179,12 @@ local function chat_messages(input: Provider.Input): {Json.Value}
         local said: Json.Value = if #words > 0 then table.concat(words, "\n") else Json.null end
         local sent: mut {string: Json.Value} = { role = "assistant", content = said }
         if #calls > 0 then sent["tool_calls"] = Json.array(calls) end
+        -- The model's reasoning goes back as it came, so a reasoning model keeps its thinking across tool turns.
+        -- Only to the model that wrote it: another reads its signatures as none of its own.
+        local thought = message["reasoning_details"]
+        if thought ~= nil and message["reasoning_model"] == input.model then
+          sent["reasoning_details"] = thought
+        end
         out[#out + 1] = sent
       end
     end
@@ -254,6 +264,9 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local order: mut {integer} = {}
   local finish: string? = nil
   local usage: mut {string: Json.Value} = {}
+  -- The reasoning's pieces as they stream in, by their index, and the order of those.
+  local reasoning: mut {integer: mut {string: Json.Value}} = {}
+  local reasoning_order: mut {integer} = {}
   local started, done = false, false
 
   --- The block index of the call at `at`: the text is block 0.
@@ -284,6 +297,32 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
       if text is string and text ~= "" then
         words[#words + 1] = text
         if delta ~= nil then delta({ index = 0, kind = "text_delta", text = text }) end
+      end
+      for n, item in ipairs(Json.array_of(piece and piece["reasoning_details"]) or {}) do
+        local detail = Json.object_of(item)
+        if detail ~= nil then
+          -- A piece with no index, or of another type than the one before at its index, is one of its own.
+          local at = Json.integer_of(detail["index"]) or (-1000000 - n - #reasoning_order)
+          local had_kept = reasoning[at]
+          if had_kept ~= nil and detail["type"] ~= nil and had_kept["type"] ~= detail["type"] then
+            at = -2000000 - #reasoning_order
+          end
+          local kept: mut {string: Json.Value} = reasoning[at] or {}
+          if reasoning[at] == nil then
+            reasoning[at] = kept
+            reasoning_order[#reasoning_order + 1] = at
+          end
+          -- The words of a piece follow those before at its index; any other field (the encrypted `data`, whole) is
+          -- the last one given.
+          for k, v in pairs(detail) do
+            local had = kept[k]
+            if (k == "text" or k == "summary") and v is string and had is string then
+              kept[k] = had .. v
+            elseif v ~= Json.null then
+              kept[k] = v
+            end
+          end
+        end
       end
       local list, _ = Json.to_array(piece and piece["tool_calls"])
       for n, item in ipairs(list or {}) do
@@ -342,23 +381,25 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   if not started then return nil, "the stream ended before its message began" end
   if not done and finish == nil then return nil, "the stream ended before its message did" end
   local content: mut {Json.Value} = {}
+  -- The calls whose arguments came broken, by id: why. Each goes to the model as one not run, so it can send it again.
+  local bad: mut {string: Json.Value} = {}
   local text = table.concat(words)
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end
   for _, at in ipairs(order) do
     local call = assert(calls[at])
     local raw = table.concat(call.args)
     local input: Json.Value = NO_INPUT
+    local call_id = if call.id ~= "" then call.id else "call_" .. tostring(at) end
+    if call.name == "" then return nil, "a tool call came with no name" end
     if not raw:match("^%s*$") then
       local decoded, input_bad = Json.decode_object(raw, { null_value = Json.null })
       if decoded == nil then
-        return nil, "the call of " .. call.name .. " has arguments that are not a JSON object (" ..
-          tostring(input_bad) .. "): " .. raw:sub(1, 200)
+        bad[call_id] = "its arguments are not a JSON object (" .. tostring(input_bad) .. "): " .. raw:sub(1, 200)
+      else
+        input = decoded
       end
-      input = decoded
     end
-    if call.name == "" then return nil, "a tool call came with no name" end
-    content[#content + 1] = { type = "tool_use", id = (if call.id ~= "" then call.id else "call_" .. tostring(at) end),
-      name = call.name, input = input }
+    content[#content + 1] = { type = "tool_use", id = call_id, name = call.name, input = input }
   end
   if finish == "error" then return nil, "the stream failed: the model stopped with an error" end
   local reason: string? = nil
@@ -367,6 +408,14 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local stop = if #order > 0 and (reason == nil or reason == "end_turn") then "tool_use" else (reason or "end_turn") end
   local out: mut {string: Json.Value} = { type = "message", role = "assistant", content = Json.array(content),
     stop_reason = stop, usage = usage }
+  if next(bad) ~= nil then out["bad_calls"] = bad end
+  if #reasoning_order > 0 then
+    local details: mut {Json.Value} = {}
+    for _, at in ipairs(reasoning_order) do
+      details[#details + 1] = reasoning[at]!
+    end
+    out["reasoning_details"] = Json.array(details)
+  end
   local made, used = id, model
   if made is string then out["id"] = made end
   if used is string then out["model"] = used end

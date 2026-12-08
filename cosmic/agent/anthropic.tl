@@ -16,12 +16,28 @@ end
 local VERSION <const> = "2026-10-21"
 local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12"
 
+--- The conversation as the Messages API takes it: each message's role and content alone, so what another provider
+--- keeps on a message (OpenRouter's `reasoning_details`) is left out.
+local function messages_of(messages: {Json.Value}): {Json.Value}
+  local out: mut {Json.Value} = {}
+  for i, item in ipairs(messages) do
+    local message = Json.object_of(item)
+    local kept: mut {string: Json.Value} = {}
+    local extra = false
+    for k, v in pairs(message or {}) do
+      if k == "role" or k == "content" then kept[k] = v else extra = true end
+    end
+    out[i] = if extra then kept else item end
+  end
+  return out
+end
+
 local function body(input: Provider.Input): {string: Json.Value}
   local out: mut {string: Json.Value} = {
     model = input.model,
     max_tokens = input.max_tokens,
     tools = input.tools,
-    messages = Json.array(input.messages),
+    messages = Json.array(messages_of(input.messages)),
     stream = input.stream,
     thinking = { type = "adaptive" },
     output_config = { effort = input.effort },

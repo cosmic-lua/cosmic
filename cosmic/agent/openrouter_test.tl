@@ -119,8 +119,11 @@ local function test_a_stream_that_fails_says_so()
   assert(failed == nil and why == "the stream failed: 429: slow down", why)
   local bad = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"run","arguments":"{"}}]},' ..
       '"finish_reason":"tool_calls"}]}') .. "data: [DONE]\n\n"
-  local none, bad_why = OpenRouter.provider.message(reading(bad))
-  assert(none == nil and has(bad_why, "call of run"), bad_why)
+  -- Broken arguments end no request: the call keeps an empty input, and bad_calls says why, for the model.
+  local told = assert(OpenRouter.provider.message(reading(bad)))
+  local told_text = assert(Json.encode(told))
+  assert(has(told_text, '"input":{}') and has(told_text, '"bad_calls":{"c":"its arguments are not a JSON object'),
+    told_text)
   local cut, cut_why = OpenRouter.provider.message(reading(chunk('{"choices":[{"delta":{"content":"x"}}]}')))
   assert(cut == nil and cut_why == "the stream ended before its message did", cut_why)
 end
@@ -139,4 +142,58 @@ local function test_parallel_calls_sent_whole_at_one_index_stay_apart()
   local m = assert(OpenRouter.provider.message(reading(wire)))
   local text = assert(Json.encode(m))
   assert(has(text, '{"id":"a","input":{"a":1},"name":"run","type":"tool_use"},{"id":"b","input":{"b":2},"name":"run","type":"tool_use"}'), text)
+end
+
+local function test_a_call_cut_off_by_length_is_kept_for_the_model()
+  local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c9","function":{"name":"run",' ..
+      '"arguments":"{\\"code\\":\\"print(1"}}]}}]}') ..
+    chunk('{"choices":[{"delta":{},"finish_reason":"length"}]}') .. "data: [DONE]\n\n"
+  local m = assert(OpenRouter.provider.message(reading(wire)))
+  assert(m["stop_reason"] == "max_tokens", tostring(m["stop_reason"]))
+  local bad = assert(Json.object_of(m["bad_calls"]))
+  local why = bad["c9"]
+  assert(why is string and has(why, "not a JSON object") and has(why, "print(1"), tostring(why))
+  -- Whole arguments name no bad call.
+  local fine = assert(OpenRouter.provider.message(reading(chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,' ..
+      '"id":"c1","function":{"name":"run","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}') .. "data: [DONE]\n\n")))
+  assert(fine["bad_calls"] == nil)
+end
+
+local function test_reasoning_details_come_back_with_the_message()
+  local wire = chunk('{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"first ",' ..
+      '"signature":null,"format":"anthropic-claude-v1","index":0}]}}]}') ..
+    chunk('{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"then","signature":"sig",' ..
+        '"index":0}]}}]}') ..
+    chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run","arguments":"{}"}}]},' ..
+        '"finish_reason":"tool_calls"}]}') .. "data: [DONE]\n\n"
+  local m = assert(OpenRouter.provider.message(reading(wire)))
+  local details = assert(Json.encode(m["reasoning_details"]!))
+  assert(details == '[{"format":"anthropic-claude-v1","index":0,"signature":"sig","text":"first then",' ..
+      '"type":"reasoning.text"}]', details)
+  -- Kept on the message with the model that wrote it, it goes back with it to that model alone.
+  local messages: {Json.Value} = { { role = "user", content = "hi" },
+    { role = "assistant", content = m["content"]!, reasoning_details = m["reasoning_details"]!, reasoning_model = "m/n" } }
+  local other = assert(Json.encode(OpenRouter.provider.body({ model = "o/p", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })))
+  assert(not has(other, "reasoning_details"), other)
+  local out = assert(Json.encode(OpenRouter.provider.body({ model = "m/n", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })))
+  assert(has(out, '"reasoning_details":' .. details) and has(out, '"tool_calls"'), out)
+  -- The Messages API is sent each message's role and content alone.
+  local Anthropic = require("cosmic.agent.anthropic")
+  local sent = assert(Json.encode(Anthropic.provider.body({ model = "m", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })))
+  assert(not has(sent, "reasoning_details") and has(sent, '"tool_use"'), sent)
+end
+
+local function test_reasoning_pieces_of_other_types_stay_apart()
+  local wire = chunk('{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"in ",' ..
+      '"index":0}]}}]}') ..
+    chunk('{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"short","index":0},' ..
+        '{"type":"reasoning.encrypted","data":"QUJD","index":0},{"type":"reasoning.text","text":null}]}}]}') ..
+    chunk('{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}') .. "data: [DONE]\n\n"
+  local m = assert(OpenRouter.provider.message(reading(wire)))
+  local details = assert(Json.encode(m["reasoning_details"]!))
+  assert(details == '[{"index":0,"summary":"in short","type":"reasoning.summary"},' ..
+      '{"data":"QUJD","index":0,"type":"reasoning.encrypted"},{"type":"reasoning.text"}]', details)
 end
