@@ -170,6 +170,10 @@ local record Result
   --- process group still alive after SIGKILL, or a policy's `tmp`
   --- directory that could not be removed. Nil when it cleared all.
   remains?: string
+  --- True where the child's network relay ([`Options.policy`]'s `connect`
+  --- grants) died while the child ran, and the child was ended with SIGKILL
+  --- for it, since its connections had no way out left; nil otherwise.
+  relay_died?: boolean
 end
 
 --- The paths a sandbox gives a child ([`Sandbox.unveil`]), each
@@ -917,7 +921,6 @@ local look_now <const> = sys.poll
 local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, string -- checked: not_assigned
   local _status = self._status
   if _status then return _status, "" end
-  if self._relay ~= nil then relay_lost(self) end
   collect()
   if reaped[self.pid] then return claim(self, reaped[self.pid]), "" end -- checked: index_may_be_nil
   local status, trouble = raw.waitpid(self.pid, block ~= true)
@@ -940,7 +943,13 @@ local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, 
     unwatch(self)
     return nil, trouble
   end
-  if status.pid == 0 then return nil, "" end
+  if status.pid == 0 then
+    -- Still running: only now does a relay that has died end it, so a
+    -- program that ended by itself first is not said to have been ended
+    -- for its relay.
+    if self._relay ~= nil then relay_lost(self) end
+    return nil, ""
+  end
   return claim(self, status), ""
 end
 
@@ -1289,8 +1298,6 @@ relay_lost = function(self: Handle)
   local status, _ = exited(relay)
   if status == nil then return end
   self._relay_gone = true
-  -- TODO: say on the Result that the relay died: today a program whose
-  -- relay died is a SIGKILL like any other.
   -- TODO: end the program the moment its relay dies, not at the next wait
   -- on it, once a handle has a task of its own to watch the relay's exit.
   local _, _ = sys.kill(target(self), sys.SIGKILL)
@@ -1421,6 +1428,7 @@ local function end_child(self: Handle): Result?, string
     captured = captured,
     truncated = truncated,
     remains = if #remains > 0 then table.concat(remains, "; ") else nil end,
+    relay_died = if self._relay_gone then true else nil end,
   }
   self._result, self._closed = r, true
   return r, ""

@@ -311,7 +311,7 @@ local function test_the_relay_is_gone_once_the_program_is_waited_for(tmp: string
     assert(not gone(relay.pid), "the relay runs while the program does")
     assert(handle:stop())
     local result = assert(handle:wait(Clock.seconds(20)))
-    assert(result.signal == sys.SIGTERM, "the program was ended")
+    assert(result.signal == sys.SIGTERM and result.relay_died == nil, "the program was ended, not for its relay")
     assert(gone(relay.pid), "the relay is gone after the wait")
     assert(handle._relay == nil, "the handle let go of it")
   end)
@@ -334,22 +334,23 @@ local function test_a_dropped_handle_ends_the_relay(tmp: string)
 end
 
 --- A relay whose standard input closes ends, which leaves the program no
---- way out, so it is ended at the next wait; so is one that dies.
+--- way out, so it is ended at the next wait, and its Result says why
+--- (`relay_died`); so is one that dies.
 local function test_a_relay_that_ends_ends_its_program(tmp: string)
   while_waiting(tmp, function(first: Child.Handle)
     local relay = assert(first._relay)
     assert(assert(relay.stdin_stream):close())
     local result = assert(first:wait(Clock.seconds(20)))
-    assert(result.signal == sys.SIGKILL and not result.timed_out,
-      "the program was ended: " .. tostring(result.signal))
+    assert(result.signal == sys.SIGKILL and not result.timed_out and result.relay_died == true,
+      "the program was ended for its relay: " .. tostring(result.signal))
     assert(gone(relay.pid), "the relay ended with its input")
   end)
   while_waiting(tmp, function(second: Child.Handle)
     local killed = assert(second._relay)
     assert(sys.kill(killed.pid, sys.SIGKILL))
     local after = assert(second:wait(Clock.seconds(20)))
-    assert(after.signal == sys.SIGKILL and not after.timed_out,
-      "the program was ended: " .. tostring(after.signal))
+    assert(after.signal == sys.SIGKILL and not after.timed_out and after.relay_died == true,
+      "the program was ended for its relay: " .. tostring(after.signal))
     assert(gone(killed.pid))
   end)
 end
