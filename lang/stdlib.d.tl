@@ -302,14 +302,12 @@ do
 
   global record package
     config: string
-    cpath: string
     loaded: {string:any}
-    loadlib: function(libname: string, funcname: string): ((function(...: any): any...)?, string?, string?)
-    path: string
     preload: {string : function(modname?: string, extra?: any): (any) }
     mut searchers: { (function(string): (function(modname?: string, extra?: any): (any), any)) }
-    searchpath: function(name: string, path: string, sep?: string, rep?: string): string?, string?
 
+    -- The runtime removes `path`, `cpath`, `loadlib` and `searchpath` (core/surface.c): a module comes only from the
+    -- database, so none is declared.
     -- A program outside the tree may not read `package` ([`build.project_refusals`]): it would be handed the raw table of a
     -- C binding by `package.searchers[n]("cosmic.net")`, which unchecked calls then reach. The tree check `package_readers`
     -- holds the tree to the files that read it.
