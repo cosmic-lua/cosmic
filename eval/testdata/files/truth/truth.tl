@@ -1,7 +1,7 @@
 --- The right answers of the eval tasks that count, list or hash the cosmic tree, from cosmic's own stdlib alone: no
 --- shell, awk, sed or jq. `truth.tl NAME [DATA]` runs from the root of the tree and prints what the task wants, with
 --- the same lines the pipelines it replaces printed. `DATA` is the file the MCP and web tasks serve, as tab-separated
---- lines.
+--- lines, and for a template task that reads a directory (largest, requires, ...), the directory its run drew.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
@@ -163,33 +163,37 @@ end
 
 local tasks: mut {string: function(string?)} = {}
 
-tasks["largest"] = function()
+tasks["largest"] = function(dir?: string)
+  local root = dir or "cosmic"
   local rows: mut {Row} = {}
-  for _, path in ipairs(sources("cosmic", true)) do
+  for _, path in ipairs(sources(root, true)) do
     rows[#rows + 1] = { n = count_lines(text_of(path)), name = path }
   end
   show(ranked(rows, 5))
 end
 
-tasks["todos"] = function()
-  for _, path in ipairs(sources("cosmic", true)) do
+tasks["todos"] = function(dir?: string)
+  local root = dir or "cosmic"
+  for _, path in ipairs(sources(root, true)) do
     for number, line in ipairs(lines_of(text_of(path))) do
       if line:find("TODO", 1, true) ~= nil then print(path .. ":" .. tostring(number)) end
     end
   end
 end
 
-tasks["requires"] = function()
+tasks["requires"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
   local rows: mut {Row} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", true), plain)) do
+  for _, path in ipairs(only(sources(root, true), plain)) do
     rows[#rows + 1] = { n = #distinct(required(text_of(path))), name = path }
   end
   show(ranked(rows, 3))
 end
 
-tasks["tests"] = function()
+tasks["tests"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
   local rows: mut {Row} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", true), is_test)) do
+  for _, path in ipairs(only(sources(root, true), is_test)) do
     local n = 0
     for _, line in ipairs(lines_of(text_of(path))) do
       if line:sub(1, 20) == "local function test_" then n = n + 1 end
@@ -206,8 +210,9 @@ tasks["tests"] = function()
   end
 end
 
-tasks["undocumented"] = function()
-  for _, path in ipairs(only(sources("cosmic/agent", true), plain)) do
+tasks["undocumented"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
+  for _, path in ipairs(only(sources(root, true), plain)) do
     for _, found in ipairs(undocumented_of(text_of(path))) do
       print(path .. ":" .. tostring(found.line) .. " " .. found.name)
     end
@@ -292,9 +297,10 @@ tasks["rename"] = function()
   if body:find("MAX_LINES", 1, true) ~= nil then hashed((body:gsub("MAX_LINES", "MOST_LINES"))) end
 end
 
-tasks["imports"] = function()
+tasks["imports"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
   local names: mut {string} = {}
-  for _, path in ipairs(sources("cosmic/agent", true)) do
+  for _, path in ipairs(sources(root, true)) do
     for _, name in ipairs(required(text_of(path))) do
       names[#names + 1] = name
     end
@@ -414,17 +420,19 @@ tasks["json-legs"] = function()
   show(ranked(rows))
 end
 
-tasks["error-lines"] = function()
-  for _, path in ipairs(only(sources("cosmic/agent", false), plain)) do
+tasks["error-lines"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
+  for _, path in ipairs(only(sources(root, false), plain)) do
     for number, line in ipairs(lines_of(text_of(path))) do
       if line:find("error(", 1, true) ~= nil then print(path .. ":" .. tostring(number)) end
     end
   end
 end
 
-tasks["append-many"] = function()
+tasks["append-many"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
   local text: mut {string} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", false), plain)) do
+  for _, path in ipairs(only(sources(root, false), plain)) do
     text[#text + 1] = path .. "\n" .. text_of(path) .. "-- end\n"
   end
   hashed(table.concat(text))
@@ -459,9 +467,10 @@ tasks["darwin-dirs"] = function()
   show(ranked(counted(names)))
 end
 
-tasks["longest-lines"] = function()
+tasks["longest-lines"] = function(dir?: string)
+  local root = dir or "cosmic/agent"
   local rows: mut {Row} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", false), plain)) do
+  for _, path in ipairs(only(sources(root, false), plain)) do
     local longest = 0
     for _, line in ipairs(lines_of(text_of(path))) do
       if #line > longest then longest = #line end

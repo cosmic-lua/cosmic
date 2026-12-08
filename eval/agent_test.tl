@@ -96,7 +96,7 @@ local function test_runs_are_graded_against_the_truth_of_an_untouched_copy()
     run = function(argv: {string}, cwd: string, env: {string: string}?, _: integer): Agent.Output
       local first, script = argv[1] or "", argv[3] or ""
       if first == "bash" then
-        if script:find(" - todos <", 1, true) ~= nil then
+        if script:find(" - todos [%w/]* <") ~= nil then
           return { code = 0, stdout = "x.tl:1\n", stderr = "" }
         end
         if script:find(" - rename <", 1, true) ~= nil then
@@ -150,7 +150,7 @@ local function test_runs_are_graded_against_the_truth_of_an_untouched_copy()
   local want = table.concat({
     "# cosmic agent evals",
     "",
-    "Model sonnet; runs of each task with each tool: 1; fixture /f. Each number is the mean of a run.",
+    "Model sonnet; runs of each task with each tool: 1; fixture /f; seed 0. Each number is the mean of a run.",
     "",
     "Effort: bad low; the agent's default for the rest.",
     "",
@@ -214,7 +214,7 @@ local function test_a_report_of_no_task_is_its_totals()
   local spent: Agent.Spent = { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = 0.25,
     seconds = 1, tools = 0, runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0, first_read = 0, helpers = {} }
   local report = Agent.report(o, { { tool = "a", task = "todos", rep = 1, grade = "pass", spent = spent, wall = 1 } })
-  assert(report == "# cosmic agent evals\n\nModel m; runs of each task with each tool: 1; fixture /f. Each number is " ..
+  assert(report == "# cosmic agent evals\n\nModel m; runs of each task with each tool: 1; fixture /f; seed 0. Each number is " ..
       "the mean of a run.\n\n## all tasks\n\n- a: 1 of 1 passed; $0.2500, 3 cache read, 4 cache write, 2 out a run; " ..
       "$0.250 in all\n", report)
 end
@@ -701,7 +701,7 @@ local function test_a_run_that_ends_before_its_first_request_is_broken_and_ends_
         asked = asked + 1
         return { code = 2, stdout = "", stderr = "\nsandbox: $.profiles[0]: there is no profile \"cosmic\"\nmore\n" }
       end
-      if argv[1] == "bash" and (argv[3] or ""):find(" - todos <", 1, true) ~= nil then
+      if argv[1] == "bash" and (argv[3] or ""):find(" - todos [%w/]* <") ~= nil then
         return { code = 0, stdout = "x.tl:1\n", stderr = "" }
       end
       return { code = 0, stdout = "", stderr = "" }
@@ -744,7 +744,7 @@ local function test_a_run_that_ends_before_its_first_request_is_broken_and_ends_
         end
         return { code = 1, stdout = "", stderr = "timed out" }
       end
-      if argv[1] == "bash" and (argv[3] or ""):find(" - todos <", 1, true) ~= nil then
+      if argv[1] == "bash" and (argv[3] or ""):find(" - todos [%w/]* <") ~= nil then
         return { code = 0, stdout = "x.tl:1\n", stderr = "" }
       end
       return { code = 0, stdout = "", stderr = "" }
@@ -812,7 +812,7 @@ local function test_a_timeout_before_the_first_request_is_a_failure_and_goes_on(
         asked = asked + 1
         return { code = 124, stdout = "", stderr = "" }
       end
-      if argv[1] == "bash" and (argv[3] or ""):find(" - todos <", 1, true) ~= nil then
+      if argv[1] == "bash" and (argv[3] or ""):find(" - todos [%w/]* <") ~= nil then
         return { code = 0, stdout = "x.tl:1\n", stderr = "" }
       end
       return { code = 0, stdout = "", stderr = "" }
@@ -1121,4 +1121,120 @@ local function test_a_new_round_in_the_same_out_copies_the_binary_again(tmp: str
   -- A round that noted no arm, or another binary, gets the binary at the path now.
   local fresh = assert(Agent.freeze(tool, tmp .. "/out"))
   assert(fresh.arm.sha ~= first.arm.sha and Fs.read(fresh.tool.path) == "two" and fresh.note == nil)
+end
+
+local function test_a_template_task_draws_its_target_by_the_seed_the_task_and_the_rep()
+  local task: Agent.Task = { name = "t", prompt = "Read {dir}/ and {url}.", truth = "truth {dir}", check = "check {dir}",
+    setup = "setup {dir}", choices = { { dir = "a" }, { dir = "b" }, { dir = "c" } } }
+  local seen: mut {string: boolean} = {}
+  for rep = 1, 12 do
+    local bound = Agent.bound(task, 7, rep)
+    local dir = bound.truth:match("^truth (%a)$")
+    assert(dir ~= nil, bound.truth)
+    -- Each text names the one target, and a name no choice binds stays as it was.
+    assert(bound.prompt == "Read " .. dir .. "/ and {url}." and bound.check == "check " .. dir, bound.prompt)
+    assert(bound.setup == "setup " .. dir and bound.name == "t" and bound.choices == nil)
+    -- One seed, task and rep draw one target.
+    assert(Agent.bound(task, 7, rep).truth == bound.truth)
+    seen[dir] = true
+  end
+  assert(seen["a"] == true and seen["b"] == true and seen["c"] == true)
+  local differ = false
+  for rep = 1, 12 do
+    if Agent.bound(task, 7, rep).truth ~= Agent.bound(task, 8, rep).truth then differ = true end
+  end
+  assert(differ)
+  -- A task of one target is itself.
+  local plain: Agent.Task = { name = "p", prompt = "{dir}", truth = "x", check = "y" }
+  assert(Agent.bound(plain, 7, 1) == plain)
+  assert(options({ "--tool", "a=/a", "--fixture", "/f", "--out", "/o", "--seed", "3" }).seed == 3)
+  local bad, why = Agent.parse({ "--tool", "a=/a", "--fixture", "/f", "--out", "/o", "--seed", "-1" })
+  assert(bad == nil and why:find("--seed takes an integer", 1, true) ~= nil, why)
+end
+
+local function test_at_least_eight_tasks_are_templates_and_every_target_fills_every_name()
+  local templates = 0
+  for _, task in ipairs(Agent.tasks) do
+    local choices = task.choices
+    if choices ~= nil then
+      templates = templates + 1
+      for _, choice in ipairs(choices) do
+        for _, text in ipairs({ task.prompt, task.truth, task.check }) do
+          local filled = text:gsub("{([%w_]+)}", function(name: string): string?
+            return choice[name]
+          end)
+          assert(filled:find("{dir}", 1, true) == nil, task.name .. ": " .. filled)
+        end
+      end
+    end
+  end
+  assert(templates >= 8, tostring(templates))
+end
+
+local function test_the_seed_reaches_each_runs_target_and_each_target_has_its_truth()
+  --- The directory of each truth run and each prompt, for a round of `seed`.
+  local function round(seed: integer): ({string}, {string}, {string: string})
+    local o = options({ "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "todos", "--reps", "8",
+      "--seed", tostring(seed) })
+    local truths: mut {string} = {}
+    local made = 0
+    local system: Agent.System = {
+      retarget = function(_: string, _: string, _: string)
+        error("no task here is on cosmic's own tree")
+      end,
+      fresh = function(prefix: string): string
+        made = made + 1
+        return "/tmp/" .. prefix .. tostring(made)
+      end,
+      discard = function(_: string) end,
+      run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+        local dir = (argv[3] or ""):match(" %- todos ([%w/]+) <")
+        if argv[1] == "bash" and dir ~= nil then
+          truths[#truths + 1] = dir
+          return { code = 0, stdout = dir .. "/x.tl:1\n", stderr = "" }
+        end
+        return { code = 0, stdout = "", stderr = "" }
+      end,
+      spent = function(_: string, _: string): Agent.Spent?
+        return { requests = 1, input = 1, output = 1, cache_read = 0, cache_write = 0, cost = 0.1, seconds = 1,
+          tools = 0, runs = 0, refused = 0, codes = {}, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
+          first_read = 0, helpers = {} }
+      end,
+      put = function(_: string, _: string) end,
+      serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+        error("no task here has a site")
+      end,
+    }
+    local written: mut {string: string} = {}
+    local results = Agent.execute(o, system, "k", {}, function(path: string, text: string)
+      written[path] = text
+    end)
+    assert(#results == 8)
+    local prompts: mut {string} = {}
+    for rep = 1, 8 do
+      local text = assert(written["/o/t/todos-" .. tostring(rep) .. ".txt"])
+      prompts[#prompts + 1] = text:match("\n%-%-%- prompt\n[^\n]* under ([%w/]+)/ ") or "?"
+    end
+    return truths, prompts, written
+  end
+  local todos: Agent.Task? = nil
+  for _, t in ipairs(Agent.tasks) do
+    if t.name == "todos" then todos = t end
+  end
+  assert(todos ~= nil)
+  local one_truths, one = round(1)
+  local two_truths, two = round(2)
+  -- Each target's truth is run once, and each run's prompt names the target its rep drew.
+  local distinct: mut {string: boolean} = {}
+  for rep, dir in ipairs(one) do
+    distinct[dir] = true
+    local bound = Agent.bound(todos, 1, rep)
+    assert(bound.truth:find(" todos " .. dir .. " <", 1, true) ~= nil, dir .. ": " .. bound.truth)
+  end
+  local n = 0
+  for _ in pairs(distinct) do
+    n = n + 1
+  end
+  assert(#one_truths == n and n > 1, tostring(#one_truths))
+  assert(#two_truths >= 1 and table.concat(one, ",") ~= table.concat(two, ","), table.concat(one, ","))
 end

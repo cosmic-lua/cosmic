@@ -1,7 +1,7 @@
 {{type Report from eval.report_data}}{{mode text -}}
 # cosmic agent evals
 
-Model {{.model}}; runs of each task with each tool: {{.reps}}; fixture {{.fixture}}. Each number is the mean of a run.
+Model {{.model}}; runs of each task with each tool: {{.reps}}; fixture {{.fixture}}; seed {{.seed}}. Each number is the mean of a run.
 
 {{with .effort}}Effort: {{.}}; the agent's default for the rest.
 

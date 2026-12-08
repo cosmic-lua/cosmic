@@ -6,7 +6,7 @@
 ---
 ---     eval/agent --tool NAME=PATH [--tool NAME=PATH ...] --fixture DIR --out DIR
 ---         [--effort [NAME=]LEVEL] [--drop [NAME=]BULLET,...] [--tasks T,...|all] [--reps N] [--model M]
----         [--timeout S] [--round ID] [--db FILE] [--arm NAME] [--jobs N]
+---         [--timeout S] [--round ID] [--db FILE] [--arm NAME] [--jobs N] [--seed N]
 ---         [--against FILE [--against-round ID] [--against-as NEW=OLD ...]]
 ---
 --- Every run is committed, once graded, to a SQLite database (<out>/runs.db, or `--db`): the source of truth, from which
@@ -23,6 +23,9 @@
 --- `held` is one the run text and the checker were not changed from: the report totals the tuned and the held-out
 --- tasks apart, so a change that helps only the tasks it was made from shows. Each refusal cause names how many
 --- tasks had it; one task alone is likely a fit to that task.
+--- A task with `choices` is a template: each run draws its target (the directory it reads, say) from them by `--seed`
+--- (0 where not given), the task and the rep, so its reps meet different targets and a prompt cannot fit one
+--- answer's shape. Two rounds of one seed draw the same targets; a round goes on only with its seed.
 --- `--drop NAME=Host.sed,Json.read` runs the tool NAME with those bullets left out of the run text
 --- (COSMIC_RUN_TEXT_DROP, which cosmic/agent/tools.tl reads): a bullet starts with the text, and the round tells
 --- of a prefix that started none. `--effort NAME=low` runs the agent of the tool NAME
@@ -98,6 +101,11 @@ local record Agent
     --- cosmic's own tree to it, as CI's copies of the tree are. A fixture that is not the tool's source makes the tool
     --- rebuild itself, which takes minutes.
     own?: boolean
+    --- The targets of a task that is a template: each binds names to texts, and `{name}` in the prompt, truth, check
+    --- and setup stands for its text. Each run binds one, drawn by the round's seed, the task and the rep
+    --- ([`Agent.bound`]), so one task is many surfaces for the same skill and its answer's shape is not learned. Nil
+    --- for a task with one target.
+    choices?: {{string: string}}
   end
 
   --- A web API of a task: a program started for each run, which serves its data at 127.0.0.1 on a port the
@@ -169,6 +177,8 @@ local record Agent
     --- eval/testdata, which holds the projects of the tasks that name one (`fixture`) and their wanted trees
     --- (files/<task>); eval/agent gives it. Nil where not given: then such a task is refused.
     testdata?: string
+    --- What draws each template task's target (`--seed`): two rounds of one seed run the same targets. Nil for 0.
+    seed?: integer
   end
 
   --- What an earlier round says of one tool ([`Runs.Earlier`]).
@@ -586,43 +596,56 @@ local function shop_mutants(): string
   return table.concat(out, "; ")
 end
 
+--- The targets of the template tasks ([`Agent.Task`]'s `choices`): trees of many .tl files, of subdirectories with
+--- tests, and of .tl files directly in them, each of which every task of its kind has an answer on.
+local TOP_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "build" }, { dir = "lang" }, { dir = "cmd" } }
+--- Trees with lines the todos task finds, but not hundreds (build/ has about 400).
+local TODO_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "lang" }, { dir = "cmd" }, { dir = "ci" } }
+local DEEP_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "cosmic/web" }, { dir = "build/lsp" }, { dir = "build/fix" } }
+local FLAT_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "build/lsp" }, { dir = "cosmic/internal" }, { dir = "lang/check" } }
+
 Agent.tasks = {
   {
     name = "largest",
-    prompt = "Write to answer.txt the five largest .tl files under cosmic/ by line count, as `wc -l` counts " ..
-      "lines: one `count path` per line, such as `412 cosmic/x.tl` (path from this directory), largest first, ties by path.",
-    truth = "\"$tool\" - largest < \"$shared/truth.tl\"",
+    prompt = "Write to answer.txt the five largest .tl files under {dir}/ by line count, as `wc -l` counts " ..
+      "lines: one `count path` per line, such as `412 {dir}/x.tl` (path from this directory), largest first, ties by path.",
+    truth = "\"$tool\" - largest {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = TOP_DIRS,
   },
   {
     name = "todos",
-    prompt = "Write to answer.txt every line of the .tl files under cosmic/ that holds `TODO`, as " ..
-      "`path:line`, such as `cosmic/x.tl:12` (path from this directory, line numbered from 1), one a line, sorted by path, then by line.",
-    truth = "\"$tool\" - todos < \"$shared/truth.tl\"",
+    prompt = "Write to answer.txt every line of the .tl files under {dir}/ that holds `TODO`, as " ..
+      "`path:line`, such as `{dir}/x.tl:12` (path from this directory, line numbered from 1), one a line, sorted by path, then by line.",
+    truth = "\"$tool\" - todos {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = TODO_DIRS,
   },
   {
     name = "requires",
-    prompt = "For each .tl file under cosmic/agent/ whose name does not end in _test.tl, count the distinct " ..
+    prompt = "For each .tl file under {dir}/ whose name does not end in _test.tl, count the distinct " ..
       "modules it names in `require(\"cosmic.<...>\")`. Write to answer.txt the three with the most, as " ..
-      "`count path`, such as `7 cosmic/agent/x.tl`, one a line, most first, ties by path.",
-    truth = "\"$tool\" - requires < \"$shared/truth.tl\"",
+      "`count path`, such as `7 {dir}/x.tl`, one a line, most first, ties by path.",
+    truth = "\"$tool\" - requires {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = DEEP_DIRS,
   },
   {
     name = "tests",
-    prompt = "For every file under cosmic/agent/ whose name ends in _test.tl, count the lines that start " ..
-      "`local function test_`. Write to answer.txt one `path count` per line, such as `cosmic/agent/x_test.tl 9`, most first, ties by path.",
-    truth = "\"$tool\" - tests < \"$shared/truth.tl\"",
+    prompt = "For every file under {dir}/ whose name ends in _test.tl, count the lines that start " ..
+      "`local function test_`. Write to answer.txt one `path count` per line, such as `{dir}/x_test.tl 9`, most first, ties by path.",
+    truth = "\"$tool\" - tests {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = DEEP_DIRS,
   },
   {
     name = "undocumented",
-    prompt = "In the .tl files under cosmic/agent/ whose names do not end in _test.tl, find each line that " ..
+    prompt = "In the .tl files under {dir}/ whose names do not end in _test.tl, find each line that " ..
       "starts `local function <name>(` where the line just before it does not start with `---`. Write to " ..
-      "answer.txt one `path:line name` per line, such as `cosmic/agent/x.tl:40 helper`, sorted by path, then by line.",
-    truth = "\"$tool\" - undocumented < \"$shared/truth.tl\"",
+      "answer.txt one `path:line name` per line, such as `{dir}/x.tl:40 helper`, sorted by path, then by line.",
+    truth = "\"$tool\" - undocumented {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = DEEP_DIRS,
   },
   {
     name = "fan-in",
@@ -675,10 +698,11 @@ Agent.tasks = {
   },
   {
     name = "imports",
-    prompt = "Across the .tl files under cosmic/agent/, count each `require(\"cosmic.<...>\")` text, every time it " ..
+    prompt = "Across the .tl files under {dir}/, count each `require(\"cosmic.<...>\")` text, every time it " ..
       "appears. Write to answer.txt the five modules named most, as `count cosmic.<...>`, such as `12 cosmic.x`, most first, ties by name.",
-    truth = "\"$tool\" - imports < \"$shared/truth.tl\"",
+    truth = "\"$tool\" - imports {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = DEEP_DIRS,
   },
   {
     name = "header",
@@ -767,18 +791,20 @@ Agent.tasks = {
   {
     name = "error-lines",
     held = true,
-    prompt = "Write to answer.txt every line of the non-test .tl files directly in cosmic/agent/ that holds " ..
-      "`error(`, as `path:line`, such as `cosmic/agent/x.tl:12` (line numbered from 1), one a line, sorted by path, then by line.",
-    truth = "\"$tool\" - error-lines < \"$shared/truth.tl\"",
+    prompt = "Write to answer.txt every line of the non-test .tl files directly in {dir}/ that holds " ..
+      "`error(`, as `path:line`, such as `{dir}/x.tl:12` (line numbered from 1), one a line, sorted by path, then by line.",
+    truth = "\"$tool\" - error-lines {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = FLAT_DIRS,
   },
   {
     name = "append-many",
     held = true,
-    prompt = "Add the line `-- end` at the end of each non-test .tl file directly in cosmic/agent/, and change nothing else.",
-    truth = "\"$tool\" - append-many < \"$shared/truth.tl\"",
-    check = "for f in $(find cosmic/agent -maxdepth 1 -name '*.tl' ! -name '*_test.tl' | LC_ALL=C sort); do " ..
+    prompt = "Add the line `-- end` at the end of each non-test .tl file directly in {dir}/, and change nothing else.",
+    truth = "\"$tool\" - append-many {dir} < \"$shared/truth.tl\"",
+    check = "for f in $(find {dir} -maxdepth 1 -name '*.tl' ! -name '*_test.tl' | LC_ALL=C sort); do " ..
       "echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
+    choices = FLAT_DIRS,
   },
   {
     name = "tested-modules",
@@ -801,11 +827,12 @@ Agent.tasks = {
   {
     name = "longest-lines",
     held = true,
-    prompt = "For each non-test .tl file directly in cosmic/agent/, find the length in bytes of its longest line. " ..
-      "Write to answer.txt the five files with the longest, as `length path`, such as `140 cosmic/agent/x.tl`, " ..
+    prompt = "For each non-test .tl file directly in {dir}/, find the length in bytes of its longest line. " ..
+      "Write to answer.txt the five files with the longest, as `length path`, such as `140 {dir}/x.tl`, " ..
       "longest first, ties by path.",
-    truth = "\"$tool\" - longest-lines < \"$shared/truth.tl\"",
+    truth = "\"$tool\" - longest-lines {dir} < \"$shared/truth.tl\"",
     check = "cat answer.txt",
+    choices = FLAT_DIRS,
   },
   {
     name = "rename-shared",
@@ -1053,7 +1080,7 @@ if (cd mini && $tool test > /dev/null 2>&1); then echo pass; else echo fail; fi]
 
 local USAGE <const> = "usage: eval/agent --tool NAME=PATH [--tool NAME=PATH ...] --fixture DIR --out DIR " ..
   "[--effort [NAME=]LEVEL] [--drop [NAME=]BULLET,...] [--tasks T,...|all] [--reps N] [--model M] [--timeout S] " ..
-  "[--round ID] [--db FILE] [--arm NAME ...] [--jobs N] [--no-agents-md] [--against RUNS.db|RESULTS.json " ..
+  "[--round ID] [--db FILE] [--arm NAME ...] [--jobs N] [--seed N] [--no-agents-md] [--against RUNS.db|RESULTS.json " ..
   "[--against-round ID] [--against-as NEW=OLD ...]] [--control NAME ...] [--commands NAME ...] [--testdata DIR]"
 
 local EFFORTS <const>: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
@@ -1081,6 +1108,7 @@ function Agent.parse(argv: {string}): Agent.Options?, string
   local fixture, out, model = "", "", "sonnet"
   local reps, timeout = 2, 1200
   local without_agents_md = false
+  local seed: integer? = nil
   local against: string? = nil
   local against_round: string? = nil
   local against_as: mut {string: string} = {}
@@ -1220,6 +1248,10 @@ function Agent.parse(argv: {string}): Agent.Options?, string
         end
       end
       tasks = picked
+    elseif word == "--seed" then
+      local n = math.tointeger(tonumber(value))
+      if n == nil or n < 0 then return nil, "--seed takes an integer 0 or more: " .. value end
+      seed = n
     elseif word == "--reps" or word == "--timeout" then
       local n = positive(value)
       if n == nil then return nil, word .. " takes a positive integer: " .. value end
@@ -1260,7 +1292,26 @@ function Agent.parse(argv: {string}): Agent.Options?, string
     timeout = timeout, without_agents_md = if without_agents_md then true else nil end, against = against,
     controls = if #controls > 0 then controls else nil end, testdata = testdata, against_round = against_round,
     against_as = if next(against_as) ~= nil then against_as else nil end, round = round, db = db,
-    arms = if #arms > 0 then arms else nil end, jobs = jobs }, ""
+    arms = if #arms > 0 then arms else nil end, jobs = jobs, seed = seed }, ""
+end
+
+--- `task` as the run of rep `rep` with the seed `seed` gives it: for a template, its prompt, truth, check and setup with
+--- `{name}` replaced by the text of one of its choices, drawn by the sha256 of the seed, the task's name and the rep;
+--- `task` itself for a task with one target.
+function Agent.bound(task: Agent.Task, seed: integer, rep: integer): Agent.Task
+  local choices = task.choices
+  if choices == nil or #choices == 0 then return task end
+  local digest = Hash.hex_sha256(tostring(seed) .. "\n" .. task.name .. "\n" .. tostring(rep))
+  local chosen = choices[math.tointeger(tonumber(digest:sub(1, 8), 16))! % #choices + 1]!
+  local function fill(text: string): string
+    return (text:gsub("{([%w_]+)}", function(name: string): string
+      return chosen[name] or ("{" .. name .. "}")
+    end))
+  end
+  local setup = task.setup
+  return { name = task.name, prompt = fill(task.prompt), follow_up = task.follow_up, truth = fill(task.truth),
+    check = fill(task.check), fixture = task.fixture, setup = if setup ~= nil then fill(setup) else nil end,
+    servers = task.servers, site = task.site, held = task.held, own = task.own }
 end
 
 --- `text`'s lines, each without its trailing blanks, and with no blank lines at its end: what grading compares.
@@ -1384,7 +1435,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
     -- What a right answer to `task` leaves, computed on the first run that is graded: a round that goes on, whose
     -- runs the store holds, makes none.
     local function truth_of(task: Agent.Task): string
-      local known = truths[task.name]
+      -- A template's targets each have a truth of their own.
+      local truth_key = task.name .. "\n" .. task.truth .. "\n" .. (task.setup or "")
+      local known = truths[truth_key]
       if known ~= nil then return known end
       local pristine = own.fresh("truth-" .. task.name .. "-")
       copied(pristine, task)
@@ -1400,9 +1453,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
         script = "data=" .. quoted(data) .. "; " .. script
       end
       local truth = own.run({ "bash", "-c", script }, pristine, nil, 60)
-      truths[task.name] = Agent.lines_of(truth.stdout)
+      truths[truth_key] = Agent.lines_of(truth.stdout)
       sweep()
-      return truths[task.name] or ""
+      return truths[truth_key] or ""
     end
     local only: mut {string: boolean} = {}
     for _, name in ipairs(options.arms or {}) do
@@ -1424,10 +1477,11 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
         bin = dir
       end
       local env = env_of(base, key, data, home, bin)
-      for _, task in ipairs(options.tasks) do
+      for _, template in ipairs(options.tasks) do
         if halted ~= nil then break end
         for rep = 1, options.reps do
           if halted ~= nil then break end
+          local task = Agent.bound(template, options.seed or 0, rep)
           local done = (if store ~= nil then store.known(tool.name, task.name, rep) else nil end)
           if done ~= nil then
             -- A run the store holds: it counts as one made, so the first run of this process need not reach a request.
@@ -1543,7 +1597,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
             reached = true
           end
           write(options.out .. "/" .. tool.name .. "/" .. task.name .. "-" .. tostring(rep) .. ".txt",
-            "grade: " .. grade .. "\nexit: " .. tostring(asked.code) .. "\n--- left\n" .. left .. "\n--- truth\n" ..
+            "grade: " .. grade .. "\nexit: " .. tostring(asked.code) .. "\n--- prompt\n" .. task.prompt .. "\n--- left\n" .. left .. "\n--- truth\n" ..
               truth .. "\n--- words\n" .. asked.stdout .. "\n--- stderr\n" .. asked.stderr .. "\n")
           local result: Agent.Result = { tool = tool.name, task = task.name, rep = rep, grade = grade, why = broke,
             spent = spent, wall = asked.seconds or 0 }
@@ -2035,7 +2089,7 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
       guesses[#guesses + 1] = { tool = tool.name, names = names, more = if more > 0 then more else nil end }
     end
   end
-  return Report.render({ model = options.model, reps = options.reps, fixture = options.fixture,
+  return Report.render({ model = options.model, reps = options.reps, fixture = options.fixture, seed = options.seed or 0,
     effort = if #set > 0 then table.concat(set, ", ") else nil end, totals = totals, sets = sets, bands = bands,
     tasks = tasks, drop = if #dropped > 0 then table.concat(dropped, "; ") else nil end,
     against_note = if earlier ~= nil then Agent.unmatched(options, earlier) else nil end,
@@ -2380,7 +2434,7 @@ function Agent.main(argv: {string}): integer
     end
   end
   local began, began_why = Runs.begin(db, { id = round, model = options.model, reps = options.reps,
-    fixture = options.fixture, without_agents_md = options.without_agents_md }, arms)
+    fixture = options.fixture, without_agents_md = options.without_agents_md, seed = options.seed or 0 }, arms)
   if began == nil then return complain(began_why) end
   local earlier: {string: Agent.Earlier}? = nil
   -- Only the call that names every arm writes the report, and knows every arm's binary to match by.
@@ -2425,7 +2479,7 @@ function Agent.main(argv: {string}): integer
     local run_options: Agent.Options = { tools = running, fixture = options.fixture, out = out, tasks = options.tasks,
       reps = options.reps, model = options.model, timeout = options.timeout,
       without_agents_md = options.without_agents_md, against = options.against, controls = options.controls,
-      testdata = options.testdata, arms = options.arms }
+      testdata = options.testdata, arms = options.arms, seed = options.seed }
     local results = Agent.execute(run_options, real(out), key, Env.all(), function(path: string, text: string)
       assert(Fs.write(path, text))
       local grade = text:match("^grade: (%S+)") or "?"
