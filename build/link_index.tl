@@ -189,16 +189,24 @@ local raw_links =
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind " ..
   "ORDER BY 2, 3, 4"
 
---- One digest of the rows of [`raw_links`], worked out in SQLite: what [`recorded_digest`] compares with the one a
---- memo kept, without reading each row out. The aggregate orders its rows by every column itself: the CTE's ORDER BY
---- binds no aggregate over it, and ties on its three keys, so SQLite could join the same rows in another order and
---- miss the kept digest.
-local rows_digest_sql =
-  "WITH r (a, b, c, d, e, f, g, h, i, j) AS (" .. raw_links .. ") " ..
+--- One digest of the rows of `r`, a CTE of [`raw_links`], worked out in SQLite: what [`recorded_digest`] compares
+--- with the one a memo kept, without reading each row out. The aggregate orders its rows by every column itself: the
+--- CTE's ORDER BY binds no aggregate over it, and ties on its three keys, so SQLite could join the same rows in another
+--- order and miss the kept digest.
+local rows_digest_of_r =
   "SELECT lower(hex(sha256(coalesce(group_concat(coalesce(a, '') || char(0) || coalesce(b, '') || char(0) || " ..
   "coalesce(c, '') || char(0) || coalesce(d, '') || char(0) || coalesce(e, '') || char(0) || coalesce(f, '') || " ..
   "char(0) || coalesce(g, '') || char(0) || coalesce(h, '') || char(0) || coalesce(i, '') || char(0) || " ..
   "coalesce(j, ''), char(10) ORDER BY a, b, c, d, e, f, g, h, i, j), '')))) FROM r"
+
+--- The digest of [`rows_digest_of_r`] alone.
+local rows_digest_sql = "WITH r (a, b, c, d, e, f, g, h, i, j) AS (" .. raw_links .. ") " .. rows_digest_of_r
+
+--- The rows of [`raw_links`] in key order, each with the digest of them all ([`rows_digest_of_r`]): the links are
+--- read once, materialized, for both.
+local rows_and_digest_sql =
+  "WITH r (a, b, c, d, e, f, g, h, i, j) AS MATERIALIZED (" .. raw_links .. ") " ..
+  "SELECT a, b, c, d, e, f, g, h, i, j, (" .. rows_digest_of_r .. ") FROM r ORDER BY b, c, d"
 
 --- The digest of [`rows_digest_sql`] in `db`, or nil where it cannot be read.
 local function rows_digest(db: Database): string?
@@ -416,7 +424,7 @@ end
 --- transaction, replacing any other. A failure to keep it costs a later
 --- call its resolution and nothing else.
 local function remember(db: Database, fingerprint: string, code: string, root: string, memo: link_index.Memo,
-                        asked: boolean, signed: string, digest: string)
+                        asked: boolean, signed: string, digest: string, rows_digest_now: string)
   local prepared, _ = db:prepare(
     "INSERT INTO link_answers (kind, path, value, found) VALUES (?1, ?2, ?3, ?4)")
   if prepared == nil then return end
@@ -431,7 +439,7 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
     add("digest", signed, digest)
     add("code", "", code)
     add("root", "", root)
-    add("rows", "", rows_digest(db))
+    add("rows", "", rows_digest_now)
     for path, kind in pairs(memo.kinds) do
       add("kind", path, kind)
     end
@@ -445,13 +453,20 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
   put:close()
 end
 
---- The rows of [`raw_links`] in `db`, or nil and why.
-local function raw_rows(db: Database): {link_index.Raw}?, string
-  local found, trouble = db:rows(raw_links)
+--- The rows of [`raw_links`] and their digest ([`rows_digest_sql`]).
+local record RawRows
+  rows: {link_index.Raw}
+  digest: string
+end
+
+--- The rows of [`raw_links`] in `db` and their digest, read once; or nil and why.
+local function raw_rows(db: Database): RawRows?, string
+  local found, trouble = db:rows(rows_and_digest_sql)
   if found == nil then
     return nil, tostring(trouble)
   end
   local rows: mut {link_index.Raw} = {}
+  local digest: string? = nil
   for _, row in ipairs(found) do
     rows[#rows + 1] = {
       from_module = row:text(1), from_file = row:text(2),
@@ -459,8 +474,12 @@ local function raw_rows(db: Database): {link_index.Raw}?, string
       form = row:text(5), source = row:text(6), text = row:text(7), target = row:text(8),
       own = row:integer(9) == 1, alias = row:text(10),
     }
+    digest = digest or row:text(11)
   end
-  return rows, ""
+  -- No rows give no row to carry the digest: it is the one of none.
+  if digest == nil then digest = rows_digest(db) end
+  if digest == nil then return nil, "the digest of no links cannot be read" end
+  return { rows = rows, digest = digest }, ""
 end
 
 --- The links the parse recorded in `db`'s planned modules and the stage
@@ -474,10 +493,11 @@ function link_index.pending(db: Database, root: string,
                             library: link_index.Library?, code?: string): link_index.Pending?, string
   local absolute, _ = Fs.absolute(root)
   root = absolute or root
-  local rows, trouble = raw_rows(db)
-  if rows == nil then
+  local read, trouble = raw_rows(db)
+  if read == nil then
     return nil, trouble
   end
+  local rows, rows_now = read.rows, read.digest
   local fingerprint: string? = nil
   if code ~= nil then fingerprint = memo_fingerprint(code, root, rows) end
   local recalled_memo: link_index.Memo? = nil
@@ -519,7 +539,7 @@ function link_index.pending(db: Database, root: string,
     digest = digest_of(root, memo, rows, signed)
     if fingerprint ~= nil then
       if recalled_memo == nil then
-        remember(db, fingerprint, assert(code), root, memo, library_asked, signed or "", digest)
+        remember(db, fingerprint, assert(code), root, memo, library_asked, signed or "", digest, rows_now)
       else
         -- Results kept before the digest was, or by a call that signed another library in.
         local _, _ = db:run("DELETE FROM link_answers WHERE kind = 'digest'")
@@ -527,6 +547,11 @@ function link_index.pending(db: Database, root: string,
           { text(signed or ""), text(digest) })
       end
     end
+  end
+  if recalled_memo ~= nil then
+    -- The fingerprint leaves a module link's line out, so rows that only moved lines recall the memo; the rows it
+    -- records move with them, or [`recorded_digest`] would miss and each later call recall it again.
+    local _, _ = db:run("UPDATE link_answers SET value = ?1 WHERE kind = 'rows' AND value <> ?1", { text(rows_now) })
   end
   return { root = root, rows = rows, memo = memo, library = if library_asked then library else nil end,
     digest = digest, remembered = recalled_memo ~= nil, fingerprint = fingerprint,
