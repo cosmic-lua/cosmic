@@ -95,7 +95,8 @@ local function response(query: string, reply: Reply, question_end: integer): str
 end
 
 --- Prints what [`Net.resolve`] made of argv: the name, the port of the
---- server (or "" for the system's), the timeout in milliseconds.
+--- server (or "" for the system's), the timeout in milliseconds, and
+--- "complete" for [`Net.ResolveOptions.complete`].
 local SCRIPT <const> = [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -103,9 +104,11 @@ local Net = require("cosmic.net")
 return function(argv: {string}): integer
   local timeout_ns = Clock.ms(assert(math.tointeger(argv[3])))
   local port = argv[2] or ""
-  local opts: Net.ResolveOptions = { timeout_ns = timeout_ns }
+  local complete = argv[4] == "complete"
+  local opts: Net.ResolveOptions = { timeout_ns = timeout_ns, complete = complete }
   if port ~= "" then
-    opts = { timeout_ns = timeout_ns, servers = { { host = "127.0.0.1", port = assert(math.tointeger(port)) } } }
+    opts = { timeout_ns = timeout_ns, complete = complete,
+      servers = { { host = "127.0.0.1", port = assert(math.tointeger(port)) } } }
   end
   local found, why = Net.resolve(argv[1] or "", opts)
   local lines: mut {string} = {}
@@ -138,12 +141,12 @@ end
 --- "type name" of each query the server saw.
 local function lookup(tmp: string, name: string, timeout_ms: integer,
                       serve: function(string, integer): Reply?,
-                      guarded?: boolean): {string}, {string}
+                      guarded?: boolean, complete?: boolean): {string}, {string}
   local script = tmp .. "/resolve.tl"
   assert(Fs.write(script, if guarded == true then GUARDED else SCRIPT end))
   local server <close> = assert(Udp.bind("127.0.0.1", 0))
   local started = Test.cosmic({ "--standalone", script, name,
-    tostring(server.address.port), tostring(timeout_ms) },
+    tostring(server.address.port), tostring(timeout_ms), if complete == true then "complete" else "" end },
     { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local child <close> = assert(Child.start(started.argv, started.options))
   local seen: mut {string} = {}
@@ -234,6 +237,39 @@ local function test_one_family_failing_leaves_the_addresses_of_the_other(tmp: st
     return { rcode = 2, records = {} }
   end)
   assert(table.concat(lines, ",") == "ipv4 192.0.2.9", table.concat(lines, ","))
+end
+
+--- A complete lookup fails where one family's query failed, naming it,
+--- but not where a family has no address or the name none.
+local function test_a_complete_lookup_fails_naming_the_family_that_failed(tmp: string)
+  local function serve(failing: integer): function(string, integer): Reply
+    return function(_: string, qtype: integer): Reply
+      if qtype == failing then return { rcode = 2, records = {} } end
+      if qtype == TYPE_A then return { rcode = 0, records = { v4(192, 0, 2, 9) } } end
+      return { rcode = 0, records = { v6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 9) } }
+    end
+  end
+  local v6_failed = lookup(tmp, "half.example.test", 20000, serve(TYPE_AAAA), false, true)
+  assert(v6_failed[1] == "error the IPv6 lookup: name server failed", table.concat(v6_failed, ","))
+  local v4_failed = lookup(tmp, "half.example.test", 20000, serve(TYPE_A), false, true)
+  assert(v4_failed[1] == "error the IPv4 lookup: name server failed", table.concat(v4_failed, ","))
+  local both = lookup(tmp, "both.example.test", 20000, serve(0), false, true)
+  assert(table.concat(both, ",") == "ipv4 192.0.2.9,ipv6 2001:db8::9", table.concat(both, ","))
+  local v6_only = lookup(tmp, "v6only.example.test", 20000, function(_: string, qtype: integer): Reply
+    if qtype == TYPE_A then return { rcode = 0, records = {} } end
+    return { rcode = 0, records = { v6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 5) } }
+  end, false, true)
+  assert(table.concat(v6_only, ",") == "ipv6 2001:db8::5", table.concat(v6_only, ","))
+  local missing = lookup(tmp, "missing.example.test", 20000, function(): Reply
+    return { rcode = 3, records = {} }
+  end, false, true)
+  assert(missing[1] == "error name not found", missing[1])
+  -- A failure is told from "no such name": the family that failed is named.
+  local mixed = lookup(tmp, "mixed.example.test", 20000, function(_: string, qtype: integer): Reply
+    if qtype == TYPE_A then return { rcode = 3, records = {} } end
+    return { rcode = 2, records = {} }
+  end, false, true)
+  assert(mixed[1] == "error the IPv6 lookup: name server failed", mixed[1])
 end
 
 local function test_a_caught_signal_ends_a_lookup_that_waits(tmp: string)

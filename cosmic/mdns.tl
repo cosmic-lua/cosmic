@@ -67,12 +67,13 @@
 --- strings, and is never whole as `limit` and `found` count it.
 ---
 --- That is all that is checked of who responds. The id keeps out a response sent blind to a
---- search that listens by "unicast"; listening by "group", any machine that can send a datagram
---- to the port can respond. Either way a machine of the network that hears the question can
---- reply to it with anything: an instance that is not there, or, for a host an instance's SRV
---- record names, addresses of its own choosing, which are taken from whoever sends them.
---- Whether a response came from the local link is not checked. What a search returns says where
---- to try, not whom to trust.
+--- search that listens by "unicast"; listening by "group", a response that arrived with fewer
+--- than 255 hops passed a router, so came from past the local link, and is dropped (RFC 6762
+--- section 11), but any machine of the link that can send a datagram to the port can respond.
+--- Either way a machine of the link that hears the question can reply to it with anything: an
+--- instance that is not there, or, for a host an instance's SRV record names, addresses of its
+--- own choosing, which are taken from whoever sends them. What a search returns says where to
+--- try, not whom to trust.
 ---
 --- A search holds a bounded amount, whatever the count of service types it asks for, which is 32
 --- at most: `limit` and every figure below are for all of them together. It holds `limit`
@@ -134,9 +135,10 @@
 --- keeps of one, and responds to a query with one message for each instance the query asks
 --- about, none over 9000 bytes, though one may be longer than a frame of an Ethernet carries
 --- whole. It reads a query as a search reads a response: one over 9000 bytes, one that is no
---- DNS message, a response and a query of another kind are ignored, and whether a query came
---- from the local link is not checked, so any machine that can reach the port draws a response
---- to the group, and one with a nearby address a response to itself.
+--- DNS message, a response and a query of another kind are ignored. A member's query (from the
+--- group's port) that arrived with fewer than 255 hops came from past the local link and draws
+--- nothing; a query from another port is a program's that sends with the hops its system gives,
+--- so is not held to 255, and draws a response only to a nearby address.
 ---
 --- Responding is all it does of a publisher's part. It does not probe for its names before it
 --- uses them, announce its records, say goodbye as it stops or settle a conflict with another
@@ -674,16 +676,25 @@ local function txt_fits(txt: {string}): boolean
   return bytes <= MAX_TXT_BYTES
 end
 
+--- Whether `packet` arrived with the 255 hops a datagram sent on the local link keeps: a router
+--- passing it on takes one off (RFC 6762 section 11). One whose hops the system did not say is
+--- not taken to be local.
+local function local_link(packet: Net.Packet): boolean
+  return packet.hops == HOPS
+end
+
 --- Reads one datagram into the search. Only a pointer at a service asked for makes an instance,
 --- so that a browse for a sub-type holds no instance of the service that lacks it, and only an
 --- SRV record of an instance makes a host. The pointers of a message are read before its SRV and
 --- TXT records, and those before its addresses, so that a message says who a record is about
 --- wherever in it the record stands.
 local function hear(hunt: Hunt, packet: Net.Packet, now: integer)
-  -- TODO: drop a datagram that did not arrive with 255 hops, the proof that it came from the
-  -- local link (RFC 6762 section 11), once Net.Datagram's receive returns the hops a datagram
-  -- arrived with.
   if #packet.data > MAX_MESSAGE or packet.address.port ~= hunt.port then return end
+  -- Listening by group, a response is a member's, sent with 255 hops: one that arrived with
+  -- fewer passed a router, so came from past the link (RFC 6762 section 11). Listening by
+  -- "unicast", the unguessable id stands in for it, as a responder sends a reply to another
+  -- port with the hops the system gives unicast.
+  if not hunt.unicast and not local_link(packet) then return end
   local message, _ = Dns.decode(packet.data)
   if message == nil or not message.response or message.opcode ~= 0 or message.rcode ~= 0 then
     return
@@ -1264,13 +1275,14 @@ local function respond(socket: Net.Datagram, port: integer, group: Net.Address, 
   while true do
     local packet, why = socket:receive()
     if packet == nil then return false, why.message end
-    -- TODO: drop a query that did not arrive with 255 hops, the proof that it came from the local
-    -- link (RFC 6762 section 11), once Net.Datagram's receive returns the hops a datagram arrived
-    -- with: until then a machine past the link that reaches the port draws a response to the
-    -- group, or to a private address it gives as its own, which may be another's on the same
-    -- private network.
+    -- A member's query (from the group's port) is sent with 255 hops; one that arrived with
+    -- fewer came from past the link, and draws no response to the group (RFC 6762 section 11).
+    -- A query from another port is a program's that is no member, sent with the hops the
+    -- system gives it, so it cannot be held to 255: its reply goes to a private address alone.
+    local member = packet.address.port == port
     local query, _ = Dns.decode(packet.data)
-    if query ~= nil and #packet.data <= MAX_MESSAGE and not query.response and query.opcode == 0 then
+    if query ~= nil and #packet.data <= MAX_MESSAGE and not query.response and query.opcode == 0 and
+        (not member or local_link(packet)) then
       -- A question from another port is from a program that is no member of the group. Its reply
       -- goes by unicast to the address the query gives as its own, so only to a private one: a
       -- query that named a far one would draw replies many times its size to whoever that is.

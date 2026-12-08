@@ -461,6 +461,17 @@ local record Net
     mut servers?: {Endpoint}
     --- A hosts file to read in place of the system's.
     mut hosts_file?: string
+    --- Fail where one family's query failed (a server failure or a
+    --- timeout, not "no such name" or "no address") while the other's
+    --- did not, rather than return the addresses of the one that
+    --- answered: for a caller that must see every address a name has.
+    --- A and AAAA are then asked apart, and the name as written, under
+    --- no `search` domain of resolv.conf, as each family would walk them
+    --- on its own and could answer under another. The failure's message
+    --- names the family: "the IPv6 lookup: name server failed" (of kind
+    --- "other", a timeout too). A name the hosts file holds is answered
+    --- by the file for both families.
+    complete?: boolean
   end
 
   --- What [`Net.serve`] serves, and how. A value out of range (no
@@ -733,20 +744,22 @@ local function resolve_text(name: string, opts?: Net.ResolveOptions): {Net.Resol
     end
     servers = table.concat(parts, ",")
   end
-  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = servers, hosts = hosts_file })
+  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = servers, hosts = hosts_file,
+    complete = opts.complete })
 end
 
 --- Resolves `name` with c-ares and returns every address it has, IPv4
 --- and IPv6, as the system's configuration (resolv.conf and hosts; on
 --- macOS also the system's DNS configuration) makes it: none is dropped
 --- or filtered, so a caller that refuses some address can refuse the
---- name. The result is every address received: where one family fails
---- and the other succeeds, nothing says so, so a caller that checks
---- addresses connects only to those returned and never looks the name up
---- again. A numeric IPv4 or IPv6 address, as [`Net.tcp`] takes one, resolves
---- to itself without a query. `HOSTALIASES` is ignored. Where one family's
---- lookup fails and the other's succeeds, the result holds the one that
---- did. A name with fewer dots than resolv.conf's ndots may be tried
+--- name. The result is every address received: where one family's
+--- query fails and the other's succeeds, the result holds the one that
+--- did, unless [`ResolveOptions.complete`] asks for every family or
+--- none. A caller
+--- that checks addresses connects only to those returned and never looks
+--- the name up again. A numeric IPv4 or IPv6 address, as [`Net.tcp`]
+--- takes one, resolves to itself without a query. `HOSTALIASES` is
+--- ignored. A name with fewer dots than resolv.conf's ndots may be tried
 --- under its `search` domains first, so a single-label name may resolve
 --- under one. `servers` and `hosts_file` are for tests and trusted
 --- callers, never for values a sandboxed program chose.
@@ -767,7 +780,7 @@ end
 --- an empty `servers` list or a server port outside 1 to 65535 raises.
 function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) | (nil, Failure)
   local value, why = resolve_text(name, opts)
-  if value == nil then return nil, Failure.new(why) end
+  if value == nil then return nil, Failure.of_words(why) end
   return value
 end
 

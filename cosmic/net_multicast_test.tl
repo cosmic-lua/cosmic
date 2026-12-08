@@ -43,6 +43,23 @@ local function test_a_member_receives_what_is_sent_to_its_group()
   assert(packet.address.host == LOOPBACK and packet.address.port == from.address.port)
 end
 
+--- A datagram arrives with the hops it was sent with, as no router
+--- passed it on: what tells a datagram of the local link from one from
+--- past it (RFC 6762 section 11).
+local function test_a_datagram_arrives_with_the_hops_it_was_sent_with()
+  local group = group_of(11)
+  local member <close> = at_group(group)
+  local from <close> = sender()
+  local to = Net.udp(group, assert(member.address.port))
+  assert(member:join(group, LOOPBACK))
+  for _, hops in ipairs({ 255, 7 }) do
+    assert(from:set_multicast({ hops = hops }))
+    assert(from:send("hops", to))
+    local packet = assert(member:receive())
+    assert(packet.hops == hops, tostring(packet.hops) .. " for " .. tostring(hops))
+  end
+end
+
 local function test_a_socket_that_joined_no_group_receives_none_of_it()
   local group = group_of(2)
   local member <close> = at_group(group)

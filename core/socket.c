@@ -6,6 +6,9 @@
  * has neither, and gets their effect through fcntl (`made`). */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
+/* RFC 3542's IPv6 socket options (IPV6_RECVHOPLIMIT) in place of RFC
+ * 2292's. */
+#define __APPLE_USE_RFC_3542
 #else
 #define _GNU_SOURCE
 #endif
@@ -881,6 +884,60 @@ COSMIC_SYSCALL(peer_gone, 1) {
   return 1;
 }
 
+/* Asks the system to hand each datagram `fd` receives with the hops it
+ * arrived with: the IPv4 TTL (IP_RECVTTL) or the IPv6 hop limit
+ * (IPV6_RECVHOPLIMIT). An IPv6 socket asks for the TTL too, for an IPv4
+ * datagram it receives as a mapped address, where the system allows it.
+ * 0 or the errno. */
+static int hops_asked (int fd, int family) {
+  int on = 1;
+  if (family == AF_INET) {
+    return setsockopt(fd, IPPROTO_IP, IP_RECVTTL, &on, sizeof on) == 0 ? 0 : errno;
+  }
+  if (setsockopt(fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on, sizeof on) != 0) return errno;
+  (void)setsockopt(fd, IPPROTO_IP, IP_RECVTTL, &on, sizeof on);
+  return 0;
+}
+
+/* The hops the datagram `message` holds the control data of arrived
+ * with, from 0 to 255, or -1 where the system gave none (or cut the
+ * control data short). Linux gives the TTL as an int (IP_TTL), Darwin as
+ * a byte (IP_RECVTTL); both give the hop limit as an int. */
+static int hops_received (struct msghdr *message, const unsigned char *control, size_t capacity) {
+  if ((message->msg_flags & MSG_CTRUNC) != 0) return -1;
+  /* Walked by hand, as musl's CMSG_NXTHDR compares a signed length
+   * with an unsigned one. */
+  size_t filled = (size_t)message->msg_controllen;
+  if (filled > capacity) filled = capacity;
+  size_t offset = 0;
+  while (filled - offset >= sizeof(struct cmsghdr)) {
+    const struct cmsghdr *part = (const struct cmsghdr *)(const void *)(control + offset);
+    size_t remaining = filled - offset;
+    size_t length = (size_t)part->cmsg_len;
+    if (length < (size_t)CMSG_LEN(0) || length > remaining) return -1;
+#if defined(__APPLE__)
+    bool ttl = part->cmsg_level == IPPROTO_IP && part->cmsg_type == IP_RECVTTL;
+#else
+    bool ttl = part->cmsg_level == IPPROTO_IP && part->cmsg_type == IP_TTL;
+#endif
+    bool limit = part->cmsg_level == IPPROTO_IPV6 && part->cmsg_type == IPV6_HOPLIMIT;
+    if (ttl || limit) {
+      int value = -1;
+      const unsigned char *data = (const unsigned char *)CMSG_DATA(part);
+      if (length == (size_t)CMSG_LEN(sizeof(int))) {
+        memcpy(&value, data, sizeof value);
+      } else if (length == (size_t)CMSG_LEN(1)) {
+        value = data[0];
+      }
+      return value >= 0 && value <= 255 ? value : -1;
+    }
+    size_t next = (size_t)CMSG_SPACE(length - (size_t)CMSG_LEN(0));
+    if (next > remaining) break;
+    offset += next;
+  }
+  return -1;
+}
+
 COSMIC_SYSCALL(datagram, 1) {
   struct target target;
   int failure = datagram_address_of(L, 1, &target);
@@ -916,6 +973,7 @@ COSMIC_SYSCALL(datagram, 1) {
   }
 #endif
 #endif
+  if (failure == 0) failure = hops_asked(owned->fd, target.address.ss_family);
   if (failure == 0 && bind(owned->fd, (const struct sockaddr *)&target.address, target.length) != 0) {
     failure = errno;
   }
@@ -965,21 +1023,33 @@ COSMIC_SYSCALL(recvfrom, 2) {
   struct sockaddr_storage address;
   memset(&address, 0, sizeof address);
   struct iovec part = { data, (size_t)maximum };
+  union {
+    struct cmsghdr align;
+    char bytes[CMSG_SPACE(sizeof(int)) * 2];
+  } control;
+  memset(&control, 0, sizeof control);
   struct msghdr message;
   memset(&message, 0, sizeof message);
   message.msg_name = &address;
   message.msg_namelen = sizeof address;
   message.msg_iov = &part;
   message.msg_iovlen = 1;
+  message.msg_control = control.bytes;
+  message.msg_controllen = sizeof control.bytes;
   ssize_t received;
   do {
     received = recvmsg(fd, &message, 0);
   } while (received < 0 && errno == EINTR);
   if (received < 0) return cosmic_fail(L, errno);
   if ((message.msg_flags & MSG_TRUNC) != 0 || received > maximum) return cosmic_fail(L, EMSGSIZE);
-  lua_createtable(L, 0, 2);
+  int hops = hops_received(&message, (const unsigned char *)control.bytes, sizeof control.bytes);
+  lua_createtable(L, 0, 3);
   lua_pushlstring(L, data, (size_t)received);
   lua_setfield(L, -2, "data");
+  if (hops >= 0) {
+    lua_pushinteger(L, hops);
+    lua_setfield(L, -2, "hops");
+  }
   if (tcp_pushed(L, &address, "udp") != 1) return 3;
   lua_setfield(L, -2, "address");
   return 1;
@@ -1574,15 +1644,32 @@ struct watched_socket {
   short events;
 };
 
-/* One lookup: the channel, what it found and the sockets it has
- * open. A `Lookup` userdata owns it, so a raise while the result is
- * built leaves it to the collector; the channel goes first at release,
- * as destroying it ends a query still pending, which calls `resolved`
- * once more, with ARES_EDESTRUCTION, while this struct is still whole. */
-struct resolution {
-  ares_channel_t *channel;
+struct resolution;
+
+/* The query of one family, A or AAAA: how it ended and what it found.
+ * Each family is asked apart, so a failure of one is told from the
+ * other's success rather than folded into it. */
+struct family_query {
+  struct resolution *resolution;
+  int family;
   struct ares_addrinfo *found;
   int status;
+  bool done;
+};
+
+/* The families a name lookup asks, in the order their addresses are
+ * listed. */
+#define RESOLVE_FAMILIES 2
+
+/* One lookup: the channel, what each family's query found and the
+ * sockets it has open. A `Lookup` userdata owns it, so a raise while
+ * the result is built leaves it to the collector; the channel goes
+ * first at release, as destroying it ends a query still pending, which
+ * calls `resolved` once more, with ARES_EDESTRUCTION, while this struct
+ * is still whole. `done` once every query is. */
+struct resolution {
+  ares_channel_t *channel;
+  struct family_query queries[RESOLVE_FAMILIES];
   bool done;
   size_t watching;
   struct watched_socket sockets[RESOLVE_WATCHED_MAX];
@@ -1595,20 +1682,26 @@ struct resolution {
 static void resolution_release (void *resource) {
   struct resolution *resolution = resource;
   if (resolution->channel != NULL) ares_destroy(resolution->channel);
-  if (resolution->found != NULL) ares_freeaddrinfo(resolution->found);
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
+    if (resolution->queries[at].found != NULL) ares_freeaddrinfo(resolution->queries[at].found);
+  }
   cosmic_free(resolution);
 }
 
 static void resolved (void *arg, int status, int timeouts, struct ares_addrinfo *found) {
-  struct resolution *resolution = arg;
+  struct family_query *query = arg;
   (void)timeouts;
-  if (resolution->done) {
+  if (query->done) {
     ares_freeaddrinfo(found);
     return;
   }
-  resolution->done = true;
-  resolution->status = status;
-  resolution->found = found;
+  query->done = true;
+  query->status = status;
+  query->found = found;
+  struct resolution *resolution = query->resolution;
+  bool every = true;
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) every = every && resolution->queries[at].done;
+  resolution->done = every;
 }
 
 /* c-ares's report that it opened, wants or closed a socket, kept as the
@@ -1670,6 +1763,12 @@ static int resolve_failed (lua_State *L, int status) {
   lua_pushstring(L, why);
   lua_pushinteger(L, code);
   return 3;
+}
+
+/* Whether a family's query ended by a failure rather than an answer:
+ * neither success nor "no such name" nor "no address". */
+static bool lookup_failed_hard (int status) {
+  return status != ARES_SUCCESS && status != ARES_ENOTFOUND && status != ARES_ENODATA;
 }
 
 /* Appends `{ address = ..., family = ... }` for the raw address at
@@ -1802,22 +1901,62 @@ static int lookup_result (lua_State *L) {
     return 1;
   }
   if (!resolution->done) return cosmic_fail (L, ETIMEDOUT);
-  if (resolution->status != ARES_SUCCESS) return resolve_failed (L, resolution->status);
+  /* The first family that failed other than by having no address. */
+  struct family_query *failed = NULL;
+  bool not_found = false;
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
+    struct family_query *query = &resolution->queries[at];
+    if (query->status == ARES_ENOTFOUND) not_found = true;
+    if (failed == NULL && lookup_failed_hard(query->status)) failed = query;
+  }
   lua_createtable(L, 4, 0);
   lua_Integer count = 0;
-  struct ares_addrinfo_node *node = resolution->found == NULL ? NULL : resolution->found->nodes;
-  for (; node != NULL; node = node->ai_next) {
-    if (node->ai_family == AF_INET) {
-      resolved_pushed(L, AF_INET, &((struct sockaddr_in *)node->ai_addr)->sin_addr, ++count);
-    } else if (node->ai_family == AF_INET6) {
-      resolved_pushed(L, AF_INET6, &((struct sockaddr_in6 *)node->ai_addr)->sin6_addr, ++count);
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
+    struct family_query *query = &resolution->queries[at];
+    if (query->status != ARES_SUCCESS || query->found == NULL) continue;
+    for (struct ares_addrinfo_node *node = query->found->nodes; node != NULL; node = node->ai_next) {
+      if (node->ai_family == AF_INET) {
+        resolved_pushed(L, AF_INET, &((struct sockaddr_in *)node->ai_addr)->sin_addr, ++count);
+      } else if (node->ai_family == AF_INET6) {
+        resolved_pushed(L, AF_INET6, &((struct sockaddr_in6 *)node->ai_addr)->sin6_addr, ++count);
+      }
     }
   }
-  if (count == 0) {
-    lua_pop(L, 1);
-    return resolve_failed(L, ARES_ENODATA);
+  if (count > 0) return 1;
+  lua_pop(L, 1);
+  /* No address: a family's own failure says why before "no such name",
+   * and that before "no address". */
+  if (failed != NULL) return resolve_failed (L, failed->status);
+  return resolve_failed(L, not_found ? ARES_ENOTFOUND : ARES_ENODATA);
+}
+
+/* incomplete: the family, "ipv4" or "ipv6", whose query failed (other
+ * than by having no such name or no address) while the other's
+ * answered, then why and the code as `result` gives them; nil where
+ * there is none, or the lookup is not done. */
+static int lookup_incomplete (lua_State *L) {
+  struct resolution *resolution = lookup_open(L);
+  if (!resolution->done || resolution->literal_family != 0) {
+    lua_pushnil(L);
+    return 1;
   }
-  return 1;
+  struct family_query *failed = NULL;
+  int failures = 0;
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
+    struct family_query *query = &resolution->queries[at];
+    if (!lookup_failed_hard(query->status)) continue;
+    failures++;
+    failed = query;
+  }
+  if (failures != 1 || failed->family == AF_UNSPEC) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushstring(L, failed->family == AF_INET ? "ipv4" : "ipv6");
+  resolve_failed(L, failed->status);
+  /* resolve_failed pushed nil, why and the code: drop its nil. */
+  lua_remove(L, -3);
+  return 3;
 }
 
 static void lookup_released (struct lookup *lookup) {
@@ -1844,7 +1983,7 @@ static struct lookup *lookup_push (lua_State *L) {
     lua_createtable(L, 0, 10);
     static const luaL_Reg methods[] = {
       { "step", lookup_step }, { "wait", lookup_wait },
-      { "result", lookup_result }, { "close", lookup_release }, { "__close", lookup_release },
+      { "result", lookup_result }, { "incomplete", lookup_incomplete }, { "close", lookup_release }, { "__close", lookup_release },
       { "__gc", lookup_release }, { NULL, NULL },
     };
     luaL_setfuncs(L, methods, 0);
@@ -1864,13 +2003,16 @@ static struct lookup *lookup_push (lua_State *L) {
  * failure the lookup ends with, as [`resolve_failed`] reads it: a c-ares
  * status, or an errno negated. */
 static int lookup_begin (const char *name, int timeout, const char *servers, const char *hosts,
-                         struct resolution *resolution) {
+                         bool complete, struct resolution *resolution) {
   /* c-ares needs no library initialization off Windows
    * (ares_library_initialized returns success). */
   struct ares_options options;
   memset(&options, 0, sizeof options);
   int mask = ARES_OPT_FLAGS | ARES_OPT_TRIES | ARES_OPT_SOCK_STATE_CB;
-  options.flags = ARES_FLAG_NOALIASES;
+  /* A complete lookup asks the name as written: under search domains
+   * each family's query would walk them on its own, and the two could
+   * answer under different domains. */
+  options.flags = ARES_FLAG_NOALIASES | (complete ? ARES_FLAG_NOSEARCH : 0);
   options.tries = 2;
   options.sock_state_cb = socket_state;
   options.sock_state_cb_data = resolution;
@@ -1888,24 +2030,45 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
     return status;
   }
   if (servers != NULL && ares_set_servers_ports_csv(resolution->channel, servers) != ARES_SUCCESS) return -EINVAL;
-  struct ares_addrinfo_hints hints;
-  memset(&hints, 0, sizeof hints);
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_flags = ARES_AI_NOSORT;
-  ares_getaddrinfo(resolution->channel, name, NULL, &hints, resolved, resolution);
+  /* A complete lookup asks each family in a query of its own, as
+   * ares_getaddrinfo with AF_UNSPEC folds one family's failure into the
+   * other's success; any other asks both in one. A name the hosts file
+   * holds (or "localhost") is one query either way: the file answers for
+   * both families, where a query of one family that the file has no
+   * address of would ask a server. Every query is set up before the
+   * first is started: one may end within its call (a hosts file entry,
+   * a refused name). */
+  int families[RESOLVE_FAMILIES] = { AF_INET, AF_INET6 };
+  int asked = complete ? RESOLVE_FAMILIES : 1;
+  for (int at = 0; at < RESOLVE_FAMILIES && asked == RESOLVE_FAMILIES; at++) {
+    struct hostent *entry = NULL;
+    if (ares_gethostbyname_file(resolution->channel, name, families[at], &entry) == ARES_SUCCESS) asked = 1;
+    if (entry != NULL) ares_free_hostent(entry);
+  }
+  if (asked == 1) families[0] = AF_UNSPEC;
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
+    resolution->queries[at].resolution = resolution;
+    resolution->queries[at].family = families[at];
+    if (at >= asked) {
+      resolution->queries[at].done = true;
+      resolution->queries[at].status = ARES_ENODATA;
+    }
+  }
+  for (int at = 0; at < asked; at++) {
+    struct ares_addrinfo_hints hints;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = families[at];
+    hints.ai_flags = ARES_AI_NOSORT;
+    ares_getaddrinfo(resolution->channel, name, NULL, &hints, resolved, &resolution->queries[at]);
+  }
   return 0;
 }
 
-/* TODO: report which family's lookup failed, so a caller that must see
- * every address can fail closed: ares_getaddrinfo folds one family's
- * failure into the other's success, so this waits on asking for A and
- * AAAA separately (ares_search or ares_send, with the answers parsed
- * here) or on c-ares reporting it.
- * TODO: exercise the system's own configuration on macOS (resolv.conf
+/* TODO: exercise the system's own configuration on macOS (resolv.conf
  * through dnsinfo): no CI leg runs a lookup that reads it, as the tests
  * name their servers and hosts file, so ares_sysconfig_mac.c's path is
  * untested there until a leg can resolve a name through the system. */
-COSMIC_SYSCALL(lookup, 4) {
+COSMIC_SYSCALL(lookup, 5) {
   size_t size = 0;
   const char *name = luaL_checklstring(L, 1, &size);
   int timeout = cosmic_checkint(L, 2);
@@ -1914,6 +2077,7 @@ COSMIC_SYSCALL(lookup, 4) {
   /* Read before anything is pushed: past the arguments, the top of the
    * stack is the lookup's. */
   bool hosts_given = !lua_isnoneornil(L, 4);
+  bool complete = lua_toboolean(L, 5);
   const char *hosts = hosts_given ? cosmic_path(L, 4) : NULL;
   if (resolve_refused(name, size) || (hosts_given && hosts == NULL)) return cosmic_fail (L, EINVAL);
   struct lookup *lookup = lookup_push(L);
@@ -1926,7 +2090,7 @@ COSMIC_SYSCALL(lookup, 4) {
     lua_pushvalue(L, owner);
     return 1;
   }
-  int failure = lookup_begin(name, timeout, servers, hosts, resolution);
+  int failure = lookup_begin(name, timeout, servers, hosts, complete, resolution);
   if (failure > 0) return resolve_failed (L, failure);
   if (failure < 0) return cosmic_fail (L, -failure);
   lua_pushvalue(L, owner);

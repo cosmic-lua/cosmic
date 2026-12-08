@@ -680,7 +680,7 @@ local function serving_group(group: string, reply: Reply, body: function(opts: M
     local port = assert(device.address.port)
     assert(device:join(group, LOOPBACK))
     local out <close> = assert(Net.datagram(Net.udp(LOOPBACK, port), { shared = true }))
-    assert(out:set_multicast({ via = LOOPBACK, hops = 1, loop = true }))
+    assert(out:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
     local responder = Poll.spawn(function()
       while true do
         local packet, _ = device:receive()
@@ -801,10 +801,33 @@ local function test_listening_by_group_a_response_from_another_port_is_ignored()
     assert(device:join(group, LOOPBACK))
     local out <close> = assert(Net.datagram(Net.udp(LOOPBACK, port), { shared = true }))
     local elsewhere <close> = assert(Net.datagram(Net.udp(LOOPBACK, 0)))
-    assert(out:set_multicast({ via = LOOPBACK, hops = 1, loop = true }))
-    assert(elsewhere:set_multicast({ via = LOOPBACK, hops = 1, loop = true }))
+    assert(out:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
+    assert(elsewhere:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
     local responder = Poll.spawn(function()
       answering_twice(device, elsewhere, out, Net.udp(group, port))
+    end)
+    local found = assert(Mdns.browse(HTTP, { listen = "group", address = group, port = port, via = { LOOPBACK },
+      limit = 1, timeout_ns = Clock.seconds(10) }))
+    assert(device:close())
+    assert(responder:join())
+    assert(#found == 1 and assert(found[1]).name == "Printer", assert(found[1]).name)
+  end)
+end
+
+--- Listening by group, a response from the group's port that arrived with fewer than 255 hops
+--- came from past the link (RFC 6762 section 11): its lies are ignored, and the true one heard.
+local function test_listening_by_group_a_response_from_past_the_link_is_ignored()
+  local group = "239.255.53.12"
+  Poll.run(function()
+    local device <close> = assert(Net.datagram(Net.udp(group, 0), { shared = true }))
+    local port = assert(device.address.port)
+    assert(device:join(group, LOOPBACK))
+    local out <close> = assert(Net.datagram(Net.udp(LOOPBACK, port), { shared = true }))
+    local far <close> = assert(Net.datagram(Net.udp(LOOPBACK, port), { shared = true }))
+    assert(out:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
+    assert(far:set_multicast({ via = LOOPBACK, hops = 254, loop = true }))
+    local responder = Poll.spawn(function()
+      answering_twice(device, far, out, Net.udp(group, port))
     end)
     local found = assert(Mdns.browse(HTTP, { listen = "group", address = group, port = port, via = { LOOPBACK },
       limit = 1, timeout_ns = Clock.seconds(10) }))
@@ -1785,7 +1808,7 @@ local function test_a_responder_answers_a_member_with_no_question_and_whole_live
   publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
     local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
     assert(member:join(PUBLISHED_AT, LOOPBACK))
-    assert(member:set_multicast({ via = LOOPBACK, hops = 1, loop = true }))
+    assert(member:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
     -- No member asks with an id, and one that does gets a response with none all the same.
     send_query(member, Net.udp(PUBLISHED_AT, port), 0x4242, { asking("_http._tcp.local", Dns.PTR) })
     local reply = next_response(member)
@@ -1797,6 +1820,30 @@ local function test_a_responder_answers_a_member_with_no_question_and_whole_live
       of_type(reply.additionals, Dns.A)
     assert(where.ttl == 120 and where.cache_flush and text.ttl == 4500 and text.cache_flush)
     assert(address.ttl == 120 and address.cache_flush and address.address == "192.0.2.7")
+  end)
+end
+
+--- A member's query that arrived with fewer than 255 hops passed a router, so came from past the
+--- link (RFC 6762 section 11): it draws no response, and the same query with 255 hops does.
+local function test_a_responder_answers_no_member_query_from_past_the_link()
+  publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
+    local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
+    assert(member:join(PUBLISHED_AT, LOOPBACK))
+    assert(member:set_multicast({ via = LOOPBACK, hops = 254, loop = true }))
+    send_query(member, Net.udp(PUBLISHED_AT, port), 0, { asking("second.local", Dns.A) })
+    -- The member hears its own query back; nothing else comes.
+    while true do
+      local packet, why = member:receive(Clock.ms(500))
+      if packet == nil then
+        assert(why.kind == "timeout", tostring(why))
+        break
+      end
+      assert(not assert(Dns.decode(packet.data)).response, "a query from past the link drew a response")
+    end
+    assert(member:set_multicast({ hops = 255 }))
+    send_query(member, Net.udp(PUBLISHED_AT, port), 0, { asking("second.local", Dns.A) })
+    local reply = next_response(member)
+    assert(#reply.answers == 1 and assert(reply.answers[1]).address == "192.0.2.9", tostring(#reply.answers))
   end)
 end
 
@@ -2043,7 +2090,7 @@ local function test_a_responder_reads_no_query_over_the_size_of_a_message()
   publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
     local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
     assert(member:join(PUBLISHED_AT, LOOPBACK))
-    assert(member:set_multicast({ via = LOOPBACK, hops = 1, loop = true }))
+    assert(member:set_multicast({ via = LOOPBACK, hops = 255, loop = true }))
     local questions: mut {Dns.Question} = { asking("_http._tcp.local", Dns.PTR) }
     local oversize = ""
     while #oversize <= 9000 do
