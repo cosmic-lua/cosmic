@@ -1084,3 +1084,41 @@ local function test_a_report_says_the_bullets_left_out_of_a_tool()
   local report = Agent.report(o, {})
   assert(report:find("Run text bullets left out: a: Host.sed.\n", 1, true) ~= nil, report)
 end
+
+local function test_an_earlier_arm_that_ran_the_same_binary_is_set_against_an_arm_renamed_since()
+  local e: Agent.Earlier = { refused = 1, runs = 1, causes = {}, layers = {}, sha = "s1" }
+  local kept: Agent.Earlier = { refused = 2, runs = 1, causes = {}, layers = {}, sha = "s2" }
+  local matched = Agent.by_sha({ old = e, b = kept }, { new = "s1", b = "s1" })
+  assert(matched["new"] == e and matched["old"] == nil)
+  -- An arm of the same name keeps its own, though another binary ran it.
+  assert(matched["b"] == kept)
+  -- An earlier arm whose name is one of this round's is not taken by another.
+  local same = Agent.by_sha({ a = e }, { a = "s9", c = "s1" })
+  assert(same["a"] == e and same["c"] == nil)
+  -- A binary two earlier tools ran, or two tools here, is matched to none.
+  local twice = Agent.by_sha({ x = e, y = { refused = 0, runs = 1, causes = {}, layers = {}, sha = "s1" } }, { new = "s1" })
+  assert(twice["new"] == nil and twice["x"] == e)
+  local both = Agent.by_sha({ old = e }, { p = "s1", q = "s1" })
+  assert(both["p"] == nil and both["q"] == nil and both["old"] == e)
+end
+
+local function test_an_arm_process_that_crashed_is_told_apart_from_one_that_stopped()
+  assert(Agent.arm_ended(0))
+  assert(not Agent.arm_ended(1) and not Agent.arm_ended(2) and not Agent.arm_ended(nil))
+end
+
+local function test_a_new_round_in_the_same_out_copies_the_binary_again(tmp: string)
+  local source = tmp .. "/cosmic"
+  assert(Fs.write(source, "one"))
+  local tool: Agent.Tool = { name = "a", path = source }
+  local first = assert(Agent.freeze(tool, tmp .. "/out"))
+  assert(Fs.read(first.tool.path) == "one" and first.note == nil)
+  assert(Fs.write(source, "two"))
+  -- The round that goes on keeps the copy it noted, and says the tool's path holds another binary.
+  local goes_on = assert(Agent.freeze(tool, tmp .. "/out", first.arm.sha))
+  assert(goes_on.arm.sha == first.arm.sha and Fs.read(goes_on.tool.path) == "one")
+  assert((goes_on.note or ""):find("not the binary this round began with", 1, true) ~= nil, goes_on.note)
+  -- A round that noted no arm, or another binary, gets the binary at the path now.
+  local fresh = assert(Agent.freeze(tool, tmp .. "/out"))
+  assert(fresh.arm.sha ~= first.arm.sha and Fs.read(fresh.tool.path) == "two" and fresh.note == nil)
+end
