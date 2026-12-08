@@ -28,9 +28,9 @@ local sandbox_platform, may_map_ids, own_proc, landlock_abi = process.sandbox_pl
 --- The process table's own `spawn`, as this module loads -- before any
 --- stand-in for it (see `enter`) is put in its place.
 local own_spawn = process.spawn
---- What [`confine.seccomp_available`] starts: no exec can run a path
---- beneath a file that is not a directory.
-local seccomp_probe_path <const> = "/dev/null/cosmic-seccomp-probe"
+--- What a probe that only a start can answer starts: no exec can run a
+--- path beneath a file that is not a directory.
+local unrunnable_path <const> = "/dev/null/cosmic-probe"
 local unix_socket, close_socket = process.unix_socket, sys.close
 local listen, datagram = socket.listen, socket.datagram
 
@@ -445,6 +445,33 @@ function confine.own_proc_given(): boolean
   return ok
 end
 
+--- Whether this host gives a child a user namespace of its own, as a
+--- start that is `offline` makes one (with a network namespace inside
+--- it). Only a start can tell what a seccomp filter or a security module
+--- refuses beyond the kernel's settings, so it starts one, whose program is
+--- a path no exec can run, beneath /dev/null: the child makes its
+--- namespaces and then executes the path, so ENOTDIR says they were made
+--- and the exec alone failed, and no program runs. (An ENOENT is no such
+--- answer: a start fails so before its fork where the working directory is
+--- gone.) A start refused at its namespaces (stage
+--- "namespace") is absent, with why; any other failure cannot tell, and
+--- raises.
+function confine.userns_available(): boolean, string
+  local null, null_why = asked.open("/dev/null", sys.O_RDWR)
+  if null == nil then error("the user namespace probe: /dev/null: " .. null_why, 0) end
+  local pid, why, errno, stage = own_spawn(unrunnable_path, { unrunnable_path }, {}, nil, null, null, null, false,
+    nil, { offline = true })
+  local _, _ = asked.close(null)
+  if pid ~= nil then
+    local _, _ = process.waitpid(pid, false)
+    error("the user namespace probe ran " .. unrunnable_path .. ", which no exec can run", 0)
+  end
+  if stage == nil and errno == sys.ENOTDIR then return true, "" end
+  if stage == "namespace" then return false, why end
+  local at = if stage ~= nil then " at " .. stage else "" end
+  error("the user namespace probe failed" .. at .. ": " .. why, 0)
+end
+
 --- The Landlock ABI version this kernel gives (core/process.h's
 --- `landlock_abi`), 1 and up, or nil and why where there is no Landlock to
 --- be had: not built in, turned off, or refused by a filter.
@@ -484,12 +511,12 @@ end
 function confine.seccomp_available(): boolean, string
   local null, null_why = asked.open("/dev/null", sys.O_RDWR)
   if null == nil then error("the seccomp probe: /dev/null: " .. null_why, 0) end
-  local pid, why, errno = own_spawn(seccomp_probe_path, { seccomp_probe_path }, {}, nil, null, null, null, false,
+  local pid, why, errno = own_spawn(unrunnable_path, { unrunnable_path }, {}, nil, null, null, null, false,
     nil, { promises = {} })
   local _, _ = asked.close(null)
   if pid ~= nil then
     local _, _ = process.waitpid(pid, false)
-    error("the seccomp probe ran " .. seccomp_probe_path .. ", which no exec can run", 0)
+    error("the seccomp probe ran " .. unrunnable_path .. ", which no exec can run", 0)
   end
   if errno == sys.ENOTDIR then return true, "" end
   if errno == sys.EINVAL or errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES then

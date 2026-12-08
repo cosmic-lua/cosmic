@@ -16,8 +16,9 @@
 --- - `seccomp`: a child started under `spawn`'s `promises` gets its filter
 ---   ([`confine.seccomp_available`], which starts one);
 --- - `userns`: the kernel's settings allow a user namespace (a sysctl a
----   container or a distribution turns off). What a seccomp filter or a
----   security module refuses beyond them shows in `sandbox` and `own_proc`;
+---   container or a distribution turns off), and a start that makes one is
+---   not refused, as a seccomp filter or a security module may refuse it
+---   beyond them ([`confine.userns_available`]);
 --- - `nest`: a sandboxed process may build a sandbox of its own: `userns`,
 ---   and, for a root, CAP_SETUID, CAP_SETGID and CAP_SETFCAP to map the
 ---   user its child runs as ([`confine.may_map_ids`]). It needs no Landlock:
@@ -115,6 +116,7 @@ local NO_ARTIFACT <const> = Proc.NO_ARTIFACT
 local sandbox_platform, may_map_ids = confine.sandbox_platform, confine.may_map_ids
 local own_proc_given, landlock_abi = confine.own_proc_given, confine.landlock_abi
 local unix_socket_available, seccomp_available = confine.unix_socket_available, confine.seccomp_available
+local userns_available = confine.userns_available
 local cpu_features = sys.cpu_features
 local loopback_available = confine.loopback_available
 local hex_sha256 = digest.hex_sha256
@@ -249,6 +251,10 @@ local record host_requires
     --- Reads a file for the settings `userns` and `nest` read, which a
     --- test stands in for.
     read?: function(path: string): host_requires.Read
+    --- A stand-in for the start `userns` makes where the settings allow
+    --- one ([`confine.userns_available`]); nil starts one, unless `read`
+    --- stands in for the settings, whose host is no real one to start in.
+    userns_start?: function(): boolean, string
   end
 
   --- The probes of one run: each requirement is asked of the host once.
@@ -421,18 +427,18 @@ local function admin(host: host_requires.Host): boolean
   return bits & (1 << CAP_SYS_ADMIN) ~= 0
 end
 
--- TODO: probe `userns` by making one, once a spawn of a trivial child in a
--- user namespace of its own is cheap enough to run once a run beside
--- `own_proc` (core/process.h has no binding for it alone): the settings
--- say what the kernel is told, not what a seccomp filter or a security
--- module then refuses. Nor is CapEff the whole story: it is the process's
--- capabilities in its own user namespace, so a process holding all of them
--- in a nested one may still be refused by the initial namespace's checks.
---- Whether the kernel's settings allow this process a user namespace: a
---- limit above 0 and, unless it holds CAP_SYS_ADMIN, neither of the
---- switches a distribution or a container adds turned against it. Which
---- switches bind is the capability's, not the user's: a root that has
+--- Whether this process gets a user namespace: the kernel's settings allow
+--- one -- a limit above 0 and, unless it holds CAP_SYS_ADMIN, neither of
+--- the switches a distribution or a container adds turned against it --
+--- and a start that makes one is not refused ([`confine.userns_available`]).
+--- Which switches bind is the capability's, not the user's: a root that has
 --- given the capability up (a container's) is bound by them as any user is.
+--- The settings say what the kernel is told, not what a seccomp filter or a
+--- security module then refuses, and CapEff is the process's capabilities
+--- in its own user namespace, which the initial namespace's checks may
+--- still refuse: the start tells, once for each name that asks (`userns`,
+--- `nest`), and only where the settings allow one, whose refusals are
+--- reported first, since they name the setting to change.
 --- What a key holds is "allowed", not the limit, which differs by host
 --- and would split a verdict across hosts that all allow one.
 local function userns_allowed(host: host_requires.Host): Found
@@ -452,6 +458,12 @@ local function userns_allowed(host: host_requires.Host): Found
     if sysctl(host, "/proc/sys/kernel/apparmor_restrict_unprivileged_userns") == 1 then
       return absent("kernel.apparmor_restrict_unprivileged_userns is 1")
     end
+  end
+  local start = host.context.userns_start
+  if start == nil and host.context.read == nil then start = userns_available end
+  if start ~= nil then
+    local made, why = start()
+    if not made then return absent("a start that makes a user namespace is refused: " .. why) end
   end
   return present("allowed")
 end

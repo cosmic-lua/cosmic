@@ -550,6 +550,48 @@ local function test_userns_follows_the_settings()
   assert(missing.kind == "skipped" and missing.why:find("not built in", 1, true) ~= nil)
 end
 
+--- Where the settings allow a user namespace, `userns` follows the start
+--- that makes one: refused, it is skipped with the start's reason; where the
+--- settings refuse one, no start is made.
+local function test_userns_follows_the_start_the_settings_allow()
+  if not (assert(sys.uname()).sysname == "Linux") then Test.skip("only Linux has this probe") end
+  local started = 0
+  local function stood_in(files: {string:string}, made: boolean, name?: string): host_requires.Answer
+    return ask(host_requires.new({
+      read = function(path: string): host_requires.Read
+        local text = files[path]
+        if text == nil then
+          return { data = "", why = path .. ": No such file or directory", missing = true }
+        end
+        return { data = text, why = "", missing = false }
+      end,
+      userns_start = function(): boolean, string
+        started = started + 1
+        return made, if made then "" else "Operation not permitted" end
+      end,
+    }), name or "userns")
+  end
+  local allowed = { [limit_file] = "9", [status_file] = without_admin }
+  assert(stood_in(allowed, true).kind == "present" and started == 1)
+  local refused = stood_in(allowed, false)
+  assert(refused.kind == "skipped" and refused.why == "a start that makes a user namespace is refused: Operation not permitted",
+    refused.why)
+  assert(stood_in({ [limit_file] = "0", [status_file] = without_admin }, true).kind == "skipped" and started == 2,
+    "no start where the settings refuse one")
+  -- `nest` stands on `userns`, the start among it.
+  assert(stood_in(allowed, false, "nest").kind == "skipped" and started == 3)
+end
+
+--- On a host with /dev/null and a working directory, the real start
+--- answers made, or refused with a reason: it runs no program.
+local function test_the_user_namespace_probe_answers_without_raising()
+  if not (assert(sys.uname()).sysname == "Linux") then
+    Test.skip("only Linux makes user namespaces")
+  end
+  local made, why = confine.userns_available()
+  assert(made == (why == ""), why)
+end
+
 --- A setting that is there and says no number, or a status with no `CapEff`,
 --- raises, as neither is an absence.
 local function test_a_setting_that_cannot_be_read_raises()
