@@ -67,6 +67,38 @@ local PROMISE_SETS: {{string}} = {
   {}, { "fork" }, { "jit" }, { "fattr" }, { "fork", "jit", "fattr" },
 }
 
+--- A child with no `jit` runs held to PR_SET_MDWE, which spawn sets on the
+--- address space its exec gives it (core/exec_mdwe.c), and one with `jit`
+--- is not -- unless this worker is held already, which every process it
+--- starts then is. This worker itself is never held by the start of a child.
+local function test_a_child_with_no_jit_is_held_to_mdwe(tmp: string)
+  local own, why = process.mdwe()
+  if own == nil then Test.skip("the kernel has no PR_SET_MDWE: " .. why) end
+  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  for _, promises in ipairs(PROMISE_SETS) do
+    local jit = false
+    for _, promise in ipairs(promises) do jit = jit or promise == "jit" end
+    local ran = under(tmp, promises, { "mdwe" }, probe)
+    local held = if jit and own == 0 then "mdwe 0\n" else "mdwe 1\n" end
+    assert(ran.code == 0 and ran.said == held, table.concat(promises, " ") .. ": " .. ran.said)
+  end
+  assert(process.mdwe() == own, "starting a child changed this worker's own setting")
+end
+
+--- A program the child cannot execute fails the start as one with no
+--- `jit` fails it without the program core/exec_mdwe.c runs first: the
+--- start's own failure, with the exec's errno.
+local function test_an_exec_that_fails_after_the_mdwe_program_fails_the_start(tmp: string)
+  local plain = tmp .. "/plain"
+  assert(Fs.write(plain, "not a program\n"))
+  assert(sys.chmod(plain, 420))
+  local sets: {{string}} = { {}, { "jit" } }
+  for _, promises in ipairs(sets) do
+    local pid, trouble, errno = process.spawn({ path = plain, argv = { plain }, sandbox = { promises = promises } })
+    assert(pid == nil and errno == sys.EACCES, table.concat(promises, " ") .. ": " .. tostring(trouble))
+  end
+end
+
 local function test_the_static_core_runs_under_the_basics(tmp: string)
   for _, promises in ipairs(PROMISE_SETS) do
     local outcome = under(tmp, promises, { "basics", tmp })

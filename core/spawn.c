@@ -110,6 +110,78 @@ static void free_environment (char **envp, lua_Integer count) {
 }
 
 #if defined(__linux__)
+/* core/exec_mdwe.c's program for this core's architecture, which build.zig
+ * builds beside each Linux core and names COSMIC_EXEC_MDWE for
+ * (`execMdwe`); a build that is no core's (the analyzer's) carries none,
+ * and starts no child with it. */
+#if defined(COSMIC_EXEC_MDWE)
+extern const unsigned char cosmic_exec_mdwe_program[];
+extern const size_t cosmic_exec_mdwe_size;
+#define EXEC_MDWE_PROGRAM cosmic_exec_mdwe_program
+#define EXEC_MDWE_SIZE cosmic_exec_mdwe_size
+#else
+#define EXEC_MDWE_PROGRAM ((const unsigned char *)"")
+#define EXEC_MDWE_SIZE ((size_t)0)
+#endif
+
+#ifndef PR_GET_MDWE
+#define PR_GET_MDWE 66
+#endif
+/* memfd and its seals, which _XOPEN_SOURCE leaves out of <fcntl.h> and
+ * <sys/mman.h>: the values of linux/memfd.h and linux/fcntl.h. */
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+#ifndef MFD_EXEC
+#define MFD_EXEC 0x0010U
+#endif
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_SEAL_SEAL 0x0001
+#define F_SEAL_SHRINK 0x0002
+#define F_SEAL_GROW 0x0004
+#define F_SEAL_WRITE 0x0008
+#endif
+
+/* Whether a child with no `jit` is to run core/exec_mdwe.c's program
+ * first: the kernel has PR_SET_MDWE (Linux 6.3; EINVAL before) and this
+ * process is not held by it already, where every child it starts is, as
+ * the kernel keeps it across fork and exec. Asked once. */
+static bool exec_mdwe_wanted (void) {
+  static atomic_int answer = -1;
+  int known = atomic_load(&answer);
+  if (known < 0) {
+    known = EXEC_MDWE_SIZE > 0 && prctl(PR_GET_MDWE, 0, 0, 0, 0) == 0;
+    atomic_store(&answer, known);
+  }
+  return known != 0;
+}
+
+/* A memfd holding core/exec_mdwe.c's program, sealed against every change
+ * and closed on exec (an execveat of it still runs it, since the kernel
+ * holds the file it opened): its descriptor, or -1 with errno.
+ * MFD_EXEC is asked for, as a kernel whose vm.memfd_noexec is 1 seals a
+ * memfd against execution otherwise. One whose sysctl is 2 refuses it
+ * (EACCES), and so does this process's own promises filter, which allows
+ * only a memfd that can never be executed (EPERM; a process held to it
+ * with `jit` is not held by MDWE, so it asks). */
+static int exec_mdwe_open (void) {
+  int fd = (int)syscall(SYS_memfd_create, "cosmic-exec-mdwe",
+                        MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC);
+  if (fd < 0) return -1;
+  int number = cosmic_write_whole(fd, EXEC_MDWE_PROGRAM, EXEC_MDWE_SIZE);
+  if (number == 0 &&
+      fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) != 0)
+    number = errno;
+  if (number != 0) {
+    close(fd);
+    errno = number;
+    return -1;
+  }
+  return fd;
+}
+
 int report_child_error (int fd, int number) {
   return cosmic_write_whole(fd, &number, sizeof number) == 0 ? 0 : -1;
 }
@@ -1922,8 +1994,53 @@ COSMIC_SYSCALL(spawn, 1) {
    * one; and for an unveiled child a pid namespace of its own. */
   if (o.unveiling || o.offline) held |= COSMIC_HELD_LIMITS | COSMIC_HELD_NETWORK;
   if (o.unveiling) held |= COSMIC_HELD_PIDS;
+  /* A promising child with no `jit` runs core/exec_mdwe.c's program first,
+   * so PR_SET_MDWE holds its program's address space: memory it wrote
+   * never becomes executable, which the filter cannot see on aarch64,
+   * where it lets PROT_EXEC | PROT_BTI through for glibc's loader
+   * (core/promises.c's RULE_MPROTECT). The status descriptor is top + 1
+   * in the child (core/sandbox_root.c's `spawn_child`). */
+  int exec_mdwe = -1;
+  int exec_mdwe_pinned = -1;
+  char **exec_mdwe_argv = NULL;
+  char exec_mdwe_status[16];
+  if (grant_error == 0 && o.promising && (o.promise_bits & COSMIC_PROMISE_JIT) == 0 &&
+      exec_mdwe_wanted()) {
+    snprintf(exec_mdwe_status, sizeof exec_mdwe_status, "%d", top + 1);
+    exec_mdwe_argv = calloc(argc + 3, sizeof *exec_mdwe_argv);
+    if (exec_mdwe_argv == NULL) {
+      grant_error = ENOMEM;
+    } else {
+      exec_mdwe_argv[0] = exec_mdwe_status;
+      exec_mdwe_argv[1] = (char *)path;
+      for (size_t i = 0; i < argc; i++) exec_mdwe_argv[i + 2] = argv[i];
+      exec_mdwe = exec_mdwe_open();
+      if (exec_mdwe < 0) grant_error = errno;
+    }
+    /* Where no executable memfd may be made here (above), the child
+     * starts as one did before MDWE: held by its filter and ruleset
+     * alone, as on a kernel with no MDWE.
+     * TODO: start such a child from core/exec_mdwe.c's program another
+     * way, once a process held to a promises filter can execute one it
+     * may not make a memfd of. */
+    if (grant_error == EPERM || grant_error == EACCES) {
+      grant_error = 0;
+      free(exec_mdwe_argv);
+      exec_mdwe_argv = NULL;
+    } else if (grant_error != 0) {
+      snprintf(grant_message, sizeof grant_message,
+               "the memfd a child with no `jit` starts from, to hold it to PR_SET_MDWE: %s",
+               cosmic_errno_describe(grant_error, NULL));
+    }
+  }
 #endif
   if (grant_error != 0) {
+#if defined(__linux__)
+    if (exec_mdwe >= 0) close(exec_mdwe);
+    free(exec_mdwe_argv);
+    /* A failure after the ruleset was made: the memfd's. */
+    if (confine >= 0) close(confine);
+#endif
     close(status_read);
     close(status_write);
     if (root_dir[0] != '\0') rmdir(root_dir);
@@ -1964,6 +2081,9 @@ COSMIC_SYSCALL(spawn, 1) {
     .uid_map = uid_map, .gid_map = gid_map, .unmap_root = unmap_root,
     .dropping = o.dropping, .drop_uid = o.drop_uid, .drop_gid = o.drop_gid,
     .outer_uid_map = outer_uid_map, .outer_gid_map = outer_gid_map,
+#if defined(__linux__)
+    .exec_mdwe = exec_mdwe, .exec_mdwe_argv = exec_mdwe_argv, .exec_mdwe_pinned = &exec_mdwe_pinned,
+#endif
   };
   pid_t program = -1;
 #if defined(__linux__)
@@ -1982,8 +2102,12 @@ COSMIC_SYSCALL(spawn, 1) {
 #endif
   pid_t pid = start_child(&plan, &fork_error);
   /* The child has its own copy of the ruleset's descriptor from its
-   * start, or never started. */
+   * start, or never started; so too the memfd's. */
   if (o.granting) close(confine);
+#if defined(__linux__)
+  if (exec_mdwe >= 0) close(exec_mdwe);
+  free(exec_mdwe_argv);
+#endif
 #if defined(__linux__)
   int restore_error = 0;
   if (o.credentials) {

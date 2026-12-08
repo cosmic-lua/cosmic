@@ -58,10 +58,11 @@
  * and the mapping pipe's two ends for one that gives root up, this
  * program, and the started and ready pipes' four ends
  * (core/sandbox_root.c's `start_unveiled`); and the relay's channel
- * (`Sandbox`'s `relay`). F_DUPFD refuses them past
+ * (`Sandbox`'s `relay`); and, for a child with no `jit`, the memfd of
+ * core/exec_mdwe.c's program (core/spawn.c's `exec_mdwe_open`). F_DUPFD refuses them past
  * RLIMIT_NOFILE's soft limit; cosmic.child's `start` says so where the
  * limit leaves too few. A descriptor placed there besides counts here. */
-#define SPAWN_PLACED_ABOVE 12
+#define SPAWN_PLACED_ABOVE 13
 
 /* What a signal stamp counts each caught signal as: the stamp is their
  * count times this, plus the last one's number, which is below it. */
@@ -325,6 +326,14 @@ COSMIC_SYSCALL(spawn, 1);
  * ---@return integer errno the error number, when abi is nil: ENOSYS where there is none at all
  */
 COSMIC_SYSCALL(landlock_abi, 0);
+
+/*
+ * --- The memory-deny-write-execute setting this process is held to (PR_GET_MDWE): 0 for none, or its bits, 1 (PR_MDWE_REFUSE_EXEC_GAIN) among them, as `spawn` sets for a child with `promises` and no `jit`. Once set it is kept across fork and exec and never cleared.
+ * ---@return integer|nil bits the setting, or nil where the kernel has none
+ * ---@return string error what went wrong, when bits is nil
+ * ---@return integer errno the error number, when bits is nil: EINVAL from a kernel before Linux 6.3, ENOSYS off Linux
+ */
+COSMIC_SYSCALL(mdwe, 0);
 
 /*
  * ---@class ChildStatus
