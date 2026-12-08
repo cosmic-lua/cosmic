@@ -2034,7 +2034,8 @@ local function shape(path: string, lines: mut {string}, depth: integer, held?: m
 end
 
 --- What `root` holds, itself and all beneath it ([`shape`]): the one place a forking worker can write, which is
---- its sandbox's /tmp where its scratch directory is its own, and its scratch directory where that is the host's.
+--- its sandbox's /tmp where its scratch directory is its own and it does not hold itself, and its scratch directory
+--- where that is the host's or the worker holds itself ([`test_hold.of_merged`]).
 local function written(root: string, held?: mut {string:Was}): string
   local lines: mut {string} = {}
   shape(root, lines, 0, held)
@@ -2155,7 +2156,8 @@ end
 --- of the tmpfs it is given. Nothing is left there but what `kept` names by
 --- its path, which is what was there before any test ran, each directory of those with the mode it had, each entry
 --- but a link with the times it was read and changed at, and the directory `children` there again. A test's own
---- directory is emptied so, and what it made beside it (`TMPDIR`), in /tmp or in its build directories. What else
+--- directory is emptied so, and what it made beside it (`TMPDIR`), in /tmp (where it may write there) or in its build
+--- directories. What else
 --- it changed of an entry that was there is not put back: its worker finds a file of another size or kind
 --- ([`written`]) and retires. False and why where an entry cannot be put back.
 ---
@@ -2535,6 +2537,7 @@ function worker.run(argv: {string}): integer
   -- so the hold need not grant the store by its name: that read is the
   -- start's alone. The core stays readable: a test that lays out a
   -- program reads its bytes.
+  local restricted = holding == "--worker-no-tool" and hold_text ~= nil
   if holding == "--worker-no-tool" and hold_text ~= nil then
     local held, hold_trouble = test_hold.restrict(hold_text, { worker.report_fd }, { db_path })
     if not held then
@@ -2643,8 +2646,9 @@ function worker.run(argv: {string}): integer
   -- the test starts.
   -- A forking worker forks only where its load left the process as it was ([`fork_tests`]): what it is before.
   -- All a forking worker can write: its sandbox's /tmp, or, where its scratch directory is the host's, that
-  -- directory alone (its policy grants it nothing of /tmp beside it).
-  local writes = if own_scratch then "/tmp" else Fs.dirname(tmp) end
+  -- directory alone (its policy grants it nothing of /tmp beside it), as it is where the worker holds itself
+  -- ([`test_hold.of_merged`] grants its own scratch directory in /tmp's place).
+  local writes = if own_scratch and not restricted then "/tmp" else Fs.dirname(tmp) end
   local before = ""
   if forks ~= nil then
     local carries = carried()

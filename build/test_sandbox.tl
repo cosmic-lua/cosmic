@@ -21,7 +21,9 @@
 ---   (the store of its module's import closure,
 ---   [`build.closure_store`]'s `write`, or the whole projection for a
 ---   module that declares `store`), and its `bin` for one that declares
----   `tool`, each `o/...` as a module declares it;
+---   `tool`, each `o/...` as a module declares it; a worker held from
+---   running the program whose module does not declare `store` has its
+---   closure's store at [`test_sandbox.held_store`] instead;
 --- - its scratch directory at [`test_sandbox.scratch`], beneath /tmp at
 ---   a name padded to `scratch_length`, writable: the test's own
 ---   directory (`tmp` there, a link to `real` beside it), where
@@ -91,6 +93,8 @@ local record test_sandbox
   --- Where it has its scratch directory.
   mut scratch: string
   mut output: string
+  --- Where a worker held from running this program has its store ([`Plan`]'s `store`).
+  mut held_store: string
   --- How long, at least, the path of every test's scratch directory is,
   --- on every host. macOS's own is 75 bytes, its temporary directory
   --- resolved (/private/var/folders/<2>/<30>/T/) and [`build.test`]'s
@@ -132,6 +136,13 @@ local record test_sandbox
     --- declares it reads of the tree or the host (`o/bin` for `tool`) that
     --- the mode of a file lets run.
     runs: {string:boolean}
+    --- Where its sandbox gives it the store it attaches: the build
+    --- directory's projection ([`test_sandbox.output`]) for a worker that
+    --- runs the program, whose children find it there, or whose module
+    --- declares `store` and so reads it there by name, and
+    --- [`test_sandbox.held_store`] for any other, which is held from
+    --- running the program and reads its store through a descriptor.
+    store: string
     --- Whether the worker's scratch
     --- directory is a directory of its own in the sandbox's tmpfs
     --- (`own_scratch`) rather than a bind of the host's, and, where it is
@@ -175,6 +186,15 @@ local build_home <const> = test_sandbox.scratch .. "/build"
 --- finds it there as the host finds its own. A declaration names it
 --- `o` ([`build.declared_key`]).
 test_sandbox.output = build_paths.in_home(test_sandbox.tree, build_home)
+
+--- Where a sandboxed worker held from running this program
+--- ([`build.test_hold`]) whose module does not declare `store` has the
+--- store it attaches, its closure's: beside /tree, at a
+--- fixed name, and beneath no directory its hold grants -- not its
+--- scratch directory, where its build directory is, nor the sandbox's
+--- own /tmp -- so that once it is held it reads the store through the
+--- descriptor its start opened alone, never by a name.
+test_sandbox.held_store = "/store/cosmic.db"
 
 --- Where a sandboxed worker has the program that runs it, when that is
 --- neither the tree's own nor to be had at its own name
@@ -581,6 +601,10 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- and refusing mountinfo would take a Landlock rule on /proc files,
   -- which a program a test starts reads for honest reasons.
   local given_store = store
+  -- Where the module declares `store`, the whole projection is what it
+  -- reads, by name as its key holds it: given in the build directory.
+  local store_at = if runs_core or effective.store then build_paths.under(test_sandbox.output).projection else
+    test_sandbox.held_store end
   if closure_store ~= nil and not effective.store then given_store = closure_store end
   do
     local launched, _ = Proc.relaunch()
@@ -599,7 +623,7 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       -- A policy's sandbox has a /proc of its own, which a grant of the
       -- host's would replace.
     elseif path == store then
-      give(given_store, build_paths.under(test_sandbox.output).projection)
+      give(given_store, store_at)
     elseif executable ~= nil and path == executable and program ~= nil and not own_program then
       give(path, program)
     else
@@ -678,7 +702,8 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       local real = confine.resolution(plain)
       local own_real = confine.resolution(scratch)
       for _, where in ipairs({ plain, real }) do
-        for _, own in ipairs({ scratch, own_real, test_sandbox.tree, test_sandbox.scratch }) do
+        for _, own in ipairs({ scratch, own_real, test_sandbox.tree, test_sandbox.scratch,
+            Fs.dirname(test_sandbox.held_store) }) do
           local mine = own == scratch or own == own_real
           if refused == "" and where ~= "" and own ~= "" and
               ((mine and Fs.within(where, own)) or Fs.within(own, where)) then
@@ -804,6 +829,7 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     trouble = if refused ~= "" then refused elseif made then "" else "a cache it declares: " .. trouble end,
     program = program,
     runs = runs,
+    store = store_at,
     own_scratch = own_scratch,
     why_shared = why_shared,
   }
@@ -851,6 +877,7 @@ function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: str
     trouble = if made then "" else "a cache it declares: " .. trouble end,
     program = plan.program,
     runs = runs,
+    store = plan.store,
     own_scratch = plan.own_scratch,
     why_shared = plan.why_shared,
   }

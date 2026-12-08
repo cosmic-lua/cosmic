@@ -119,7 +119,11 @@ local function test_a_modules_tests_run_in_copies_and_fail_alone(tmp: string)
   assert(text:find("suite.many_test test_f_fails: ", 1, true), text)
   assert(text:find("arithmetic held", 1, true), text)
   assert(text:find("suite.many_test test_j_hangs: timed out after 3 s", 1, true), text)
-  assert(text:find("3 of 13 tests failed", 1, true), text)
+  -- A worker held by Landlock (build.test_hold) writes nothing of /tmp beside its own directory; elsewhere the
+  -- litter passes, and the runner's check of what a test leaves is what catches it.
+  local held = text:find("suite.many_test test_h_litters: /tmp/stray: Permission denied", 1, true) ~= nil
+  assert(held or text:find("suite.many_test test_h_litters:", 1, true) == nil, text)
+  assert(text:find(if held then "4 of 13 tests failed" else "3 of 13 tests failed" end, 1, true), text)
   -- The tests after each failure ran, in a worker that followed the one that retired, as did the one after a test
   -- that wrote outside its directory.
   for _, name in ipairs({ "test_e_after_an_exit", "test_g_after_a_failure", "test_i_after_litter",

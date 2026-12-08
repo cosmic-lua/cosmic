@@ -1,7 +1,8 @@
 --- The policy of each of `cosmic test`'s workers wherever they are
 --- sandboxed: each starts by [`Child.start`] under a [`cosmic.sandbox`]
 --- policy of its own that names the tree at /tree, the scratch directory
---- with `rwxc`, the store at o/cosmic.db, the core, and what the module
+--- with `rwxc`, the store (at o/cosmic.db, or at [`test_sandbox.held_store`]
+--- for a worker held from running the program), the core, and what the module
 --- declares, with `isolate` "file" and a /proc of the sandbox's own.
 --- Where nothing the module declares puts a directory of the host in the root
 --- ([`test_sandbox.Plan`]'s `own_scratch`), the scratch directory is not a
@@ -35,7 +36,9 @@
 ---
 --- A worker whose module does not declare `tool` then holds itself to
 --- this policy but for the runner's own read of the store, which only
---- its start needed ([`build.test_hold`]).
+--- its start needed, and, where its scratch directory is in the
+--- sandbox's own /tmp, to that directory in /tmp's place
+--- ([`build.test_hold`]).
 
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
