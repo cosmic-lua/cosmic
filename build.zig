@@ -2316,6 +2316,48 @@ fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
     return !configuration.sanitize and target.os.tag == .linux;
 }
 
+/// A C file defining `cosmic_exec_mdwe_program`, the bytes of
+/// core/exec_mdwe.c built for `target`'s architecture, and
+/// `cosmic_exec_mdwe_size`: a freestanding static executable of about a
+/// kilobyte, with no libc, compiler-rt, stack protector or sanitizer, as
+/// it runs before anything could set those up. Not position-independent:
+/// it lives for three system calls and an exec, reads no input but its
+/// argv, and holds no secret ASLR would hide. The bytes are `#embed`ded
+/// from beside the C file: zig 0.17 fails to read the dependency file of
+/// a compile whose `#embed` is found on an include path.
+fn execMdwe(b: *std.Build, target: std.Build.ResolvedTarget, own: *Own) std.Build.LazyPath {
+    const helper = b.addExecutable(.{
+        .name = "exec-mdwe",
+        .root_module = b.createModule(.{
+            .target = b.resolveTargetQuery(.{ .cpu_arch = target.result.cpu.arch, .os_tag = .linux, .abi = .none }),
+            .optimize = .small,
+            .strip = true,
+            .link_libc = false,
+            .stack_protector = false,
+            .sanitize_c = .off,
+            .pic = false,
+        }),
+    });
+    helper.bundle_compiler_rt = false;
+    helper.bundle_ubsan_rt = false;
+    helper.entry = .{ .symbol_name = "_start" };
+    own.add(helper.root_module, &.{"core/exec_mdwe.c"}, &(own_c ++ [_][]const u8{ "-ffreestanding", "-fno-builtin" }));
+    const files = b.addWriteFiles();
+    _ = files.addCopyFile(helper.getEmittedBin(), "exec-mdwe");
+    return files.add("exec_mdwe_program.c",
+        \\/* core/exec_mdwe.c's program, built beside this core (build.zig's execMdwe). */
+        \\#include <stddef.h>
+        \\#pragma clang diagnostic ignored "-Wc23-extensions"
+        \\extern const unsigned char cosmic_exec_mdwe_program[];
+        \\extern const size_t cosmic_exec_mdwe_size;
+        \\const unsigned char cosmic_exec_mdwe_program[] = {
+        \\#embed "exec-mdwe"
+        \\};
+        \\const size_t cosmic_exec_mdwe_size = sizeof cosmic_exec_mdwe_program;
+        \\
+    );
+}
+
 fn coreOptimize(configuration: Configuration) std.lang.Optimize {
     return if (configuration.sanitize) .safe else .fast;
 }
@@ -2366,6 +2408,12 @@ fn core(
         mod.addImport("debug_info", empty_map);
     }
     for (libraryIncludes(b, sources)) |dir| mod.addIncludePath(dir);
+    // A Linux core carries core/exec_mdwe.c's program, built for its
+    // architecture, as bytes core/spawn.c starts children from.
+    if (target.result.os.tag == .linux) {
+        mod.addCSourceFile(.{ .file = execMdwe(b, target, sources.own), .flags = &.{ "-std=c11", debug_dir, "-fno-lto" } });
+        mod.addCMacro("COSMIC_EXEC_MDWE", "1");
+    }
     // As archives, not `linkLibrary`, which would add each library's (empty)
     // tree of installed headers to the include path of every file here.
     for (vendor) |library| mod.addObjectFile(library);

@@ -919,6 +919,10 @@ static int end_with_parent (int status_fd) {
   return parent.revents & (POLLERR | POLLHUP) ? ESRCH : 0;
 }
 
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
+#endif
+
 /* The rest of a child's start once its sandbox's namespaces are made
  * ([`spawn_child`]): its process group -- for an unveiled child, a
  * session of its own, and so a group of its own whatever
@@ -963,7 +967,17 @@ static _Noreturn void run_program (const struct spawn_plan *plan, const int *pin
   if (!failure && confined >= 0 && plan->strict && plan->unveiling)
     failure = own_rules(plan, confined, own_proc);
   if (!failure && confined >= 0) failure = enforce_ruleset(confined);
-  close_child_descriptors(top + 2, plan->descriptor_limit);
+  /* core/exec_mdwe.c's memfd goes to top + 2, once the ruleset is
+   * enforced and no copy above `top` is wanted but it; everything above
+   * it is closed. */
+  int helper = -1;
+  if (!failure && plan->exec_mdwe >= 0) {
+    helper = top + 2;
+    int pinned_helper = *plan->exec_mdwe_pinned;
+    if (pinned_helper != helper && syscall(SYS_dup3, pinned_helper, helper, O_CLOEXEC) < 0)
+      failure = errno;
+  }
+  close_child_descriptors(helper >= 0 ? top + 3 : top + 2, plan->descriptor_limit);
   /* The program starts with the parent's own mask; a signal pending
    * since the start is delivered now, at its default. */
   if (!failure && sigprocmask(SIG_SETMASK, &plan->mask, NULL) != 0) failure = errno;
@@ -983,27 +997,30 @@ static _Noreturn void run_program (const struct spawn_plan *plan, const int *pin
    * scope them, to the process's own pid, which only the child has; it
    * follows Landlock so the ruleset is made with calls the filter has
    * not yet limited, and so `held` is what the kernel now holds.
-   * PR_SET_MDWE is not set for a child with no `jit`: it is a property
-   * of the address space, which this child shares with its parent until
-   * exec, so it would hold the parent too.
-   * TODO: set PR_SET_MDWE here for a child with no `jit`, once spawn
-   * starts it on an address space of its own instead of
-   * clone(CLONE_VM). The filter then drops the PROT_EXEC | PROT_BTI
-   * mprotect it allows on aarch64 for glibc's loader. */
+   * PR_SET_MDWE is not set here for a child with no `jit`: it is a
+   * property of the address space, which this child shares with its
+   * parent until exec, so it would hold the parent too. The child
+   * executes core/exec_mdwe.c's program instead (`helper`), which sets it
+   * on the address space that exec gives it and executes the program
+   * with it held. */
   if (!failure && plan->promising) failure = cosmic_promises_apply(plan->promises, plan->sockets, plan->held);
   /* Without a promises filter, one that holds truncation alone, where the
    * ruleset does not (core/promises.h's `cosmic_truncation_apply`). */
   else if (!failure && confined >= 0 && (plan->held & COSMIC_HELD_TRUNCATE) == 0)
     failure = staged(STAGE_TRUNCATION, cosmic_truncation_apply());
-  if (!failure) execve(plan->path, plan->argv, plan->envp);
+  /* The helper reports a failure of its own, or of the program's exec,
+   * over the status descriptor, which it closes on that exec: open
+   * across its own, at top + 1 ([`spawn_child`]), the number its first
+   * argument gives. */
+  if (!failure && helper >= 0 && fcntl(status_fd, F_SETFD, 0) != 0) failure = errno;
+  if (!failure && helper >= 0)
+    syscall(SYS_execveat, helper, "", plan->exec_mdwe_argv, plan->envp, AT_EMPTY_PATH);
+  else if (!failure)
+    execve(plan->path, plan->argv, plan->envp);
   if (!failure) failure = errno;
   report_child_error(status_fd, failure);
   _exit(127);
 }
-
-#ifndef AT_EMPTY_PATH
-#define AT_EMPTY_PATH 0x1000
-#endif
 
 /* What an unveiled child ([`start_unveiled`]) shares with the init and
  * the program it starts, each on its memory and each while it waits:
@@ -1488,6 +1505,11 @@ _Noreturn int spawn_child (void *argument) {
   if (!failure && plan->confine >= 0) {
     confined = fcntl(plan->confine, F_DUPFD_CLOEXEC, top + 2);
     if (confined < 0) failure = errno;
+  }
+  /* And core/exec_mdwe.c's memfd, which [`run_program`] executes. */
+  if (!failure && plan->exec_mdwe >= 0) {
+    *plan->exec_mdwe_pinned = fcntl(plan->exec_mdwe, F_DUPFD_CLOEXEC, top + 2);
+    if (*plan->exec_mdwe_pinned < 0) failure = errno;
   }
   /* The descriptors a root binds paths from, before the exec-status
    * descriptor takes top + 1, which one may be: [`build_root`] reads the

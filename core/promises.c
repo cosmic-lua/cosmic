@@ -649,13 +649,14 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
       /* glibc's loader marks every branch-target-protected library's
        * text with PROT_EXEC | PROT_BTI, and fails to load it if that
        * is refused: so an executable protection is allowed with
-       * PROT_BTI and without PROT_WRITE, the loader's shape.
-       * TODO: refuse it again, as x86_64's is, once spawn starts a
-       * child with no `jit` on an address space of its own, where
-       * PR_SET_MDWE (which lets this through, since a mapping that
-       * was executable stays so) can hold the rest. Until then
-       * memory that was mapped writable and written can be made
-       * executable with this protection. */
+       * PROT_BTI and without PROT_WRITE, the loader's shape. No rule
+       * can tell that text from memory that was mapped writable and
+       * written, which this would make executable; PR_SET_MDWE can,
+       * and a child spawn starts with no `jit` runs held by it
+       * (core/exec_mdwe.c): the kernel refuses PROT_EXEC to a mapping
+       * that was not executable, and lets the loader's through, as its
+       * text was mapped executable. A kernel before Linux 6.3 has no
+       * MDWE, and there this protection stays open. */
       test(&k, OP_ANY_SET, PROT_EXEC_BIT, JUMP_NEXT, JUMP_ALLOW);
       test(&k, OP_ANY_SET, PROT_WRITE_BIT, JUMP_DENY, JUMP_NEXT);
       test(&k, OP_ANY_SET, PROT_BTI_BIT, JUMP_ALLOW, JUMP_DENY);

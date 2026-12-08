@@ -96,6 +96,17 @@ COSMIC_SYSCALL(landlock_abi, 0) {
 #endif
 }
 
+COSMIC_SYSCALL(mdwe, 0) {
+#if defined(__linux__)
+  int bits = prctl(66 /* PR_GET_MDWE */, 0, 0, 0, 0);
+  if (bits < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, (lua_Integer)bits);
+  return 1;
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
+}
+
 /* Whether this process can no longer run its own core -- restricted
  * (`restrict_self`) by grants none of which gives `x` at or above it --
  * and so hands its artifact's descriptor on to no child (core/spawn.c's `handed_on`):

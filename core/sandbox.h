@@ -67,6 +67,17 @@ struct spawn_plan {
   unsigned held;
   /* The socket families it may make (COSMIC_SOCKETS_ bits). */
   unsigned sockets;
+#if defined(__linux__)
+  /* For a promising child with no `jit` where the kernel has PR_SET_MDWE:
+   * a sealed memfd of core/exec_mdwe.c's program, which the child
+   * executes in place of `path`, handing it `exec_mdwe_argv` (the status
+   * descriptor's number, `path`, and `argv`), so MDWE holds the program's
+   * own address space; or -1. The child pins its copy above its own
+   * descriptors at `exec_mdwe_pinned`, a slot of the parent's it writes. */
+  int exec_mdwe;
+  char **exec_mdwe_argv;
+  int *exec_mdwe_pinned;
+#endif
   /* The limits to set, last but the filter: `rlimit_count` of them. */
   int rlimit_count;
   const struct spawn_rlimit *rlimits;

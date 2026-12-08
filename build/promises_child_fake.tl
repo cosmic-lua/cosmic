@@ -3,6 +3,7 @@
 --- names the case and the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
+local process = require("cosmic.internal.process")
 
 local int = Steps.int
 
@@ -44,6 +45,11 @@ local cases: {string:function({string}): integer} = {
   rlimit = function(words: {string}): integer return Steps.rlimit(words[1]!) or 0 end,
   ["status-field"] = function(words: {string}): integer
     return Steps.status_field(words[1]!) or 0
+  end,
+  -- Prints the memory-deny-write-execute setting it is held to.
+  mdwe = function(_: {string}): integer
+    local bits, why = process.mdwe()
+    return Steps.print(if bits ~= nil then "mdwe " .. tostring(bits) else "no mdwe: " .. why end) or 0
   end,
 }
 
