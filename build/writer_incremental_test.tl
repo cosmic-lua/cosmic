@@ -7,6 +7,7 @@
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local bind = require("build.bind")
 local importer = require("build.importer")
 local roots_fixture = require("build.roots_fixture")
 local work = require("build.work")
@@ -658,5 +659,77 @@ local function test_a_use_of_another_modules_record_follows_that_module(tmp: str
     assert(uses_of_a(out) == change.uses, "step " .. tostring(step) .. ": " .. uses_of_a(out))
     assert(taken >= 2, "main and c did not stand: " .. tostring(taken))
   end
+  assert(work.close(handle))
+end
+
+--- Moves what the working database at `handle` records of the core, as a C-only edit does: its image and the boot
+--- hash over it, which the writer's identity and the signature hold, though no byte of the projection but the rows
+--- naming them.
+local function move_core(handle: work.Handle, serial: integer)
+  local named = string.rep(string.format("%02x", serial), 32)
+  assert(handle.db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('image_hash', ?1), ('boot_hash', ?1)",
+    { bind.text(named) }))
+end
+
+--- The value of `key` in the `meta` of the projection at `path`, or "".
+local function meta_of(path: string, key: string): string
+  local db = assert(Sqlite.open(path))
+  local rows = assert(db:rows("SELECT coalesce((SELECT value FROM meta WHERE key = ?1), '')", { bind.text(key) }))
+  assert(db:close())
+  return assert(rows[1]):as_text(1) or ""
+end
+
+--- Writes the staged and compiled `result` by the tree's own writer to `out`, and then to `whole`, where nothing stands.
+local function write_tree_code(handle: work.Handle, result: importer.Result, out: string, whole: string)
+  assert(writer.write_result(handle, out, result, true))
+  local _, _ = Fs.remove(whole)
+  assert(writer.write_result(handle, whole, result, true))
+end
+
+--- A write by the tree's own writer after a C-only edit, which moves the core's image and so every signature but the
+--- one of the writer's code ([`build.writer`]'s `reusable`), copies the projection standing and rewrites the rows that
+--- name the core: the projection it makes is the whole write's, byte for byte, and keeps a row only the copy can
+--- carry. An edit to a module writes it again, which drops that row.
+local function test_a_c_only_edit_reuses_the_projection(tmp: string)
+  local root = tmp .. "/core"
+  local out, whole = root .. ".db", root .. ".whole.db"
+  write_tree(root, initial, "")
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  move_core(handle, 1)
+  local result = assert(importer.compile(handle, "writer-test"))
+  write_tree_code(handle, result, out, whole)
+  same_bytes(out, whole, "start")
+  local code = meta_of(out, "projected_code")
+  assert(code ~= "", "the projection records no code signature")
+
+  move_core(handle, 2)
+  write_tree_code(handle, result, out, whole)
+  same_bytes(out, whole, "a C-only edit")
+  assert(meta_of(out, "image_hash") == string.rep("02", 32), "the reused projection names the old core")
+  assert(meta_of(out, "projected_code") == code, "a C-only edit moved the code signature")
+
+  -- A row the projection standing holds that no write makes: the copy carries it, a write drops it.
+  local function plant()
+    local db = assert(Sqlite.open(out, { writable = true }))
+    assert(db:exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('copied', 'yes')"))
+    assert(db:close())
+  end
+  plant()
+  move_core(handle, 3)
+  assert(writer.write_result(handle, out, result, true))
+  assert(meta_of(out, "copied") == "yes", "a C-only edit wrote the projection again")
+  assert(meta_of(out, "image_hash") == string.rep("03", 32), "the reused projection names the old core")
+  local aside, _ = Fs.status(out .. ".reusing")
+  assert(aside ~= nil and not aside.exists, "the copy was left beside the projection")
+
+  plant()
+  write_tree(root, changed(initial, "b2", function(spec: Spec): Spec return with_body(spec, 8) end), "")
+  assert(work.stage(handle, { own = false }))
+  move_core(handle, 5)
+  local edited = assert(importer.compile(handle, "writer-test"))
+  write_tree_code(handle, edited, out, whole)
+  assert(meta_of(out, "copied") == "", "an edit to a module reused the projection")
+  same_bytes(out, whole, "a module edit")
   assert(work.close(handle))
 end

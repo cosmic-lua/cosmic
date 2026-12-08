@@ -453,7 +453,7 @@ end
 --- The rows of a carried database that move with the whole tree, not
 --- with what the program carrying it does: `boot_hash`, a digest of
 --- every file the tool's trees hold but their tests, and
---- `projected`, the signature of the whole projection it was written
+--- `projected` and `projected_code`, the signatures of the whole projection it was written
 --- from. A tool no longer carries `projected` ([`build.writer`]'s
 --- `carried` leaves it out), but one whose database an older writer
 --- wrote still does: the first stage of a rebuild from an older tool.
@@ -463,7 +463,7 @@ end
 --- before it tests, or refuses) and in a fixture is a tree of the
 --- test's own; or names a cache entry by them, or prints them -- none
 --- turns a verdict (see `program`).
-local not_tree_wide <const> = "key NOT IN ('boot_hash', 'projected')"
+local not_tree_wide <const> = "key NOT IN ('boot_hash', 'projected', 'projected_code')"
 
 --- The one row of a tool's or a projection's `meta` that names a place,
 --- `built_from`, the checkout's own path ([`build.identity`]'s
