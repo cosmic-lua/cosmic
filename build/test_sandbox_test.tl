@@ -6,6 +6,7 @@
 
 local TestInputsFixture = require("build.test_inputs_fixture")
 local Fs = require("cosmic.fs")
+local caches = require("build.caches")
 local test_sandbox = require("build.test_sandbox")
 local test_sandbox_probe = require("build.test_sandbox_probe")
 
@@ -70,14 +71,36 @@ local function test_a_sandboxed_worker_is_not_told_where_or_how_its_run_was_star
       unenforced["COSMIC_TEST_SANDBOX"] == "1" and unenforced["COSMIC_PORTABLE_CACHE"] == nil)
 end
 
---- A module that declares a host cache finds it by the host's home, which
---- its worker is given as the runner has it.
-local function test_a_worker_that_declares_a_cache_has_the_hosts_home()
+--- A module that declares a host cache has the fixed home too, and none
+--- of the variables that name another place for one: two hosts that
+--- keep their caches apart give it the same environment.
+local function test_a_worker_that_declares_a_cache_has_the_fixed_home()
   local inputs = { ...TestInputsFixture.effective({}), env = host_named(), caches = { "zig" } }
-  local env = test_sandbox.environment({ HOME = "/home/dev", XDG_CACHE_HOME = "/var/cache/dev", PATH = "/opt/bin" },
-    inputs)
-  assert(env["HOME"] == "/home/dev" and env["XDG_CACHE_HOME"] == "/var/cache/dev")
-  assert(env["PATH"] == test_sandbox.path and env["COSMIC_PORTABLE_CACHE"] == nil)
+  inputs.env["COSMIC_ZIG_CACHE"] = true
+  local env = test_sandbox.environment({ HOME = "/home/dev", XDG_CACHE_HOME = "/var/cache/dev", PATH = "/opt/bin",
+    COSMIC_ZIG_CACHE = "/elsewhere/zig" }, inputs)
+  local other = test_sandbox.environment({ HOME = "/root", PATH = "/opt/bin" }, inputs)
+  assert(env["HOME"] == test_sandbox.scratch .. "/home" and env["XDG_CACHE_HOME"] == nil and
+      env["COSMIC_ZIG_CACHE"] == nil)
+  assert(env["PATH"] == test_sandbox.path)
+  for _, name in ipairs({ "HOME", "XDG_CACHE_HOME", "COSMIC_ZIG_CACHE", "PATH" }) do
+    assert(env[name] == other[name], name)
+  end
+end
+
+--- Its worker has each directory of the cache beneath the fixed home,
+--- bound from wherever the host keeps it.
+local function test_a_cache_is_placed_beneath_the_fixed_home()
+  local placed = caches.placed({ "zig" }, "/repo", { HOME = "/home/dev", COSMIC_ZIG_GLOBAL_CACHE = "/big/zig-global",
+    ZIG_LOCAL_CACHE_DIR = "/own/local" }, "/fixed", "/tree")
+  local seen: mut {string} = {}
+  for _, place in ipairs(placed) do
+    seen[#seen + 1] = place.host .. " -> " .. place.inside
+  end
+  local text = table.concat(seen, "\n")
+  assert(text == "/home/dev/.cache/cosmic/zig -> /fixed/.cache/cosmic/zig\n" ..
+      "/big/zig-global -> /fixed/.cache/cosmic/zig-global\n" ..
+      "/home/dev/.cache/cosmic/zig-project -> /fixed/.cache/cosmic/zig-project", text)
 end
 
 --- Run unsandboxed, a worker that declares the `bootstrap` cache has

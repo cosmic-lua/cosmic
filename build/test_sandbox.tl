@@ -40,8 +40,9 @@
 ---   [`cosmic.test`]'s `parent`), each read-only at its relative path
 ---   beneath /tree-up;
 --- - the host caches the module declares ([`build.caches`]), writable,
----   each at its own name, made first where missing, and the variables
----   that locate them -- but for the cores a portable cosmic extracts,
+---   each beneath its fixed home where that home would have it
+---   ([`caches.placed`]), made first where missing, with none of the
+---   variables that name another place for one -- but for the cores a portable cosmic extracts,
 ---   where the program's own core is: for the `bootstrap` cache, the
 ---   worker has cores of its own in its scratch directory
 ---   (`cache_writes`);
@@ -59,9 +60,8 @@
 --- - the pinned environment and the variables it declares (`environment`),
 ---   those that name the host or how the run was started (PATH, which
 ---   only a module that declares it has,
----   COSMIC_AUTO_BOOT, COSMIC_TEST_SANDBOX and, for a module that
----   declares no host cache, HOME and XDG_CACHE_HOME) at one value on
----   every host.
+---   COSMIC_AUTO_BOOT, COSMIC_TEST_SANDBOX, HOME and XDG_CACHE_HOME) at
+---   one value on every host.
 ---
 --- A read of anything else finds nothing, and so does one of every
 --- process the worker starts, which has the worker's sandbox and no
@@ -83,6 +83,7 @@ local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local confine = require("build.confine")
 local test_inputs = require("build.test_inputs")
+local cache_names = require("build.cache_names")
 local caches = require("build.caches")
 
 local build_layout = build_paths.resolve
@@ -169,9 +170,10 @@ test_sandbox.scratch = test_sandbox.padded("/tmp/cosmic-test-padded-to-a-macos-l
 test_sandbox.switch = "COSMIC_TEST_SANDBOX"
 test_sandbox.path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
---- The HOME a sandboxed worker of a module that declares no host cache
---- has, in its scratch directory. Nothing makes it: a program that keeps
---- a file there makes it, and it goes with the test.
+--- The HOME every sandboxed worker has, in its scratch directory.
+--- Nothing makes it but the binds of the host caches its module
+--- declares beneath it: a program that keeps a file there makes it, and
+--- it goes with the test.
 local worker_home <const> = test_sandbox.scratch .. "/home"
 
 --- The base of the build directories a sandboxed worker has
@@ -281,21 +283,15 @@ end
 --- - TZ is "UTC" for a module that does not declare it (`passed`), run
 ---   sandboxed or not;
 --- - HOME is `worker_home`, in its scratch directory, and
----   XDG_CACHE_HOME unset, for a module that declares no host cache. This
----   program's core, which a portable cosmic the worker starts looks for
----   in the cache those two would have named, is where the host has it,
----   and COSMIC_PORTABLE_CACHE says so, which a key holds by its kind
----   ([`build.declared_key`]'s `cache_places`). A module that declares
----   a host cache finds it by the runner's HOME and XDG_CACHE_HOME, which
----   its worker keeps and its key holds.
-
--- TODO: give a module that declares a host cache the fixed home too,
--- each cache bound beneath it (`at`) wherever the host keeps it and the
--- variables that name another place for one left out, so its key holds
--- neither the host's home nor those. It waits on a pairing of each
--- cache's place on the host with its place under the fixed home, which
--- [`caches.all`] does not give: it drops a place it has listed already
--- and one inside the tree, so two lists it makes do not line up.
+---   XDG_CACHE_HOME unset. This program's core, which a portable cosmic
+---   the worker starts looks for in the cache those two would have
+---   named, is where the host has it, and COSMIC_PORTABLE_CACHE says so
+---   (its own cores for a module that declares `bootstrap`), which a key
+---   holds by its kind ([`build.declared_key`]'s `cache_places`). A
+---   module that declares a host cache finds each of its directories
+---   beneath that fixed home, bound there from wherever the host keeps
+---   it ([`caches.placed`]), and none of the variables that name another
+---   place for one, so its key holds neither the host's home nor those.
 function test_sandbox.environment(environment: {string:string},
                                   effective: test_inputs.Effective): mut {string:string}
   local out = passed(environment, effective)
@@ -303,11 +299,16 @@ function test_sandbox.environment(environment: {string:string},
   if effective.env["PATH"] == true then out["PATH"] = test_sandbox.path end
   out["COSMIC_AUTO_BOOT"] = "0"
   out[test_sandbox.switch] = nil
-  if #(effective.caches or {}) == 0 then
-    out["HOME"] = worker_home
-    out["XDG_CACHE_HOME"] = nil
-    local cores = caches.cores(environment)
-    if cores ~= nil then out["COSMIC_PORTABLE_CACHE"] = cores end
+  out["HOME"] = worker_home
+  out["XDG_CACHE_HOME"] = nil
+  for _, name in ipairs(effective.caches or {}) do
+    for _, variable in ipairs(cache_names.variables(name)) do
+      if variable ~= "HOME" and variable ~= "COSMIC_PORTABLE_CACHE" then out[variable] = nil end
+    end
+  end
+  local cores = caches.cores(environment)
+  if out["COSMIC_PORTABLE_CACHE"] ~= own_cores and cores ~= nil then
+    out["COSMIC_PORTABLE_CACHE"] = cores
   end
   return out
 end
@@ -743,11 +744,19 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- program as they are then, and where the program is beneath /tmp's
   -- name on the host, a directory made there after would run nothing.
   if made then made, trouble = make_own_cores(effective, scratch) end
+  -- Each beneath the fixed home, where the worker's environment finds it ([`test_sandbox.environment`]).
+  local placed: mut {string:string} = {}
+  for _, place in ipairs(caches.placed(effective.caches or {}, root, environment, worker_home, test_sandbox.tree)) do
+    placed[place.host] = place.inside
+  end
   for _, path in ipairs(cache_writes) do
     writes[#writes + 1] = path
+    local inside = placed[path]
+    if inside ~= nil then at[path] = inside end
   end
-  -- A path given to read at its own name that a cache given to write
-  -- holds already is not given again on top of it. Bound there, its
+  -- A path given to read at its own name that a cache given to write at
+  -- its own name holds already is not given again on top of it (a cache
+  -- bound beneath the fixed home shows nothing at the host's name). Bound there, its
   -- mount point would be the host's own file, seen through the cache's
   -- bind, and a mount onto a file the host renames another over as it
   -- is made fails ENOENT (the kernel's lock_mount finds its dentry
@@ -772,8 +781,8 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       local real = confine.resolution(path)
       for _, cache in ipairs(cache_writes) do
         local cache_real = confine.resolution(cache)
-        if Fs.within(path, cache) or (real ~= "" and cache_real ~= "" and
-            Fs.within(real, cache_real)) then
+        if at[cache] == nil and (Fs.within(path, cache) or (real ~= "" and cache_real ~= "" and
+            Fs.within(real, cache_real))) then
           held_by_cache = true
         end
       end

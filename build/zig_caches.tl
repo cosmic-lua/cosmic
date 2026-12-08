@@ -11,6 +11,11 @@ local Fs = require("cosmic.fs")
 local build_paths = require("build.paths")
 
 local record zig_caches
+  --- Where zig's two caches are, each nil where nothing names one.
+  record Places
+    shared?: string
+    project?: string
+  end
 end
 
 --- Where one of zig's caches would be: `variable` from `environment`
@@ -31,9 +36,9 @@ end
 --- checked: COSMIC_ZIG_GLOBAL_CACHE and COSMIC_ZIG_CACHE when set, else
 --- `zig-global` and `zig-project` in the user's cosmic cache
 --- directory, else `zig-global` and `zig-cache` in `root`'s build
---- directory ([`build.paths`]); each is left out where none of these
+--- directory ([`build.paths`]); each is nil where none of these
 --- names one, as zig then builds nothing for the tree.
-function zig_caches.paths(root: string, environment: {string:string}): {string}
+function zig_caches.located(root: string, environment: {string:string}): zig_caches.Places
   local function in_build(name: string): function(): string?
     return function(): string?
       local directory, _ = build_paths.directory(root, environment)
@@ -41,13 +46,18 @@ function zig_caches.paths(root: string, environment: {string:string}): {string}
       return directory .. "/" .. name
     end
   end
+  return { shared = located("COSMIC_ZIG_GLOBAL_CACHE", "zig-global", in_build("zig-global"), environment),
+    project = located("COSMIC_ZIG_CACHE", "zig-project", in_build("zig-cache"), environment) }
+end
+
+--- [`zig_caches.located`]'s places, the global cache first, each left
+--- out where it is nil.
+function zig_caches.paths(root: string, environment: {string:string}): {string}
+  local places = zig_caches.located(root, environment)
+  local shared, project = places.shared, places.project
   local out: mut {string} = {}
-  for _, path in ipairs({
-      located("COSMIC_ZIG_GLOBAL_CACHE", "zig-global", in_build("zig-global"), environment) or "",
-      located("COSMIC_ZIG_CACHE", "zig-project", in_build("zig-cache"), environment) or "",
-  }) do
-    if path ~= "" then out[#out + 1] = path end
-  end
+  if shared ~= nil then out[#out + 1] = shared end
+  if project ~= nil then out[#out + 1] = project end
   return out
 end
 

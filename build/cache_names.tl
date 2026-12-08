@@ -14,8 +14,10 @@ local record cache_names
 end
 
 --- The variables that say where each cache is, which a process that
---- writes one reads to find it: a sandboxed worker is given them
---- ([`build.test_inputs`]). Here rather than in [`build.caches`], whose
+--- writes one reads to find it, which a module that declares one is
+--- keyed by ([`build.test_inputs`]). A sandboxed worker is given the
+--- fixed home instead, and none of the others but COSMIC_PORTABLE_CACHE
+--- ([`build.test_sandbox`]'s `environment`). Here rather than in [`build.caches`], whose
 --- lazy require of build/zig.tl would put build/zig.tl and all it
 --- requires in the harness's digest ([`build.test_key`]'s `key_code`), which
 --- [`build.test_inputs`] is part of.

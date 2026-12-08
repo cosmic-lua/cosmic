@@ -121,9 +121,10 @@ local function test_a_sandboxed_run_holds_each_worker_to_its_inputs(tmp: string)
 end
 
 --- End to end: a sandboxed worker writes a host cache its module
---- declares, where the host has it, and cannot write one it does not
---- declare -- which the runner neither gives nor makes. Where no worker
---- can be sandboxed here, the run says so.
+--- declares, beneath its fixed home, and so where the host has it, and
+--- reaches no host cache it does not declare -- which the runner neither
+--- gives nor makes: what it writes there stays in its scratch directory.
+--- Where no worker can be sandboxed here, the run says so.
 local function test_a_sandboxed_worker_writes_only_the_caches_it_declares(tmp: string)
   local root, xdg = tmp .. "/root", assert(Fs.absolute(tmp)) .. "/xdg"
   assert(Fs.mkdirs(root .. "/suite"))
@@ -135,10 +136,15 @@ local Test = require("cosmic.test")
 Test.policy { grants = { { path = "/cache/zig", letters = "rwxc" } } }
 
 local function test_write()
-  local base = assert(sys.getenv("XDG_CACHE_HOME"))
+  assert(sys.getenv("XDG_CACHE_HOME") == nil)
+  local base = assert(sys.getenv("HOME")) .. "/.cache"
   local declared, _ = Fs.write(base .. "/cosmic/zig-global/entry", "cached")
-  local undeclared, _ = Fs.write(base .. "/cosmic/bootstrap/entry", "cached")
-  error("wrote|" .. tostring(declared) .. "|" .. tostring(undeclared) .. "|end")
+  -- Found where its tool looks for it, which takes the directories above it as its own.
+  local found = assert(Fs.cache_dir("zig-global"))
+  assert(found == base .. "/cosmic/zig-global", found)
+  local _, _ = Fs.mkdirs(base .. "/cosmic/bootstrap")
+  local _, _ = Fs.write(base .. "/cosmic/bootstrap/entry", "cached")
+  error("wrote|" .. tostring(declared) .. "|end")
 end
 ]]))
   local env = Test.environment()
@@ -156,7 +162,7 @@ end
   local text, ok = run(root, tmp .. "/out", env)
   assert(not ok, text)
   skip_if_unsandboxed(text)
-  assert(text:find("wrote|true|nil|end", 1, true), text)
+  assert(text:find("wrote|true|end", 1, true), text)
   assert(assert(Fs.read(xdg .. "/cosmic/zig-global/entry")) == "cached")
   assert(not assert(Fs.status(xdg .. "/cosmic/bootstrap")).exists)
 end

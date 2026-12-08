@@ -25,44 +25,63 @@ local zig_caches = require("build.zig_caches")
 --- analyzer checks a declaration against, and so are the variables that
 --- locate each ([`cache_names.variables`]).
 local record caches
+  --- A cache's directory on the host and where a sandboxed worker has it.
+  record Placed
+    host: string
+    inside: string
+  end
   cores: function(environment: {string:string}): string?
 end
 
 --- Where the cache `name` is for a tree at `root`, with `environment`
---- the variables that locate it: each directory, absolute, whether it is
---- there yet or not; nothing is made or looked at. None for a name that
---- is no cache, or where neither XDG_CACHE_HOME nor HOME names a cache
---- directory (build/zig.tl then keeps zig's caches in the tree's build
---- directory, which COSMIC_BUILD_HOME alone can name then).
+--- the variables that locate it: each place it has, in a fixed order,
+--- with the directory, absolute, where `environment` names one, else
+--- nil; nothing is made or looked at. None for a name that is no cache.
+--- A directory is nil where neither XDG_CACHE_HOME nor HOME names a
+--- cache directory and nothing else does either (build/zig.tl then
+--- keeps zig's caches in the tree's build directory, which
+--- COSMIC_BUILD_HOME alone can name then). The places of two
+--- environments line up one for one: [`caches.placed`] pairs them so.
 -- TODO: take the bootstrap cosmic's and the launcher's cores directory
 -- from the code that decides them, once either is Teal: today
 -- bin/cosmic-bootstrap and build/launcher.tl's shell each spell
 -- [`Fs.cache_dir`]'s rule again, which this follows.
-local function paths(name: string, root: string, environment: {string:string}): {string}
-  local out: mut {string} = {}
+local function places(name: string, root: string, environment: {string:string}): {string|boolean}
+  local out: mut {string|boolean} = {}
   local function add(path: string?)
-    if path == nil or path:sub(1, 1) ~= "/" or Fs.within(path, root) then return end
-    for _, have in ipairs(out) do
-      if have == path then return end
-    end
-    out[#out + 1] = path
+    local place: string | boolean = if path ~= nil and path:sub(1, 1) == "/" then path else false end
+    out[#out + 1] = place
   end
   if name == "zig" then
     local installs, _ = Fs.cache_dir("zig", { environment = environment, make = false })
     add(installs)
-    for _, path in ipairs(zig_caches.paths(root, environment)) do
-      add(path)
-    end
-    -- Where a zig command other than `build` keeps them, when the
-    -- caller names its own ([`Zig.passthrough_environment`]).
-    add(environment["ZIG_GLOBAL_CACHE_DIR"])
-    add(environment["ZIG_LOCAL_CACHE_DIR"])
+    local zig = zig_caches.located(root, environment)
+    add(zig.shared)
+    add(zig.project)
+    -- Not where a zig command other than `build` keeps them when the
+    -- caller names its own (ZIG_GLOBAL_CACHE_DIR, ZIG_LOCAL_CACHE_DIR):
+    -- a sandboxed worker is given neither variable, so that command
+    -- takes the global caches above ([`Zig.passthrough_environment`]).
   elseif name == "bootstrap" then
     local bootstrap, _ = Fs.cache_dir("bootstrap", { environment = environment, make = false })
     add(bootstrap)
     add(caches.cores(environment))
     local compiles, _ = Fs.cache_dir("standalone", { environment = environment, make = false })
     add(compiles)
+  end
+  return out
+end
+
+--- Where the cache `name` is for a tree at `root`, as [`places`] finds
+--- it: each directory there is outside the tree, once.
+local function paths(name: string, root: string, environment: {string:string}): {string}
+  local out: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  for _, path in ipairs(places(name, root, environment)) do
+    if path is string and not Fs.within(path, root) and seen[path] ~= true then
+      seen[path] = true
+      out[#out + 1] = path
+    end
   end
   return out
 end
@@ -86,6 +105,33 @@ function caches.all(names: {string}, root: string, environment: {string:string})
   for _, name in ipairs(names) do
     for _, path in ipairs(paths(name, root, environment)) do
       out[#out + 1] = path
+    end
+  end
+  return out
+end
+
+--- Each directory the caches `names` are on the host for a tree at
+--- `root`, as `environment` locates them ([`caches.all`]), with where it
+--- is for a process whose HOME is `home` and that has no other variable
+--- that locates one, for a tree at `inside`: the place [`places`] gives
+--- at the same position. A host directory with no such place is left
+--- out, as is one inside the tree. A host directory two places name
+--- (COSMIC_ZIG_CACHE the same as COSMIC_ZIG_GLOBAL_CACHE) is bound at
+--- the first alone, so the worker finds the second empty: a cache only
+--- saves time, so that costs time and changes no result.
+function caches.placed(names: {string}, root: string, environment: {string:string},
+                       home: string, inside: string): {caches.Placed}
+  local out: mut {caches.Placed} = {}
+  local seen: mut {string:boolean} = {}
+  for _, name in ipairs(names) do
+    local there = places(name, root, environment)
+    local fixed = places(name, inside, { HOME = home })
+    for i, path in ipairs(there) do
+      local at = fixed[i]
+      if path is string and at is string and not Fs.within(path, root) and seen[path] ~= true then
+        seen[path] = true
+        out[#out + 1] = { host = path, inside = at }
+      end
     end
   end
   return out
