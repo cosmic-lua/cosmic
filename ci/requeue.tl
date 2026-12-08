@@ -8,7 +8,9 @@
 --- the run tested, its timeline, and the runs of ci (REST) and puts it
 --- back in the queue where all of these hold:
 ---
---- - it is open, not a draft, and not in conflict with main;
+--- - it is open, not a draft, not in conflict with main, and its commits
+---   replay onto main (`rebaseable`, [`ci.rebaseable`]): main may have
+---   moved since its run, and the queue rebases;
 --- - the queue's last event of it is a removal, made by the queue itself
 ---   (`queue_bot`), not by a person, after this run began, and no other
 ---   queue run of it began after this one: the removal is this run's;
@@ -79,6 +81,7 @@ local record Pull
   draft: boolean
   merged: boolean
   mergeable_state?: string
+  rebaseable?: boolean
   record Repository
     full_name: string
   end
@@ -244,6 +247,8 @@ function Requeue.follow(c: Requeue.Context): string
       why = "it is a draft"
     elseif read.mergeable_state == "dirty" then
       why = "it is in conflict with main"
+    elseif read.rebaseable == false then
+      why = "its commits do not replay onto main, which the queue rebases them onto"
     elseif read.head.repo == nil or assert(read.head.repo).full_name ~= c.repository then
       why = "its head is not a branch of " .. c.repository
     else

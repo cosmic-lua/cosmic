@@ -449,13 +449,24 @@ would start no queue run), for a run's first attempt only. The queue
 sometimes drops an entry just as that entry's own run passes, and does not put it back; the entry's
 auto-merge goes with it. [`ci/requeue.tl`] reads the pull request
 the run tested, its timeline and the runs of ci, and puts it back in the
-queue where it is open, not a draft and not in conflict, the queue itself
+queue where it is open, not a draft, not in conflict and its commits
+replay onto main (`rebaseable`), the queue itself
 took it out after that run began and began no later run of it, its head
 is a branch of this repository that a pull request run of it tested
 before it was last added, and this job
 put it back fewer than twice; a pull request still in the queue is read
 again a few times first. [`ci/requeue_test.tl`] drives it against a fake
 client.
+
+`rebaseable` is ci.yml's on a pull request's push, and rebaseable.yml's
+with `--refuse` when a pull request's auto-merge is turned on or it
+enters the merge queue: main can move after the push, and the queue,
+which rebases, would drop a branch that no longer replays and build
+again every entry behind it. [`ci/rebaseable.tl`] reads GitHub's
+`rebaseable`; with `--refuse` it asks GitHub to take such a pull request out of the
+queue and turn its auto-merge off, and fails, saying which ask took. rebaseable.yml runs
+main's copy (pull_request_target) and checks out none of the pull
+request. [`ci/rebaseable_test.tl`] drives it against a fake client.
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build
@@ -850,6 +861,8 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
 [`ci/prerelease_test.tl`]: prerelease_test.tl
 [`ci/queue_verdicts.tl`]: queue_verdicts.tl
+[`ci/rebaseable.tl`]: rebaseable.tl
+[`ci/rebaseable_test.tl`]: rebaseable_test.tl
 [`ci/release_promote_test.tl`]: release_promote_test.tl
 [`ci/report_test.tl`]: report_test.tl
 [`ci/requeue.tl`]: requeue.tl

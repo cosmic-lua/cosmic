@@ -237,7 +237,10 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   `origin/main` as one commit (`git merge --squash`) and open a pull
   request of that. the pull request's check fails a branch GitHub says
   does not rebase (`driver.tl rebaseable`); where GitHub has not worked
-  it out, it passes and the queue judges.
+  it out, it passes and the queue judges. main can move after that check:
+  rebaseable.yml reads it again when auto-merge is turned on and when the
+  pull request enters the queue, and takes a branch that no longer
+  rebases out of the queue and turns its auto-merge off.
 - `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
   --draft`): a draft's check runs linux-x86_64's leg alone, and leaves the
   few macOS runners to the queue.

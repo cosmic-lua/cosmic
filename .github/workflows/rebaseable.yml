@@ -1,0 +1,56 @@
+# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "rebaseable",
+
+  # A pull request's run of ci reads GitHub's `rebaseable` when its
+  # branch is pushed (`driver.tl rebaseable`), and main can move after
+  # that: a branch that no longer replays onto main still reaches the
+  # merge queue, which rebases it, drops it (MERGE_CONFLICT) and builds
+  # again every entry behind it. This reads it again when auto-merge is
+  # turned on and when the pull request enters the queue, and takes a
+  # pull request that no longer replays out of the queue and turns its
+  # auto-merge off (ci/rebaseable.tl, `--refuse`). It runs main's copy of
+  # this file and main's driver (pull_request_target), and checks out no
+  # byte of the pull request, so its write token runs only main's code.
+  "on": {
+    pull_request_target: {types: ["auto_merge_enabled", "enqueued"]},
+  },
+
+  permissions: {contents: "read", "pull-requests": "write"},
+
+  jobs: {
+    rebaseable: {
+      if: "github.repository == 'cosmic-lua/cosmic'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      # One job per pull request: auto-merge and the enqueue it makes
+      # come seconds apart, and the second read says the same.
+      concurrency: {group: "rebaseable-${{ github.event.pull_request.number }}", "cancel-in-progress": true},
+      steps: [
+        {
+          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          with: {
+            "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
+            "sparse-checkout-cone-mode": false,
+            "persist-credentials": false,
+          },
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "refuse a branch the merge queue cannot rebase",
+          "working-directory": "ci",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            REPOSITORY: "${{ github.repository }}",
+            NUMBER: "${{ github.event.pull_request.number }}",
+          },
+          run: "cosmic-ci rebaseable --refuse",
+        },
+      ],
+    },
+  },
+}

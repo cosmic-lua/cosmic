@@ -17,12 +17,13 @@ end
 
 --- A pull request as the REST API sends it, with the JSON values `fields`
 --- gives in place of the defaults (open, not a draft, not merged,
---- mergeable, head "head1" of this repository's branch "claude/x").
+--- mergeable and rebaseable, head "head1" of this repository's branch "claude/x").
 local function pull_text(fields?: {string:string}): string
   local given = fields or {}
   local parts: mut {string} = {}
   for _, field in ipairs({ { "node_id", '"PR_1"' }, { "state", '"open"' }, { "draft", "false" },
-      { "merged", "false" }, { "mergeable_state", '"blocked"' }, { "head", head_text("head1") } }) do
+      { "merged", "false" }, { "mergeable_state", '"blocked"' }, { "rebaseable", "true" },
+      { "head", head_text("head1") } }) do
     local name = assert(field[1])
     parts[#parts + 1] = '"' .. name .. '":' .. (given[name] or assert(field[2]))
   end
@@ -202,6 +203,7 @@ local function test_a_pull_request_stays_out_where_it_should()
     { pull = pull_text({ state = '"closed"' }), events = dropped, why = "it is closed" },
     { pull = pull_text({ draft = "true" }), events = dropped, why = "it is a draft" },
     { pull = pull_text({ mergeable_state = '"dirty"' }), events = dropped, why = "in conflict" },
+    { pull = pull_text({ rebaseable = "false" }), events = dropped, why = "do not replay onto main" },
     { events = joined(dropped, again, removed_by_queue, again, removed_by_queue), why = "put it back 2 times already" },
   }
   for _, case in ipairs(cases) do
