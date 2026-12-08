@@ -1,5 +1,6 @@
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
+local Request = require("cosmic.web.request")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
@@ -420,4 +421,16 @@ local function test_blanks_in_a_forwarding_header_cost_time_linear_in_their_run(
   client:get("/items/1", { headers = { ["x-forwarded-for"] = "6.6.6.6,  203.0.113.9  " } })
   local seen_3 = assert(seen[3], "expected seen[3]")
   assert(assert(seen_3.client).host == "203.0.113.9")
+end
+
+local function test_trusts_host_takes_names_and_the_loopback_rule()
+  local hosts = { "app.example", "loopback" }
+  for _, host in ipairs({ "app.example", "app.example:8080", "localhost", "127.0.0.3:9", "[::1]" }) do
+    assert(Request.trusts_host(hosts, host), host)
+  end
+  for _, host in ipairs({ "loopback", "evil.example", "app.example.evil", "app.example:@evil", "" }) do
+    assert(not Request.trusts_host(hosts, host), host)
+  end
+  assert(not Request.trusts_host(hosts, nil))
+  assert(not Request.trusts_host({ "app.example" }, "localhost"))
 end

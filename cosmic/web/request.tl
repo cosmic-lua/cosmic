@@ -76,6 +76,27 @@ function Request.parse_host(value: string): Request.HostPort?
   return { host = host, port = port }
 end
 
+--- Whether `value`, a Host header, names one of `hosts`, the hosts of
+--- [`Types.AppSpec.trusted_hosts`] as [`Web.app`] keeps them: at any
+--- port, and for `"loopback"`, any name of this machine
+--- ([`Url.loopback`]). A header that is not `host[:port]` whole names none.
+--- @param hosts {string} The trusted hosts, lowercase
+--- @param value string | nil The Host header
+--- @return boolean Whether it names one of them
+function Request.trusts_host(hosts: {string}, value?: string): boolean
+  local named = if value ~= nil then Request.parse_host(value) else nil end
+  if named == nil then return false end
+  for _, host in ipairs(hosts) do
+    -- "loopback" is a rule, never the name itself: a Host of `loopback` could resolve anywhere.
+    if host == "loopback" then
+      if Url.loopback(named.host, true) then return true end
+    elseif host == named.host then
+      return true
+    end
+  end
+  return false
+end
+
 --- What [`Request.new`] makes.
 local class Made is Types.Request
   function header(self, name: string): string?

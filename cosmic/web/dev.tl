@@ -23,11 +23,11 @@
 --- event stream says only `.css` moved. Since such an app shows source
 --- paths and values to whoever asks, [`Web.serve`] refuses it a listener
 --- beyond the loopback, a socket file (how a proxy reaches an app) or a
---- `trusted_proxy`, and unless the app names
---- `trusted_hosts` it responds only to `localhost`, `127.0.0.1` and `[::1]`
---- (any port), so a page of another site cannot reach it by a name that
---- resolves to the loopback (DNS rebinding); the script and the stream
---- honour the same check.
+--- `trusted_proxy`, and unless the app names `trusted_hosts` it responds
+--- only to the names of this machine (`"loopback"` of
+--- [`Types.AppSpec.trusted_hosts`], any port), so a page of another site
+--- cannot reach it by a name that resolves to the loopback (DNS
+--- rebinding); the script and the stream honour the same check.
 ---
 --- The supervisor is [`Dev.supervise`], run as a program of its own,
 --- `cosmic dev.tl` with a `dev.tl` of
@@ -139,7 +139,7 @@ local DEFAULT_IGNORE <const>: {string} = {
   ".*", "*.db", "*.db-wal", "*.db-shm", "*.db-journal", "*~", "node_modules",
 }
 
-local LOCAL_HOSTS <const>: {string} = { "localhost", "127.0.0.1", "[::1]" }
+local LOCAL_HOSTS <const>: {string} = { "loopback" }
 
 --- The browser's half: a reload when the process changed, a swap of the
 --- stylesheets when the stream says css. The script itself is not inline
@@ -462,13 +462,7 @@ end
 
 --- Whether the request names a host the app responds to.
 local function host_ok(req: Types.Request): boolean
-  local req_host = req.host
-  local named = if req_host ~= nil then Request.parse_host(req_host) else nil end
-  if named == nil then return false end
-  for _, host in ipairs(req.app.spec.trusted_hosts or {}) do
-    if host == named.host then return true end
-  end
-  return false
+  return Request.trusts_host(req.app.spec.trusted_hosts or {}, req.host)
 end
 
 --- The middleware of development mode: the script, its event stream, and

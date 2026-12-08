@@ -459,3 +459,17 @@ local function test_secure_is_https_or_http_to_this_machine()
     assert(not secure(text, true), text)
   end
 end
+
+local function test_loopback_reads_a_host_with_or_without_brackets()
+  for _, host in ipairs({ "127.0.0.1", "127.9.9.9", "::1", "[::1]", "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]",
+      "::ffff:7f00:1" }) do
+    assert(Url.loopback(host) and Url.loopback(host, true), host)
+  end
+  for _, host in ipairs({ "localhost", "LOCALHOST.", "app.localhost" }) do
+    assert(not Url.loopback(host) and Url.loopback(host, true), host)
+  end
+  for _, host in ipairs({ "[localhost]", "[127.0.0.1]", "[::2]", "10.0.0.1", "localhost.example", "127.0.0.1.example",
+      "127.1", "0177.0.0.1", "" }) do
+    assert(not Url.loopback(host, true), host)
+  end
+end

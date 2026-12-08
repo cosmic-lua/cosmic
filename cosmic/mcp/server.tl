@@ -1970,11 +1970,6 @@ local function names(accept: string?, want: string): boolean
   return false
 end
 
---- Whether `host` is this machine's loopback, where a resource may be http.
-local function loopback(host: string): boolean
-  return host == "localhost" or host == "127.0.0.1" or host == "::1" or host == "[::1]"
-end
-
 --- What a resource server publishes beside its endpoint: where its metadata is, and the metadata.
 local record Protected
   oauth: McpServer.OAuth
@@ -1989,7 +1984,7 @@ end
 local function protected(oauth: McpServer.OAuth, path: string): Protected
   local parts, why = Url.parse(oauth.resource)
   if parts == nil then error("mcp: handler: oauth.resource: " .. tostring(why), 4) end
-  if not (parts.scheme == "https" or (parts.scheme == "http" and loopback(parts.host))) then
+  if not Url.secure(parts, true) then
     error("mcp: handler: oauth.resource must be https (http only for loopback)", 4)
   end
   if parts.query ~= nil or parts.fragment ~= nil or parts.userinfo ~= nil then
@@ -2221,11 +2216,9 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
         "on a loopback host")
   end
   local origins = parsed.all["--origin"]
-  for _, each in ipairs(origins or {}) do
-    if Origin.normalize(each) == nil then
-      return nil, Failure.new("--origin " .. Json.quote(each) .. " is not an http or https origin, scheme://host[:port]")
-    end
-  end
+  -- Level 0 raises at pcall, so the message carries no position: the handler refuses the same entries in the same words.
+  local listed, why = pcall(Origin.set, origins, "--origin", { level = 0 })
+  if not listed then return nil, Failure.new(tostring(why)) end
   return { address = address, spec = { authorize = authorize, origins = origins, path = parsed.values["--path"] } }
 end
 
