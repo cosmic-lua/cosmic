@@ -7,9 +7,12 @@
 --- length, among many narrowed places (checked, and declared in the guard after it). A chain of tests over every tag of a union, and a test of every tag joined by `or`, are held to four times the
 --- members costing about the square of four (16 times) and not its cube, since each test reads what the one before
 --- left.
+--- The narrowed places and the run of calls between changes of state are held to the count of facts the flow walks
+--- ([`lang.flow`]'s `visits`), which no load moves, and to a loose time ratio beside it.
 --- The guards of [`lang.relation`] are in [`lang.relation_speed_test`]; this module does not time it apart.
 local Check = require("lang.check")
 local Declarations = require("lang.declarations")
+local Flow = require("lang.flow")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
@@ -214,6 +217,41 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
 }
 
+--- How many facts the flow walks ([`Flow.visits`]) take to check `p`: a count, the same on any machine.
+local function visits(p: Prepared): integer
+  local before = Flow.visits()
+  check(p)
+  return Flow.visits() - before
+end
+
+--- The most times the facts walked may grow for four times the places. A linear check walks about four to six times
+--- as many (5.0 for the narrowed places, 4.3 for the calls, the levels' merges adding a log); a walk of every fact at
+--- each narrowing or call makes it about 14 (14.25 and 14.0 when tried, 2026-12-08). The limit tells linear from
+--- quadratic, not from a log or a small power more.
+local VISITS_LIMIT <const> = 8
+
+--- The most times the time may grow, on top of the count: a loose bound that catches a cost no walk of the facts
+--- counts. The linear check takes 4.2 to 6.5 times on the release core, under load too (6.3 and 6.5 on shared runners,
+--- which failed the 6 this was), and 6.1 to 7.4 times on the checked core.
+local LOOSE_LIMIT <const> = if sanitized then 14 else 12 end
+
+--- Holds `form` to four times the input walking at most [`VISITS_LIMIT`] times the facts and costing at most
+--- [`LOOSE_LIMIT`] times the time.
+local function hold_walks(what: string, form: function(n: integer): string)
+  local small = prepare(form(5))
+  local large = prepare(form(20))
+  local few, many = visits(small), visits(large)
+  assert(visits(small) == few and visits(large) == many, what .. ": the count of facts walked is the same each run")
+  assert(few > 0 and many <= few * VISITS_LIMIT, ("%s walked %d facts against %d, %.2f times, over %d"):format(what,
+    many, few, many / few, VISITS_LIMIT))
+  local ok, why = Speed.within(function()
+    check(small)
+  end, function()
+    check(large)
+  end, LOOSE_LIMIT)
+  assert(ok, what .. " " .. why)
+end
+
 --- Holds each of `names` to four times the input costing about four times the time.
 local function hold(names: {string})
   for _, name in ipairs(names) do
@@ -280,33 +318,15 @@ end
 local function test_four_times_the_narrowed_places_costs_about_four_times_the_time()
   -- A narrowing that copied every fact the state holds, and a join that walked the facts of both edges, made this the
   -- square: 200 places against 800 cost 5.6 to 9 times on the release core (2026-11-27 and 28), and 4.2 to 4.6 times
-  -- since a narrowing shares the facts before it and a join walks the edge with fewer. The limit is the one of the
-  -- state-changing run of calls below, for the same reason.
-  local form = assert(FORMS["a chain of tests that narrows many places"])
-  local small = prepare(form(5))
-  local large = prepare(form(20))
-  local ok, why = Speed.within(function()
-    check(small)
-  end, function()
-    check(large)
-  end, if sanitized then 10 else 6 end)
-  assert(ok, "four times the narrowed places " .. why)
+  -- since a narrowing shares the facts before it and a join walks the edge with fewer. The count of facts walked tells
+  -- the two apart on a loaded machine too, where the time alone did not.
+  hold_walks("four times the narrowed places", assert(FORMS["a chain of tests that narrows many places"]))
 end
 
 local function test_four_times_the_calls_costs_about_four_times_the_time_where_the_state_changes_between_them()
   -- Each call forgets the facts of lengths that the test before it gave, so the state is another one at each, and the
   -- narrowed places are held beside. The facts of lengths are kept apart from the others: a walk of all the facts at each
-  -- call costs about eight times for four times the calls, the limit lies between that and the four of a linear check
-  -- (4.3 times on the release core). The checked core's linear check costs 6.1 to 7.4 times (CI's checked shards,
-  -- 2026-11-22 to 25: 371739 us against 56612, 613789 against 82588), about 1.6 times the release core's ratio, so its
-  -- limit is 10: the walk's eight, scaled so, would be about 13.
-  local form = assert(FORMS["a run of calls where the state changes between them and many places are narrowed"])
-  local small = prepare(form(5))
-  local large = prepare(form(20))
-  local ok, why = Speed.within(function()
-    check(small)
-  end, function()
-    check(large)
-  end, if sanitized then 10 else 6 end)
-  assert(ok, "four times the input " .. why)
+  -- call is the product of the calls and the narrowed places, which the count of facts walked shows.
+  hold_walks("four times the input",
+    assert(FORMS["a run of calls where the state changes between them and many places are narrowed"]))
 end
