@@ -8,6 +8,9 @@
 ---
 --- - `sandbox`: this host can run a worker under a policy;
 --- - `landlock` or `landlock:N`: Landlock, of ABI version N or later;
+--- - `seccomp`: this host can hold a child to a seccomp filter
+---   (`spawn`'s `promises`) with no more of the sandbox, which `sandbox`
+---   asks for whole;
 --- - `userns`: the kernel's settings allow a user namespace;
 --- - `nest`: a sandboxed process may build a sandbox of its own: `userns`
 ---   and, for a root, the capabilities to map the user its child runs as;
@@ -30,6 +33,12 @@
 ---   installed in the zig cache, or a COSMIC_ZIG under it, where workers
 ---   are sandboxed. A seeded boot takes a release core and installs none;
 --- - `root`: the run's user is root;
+--- - `cpu:<feature>[+<feature>...]`: the processor has every feature named,
+---   each as [`cosmic.sys`]'s `cpu_features` lists it (`avx512_vnni`,
+---   `xcr0_zmm`, `asimd`). No CI leg can promise one, since the hosts a
+---   leg runs on differ, so a test module does not require it (the tree
+---   checks refuse a name no leg promises); a C function does ([`build.c_functions`]'s `prerequisites`), to be held to
+---   entering its body where the processor has it;
 --- - `unix_socket`: this host permits creation of a Unix stream socket;
 --- - `loopback`: this host permits loopback sockets, a TCP listener and
 ---   a UDP socket bound to 127.0.0.1. A module that declares loopback
@@ -123,6 +132,7 @@ local shapes: {string:Shape} = {
   loopback = { class = "host", argument = false, optional = false },
   sandbox = { class = "platform", argument = false, optional = false },
   landlock = { class = "platform", argument = true, optional = true },
+  seccomp = { class = "platform", argument = false, optional = false },
   userns = { class = "platform", argument = false, optional = false },
   nest = { class = "platform", argument = false, optional = false },
   own_proc = { class = "platform", argument = false, optional = false },
@@ -134,6 +144,7 @@ local shapes: {string:Shape} = {
   all_cores = { class = "host", argument = false, optional = false },
   pinned_zig = { class = "host", argument = false, optional = false },
   root = { class = "host", argument = false, optional = false },
+  cpu = { class = "host", argument = true, optional = false },
   path = { class = "host", argument = true, optional = false },
   program = { class = "host", argument = true, optional = false },
   env = { class = "platform", argument = true, optional = false },
@@ -159,7 +170,8 @@ table.sort(host_names.names)
 --- a `landlock:N` whose N is not a positive integer of at most four digits,
 --- a `path:` that is not absolute, a `program:` that names a path, an `os:`
 --- that is not one of `system_names`, an `env:` whose name is not a
---- variable's (letters, digits and `_`, not first a digit).
+--- variable's (letters, digits and `_`, not first a digit), a `cpu:` that
+--- is not features of lower case, digits and `_` joined by `+`.
 --- @param name a requirement as written
 --- @return its table name and argument, or nil and why it is refused
 function host_names.parse(name: string): host_names.Spec?, string
@@ -167,7 +179,7 @@ function host_names.parse(name: string): host_names.Spec?, string
   if base == nil then base, argument = name, nil end
   local entry = shapes[base]
   if entry == nil then
-    return nil, string.format("unknown requirement %q: it is one of %s, with `landlock:N`, `env:<NAME>`, `os:<name>`, `path:<absolute path>` and `program:<name>`",
+    return nil, string.format("unknown requirement %q: it is one of %s, with `landlock:N`, `env:<NAME>`, `os:<name>`, `path:<absolute path>`, `program:<name>` and `cpu:<feature>`",
       name, table.concat(host_names.names, ", "))
   end
   if argument == nil then
@@ -198,6 +210,10 @@ function host_names.parse(name: string): host_names.Spec?, string
   elseif base == "env" then
     if not argument:match("^[A-Za-z_][A-Za-z0-9_]*$") then
       return nil, string.format("%q: `env:` takes a variable's name: letters, digits and \"_\", not first a digit", name)
+    end
+  elseif base == "cpu" then
+    if argument:find("[^a-z0-9_+]") ~= nil or ("+" .. argument .. "+"):find("++", 1, true) ~= nil then
+      return nil, string.format("%q: `cpu:` takes features as `cpu_features` names them, lower case, digits and \"_\", joined by \"+\"", name)
     end
   elseif base == "program" then
     if argument == "" or argument:find("/", 1, true) ~= nil or argument:find("\0", 1, true) ~= nil then

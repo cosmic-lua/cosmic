@@ -5,8 +5,8 @@
 --- core, which starts under the basics and runs the case its args name,
 --- so a call the filter refuses shows as a case that fails, with the
 --- filter's errno.
---- Where the platform has no sandbox they are not applicable and where
---- this host has none they are skipped (`requires`); a container that
+--- Where the platform has no seccomp filter they are not applicable and
+--- where this host gives none they are skipped (`requires`); a container that
 --- already filters more than this allows skips each itself (Test.skip).
 --- The refusals of what no start could keep, which need no filter, are
 --- core/promises_refused_test.tl's.
@@ -21,11 +21,9 @@ local type raw_process = require("cosmic.internal.process")
 local type _ = require("cosmic.child")
 
 --- /proc: the child reads its own status for its filter.
--- These tests need a seccomp filter alone, which `sandbox` asks for with
--- more (core/promises_system_test.tl's TODO names the narrower requirement).
 Test.policy{
   profiles = { "proc" },
-  requires = { "sandbox" },
+  requires = { "seccomp", "proc" },
 }
 
 local process = require("cosmic.internal.process")

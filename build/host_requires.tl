@@ -13,6 +13,8 @@
 ---   [`host_requires.Context`]'s `sandbox`);
 --- - `landlock` or `landlock:N`: Landlock, of ABI version N or later
 ---   ([`confine.landlock_abi`]);
+--- - `seccomp`: a child started under `spawn`'s `promises` gets its filter
+---   ([`confine.seccomp_available`], which starts one);
 --- - `userns`: the kernel's settings allow a user namespace (a sysctl a
 ---   container or a distribution turns off). What a seccomp filter or a
 ---   security module refuses beyond them shows in `sandbox` and `own_proc`;
@@ -46,6 +48,8 @@
 ---   where it is not installed a check falls back to bin/zig, which a
 ---   sandboxed worker cannot start or let fetch;
 --- - `root`: the run's user is root;
+--- - `cpu:<feature>[+<feature>...]`: the processor has each feature
+---   ([`cosmic.sys`]'s `cpu_features`);
 --- - `unix_socket`: this host permits creation of a Unix stream socket,
 ---   without asserting permission to bind a path or connect to a peer;
 --- - `loopback`: this host permits loopback sockets, a TCP listener and
@@ -110,7 +114,8 @@ local relaunch, getuid, realpath, getenv = Proc.relaunch, sys.getuid, Fs.absolut
 local NO_ARTIFACT <const> = Proc.NO_ARTIFACT
 local sandbox_platform, may_map_ids = confine.sandbox_platform, confine.may_map_ids
 local own_proc_given, landlock_abi = confine.own_proc_given, confine.landlock_abi
-local unix_socket_available = confine.unix_socket_available
+local unix_socket_available, seccomp_available = confine.unix_socket_available, confine.seccomp_available
+local cpu_features = sys.cpu_features
 local loopback_available = confine.loopback_available
 local hex_sha256 = digest.hex_sha256
 local system_paths = confine.system_paths
@@ -185,6 +190,12 @@ local record host_requires
     unix_socket?: function(): boolean, string
     --- A stand-in for the loopback probe; nil asks the host.
     loopback?: function(): boolean, string
+    --- A stand-in for the seccomp probe ([`confine.seccomp_available`]);
+    --- nil asks the host.
+    seccomp?: function(): boolean, string
+    --- A stand-in for the processor's features ([`cosmic.sys`]'s
+    --- `cpu_features`), which `cpu:` reads; nil asks the processor.
+    cpu_features?: function(): {string}
     --- Whether this run's workers run sandboxed, each with a loopback of
     --- its own in its own network namespace: then `loopback` is present
     --- (`worker`) without probing this process's namespace, which a
@@ -561,6 +572,12 @@ local table_of: {string:Entry} = {
       end
       return present("abi=" .. tostring(abi))
     end },
+  seccomp = { platform_has = linux,
+    probe = function(_: string, host: host_requires.Host): Found
+      local ok, why = (host.context.seccomp or seccomp_available)()
+      if not ok then return absent("no seccomp filter: " .. why) end
+      return present("filter")
+    end },
   userns = { platform_has = linux,
     probe = function(_: string, host: host_requires.Host): Found return userns_allowed(host) end },
   nest = { platform_has = linux,
@@ -637,6 +654,19 @@ local table_of: {string:Entry} = {
       local key, why = ask()
       if key == nil then return absent(why) end
       return present(key)
+    end },
+  cpu = {
+    probe = function(argument: string, host: host_requires.Host): Found
+      local has: mut {string:boolean} = {}
+      for _, feature in ipairs((host.context.cpu_features or cpu_features)()) do
+        has[feature] = true
+      end
+      local lacks: mut {string} = {}
+      for feature in (argument .. "+"):gmatch("([^+]*)%+") do
+        if has[feature] ~= true then lacks[#lacks + 1] = feature end
+      end
+      if #lacks > 0 then return absent("this processor lacks " .. table.concat(lacks, ", ")) end
+      return present(argument)
     end },
   root = {
     probe = function(_: string, _: host_requires.Host): Found

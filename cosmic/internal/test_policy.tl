@@ -68,7 +68,7 @@ local record test_policy
     --- start itself again: [`Proc.relaunch`]), `root`, `unix_socket` (Unix stream
     --- socket creation), `loopback` (a TCP listener and a UDP socket bound
     --- to 127.0.0.1), `path:<absolute path>` and
-    --- `program:<name>`, the Linux-class `sandbox`, `landlock:N`, `userns`,
+    --- `program:<name>`, the Linux-class `sandbox`, `seccomp`, `landlock:N`, `userns`,
     --- `nest`, `own_proc` and `proc`, and `os:linux` or `os:darwin` for
     --- tests that mean nothing on another system. The runner asks the host
     --- once, before any worker starts, and a module whose requirement is

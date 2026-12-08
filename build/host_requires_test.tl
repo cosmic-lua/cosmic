@@ -142,6 +142,7 @@ local function test_every_name_parses()
     if name == "program" then text = "program:sh" end
     if name == "os" then text = "os:linux" end
     if name == "env" then text = "env:COSMIC_FIXTURE_ROOT" end
+    if name == "cpu" then text = "cpu:avx2" end
     local spec, why = host_names.parse(text)
     assert(spec ~= nil, why)
     assert(spec.base == name)
@@ -150,6 +151,7 @@ local function test_every_name_parses()
   assert(spec.base == "landlock" and spec.argument == "3")
   assert(assert(host_names.parse("landlock")).argument == "")
   assert(assert(host_names.parse("path:/a:b")).argument == "/a:b", "a colon in a path stays in it")
+  assert(assert(host_names.parse("cpu:avx_vnni+xcr0_ymm")).argument == "avx_vnni+xcr0_ymm")
 end
 
 --- Each way a name is wrong is refused with a message naming its rule.
@@ -186,6 +188,14 @@ local function test_a_bad_name_is_refused_naming_the_rule()
     { name = "sandbox:1", says = "takes no argument" },
     { name = "proc:", says = "takes no argument" },
     { name = "root:yes", says = "takes no argument" },
+    { name = "seccomp:2", says = "takes no argument" },
+    { name = "cpu", says = "needs an argument" },
+    { name = "cpu:", says = "joined by" },
+    { name = "cpu:AVX2", says = "joined by" },
+    { name = "cpu:avx2+", says = "joined by" },
+    { name = "cpu:+avx2", says = "joined by" },
+    { name = "cpu:avx2++aes", says = "joined by" },
+    { name = "cpu:avx-2", says = "joined by" },
   }
   for _, case in ipairs(cases) do
     local spec, why = host_names.parse(case.name)
@@ -211,10 +221,11 @@ end
 --- host may lack.
 local function test_classes()
   for _, name in ipairs({ "sandbox", "landlock", "landlock:2", "userns", "nest", "own_proc", "proc",
-      "portable", "relaunch", "checked", "env:HOME" }) do
+      "portable", "relaunch", "checked", "seccomp", "env:HOME" }) do
     assert(host_names.class(name) == "platform", name)
   end
-  for _, name in ipairs({ "root", "path:/etc", "program:sh", "all_cores", "pinned_zig", "loopback", "unix_socket" }) do
+  for _, name in ipairs({ "root", "path:/etc", "program:sh", "all_cores", "pinned_zig", "loopback", "unix_socket",
+      "cpu:avx2" }) do
     assert(host_names.class(name) == "host", name)
   end
 end
@@ -450,6 +461,49 @@ local function test_relaunch_follows_proc_relaunch()
     return nil, Failure.system(sys.ENOENT)
   end
   Test.raises(function() ask(host_requires.new({ relaunch = lost }), "relaunch") end, "cannot start again")
+end
+
+--- `seccomp` follows its probe on Linux, present or skipped with the
+--- probe's reason, and is n/a elsewhere with no probe asked.
+local function test_seccomp_follows_its_probe()
+  local asked = 0
+  local function given(ok: boolean): function(): boolean, string
+    return function(): boolean, string
+      asked = asked + 1
+      return ok, if ok then "" else "Invalid argument" end
+    end
+  end
+  local present = ask(host_requires.new({ seccomp = given(true) }), "seccomp")
+  local absent = ask(host_requires.new({ seccomp = given(false) }), "seccomp")
+  if assert(sys.uname()).sysname == "Linux" then
+    assert(present.kind == "present" and present.key == "filter", present.kind)
+    assert(absent.kind == "skipped" and absent.why == "no seccomp filter: Invalid argument", absent.why)
+    assert(asked == 2)
+  else
+    assert(present.kind == "na" and absent.kind == "na" and asked == 0)
+  end
+  assert(ask(host_requires.new({ linux = false, seccomp = given(true) }), "seccomp").kind == "na")
+end
+
+--- The real seccomp probe answers, present or absent with a reason, and
+--- never raises: it starts no program, so a worker needs no grant for it.
+local function test_the_seccomp_probe_answers_without_raising()
+  local ok, why = confine.seccomp_available()
+  assert(ok == (why == ""), why)
+end
+
+--- `cpu:` is present where the processor has every feature it names,
+--- keyed by them, and skipped naming each it lacks.
+local function test_cpu_names_every_feature_it_needs()
+  local function features(): {string} return { "avx2", "avx_vnni", "xcr0_ymm" } end
+  local host = host_requires.new({ cpu_features = features })
+  local both = ask(host, "cpu:avx_vnni+xcr0_ymm")
+  assert(both.kind == "present" and both.key == "avx_vnni+xcr0_ymm", both.kind)
+  local lacking = ask(host, "cpu:avx512_vnni+avx2+xcr0_zmm")
+  assert(lacking.kind == "skipped" and lacking.why == "this processor lacks avx512_vnni, xcr0_zmm", lacking.why)
+  -- This processor answers for itself: a feature it lists is present.
+  local first = sys.cpu_features()[1]
+  if first ~= nil then assert(ask(host_requires.new(), "cpu:" .. first).kind == "present") end
 end
 
 --- The settings `userns` reads, standing in for the host's.

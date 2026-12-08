@@ -318,7 +318,12 @@ local function promise_findings(root: string): {string}
   if fixtures == nil then return { "tree checks: " .. fixtures_trouble } end
   if unguarded == nil then return { "tree checks: " .. unguarded_trouble } end
   for key, name in pairs(c_functions.prerequisites()) do
-    declared["C function " .. key] = { name } -- checked: view_written
+    -- No leg can promise a feature of the processor: the hosts a leg runs
+    -- on differ, so a host that has it is held to it, and one that lacks it
+    -- is not.
+    if name:sub(1, 4) ~= "cpu:" then
+      declared["C function " .. key] = { name } -- checked: view_written
+    end
   end
   local legs, legs_trouble = tree_build.legs(root)
   if legs == nil then return { "tree checks: " .. legs_trouble } end

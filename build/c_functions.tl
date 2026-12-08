@@ -64,9 +64,6 @@ local init_only <const> =
 local maps_ids <const> =
   "runs only in a sandboxed child that made a user namespace: where unshare is refused it is never entered, though on a " ..
   "host that lets unshare(CLONE_NEWUSER) through and refuses the uid_map write (AppArmor's restriction) it is"
-local vnni_only <const> =
-  "runs only on a CPU with that encoding of VNNI, which not every x86_64 host has (an aarch64 core builds neither); " ..
-  "cosmic/vector_storage_test.tl's kernel comparison enters each a host has"
 
 --- The C functions no test can enter, by [`key_of`], and why.
 local exempt: {string: string} = {
@@ -101,12 +98,6 @@ local exempt: {string: string} = {
   ["core/sandbox_root.c:make_mirrored"] = sandbox_only,
   ["core/syscalls.c:cosmic_mountinfo_local_flock"] = "a release core calls it only for a file on NFS, which no " ..
     "test's host has; the checked core's testing table reaches it (`mountinfo_local_flock`), and its run enters it",
-  -- TODO: once build/host_names.tl names a CPU feature a module can require
-  -- (`avx512_vnni`, `avx_vnni`), move these two to `prerequisites`, so that
-  -- a host which has the feature is held to entering the kernel; today
-  -- the host that has it only reports the exemption as entered.
-  ["core/vector.c:dot_i8_avx512_vnni"] = vnni_only,
-  ["core/vector.c:dot_i8_avx_vnni"] = vnni_only,
   ["core/store.c:die_unreadable"] = "the store's own database cannot be read, and the process ends",
   ["core/vfs.c:vfs_delete"] = forwarded,
   ["core/vfs.c:vfs_access"] = forwarded,
@@ -158,11 +149,17 @@ local prerequisites: {string: string} = {
   ["core/sandbox_rules.c:plan_limit"] = "path:/proc/thread-self/children",
   ["core/sandbox_rules.c:thread_count"] = "path:/proc/thread-self/children",
   ["core/sandbox_rules.c:unaccounted_descriptor"] = "path:/proc/thread-self/children",
+  -- What core/vector.c's has_avx512_vnni and has_avx_vnni ask before they
+  -- choose each kernel, which cosmic/vector_storage_test.tl's kernel
+  -- comparison then enters; an aarch64 core builds neither.
+  ["core/vector.c:dot_i8_avx512_vnni"] = "cpu:avx512_vnni+avx512f+avx512vl+xcr0_zmm",
+  ["core/vector.c:dot_i8_avx_vnni"] = "cpu:avx_vnni+xcr0_ymm",
 }
 
 --- Each function's required host name, copied so a caller cannot change
 --- the obligations [`tally`] holds. The runner probes them before workers
---- start, and the whole-tree check requires a CI leg to promise each.
+--- start, and the whole-tree check requires a CI leg to promise each but
+--- a `cpu:` name, which no leg can promise ([`build.host_names`]).
 function c_functions.prerequisites(): mut {string: string}
   local out: mut {string: string} = {}
   for key, name in pairs(prerequisites) do
