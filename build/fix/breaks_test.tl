@@ -44,6 +44,30 @@ local function test_a_block_of_two_statements_is_opened()
   lays("do a() b() end\n", "do\n  a()\n  b()\nend\n")
 end
 
+--- A line a marker holds gets no break: the marker holds the findings of that line, which a break could move away
+--- from it, so a block written there stays on it, a `for` loop too, and so do the statements that share it.
+local function test_a_line_a_marker_holds_is_not_broken()
+  keeps("for i = 1, 10 do print(i) end -- checked: map_field\n")
+  keeps("local ok = pcall(function() f(x) end) -- checked: map_field\n")
+  keeps("a = 1 b = 2 -- checked: map_field\n")
+  -- A block that spans lines is kept where a piece shares a held line, and opened where none does.
+  keeps("if x then a()\nelse b() end -- checked: map_field\n")
+  keeps("do if x then a() end -- checked: map_field\n  b() end\n")
+  lays("if x then a() -- checked: map_field\nelse\n  b()\nend\n",
+    "if x then a() -- checked: map_field\nelse\n  b()\nend\n")
+  -- A held line beside one that is not: the other is still opened.
+  lays("for i = 1, 2 do f(i) end -- checked: map_field\nfor i = 1, 2 do g(i) end\n",
+    "for i = 1, 2 do f(i) end -- checked: map_field\nfor i = 1, 2 do\n  g(i)\nend\n")
+  -- A marker of several stages holds its line too.
+  keeps("a = 1 b = 2 -- declared: float_key -- checked: map_field\n")
+  -- A marker on a line of its own holds the line below it.
+  keeps("-- checked: map_field\nfor i = 1, 10 do print(i) end\n")
+  -- A comment that is no marker leaves the rules as they are.
+  lays("for i = 1, 10 do print(i) end -- why\n", "for i = 1, 10 do\n  print(i)\nend -- why\n")
+  lays("for i = 1, 10 do print(i) end -- checked: a sentence\n",
+    "for i = 1, 10 do\n  print(i)\nend -- checked: a sentence\n")
+end
+
 --- A `for` loop is always opened: its body begins a line of its own, however short it is.
 local function test_a_for_loop_is_always_opened()
   lays("for i = 1, 10 do print(i) end\n", "for i = 1, 10 do\n  print(i)\nend\n")
