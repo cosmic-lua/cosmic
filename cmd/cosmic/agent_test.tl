@@ -476,6 +476,11 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope", 1, true) ~= nil)
   assert(cli({ "sessions", "--json" }, KEYED, {}).err:find("sessions: no such option: --json", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)
+  for _, given in ipairs({ "", "localhost", "0.0.0.0 " }) do
+    local bound = cli({ "serve", "--bind", given }, KEYED, {})
+    assert(bound.code == Flags.REFUSED and bound.err:find("serve: --bind takes a numeric address", 1, true) ~= nil,
+      bound.err)
+  end
   assert(cli({ "ask", "--chek", "x" }, KEYED, {}).code == Flags.REFUSED)
   local effort = cli({ "ask", "--effort", "huge", "x" }, KEYED, {})
   assert(effort.err:find("ask: --effort takes low, medium, high, xhigh or max, not huge", 1, true) ~= nil, effort.err)
