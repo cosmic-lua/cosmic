@@ -80,7 +80,7 @@ local function test_the_file_calls_answer_as_their_commands(tmp: string)
     end
     assert(keys == distinct, shown .. " uniq: " .. tostring(keys) .. " keys, " .. tostring(distinct) .. " lines")
     -- sed s/needle/X/g, line by line, the end as it was.
-    local _ = assert(Shell.sed(path, needle, "X", true))
+    local _ = assert(Shell.sed(path, needle, "X", { syntax = "plain" }))
     local after = assert(Fs.read(path))
     -- GNU sed ends a last line that had no newline with none, as Shell.sed does.
     assert(after == case.sed, shown .. " sed " .. needle)

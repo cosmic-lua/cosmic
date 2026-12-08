@@ -12,9 +12,9 @@
 ---
 --- Each call does what its command does in the common case, after GNU
 --- coreutils, grep, sed and findutils, but takes Lua patterns
---- ([`string.find`]), not regular expressions (but for [`Shell.grep`]'s
---- `syntax = "regex"`), and no flags past those its options name. A
---- call that reads or writes a file returns nil and
+--- ([`string.find`]), not regular expressions (but where [`Shell.grep`]
+--- or [`Shell.sed`] is given `syntax = "regex"`), and no flags past
+--- those its options name. A call that reads or writes a file returns nil and
 --- a [`cosmic.failure`] where that fails; what it is given in a wrong
 --- shape (a malformed pattern, a table to bind) is a failure too, so a
 --- caller tells the user rather than ending.
@@ -38,8 +38,8 @@ local record Shell
   --- A row of what [`Shell.sqlite`] returns: each column by its name, NULL as [`Json.null`].
   type Row = {string: Json.Value}
 
-  --- How [`Shell.grep`] reads its pattern: `"lua"`, a Lua pattern ([`string.find`]); `"plain"`, text as it is, as
-  --- `grep -F` does; `"regex"`, a regular expression of [`cosmic.regex`], as `grep -E` does.
+  --- How [`Shell.grep`] and [`Shell.sed`] read a pattern: `"lua"`, a Lua pattern ([`string.find`]); `"plain"`, text
+  --- as it is, as `grep -F` does; `"regex"`, a regular expression of [`cosmic.regex`], as `grep -E` does.
   enum Syntax
     "lua"
     "plain"
@@ -52,6 +52,14 @@ local record Shell
     syntax?: Shell.Syntax
     --- How many lines before and after each hit it gives too, as `grep -C` does; none where not given.
     context?: integer
+  end
+
+  --- What [`Shell.sed`] takes past its file, pattern and replacement.
+  record SedOptions
+    --- How the pattern is read; `"lua"` where not given. It says how the replacement is read too: `%1` names a
+    --- capture for `"lua"`, `$1` a group for `"regex"` (as a [`cosmic.regex`] replacement does), and `"plain"` takes
+    --- it as it is.
+    syntax?: Shell.Syntax
   end
 
   --- A line [`Shell.grep`] found.
@@ -204,30 +212,50 @@ function Shell.grep(pattern: string, paths: {string}, options?: Shell.GrepOption
   return out
 end
 
---- Replaces every match of `pattern` (a Lua pattern, or plain text where
---- `plain`) in the file `path` with `replacement` (where `%1` is a
---- capture, unless `plain`), as `sed -i 's/.../.../g'` does, line by
---- line: `^` and `$` hold at each line's ends, a match spans no newline,
---- and a `\r` before a newline stays. How many it replaced; a file with
---- none is not written.
-function Shell.sed(path: string, pattern: string, replacement: string, plain?: boolean): (integer) | (nil, Failure)
+--- Replaces every match of `pattern` in the file `path` with `replacement`, as `sed -i 's/.../.../g'` does, line by
+--- line: `^` and `$` hold at each line's ends, a match spans no newline, and a `\r` before a newline stays. The
+--- pattern is a Lua pattern (`%1` in the replacement is a capture), or as `options.syntax` says: plain text, both
+--- pattern and replacement, or a regular expression of [`cosmic.regex`] (`$1` in the replacement is a group, as
+--- `sed -E` takes `\1`). How many it replaced; a file with none is not written. A malformed pattern is a failure, and
+--- so is a malformed replacement: at once for a regular expression, where a line matches for a Lua pattern.
+---
+---     local count = assert(Shell.sed("a.tl", "(%a+) = 1", "%1 = 2"))
+---     local renamed = assert(Shell.sed("a.tl", "\\bold_name\\b", "new_name", { syntax = "regex" }))
+function Shell.sed(path: string, pattern: string, replacement: string, options?: Shell.SedOptions): (integer) | (nil, Failure)
+  local syntax: Shell.Syntax = "lua"
+  if options ~= nil then syntax = options.syntax or "lua" end
+  local compiled: Regex.Pattern? = nil
+  if syntax == "regex" then
+    local made, why = Regex.compile(pattern)
+    if made == nil then return nil, Failure.new(pattern .. ": " .. tostring(why)) end
+    -- The template is read before any match: a malformed one fails here, on an empty text.
+    local read, trouble = pcall(function() made:replace("", replacement) end)
+    if not read then return nil, Failure.new(pattern .. ": " .. tostring(trouble)) end
+    compiled = made
+  end
   local text, why = Fs.read(path)
   if text == nil then return nil, why end
-  local find = if plain == true then (pattern:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) else pattern end
-  local put = if plain == true then (replacement:gsub("%%", "%%%%")) else replacement end
+  local plain = syntax == "plain"
+  local find = if plain then (pattern:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) else pattern end
+  local put = if plain then (replacement:gsub("%%", "%%%%")) else replacement end
   local out: mut {string} = {}
   local count = 0
-  -- A malformed pattern raises in gsub: one guard a file.
+  -- A malformed pattern or replacement raises in gsub or replace: one guard a file.
   local ok, trouble = pcall(function()
     for _, line in ipairs(Shell.split(text)) do
       local held = bare(line)
       local cr = if #held < #line then "\r" else "" end
-      local changed, n = held:gsub(find, put)
+      local changed, n: string, integer
+      if compiled ~= nil then
+        changed, n = compiled:replace(held, replacement)
+      else
+        changed, n = held:gsub(find, put)
+      end
       out[#out + 1] = changed .. cr
       count = count + n
     end
   end)
-  if not ok then return nil, Failure.new(tostring(trouble)) end
+  if not ok then return nil, Failure.new(pattern .. ": " .. tostring(trouble)) end
   if count > 0 then
     local ends = if text:sub(-1) == "\n" then "\n" else "" end
     local wrote, write_why = Fs.write(path, table.concat(out, "\n") .. ends)

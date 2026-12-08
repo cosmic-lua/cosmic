@@ -44,6 +44,34 @@ local function test_the_file_calls_do_as_their_commands_do(tmp: string)
   assert(assert(Fs.read(tmp .. "/d/sub/b.tl")) == "-- TODO two\r\nend")
 end
 
+--- Shell.sed reads its pattern and replacement as options.syntax says: Lua, plain text or a regular expression.
+local function test_sed_takes_a_syntax(tmp: string)
+  local path = tmp .. "/s.txt"
+  assert(Fs.write(path, "a.b = 1\nold_name oldname\r\n"))
+  assert(assert(Shell.sed(path, "a.b", "%1", { syntax = "plain" })) == 1)
+  assert(assert(Fs.read(path)) == "%1 = 1\nold_name oldname\r\n")
+  assert(assert(Shell.sed(path, "\\bold(\\w*)\\b", "new$1", { syntax = "regex" })) == 2)
+  assert(assert(Fs.read(path)) == "%1 = 1\nnew_name newname\r\n")
+  assert(assert(Shell.sed(path, "^%%1", "x", { syntax = "lua" })) == 1)
+  assert(assert(Fs.read(path)) == "x = 1\nnew_name newname\r\n")
+  local bad, bad_why = Shell.sed(path, "(a", "x", { syntax = "regex" })
+  assert(bad == nil and tostring(bad_why) ~= "", "a malformed regular expression is a failure")
+  local template, template_why = Shell.sed(path, "x", "$9", { syntax = "regex" })
+  assert(template == nil and tostring(template_why):find("x: ", 1, true) ~= nil, tostring(template_why))
+  assert(assert(Fs.read(path)) == "x = 1\nnew_name newname\r\n", "a failed replace writes nothing")
+  assert(Fs.write(tmp .. "/empty.txt", ""))
+  local none, none_why = Shell.sed(tmp .. "/empty.txt", "x", "$9", { syntax = "regex" })
+  assert(none == nil and tostring(none_why):find("group 9", 1, true) ~= nil, tostring(none_why))
+  -- ^ and $ hold at each line's ends, a match spans no newline, and a file with no match is not written.
+  assert(Fs.write(path, "ab\r\nba\n"))
+  assert(assert(Shell.sed(path, "a$", "${0}!", { syntax = "regex" })) == 1)
+  assert(assert(Fs.read(path)) == "ab\r\nba!\n")
+  assert(assert(Shell.sed(path, "^(b)", "${1}x", { syntax = "regex" })) == 1)
+  assert(assert(Fs.read(path)) == "ab\r\nbxa!\n")
+  assert(assert(Shell.sed(path, "b\\s+b", "-", { syntax = "regex" })) == 0)
+  assert(assert(Fs.read(path)) == "ab\r\nbxa!\n")
+end
+
 --- A missing file, a malformed pattern and a value that cannot be bound are failures the caller reads.
 local function test_failures_are_values(tmp: string)
   local found, find_why = Shell.find(tmp .. "/nope")
