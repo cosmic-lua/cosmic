@@ -7,6 +7,7 @@
 
 local Env = require("cosmic.env")
 local Steps = require("cosmic.fake.steps")
+local sys = require("cosmic.sys")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
@@ -55,10 +56,14 @@ local cases: {string:function({string}): integer} = {
     return Steps.write("/tmp/f", "x") or Steps.cat("/tmp/f") or Steps.env_of("TMPDIR") or 0
   end,
   -- Makes the directory COSMIC_PORTABLE_CACHE names and lists it, then
-  -- names it.
+  -- names it and what is at its name unfollowed, as a launcher asks.
   ["cache-dir"] = function(_: {string}): integer
     local cache = Env.get("COSMIC_PORTABLE_CACHE") or ""
-    return Steps.mkdirs(cache) or Steps.list(cache) or Steps.print(cache) or 0
+    local function kind(): integer?
+      local st, _ = sys.lstat(cache)
+      return Steps.print(if st ~= nil then st.kind else "none" end)
+    end
+    return Steps.mkdirs(cache) or Steps.list(cache) or Steps.print(cache) or kind() or 0
   end,
 }
 

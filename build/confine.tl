@@ -775,28 +775,6 @@ end
 local UNVEIL_MAX <const> = process.UNVEIL_MAX
 confine.unveil_max = UNVEIL_MAX
 
---- Where the absolute `path` leads, with no link or `..` left in it:
---- its longest leading part that is there, resolved, then the rest as
---- named, since a directory a process is to make need not be there yet.
---- Nil for a relative path, or one no part of which resolves.
-local function led_to(path: string): string?
-  if path:sub(1, 1) ~= "/" then return nil end
-  local realpath = asked.realpath
-  local head, rest = path:gsub("/+$", ""), ""
-  while head ~= "" do
-    local real, _ = realpath(head)
-    if real ~= nil then
-      if rest == "" then return real end
-      return (if real == "/" then "" else real end) .. "/" .. rest
-    end
-    local parent, last = head:match("^(.*)/([^/]+)$")
-    if parent == nil or last == nil or last == ".." then return nil end
-    rest = if rest == "" then last else last .. "/" .. rest end
-    head = parent
-  end
-  return nil
-end
-
 --- Why a process cannot be confined: the reason, and the errno that
 --- stands for it.
 local record Unfit
@@ -1101,35 +1079,14 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
           given_environment.TMPDIR = writes[1] -- checked: map_field
         end
         -- A portable program's launcher looks for its core in the cache
-        -- COSMIC_PORTABLE_CACHE names, and makes the cache there when it
-        -- is not. The root a confined process has holds each path it was
-        -- given at the name that path resolves to, so a cache named
-        -- through a link above it -- under a test's own directory, which
-        -- is one -- is not there, and the launcher, which cannot make it
-        -- on that read-only root, ends. So the cache is named by where it
-        -- leads: the same directory, under which the core this program
-        -- runs on (`itself`) is bound, or which the launcher makes.
-        -- TODO: give a confined process each link on a path it was given
-        -- as the host has it (core/spawn.c's unveil links a name only
-        -- at its last part, where the launcher refuses a link for its
-        -- cache), and declare in `itself` the cache a launcher finds by
-        -- default, from XDG_CACHE_HOME or HOME: a default cache reached
-        -- through a link is still not there.
-        -- TODO: drop this renaming (and [`led_to`]) once core/spawn.c's
-        -- unveil gives a confined process each link on a path as the
-        -- host has it (the TODO above): only the sandbox's own tests
-        -- confine now, but one of them run where COSMIC_PORTABLE_CACHE
-        -- is named through a link still needs it.
-        local cache = (given_environment or asked.environ()).COSMIC_PORTABLE_CACHE -- checked: map_field
-        local leads = if cache ~= nil then led_to(cache) else nil end
-        if leads ~= nil and leads ~= cache then
-          local renamed: mut {string:string} = {}
-          for name, value in pairs(given_environment or asked.environ()) do
-            renamed[name] = value
-          end
-          renamed.COSMIC_PORTABLE_CACHE = leads -- checked: map_field
-          given_environment = renamed
-        end
+        -- COSMIC_PORTABLE_CACHE names, and refuses a link there: the root
+        -- a confined process has makes each link on a path it was given
+        -- where the host has it (core/spawn.c's `host_links`), so a cache
+        -- named through a link above it -- under a test's own directory,
+        -- which is one -- is the directory it is on the host. The grant
+        -- of the core in it (`itself`) names it as the launcher ran it,
+        -- through the cache it found, its default from XDG_CACHE_HOME or
+        -- HOME among them, so the links are on a path the root was given.
         local pid, trouble, errno, stage = spawn(path, argv, given_environment, start_in, stdin,
           stdout, stderr, process_group, fds, { unveil = { reads = reads, writes = writes,
             host_proc = asked.getenv(HOST_PROC) == "1" }, offline = true }, credentials, terminal)
