@@ -22,6 +22,7 @@
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Http = require("cosmic.http")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local bind = require("build.bind")
@@ -254,12 +255,11 @@ end
 --- Writes the bundle under `root` into the `ca_roots` table of the
 --- database `db` holds as `qualifier` (`"out."`, say). A tree with no
 --- bundle writes none; one whose bundle holds no certificate fails, so
---- a binary never ships trusting nothing by accident.
---- TODO: hold the tree's bundle to [`Http.check_certificate`] as
---- `cosmic refresh` holds a fetched one, refusing a root the TLS stack
---- cannot read rather than shipping one [`core/trust.c`] drops; the
---- fixtures build/roots_test.tl fills from are bytes that are no
---- certificate, and would need real ones first.
+--- a binary never ships trusting nothing by accident. A root the TLS
+--- stack cannot read ([`Http.check_certificate`]) fails it too, naming
+--- the root: [`core/trust.c`] would drop it as it loads them, so the
+--- binary would trust less than its tree says. `cosmic refresh` leaves
+--- such a root out of a fetched bundle; the tree's own holds none.
 function roots.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, string
   local path = root .. "/" .. bundle
   local exists_status, trouble = Fs.status(path)
@@ -280,6 +280,13 @@ function roots.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean
   end
   if #found == 0 then
     return false, path .. ": holds no certificate"
+  end
+  for i, one in ipairs(found) do
+    local readable, why = Http.check_certificate(one.der)
+    if not readable then
+      return false, ("%s: certificate %d (%s) is one the TLS stack cannot read: %s"):format(
+        path, i, if one.label ~= "" then one.label else "unlabelled" end, tostring(why))
+    end
   end
   return roots.put(db, qualifier, found)
 end

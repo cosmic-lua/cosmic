@@ -8,6 +8,7 @@ local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local importer = require("build.importer")
+local roots_fixture = require("build.roots_fixture")
 local work = require("build.work")
 local writer = require("build.writer")
 local Test = require("cosmic.test")
@@ -453,9 +454,11 @@ local function test_another_compiler_writes_the_whole_projection(tmp: string)
   assert(work.close(handle))
 end
 
---- A PEM block holding `bytes`, which need be no certificate.
-local function block(bytes: string): string
-  return "-----BEGIN CERTIFICATE-----\n" .. Codec.base64(bytes) .. "\n-----END CERTIFICATE-----\n"
+--- A PEM block holding the certificate of `serial`
+--- ([`roots_fixture.certificate`]).
+local function block(serial: integer): string
+  return "-----BEGIN CERTIFICATE-----\n" .. Codec.base64(roots_fixture.certificate(serial)) ..
+    "\n-----END CERTIFICATE-----\n"
 end
 
 --- A changeset revoking one certificate named by `issuer` and `serial`.
@@ -504,7 +507,7 @@ local function test_the_ca_tables_stand_or_move_with_their_files(tmp: string)
     assert(Fs.write(root .. "/lang/stdlib.d.tl", (assert(Fs.read("lang/stdlib.d.tl")))))
   end
   put(initial)
-  assert(Fs.write(root .. "/vendor/cacert/certdata.txt", block("one") .. block("two")))
+  assert(Fs.write(root .. "/vendor/cacert/certdata.txt", block(1) .. block(2)))
   assert(Fs.write(root .. "/vendor/onecrl/onecrl.json", changeset("issuer", "7")))
   local handle = assert(work.open(root))
   write_both(handle, out, whole, "writer-test", true)
@@ -524,7 +527,7 @@ local function test_the_ca_tables_stand_or_move_with_their_files(tmp: string)
   -- A change to either file comes with a pin's in the tree, which moves
   -- the signature as an edit to a module does.
   put(changed(initial, "a1", function(spec: Spec): Spec return with_body(spec, 5) end))
-  assert(Fs.write(root .. "/vendor/cacert/certdata.txt", block("one") .. block("three")))
+  assert(Fs.write(root .. "/vendor/cacert/certdata.txt", block(1) .. block(3)))
   assert(write_both(handle, out, whole, "writer-test", true) > 0, "no module came from the base")
   assert(marked(out) == 0, "a moved bundle was not parsed")
   same_bytes(out, whole, "the bundle")
