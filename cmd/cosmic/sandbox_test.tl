@@ -310,6 +310,12 @@ local function test_the_programs_end_is_the_exit_status()
   assert(late.code == 124 and late.err:find("timed out after 2 seconds", 1, true) ~= nil, late.err)
   local quiet = run({ "p" }, { result = finished(0) })
   assert(quiet.err == "", "nothing is said when the program starts")
+  -- A program ended for its relay's death exits as the SIGKILL it was, and the verb says whose it was.
+  local lost: Child.Result = { signal = 9, ok = false, timed_out = false, captured = {}, truncated = false,
+    relay_died = true }
+  local orphaned = run({ "p" }, { result = lost })
+  assert(orphaned.code == 137 and orphaned.err == "cosmic: sandbox: the network relay died, so the program was ended\n",
+    orphaned.err)
 end
 
 local function test_a_start_that_fails_exits_125_with_the_reason(tmp: string)

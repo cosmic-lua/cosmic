@@ -838,6 +838,10 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     complain("timed out after " .. plural.count(assert(request.timeout_ns) // 1000000000, "second"))
     return TIMED_OUT
   end
+  if result.relay_died == true then
+    -- The program's status is the SIGKILL that ended it; this says whose.
+    complain("the network relay died, so the program was ended")
+  end
   return Child.shell_status(result)
 end
 
