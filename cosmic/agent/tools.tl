@@ -382,7 +382,11 @@ local function ran_cosmic(context: Tools.Context, given: {string: Json.Value}, b
     if not (word is string) then return nil, Failure.new("an argument is no string") end
     if verb == "build" then return nil, Failure.new("cosmic build takes no arguments here") end
     -- A word is a name or a path in the tree, not a flag nor a path out of it.
-    local flag = #words == 1 and ((verb == "uses" and word == "--unused") or (verb == "fix" and word == "--rename"))
+    -- uses takes --json and --unused before its words, fix --rename alone.
+    local last = words[#words]!
+    local leading = #words == 1 or (verb == "uses" and (last == "--json" or last == "--unused"))
+    local flag = leading and ((verb == "uses" and (word == "--unused" or word == "--json")) or
+      (verb == "fix" and #words == 1 and word == "--rename"))
     if (not flag and word:sub(1, 1) == "-") or word:sub(1, 1) == "/" or word == ".." or word:find("^%.%./") ~= nil or
         word:find("/%.%./") ~= nil or word:find("/%.%.$") ~= nil then
       return nil, Failure.new("cosmic " .. verb .. ": " .. word .. " is no name or path in the tree")

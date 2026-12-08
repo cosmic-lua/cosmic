@@ -131,6 +131,15 @@ local function test_uses_lists_a_projects_links_to_the_standard_library(tmp: str
   end
   local page = docs_in(project, "cosmic.fs.read")
   assert(page:find("linked from " .. tostring(linked) .. ";", 1, true), tostring(linked) .. " links listed:\n" .. page)
+  -- With --json each place is a line of JSON: a link to a symbol, a link to a file, and code.
+  local json = cosmic(project, { "uses", "--json", "cosmic.fs.read", "greet.tl" })
+  assert(json.code == 0, json.stdout .. json.stderr)
+  assert(json.stdout == '{"anchor":"","file":"","line":3,"link":true,"module":"cosmic.fs","path":"greet.tl",' ..
+      '"symbol":"read"}\n{"anchor":"","file":"","line":9,"link":false,"module":"cosmic.fs","path":"greet.tl",' ..
+      '"symbol":"read"}\n', json.stdout)
+  -- Nothing refers to it: no line, and the exit is 1 as without --json.
+  local none = cosmic(project, { "uses", "--json", "nothing_has_this" })
+  assert(none.code == 1 and none.stdout == "", none.stdout .. none.stderr)
 end
 
 --- While another run holds the project's working database, as a `cosmic
@@ -204,4 +213,8 @@ local function test_unused_lists_the_exports_no_other_file_uses(tmp: string)
   assert(narrowed.code == 0, narrowed.stdout .. narrowed.stderr)
   assert(narrowed.stdout:find("app.run", 1, true), narrowed.stdout)
   assert(not narrowed.stdout:find("calc.add", 1, true), narrowed.stdout)
+  local json = cosmic(project, { "uses", "--json", "--unused", "app.tl" })
+  assert(json.code == 0, json.stdout .. json.stderr)
+  assert(json.stdout == '{"line":8,"module":"app","own_file":true,"path":"app.tl","symbol":"app.run","tests":false}\n' ..
+      '{"line":14,"module":"app","own_file":false,"path":"app.tl","symbol":"app.idle","tests":false}\n', json.stdout)
 end

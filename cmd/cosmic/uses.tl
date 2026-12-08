@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local UsesCommand = require("cmd.cosmic.help.uses")
 local clock = require("build.clock")
@@ -20,11 +21,21 @@ local record uses_verb
   spec: verb_spec.Spec
 end
 
+--- `object` as one line of JSON, for `--json`: each string in it as UTF-8 ([`String.as_utf8`]), so a path of other
+--- bytes is still a line.
+local function json_line(object: {string: Json.Value})
+  local text: mut {string: Json.Value} = {}
+  for key, value in pairs(object) do
+    text[key] = if value is string then String.as_utf8(value) else value end
+  end
+  log:say(Json.encode(text)!)
+end
+
 --- `cosmic uses --unused [path...]`: each exported function of the tree's own modules -- in a file under the paths,
 --- when given -- that no code outside its own file uses, tests left out ([`Doc.unused`]), as `file:line: Module.name`
 --- and where it is used: `(used nowhere)`, `(used by its own file)`, `(used by tests)` or `(used by its own file and
---- tests)`.
-local function run_unused(words: {string}): integer
+--- tests)`. With `--json` each is a line of JSON instead: `path`, `line`, `module`, `symbol`, `own_file` and `tests`.
+local function run_unused(words: {string}, json: boolean): integer
   local built, build_trouble = require("build.rebuild").here_built("uses")
   local started = Clock.monotonic_ns()
   local sources = docs.databases()
@@ -53,7 +64,12 @@ local function run_unused(words: {string}): integer
       if unused.own_file then by[#by + 1] = "its own file" end
       if unused.tests then by[#by + 1] = "tests" end
       local where = if #by == 0 then "used nowhere" else "used by " .. table.concat(by, " and ") end
-      log:say(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")")
+      if json then
+        json_line({ path = unused.file, line = unused.line, module = unused.module, symbol = unused.symbol,
+          own_file = unused.own_file, tests = unused.tests })
+      else
+        log:say(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")")
+      end
       shown = shown + 1
     end
   end
@@ -66,7 +82,10 @@ end
 --- symbol, one `file:line` per line -- only those in a file under one
 --- of the paths, when there are any -- then its summary on stderr. A link is
 --- marked `link`; the symbol may be a file instead, which only links
---- name ([`doc/writing.md`], `doc/writing.md#every-example-runs`).
+--- name ([`doc/writing.md`], `doc/writing.md#every-example-runs`). With
+--- `--json` each place is a line of JSON instead: `path`, `line`, `link`,
+--- and what it refers to, `module` and `symbol`, or a link's `file` and
+--- `anchor`.
 local function run_uses(argv: {string}): integer
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(UsesCommand.spec))
   if parsed == nil then
@@ -76,7 +95,7 @@ local function run_uses(argv: {string}): integer
   if parsed.set["--unused"] == true then
     local exit = require("build.reboot").stale_exit(argv, true)
     if exit ~= nil then return exit end
-    return run_unused(parsed.words)
+    return run_unused(parsed.words, parsed.set["--json"] == true)
   end
   local query = parsed.words[1] or ""
   if query == "" then
@@ -120,7 +139,12 @@ local function run_uses(argv: {string}): integer
       if use.link and use.module == "" then
         target = use.path .. (if use.anchor ~= "" then "#" .. use.anchor else "" end)
       end
-      log:say(use.from_file .. ":" .. tostring(use.line) .. ": " .. (if use.link then "link " else "" end) .. target)
+      if parsed.set["--json"] == true then
+        json_line({ path = use.from_file, line = use.line, link = use.link, module = use.module, symbol = use.symbol,
+          file = use.path, anchor = use.anchor })
+      else
+        log:say(use.from_file .. ":" .. tostring(use.line) .. ": " .. (if use.link then "link " else "" end) .. target)
+      end
       shown = shown + 1
     end
   end
