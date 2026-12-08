@@ -84,8 +84,10 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones.
 - `rsa`: RSA PKCS #1 v1.5 with SHA-256, from AWS-LC. not quantum-safe.
 - `x25519`: X25519 key agreement (RFC 7748), from AWS-LC. not
   quantum-safe.
-
-intended, not built: ML-DSA keys for signatures. AWS-LC has ML-DSA.
+- `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`: ML-DSA signatures (FIPS 204),
+  from AWS-LC, pure, under the empty context string. each signature
+  draws fresh random bytes. quantum-safe. [`cosmic.jose`] does not sign
+  with them: their JOSE names are still a draft.
 
 [`cosmic.jose`] and [`cosmic.webauthn`] name the same four
 signatures as JOSE and COSE do:

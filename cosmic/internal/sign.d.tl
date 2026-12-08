@@ -1,7 +1,8 @@
 -- Ed25519 signatures (RFC 8032) at the Lua boundary, as the core
 -- provides them through Monocypher, and ECDSA over P-256 (FIPS 186-5)
 -- and RSA PKCS #1 v1.5 signatures (RFC 8017) as it provides them
--- through AWS-LC.
+-- through AWS-LC, and ML-DSA signatures (FIPS 204) as AWS-LC provides
+-- them.
 --- @kind binding
 
 local record sign
@@ -54,6 +55,20 @@ local record sign
   -- Whether signature is the RSASSA-PSS signature rsa_pss makes of message
   -- under the DER RSAPublicKey, its salt 32 bytes; false as rsa_verify is.
   rsa_pss_verify: function(public: string, message: string, signature: string): boolean
+  -- The raw ML-DSA public key (1312, 1952 or 2592 bytes) that a
+  -- 32-byte seed expands to at level (44, 65 or 87). Raises on another
+  -- level or a seed of another length.
+  mldsa_public: function(level: integer, seed: string): string
+  -- The ML-DSA signature (2420, 3309 or 4627 bytes) of message at level
+  -- under the key a 32-byte seed expands to, in the pure mode with
+  -- context (empty when nil, at most 255 bytes) and hedged by fresh
+  -- random bytes. Raises as mldsa_public does, and on a longer context.
+  mldsa: function(level: integer, seed: string, message: string, context?: string): string
+  -- Whether signature is one of message under the raw public key at
+  -- level with context (empty when nil); false for any key or signature
+  -- of the wrong size or shape. Raises on another level or a context of
+  -- more than 255 bytes.
+  mldsa_verify: function(level: integer, public: string, message: string, signature: string, context?: string): boolean
 end
 
 return sign

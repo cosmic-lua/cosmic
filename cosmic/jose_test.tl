@@ -301,6 +301,12 @@ local function test_an_x25519_key_signs_no_token_and_is_published_as_no_jwk()
   Test.raises(function() Jose.jwk(key.public) end, "jose: an X25519 key signs nothing")
 end
 
+local function test_an_ml_dsa_key_signs_no_token_and_is_published_as_no_jwk()
+  local key = Key.generate("ml-dsa-65")
+  Test.raises(function() Jose.sign(key, { sub = "ada" }) end, "jose: an ml-dsa-65 key has no JWS algorithm here")
+  Test.raises(function() Jose.jwk(key.public) end, "jose: an ml-dsa-65 key has no JWS algorithm here")
+end
+
 --- Benches. A JWT signed and verified with P-256 and with Ed25519.
 local function sample_claims(): {string: Json.Value}
   return { iss = "https://id.example.com", sub = "ada", aud = "my-app", exp = Clock.now_ns() // 1000000000 + 3600 }
