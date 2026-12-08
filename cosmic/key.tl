@@ -13,7 +13,8 @@
 --- - "rsa": RSA PKCS #1 v1.5 with SHA-256 (RFC 8017), which JOSE calls
 ---   RS256 and X.509 sha256WithRSAEncryption, for a peer that takes RSA
 ---   alone. It is much slower than the others: prefer P-256 where the
----   peer takes it.
+---   peer takes it. The same key signs and checks RSASSA-PSS, which JOSE
+---   calls PS256, through [`Secret.sign_pss`] and [`Public.verify_pss`].
 --- - "x25519": X25519 (RFC 7748), which signs nothing: two parties
 ---   [`Secret.agree`] on a secret from each one's key and the other's
 ---   public key.
@@ -125,6 +126,19 @@ local class Public
     return false
   end
 
+  --- Whether `signature` is the RSASSA-PSS signature of `message` that
+  --- [`Secret.sign_pss`] makes: SHA-256, MGF1 over SHA-256 and a salt of
+  --- 32 bytes (RFC 8017 section 8.1), the form JWS PS256 takes (RFC 7518
+  --- section 3.5). A salt of any other length is refused. False for any
+  --- key but RSA, and as [`Public.verify`] answers for RSA; nothing
+  --- raises.
+  ---
+  ---     local ok = key.public:verify_pss("message", key:sign_pss("message"))
+  function verify_pss(self, message: string, signature: string): boolean
+    if self.alg ~= "rsa" then return false end
+    return raw_sign.rsa_pss_verify(self.bytes, message, signature)
+  end
+
   --- The members of its JSON Web Key (RFC 7517) that RFC 7638 takes a
   --- thumbprint over, base64url: `crv`, `kty` and `x` for Ed25519 and
   --- X25519 (RFC 8037); `crv`, `kty`, `x` and `y` for P-256; `e`, `kty`
@@ -211,6 +225,19 @@ local class Secret
     if self.alg == "p256" then return raw_sign.p256(self.secret, message) end
     if self.alg == "rsa" then return raw_sign.rsa(self.secret, message) end
     error("key: an X25519 key signs nothing: it agrees on a secret with another", 2)
+  end
+
+  --- The RSASSA-PSS signature of `message` (RFC 8017 section 8.1):
+  --- SHA-256, MGF1 over SHA-256 and a 32-byte salt drawn anew each time,
+  --- as many bytes as the modulus; [`Public.verify_pss`] checks it. JWS
+  --- calls it PS256. Raises for any key but RSA.
+  ---
+  ---     local signature = key:sign_pss("message")
+  function sign_pss(self, message: string): string
+    if self.alg ~= "rsa" then
+      error(("key: only an RSA key signs RSASSA-PSS, not %s"):format(self.alg), 2)
+    end
+    return raw_sign.rsa_pss(self.secret, message)
   end
 
   --- The 32-byte secret this X25519 key and `peer`, the other party's

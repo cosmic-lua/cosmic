@@ -87,11 +87,13 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones.
 
 intended, not built: ML-DSA keys for signatures. AWS-LC has ML-DSA.
 
-[`cosmic.jose`] and [`cosmic.webauthn`] name the same three
+[`cosmic.jose`] and [`cosmic.webauthn`] name the same four
 signatures as JOSE and COSE do:
 
 - `ES256` (COSE -7) is ECDSA over P-256.
 - `RS256` (COSE -257) is RSA PKCS #1 v1.5.
+- `PS256` (COSE -37) is RSASSA-PSS with SHA-256 and a 32-byte salt. A
+  JWK must name it: an RSA key that names no `alg` checks RS256 alone.
 - `EdDSA` (COSE -8) is Ed25519.
 
 [`cosmic.acme`] signs its requests, and the certificate signing request

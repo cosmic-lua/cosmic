@@ -1,9 +1,10 @@
 --- JSON Web Keys, signatures and tokens: the keys a server publishes
 --- (RFC 7517), the compact signatures made with them (RFC 7515) and the
 --- tokens those sign (RFC 7519), as an OpenID Connect provider's ID token
---- is one. Three algorithms are here, each over [`cosmic.key`]: ES256
+--- is one. Four algorithms are here, each over [`cosmic.key`]: ES256
 --- (ECDSA over P-256 with SHA-256), RS256 (RSA PKCS #1 v1.5 with
---- SHA-256) and EdDSA over Ed25519 (RFC 8037).
+--- SHA-256), PS256 (RSASSA-PSS with SHA-256) and EdDSA over Ed25519
+--- (RFC 8037). An RSA key signs RS256 unless its JWK names PS256.
 ---
 ---     local keys = assert(Jose.keys(jwks))
 ---     local claims = assert(Jose.verify_jwt(token, keys, {
@@ -40,6 +41,8 @@ local record Jose
     "ES256"
     --- RSASSA-PKCS1-v1_5 with SHA-256.
     "RS256"
+    --- RSASSA-PSS with SHA-256, MGF1 over SHA-256 and a 32-byte salt.
+    "PS256"
     --- Ed25519.
     "EdDSA"
   end
@@ -77,7 +80,7 @@ local record Jose
 
   --- What [`Jose.verify`] takes.
   record VerifyOptions
-    --- The algorithms to take: all three by default.
+    --- The algorithms to take: all four by default.
     algs?: {Alg}
   end
 
@@ -105,7 +108,7 @@ local record Jose
     issuer: string
     --- An audience `aud` must hold.
     audience: string
-    --- The algorithms to take: all three by default.
+    --- The algorithms to take: all four by default.
     algs?: {Alg}
     --- The time in seconds since the epoch: the clock's by default.
     now?: integer
@@ -120,16 +123,13 @@ local record Jose
   end
 end
 
--- TODO: take PS256 once cosmic.key verifies RSASSA-PSS, which some
--- providers sign ID tokens with when asked.
-
 --- The algorithm of [`cosmic.key`] of a key of the JOSE algorithm `alg`.
 local function key_alg(alg: Jose.Alg): Key.Alg
-  return if alg == "ES256" then "p256" elseif alg == "RS256" then "rsa" else "ed25519" end
+  return if alg == "ES256" then "p256" elseif alg == "RS256" or alg == "PS256" then "rsa" else "ed25519" end
 end
 
 --- The algorithms taken where the caller names none.
-local ALL: {Jose.Alg} = { "ES256", "RS256", "EdDSA" }
+local ALL: {Jose.Alg} = { "ES256", "RS256", "PS256", "EdDSA" }
 
 --- The longest token taken, in bytes: far past any ID token, and short
 --- enough that a token sent to waste time is refused before it is read.
@@ -153,7 +153,7 @@ end
 
 --- Whether `name` is an algorithm this module knows.
 local function known(name: string): boolean
-  return name == "ES256" or name == "RS256" or name == "EdDSA"
+  return name == "ES256" or name == "RS256" or name == "PS256" or name == "EdDSA"
 end
 
 -- Jose.key, its failure in words.
@@ -203,6 +203,9 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
     end
   end
   local named = text(jwk, "alg")
+  -- An RSA key signs either padding; its JWK says which, RS256 when it
+  -- names none.
+  if named == "PS256" and alg == "RS256" then alg = "PS256" end
   if named ~= nil and named ~= alg then
     return nil, ("jose: a %s key cannot sign with %s"):format(kty, named)
   end
@@ -299,6 +302,7 @@ end
 
 --- Whether `signature` is one of `message` under `key`.
 local function checks(key: Jose.Jwk, message: string, signature: string): boolean
+  if key.alg == "PS256" then return key.public:verify_pss(message, signature) end
   return key.public:verify(message, signature)
 end
 
@@ -480,8 +484,9 @@ end
 
 --- The compact JWS of `payload` under `key`, with a header of the key's
 --- `alg` (ES256, RS256 or EdDSA) and the members of `header` (`kid` and
---- `typ`, say). Raises on an X25519 key, and on a payload or a header
---- that is not JSON.
+--- `typ`, say). An RSA key signs PS256 where `header` names that `alg`.
+--- Raises on an X25519 key, on another `alg` than the key's, and on a
+--- payload or a header that is not JSON.
 ---
 ---     local key = Key.generate("p256")
 ---     local token = Jose.sign(key, { iss = "https://example.com", sub = "ada" }, { kid = "2026-11" })
@@ -490,9 +495,15 @@ function Jose.sign(key: Key.Secret, payload: {string: Json.Value}, header?: {str
   for name, value in pairs(header or {}) do
     head[name] = value
   end
-  head["alg"] = jose_alg(key.alg)
+  local own = jose_alg(key.alg)
+  local named = head["alg"]
+  local pss = own == "RS256" and named == "PS256"
+  if named ~= nil and named ~= own and not pss then
+    error(("jose: a %s key signs %s, not %s"):format(key.alg, own, tostring(named)), 2)
+  end
+  head["alg"] = if pss then "PS256" else own end
   local input = Codec.base64url((assert(Json.encode(head)))) .. "." .. Codec.base64url((assert(Json.encode(payload))))
-  return input .. "." .. Codec.base64url(key:sign(input))
+  return input .. "." .. Codec.base64url(if pss then key:sign_pss(input) else key:sign(input) end)
 end
 
 return Jose

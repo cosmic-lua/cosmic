@@ -181,7 +181,7 @@ local function fuzz_a_changed_registration_is_answered_and_never_raises(): Fuzz.
         return true, ""
       end
       Fuzz.label("registered")
-      if got.alg ~= -7 and got.alg ~= -8 and got.alg ~= -257 then
+      if got.alg ~= -7 and got.alg ~= -8 and got.alg ~= -257 and got.alg ~= -37 then
         return false, "registered an algorithm not taken: " .. tostring(got.alg)
       end
       if got.user_handle ~= HANDLE or #got.id == 0 or #got.id > 1023 then

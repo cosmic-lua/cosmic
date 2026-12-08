@@ -91,7 +91,7 @@ local function cose(key: Key): string
   else
     local n, e = rsa_parts(Sign.rsa_public(key.secret))
     entries = {
-      { Cbor.integer(1), Cbor.integer(3) }, { Cbor.integer(3), Cbor.integer(-257) },
+      { Cbor.integer(1), Cbor.integer(3) }, { Cbor.integer(3), Cbor.integer(key.alg) },
       { Cbor.integer(-1), Cbor.bytes(n) }, { Cbor.integer(-2), Cbor.bytes(e) },
     }
   end
@@ -102,6 +102,7 @@ end
 local function signed(key: Key, message: string): string
   if key.alg == -7 then return der_signature(Sign.p256(key.secret, message)) end
   if key.alg == -8 then return Sign.ed25519(key.secret, message) end
+  if key.alg == -37 then return Sign.rsa_pss(key.secret, message) end
   return Sign.rsa(key.secret, message)
 end
 
@@ -199,7 +200,7 @@ local function registered(key: Key): Webauthn.Credential
 end
 
 local function test_each_algorithm_registers_and_logs_in()
-  for _, alg in ipairs({ -7, -8, -257 }) do
+  for _, alg in ipairs({ -7, -8, -257, -37 }) do
     local key = key_new(alg)
     local credential = registered(key)
     assert(credential.alg == alg and credential.id == key.id and credential.user_handle == HANDLE)

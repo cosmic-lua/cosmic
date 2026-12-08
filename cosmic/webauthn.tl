@@ -24,7 +24,7 @@
 ---       challenge = challenge, origin = "https://example.com", rp_id = "example.com",
 ---     }))
 ---
---- A credential's public key is one of ES256, EdDSA (Ed25519) or RS256.
+--- A credential's public key is one of ES256, EdDSA (Ed25519), RS256 or PS256.
 --- No attestation is asked for, and of what an authenticator sends only
 --- `none` and a packed self-attestation are taken: an app here trusts a
 --- passkey for what it proves later, not for who made the
@@ -79,7 +79,7 @@ local record Webauthn
     id: string
     --- Its public key, as the COSE_Key (RFC 9052) the authenticator sent.
     public_key: string
-    --- The COSE algorithm: -7 (ES256), -8 (EdDSA) or -257 (RS256).
+    --- The COSE algorithm: -7 (ES256), -8 (EdDSA), -257 (RS256) or -37 (PS256).
     alg: integer
     --- The authenticator's signature counter at the last use; 0 for one
     --- that keeps none, as most passkeys are.
@@ -165,8 +165,8 @@ local record Webauthn
 end
 
 --- The COSE algorithms taken, best first, and the JOSE ones they are.
-local ALGS: {integer: Jose.Alg} = { [-8] = "EdDSA", [-7] = "ES256", [-257] = "RS256" }
-local ALG_ORDER: {integer} = { -8, -7, -257 }
+local ALGS: {integer: Jose.Alg} = { [-8] = "EdDSA", [-7] = "ES256", [-257] = "RS256", [-37] = "PS256" }
+local ALG_ORDER: {integer} = { -8, -7, -257, -37 }
 
 local TIMEOUT_MS <const> = 300000
 
@@ -430,10 +430,10 @@ local function cose_key(cose: Cbor.Item): Public?, string
       return nil, "webauthn: an EdDSA key is on Ed25519"
     end
     jwk = { kty = "OKP", crv = "Ed25519", x = Codec.base64url(x) }
-  elseif kty == 3 and alg == -257 then
+  elseif kty == 3 and (alg == -257 or alg == -37) then
     local n, e = label_bytes(cose, -1), label_bytes(cose, -2)
-    if n == nil or e == nil then return nil, "webauthn: an RS256 key has n and e" end
-    jwk = { kty = "RSA", n = Codec.base64url(n), e = Codec.base64url(e) }
+    if n == nil or e == nil then return nil, "webauthn: an RSA key has n and e" end
+    jwk = { kty = "RSA", n = Codec.base64url(n), e = Codec.base64url(e), alg = if alg == -37 then "PS256" else "RS256" end }
   else
     return nil, "webauthn: the public key's type is not its algorithm's"
   end
@@ -471,6 +471,7 @@ local function checks(key: Jose.Jwk, alg: integer, message: string, signature: s
     local raw = raw_ecdsa(signature)
     return raw ~= nil and key.public:verify(message, raw)
   end
+  if alg == -37 then return key.public:verify_pss(message, signature) end
   return key.public:verify(message, signature)
 end
 

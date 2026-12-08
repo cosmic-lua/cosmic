@@ -129,6 +129,23 @@ local function test_each_algorithm_signs_and_checks()
   end
 end
 
+--- An RSA key signs and checks RSASSA-PSS too; any other key checks no
+--- PSS signature and signs none.
+local function test_an_rsa_key_signs_and_checks_pss()
+  local rsa = Key.generate("rsa")
+  local signature = rsa:sign_pss("message")
+  assert(rsa.public:verify_pss("message", signature))
+  assert(not rsa.public:verify("message", signature), "PSS is no PKCS #1 v1.5 signature")
+  assert(not rsa.public:verify_pss("message", rsa:sign("message")), "nor the other way")
+  local others: {Key.Alg} = { "ed25519", "p256", "x25519" }
+  for _, alg in ipairs(others) do
+    local other = Key.generate(alg)
+    assert(not other.public:verify_pss("message", signature), alg)
+    local signed, why = pcall(function(): string return other:sign_pss("message") end)
+    assert(not signed and tostring(why):find("only an RSA key signs RSASSA-PSS", 1, true) ~= nil, tostring(why))
+  end
+end
+
 local function test_a_key_prints_its_algorithm_alone()
   local key = Key.generate("p256")
   assert(tostring(key) == "Key.Secret (p256)", tostring(key))
