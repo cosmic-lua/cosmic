@@ -986,11 +986,10 @@ end
 --- drops to an unprivileged user -- passes that shell to each local
 --- action it uses that takes one, since `defaults.run` does not reach a
 --- composite action's steps: its bootstrap would otherwise run as root.
---- In a job container, where an action restores as root, it names that
---- user as the action's `owner` too, where it takes one, or what the
---- action restores stays root's; a job whose actions run on the host
---- (ci.yml's platform job, whose Linux legs start their container in a
---- step) restores as the host's user already.
+--- Such a job runs no job container, where an action would restore as
+--- root what its steps then could not write: it starts its container in
+--- a step (leg-setup), as ci.yml's Linux legs and fuzz.yml do, and its
+--- actions restore on the host as that user's uid.
 local function test_a_job_passes_its_shell_to_its_actions()
   local count = 0
   for path, workflow in pairs(decoded_workflows()) do
@@ -1010,11 +1009,8 @@ local function test_a_job_passes_its_shell_to_its_actions()
             local given = param(step, "shell")
             assert(given == shell, path .. ": job " .. name .. " runs its steps with " .. tostring(shell) ..
                 ", and passes " .. dir .. " the shell " .. tostring(given))
-            if inputs["owner"] ~= nil and job.container ~= nil then
-              local owner = param(step, "owner")
-              assert(owner is string and owner ~= "", path .. ": job " .. name .. " runs its steps with " ..
-                  tostring(shell) .. ", and names " .. dir .. " no owner to hand what it restores")
-            end
+            assert(job.container == nil, path .. ": job " .. name .. " runs its steps with " .. tostring(shell) ..
+                " in a job container, where " .. dir .. " restores as root")
           end
         end
       end
@@ -1266,62 +1262,45 @@ local function test_a_leg_job_gives_its_leg_actions_one_shell_and_image()
   end
 end
 
---- A job whose steps drop to an unprivileged user (a `setpriv` default
---- shell) has one cosmic cache for them all, and none of its steps runs
---- the tree's tools as the container's root. The build directory
---- (build/paths.tl) and the launcher's cores lie under $XDG_CACHE_HOME:
---- a step that lacks the build step's value looks for the built tool in
---- another directory, and the root's launcher refuses a cache leaf the
---- user made.
-local function test_an_unprivileged_job_shares_one_cache_and_runs_its_tools_as_that_user()
+--- A job whose steps run as an unprivileged user runs them in a leg's
+--- container, through `leg-shell` (.github/scripts/leg-container.sh),
+--- never by dropping from a job container's root (`setpriv`), whose
+--- actions restore as root what its steps could not write. Each job that
+--- starts that container passes leg-setup its own shell and removes the
+--- container whatever happened: through leg-teardown, or a step of its
+--- own under always(); one left running holds the runner's next job.
+local function test_a_job_that_starts_a_leg_container_removes_it()
   local checked = 0
   for path, workflow in pairs(decoded_workflows()) do
     for job_name, job in pairs(workflow.jobs) do
+      local where = path .. " " .. job_name
       local shell = ""
       for _, defaults in ipairs(run_defaults(job, workflow)) do
         shell = defaults["shell"] or shell
       end
-      if shell:find("setpriv", 1, true) ~= nil then
-        checked = checked + 1
-        local where = path .. " " .. job_name
-        local set = 0
-        local first_tool = 0
-        for i, step in ipairs(job.steps) do
-          local what = where .. " step " .. tostring(step.name)
-          local run = step.run
-          local named = map_of(step.env)["XDG_CACHE_HOME"] ~= nil
-          local sets = false
-          if run is string then
-            local assigns = run:find("XDG_CACHE_HOME%s*=") ~= nil or run:find("export%s+XDG_CACHE_HOME") ~= nil
-            sets = assigns and run:find("GITHUB_ENV", 1, true) ~= nil
-            named = named or (assigns and not sets)
-            local padded = " " .. run
-            local tool = padded:find("[%s;&|(\"']%.*/*bin/[%a-]") ~= nil or
-              padded:find("[%s;&|(]cosmic%-driver%f[^%w_%-]") ~= nil
-            if tool then
-              if first_tool == 0 then first_tool = i end
-              assert(step.shell == nil or step.shell:find("setpriv", 1, true) ~= nil,
-                what .. " runs the tree's tools as root")
-            end
-          end
-          assert(not named, what .. " names a cache of its own")
-          local uses = step.uses
-          if uses is string and uses:find("^%./") ~= nil then
-            assert(step.shell == nil or step.shell:find("setpriv", 1, true) ~= nil,
-              what .. " runs a local action as root")
-          end
-          if sets and set == 0 then
-            set = i
-            assert(step["if"] == nil, what .. " shares the cache only under a condition")
-          end
+      assert(shell:find("setpriv", 1, true) == nil, where .. " drops to a user with setpriv: start a leg's container")
+      local started, removed = false, false
+      for _, step in ipairs(job.steps) do
+        local image = with_of(step)["image"]
+        assert(started or step.run == nil or step.shell == "sh" or shell:find("leg-shell", 1, true) == nil,
+          where .. " runs a step in its leg's container before leg-setup starts it: " .. tostring(step.name))
+        if step.uses == LEG_SETUP and image is string and image ~= "" then
+          started = true
+          assert(param(step, "shell") == shell, where .. " passes leg-setup another shell than its steps'")
         end
-        assert(set > 0, where .. " never names the cache its steps share")
-        assert(first_tool == 0 or set < first_tool,
-          where .. " names the shared cache after a step that uses the tree's tools")
+        local condition = step["if"] or ""
+        if step.uses == LEG_TEARDOWN or ((step.run or ""):find("docker rm -f cosmic-leg", 1, true) ~= nil and
+            condition:find("always()", 1, true) == 1) then
+          removed = true
+        end
+      end
+      if started then
+        checked = checked + 1
+        assert(removed, where .. " starts a leg's container and does not always remove it")
       end
     end
   end
-  assert(checked >= 1, "no job drops to an unprivileged user")
+  assert(checked >= 4, "only " .. tostring(checked) .. " jobs start a leg's container")
 end
 
 --- A job a push to a branch starts and skips still shows as a
