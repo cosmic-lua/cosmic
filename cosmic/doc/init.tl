@@ -883,6 +883,19 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
 end
 
+--- The lines of a [`Doc.brief`] answer as text to print, and a last line naming the first function's whole page
+--- (`(print(Host.docs("Fs.walk")) shows one whole)`), or nil where no line names a function: modules alone, which
+--- their page shows better. For the agent's Host.docs, whose snippet prints it.
+function Doc.listing(brief: Doc.Answer): string?
+  local first: string? = nil
+  for _, line in ipairs(brief.lines) do
+    first = line:match("^%S+ ([%w_.:]+)%(")
+    if first ~= nil then break end
+  end
+  if first == nil then return nil end
+  return table.concat(brief.lines, "\n") .. "\n(print(Host.docs(" .. Json.quote(first) .. ")) shows one whole)"
+end
+
 --- What `cosmic docs` prints for `query` (words), as text: [`Doc.answer`]'s lines joined. Nil and a [`Failure`] that
 --- says what to do where `query` holds no word, nothing is found, or a database cannot be read.
 function Doc.text(view: Doc.View, query: string): (string) | (nil, Failure)
