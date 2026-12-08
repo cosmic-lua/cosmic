@@ -2,8 +2,9 @@
 --- ci/fixtures/fixed_point_test.tl) edit a copy of the tree at: each fixture finds its line, whole, and puts its edit
 --- beside it. Those fixtures run only under the CI driver, the fixed-point one weekly, so a move or a rename of a line
 --- here would fail first in CI; ci/tree_markers_test.tl finds each in the tree on every local run instead. The lines the
---- self-rebuild fixture puts in are here too ([`Markers.edits`]), so build/tree_marker_edits_test.tl can scope each edited
---- file on every local run: an edit that uses a name its file no longer declares fails there, not on macOS in CI.
+--- self-rebuild fixture puts in are here too ([`Markers.edits`]), so build/tree_marker_edits_test.tl can type-check each
+--- edited file on every local run: an edit that uses a name its file no longer declares, or calls a function with a wrong
+--- argument, fails there, not on macOS in CI.
 local record Markers
   --- A line a fixture edits a copy of the tree at, and the file, from the tree's root, that holds it.
   record Marker
