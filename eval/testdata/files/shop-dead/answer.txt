@@ -2,4 +2,6 @@ Catalog.format
 Invoice.discount
 Invoice.line_total
 Report.by_customer
+Shipment.format
+Shipment.of
 Text.center
