@@ -422,8 +422,8 @@ end
 --- violated at <caller>: parameter <name> of <function> (<declaration>) is
 --- <kind>, declared <kinds>", so the first one fails the test that met it.
 --- A return value (which a checked compile checks at a `return` of a
---- declared list), a field written (which it does not check yet) and a
---- parameter declared elsewhere are reported only.
+--- declared list), a field written and a parameter declared elsewhere are
+--- reported only.
 ---
 --- Another kind of check fails: "n", a read whose type a test narrowed (an
 --- `if x then`, a `~= nil`, an `is`, `assert`, a type test; the checker's
@@ -738,10 +738,10 @@ local function hook(_: integer, text: string, ...: any): any...
         -- A parameter of the standard library that meets a kind its declaration refuses ends the call, at the first
         -- one: either the caller or the declaration is wrong, and both are fixed.
         --
-        -- TODO: raise for a return value of cosmic/ too, once the checked run meets none (`cosmic sql --build "SELECT *
-        -- FROM type_violations WHERE kind = 'return'"`: the reasons `T?, string` functions give as nil, cosmic/fs_test.tl
-        -- and cosmic/child_*_test.tl among them), and for a field once a checked compile checks field writes: until then
-        -- one of a kind its declaration refuses is recorded and let through.
+        -- TODO: raise for a return value and a field written of cosmic/ too, once the checked run meets none (`cosmic sql
+        -- --build "SELECT * FROM type_violations WHERE kind <> 'parameter'"`: the reasons `T?, string` functions give as
+        -- nil, cosmic/fs_test.tl and cosmic/child_*_test.tl among them): until then one of a kind its declaration refuses
+        -- is recorded and let through.
         if noted and check.kind == "p" and lua_sub(check.at, 1, #LIBRARY) == LIBRARY and met ~= nil then
           lua_error("parameter violated at " .. met.at .. ": " .. met.target .. " is " .. met.actual ..
               ", declared " .. met.declared, 0)

@@ -214,7 +214,8 @@ local record Check
     narrowed: {Narrowed}
     --- The typed boundaries the program declares, in source order ([`Check.Boundary`]): the parameters of every function
     --- whose body was checked, bar the variadic one, a `self`, one whose type is `any`, and one with no type written (a function
-    --- literal that takes its parameters' types from where it is passed), and the values a `return` of a declared list gives.
+    --- literal that takes its parameters' types from where it is passed), the values a `return` of a declared list gives,
+    --- and the fields of a record, class or interface an assignment writes.
     boundaries: {Boundary}
     --- The type of each expression that was typed, by the id of its node (empty where the check was asked not to keep them,
     --- `typed` false; kept by default): the type report the readers of the build take ([`build.driver`]). A name, a
@@ -1234,6 +1235,12 @@ local function inits_module(ctx: Ctx, s: Ast.Assign, target: Ast.Field): boolean
   return true
 end
 
+--- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
+local function literal_kind(e: Ast.Exp): boolean
+  local k = e.kind
+  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
+end
+
 --- The place `target` writes, reporting what may not be written. It is the `at`th target of the statement `s`, which `removes`
 --- if it is the only one and gives it a literal nil. A write to an array that is no append, or is one in a statement that runs `runs_code`, is left in `pending`.
 local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: integer, removes: boolean, runs_code: boolean,
@@ -1264,7 +1271,13 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
               ": " .. show(ctx, field.type) .. "` in " .. quoted(Types.decl_name(base.decl)) end) ..
             ", or make a new " .. quoted(Types.decl_name(base.decl)), { show(ctx, base) })
       end
-      return put_in(ctx, base, field.type), false
+      local want = put_in(ctx, base, field.type)
+      local value = s.values[at]
+      if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
+        ctx.boundaries[target.id] = { id = s.id, role = "field", name = Types.decl_name(base.decl) .. "." .. target.name,
+          param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
+      end
+      return want, false
     end
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
@@ -1577,12 +1590,6 @@ local function list_fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolea
     end
   end
   return true
-end
-
---- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
-local function literal_kind(e: Ast.Exp): boolean
-  local k = e.kind
-  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
 end
 
 --- Lists the values of the `return` `s` a checked run checks ([`Check.Boundary`]), each against `wants`, what its position

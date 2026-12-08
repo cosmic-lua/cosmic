@@ -5,7 +5,7 @@ local importer = require("build.importer")
 -- The strings the keys of compiled rows, shared compiles and verdicts are made of, for a tool, and the checked variants.
 local function test_a_compile_is_keyed_by_the_tool_and_whether_it_wraps_facts()
   assert(GrammarMode.tool("a") == "a340d8fb401ad242f252858c92a6f1f4cb8242e94eb13d192dd79abc5fbb0f31")
-  assert(GrammarMode.tool("a", true) == "a2bdc4c9e2e6ea826bf8f73f8346521fc7f6002feb46eae564a0493dc5f292bb")
+  assert(GrammarMode.tool("a", true) == "e9f576d3ee1bfcee23a2ddffd2c8c03d4b943034aaac4bb6239a7fcd9d550a01")
   local kinds: mut {string: string} = {}
   local count = 0
   for _, tool in ipairs({ "a", "b" }) do
