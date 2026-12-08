@@ -124,7 +124,7 @@ local record Driver
     globals: {Source}
     --- Called with the globals the sources declared, to take away the ones the host withholds and add the ones it
     --- provides.
-    adjust: (function(globals: {string: Scopes.Global}))?
+    adjust: (function(globals: mut {string: Scopes.Global}))?
     --- The modules that are bindings of C, whose types the checker does not read: a type name of one is `invalid`.
     external: {string}
     --- The names of the language's own modules ([`Declarations.Program.library`]); none where not given.
@@ -276,7 +276,7 @@ local record Driver
   stubs: function(texts: {string: string}): Provider
 
   --- The globals the `sources` declare, `adjust`ed: what a scope builder is given for a module.
-  globals: function(sources: {Source}, adjust: (function(globals: {string: Scopes.Global}))?): {string: Scopes.Global}
+  globals: function(sources: {Source}, adjust: (function(globals: mut {string: Scopes.Global}))?): {string: Scopes.Global}
 
   --- A source as a build reads it, and no more: its text lexed and parsed ([`build.source_parse`]).
   type Parsed = SourceParse.Parsed
@@ -304,7 +304,7 @@ local read_source = SourceParse.read
 -- serves every reader, so none may write to its syntax what another build would read differently.
 local global_read = SourceParse.remembered
 
-function Driver.globals(sources: {Driver.Source}, adjust: (function(globals: {string: Scopes.Global}))?):
+function Driver.globals(sources: {Driver.Source}, adjust: (function(globals: mut {string: Scopes.Global}))?):
     {string: Scopes.Global}
   local out: mut {string: Scopes.Global} = {}
   for _, source in ipairs(sources) do

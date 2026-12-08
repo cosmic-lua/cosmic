@@ -11,9 +11,10 @@
 --- ([`reboot.boot_command`] says with what) and
 --- re-enters the original argv on the tool that boot wrote, unless
 --- `COSMIC_AUTO_BOOT=0` says to refuse instead ([`reboot.auto_boot`]).
---- A Teal rebuild whose compile fails after the compiler's own modules
---- moved is taken for a core change too: the stale tool's compiler cannot
---- be trusted to compile what the tree's now means
+--- A Teal rebuild whose compile fails after the compiler's own modules,
+--- or the checker and the rules it holds a tree to, moved is taken for a
+--- core change too: the stale tool's compiler cannot be trusted to
+--- compile what the tree's now means
 --- ([`reboot.rebuild_failed`]).
 ---
 --- A boot the tool starts for one of those reasons is of the cores it
@@ -406,6 +407,16 @@ function reboot.compiler_moved(tool: string?, wanted: string?): boolean
   return tool ~= nil and wanted ~= nil and tool ~= wanted
 end
 
+--- Whether the code that reads and checks the tree ([`code_identity.coded`]: the checker, the readers and the rules they
+--- hold a tree to, build.positions among them) is not the one the running tool carries: the tree's, as staged and parsed
+--- in `handle`, against the binary's. A stale tool refuses with its own, older rules, so a refusal by it may be one the
+--- tree's code no longer makes: a boot, which compiles with the tree's, says. False where the tree's cannot be named yet.
+local function reads_moved(handle: work.Handle): boolean
+  local code_identity = require("build.code_identity")
+  local tree_code, _ = code_identity.coded_of("", handle.db)
+  return tree_code ~= nil and tree_code ~= code_identity.coded("")
+end
+
 --- The web assets a rebuilt tool carries: those of `db`, the running
 --- binary's database, else, for a binary from before the table that has
 --- none, those of the vendored trees under `root` (a project's tree has
@@ -494,7 +505,7 @@ end
 --- Rebuilds the tool from the tree and replaces this process with it,
 --- running `argv` again. Returns only when it cannot, saying why, and
 --- whether the failure was a compile that failed while the tree's
---- compiler differs from this tool's ([`reboot.compiler_moved`]), which
+--- compiler, or the code that reads and checks ([`reads_moved`]), differs from this tool's, which
 --- only a boot can mend ([`reboot.rebuild_failed`]). A `settle` is never
 --- that: a boot it would start is refused by the `marker` it runs under,
 --- and the rebuild it follows made the compiler this tool's. It takes `handle`, open and staged, and closes
@@ -590,8 +601,8 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
       local found, _ = identity.compiler_identity(handle.db)
       learned.compiler = found
     end
-    return not_built(handle, compile_trouble),
-      reboot.compiler_moved(Store.meta("compiler"), learned.compiler)
+    local moved = reboot.compiler_moved(Store.meta("compiler"), learned.compiler) or reads_moved(handle)
+    return not_built(handle, compile_trouble), moved
   end
   -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
   -- unless it refused only tests and test support, which the tool carries none of ([`refusals.tests_only`]).
@@ -599,8 +610,10 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   if refusals.tests_only(breaches, result.refusal_roots) then
     log:complain(refusals.text(breaches, result.refusal_roots or {}) .. "\n" .. refusals.written_without_tests())
   elseif #breaches > 0 then
+    local moved = not settle and
+      (reboot.compiler_moved(Store.meta("compiler"), learned.compiler) or reads_moved(handle))
     return not_built(handle, refusals.text(breaches, result.refusal_roots or {}),
-      "the tree did not build, so no tool is written from it"), false
+      "the tree did not build, so no tool is written from it"), moved
   end
   local layout = build_paths.resolve(handle.root)
   local database_path = layout.projection
@@ -989,8 +1002,11 @@ end
 
 --- What a Teal rebuild does once it has failed with `trouble`; `moved`
 --- is whether the failure was a compile that failed while the tree's
---- compiler differs from the tool's ([`reboot.compiler_moved`], the
---- second result of `into`). Returns the exit code, having said why.
+--- compiler differs from the tool's ([`reboot.compiler_moved`]), or while
+--- the code that reads and checks does (the rules it holds a tree to,
+--- build.positions among them, which the compiler's identity leaves to
+--- [`code_identity.coded`]): the second result of `into`. Returns the
+--- exit code, having said why.
 ---
 --- A failure while the compiler has not moved is the tree's own error,
 --- and is said as it is. When it has, the tool's checker may simply not
@@ -1021,7 +1037,7 @@ function reboot.rebuild_failed(root: string, argv: {string},
     log:complain(core_refusal())
     return 3
   end
-  log:complain("the tool cannot compile the tree and its compiler has moved; " ..
+  log:complain("the tool cannot compile the tree and its compiler or checker has moved; " ..
       "booting it instead of rebuilding")
   local booted = reboot.boot_into(root, argv, environment) -- checked: not_assignable
   -- Only a boot that failed returns: the compile failure it was to mend

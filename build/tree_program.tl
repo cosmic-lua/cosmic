@@ -29,7 +29,7 @@ local record TreeProgram
   --- The global sources of a build and what is done to the globals they declare ([`Driver.Options`]).
   record Globals
     sources: {Driver.Source}
-    adjust: function(globals: {string: Scopes.Global})
+    adjust: function(globals: mut {string: Scopes.Global})
   end
 
   --- The sources of `entries`: pairs of a path below the root and its text, or with the module and the name the
@@ -358,12 +358,7 @@ local function globals_of(prelude: string?, stdlib: string?): TreeProgram.Global
     sources[#sources + 1] = Driver.declarations(CheckerDeclarations.stdlib_module(), CheckerDeclarations.stdlib_file(), stdlib,
       {})
   end
-  return { sources = sources, adjust = function(globals: mut {string: Scopes.Global}) -- checked: view_as_mut
-    for _, name in ipairs(withheld.globals) do
-      globals[name] = nil
-    end
-    globals["_G"] = { space = "value", const = false }
-  end }
+  return { sources = sources, adjust = withheld.adjust }
 end
 
 function TreeProgram.globals(prelude: string?, stdlib: string?): TreeProgram.Globals

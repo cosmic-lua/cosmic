@@ -7,6 +7,7 @@ build/removed_fix.tl
 build/seed.tl
 build/source_parse.tl
 build/test_names.tl
+build/withheld.tl
 cosmic/clock.tl
 cosmic/codec.tl
 cosmic/env.tl
