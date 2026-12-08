@@ -108,19 +108,17 @@ function App.new(spec: Types.AppSpec): Types.App
       error("web: hubs holds only what has a close method", 2)
     end
   end
-  local trusted: mut {string:boolean}? = nil
+  local trusted: {string}? = nil
   local trusted_hosts = spec.trusted_hosts
   if trusted_hosts ~= nil then
-    local seen: mut {string:boolean} = {}
-    trusted = seen
     local hosts: mut {string} = {}
     kept.trusted_hosts = hosts
+    trusted = hosts
     for _, host in ipairs(trusted_hosts) do
       local parsed = if type(host) == "string" then Request.parse_host(host) else nil end
       if parsed == nil or parsed.port ~= nil then
         error(("web: trusted_hosts: %q is not a host name without a port"):format(tostring(host)), 2)
       end
-      seen[parsed.host] = true
       hosts[#hosts + 1] = parsed.host
     end
   end
@@ -163,9 +161,7 @@ function App.new(spec: Types.AppSpec): Types.App
     end
     local req = Request.new(app, raw, parts)
     if trusted ~= nil then
-      local host = req.host
-      local named = if host ~= nil then Request.parse_host(host) else nil end
-      if named == nil or trusted[named.host] ~= true then
+      if not Request.trusts_host(trusted, req.host) then
         outcome = { kind = "bad_host", detail = "the host is not one this app answers to",
           handler = router.miss, mount_path = "" }
       end

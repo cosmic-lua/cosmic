@@ -302,6 +302,18 @@ local function test_trusted_hosts_answer_only_their_own()
   assert(client:get("/").status == 400, "testserver is not listed")
 end
 
+local function test_trusted_hosts_loopback_is_every_name_of_this_machine()
+  local client = Web.test_client(Web.app{ routes = { Web.get("/", hello) }, trusted_hosts = { "loopback" } })
+  for _, host in ipairs({ "localhost", "LOCALHOST.:3000", "app.localhost", "127.0.0.1", "127.8.0.1:9", "[::1]:8080",
+      "[::ffff:127.0.0.1]" }) do
+    assert(client:get("/", { headers = { host = host } }).status == 200, host)
+  end
+  -- "loopback" is a rule, not a name: a Host of `loopback` could resolve anywhere.
+  for _, host in ipairs({ "loopback", "evil.com", "localhost.evil.com", "10.0.0.1", "[::2]", "127.0.0.1.evil.com" }) do
+    assert(client:get("/", { headers = { host = host } }).status == 400, host)
+  end
+end
+
 local function test_access_log_writes_one_line_without_the_query()
   local sink, lines = recording()
   local app = Web.app{

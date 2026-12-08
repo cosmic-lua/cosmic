@@ -547,8 +547,12 @@ local record Types
     trailing_slash?: TrailingSlash
     --- Hosts the app responds to, each a name (or an IPv6 literal in
     --- brackets) without a port: an entry with a port, or that is no host,
-    --- raises when the app is made. A request for another host, at any
-    --- port, or whose Host header is not `host[:port]` whole, is a 400.
+    --- raises when the app is made. `"loopback"` is reserved: never a
+    --- host's own name, it is every name of this
+    --- machine by [`Url.loopback`]'s rule: 127/8, `[::1]`, mapped
+    --- loopback addresses, `localhost` and names under `.localhost`. A
+    --- request for another host, at any port, or whose Host header is
+    --- not `host[:port]` whole, is a 400.
     mut trusted_hosts?: {string}
     --- The peers that are the app's proxy, whose `X-Forwarded-Proto`,
     --- `X-Forwarded-Host` and `X-Forwarded-For` give the request's

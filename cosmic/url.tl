@@ -562,10 +562,26 @@ end
 function Url.secure(parts: Url.Parts, browser?: boolean): boolean
   if parts.scheme == "https" then return true end
   if parts.scheme ~= "http" then return false end
-  local host = parts.host
-  if Ip.loopback(host) then return true end
-  if browser ~= true then return false end
-  local name = (host:gsub("%.$", ""))
+  return Url.loopback(parts.host, browser)
+end
+
+--- Whether `host` names this machine, by [`Url.secure`]'s rule: a
+--- loopback address in any numeric spelling, with or without the
+--- brackets of a URL or a Host header (`[::1]`), and where `browser`,
+--- `localhost` and a name under `.localhost`. The one loopback rule of
+--- URLs and of Host-header checks.
+---
+---     assert(Url.loopback("127.0.0.2") and Url.loopback("[::ffff:127.0.0.1]"))
+---     assert(not Url.loopback("localhost") and Url.loopback("localhost", true))
+--- @param host string A host: a name, an address, or an IPv6 address in brackets
+--- @param browser boolean | nil Whether `localhost` counts
+--- @return boolean Whether it names this machine
+function Url.loopback(host: string, browser?: boolean): boolean
+  -- Brackets hold only an IPv6 address (`[127.0.0.1]` is no host).
+  local inner = host:match("^%[(.*:.*)%]$")
+  if Ip.loopback(inner or host) then return true end
+  if browser ~= true or host:find("[%[%]:]") ~= nil then return false end
+  local name = (host:lower():gsub("%.$", ""))
   return name == "localhost" or name:sub(-10) == ".localhost"
 end
 

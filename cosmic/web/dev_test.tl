@@ -313,14 +313,15 @@ end
 
 local function test_a_host_the_app_does_not_trust_is_refused()
   local app = Dev.app({ routes = routes(), sink = quiet() }, { enabled = true })
-  assert(assert(app.spec.trusted_hosts)[1] == "localhost")
+  assert(assert(app.spec.trusted_hosts)[1] == "loopback")
   Web.with_client(app, function(client: Web.TestClient)
     for _, path in ipairs({ "/", "/_web/dev.js", "/_web/dev/events", "/boom" }) do
       local res = client:get(path, local_opts(nil, "evil.example"))
       assert(res.status == 400, path .. ": " .. tostring(res.status))
       assert(not res.body:find("kaboom", 1, true) and not res.body:find("EventSource", 1, true))
     end
-    for _, host in ipairs({ "localhost:8080", "127.0.0.1:9", "[::1]:3000", "LOCALHOST" }) do
+    for _, host in ipairs({ "localhost:8080", "127.0.0.1:9", "[::1]:3000", "LOCALHOST", "127.0.0.2",
+        "[::ffff:127.0.0.1]:80", "app.localhost:3000" }) do
       assert(client:get("/_web/dev.js", local_opts(nil, host)).status == 200, host)
       assert(client:get("/", local_opts(nil, host)).body:find(TAG, 1, true), host)
     end
