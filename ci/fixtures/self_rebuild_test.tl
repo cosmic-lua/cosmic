@@ -209,7 +209,7 @@ local function place_runtime(fixture_dir: string, tree: string): string
 end
 
 -- Makes `edit` (one of ci/tree_markers.tl's, whose edited files
--- build/tree_marker_edits_test.tl scopes on every local run) to the copy of
+-- build/tree_marker_edits_test.tl type-checks on every local run) to the copy of
 -- the tree at `tree`; fails loudly where a marker line is not found, rather
 -- than leave the edit unapplied.
 local function apply_edit(tree: string, edit: TreeMarkers.Edit)
