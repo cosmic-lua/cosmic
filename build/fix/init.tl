@@ -1814,6 +1814,23 @@ local function lay_out_teal(ctx: Fix)
       end
     end
   end
+  -- A run of `--changed` lays out only the files named, but its tree checks read every file's requires and early
+  -- returns: the files not named tell them what the memo kept of their read, or each test file is parsed again.
+  local every = picked.every
+  if reads_kept and every ~= nil and plurals ~= nil then
+    local named: mut {string: boolean} = {}
+    for _, file in ipairs(files) do
+      named[file] = true
+    end
+    for _, file in ipairs(every.files) do
+      local source = if named[file] == true then nil else Fs.read(file) end
+      if source ~= nil then
+        local text = check_memo.get(assert(memo), READS, check_memo.key(read_salt, "tl", file .. "\0" .. source))
+        local held = if text ~= nil then ReadMemo.decode(text, source) else nil end
+        if held ~= nil then FixRead.take(file, source, held, {}, {}, plurals) end
+      end
+    end
+  end
   if reads_kept then
     check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0), true)
   end
@@ -2169,10 +2186,8 @@ local function check_links(ctx: Fix)
   local own = assert(ctx.standing).own
   local linked: mut {string} = {}
   local groups: {{string}} = { files, c_files, picked.checked }
-  -- TODO: in a run of `--changed`, check the links of only the files
-  -- changed and those naming a symbol of a module that changed (what
-  -- the projection's `links` rows would say, where they hold each file's
-  -- links), not of every file, lexed again without the facts a parse gives: that is some 12 s of such a run's 20.
+  -- A run of `--changed` checks every file's links, but takes the verdict of each whose text and answers are the same
+  -- from the memo ([`link_memo`]), as a run over the whole tree does.
   if picked.every ~= nil then groups = { every.files, every.c_files, every.checked } end
   for _, group in ipairs(groups) do
     for _, file in ipairs(group) do
@@ -2195,7 +2210,8 @@ local function check_links(ctx: Fix)
     -- the tree as it stands says it: a whole run's tree checks have just written it, and a narrowed run built it
     -- ([`find_unbuilt`]) unless that build failed. A narrowed run keeps the verdicts it did not ask for.
     local whole = picked.whole == true and picked.every == nil
-    local fresh = picked.every == nil and (picked.whole == true or ctx.unbuilt == nil)
+    -- A run of `--changed` is whole: its tree checks wrote the projection, and its links are every file's.
+    local fresh = picked.whole == true or (picked.every == nil and ctx.unbuilt == nil)
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
     end
