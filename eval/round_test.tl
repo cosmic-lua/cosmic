@@ -5,7 +5,6 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Round = require("eval.round")
-local Fakes = require("cosmic.fake")
 
 Test.policy{ grants = { { path = "eval/task/", letters = "r" } } }
 
@@ -224,12 +223,15 @@ local function test_an_arena_that_cannot_be_laid_is_not_solved()
   assert(assert(f.files["/out/index.txt"]):find("notes status=lay_failed", 1, true))
 end
 
---- The short commit is read through the git found on the PATH given;
---- with none, "unknown" names the round's directory.
-local function test_the_short_commit_comes_from_the_git_on_the_path(dir: string)
-  local probe = assert(Fakes.build(dir .. "/fake", Fakes.REPLY))
-  assert(Fs.mkdirs(dir .. "/bin"))
-  assert(Fakes.reply(probe, dir .. "/bin/git", { ["*"] = { stdout = "abc1234\n" } }))
-  assert(Round.short_commit("/anywhere", dir .. "/bin") == "abc1234")
-  assert(Round.short_commit("/anywhere", dir .. "/nowhere") == "unknown")
+--- The short commit is HEAD's first seven digits, read by cosmic.git
+--- with no git process; with a branch with no commit yet, "unknown" names the round's directory.
+local function test_the_short_commit_is_read_without_git(dir: string)
+  local oid = "abc1234def5678abc1234def5678abc1234def56"
+  assert(Fs.mkdirs(dir .. "/repo/.git/objects"))
+  assert(Fs.mkdirs(dir .. "/repo/.git/refs/heads"))
+  assert(Fs.write(dir .. "/repo/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/repo/.git/config", "[core]\n\trepositoryformatversion = 0\n"))
+  assert(Round.short_commit(dir .. "/repo") == "unknown")
+  assert(Fs.write(dir .. "/repo/.git/refs/heads/main", oid .. "\n"))
+  assert(Round.short_commit(dir .. "/repo") == "abc1234")
 end

@@ -17,8 +17,8 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
-local Proc = require("cosmic.proc")
 
 local record Round
   --- What the command line asked for.
@@ -333,19 +333,19 @@ function Round.execute(plan: Round.Plan, system: Round.System): integer
   return failures
 end
 
---- The System that runs commands for real.
---- The checkout's short commit: `git rev-parse --short HEAD` in `root`,
---- git found on `path` (PATH by default), "unknown" where there is none.
-function Round.short_commit(root: string, path?: string): string
-  local git, _ = Proc.find("git", path)
-  if git == nil then return "unknown" end
-  local ran, _ = Child.run({ git, "-C", root, "rev-parse", "--short", "HEAD" },
-    { stdout = "capture", stderr = "null", stdin = "null", timeout_ns = Clock.seconds(10) })
-  local sha: string? = nil
-  if ran ~= nil and ran.ok then sha = (ran.stdout or ""):match("^(%x+)\n$") end
-  return sha or "unknown"
+--- The checkout's short commit: HEAD's first seven hex digits, read by
+--- cosmic.git from the repository `root` is in (GIT_DIR and the like
+--- are not read), "unknown" where there is none or HEAD names no commit
+--- yet.
+function Round.short_commit(root: string): string
+  local repo, _ = Git.open(root, true)
+  if repo == nil then return "unknown" end
+  local head, _ = repo:head()
+  if head == nil or head == false then return "unknown" end
+  return head:sub(1, 7)
 end
 
+--- The System that runs commands for real.
 local function real_system(): Round.System
   local handles: mut {integer: Child.Handle} = {}
   local streams: mut {integer: integer} = {}
