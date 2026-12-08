@@ -239,10 +239,10 @@ static int datagram_address_of (lua_State *L, int index, struct target *out) {
 #elif defined(O_SEARCH)
 #define DIRECTORY_FLAGS (O_SEARCH | O_DIRECTORY | O_CLOEXEC)
 #else
-/* TODO: a directory that can be searched but not read fails EACCES
- * here, where a bind by its whole path would not; open it to search
- * alone once the platform has O_PATH or O_SEARCH. */
-#define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+/* Every target cosmic builds has one (Linux O_PATH, macOS O_SEARCH): a
+ * new one without would open the directory to read, which fails EACCES
+ * where a bind by its whole path would not, so it is refused here. */
+#error "a directory opened to search alone needs O_PATH or O_SEARCH"
 #endif
 
 /* Binds `fd` to `target`, or connects it there, with the process in
