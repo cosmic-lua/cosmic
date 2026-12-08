@@ -168,6 +168,17 @@ local record Sse
     max_total?: integer
     --- The most bytes of data one event may hold (65536 when nil).
     max_event_bytes?: integer
+    --- How long, in nanoseconds, the replay ring of a topic is kept once
+    --- it has no subscriber and nothing publishes to it (an hour when
+    --- nil), counted from its last publish or the leaving of its last
+    --- subscriber, whichever is later. A hub keyed by user or order would
+    --- otherwise keep a ring for each name it has seen. A client whose
+    --- `after` is older than the newest event of a dropped ring gets a
+    --- gap, whatever its topics, as the hub no longer knows which topics
+    --- that ring was for.
+    idle_ns?: integer
+    --- The monotonic clock in nanoseconds, for a test.
+    now?: function(): integer
   end
 
   --- What [`Sse.Hub.subscribe`] takes.
@@ -199,6 +210,7 @@ local DEFAULT_RETRY_MS <const> = 3000
 local DEFAULT_REPLAY <const> = 256
 local DEFAULT_QUEUE <const> = 256
 local DEFAULT_EVENT_BYTES <const> = 65536
+local DEFAULT_IDLE_NS <const> = Clock.seconds(3600)
 local LAST_EVENT_ID_BYTES <const> = 1024
 
 local HEARTBEAT <const> = ": ping\n\n"
@@ -571,6 +583,9 @@ local record Topic
   mut first: integer
   mut last: integer
   mut evicted: integer
+  --- When the topic was last published to, or left by its last
+  --- subscriber, by the hub's clock.
+  mut touched: integer
 end
 
 local record State is Sse.Hub
@@ -580,6 +595,12 @@ local record State is Sse.Hub
   max_per_topic?: integer
   max_total?: integer
   max_event_bytes: integer
+  idle_ns: integer
+  now: function(): integer
+  --- When [`sweep`] next looks for idle rings.
+  mut sweep_at: integer
+  --- The newest seq of an event in a ring [`sweep`] dropped, 0 for none.
+  mut dropped: integer
   topics: mut {string: Topic}
   mut total: integer
   mut seq: integer
@@ -594,9 +615,7 @@ end
 local function topic_of(self: State, name: string): Topic
   local topic = self.topics[name]
   if topic == nil then
-    -- TODO: drop the ring of a topic nothing has published to for a while;
-    -- a hub keyed by user or order keeps one ring per name it has seen.
-    topic = { subs = {}, ring = {}, first = 1, last = 0, evicted = 0 }
+    topic = { subs = {}, ring = {}, first = 1, last = 0, evicted = 0, touched = self.now() }
     self.topics[name] = topic
   end
   return topic
@@ -620,6 +639,29 @@ local function release(self: State, name: string)
   end
 end
 
+--- Forgets each topic that has had no subscriber and no publish for the
+--- hub's `idle_ns`, ring and all, and marks the newest event it dropped
+--- in `dropped`, which [`replayed`] holds a resume to. It looks at most
+--- twice per `idle_ns`, so a ring is kept from `idle_ns` to one and a
+--- half times it, and the work of a sweep is spread over what came
+--- between.
+local function sweep(self: State)
+  local now = self.now()
+  if now < self.sweep_at then return end
+  local half = math.max(self.idle_ns // 2, 1)
+  self.sweep_at = if now > math.maxinteger - half then math.maxinteger else now + half end
+  for name, topic in pairs(self.topics) do
+    if next(topic.subs) == nil and now - topic.touched >= self.idle_ns then
+      local newest = topic.evicted
+      if topic.last >= topic.first then
+        newest = math.max(newest, entry_at(topic, topic.last).seq)
+      end
+      self.dropped = math.max(self.dropped, newest)
+      self.topics[name] = nil
+    end
+  end
+end
+
 function State.publish(self: State, name: string, ev: Sse.Event): integer
   if not name is string then error("sse: publish takes a topic name", 2) end
   format_event(ev)
@@ -638,6 +680,7 @@ function State.publish(self: State, name: string, ev: Sse.Event): integer
   local kept: Sse.Event = { id = if ev_id ~= nil and ev_id ~= "" then ev_id else tostring(self.seq) end, event = ev.event, data = ev.data,
     retry = ev.retry, comment = ev.comment }
   local topic = topic_of(self, name)
+  topic.touched = self.now()
   if self.replay > 0 then
     topic.last = topic.last + 1
     topic.ring[topic.last] = { seq = self.seq, event = kept }
@@ -661,6 +704,8 @@ function State.publish(self: State, name: string, ev: Sse.Event): integer
     sub.detach()
   end
   release(self, name)
+  -- After the event is stored, so the topic it went to is not idle.
+  sweep(self)
   return reached
 end
 
@@ -680,7 +725,7 @@ local function replayed(self: State, names: {string}, after: string): mut {Sse.E
       end
     end
   end
-  if found == nil then return nil end
+  if found == nil or self.dropped > found then return nil end
   -- A topic that has dropped an event newer than `found` cannot replay
   -- what the client missed in it.
   for _, name in ipairs(names) do
@@ -737,6 +782,7 @@ function State.subscribe(self: State, topics: {string}, opts?: Sse.SubscribeOpti
     if type(opts.after) == "string" and opts.after ~= "" then after = opts.after end
   end
   if self.shut then return nil, Failure.new("closed") end
+  sweep(self)
   if self.max_total ~= nil and self.total >= self.max_total then return nil, Failure.new("full") end
   if self.max_per_topic ~= nil then
     for _, name in ipairs(names) do
@@ -771,7 +817,10 @@ function State.subscribe(self: State, topics: {string}, opts?: Sse.SubscribeOpti
     self.total = self.total - 1
     for _, name in ipairs(names) do
       local topic = self.topics[name]
-      if topic ~= nil then topic.subs[sub] = nil end
+      if topic ~= nil then
+        topic.subs[sub] = nil
+        if next(topic.subs) == nil then topic.touched = self.now() end
+      end
       release(self, name)
     end
   end
@@ -823,6 +872,11 @@ local function new_hub(opts?: Sse.HubOptions): Sse.Hub
   counted("max_per_topic", given.max_per_topic, 1)
   counted("max_total", given.max_total, 1)
   counted("max_event_bytes", given.max_event_bytes, 1)
+  counted("idle_ns", given.idle_ns, 1)
+  if given.now ~= nil and type(given.now) ~= "function" then
+    error("sse: now must be a function", 2)
+  end
+  local now = given.now or Clock.monotonic_ns
   local overflow = given.overflow or "close"
   if overflow ~= "close" and overflow ~= "drop_oldest" and overflow ~= "drop_newest" then
     error("sse: overflow must be \"close\", \"drop_oldest\" or \"drop_newest\"", 2)
@@ -831,6 +885,7 @@ local function new_hub(opts?: Sse.HubOptions): Sse.Hub
     replay = given.replay or DEFAULT_REPLAY, queue_size = given.queue or DEFAULT_QUEUE,
     overflow = overflow, max_per_topic = given.max_per_topic, max_total = given.max_total,
     max_event_bytes = given.max_event_bytes or DEFAULT_EVENT_BYTES,
+    idle_ns = given.idle_ns or DEFAULT_IDLE_NS, now = now, sweep_at = now(), dropped = 0,
     topics = {}, total = 0, seq = 0, shut = false,
     publish = State.publish, subscribe = State.subscribe, subscribers = State.subscribers,
     close = State.close, attach = State.attach,
