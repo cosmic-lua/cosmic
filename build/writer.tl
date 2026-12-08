@@ -937,7 +937,7 @@ local function project(handle: work.Handle,
   if not stored then
     return false, store_trouble
   end
-  local metadata = "('boot_hash', 'image_hash', 'built_from', 'compiler', 'runtime_basis', 'writer', 'stamper')"
+  local metadata = "('boot_hash', 'image_hash', 'built_from', 'compiler', 'runtime_basis', 'writer', 'stamper', 'linker')"
   local carried, meta_trouble = db:exec(
     "INSERT INTO out.meta (key, value) SELECT key, value FROM meta " ..
       "WHERE key IN " .. metadata)
@@ -1089,6 +1089,16 @@ local function running(handle: work.Handle, identities: identity.Identities,
   return Store.meta("writer") or ("boot " .. boot_hash), ""
 end
 
+--- The identity of the code that resolves links as this process runs it ([`identity.Identities`]'s `linker`), named as
+--- [`running`] names the writer, `by`: the tree's where this process runs the tree's code (`by` is the tree's writer),
+--- else the `linker` the running binary carries, or `by` itself for a binary that carries none.
+local function running_linker(identities: identity.Identities, by: string): string
+  if by == identities.writer then
+    return identities.linker
+  end
+  return Store.meta("linker") or by
+end
+
 --- An identity a projection records, as what is said names it: its
 --- first twelve characters, or "none recorded" for "", none.
 local function named(recorded: string): string
@@ -1200,7 +1210,7 @@ function writer.write_result(handle: work.Handle, out: string,
   if by == nil then
     return false, by_trouble
   end
-  local pending, pending_trouble = pending_links(handle, library, by)
+  local pending, pending_trouble = pending_links(handle, library, running_linker(identities, by))
   if pending == nil then
     return false, pending_trouble
   end

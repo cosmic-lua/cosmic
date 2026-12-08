@@ -75,6 +75,7 @@ local record identity
     runtime_basis: string
     writer: string
     stamper: string
+    linker: string
   end
 
   --- What names the lexer this process runs, which the code hashes `code_hashes` keeps are of: the image hash of the
@@ -792,6 +793,12 @@ function identity.stamper_modules(requires: function(string): {string}?, string)
   return reach({ "build.stamps" }, requires)
 end
 
+--- The modules the links' code identity holds ([`Identities.linker`]), sorted: build.link_index, which resolves the links
+--- of the docs a projection carries, and every module it requires, directly or not.
+function identity.linker_modules(requires: function(string): {string}?, string): {string}?, string
+  return reach({ "build.link_index" }, requires)
+end
+
 --- What `writer_left_out` names, for build/importer_test.tl to hold
 --- the roots' requires to.
 function identity.writer_left_out(): {string:string}
@@ -831,6 +838,18 @@ local function stamper_identity(db: Database): string?, string
     "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
 end
 
+--- The links' code identity ([`Identities.linker`]) over what the working database holds now, recorded nowhere: the code
+--- text of each of [`identity.linker_modules`] the tree holds, and the core image's hash, as [`writer_identity`] takes the
+--- writer's.
+local function linker_identity(db: Database): string?, string
+  local names, trouble = identity.linker_modules(requires_in(db))
+  if names == nil then
+    return nil, trouble
+  end
+  return hash_of(db, names,
+    "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
+end
+
 --- The runtime basis ([`Identities.runtime_basis`]) over what the working
 --- database holds now, recorded nowhere: the hash of Lua's pin and patches
 --- and the declarations the new checker types a program with.
@@ -861,6 +880,10 @@ function identity.record_identities(db: Database): identity.Identities?, string
   if stamper == nil then
     return nil, stamper_trouble
   end
+  local linker, linker_trouble = linker_identity(db)
+  if linker == nil then
+    return nil, linker_trouble
+  end
   local basis, basis_trouble = identity.runtime_basis(db)
   if basis == nil then
     return nil, basis_trouble
@@ -870,12 +893,14 @@ function identity.record_identities(db: Database): identity.Identities?, string
     runtime_basis = basis,
     writer = writer,
     stamper = stamper,
+    linker = linker,
   }
   local recorded: {MetaRow} = {
     { key = "compiler", value = identities.compiler },
     { key = "runtime_basis", value = identities.runtime_basis },
     { key = "writer", value = identities.writer },
     { key = "stamper", value = identities.stamper },
+    { key = "linker", value = identities.linker },
   }
   for _, pair in ipairs(recorded) do
     local ok, why = db:run(
