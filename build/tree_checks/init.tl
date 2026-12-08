@@ -75,6 +75,15 @@ local record tree_checks
     mends: boolean
   end
 
+  --- The lines of checks of the projection already known ([`tree_checks.run`]): those run skips, and what it tells of
+  --- each it runs.
+  record Held
+    --- The lines of each check known, by its name.
+    lines: {string: {string}}
+    --- Told the lines of each check that ran.
+    found: function(name: string, lines: {string})
+  end
+
   --- What a run of every check of the tree found.
   record Found
     --- Each finding, prefixed with the check's name.
@@ -168,16 +177,26 @@ local run_copy_bytes <const> = 256 * 1024 * 1024
 --- @param reopen where given, opens `db` and `carried` again for a copy of the process ([`build.compile_fanout`]), which
 ---   cannot use the process's own connections: the checks then run in copies, each its share, and a copy that does not
 ---   end well leaves its checks to the process. The lines are the same either way.
+--- @param held where given, the lines of checks already known, which do not run, and what is told the lines of each
+---   check that does
 function tree_checks.run(db: Build, extra?: {{string}}, carried?: Build,
                          help?: {string: string}, read?: {string: tree_checks.Plurals},
-                         reopen?: function(): Build?, Build?): {string}
+                         reopen?: function(): Build?, Build?, held?: tree_checks.Held): {string}
   local given: Given = { extra = extra, help = help, read = read }
   local by_name: mut {string: Check} = {}
   for _, check in ipairs(checks) do
     by_name[check.name] = check
   end
   local found: mut {string: {string}} = {}
-  local copies = if reopen ~= nil then fanout.copies(#checks, Proc.cpu_count(), run_copy_bytes, nil, 2) else 0 end
+  local none: {string: {string}} = {}
+  local known = if held ~= nil then held.lines else none end
+  -- The checks whose lines are not held, which alone run.
+  local due: mut {Check} = {}
+  for _, check in ipairs(checks) do
+    if known[check.name] == nil then due[#due + 1] = check end
+  end
+  local copies = if reopen ~= nil and #due > 0 then
+    fanout.copies(#due, Proc.cpu_count(), run_copy_bytes, nil, 2) else 0 end
   local dir: string? = nil
   if copies > 0 then
     local made, _ = Fs.mkdtemp("cosmic-tree-checks-")
@@ -189,8 +208,8 @@ function tree_checks.run(db: Build, extra?: {{string}}, carried?: Build,
       local on = assert(own, "the projection does not open again")
       local shown = own_docs or on
       local out: mut {{string}} = {}
-      for at = copy, #checks, copies do
-        local check = assert(checks[at], "an index within the list is a check")
+      for at = copy, #due, copies do
+        local check = assert(due[at], "an index within the list is a check")
         out[#out + 1] = { "C", check.name }
         for _, line in ipairs(check.run(on, shown, given)) do
           out[#out + 1] = { "L", check.name, line }
@@ -221,7 +240,11 @@ function tree_checks.run(db: Build, extra?: {{string}}, carried?: Build,
   local out: mut {string} = {}
   for _, name in ipairs(printed) do
     local check = assert(by_name[name], "each printed name is a check")
-    local lines = found[name] or check.run(db, carried or db, given)
+    local lines = known[name]
+    if lines == nil then
+      lines = found[name] or check.run(db, carried or db, given)
+      if held ~= nil then held.found(name, lines) end
+    end
     for _, line in ipairs(lines) do
       out[#out + 1] = name .. ": " .. line
     end
@@ -369,6 +392,46 @@ local function shown_examples(root: string, db: Build): {string}
   return lines
 end
 
+--- The kind of [`build.check_memo`] row that holds the lines of one check of the projection ([`tree_checks.run`]).
+local RUN <const> = "tree-run"
+
+--- The memo of the build directory of the tree at `root` that holds the lines of each check of the projection `db`,
+--- begun, and the salt of its keys; nil where it cannot be had, and each check then runs. A check reads the projection,
+--- the database a release binary carries of it, and `help` alone, so its lines are a function of the projection's
+--- signature (`meta`'s `projected`, which the writer writes again under no other), `help`, and the code that checks:
+--- the import closure of this module in the projection ([`check_memo.closure_salt`]) and the running core
+--- ([`tree_checks.core_digest`]), whose declarations the checks read the stdlib's against.
+local record RunMemo
+  db: Sqlite.Handle
+  salt: string
+end
+local function run_memo(root: string, db: Build, help?: {string: string}): RunMemo?
+  if help == nil then return nil end
+  local signed, _ = db:one("SELECT value FROM meta WHERE key = 'projected'")
+  local projected = if signed ~= nil then signed:as_text(1) or "" else "" end
+  if projected == "" then return nil end
+  local code, _ = check_memo.closure_salt(db, { "build.tree_checks" }, "tree run 1")
+  local core, _ = tree_checked.core_digest()
+  if code == nil or core == nil then return nil end
+  local verbs: mut {string} = {}
+  for verb in pairs(help) do
+    verbs[#verbs + 1] = verb
+  end
+  table.sort(verbs)
+  local parts: mut {string} = { code, core, projected }
+  for _, verb in ipairs(verbs) do
+    parts[#parts + 1] = verb .. "\0" .. (help[verb] or "")
+  end
+  local memo, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
+  if memo == nil then return nil end
+  local prepared, _ = check_memo.prepare(memo, RUN)
+  if not prepared then
+    local _, _ = memo:close()
+    return nil
+  end
+  return { db = memo, salt = Hash.hex_sha256(table.concat(parts, "\0")) }
+end
+
 --- Each check of the tree, over cosmic's own tree at `given.root` and its projection built afresh: what only the whole
 --- tree can answer. A finding is the tree's, not a file's. Says on stderr which part runs, and in the run's log the parts
 --- that took long.
@@ -387,14 +450,45 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     return { lines = findings, sink = sink }
   end
   local paths = build_paths.resolve(root)
-  -- Kept on disk while the checks run, for the copies that run them to open too.
-  local carried, carried_trouble = docs_checks.carried(paths.projection, paths.docs_check, true)
-  if carried == nil then
-    findings[#findings + 1] = "tree checks: " .. carried_trouble
-  end
   local help, help_trouble = help_source.texts()
   if help == nil then
     findings[#findings + 1] = "tree checks: " .. help_trouble
+  end
+  local kept = run_memo(root, db, help)
+  local run_held: tree_checks.Held? = nil
+  local all_held = false
+  if kept ~= nil then
+    local memo = kept.db
+    local lines: mut {string: {string}} = {}
+    local count = 0
+    for _, check in ipairs(checks) do
+      local text = check_memo.get(memo, RUN, check_memo.key(kept.salt, RUN, check.name))
+      if text ~= nil then
+        local said: mut {string} = {}
+        for _, fields in ipairs(check_memo.decode(text)) do
+          said[#said + 1] = fields[1] or ""
+        end
+        lines[check.name] = said
+        count = count + 1
+      end
+    end
+    all_held = count == #checks
+    run_held = { lines = lines, found = function(name: string, found: {string})
+      local rows: mut {{string}} = {}
+      for _, line in ipairs(found) do
+        rows[#rows + 1] = { line }
+      end
+      check_memo.put(memo, RUN, check_memo.key(kept.salt, RUN, name), check_memo.encode(rows))
+    end }
+  end
+  -- Kept on disk while the checks run, for the copies that run them to open too; not made where no check runs.
+  local carried: Build? = nil
+  if not all_held then
+    local made, carried_trouble = docs_checks.carried(paths.projection, paths.docs_check, true)
+    if made == nil then
+      findings[#findings + 1] = "tree checks: " .. carried_trouble
+    end
+    carried = made
   end
   tree_begin(timing, "the checks of the projection, docs and examples")
   local function reopen(): Build?, Build?
@@ -407,12 +501,17 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     return projection, shown
   end
   local ran, found = pcall(function(): {string}
-    return tree_checks.run(db, nil, carried, help, given.plurals, reopen)
+    return tree_checks.run(db, nil, carried, help, given.plurals, reopen, run_held)
   end)
   if carried ~= nil then
     local _, _ = carried:close()
   end
   local _, _ = Fs.remove(paths.docs_check)
+  if kept ~= nil then
+    -- A run that failed keeps only what it found.
+    check_memo.finish(kept.db, RUN, nil, not ran)
+    local _, _ = kept.db:close()
+  end
   if not ran then error(found, 0) end
   for _, line in ipairs(found) do
     findings[#findings + 1] = line
