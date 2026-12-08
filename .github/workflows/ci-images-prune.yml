@@ -1,0 +1,69 @@
+# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "ci-images-prune",
+
+  # Each Monday, deletes old versions of the CI images (ci/images/*) from
+  # GHCR, keeping each image's newest 20 builds, every build whose digest
+  # a file under .github/ pins, and every untagged version
+  # (ci/images_prune.tl). It runs two hours after ci-images.yml's weekly
+  # fresh build, so that build counts among the newest. A manual run
+  # prunes the same, or with `dry_run` only says what it would delete.
+  # The token can delete only where each package grants this repository
+  # Actions access with the admin role (the package's settings on
+  # GitHub); without it the listing or the first delete is refused.
+  "on": {
+    # 07:37 UTC Monday; GitHub may start a scheduled run late.
+    schedule: [
+      {cron: "37 7 * * 1"},
+    ],
+    workflow_dispatch: {
+      inputs: {
+        dry_run: {
+          description: "say which versions would be deleted, and delete nothing",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  jobs: {
+    prune: {
+      # Main's copy alone holds the write token, and main's pins are the
+      # ones kept: a manual run of another branch would run that branch's
+      # ci/ with it, and keep that branch's pins.
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main'",
+      # To list and delete the images' versions; nothing else.
+      permissions: {contents: "read", packages: "write"},
+      concurrency: {group: "ci-images-prune", "cancel-in-progress": false},
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      steps: [
+        {
+          # The whole tree, not the driver's sparse list: the pins are
+          # read from every file under .github/.
+          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "delete the images' old versions",
+          "working-directory": "ci",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            REPOSITORY: "${{ github.repository }}",
+            IMAGES: "ubuntu alpine",
+            DRY_RUN: "${{ inputs.dry_run == true }}",
+          },
+          run: "cosmic-ci image-prune",
+        },
+      ],
+    },
+  },
+}

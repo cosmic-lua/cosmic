@@ -24,8 +24,8 @@
   # summary names), not a build to start. A manual fresh run, on a branch
   # only, builds and publishes nothing: on main its publish would look
   # for the pinned tag, so it is refused there.
-  # TODO: prune old tags from GHCR, keeping every digest ci.yml has ever
-  # named, once there is a retention rule that can tell which those are.
+  # ci-images-prune.yml deletes old versions each week, keeping the
+  # newest 20 builds and every pinned one.
   "on": {
     push: {
       "branches-ignore": [
