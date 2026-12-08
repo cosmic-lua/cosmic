@@ -477,6 +477,122 @@ static int sign_rsa_pss_verify (lua_State *L) {
   return 1;
 }
 
+/* ML-DSA (FIPS 204): a key is its 32-byte seed, from which AWS-LC
+ * expands the key pair; a signature is of the message itself (pure
+ * ML-DSA) under a context string of at most 255 bytes, hedged with fresh
+ * randomness as FIPS 204 recommends. */
+enum { mldsa_seed_size = 32, mldsa_context_max = 255 };
+
+/* The NID of the ML-DSA parameter set argument `arg` names, 44, 65 or
+ * 87. Raises on another. */
+static int mldsa_nid (lua_State *L, int arg) {
+  lua_Integer level = luaL_checkinteger(L, arg);
+  if (level == 44) return NID_MLDSA44;
+  if (level == 65) return NID_MLDSA65;
+  if (level == 87) return NID_MLDSA87;
+  luaL_argerror(L, arg, "sign: ML-DSA is 44, 65 or 87");
+  return 0;
+}
+
+/* The key the seed at argument `arg` expands to under `nid`. Raises on
+ * a seed of another length. The caller frees it before any Lua call
+ * that can raise. */
+static EVP_PKEY *mldsa_import (lua_State *L, int nid, int arg) {
+  size_t size;
+  const char *seed = luaL_checklstring(L, arg, &size);
+  if (size != mldsa_seed_size) {
+    luaL_error(L, "sign: an ML-DSA seed is 32 bytes");
+  }
+  EVP_PKEY *key = EVP_PKEY_pqdsa_new_raw_private_key(nid, (const uint8_t *)seed, size);
+  if (key == NULL) {
+    raise_cleared(L, "sign: expanding an ML-DSA seed failed");
+  }
+  return key;
+}
+
+/* The largest public key and signature of any parameter set (ML-DSA-87). */
+enum { mldsa_public_max = 2592, mldsa_signature_max = 4627 };
+
+static int sign_mldsa_public (lua_State *L) {
+  int nid = mldsa_nid(L, 1);
+  EVP_PKEY *key = mldsa_import(L, nid, 2);
+  uint8_t public[mldsa_public_max];
+  size_t length = sizeof public;
+  int ok = EVP_PKEY_get_raw_public_key(key, public, &length);
+  EVP_PKEY_free(key);
+  if (!ok) {
+    raise_cleared(L, "sign: exporting an ML-DSA public key failed");
+  }
+  lua_pushlstring(L, (const char *)public, length);
+  return 1;
+}
+
+/* The context string at argument `arg`, "" when none; raises past 255
+ * bytes. */
+static const char *mldsa_context (lua_State *L, int arg, size_t *size) {
+  const char *context = luaL_optlstring(L, arg, "", size);
+  if (*size > mldsa_context_max) {
+    luaL_argerror(L, arg, "sign: an ML-DSA context is at most 255 bytes");
+  }
+  return context;
+}
+
+static int sign_mldsa (lua_State *L) {
+  int nid = mldsa_nid(L, 1);
+  size_t message_length;
+  size_t context_length;
+  const char *message = luaL_checklstring(L, 3, &message_length);
+  const char *context = mldsa_context(L, 4, &context_length);
+  EVP_PKEY *key = mldsa_import(L, nid, 2);
+  uint8_t signature[mldsa_signature_max];
+  size_t length = sizeof signature;
+  EVP_MD_CTX *md = EVP_MD_CTX_new();
+  EVP_PKEY_CTX *pctx = NULL;
+  int ok = md != NULL && EVP_DigestSignInit(md, &pctx, NULL, NULL, key) &&
+           EVP_PKEY_CTX_set1_signature_context_string(pctx, (const uint8_t *)context, context_length) &&
+           EVP_DigestSign(md, signature, &length, (const uint8_t *)message, message_length);
+  EVP_MD_CTX_free(md);
+  EVP_PKEY_free(key);
+  if (!ok) {
+    raise_cleared(L, "sign: ML-DSA signing failed");
+  }
+  lua_pushlstring(L, (const char *)signature, length);
+  return 1;
+}
+
+/* Whether argument 4 is an ML-DSA signature of argument 3 under the
+ * raw public key at argument 2 and the context at argument 5. False for
+ * a key or signature of the wrong size or form; never raises but on a
+ * parameter set or a context out of range. */
+static int sign_mldsa_verify (lua_State *L) {
+  int nid = mldsa_nid(L, 1);
+  size_t public_length;
+  size_t message_length;
+  size_t signature_length;
+  size_t context_length;
+  const char *public = luaL_checklstring(L, 2, &public_length);
+  const char *message = luaL_checklstring(L, 3, &message_length);
+  const char *signature = luaL_checklstring(L, 4, &signature_length);
+  const char *context = mldsa_context(L, 5, &context_length);
+  bool verified = false;
+  EVP_PKEY *key = public_length > mldsa_public_max
+                      ? NULL
+                      : EVP_PKEY_pqdsa_new_raw_public_key(nid, (const uint8_t *)public, public_length);
+  if (key != NULL && signature_length <= mldsa_signature_max) {
+    EVP_MD_CTX *md = EVP_MD_CTX_new();
+    EVP_PKEY_CTX *pctx = NULL;
+    verified = md != NULL && EVP_DigestVerifyInit(md, &pctx, NULL, NULL, key) &&
+               EVP_PKEY_CTX_set1_signature_context_string(pctx, (const uint8_t *)context, context_length) &&
+               EVP_DigestVerify(md, (const uint8_t *)signature, signature_length,
+                                (const uint8_t *)message, message_length) == 1;
+    EVP_MD_CTX_free(md);
+  }
+  EVP_PKEY_free(key);
+  ERR_clear_error();
+  lua_pushboolean(L, verified);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"ed25519_public", sign_ed25519_public},
   {"ed25519", sign_ed25519},
@@ -491,6 +607,9 @@ static const luaL_Reg module[] = {
   {"rsa_verify", sign_rsa_verify},
   {"rsa_pss", sign_rsa_pss},
   {"rsa_pss_verify", sign_rsa_pss_verify},
+  {"mldsa_public", sign_mldsa_public},
+  {"mldsa", sign_mldsa},
+  {"mldsa_verify", sign_mldsa_verify},
   {NULL, NULL},
 };
 

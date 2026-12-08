@@ -5,6 +5,7 @@
 
 local Codec = require("cosmic.codec")
 local Der = require("cosmic.internal.der")
+local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
 local Rand = require("cosmic.rand")
 local rsa_fixture = require("build.rsa_fixture")
@@ -117,8 +118,22 @@ P05l4cbAifQRObUT/Mszap2CHuUZ1Fm91VUWnXWhww==
 --- spells its JWK.
 local ED25519_THUMBPRINT <const> = "O5sbJHJyWbc2hSNSFbSol4xuL-idru6gnl1uQAdUWIQ"
 
+--- An ML-DSA-65 key as Python's cryptography writes it from the seed of
+--- bytes 0 to 31: PKCS #8 holding RFC 9881's seed form.
+local MLDSA65 <const> = [[
+-----BEGIN PRIVATE KEY-----
+MDQCAQAwCwYJYIZIAWUDBAMSBCKAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZ
+GhscHR4f
+-----END PRIVATE KEY-----
+]]
+
+--- The SHA-256 of [`MLDSA65`]'s SubjectPublicKeyInfo, as cryptography
+--- writes it.
+local MLDSA65_SPKI_SHA256 <const> = "b8b62131bfbe84433efb2273d7f5b87f7a22854a2cfd366fc2aead86d837c52d"
+
 local function test_each_algorithm_signs_and_checks()
-  for _, key in ipairs({ Key.generate("ed25519"), Key.generate("p256"), assert(Key.secret("rsa", rsa_fixture.FIRST)) }) do
+  for _, key in ipairs({ Key.generate("ed25519"), Key.generate("p256"), assert(Key.secret("rsa", rsa_fixture.FIRST)),
+      Key.generate("ml-dsa-44"), Key.generate("ml-dsa-65"), Key.generate("ml-dsa-87") }) do
     local signature = key:sign("message")
     assert(key.public:verify("message", signature), key.alg)
     assert(not key.public:verify("other", signature), key.alg)
@@ -332,4 +347,59 @@ local function bench_generate_ed25519(b: Bench.B)
   for _ = 1, b.n do
     local _ = Key.generate("ed25519")
   end
+end
+
+local function test_cryptographys_ml_dsa_key_reads_as_pkcs_8_and_writes_back_the_same()
+  local key = assert(Key.read(MLDSA65))
+  assert(key.alg == "ml-dsa-65" and key.secret == Codec.unhex("000102030405060708090a0b0c0d0e0f" ..
+      "101112131415161718191a1b1c1d1e1f"))
+  assert(Codec.hex(Hash.sha256(key.public:spki())) == MLDSA65_SPKI_SHA256)
+  assert(key:pem() == MLDSA65)
+  assert(#key.public.bytes == 1952 and #key:sign("message") == 3309)
+end
+
+--- The PKCS #8 PEM of an ML-DSA-65 key whose PrivateKeyInfo holds
+--- `private` and whose algorithm identifier is followed by `extra`.
+local function mldsa_pkcs8(private: string, extra?: string): string
+  local oid = Der.oid("2.16.840.1.101.3.4.3.18")
+  local algorithm = Der.sequence(oid, extra or "")
+  return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\0"), algorithm, Der.element(0x04, private)))
+end
+
+local function test_an_ml_dsa_key_of_both_seed_and_expanded_form_reads_its_seed()
+  local seed = string.rep("s", 32)
+  local both = Der.sequence(Der.element(0x04, seed), Der.element(0x04, string.rep("x", 4032)))
+  local key = assert(Key.read(mldsa_pkcs8(both)))
+  assert(key.alg == "ml-dsa-65" and key.secret == seed)
+  assert(key.public.bytes == assert(Key.secret("ml-dsa-65", seed)).public.bytes)
+end
+
+local function test_an_ml_dsa_key_with_no_seed_or_a_bad_shape_is_refused()
+  local seed = string.rep("s", 32)
+  local cases: {{string}} = {
+    { mldsa_pkcs8(Der.element(0x04, string.rep("x", 4032))), "the expanded key alone is not read" },
+    { mldsa_pkcs8(Der.element(0x80, string.rep("s", 31))), "key: an ML-DSA seed is 32 bytes" },
+    { mldsa_pkcs8(Der.element(0x80, seed) .. "\0"), "RFC 9881's ML-DSA-PrivateKey" },
+    { mldsa_pkcs8(Der.element(0x02, seed)), "RFC 9881's ML-DSA-PrivateKey" },
+    { mldsa_pkcs8(Der.element(0x80, seed), Der.NULL), "has no parameters" },
+  }
+  for i, case in ipairs(cases) do
+    local text, expected = assert(case[1]), assert(case[2])
+    local key, why = Key.read(text)
+    assert(key == nil, "refused")
+    assert(why.message:find(expected, 1, true) ~= nil, tostring(i) .. ": " .. why.message)
+  end
+end
+
+local function test_an_ml_dsa_jwk_is_akp_and_its_spki_is_rfc_9881s()
+  local key = Key.generate("ml-dsa-44")
+  local jwk = key.public:jwk()
+  assert(jwk["kty"] == "AKP" and jwk["alg"] == "ML-DSA-44")
+  assert(assert(Codec.unbase64url(assert(jwk["pub"]))) == key.public.bytes)
+  assert(#key.public:thumbprint() == 43)
+  -- SEQUENCE { SEQUENCE { OID }, BIT STRING }, with no parameters.
+  local spki = key.public:spki()
+  assert(spki:sub(1, 22) == "\x30\x82\x05\x32\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x11" ..
+      "\x03\x82\x05\x21\x00", Codec.hex(spki:sub(1, 22)))
+  assert(spki:sub(23) == key.public.bytes)
 end

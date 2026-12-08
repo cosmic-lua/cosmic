@@ -462,12 +462,15 @@ end
 --- The JOSE algorithm of a key of [`cosmic.key`]'s algorithm `alg`.
 local function jose_alg(alg: Key.Alg): Jose.Alg
   if alg == "x25519" then error("jose: an X25519 key signs nothing", 3) end
+  if alg ~= "p256" and alg ~= "rsa" and alg ~= "ed25519" then
+    error(("jose: an %s key has no JWS algorithm here: its JOSE names are a draft"):format(alg), 3)
+  end
   return if alg == "p256" then "ES256" elseif alg == "rsa" then "RS256" else "EdDSA" end
 end
 
 --- The JSON Web Key of `key`, as a provider publishes it in a key set:
 --- [`Key.Public.jwk`]'s members, with `alg`, `use` of "sig" and, when
---- given, `kid`. [`Jose.key`] reads it back. Raises on an X25519 key.
+--- given, `kid`. [`Jose.key`] reads it back. Raises on an X25519 or ML-DSA key.
 ---
 ---     local key = Key.generate("p256")
 ---     local set = { keys = Json.array({ Jose.jwk(key.public, "2026-11") }) }
@@ -485,8 +488,8 @@ end
 --- The compact JWS of `payload` under `key`, with a header of the key's
 --- `alg` (ES256, RS256 or EdDSA) and the members of `header` (`kid` and
 --- `typ`, say). An RSA key signs PS256 where `header` names that `alg`.
---- Raises on an X25519 key, on another `alg` than the key's, and on a
---- payload or a header that is not JSON.
+--- Raises on an X25519 or ML-DSA key, on another `alg` than the key's,
+--- and on a payload or a header that is not JSON.
 ---
 ---     local key = Key.generate("p256")
 ---     local token = Jose.sign(key, { iss = "https://example.com", sub = "ada" }, { kid = "2026-11" })
