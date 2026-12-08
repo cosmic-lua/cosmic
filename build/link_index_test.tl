@@ -553,6 +553,15 @@ local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: stri
   poison()
   assert(handle.db:exec("UPDATE links SET text = text || ' moved'"))
   assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for other rows was served")
+  -- A module's link that only moves lines recalls the memo, and the rows it records move with it: the kept digest is
+  -- served again, not worked out at each later call.
+  poison()
+  assert(handle.db:exec("UPDATE links SET line = line + 2"))
+  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for other rows was served")
+  local recalled = assert(link_index.pending(handle.db, root, link_index.none, "one"))
+  assert(recalled.remembered, "a line move was not recalled")
+  assert(link_index.digest(handle.db, root, link_index.none) == "poisoned",
+    "the rows a recall read were not recorded: the kept digest was not served")
   assert(work.close(handle))
 end
 
