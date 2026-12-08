@@ -298,3 +298,23 @@ local function test_a_session_silent_past_its_start_is_ended_before_the_url()
   assert(code ~= 0 and text:find("/login", 1, true) == nil, text)
   assert(text:find("serve: the session did not start: it wrote no line in 1 second; ", 1, true) ~= nil, text)
 end
+
+local function test_a_prompt_carries_its_files_to_the_session()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local files = Json.array({ "iVBORw0KGgo=" })
+    assert(command(client, { type = "prompt", text = "look", attachments = files }).status == 204)
+    local first = assert(Json.decode_object(fx.sent[1]!))
+    assert(assert(Json.encode(first["attachments"]!)) == '["iVBORw0KGgo="]', fx.sent[1])
+    -- steer takes none, and a list it must be.
+    assert(command(client, { type = "steer", text = "x", attachments = files }).status == 400)
+    assert(command(client, { type = "prompt", text = "x", attachments = "iVBORw0KGgo=" }).status == 400)
+    assert(command(client, { type = "abort", attachments = files }).status == 400)
+    assert(command(client, { type = "follow_up", text = "more", attachments = files }).status == 204)
+    -- A command past the most is refused before it is read as JSON.
+    local big = command(client, { type = "prompt", text = string.rep("x", Serve.MAX_COMMAND) })
+    assert(big.status == 413, tostring(big.status))
+    assert(#fx.sent == 2)
+  end)
+end
