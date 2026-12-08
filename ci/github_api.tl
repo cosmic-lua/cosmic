@@ -212,11 +212,14 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
     headers["User-Agent"] = user_agent
     if request.body ~= nil then headers["Expect"] = "" end
     -- A redirect (a renamed repository's 301, say) fails the call rather
-    -- than being followed: the token must not follow one.
+    -- than being followed: the token must not follow one. `classical`:
+    -- api.github.com offered no hybrid ML-KEM key exchange (2026-12-08), which a
+    -- connection takes by default (the driver ran classical TLS before
+    -- the pin took strict TLS), so without it every call fails.
     local response, trouble = Http.open(request.url, { method = request.method,
       headers = headers, body = request.body, follow = false,
       timeout_ns = request.timeout_ns or request_ns,
-      script = script() })
+      script = script(), classical = true })
     if response == nil then return nil, tostring(trouble) end
     local body, read_trouble = Stream.read_all(response)
     local on_sent = test and test.sent
@@ -230,7 +233,7 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
   local function fetch(url: string, path: string): boolean, string
     local opts: Http.DownloadOptions = { headers = { ["User-Agent"] = user_agent },
       redirect_protocols = { "https" }, max_redirects = download_redirects,
-      timeout_ns = download_ns, script = script() }
+      timeout_ns = download_ns, script = script(), classical = true }
     -- Each is read as `== true`: the pinned release's Http.download fails with false, the tree's with nil.
     local downloaded = false
     local failed: Failure? = nil

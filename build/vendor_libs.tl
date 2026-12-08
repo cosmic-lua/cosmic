@@ -239,8 +239,10 @@ function VendorLibs.fetched(bundle: VendorLibs.Bundle, cache: string, download?:
   if held ~= bundle.sha256 then
     local _, _ = Fs.remove(path)
     say("fetching " .. bundle.url)
+    -- `classical`: the bundle is held to its sha256, and GitHub's release
+    -- hosts may offer no hybrid ML-KEM key exchange.
     local ok, trouble = (download or Http.download)(bundle.url, path, { timeout_ns = 120 * 1000000000,
-      digests = { sha256 = bundle.sha256 } })
+      digests = { sha256 = bundle.sha256 }, classical = true })
     if not ok then return nil, bundle.url .. ": " .. tostring(trouble) end
   end
   local dir = cache .. "/" .. bundle.sha256
@@ -359,7 +361,8 @@ function VendorLibs.pin(root: string, manifest: string, cache: string, base?: st
   local scratch <close>, scratch_trouble = Fs.scratch(cache)
   if scratch == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
   local fetched_pin = scratch.path .. "/" .. pin_asset
-  local got, got_trouble = (download or Http.download)(from .. "/" .. pin_asset, fetched_pin, { timeout_ns = 30 * 1000000000 })
+  local got, got_trouble = (download or Http.download)(from .. "/" .. pin_asset, fetched_pin,
+    { timeout_ns = 30 * 1000000000, classical = true })
   if not got then
     return nil, "no release holds the bundles of key " .. key .. " yet: " .. from .. "/" .. pin_asset .. ": " ..
       tostring(got_trouble)

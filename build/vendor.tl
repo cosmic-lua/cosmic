@@ -215,7 +215,10 @@ function Vendor.fetch(url: string, path: string, digests: {Vendor.Digest}): stri
   for _, digest in ipairs(digests) do
     want[digest.algorithm] = digest.hex
   end
-  local ok, trouble = Http.download(url, path, { timeout_ns = Http.FOREVER, roots = "mozilla", digests = want })
+  -- `classical`: the upstream is held to its digests, and may offer no
+  -- hybrid ML-KEM key exchange.
+  local ok, trouble = Http.download(url, path, { timeout_ns = Http.FOREVER, roots = "mozilla", digests = want,
+    classical = true })
   if not ok then
     return nil, tostring(trouble)
   end
@@ -511,7 +514,8 @@ local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
   end
   local path = cache .. "/" .. pin.file
   local _, _ = Fs.remove(path)
-  local ok, trouble = Http.download(pin.feed, path, { timeout_ns = Http.FOREVER })
+  -- `classical`: a feed's host may offer no hybrid ML-KEM key exchange.
+  local ok, trouble = Http.download(pin.feed, path, { timeout_ns = Http.FOREVER, classical = true })
   if not ok then
     return 0, pin.feed .. ": " .. tostring(trouble)
   end
