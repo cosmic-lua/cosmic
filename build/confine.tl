@@ -459,8 +459,8 @@ end
 function confine.userns_available(): boolean, string
   local null, null_why = asked.open("/dev/null", sys.O_RDWR)
   if null == nil then error("the user namespace probe: /dev/null: " .. null_why, 0) end
-  local pid, why, errno, stage = own_spawn(unrunnable_path, { unrunnable_path }, {}, nil, null, null, null, false,
-    nil, { offline = true })
+  local pid, why, errno, stage = own_spawn({ path = unrunnable_path, argv = { unrunnable_path }, environment = {},
+    stdin = null, stdout = null, stderr = null, sandbox = { offline = true } })
   local _, _ = asked.close(null)
   if pid ~= nil then
     local _, _ = process.waitpid(pid, false)
