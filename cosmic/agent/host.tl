@@ -30,7 +30,8 @@
 --- [`Host.tool`] calls one with any arguments.
 ---
 --- [`Host.modules`] lists the modules a snippet may require, and [`Host.docs`] prints the docs of one, or of a
---- function, as `cosmic docs` does: both read this binary's docs, with no call to the agent.
+--- function, as `cosmic docs` does, or a line a function a word finds: both read this binary's docs, with no call to
+--- the agent.
 ---
 --- With commands (--commands), a program runs too, in the snippet's sandbox, with a result a snippet reads as a value:
 --- [`Host.bash`] runs a command and returns its output and how it ended:
@@ -476,17 +477,31 @@ function Host.modules(index?: {Doc.Summary}): string
   return Docs.library(index, TOOLING)
 end
 
---- What `cosmic docs` prints of `query`, from this binary's docs: a module (`"cosmic.fs"`), a function
---- (`"Fs.read"`), or words to search for. A plain string, to print: where nothing is found, or the docs cannot be
---- read, it says so.
+--- The docs of `query`, from this binary's docs, as `cosmic docs` prints them: a module (`"cosmic.fs"`, `"fs"`) or
+--- functions (`"Fs.read"`, `"Fs.read Fs.write"`) whole. Where a word has no dot (a name several modules share, `"walk"`,
+--- or words to search for), a line for each function found instead, `Module.name(signature) -- first sentence`, as
+--- `cosmic docs --brief` prints it ([`Doc.listing`]), so one call finds a function across the modules. A plain
+--- string, to print: where nothing is found, or the docs cannot be read, it says so.
 function Host.docs(query: string): string
-  if query:match("%S") == nil then
+  local words: mut {string} = {}
+  local bare = false
+  for word in query:gmatch("%S+") do
+    words[#words + 1] = word
+    if word:find(".", 1, true) == nil then bare = true end
+  end
+  if #words == 0 then
     return "host: docs: name a module, a function or words to search for"
   end
   local Docs = require("cosmic.doc")
   local Store = require("cosmic.store")
   local view, why = Docs.view(Store.databases())
   if view == nil then return "host: docs: " .. tostring(why) end
+  if bare then
+    local brief, brief_why = Docs.brief(view, words)
+    if brief == nil then return "host: docs: " .. tostring(brief_why) end
+    local listing = Docs.listing(brief)
+    if listing ~= nil then return listing end
+  end
   local text, text_why = Docs.text(view, query)
   if text == nil then return "host: docs: " .. tostring(text_why) end
   return text

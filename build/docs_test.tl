@@ -1117,6 +1117,19 @@ local function test_brief_lists_a_line_a_function(dir: string)
   assert(db:close())
 end
 
+--- A listing is a brief's lines and a pointer to the first function's page; a brief of modules alone has none, so
+--- Host.docs shows the module's page instead.
+local function test_a_listing_names_a_function_and_none_for_modules_alone(dir: string)
+  local db = built(dir, fs_tree())
+  local listing = assert(Doc.listing(assert(Doc.brief(view({ db }), { "read" }))))
+  assert(listing:find("cosmic.fs Fs.read(path: string)", 1, true) == 1, listing)
+  assert(listing:sub(-#'\n(print(Host.docs("Fs.read")) shows one whole)') ==
+      '\n(print(Host.docs("Fs.read")) shows one whole)', listing)
+  assert(Doc.listing({ lines = { "cosmic.fs -- Files.", "cosmic.csv" }, found = true, said = "" }) == nil)
+  assert(Doc.listing({ lines = {}, found = false, said = "" }) == nil)
+  assert(db:close())
+end
+
 --- Doc.text answers a page for one function and says why where it has nothing to show.
 local function test_text_answers_a_page_or_says_why(dir: string)
   local db = built(dir, fs_tree())

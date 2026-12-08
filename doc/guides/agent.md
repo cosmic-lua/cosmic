@@ -300,7 +300,9 @@ give values in place of text, and raise where they fail:
 - `Host.output(id)` and `Host.history(query)`: what the sessions
   database keeps (see "sessions" below).
 - [`Host.modules()`] lists the `cosmic.*` modules a program may require,
-  and `Host.docs(name)` shows one.
+  `Host.docs(name)` shows one module or function whole, and
+  `Host.docs("walk")` lists a line for each function a word finds,
+  across them all.
 
 `--commands` adds one call:
 

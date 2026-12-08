@@ -716,8 +716,10 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   local run = Tools.find(s.tools, "run")
   if run == nil or not Tools.for_model(run) then return result.text, "" end
   -- The way to the whole comes first: a model that reads only the top fetches it again where it was served once.
-  local shown = "[The whole output is kept as output " .. tostring(output) .. ": read it in run with Host.output(" ..
-    tostring(output) .. ").]\n" .. result.text
+  -- Printed whole, it is cut again, so the note says to work on it in the snippet.
+  local shown = "[The whole output is kept as output " .. tostring(output) .. ": in run, Host.output(" ..
+    tostring(output) .. ") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
+    "it is cut again.]\n" .. result.text
   local kept, shown_why = Sessions.shown(db, output, shown)
   if not kept then return nil, shown_why end
   return shown, ""

@@ -47,8 +47,9 @@ local function test_each_output_is_kept_before_it_is_shown()
   -- The note names the Host.output call that reads it in a snippet of run.
   local id = assert(assert(db:rows("SELECT id FROM outputs WHERE call = 't2'"))[1]):integer(1)
   -- It comes first, where a model that reads only the top sees it.
-  assert(answer.text:find("[The whole output is kept as output " .. tostring(id) .. ": read it in run with Host.output(" ..
-      tostring(id) .. ").]\n", 1, true) == 1, answer.text:sub(1, 100))
+  assert(answer.text:find("[The whole output is kept as output " .. tostring(id) .. ": in run, Host.output(" ..
+      tostring(id) .. ") returns its whole text; find or count in it there and print only what you need, since printed whole it " ..
+      "is cut again.]\n", 1, true) == 1, answer.text:sub(1, 200))
   -- With no run tool, nothing reads it, so there is no note.
   s, _, db = kept({ { content = { say_call("t3", string.rep("line\n", 3000)) }, stop_reason = "tool_use" }, text_reply("ok") })
   s.tools = { agent_fixture.SAY }
