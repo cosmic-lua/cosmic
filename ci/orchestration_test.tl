@@ -1065,8 +1065,11 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
     local format = runner_temp .. "/cosmic-ci/platform/contract/format"
     assert(Fs.mkdirs(fake .. "/o/bin"))
     assert(Fs.mkdirs(fake .. "/o/sanitized/bin"))
+    assert(Fs.mkdirs(fake .. "/ci"))
     assert(Fs.mkdirs(format))
     assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
+    assert(Fs.write(fake .. "/ci/darwin-tests.txt", "# why\ncore/d_test.tl\n"))
+    assert(Fs.write(fake .. "/ci/aarch64-linux-tests.txt", "core/a_test.tl # why\n"))
     assert(Fs.write(fake .. "/o/sanitized/targets.tsv",
       "1\t1\trelease\t" .. candidate_target .. "\tLinux\tx86_64\n" ..
         "1\t2\tsanitized\tsanitized-" .. candidate_target .. "\tLinux\tx86_64\n"))
@@ -1092,7 +1095,9 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
       "printf '%s\\t%s\\t%s\\n' portable-v1 " .. candidate_target .. " " .. host_image .. "; exit 0; fi\n" ..
       "if [ \"$1\" = test ]; then " ..
       "if [ \"" .. candidate_target .. "\" = aarch64-macos ]; then " ..
-      "[ \"$2 $3\" = '--all core/socket_sigpipe_checked_test.tl' ] || exit 9; fi\n" ..
+      "[ \"$*\" = 'test --all core/socket_sigpipe_checked_test.tl core/d_test.tl' ] || exit 9; fi\n" ..
+      "if [ \"" .. candidate_target .. "\" = aarch64-linux-musl ]; then " ..
+      "[ \"$*\" = 'test --all core/a_test.tl' ] || exit 9; fi\n" ..
       "printf '%s\\n' \"$*|${COSMIC_TEST_NO_SHARED-unset}\" >> \"$0.argv\"\n" ..
       "printf '%s\\n' " ..
       "'test: key parts: host kernel 01, host 02, system , runtime 04, compiler 05, harness 06' " ..
@@ -1113,12 +1118,18 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
     removed: boolean
     event?: string
     argv?: string
+    rebuild?: string
   end
   local cases: {Case} = {
     { name = "skip", target = target, switch = "skip", image = digest, checked = right,
       ok = true, ran = "-e\n", removed = true },
     { name = "macos-skip", switch = "skip", image = digest, checked = right,
       target = "aarch64-macos", ok = true, ran = "-e\ntest\n", removed = true },
+    { name = "aarch64-linux-skip", switch = "skip", image = digest, checked = right,
+      target = "aarch64-linux-musl", ok = true, ran = "-e\ntest\n", removed = true, rebuild = "skip" },
+    -- A rebuild-only job leaves the platform's tests to the product job.
+    { name = "aarch64-linux-rebuild", switch = "skip", image = digest, checked = right,
+      target = "aarch64-linux-musl", ok = true, ran = "-e\n", removed = true, rebuild = "only" },
     { name = "run", target = target, switch = "run", image = digest, checked = right,
       ok = true, ran = "-e\n/tool.tl\ntest\n", removed = false, argv = "test --census --all|1\n" },
     -- The sandboxed push of ci.yml's `checked` job stands on its verdicts.
@@ -1143,6 +1154,7 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
         COSMIC_CI_EVENT = case.event or "",
         COSMIC_CI_REQUIRE_SANDBOX = if case.event then "1" else "" end,
         COSMIC_VERDICT_CACHE = verdicts .. "/verdicts.db",
+        COSMIC_CI_SELF_REBUILD = case.rebuild or "",
       }))
     assert(outcome.result.ok == case.ok, case.name .. ": the checked phase answered " ..
         tostring(outcome.result.ok) .. ": " .. Fixture.read(outcome.err))

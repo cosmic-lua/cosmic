@@ -792,6 +792,37 @@ local performance_test_timeout_ns <const> = Clock.seconds(150)
 -- without that reparse; it is still sized for it.
 local checked_compile_timeout_ns <const> = Clock.seconds(300)
 
+--- The bound of a skipping leg's checked run of its platform's tests
+--- ([`platform_words`]): some 60 modules on macOS, under the sanitizer.
+local checked_platform_timeout_ns <const> = Clock.seconds(900)
+
+--- Each skipping leg's list, in the checkout, of the test modules that
+--- take the platform-conditional C of its target, which the checked
+--- suite (on linux-x86_64 alone) never takes; a target with none runs
+--- no checked test on its leg.
+local platform_lists <const>: {string:string} = {
+  ["aarch64-macos"] = "ci/darwin-tests.txt",
+  ["aarch64-linux-musl"] = "ci/aarch64-linux-tests.txt",
+}
+
+--- The `cosmic test` words of a skipping leg's checked run on `target`,
+--- from the list under `root` that [`platform_lists`] names, nil where
+--- it names none: `--all` over the list's modules, with macOS's
+--- received-channel regressions first. The job that assembles the
+--- leg's product runs them (`all` on macOS, `product` on aarch64 Linux).
+function Orchestration.platform_words(target: string, root: string): {string}?
+  local list = platform_lists[target]
+  if list == nil then return nil end
+  local words: mut {string} = { "test", "--all" }
+  if target == "aarch64-macos" then words[#words + 1] = "core/socket_sigpipe_checked_test.tl" end
+  local modules = Orchestration.darwin_modules(read(root .. "/" .. list))
+  assert(#modules > 0, list .. " names no test module")
+  for _, module in ipairs(modules) do
+    words[#words + 1] = module
+  end
+  return words
+end
+
 -- A whole `cosmic test` run of every test, sandboxed, is what a change to
 -- core/ runs, as no verdict stands for it, and what a run whose keys
 -- moved (the harness, the runtime) runs. Its time follows the runner and
@@ -1294,13 +1325,11 @@ local function checked_suite(c: Context, target: string, work: string,
   -- checked core above, which its fixtures use. macOS also runs the
   -- received-channel regressions: SIGPIPE protection on a channel
   -- whose option was cleared, and cleanup of oversized native rights.
-  -- TODO: the core's platform-conditional C (__APPLE__, __aarch64__ in
-  -- core/syscalls.c, executable.c, ...) is not run under the sanitizer
-  -- off linux-x86_64: aside from macOS's received-channel regressions,
-  -- a leg that skips the suite runs the checked cosmic only on a chunk
-  -- (`-e`, above). A checked run of only the tests that enter that C, on the legs
-  -- that skip the whole suite, would cover it for seconds: for macOS,
-  -- ci/darwin-tests.txt names them.
+  -- The core's platform-conditional C (__APPLE__, __aarch64__ in
+  -- core/syscalls.c, promises.c, spawn.c, ...) the linux-x86_64 suite
+  -- never takes runs under the sanitizer on its own leg: macOS's and
+  -- aarch64 Linux's skipping legs run, with every test (`--all`), the
+  -- modules their list names ([`platform_lists`]).
   if Env.get("COSMIC_CI_CHECKED_SUITE") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "checked suite: skipped on this leg " ..
         "(COSMIC_CI_CHECKED_SUITE=skip)\n")
@@ -1314,15 +1343,19 @@ local function checked_suite(c: Context, target: string, work: string,
       local _, _ = Fs.put(Fs.stderr, if removed then ("checked suite: removed this leg's " .. stale .. "\n") else
         ("checked suite: could not remove " .. stale .. ": " .. tostring(trouble) .. "\n") end)
     end
-    if target == "aarch64-macos" then
-      local diagnostics = work .. "/checked-diagnostics"
-      mkdir(diagnostics)
-      return logged(c, "checked received-channel regressions",
-        { cosmic, "test", "--all", "core/socket_sigpipe_checked_test.tl" },
-        diagnostics .. "/socket-sigpipe.out", diagnostics .. "/socket-sigpipe.err",
-        checked_compile_timeout_ns, c.root, environment({ COSMIC_VERDICT_CACHE = "0" }))
+    -- Not on a rebuild-only job: the leg's product job runs them once.
+    local words = if named("COSMIC_CI_SELF_REBUILD") == "only" then nil
+      else Orchestration.platform_words(target, c.root) end
+    if words == nil then return 0 end
+    local argv: mut {string} = { cosmic }
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
     end
-    return 0
+    local diagnostics = work .. "/checked-diagnostics"
+    mkdir(diagnostics)
+    return logged(c, "checked platform tests", argv,
+      diagnostics .. "/platform.out", diagnostics .. "/platform.err",
+      checked_platform_timeout_ns, c.root, environment({ COSMIC_VERDICT_CACHE = "0" }))
   end
   -- The checked cosmic's first file in the tree, `tool.tl entry`, whose
   -- entry must be the decoder's, under a bound of its own in case it

@@ -1,0 +1,18 @@
+# The test modules whose code under test takes a path only aarch64 Linux
+# takes, one a line from the checkout's root. The checked suite runs on
+# linux-x86_64 alone, so the aarch64 Linux leg runs these, every test,
+# on its checked cosmic (ci/orchestration.tl's `platform_words`), and
+# its native suite runs them as any leg does. build/ci_tree_test.tl
+# holds each line to a test module of the tree.
+#
+# cpu_features by AT_HWCAP's bits (core/syscalls.c).
+core/cpu_features_test.tl
+#
+# promises' seccomp filter over aarch64's call numbers
+# (core/promises.c's AARCH64_CALLS).
+core/promises_test.tl
+core/promises_child_test.tl
+core/promises_held_child_test.tl
+core/promises_nest_child_test.tl
+core/promises_refused_test.tl
+core/promises_system_test.tl

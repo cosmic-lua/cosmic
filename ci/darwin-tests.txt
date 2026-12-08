@@ -4,14 +4,15 @@
 # every time all the same (ci/orchestration.tl's `darwin_words`):
 # a Linux leg's verdict stands for the same key on macOS, but it never
 # ran their macOS branch. The scheduled run's `--all` is the backstop
-# for every other test. ci/orchestration_test.tl holds each line
+# for every other test. build/ci_tree_test.tl holds each line
 # to a test module of the tree.
 #
-# The core's platform-conditional C: darwin and aarch64 C is neither
-# sanitized (orchestration.tl's `checked_suite` runs the checked core on
-# linux-x86_64 alone, apart from the checked received-channel
-# regressions run during assemble) nor checked by `fix` (build/c/init.tl compiles
-# each file for the host's target alone). Nor are build/c_functions.tl's
+# The core's platform-conditional C: the checked suite runs on
+# linux-x86_64 alone, so the macOS leg also runs these on its checked
+# cosmic, every test, with the received-channel regressions
+# (orchestration.tl's `platform_words`, during assemble). `fix` checks
+# no darwin C (build/c/init.tl compiles each file for the host's target
+# alone). Nor are build/c_functions.tl's
 # Darwin exemptions tallied here: only a whole run, the scheduled one's,
 # tallies which C functions a test entered.
 #
