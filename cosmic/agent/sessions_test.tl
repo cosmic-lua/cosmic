@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 3)
+  assert(version:integer(1) == 4)
   assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
   assert(assert(Fs.stat(tmp .. "/data")).mode & 0x1ff == 0x1c0)
   assert(db:close())
@@ -36,40 +36,67 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and why:find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1 or 2 is made version 3, which has no table kept, its sessions as they were.
-local function test_an_older_database_is_made_version_3(tmp: string)
+--- A database of version 1, 2 or 3 is made version 4, with an empty table pushed, which has no table kept, its sessions as they were.
+local function test_an_older_database_is_made_version_4(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
-  -- Version 1 had no table kept; version 2 had one, here with a row.
-  for version = 1, 2 do
+  -- Version 1 had no table kept; version 2 had one, here with a row; none had a table pushed.
+  for version = 1, 3 do
     local path = tmp .. "/old" .. tostring(version) .. ".db"
     local db = assert(Sessions.open(path))
     local id = assert(Sessions.start(db, "/", "m", 0))
-    assert(db:exec((if version == 2 then kept else "" end) .. "PRAGMA user_version = " .. tostring(version)))
+    assert(db:exec("DROP TABLE pushed; " .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
+        tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 3)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 4)
     assert(assert(Sessions.load(again, id)).model == "m")
     local tables = assert(again:rows("SELECT count(*) FROM sqlite_schema WHERE name = 'kept'"))
     assert(assert(tables[1]):integer(1) == 0)
+    assert(next(assert(Sessions.pushed(again, id))) == nil)
     assert(again:close())
   end
 end
 
---- A fork holds its session's messages and its tools' outputs, and whether its last turn ended.
+--- A fork holds its session's messages, its tools' outputs, the branches it pushed, and whether its last turn ended.
 local function test_a_fork_holds_its_sessions_messages_and_outputs()
   local db = assert(Sessions.open(":memory:"))
   local a = assert(Sessions.start(db, "/a", "m", 0))
   assert(Sessions.add(db, a, { role = "user", content = "hi" }, "m"))
   assert(Sessions.output(db, a, { tool = "run", input = "{}", text = "out", is_error = false, call = "c1" }))
   assert(Sessions.mark(db, a, 0, false))
+  local oid = string.rep("1", 40)
+  assert(Sessions.keep_push(db, a, "o/r", "agent/x", oid))
   local b = assert(Sessions.fork(db, a, "/b", "n", 1))
+  assert(assert(assert(Sessions.pushed(db, b))["o/r"])["agent/x"] == oid)
+  -- What the fork pushes is its own: the session it forked is left as it was.
+  assert(Sessions.keep_push(db, b, "o/r", "agent/y", oid))
+  assert(assert(assert(Sessions.pushed(db, a))["o/r"])["agent/y"] == nil)
   local loaded = assert(Sessions.load(db, b))
   assert(#loaded.messages == 1 and loaded.model == "n" and not loaded.ended)
   local answer = assert(Sessions.answer(db, b, "c1"))
   assert(answer.text == "out" and not answer.is_error)
   local none, none_why = Sessions.fork(db, 999, "/c", "m", 2)
   assert(none == nil and none_why:find("no session 999", 1, true) ~= nil, none_why)
+end
+
+--- A branch pushed again is kept at its last commit, for its session and repository alone; a row whose commit is no
+--- object name is left out.
+local function test_a_session_keeps_the_branches_it_pushed()
+  local db = assert(Sessions.open(":memory:"))
+  local a = assert(Sessions.start(db, "/a", "m", 0))
+  local b = assert(Sessions.start(db, "/a", "m", 0))
+  local one, two, three = string.rep("1", 40), string.rep("2", 40), string.rep("3", 40)
+  assert(next(assert(Sessions.pushed(db, a))) == nil)
+  assert(Sessions.keep_push(db, a, "o/r", "agent/x", one))
+  assert(Sessions.keep_push(db, a, "o/r", "agent/x", two))
+  assert(Sessions.keep_push(db, a, "o/other", "agent/x", three))
+  assert(Sessions.keep_push(db, a, "o/r", "agent/bad", "-f HEAD"))
+  local pushed = assert(Sessions.pushed(db, a))
+  local r, other = assert(pushed["o/r"]), assert(pushed["o/other"])
+  assert(r["agent/x"] == two and other["agent/x"] == three and r["agent/bad"] == nil)
+  assert(next(assert(Sessions.pushed(db, b))) == nil)
+  assert(db:close())
 end
 
 local function test_a_request_keeps_its_shape_build_and_cache_miss()

@@ -13,7 +13,8 @@
 --- An App's installation token is narrowed to the origin repository, with Contents and Pull requests to write, and
 --- made again before its hour ends. Every branch pushed starts with COSMIC_AGENT_BRANCH_PREFIX (`agent/` where it
 --- is not set), which ends with `/`, and is not the origin's default branch. A branch is made new, or moved forward
---- from what this session pushed to it: never forced.
+--- from what this session pushed to it (in this run or, where the session is gone on with or forked, an earlier
+--- one): never forced.
 ---
 ---     local forge = assert(AgentGithub.from(Env.get))
 ---     if forge then
@@ -47,8 +48,13 @@ local record AgentGithub
     --- For tests with a `script`: the `http://` URL a push goes to in place of the origin's, which a script cannot
     --- answer over TLS.
     url?: string
-    --- Each branch this session pushed, and the commit it pushed to it.
-    pushed: mut {string: string}
+    --- Each repository this session pushed to (`owner/name`, in lower case, as [`AgentGithub.key`] names it), each
+    --- branch it pushed there, and the commit it pushed to it: an earlier run's too, where the session was gone on
+    --- with or forked (cosmic.agent.sessions keeps them).
+    pushed: mut {string: mut {string: string}}
+    --- Keeps a push past this run, where set, so that a session gone on with later moves the branch forward: the
+    --- repository as `pushed` names it, the branch and the commit.
+    keep?: function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
   end
 
   --- A branch [`AgentGithub.push`] pushed.
@@ -72,6 +78,11 @@ local record AgentGithub
     --- Whether it opens as a draft: true where nil.
     draft?: boolean
   end
+end
+
+--- The name `pushed` and `keep` give `repo`: `owner/name` in lower case, as GitHub matches names.
+function AgentGithub.key(repo: Github.Repository): string
+  return (repo.owner .. "/" .. repo.name):lower()
 end
 
 --- How long a request to GitHub may take.
@@ -213,7 +224,9 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   local head, head_why = repo:head()
   if head == nil then return nil, head_why end
   if head == false then return refuse("HEAD has no commit to push") end
-  local old = forge.pushed[branch]
+  local key = AgentGithub.key(remote)
+  local held = forge.pushed[key]
+  local old = if held ~= nil then held[branch] else nil end
   if old ~= nil and old ~= head then
     local base, base_why = repo:merge_base(old, head)
     if base == nil then return nil, base_why end
@@ -228,7 +241,18 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
     script = forge.script, sent = forge.sent }
   local done, push_why = repo:push(forge.url or remote.url, { { ref = "refs/heads/" .. branch, new = head, old = old } }, opts)
   if done == nil then return nil, push_why end
-  forge.pushed[branch] = head
+  local branches = held or {}
+  branches[branch] = head
+  forge.pushed[key] = branches
+  local keep = forge.keep
+  if keep ~= nil then
+    -- After the push: a run that ends between the two leaves the branch one no later run moves, never one it may force.
+    local kept, keep_why = keep(key, branch, head)
+    if kept == nil then
+      return refuse("pushed " .. head .. " to " .. branch .. ", but a later session cannot move it forward: " ..
+          tostring(keep_why))
+    end
+  end
   return { branch = branch, oid = head }
 end
 

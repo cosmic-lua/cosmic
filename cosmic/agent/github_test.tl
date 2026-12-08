@@ -9,6 +9,7 @@ local Git = require("cosmic.git")
 local Github = require("cosmic.github")
 local GithubFixture = require("build.github_fixture")
 local Key = require("cosmic.key")
+local Sessions = require("cosmic.agent.sessions")
 local Test = require("cosmic.test")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } } }
@@ -164,6 +165,50 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   -- A branch that exists on the remote, which this session did not push, is the remote's to refuse.
   got, why = AgentGithub.push(scripted(forge, { advertised({ { "refs/heads/agent/y", THIRD } }) }), moved, "agent/y")
   assert(got == nil and tostring(why):find("agent/y", 1, true) ~= nil, tostring(why))
+end
+
+--- A session gone on with in a later run moves forward the branch it pushed in an earlier one: the forge keeps each
+--- push in sessions.db and starts from what it kept. A session that did not push the branch is refused.
+local function test_a_continued_session_moves_its_branch_forward(tmp: string)
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/", "m", 0))
+  local other = assert(Sessions.start(db, "/", "m", 0))
+  local function run_of(session: integer, script: {string}, sent?: mut {string}): AgentGithub.Forge
+    return { ...forge_of(script, sent), pushed = assert(Sessions.pushed(db, session)),
+      keep = function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
+        return Sessions.keep_push(db, session, repo, branch, oid)
+      end }
+  end
+  local repo = scratch(tmp, ORIGIN)
+  assert(Fs.write(repo.gitdir .. "/HEAD", SECOND .. "\n"))
+  local first = assert(Git.open(repo.worktree!))
+  assert(AgentGithub.push(run_of(id, { advertised({}), reported("refs/heads/agent/x") }), first, "agent/x"))
+  assert(assert(assert(Sessions.pushed(db, id))["whilp/scratch"])["agent/x"] == SECOND)
+  -- A later run of the session, with a new forge: HEAD moved on from what the first run pushed.
+  assert(Fs.write(repo.gitdir .. "/HEAD", THIRD .. "\n"))
+  local later = assert(Git.open(repo.worktree!))
+  local sent: mut {string} = {}
+  local pushed = assert(AgentGithub.push(run_of(id, { advertised({ { "refs/heads/agent/x", SECOND } }),
+    reported("refs/heads/agent/x") }, sent), later, "agent/x"))
+  assert(pushed.oid == THIRD)
+  assert(sent[2]!:find(SECOND .. " " .. THIRD .. " refs/heads/agent/x", 1, true) ~= nil, "moved forward")
+  assert(assert(assert(Sessions.pushed(db, id))["whilp/scratch"])["agent/x"] == THIRD)
+  -- Another session did not push it: it names no old commit, so a branch the remote has elsewhere is refused.
+  local got, why = AgentGithub.push(run_of(other, { advertised({ { "refs/heads/agent/x", SECOND } }) }), later, "agent/x")
+  assert(got == nil and tostring(why):find("agent/x", 1, true) ~= nil, tostring(why))
+  -- The same branch of another repository is not one the session pushed: it is made new there.
+  local fork = scratch(tmp .. "/fork", "https://github.com/someone/scratch")
+  local fork_sent: mut {string} = {}
+  assert(AgentGithub.push(run_of(id, { advertised({}), reported("refs/heads/agent/x") }, fork_sent), fork, "agent/x"))
+  assert(fork_sent[2]!:find(ZERO .. " " .. THIRD .. " refs/heads/agent/x", 1, true) ~= nil, "a new branch")
+  -- A push the session cannot keep says it was pushed, and why a later run cannot move it.
+  local failing: AgentGithub.Forge = { ...forge_of({ advertised({}), reported("refs/heads/agent/z") }),
+    keep = function(_: string, _: string): (true) | (nil, Failure)
+      return nil, Failure.new("disk full")
+    end }
+  got, why = AgentGithub.push(failing, later, "agent/z")
+  refused(got, why, "pushed " .. THIRD .. " to agent/z, but a later session cannot move it forward: disk full")
+  assert(db:close())
 end
 
 --- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, and the
