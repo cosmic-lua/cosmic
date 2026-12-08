@@ -22,6 +22,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local CodeHash = require("build.code_hash")
 local CodeWalk = require("build.code_walk")
 local sys = require("cosmic.sys")
 local identity = require("build.identity")
@@ -1743,8 +1744,8 @@ end
 --- of the tool that runs it, kept in `meta` as `links_by` and
 --- `links_boot`. A tool whose boot hash is `links_boot` runs the code
 --- `links_by` names. Any other tool names it by a hash of each module
---- `require` reaches from [`build.link_files`], by name and source as
---- the binary holds it, so that only an edit to that code reads every
+--- `require` reaches from [`build.link_files`], by name and code text
+--- ([`build.code_text`]) as the binary holds it, so that only an edit to that code reads every
 --- file's links again. A boot runs the tree's own code and carries no
 --- database: it names its code by the boot hash of the tool it writes
 --- ([`identity.record_fingerprint`]'s `boot`), which it keeps as
@@ -1783,18 +1784,20 @@ local function links_finder(db: Database): string?, string
   if names == nil then
     return nil, reach_trouble
   end
-  local parts: mut {string} = {}
-  for _, name in ipairs(names) do
+  -- A module of the walk with no source (a native module) is left out of the identity, not hashed as empty.
+  local finder, refused = CodeHash.identity({ names = names, source = function(name: string): string?, string
     local source, _ = Store.source(name)
     if source == nil then
-      -- A module held without its source is not one that is absent: it would hash as empty.
-      local withheld, withheld_trouble = Store.withheld(name)
-      if withheld == nil then return nil, tostring(withheld_trouble) end
+      -- Held without its source is no module the identity may leave out.
+      local withheld, trouble = Store.withheld(name)
+      if withheld == nil then return nil, tostring(trouble) end
       if withheld is string then return nil, withheld end
     end
-    parts[#parts + 1] = name .. "\n" .. (source or "")
+    return source, ""
+  end })
+  if finder == nil then
+    return nil, refused
   end
-  local finder = Hash.hex_sha256(table.concat(parts, "\n\0\n"))
   local ok, trouble = db:run(
     "INSERT OR REPLACE INTO meta (key, value) VALUES ('links_boot', ?1)", { text(boot_hash) })
   if not ok then

@@ -25,6 +25,7 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local store_lookups = require("build.store_lookups")
+local CodeHash = require("build.code_hash")
 local CodeWalk = require("build.code_walk")
 local Stamp = require("build.stamp")
 local identities = require("build.identity")
@@ -415,26 +416,23 @@ local function analyzer_named(code?: importer.Code): string?, string
     local stamped = Stamp.read("stamp_analyzer")
     if stamped ~= nil then return stamped, "" end
   end
-  local parts: mut {string} = { (if code ~= nil then code.basis else Store.meta("runtime_basis") end) or "" }
   local walk = walk_analyzer(code)
   local modules = walk.names
   if modules == nil then
     -- A module the binary holds without its source is no binary that carries none of it: say so.
     if walk.withheld then return nil, walk.trouble end
-    return "binary " .. (Store.meta("boot_hash") or ""), ""
+    return CodeHash.whole(), ""
   end
   local source_of = if code ~= nil then code.source else store_source end
-  -- Required here: a run whose binary is stamped never names its analyzer, and loads no lexer.
-  local code_text = require("build.code_text")
-  for _, name in ipairs(modules) do
-    local source, _ = source_of(name)
-    if source == nil then
-      return "binary " .. (Store.meta("boot_hash") or ""), ""
-    end
-    -- Its code text ([`build.code_text`]): an edit to a comment of the analyzer parses only the source it edits.
-    parts[#parts + 1] = name .. "\n" .. code_text.of(source, name)
-  end
-  return Hash.hex_sha256(table.concat(parts, "\n\0\n")), ""
+  -- Its code text ([`build.code_text`]): an edit to a comment of the analyzer parses only the source it edits.
+  return CodeHash.identity({
+    names = modules, whole = true,
+    head = (if code ~= nil then code.basis else Store.meta("runtime_basis") end) or "",
+    source = function(name: string): string?, string
+      local source, _ = source_of(name)
+      return source, ""
+    end,
+  })
 end
 
 --- [`analyzer_named`] for a caller with no place to carry a refusal: it raises the reason a module's
@@ -546,38 +544,29 @@ local function forget_stale_analysis(handle: work.Handle): boolean?, string
 end
 
 --- The identity of the code that finds the record-field uses and judges the discipline beside the checker
---- ([`build.syntax_receivers`], [`build.syntax_contracts`]): a boot names them by the tree's source, a built tool by the
---- source it carries.
+--- ([`build.syntax_receivers`], [`build.syntax_contracts`]), by their code text: a boot names them by the tree's
+--- source, a built tool by the source it carries.
 local function receivers_identity(db: Database): string?, string
   local booting = Store.meta("boot_hash") == nil
-  local parts: mut {string} = {}
-  for _, name in ipairs(CodeWalk.receivers_modules) do
-    local source: string? = nil
+  return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, source = function(name: string): string?, string
     if booting then
       local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1", { text(name) })
       if rows == nil then
         return nil, tostring(trouble)
       end
       local first = rows[1]
-      if first ~= nil then
-        source = first:text(1)
-      end
-    else
-      local carried, _ = Store.source(name)
-      source = carried
+      if first == nil then return nil, "" end
+      return first:text(1), ""
     end
-    if source == nil then
-      if not booting then
-        -- Held without its source is no binary that lacks the module.
-        local withheld, withheld_trouble = Store.withheld(name)
-        if withheld == nil then return nil, tostring(withheld_trouble) end
-        if withheld is string then return nil, withheld end
-      end
-      return "binary " .. (Store.meta("boot_hash") or ""), ""
+    local carried, _ = Store.source(name)
+    if carried == nil then
+      -- Held without its source is no binary that lacks the module.
+      local withheld, withheld_trouble = Store.withheld(name)
+      if withheld == nil then return nil, tostring(withheld_trouble) end
+      if withheld is string then return nil, withheld end
     end
-    parts[#parts + 1] = source
-  end
-  return Hash.hex_sha256(table.concat(parts, "\n\0\n")), ""
+    return carried, ""
+  end })
 end
 
 --- Forgets every compile, and the record-field uses found with it, when the code that finds those uses has changed since:
