@@ -881,6 +881,32 @@ local function test_a_run_in_copies_tells_what_the_process_tells(dir: string)
   assert(copied == alone, "the copies told:\n" .. copied .. "\nthe process:\n" .. alone)
 end
 
+--- A check whose lines are held does not run, and its lines are told where it would print them; each check that runs
+--- is told with its lines, and a run that holds every check's lines tells the same as one that ran them all.
+local function test_a_held_checks_lines_stand_for_it(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/bare.tl"] = source("--- Bare.", "local record Bare", "end",
+      "function Bare.go()", "end", "return Bare"),
+  })
+  local alone = tree_checks.run(db)
+  local told: mut {string: {string}} = {}
+  local held: tree_checks.Held = { lines = { ["rendered docs"] = { "held line" } },
+    found = function(name: string, lines: {string}) told[name] = lines end }
+  local some = table.concat(tree_checks.run(db, nil, nil, nil, nil, nil, held), "\n")
+  assert(told["rendered docs"] == nil, "a held check ran")
+  assert(some:find("rendered docs: held line", 1, true) ~= nil, some)
+  local _, rendered = some:gsub("rendered docs: ", "")
+  assert(rendered == 1, "a held check's own lines were told: " .. some)
+  assert(told["public docs"] ~= nil and told["plurals"] ~= nil, "a check that ran was not told")
+  told["rendered docs"] = { "held line" }
+  local all: tree_checks.Held = { lines = told, found = function(name: string, _: {string})
+    error("a check ran though every one was held: " .. name)
+  end }
+  local again = table.concat(tree_checks.run(db, nil, nil, nil, nil, nil, all), "\n")
+  assert(again == some, "the held lines told:\n" .. again .. "\nthe run:\n" .. some)
+  assert(#alone > 0)
+end
+
 --- A public `---` doc that carries a TODO or cites the build, the C or an
 --- internal module is refused with the rule and the fix; a `--` comment
 --- may hold both, a private symbol's doc is not shown, nor is a code
