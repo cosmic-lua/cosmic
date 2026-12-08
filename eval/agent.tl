@@ -891,8 +891,8 @@ if (cd mini && $tool test > /dev/null 2>&1); then echo pass; else echo fail; fi]
     fixture = "shop",
     prompt = "Rename the field name of the record Invoice.Line (invoice.tl) to label, everywhere it is declared, " ..
       "written or read, tests too, and change nothing else: other fields called name (Invoice.Customer.name, " ..
-      "Catalog.Product.name) stay, as do comments. The tree must still build, and its tests pass.",
-    truth = "cp \"$files/invoice.tl\" \"$files/invoice_test.tl\" . && " .. SHOP_TL,
+      "Catalog.Product.name, Shipment.Line.name) stay, as do comments. The tree must still build, and its tests pass.",
+    truth = "cp \"$files/invoice.tl\" \"$files/invoice_test.tl\" \"$files/shipment.tl\" . && " .. SHOP_TL,
     check = SHOP_TL,
   },
   {
