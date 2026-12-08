@@ -93,11 +93,14 @@
 
 local Attempts = require("cosmic.web.attempts")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
 local Csrf = require("cosmic.web.csrf")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Oauth = require("cosmic.oauth")
+local Poll = require("cosmic.poll")
 local Identities = require("cosmic.web.identity")
 local Login = require("cosmic.web.login")
 local Request = require("cosmic.web.request")
@@ -280,6 +283,42 @@ local function random_token(): string
   return (assert(Oauth.random(32)))
 end
 
+--- A fetch from the provider, made one at a time: a request that finds
+--- one under way waits for it ([`wait_out`]) and then looks again at what
+--- it left, so while a provider hangs the requests that need its document
+--- or keys wait on one fetch rather than each start its own.
+local record Flight
+  --- Made by the fetch under way, in its run, for the requests that wait
+  --- on it; nil when none is.
+  mut waiters?: Poll.Notifier
+end
+
+--- Waits, in a task, until no fetch of `flight` is under way: true then,
+--- for the caller to look again at what it left (and fetch itself where
+--- it left nothing, as when the request that fetched was ended first),
+--- nil and the failure where the wait was cancelled. Outside a task,
+--- which cannot wait, true at once.
+local function wait_out(flight: Flight): (true) | (nil, Failure)
+  while true do
+    local under_way = flight.waiters
+    if under_way == nil or not Poll.in_task() then return true end
+    local ok, why = under_way:wait()
+    if not ok then return nil, why end
+  end
+end
+
+--- Marks a fetch of `flight` under way until what it returns is closed,
+--- however the fetch ends; then wakes those that wait on it.
+local function fetching(flight: Flight): Defer
+  if not Poll.in_task() then return Defer.new(function() end) end
+  local mine = Poll.notifier()
+  flight.waiters = mine
+  return Defer.new(function()
+    if flight.waiters == mine then flight.waiters = nil end
+    mine:notify_all()
+  end)
+end
+
 --- The provider `doc`, a discovery document, describes, checked
 --- against the issuer asked for: nil and why for one that names another
 --- issuer (Discovery section 4.3) or lacks an endpoint, or an endpoint
@@ -413,69 +452,84 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   end
 
   --- The provider, asked of its discovery document.
-  local function discover(): Oidc.Provider?, string
+  local function discover(): (Oidc.Provider) | (nil, Failure)
     local url = opts.issuer:gsub("/$", "") .. "/.well-known/openid-configuration"
     local body, why = fetch("GET", url, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false })
-    if body == nil then return nil, "discovery: " .. why.message end
+    if body == nil then return nil, Failure.within(why, "discovery") end
     if body.status ~= 200 then
-      return nil, ("discovery: %s answered %d"):format(url, body.status)
+      return nil, Failure.new(("discovery: %s answered %d"):format(url, body.status))
     end
     local doc, bad = Json.decode_object(body.body)
-    if doc == nil then return nil, "discovery: " .. tostring(bad) end
+    if doc == nil then return nil, Failure.new("discovery: " .. tostring(bad)) end
     local found, trouble = read_provider(doc, opts.issuer)
-    if found == nil then return nil, "discovery: " .. trouble end
-    return found, ""
+    if found == nil then return nil, Failure.new("discovery: " .. trouble) end
+    return found
   end
 
-  -- TODO: let a request that finds a discovery or a fetch of the keys
-  -- under way wait for it (a Poll.notifier) rather than start its own:
-  -- while the provider hangs, each request until the first fetch fails
-  -- asks it again.
+  local discovery_flight: Flight = {}
 
   --- The provider, discovered on the first call that succeeds and kept.
   local function discovered(): Oidc.Provider?, string
-    local have = provider
-    if have ~= nil then return have, "" end
+    while true do
+      local have = provider
+      if have ~= nil then return have, "" end
+      local failed = recent(discovery_failure, discovery_failed_at, now())
+      if failed ~= nil then return nil, failed end
+      if discovery_flight.waiters == nil or not Poll.in_task() then break end
+      local waited, cut = wait_out(discovery_flight)
+      if not waited then return nil, "discovery: " .. cut.message end
+    end
+    local _ <close> = fetching(discovery_flight)
     local t = now()
-    local failed = recent(discovery_failure, discovery_failed_at, t)
-    if failed ~= nil then return nil, failed end
     local found, why = discover()
     if found == nil then
-      discovery_failure, discovery_failed_at = why, t
-      return nil, why
+      -- A cancel is this request's, not the provider's: no reason to wait before asking again.
+      if why.kind ~= "cancelled" then discovery_failure, discovery_failed_at = why.message, t end
+      return nil, why.message
     end
     provider = found
     return found, ""
   end
 
   --- The provider's keys, fetched.
-  local function fetch_keys(p: Oidc.Provider): {Jose.Jwk}?, string
+  local function fetch_keys(p: Oidc.Provider): ({Jose.Jwk}) | (nil, Failure)
     local body, why = fetch("GET", p.jwks_uri, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false })
-    if body == nil then return nil, "keys: " .. why.message end
+    if body == nil then return nil, Failure.within(why, "keys") end
     if body.status ~= 200 then
-      return nil, ("keys: %s answered %d"):format(p.jwks_uri, body.status)
+      return nil, Failure.new(("keys: %s answered %d"):format(p.jwks_uri, body.status))
     end
     local set, bad = Json.decode_object(body.body)
-    if set == nil then return nil, "keys: " .. tostring(bad) end
+    if set == nil then return nil, Failure.new("keys: " .. tostring(bad)) end
     local got, trouble = Jose.keys(set)
-    if got == nil then return nil, "keys: " .. tostring(trouble) end
-    return got, ""
+    if got == nil then return nil, Failure.new("keys: " .. tostring(trouble)) end
+    return got
   end
+
+  local keys_flight: Flight = {}
 
   --- The provider's keys, fetched where none are kept, they are old, or
   --- `fresh` asks and the last fetch is not too recent.
   local function provider_keys(p: Oidc.Provider, fresh: boolean): {Jose.Jwk}?, string
-    local t = now()
-    local have = keys
-    if have ~= nil and t - keys_at < KEYS_SECONDS and not (fresh and t - keys_at >= REFETCH_SECONDS) then
-      return have, ""
+    while true do
+      local t = now()
+      local have = keys
+      if have ~= nil and t - keys_at < KEYS_SECONDS and not (fresh and t - keys_at >= REFETCH_SECONDS) then
+        return have, ""
+      end
+      local failed = recent(keys_failure, keys_failed_at, t)
+      if failed ~= nil then return nil, failed end
+      if keys_flight.waiters == nil or not Poll.in_task() then break end
+      -- A fresh fetch may take the keys of one begun a moment before it
+      -- was asked for: a key rolled in that moment waits REFETCH_SECONDS.
+      local waited, cut = wait_out(keys_flight)
+      if not waited then return nil, "keys: " .. cut.message end
     end
-    local failed = recent(keys_failure, keys_failed_at, t)
-    if failed ~= nil then return nil, failed end
+    local _ <close> = fetching(keys_flight)
+    local t = now()
     local got, why = fetch_keys(p)
     if got == nil then
-      keys_failure, keys_failed_at = why, t
-      return nil, why
+      if why.kind ~= "cancelled" then keys_failure, keys_failed_at = why.message, t end
+      return nil, why.message
     end
     keys, keys_at = got, t
     return got, ""
