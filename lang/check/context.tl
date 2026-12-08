@@ -50,6 +50,7 @@ end
 local enum Role
   "parameter"
   "return"
+  "field"
 end
 
 --- A value that crosses a typed boundary of the program, for a run that checks it at the boundary
@@ -57,12 +58,14 @@ end
 --- writes. For a parameter `id` is the id of the node of the function (its [`Types.Fn`], or the `Method` of a class), and a
 --- function with several checked parameters has a row for each, by `param`. For a return value `id` is the id of the
 --- [`Ast.Return`], and a `return` has a row for each value it checks, by `param`: only the values written before a last
---- call or `...` (which may give several), and not a literal, whose kind the checker has seen.
+--- call or `...` (which may give several), and not a literal, whose kind the checker has seen. For a field written `id` is
+--- the id of the [`Ast.Assign`], and an assignment has a row for each field of a record, class or interface it writes, by
+--- the position of the target, `name` the field as `R.f`; a literal value is not checked.
 local record Boundary
   id: integer
   role: Role
-  --- The name of the parameter (`""` for a return value), and its position among the function's parameters or the values
-  --- of the `return`, from 1.
+  --- The name of the parameter (`""` for a return value, `R.f` for a field), and its position among the function's
+  --- parameters, the values of the `return` or the targets of the assignment, from 1.
   name: string
   param: integer
   --- The function as the program calls it (`f`, `R.m`, `C.m`, or `function` for one with no name).
@@ -72,7 +75,7 @@ local record Boundary
   --- it is what the position wants of every list the function answers with that many values.
   type: Type
   optional: boolean
-  --- The offset of the first token of the function, or of the `return`.
+  --- The offset of the first token of the function, the `return` or the assignment.
   at: integer
 end
 
@@ -391,8 +394,8 @@ local record Ctx
   --- The comparisons, by the id of the node, that run code of the program, as a call does: of two values of a class,
   --- which call its `__lt` or `__le`, and of two of a type parameter bounded by `Ordered`, which a class may meet.
   runs: mut {integer: boolean}
-  --- The parameters of the functions checked, by the id of the binding of the parameter, and the return values, by the id
-  --- of the value's expression.
+  --- The parameters of the functions checked, by the id of the binding of the parameter, and the return values and fields
+  --- written, by the id of the value's expression or the target's.
   boundaries: mut {integer: Boundary}
   --- The type of each expression typed, by the id of its node, and the warnings found.
   types: mut {integer: Type}

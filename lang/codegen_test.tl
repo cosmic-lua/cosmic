@@ -1969,7 +1969,7 @@ local function with_return_checks(source: string): string, string
   assert(Programs.codes(checked) == "", Programs.codes(checked))
   local made = BoundaryChecks.of(checked.result.boundaries, source, "t.tl")
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, made.functions, nil, nil, nil,
-    made.returns)
+    made.returns, made.fields)
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
 end
@@ -2043,6 +2043,78 @@ local function test_a_checked_return_gives_its_values_and_calls_the_hook_on_a_mi
   assert(fits == "7,3,5,5 ", fits)
   local lies = ran("f('x', 1)")
   assert(lies == "x,0 p;t.tl:1;f;v=integer;n=integer x r;t.tl:10;f;integer x", lies)
+end
+
+-- Checks of the fields written ------------------------------------------------------------------------------------------
+
+--- What a target indexes is evaluated before the values, as Lua does without the check: the call that gives the table
+--- runs first, and a value that changes what a target's prefix reads does not move the write.
+local function test_a_checked_field_write_evaluates_the_targets_prefixes_before_the_values()
+  local source = table.concat({
+    "local record R",
+    "  mut n: integer",
+    "end",
+    "local record Box",
+    "  mut r: R",
+    "end",
+    "local log: mut {string} = {}",
+    "local function get(b: Box): R log[#log + 1] = \"get\" return b.r end",
+    "local function value(b: Box, k: integer): integer log[#log + 1] = \"value\" b.r = { n = 0 } return k end",
+    "local function f(b: Box, k: integer): R",
+    "  local first = b.r",
+    "  get(b).n, b.r.n = value(b, k), k + 1",
+    "  return first",
+    "end",
+    "local function run(): string",
+    "  local b: Box = { r = { n = 0 } }",
+    "  local first = f(b, 5)",
+    "  return table.concat(log, \" \") .. \" \" .. tostring(first.n) .. \" \" .. tostring(b.r.n)",
+    "end",
+    "return run",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  local function ran(lua: string): string
+    local chunk = assert(load("local tbl, ts = ... local _ENV = { table = tbl, tostring = ts } " ..
+        "local module = (function() " .. lua .. "\nend)() return module()", "=t", "t", {}))
+    return tostring(chunk(table, tostring))
+  end
+  local plain = ran(without)
+  assert(plain == "get value 5 0", plain)
+  assert(ran(with) == plain, ran(with))
+end
+
+--- An assignment on one line binds its values, checks the fields, then assigns the targets; one over several lines is
+--- written as it was; a value that lies reaches the hook and is still written.
+local function test_a_checked_field_write_binds_its_values_checks_them_and_assigns()
+  local source = table.concat({
+    "local record R",
+    "  mut n: integer",
+    "  mut s: string",
+    "end",
+    "local function f(r: R, v: integer, w: string, x: integer): integer",
+    "  r.n, r.s = v, w",
+    "  r.n =",
+    "    x",
+    "  return r.n",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  assert(lines_of(with) == lines_of(without), with)
+  assert(with:find('do local __cosmic_o1 = r local __cosmic_o2 = r local __cosmic_f1, __cosmic_f2 = v, w if __cosmic_tc and __cosmic_mt(__cosmic_f1) ~= "integer" then ' ..
+      '__cosmic_tc(2, "f;t.tl:6;R.n;integer", __cosmic_f1) end if __cosmic_tc and __cosmic_ty(__cosmic_f2) ~= "string" then ' ..
+      '__cosmic_tc(2, "f;t.tl:6;R.s;string", __cosmic_f2) end __cosmic_o1["n"], __cosmic_o2["s"] = __cosmic_f1, __cosmic_f2 end\n', 1, true) ~= nil, with)
+  assert(with:find("  r.n =\n", 1, true) ~= nil, with)
+  local hook = "local log = {} __cosmic_tc = function(n, spec, a) log[#log + 1] = spec .. ' ' .. tostring(a) end " ..
+    "local result = (function() "
+  local env = "local ty, mt, tbl, ts = ... local _ENV = { __cosmic_ty = ty, __cosmic_mt = mt, table = tbl, tostring = ts } "
+  local chunk = assert(load(env .. hook .. with .. "\nlocal r = {} local got = f(r, 1.5, 's', 2) " ..
+      "return tostring(r.s) .. ' ' .. tostring(got) end)() return result .. ' ' .. table.concat(log, ' ')", "=t", "t", {}))
+  local said = tostring(chunk(type, math.type, table, tostring))
+  -- The hook of the parameters is given the first parameter, `r`, and that of the field the value.
+  assert(said:find("^s 2 p;t%.tl:5;f;r=table;v=integer;w=string;x=integer table: [^ ]+ f;t%.tl:6;R%.n;integer 1%.5$") ~= nil, said)
 end
 
 local function test_a_variadic_parameter_self_and_an_any_parameter_get_no_check()

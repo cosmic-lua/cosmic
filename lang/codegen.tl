@@ -128,13 +128,17 @@ local record Codegen
   --- `returns` names, by the id of an [`Ast.Return`], the check of the values it gives ([`lang.boundary_checks`]): the values
   --- up to the last one checked are bound to locals in a `do` block on the lines they are on, the statement checks them,
   --- and the `return` gives the locals and the values after them.
+  --- `fields` names, by the id of an [`Ast.Assign`], the statement that checks the fields it writes
+  --- ([`lang.boundary_checks`]): an assignment on one line binds what its targets index and then its values to
+  --- `__cosmic_f1` on in a `do` block, the statement checks them, and the targets are assigned the locals. One over several
+  --- lines is written as it is.
   --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
   --- loops over the values of an array, which is written as `for _, x in ipairs(list) do`.
   generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                      classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                      kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
                      spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
-                     returns?: {integer: BoundaryChecks.Returned}): Generated
+                     returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string}): Generated
 
   --- `lua`, the Lua of this generator, once the layout of a `continue` is set aside: the `::continue::` that ends a
   --- loop is deleted, and a line's trailing blanks are ignored. Two texts that are equal then are the same Lua, line for
@@ -194,7 +198,9 @@ local record State
   --- The statement that checks the parameters of a function, by the id of its node.
   mut checks: {integer: string}
   --- The check of the values a `return` gives, by the id of its node.
-  mut returns: {integer: BoundaryChecks.Returned}
+  mut returns: {integer: BoundaryChecks.Bound}
+  --- The statement that checks the fields an assignment writes, by the id of its node.
+  mut fields: {integer: string}
   --- How `v is R` tests a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).
   mut tags: {integer: {string}}
   --- The names of the fields the spread of a table literal copies, by the id of the literal.
@@ -209,7 +215,7 @@ local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
   truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
-  checks = {}, returns = {}, spreads = {}, lists = {},
+  checks = {}, returns = {}, fields = {}, spreads = {}, lists = {},
 }
 
 local base_of <const> = Ast.base
@@ -1198,7 +1204,7 @@ end
 --- The `return` `s`, whose values up to `returned.count` are bound to locals and checked ([`lang.boundary_checks`]) before
 --- it gives them: a `do` block, so that it ends the block it is in as the `return` did. `hoisted` is its one value where
 --- that is an `if` expression the arms of which assign the local.
-local function checked_return(s: Ast.Return, returned: BoundaryChecks.Returned, hoisted: Ast.IfExp?): Output
+local function checked_return(s: Ast.Return, returned: BoundaryChecks.Bound, hoisted: Ast.IfExp?): Output
   local out = new(line_of(s.first))
   local names: mut {string} = {}
   for position = 1, returned.count do
@@ -1583,10 +1589,42 @@ local function assign_statement(s: Ast.Assign): Output
     add_child(out, hoisted_if(hoisted, target.text .. " = ", ""))
     return out
   end
-  add_child(out, exps(s.targets, y))
-  put(out, " =")
   -- The grammar of an assignment has a value.
   assert(only ~= nil, "an assignment without a value")
+  local check = G.fields[s.id]
+  if check ~= nil and line_of(s.last) == y then
+    -- On one line, so nothing moves to another. Lua evaluates what the targets index before the values, so those are
+    -- bound first, in order (`__cosmic_o<n>`, and `__cosmic_k<n>` for a key); then a local takes as many values as the
+    -- targets would; then the checks run, and the targets are assigned through what was bound.
+    put(out, "do")
+    local names: mut {string} = {}
+    local targets: mut {string} = {}
+    for position, each in ipairs(s.targets) do
+      local n = tostring(position)
+      names[#names + 1] = "__cosmic_f" .. n
+      if (each.kind == "Field") then
+        put(out, " local __cosmic_o" .. n .. " =")
+        add_child(out, exp(each.object), " ")
+        targets[#targets + 1] = "__cosmic_o" .. n .. "[" .. string.format("%q", each.name) .. "]"
+      elseif (each.kind == "Index") then
+        put(out, " local __cosmic_o" .. n .. ", __cosmic_k" .. n .. " =")
+        add_child(out, exp(each.object), " ")
+        put(out, ",")
+        add_child(out, exp(each.key), " ")
+        targets[#targets + 1] = "__cosmic_o" .. n .. "[__cosmic_k" .. n .. "]"
+      else
+        -- A name: nothing to evaluate first.
+        targets[#targets + 1] = (flatten(exp(each)):gsub("^%s+", ""))
+      end
+    end
+    local bound = table.concat(names, ", ")
+    put(out, " local " .. bound .. " =")
+    add_child(out, exps(s.values, y), " ")
+    put(out, " " .. check .. " " .. table.concat(targets, ", ") .. " = " .. bound .. " end")
+    return out
+  end
+  add_child(out, exps(s.targets, y))
+  put(out, " =")
   add_child(out, exps(s.values, line_of(only.first - 1)), " ")
   return out
 end
@@ -2014,11 +2052,12 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
                           spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
-                          returns?: {integer: BoundaryChecks.Returned}): Codegen.Generated
+                          returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string}): Codegen.Generated
   G.tokens, G.scoped = chunk.tokens, scoped
   G.tags = tags or {}
   G.checks = checks or {}
   G.returns = returns or {}
+  G.fields = fields or {}
   G.spreads = spreads or {}
   G.lists = lists or {}
   G.served = served == true
@@ -2041,7 +2080,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body, G.classes =
     NO_TOKENS, {}, {}, {}, nil, nil, {}
   G.enums, G.wraps, G.kinds, G.served, G.checks, G.spreads, G.tags, G.lists = {}, {}, {}, false, {}, {}, {}, {}
-  G.returns = {}
+  G.returns, G.fields = {}, {}
   return { text = written, errors = errors }
 end
 

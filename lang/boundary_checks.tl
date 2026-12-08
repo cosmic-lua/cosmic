@@ -34,6 +34,17 @@
 ---
 --- where `<line>` is the line of the `return` and a position not checked is "-". A last value that may give several (a call,
 --- `...`) is never bound, so `return f(x)` stays a tail call and is checked, where `f` is typed, at `f`'s own `return`.
+---
+--- An assignment on one line that writes a field of a record, class or interface (a [`Check.Boundary`] of role "field")
+--- binds what its targets index (in order, before the values, as Lua evaluates them) and every value it has a target for,
+--- checks each field's, and then assigns:
+---
+--- ```text
+--- do local __cosmic_o1 = <object> local __cosmic_f1, __cosmic_f2 = <values> if __cosmic_tc and (<mismatch>) then
+---   __cosmic_tc(2, "f;<file>:<line>;R.f;<kinds>", __cosmic_f1) end __cosmic_o1["f"], x = __cosmic_f1, __cosmic_f2 end
+--- ```
+---
+--- with a statement for each field checked. A local takes the values as the targets would, so as many are given.
 -- TODO: check the parameters of a function literal that takes its types from where it is passed, and the class a table
 -- parameter is an instance of ([`Boundaries.Kinds.classes`]), once a report of either is shown to hold no row a test planted:
 -- only the parameters a program types are checked, and only by the kinds of Lua value their types admit.
@@ -43,7 +54,7 @@ local Check = require("lang.check")
 local record BoundaryChecks
   --- The check of a `return`: how many of its values are bound to locals (`__cosmic_r1` on) and the statement that checks
   --- them, which reads those locals.
-  record Returned
+  record Bound
     count: integer
     statement: string
   end
@@ -58,14 +69,21 @@ local record BoundaryChecks
 
   --- The check of the `return` whose checked values are `rows` (all the rows of one `return`, by `param`), on the line
   --- `line` of the file `file`; nil where no value is checked.
-  returned: function(rows: {Check.Boundary}, file: string, line: integer): Returned?
+  returned: function(rows: {Check.Boundary}, file: string, line: integer): Bound?
 
-  --- The checks of a module: the `checks` and `returns` of [`lang.codegen`]'s `generate`.
+  --- The statement that checks the fields of the assignment whose checked fields are `rows` (all the rows of one
+  --- assignment, by `param`), on the line `line` of the file `file`; nil where no field is checked.
+  written: function(rows: {Check.Boundary}, file: string, line: integer): string?
+
+  --- The checks of a module: the `checks`, `returns` and `fields` of [`lang.codegen`]'s `generate`.
   record Checks
     --- The statement of every function that checks its parameters, by the id of the function's node.
     functions: {integer: string}
     --- The check of every `return` that checks its values, by the id of its node.
-    returns: {integer: Returned}
+    returns: {integer: Bound}
+    --- The statement that checks the fields an assignment writes, by the id of its node: it reads `__cosmic_f<n>`, the
+    --- value bound for the target at position n.
+    fields: {integer: string}
   end
 
   --- The checks of `boundaries`, the boundaries of a module whose text is `source`, named `file`.
@@ -164,7 +182,7 @@ local function bound(position: integer): string
   return "__cosmic_r" .. tostring(position)
 end
 
-function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: integer): BoundaryChecks.Returned?
+function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: integer): BoundaryChecks.Bound?
   local first = rows[1]
   if first == nil then
     return nil
@@ -197,6 +215,23 @@ function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: int
       quoted(table.concat(spec, ";")) .. ", " .. table.concat(names, ", ") .. ") end" }
 end
 
+function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: integer): string?
+  local statements: mut {string} = {}
+  for _, row in ipairs(rows) do
+    local kinds = Boundaries.kinds(row.type)
+    if kinds ~= nil then
+      local name = "__cosmic_f" .. tostring(row.param)
+      local spec = "f;" .. field(file) .. ":" .. tostring(line) .. ";" .. field(row.name) .. ";" .. Boundaries.spec(kinds)
+      statements[#statements + 1] = "if __cosmic_tc and " .. BoundaryChecks.mismatch(name, kinds.list) ..
+        " then __cosmic_tc(2, " .. quoted(spec) .. ", " .. name .. ") end"
+    end
+  end
+  if #statements == 0 then
+    return nil
+  end
+  return table.concat(statements, " ")
+end
+
 function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: string): BoundaryChecks.Checks
   -- The rows of one function or `return` are together: the list is in the order of `at`, then of the node, then of the
   -- position.
@@ -213,7 +248,8 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: s
     end
   end
   local checks: mut {integer: string} = {}
-  local returns: mut {integer: BoundaryChecks.Returned} = {}
+  local returns: mut {integer: BoundaryChecks.Bound} = {}
+  local fields: mut {integer: string} = {}
   -- The functions and returns are in source order: the line is carried from one to the next.
   local line, scanned, at = 1, 1, 1
   for _, group in ipairs(groups) do
@@ -230,7 +266,12 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: s
         end
         line, scanned = line + 1, newline + 1
       end
-      if first.role == "return" then
+      if first.role == "field" then
+        local written = BoundaryChecks.written(group, file, line)
+        if written ~= nil then
+          fields[first.id] = written
+        end
+      elseif first.role == "return" then
         local written = BoundaryChecks.returned(group, file, line)
         if written ~= nil then
           returns[first.id] = written
@@ -243,7 +284,7 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: s
       end
     end
   end
-  return { functions = checks, returns = returns }
+  return { functions = checks, returns = returns, fields = fields }
 end
 
 return BoundaryChecks

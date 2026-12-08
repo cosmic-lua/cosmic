@@ -183,7 +183,7 @@ local function test_a_return_binds_the_values_up_to_the_last_checked_and_checks_
   }, "\n")
   local run = Programs.run(source)
   local returns = BoundaryChecks.of(run.result.boundaries, source, "t.tl").returns
-  local found: mut {BoundaryChecks.Returned} = {}
+  local found: mut {BoundaryChecks.Bound} = {}
   for _, check in pairs(returns) do
     found[#found + 1] = check
   end
@@ -192,6 +192,69 @@ local function test_a_return_binds_the_values_up_to_the_last_checked_and_checks_
   assert(check.count == 3, tostring(check.count))
   assert(check.statement == 'if __cosmic_tc and (__cosmic_ty(__cosmic_r1) ~= "table" or __cosmic_mt(__cosmic_r3) ~= "integer") ' ..
       'then __cosmic_tc(2, "r;t.tl:3;f;table;-;integer", __cosmic_r1, __cosmic_r2, __cosmic_r3) end', check.statement)
+end
+
+--- The fields of `source` written, as `<field>:<position>=<kinds>`, in order.
+local function written(source: string): string
+  local run = Programs.run(source)
+  assert(Programs.codes(run) == "", Programs.codes(run))
+  local out: mut {string} = {}
+  for _, row in ipairs(run.result.boundaries) do
+    if row.role == "field" then
+      out[#out + 1] = row.name .. ":" .. tostring(row.param) .. "=" .. Boundaries.spec(Boundaries.kinds(row.type))
+    end
+  end
+  return table.concat(out, " ")
+end
+
+--- A field of a record or class an assignment writes is listed by its target's position, and a literal value, a local and
+--- a map's key are not.
+local function test_each_field_of_a_record_an_assignment_writes_is_listed()
+  assert(written(table.concat({
+    "local record R",
+    "  mut n: integer",
+    "  mut s: string?",
+    "end",
+    "local class C",
+    "  mut total: number",
+    "  function add(self: C, by: number)",
+    "    self.total = self.total + by",
+    "  end",
+    "end",
+    "local function f(r: R, m: mut {string: integer}, k: integer, t: string)",
+    "  local x = 1",
+    "  r.n, x, r.s = k, k, t",
+    "  r.n = 2",
+    "  m[\"a\"] = k",
+    "  print(x)",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")) == "C.total:1=number R.n:1=integer R.s:3=string|nil")
+end
+
+local function test_the_check_of_an_assignment_tests_each_field_it_writes()
+  local source = table.concat({
+    "local record R",
+    "  mut n: integer",
+    "  mut s: string?",
+    "end",
+    "local function f(r: R, k: integer, t: string)",
+    "  r.n, r.s = k, t",
+    "end",
+    "local _ = f",
+    "",
+  }, "\n")
+  local run = Programs.run(source)
+  local fields = BoundaryChecks.of(run.result.boundaries, source, "t.tl").fields
+  local found: mut {string} = {}
+  for _, check in pairs(fields) do
+    found[#found + 1] = check
+  end
+  assert(#found == 1, tostring(#found))
+  assert(found[1] == 'if __cosmic_tc and __cosmic_mt(__cosmic_f1) ~= "integer" then __cosmic_tc(2, "f;t.tl:6;R.n;integer", ' ..
+      '__cosmic_f1) end if __cosmic_tc and (__cosmic_f2 ~= nil and __cosmic_ty(__cosmic_f2) ~= "string") then ' ..
+      '__cosmic_tc(2, "f;t.tl:6;R.s;string|nil", __cosmic_f2) end', found[1])
 end
 
 local ALL_KINDS <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
