@@ -75,8 +75,8 @@ test_child.register("confined", function(args: {string}): integer
   end
   local program = assert(reads[1])
   local sandbox: raw_process.Sandbox = { unveil = { reads = reads, host_proc = true }, offline = true }
-  local pid, trouble = process.spawn(program, { program, "sleep", "30000" }, nil, "/", nil,
-    nil, nil, false, nil, sandbox)
+  local pid, trouble = process.spawn({ path = program, argv = { program, "sleep", "30000" }, cwd = "/",
+    sandbox = sandbox })
   if pid ~= nil then print(tostring(pid)) else print("refused " .. tostring(trouble)) end
   sys.nanosleep(30 * 1000000000)
   return 0
@@ -94,9 +94,8 @@ local function test_a_confined_child_ends_with_its_parent(tmp: string)
   local report = create(tmp .. "/parent")
   local started = Test.cosmic(test_child.words(tmp, "core.syscalls_tool_test", "confined",
     { table.concat(probe_reads(probe), ":") }))
-  local parent = assert(process.spawn(assert(started.argv[1], "Test.cosmic puts the executable first"), started.argv, started.options.env, tmp,
-    nil, report, report, false,
-    TestSandboxFixture.spawn_fds(started)))
+  local parent = assert(process.spawn({ path = assert(started.argv[1], "Test.cosmic puts the executable first"), argv = started.argv, environment = started.options.env, cwd = tmp, stdout = report, stderr = report,
+    fds = TestSandboxFixture.spawn_fds(started) }))
   local said = ""
   local by = assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)) + Clock.seconds(30)
   while not said:find("\n") and assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)) < by do
@@ -141,10 +140,10 @@ local function test_an_offline_child_s_loopback_is_up(tmp: string)
       'local t = assert(Fs.read("/proc/self/net/fib_trie")) ' ..
       'if t:find("127.0.0.1", 1, true) ~= nil then print("up") else print("down") end ' ..
       'local _, why = Net.connect(Net.tcp("127.0.0.1", 1), { timeout_ns = Clock.seconds(5) }) print(why)' })
-  local pid, trouble, errno = process.spawn(assert(started.argv[1], "Test.cosmic puts the executable first"), started.argv, started.options.env,
-    tmp, nil, report, report, false,
-    TestSandboxFixture.spawn_fds(started),
-    { offline = true })
+  local pid, trouble, errno = process.spawn({ path = assert(started.argv[1], "Test.cosmic puts the executable first"), argv = started.argv, environment = started.options.env,
+    cwd = tmp, stdout = report, stderr = report,
+    fds = TestSandboxFixture.spawn_fds(started),
+    sandbox = { offline = true } })
   if pid == nil then
     sys.close(report)
     refused("network namespace", trouble, errno)
@@ -184,9 +183,8 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
     reads[#reads + 1] = path
   end
   local report = create(tmp .. "/report")
-  local pid, trouble, errno = process.spawn(probe, { probe, "unveiled", (assert(sys.realpath(inside))) },
-    nil, tmp, nil, report, report, false, nil,
-    { unveil = { reads = reads, writes = { out } }, offline = true })
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "unveiled", (assert(sys.realpath(inside))) }, cwd = tmp, stdout = report, stderr = report,
+    sandbox = { unveil = { reads = reads, writes = { out } }, offline = true } })
   if pid == nil then
     sys.close(report)
     refused("unveiling", trouble, errno)
@@ -211,9 +209,8 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   -- Whether a file is writable, by opening it to append, which writes
   -- nothing (`writable`), not by its mode, which says nothing of the mount.
   local second = create(tmp .. "/second")
-  local again = assert(process.spawn(probe, { probe, "mirrored", (assert(sys.realpath(private))) },
-    nil, "/", nil, second, second, false, nil,
-    { unveil = { reads = mirrored, host_proc = true }, offline = true }))
+  local again = assert(process.spawn({ path = probe, argv = { probe, "mirrored", (assert(sys.realpath(private))) }, cwd = "/", stdout = second, stderr = second,
+    sandbox = { unveil = { reads = mirrored, host_proc = true }, offline = true } }))
   assert(assert(process.waitpid(again, false)).code == 0)
   local seen = assert(sys.pread(second, 4096, 0))
   sys.close(second)
@@ -242,11 +239,11 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   local own = confine.own_proc_given()
   assert(seen == common .. (if own then "own-proc\nown-writable\n" else "host-proc\nown-read-only\n" end) ..
       "sys-read-only\n", seen)
-  local nothing, _, nothing_errno = process.spawn(probe, { probe }, nil, tmp,
-    nil, nil, nil, false, nil, { unveil = { reads = {}, writes = {} } })
+  local nothing, _, nothing_errno = process.spawn({ path = probe, argv = { probe }, cwd = tmp,
+    sandbox = { unveil = { reads = {}, writes = {} } } })
   assert(nothing == nil and nothing_errno == sys.ENOENT, "an empty unveiling leaves no program")
-  assert(not pcall(process.spawn, probe, { probe }, nil, nil, nil, nil, nil, false, nil, -- checked: overload_none
-    { unveil = { reads = { "relative" } } }), "an unveiled path must be absolute")
+  assert(not pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
+    sandbox = { unveil = { reads = { "relative" } } } }), "an unveiled path must be absolute")
 end
 
 --- Starts `probe` on the case `args`, confined to [`probe_reads`], offline unless
@@ -254,9 +251,9 @@ end
 --- skipping the test where the kernel will not confine it.
 local function start_confined(probe: string, args: {string}, output: integer,
                               online?: boolean): integer
-  local pid, trouble, errno = process.spawn(probe, { probe, table.unpack(args) }, nil, "/", nil,
-    output, output, false, nil,
-    { unveil = { reads = probe_reads(probe) }, offline = online ~= true })
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, table.unpack(args) }, cwd = "/",
+    stdout = output, stderr = output,
+    sandbox = { unveil = { reads = probe_reads(probe) }, offline = online ~= true } })
   if pid ~= nil then return pid end
   refused("unveiling", trouble, errno) -- checked: missing_return
 end
@@ -339,9 +336,8 @@ local function test_an_unveiled_child_runs_as_the_user_given(tmp: string)
     was = assert(sys.dumpable())
     assert(sys.dumpable(0) == 0)
   end
-  local pid, trouble, errno = process.spawn(probe, { probe, "ids", setuid },
-    nil, "/", nil, report, report, false, nil,
-    { unveil = { reads = reads, writes = {} }, offline = true, user = user, group = user })
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "ids", setuid }, cwd = "/", stdout = report, stderr = report,
+    sandbox = { unveil = { reads = reads, writes = {} }, offline = true, user = user, group = user } })
   if was ~= nil then
     local held = assert(sys.dumpable())
     assert(sys.dumpable(was) == was)
@@ -393,15 +389,15 @@ local function test_an_idmapped_bind_is_the_users_where_it_is_mapped(tmp: string
   local user = if sys.getuid() == 65533 then 65531 else 65533 end
   -- `proc` takes a user as `unveil` does: a caller that may not map it
   -- has the start refused, never the arguments.
-  local started, proc_pid = pcall(process.spawn, probe, { probe, "print", "hi" }, nil, nil, nil, nil, -- checked: overload_none
-    nil, false, nil, { proc = true, user = user, group = user })
+  local started, proc_pid = pcall(process.spawn, { path = probe, argv = { probe, "print", "hi" }, -- checked: overload_none
+     sandbox = { proc = true, user = user, group = user } })
   assert(started, "a user is refused with proc: " .. tostring(proc_pid))
   if proc_pid is integer then assert(process.waitpid(proc_pid, false)) end
   local sandbox: raw_process.Sandbox = { strict = true, user = user, group = user,
     unveil = { reads = reads, writes = {}, binds = { { path = dir, idmap = true } } } }
   local report = create(tmp .. "/report")
-  local pid, why, errno = process.spawn(probe, { probe, "cat", dir .. "/inside" },
-    nil, "/", nil, report, report, false, nil, sandbox)
+  local pid, why, errno = process.spawn({ path = probe, argv = { probe, "cat", dir .. "/inside" }, cwd = "/",
+    stdout = report, stderr = report, sandbox = sandbox })
   if pid == nil then
     sys.close(report)
     assert(not may_run_as(user), "root, mapping " .. tostring(user) .. ", refused it: " .. why)
@@ -436,8 +432,8 @@ local function test_a_bind_from_a_descriptor_fails_where_its_path_was_swapped(tm
     local sandbox: raw_process.Sandbox = { strict = true,
       unveil = { reads = reads, writes = {}, binds = { { path = real, idmap = false, fd = held } } } }
     local report = create(tmp .. "/report")
-    local pid, why, errno = process.spawn(probe, { probe, "bound", real },
-      nil, "/", nil, report, report, false, nil, sandbox)
+    local pid, why, errno = process.spawn({ path = probe, argv = { probe, "bound", real }, cwd = "/",
+      stdout = report, stderr = report, sandbox = sandbox })
     if pid == nil then
       sys.close(report)
       return nil, why, errno
@@ -497,8 +493,9 @@ local function test_an_unveiled_child_takes_up_to_the_most_paths_and_no_more(tmp
   local function run(reads: {string}, report: integer): integer?, string, integer
     local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
     local last = assert(reads[#reads])
-    local pid, trouble, errno, _ = process.spawn(probe, { probe, "first-and-last", many .. "/f1", last },
-      nil, tmp, nil, report, report, false, nil, sandbox)
+    local pid, trouble, errno, _ = process.spawn({ path = probe,
+      argv = { probe, "first-and-last", many .. "/f1", last }, cwd = tmp, stdout = report, stderr = report,
+      sandbox = sandbox })
     return pid, trouble, errno
   end
   assert(process.UNVEIL_MAX > 400, "the limit is below the 400 paths this gives")
@@ -546,10 +543,9 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
   -- The program is bound at a name of its own: its own, beneath this
   -- test's directory, would be beneath /tmp too, where `scratch` is.
   local report = create(tmp .. "/report")
-  local pid, trouble, errno = process.spawn("/probe", { "/probe", "placed", real_tree },
-    nil, "/tree", nil, report, report, false, nil,
-    { unveil = { reads = given, writes = { scratch },
-      at = { [tree] = "/tree", [scratch] = "/tmp", [probe] = "/probe" } }, offline = true })
+  local pid, trouble, errno = process.spawn({ path = "/probe", argv = { "/probe", "placed", real_tree }, cwd = "/tree", stdout = report, stderr = report,
+    sandbox = { unveil = { reads = given, writes = { scratch },
+      at = { [tree] = "/tree", [scratch] = "/tmp", [probe] = "/probe" } }, offline = true } })
   if pid == nil then
     sys.close(report)
     refused("unveiling", trouble, errno)
@@ -570,9 +566,8 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
   assert(sys.symlink(victim, tree .. "/out"))
   assert(sys.symlink("../victim", tree .. "/up"))
   for _, placed in ipairs({ "/tree/out/new.txt", "/tree/up/new.txt", "/tree/out" }) do
-    local escaped, _, escaped_errno = process.spawn(probe, { probe }, nil, "/",
-      nil, nil, nil, false, nil, { unveil = { reads = { tree, tree .. "/sub/f", table.unpack(reads) },
-        at = { [tree] = "/tree", [tree .. "/sub/f"] = placed } }, offline = true })
+    local escaped, _, escaped_errno = process.spawn({ path = probe, argv = { probe }, cwd = "/", sandbox = { unveil = { reads = { tree, tree .. "/sub/f", table.unpack(reads) },
+        at = { [tree] = "/tree", [tree .. "/sub/f"] = placed } }, offline = true } })
     if escaped ~= nil then process.waitpid(escaped, false) end
     assert(escaped == nil, "placed through a link at " .. placed)
     if sys.errno_name(escaped_errno) ~= "ELOOP" then
@@ -590,10 +585,9 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
     if path ~= "/proc" then without_proc[#without_proc + 1] = path end
   end
   local proc_report = create(tmp .. "/proc-report")
-  local proc_pid = process.spawn(probe, { probe, "pid-and-mounts" },
-    nil, "/", nil, proc_report, proc_report, false, nil,
-    { unveil = { reads = without_proc, writes = { "/proc" }, at = { ["/proc"] = "/proc" } },
-      offline = true })
+  local proc_pid = process.spawn({ path = probe, argv = { probe, "pid-and-mounts" }, cwd = "/", stdout = proc_report, stderr = proc_report,
+    sandbox = { unveil = { reads = without_proc, writes = { "/proc" }, at = { ["/proc"] = "/proc" } },
+      offline = true } })
   if proc_pid ~= nil then
     local proc_status = assert(process.waitpid(proc_pid, false))
     local proc_said = assert(sys.pread(proc_report, 1 << 20, 0))
@@ -618,8 +612,7 @@ end
 --- it cannot signal them.
 local function test_an_unveiled_child_sees_and_signals_only_its_own_processes(tmp: string)
   local probe = probe_in(tmp)
-  local outside = assert(process.spawn(probe, { probe, "sleep", "30000" }, nil, nil, nil,
-    nil, nil, false))
+  local outside = assert(process.spawn({ path = probe, argv = { probe, "sleep", "30000" } }))
   -- The start may skip the test, which must not leave the process running.
   local ran: raw_process.ChildStatus? = nil
   local output: string? = nil
@@ -820,9 +813,8 @@ local function test_proc_given_to_write_changes_nothing_of_the_host_s(tmp: strin
   local writes: mut {string} = { "/proc" }
   if sys.stat("/proc/sys/kernel") ~= nil then writes[#writes + 1] = "/proc/sys/kernel" end
   local report = create(tmp .. "/written")
-  local pid, trouble, errno = process.spawn(probe, { probe, "proc-writes" },
-    nil, "/", nil, report, report, false, nil,
-    { unveil = { reads = without, writes = writes }, offline = true })
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "proc-writes" }, cwd = "/", stdout = report, stderr = report,
+    sandbox = { unveil = { reads = without, writes = writes }, offline = true } })
   if pid == nil then
     sys.close(report)
     refused("unveiling", trouble, errno)

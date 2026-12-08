@@ -57,8 +57,8 @@ test_child.register("worker", function(args: {string}): integer
   local process = require("cosmic.internal.process")
   local reads = { given, probe, "/proc" }
   local report = assert(sys.open(given .. "/../report", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, trouble, errno = process.spawn(probe, { probe, "given-hidden", given, hidden },
-    {}, "/", nil, report, report, false, nil, { unveil = { reads = reads, host_proc = true }, offline = true })
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "given-hidden", given, hidden },
+    environment = {}, cwd = "/", stdout = report, stderr = report, sandbox = { unveil = { reads = reads, host_proc = true }, offline = true } })
   if pid == nil then
     said[#said + 1] = "refused " .. tostring(sys.errno_name(errno)) .. ": " .. trouble
   else
@@ -99,9 +99,9 @@ local function sandboxed_worker(tmp: string): {string}
   local process = require("cosmic.internal.process")
   local program = argv[1]
   assert(program ~= nil, "Test.cosmic answered an empty argv")
-  local pid, trouble, errno = process.spawn(program, argv, opts.env, tree, nil, output,
-    output, false, TestSandboxFixture.spawn_fds(worker),
-    { unveil = unveil, offline = true })
+  local pid, trouble, errno = process.spawn({ path = program, argv = argv, environment = opts.env, cwd = tree, stdout = output,
+    stderr = output, fds = TestSandboxFixture.spawn_fds(worker),
+    sandbox = { unveil = unveil, offline = true } })
   if pid == nil then
     sys.close(output)
     if assert(sys.uname()).sysname == "Linux" then

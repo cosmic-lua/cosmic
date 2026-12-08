@@ -52,8 +52,8 @@ end
 --- pid). Closes the file.
 local function start(tmp: string, probe: string, args: {string}, sandbox: raw_process.Sandbox): integer?, string, integer
   local output = assert(sys.open(tmp .. "/said", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, why, errno = process.spawn(probe, { probe, table.unpack(args) }, nil, "/", nil, output, output,
-    false, nil, sandbox)
+  local pid, why, errno = process.spawn({ path = probe, argv = { probe, table.unpack(args) }, cwd = "/",
+    stdout = output, stderr = output, sandbox = sandbox })
   sys.close(output)
   if pid ~= nil then return pid, "", 0 end
   return nil, why, errno

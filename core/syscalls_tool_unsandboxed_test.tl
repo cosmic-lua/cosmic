@@ -31,7 +31,7 @@ end
 --- Whether `sandbox` is refused as an argument, which raises before any
 --- start.
 local function raises(probe: string, sandbox: raw_process.Sandbox): boolean
-  return not pcall(process.spawn, probe, { probe }, nil, nil, nil, nil, nil, false, nil, sandbox) -- checked: overload_none
+  return not pcall(process.spawn, { path = probe, argv = { probe }, sandbox = sandbox }) -- checked: overload_none
 end
 
 --- A child's `user` is given with its `group` and `unveil`, and is not
@@ -53,8 +53,8 @@ end
 local function test_an_idmapped_bind_is_refused_without_a_user(tmp: string)
   local probe = probe_in(tmp)
   assert(sys.mkdir(tmp .. "/closed", 0x1c0))
-  local ok, trouble = pcall(process.spawn, probe, { probe }, nil, nil, nil, nil, nil, false, nil, -- checked: overload_none
-    { unveil = { reads = { probe }, writes = {}, binds = { { path = tmp .. "/closed", idmap = true } } } })
+  local ok, trouble = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
+    sandbox = { unveil = { reads = { probe }, writes = {}, binds = { { path = tmp .. "/closed", idmap = true } } } } })
   assert(not ok and tostring(trouble):find("idmap requires a user", 1, true) ~= nil, tostring(trouble))
 end
 
@@ -99,8 +99,8 @@ local function test_a_sandbox_the_platform_lacks_is_refused(tmp: string)
     { proc = true, user = user, group = user },
   }
   for index, sandbox in ipairs(sandboxes) do
-    local ok, pid, trouble, errno = pcall(process.spawn, probe, { probe }, nil, tmp, nil, -- checked: overload_none
-      nil, nil, false, nil, sandbox)
+    local ok, pid, trouble, errno = pcall(process.spawn, { path = probe, argv = { probe }, cwd = tmp, -- checked: overload_none
+       sandbox = sandbox })
     assert(ok, "a start of a sandbox the platform lacks is refused, not raised, " .. tostring(index) .. ": " .. tostring(pid))
     assert(pid == nil and (errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES or
       errno == sys.EINVAL or errno == sys.ENOSPC), tostring(index) .. ": " .. tostring(trouble))
@@ -116,8 +116,8 @@ local function test_an_exit_watch_is_readable_once_its_child_exits()
   local ends = assert(sys.pipe())
   local started = Test.cosmic({ "-e",
     'local Fs = require("cosmic.fs") while assert(Fs.take(0, 4096)) ~= "" do end' })
-  local pid = process.spawn(assert(started.argv[1], "Test.cosmic puts the executable first"), started.argv, started.options.env, nil,
-    ends.reader, nil, nil, false, TestSandboxFixture.spawn_fds(started))
+  local pid = process.spawn({ path = assert(started.argv[1], "Test.cosmic puts the executable first"), argv = started.argv, environment = started.options.env,
+    stdin = ends.reader, fds = TestSandboxFixture.spawn_fds(started) })
   sys.close(ends.reader)
   assert(pid, "the child did not start")
   local watch = assert(process.exit_watch(pid))

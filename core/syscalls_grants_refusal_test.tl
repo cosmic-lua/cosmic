@@ -9,7 +9,7 @@ Test.policy{ requires = { "landlock" } }
 
 local function test_a_grants_ruleset_is_applied_before_an_absent_program_is_refused(tmp: string)
   local path = tmp .. "/absent"
-  local pid, why, errno = require("cosmic.internal.process").spawn(path, { path }, nil, nil, nil, nil, nil,
-    false, nil, { grants = {} })
+  local pid, why, errno = require("cosmic.internal.process").spawn({ path = path, argv = { path },
+    sandbox = { grants = {} } })
   assert(pid == nil and errno == sys.ENOENT and why == "No such file or directory", why)
 end

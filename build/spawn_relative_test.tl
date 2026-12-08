@@ -23,8 +23,8 @@ local function test_a_relative_program_is_found_from_the_childs_directory(tmp: s
   local probe = assert(Fake.build(tmp .. "/fake", "build.confine_fake"))
   local directory, name = probe:match("^(.*)/([^/]+)$")
   assert(directory ~= nil and name ~= nil, probe)
-  local pid, trouble, errno = process.spawn("./" .. name, { name, "exit", "0" }, {}, directory, nil, nil,
-    nil, false, nil, { offline = true })
+  local pid, trouble, errno = process.spawn({ path = "./" .. name, argv = { name, "exit", "0" },
+    environment = {}, cwd = directory, sandbox = { offline = true } })
   if pid == nil then
     if errno == sys.EPERM or errno == sys.EACCES or errno == sys.ENOSYS or errno == sys.EINVAL then
       Test.skip("this worker is held by nothing that refuses a namespace", "sandbox")

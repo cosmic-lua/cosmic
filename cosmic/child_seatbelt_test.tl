@@ -266,8 +266,8 @@ local function test_a_profile_the_system_refuses_fails_the_start_and_never_runs_
   local marker = tmp .. "/ran"
   local process = require("cosmic.internal.process")
   local argv = { SH, "-c", "echo ran > \"$1\"", "sh", marker }
-  local pid, why, errno = process.spawn(SH, argv, nil, nil, nil, nil, nil, false, nil,
-    { seatbelt = { profile = "(version 1)\n(allow default\n", parameters = {} } })
+  local pid, why, errno = process.spawn({ path = SH, argv = argv,
+    sandbox = { seatbelt = { profile = "(version 1)\n(allow default\n", parameters = {} } } })
   assert(pid == nil, "a malformed profile was applied")
   assert(why:find("sandbox_init_with_parameters", 1, true), why)
   assert(errno ~= nil and errno > 0) -- checked: compare_disjoint
@@ -281,13 +281,13 @@ local function test_a_profile_the_system_accepts_holds_the_program_by_its_parame
   local profile = "(version 1)\n(allow default)\n(deny file-write* (literal (param \"MARKER\")))\n"
   local real_tmp = assert(sys.realpath(tmp))
   local denied = real_tmp .. "/marker"
-  local pid = assert(process.spawn(SH, { SH, "-c", "echo ran > \"$1\"", "sh", marker }, nil, nil,
-    nil, nil, nil, false, nil, { seatbelt = { profile = profile, parameters = { MARKER = denied } } }))
+  local pid = assert(process.spawn({ path = SH, argv = { SH, "-c", "echo ran > \"$1\"", "sh", marker },
+    sandbox = { seatbelt = { profile = profile, parameters = { MARKER = denied } } } }))
   local status = assert(process.waitpid(pid, false))
   assert(status.code ~= 0 and sys.stat(marker) == nil, "the profile's rule did not hold the program")
   local other = tmp .. "/other-marker"
-  local ran = assert(process.spawn(SH, { SH, "-c", "echo ran > \"$1\"", "sh", other }, nil, nil,
-    nil, nil, nil, false, nil, { seatbelt = { profile = profile, parameters = { MARKER = denied } } }))
+  local ran = assert(process.spawn({ path = SH, argv = { SH, "-c", "echo ran > \"$1\"", "sh", other },
+    sandbox = { seatbelt = { profile = profile, parameters = { MARKER = denied } } } }))
   assert(assert(process.waitpid(ran, false)).code == 0 and sys.stat(other) ~= nil)
 end
 
@@ -330,11 +330,8 @@ end
 --- argument on: a terminal asked of a path that is none starts nothing.
 local function test_a_terminal_asked_of_no_terminal_starts_nothing()
   local process = require("cosmic.internal.process")
-  local function start(...: any): integer?, string, integer
-    return (process.spawn as function(...: any): integer?, string, integer)(...) -- checked: cast_refused
-  end
-  local pid, why = start(SH, { SH, "-c", "exit 0" }, nil, nil, nil, nil, nil, true,
-    nil, nil, nil, "/dev/null")
+  local pid, why = process.spawn({ path = SH, argv = { SH, "-c", "exit 0" }, process_group = true,
+    terminal = "/dev/null" })
   if pid ~= nil then process.waitpid(pid, false) end
   assert(pid == nil, "a terminal start of a descriptor that is none ran: " .. tostring(why))
   if assert(sys.uname()).sysname == "Darwin" then
@@ -348,19 +345,19 @@ end
 local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_terminal_step()
   SeatbeltFixture.macos_only()
   local process = require("cosmic.internal.process")
-  local function start(...: any): integer?, string, integer
-    return (process.spawn as function(...: any): integer?, string, integer)(...) -- checked: cast_refused
-  end
   local mine = assert(sys.openpty())
   local other = assert(sys.openpty())
   local other_name = assert(sys.ttyname(other.slave))
-  local pid, why = start(SH, { SH, "-c", "exit 0" }, nil, nil, mine.slave, mine.slave, mine.slave, true,
-    nil, nil, nil, other_name)
+  local function start(terminal: string): integer?, string
+    local pid, why = process.spawn({ path = SH, argv = { SH, "-c", "exit 0" }, stdin = mine.slave, stdout = mine.slave,
+      stderr = mine.slave, process_group = true, terminal = terminal })
+    return pid, why
+  end
+  local pid, why = start(other_name)
   if pid ~= nil then process.waitpid(pid, false) end
   assert(pid == nil, "a start whose terminal is not its stdin ran")
   assert(tostring(why):find("terminal", 1, true), tostring(why))
-  pid, why = start(SH, { SH, "-c", "exit 0" }, nil, nil, mine.slave, mine.slave, mine.slave, true,
-    nil, nil, nil, "/dev/null")
+  pid, why = start("/dev/null")
   if pid ~= nil then process.waitpid(pid, false) end
   assert(pid == nil and tostring(why):find("terminal", 1, true) ~= nil, tostring(why))
   for _, pty in ipairs({ mine, other }) do
@@ -376,7 +373,7 @@ local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt
     Test.skip("macOS takes a profile: the tests above start a child under one")
   end
   local process = require("cosmic.internal.process")
-  local ok, why = pcall(process.spawn, "/nowhere", { "/nowhere" }, nil, nil, nil, nil, nil, false, nil, -- checked: overload_none
-    { seatbelt = { profile = "(version 1)\n", parameters = {} } })
+  local ok, why = pcall(process.spawn, { path = "/nowhere", argv = { "/nowhere" }, -- checked: overload_none
+    sandbox = { seatbelt = { profile = "(version 1)\n", parameters = {} } } })
   assert(not ok and tostring(why):find("seatbelt is macOS's", 1, true) ~= nil, tostring(why))
 end

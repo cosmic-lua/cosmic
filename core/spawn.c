@@ -536,22 +536,68 @@ COSMIC_SYSCALL(sandbox_inits, 0) {
   return 1;
 }
 
-/* `spawn`'s standard stream argument `arg`: the descriptor the child
- * has in that stream's place, or -1 to inherit it. */
+/* The fields of `spawn`'s options, its one argument, in the order its
+ * start reads them: [`unpack_options`] places field k at stack slot k + 1,
+ * and every refusal names the field, as argument 1. */
+static const char *const SPAWN_FIELDS[] = {
+  "path", "argv", "environment", "cwd", "stdin", "stdout", "stderr", "process_group", "fds",
+  "sandbox", "credentials", "terminal", "ends_with_parent",
+};
+enum { SPAWN_FIELD_COUNT = sizeof SPAWN_FIELDS / sizeof SPAWN_FIELDS[0] };
+
+/* Raises, naming `what` and the key, for a key of the table at `table`
+ * that `known` does not list: a misspelled sandbox field passed over
+ * would start the child without the hold its caller asked for. */
+static void refuse_unknown_keys (lua_State *L, int table, const char *const *known, size_t count,
+                                 const char *what) {
+  table = lua_absindex(L, table);
+  lua_pushnil(L);
+  while (lua_next(L, table) != 0) {
+    lua_pop(L, 1);
+    bool listed = false;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+      const char *key = lua_tostring(L, -1);
+      for (size_t i = 0; i < count && !listed; i++) listed = strcmp(key, known[i]) == 0;
+      if (!listed)
+        luaL_argerror(L, 1, lua_pushfstring(L, "%s: %s is not one of its fields", what, key));
+    } else {
+      luaL_argerror(L, 1, lua_pushfstring(L, "%s: a key of type %s is not one of its fields", what,
+                                          luaL_typename(L, -1)));
+    }
+  }
+}
+
+/* `spawn`'s options, argument 1, checked for keys it does not take and
+ * read into stack slots 1 to SPAWN_FIELD_COUNT in the order of
+ * `SPAWN_FIELDS`, nil for a field left out, so each part of the start
+ * reads its field by its slot. The options table is left above them. */
+static void unpack_options (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  refuse_unknown_keys(L, 1, SPAWN_FIELDS, SPAWN_FIELD_COUNT, "options");
+  lua_settop(L, 1);
+  for (int i = 0; i < SPAWN_FIELD_COUNT; i++) {
+    lua_pushstring(L, SPAWN_FIELDS[i]);
+    lua_rawget(L, 1);
+  }
+  lua_rotate(L, 1, -1);
+}
+
+/* `spawn`'s standard stream field at slot `arg`: the descriptor the
+ * child has in that stream's place, or -1 to inherit it. */
 static int stream_source (lua_State *L, int arg) {
   if (lua_isnoneornil(L, arg)) return -1;
   if (!lua_isinteger(L, arg))
-    return luaL_argerror(L, arg, "descriptor must be an integer");
+    return luaL_argerror(L, 1, lua_pushfstring(L, "%s: descriptor must be an integer", SPAWN_FIELDS[arg - 1]));
   lua_Integer value = lua_tointeger(L, arg);
   if (value < 0 || value > INT_MAX)
-    return luaL_argerror(L, arg, "descriptor is out of range");
-  cosmic_argfd(L, arg, value);
+    return luaL_argerror(L, 1, lua_pushfstring(L, "%s: descriptor is out of range", SPAWN_FIELDS[arg - 1]));
+  cosmic_argfd(L, 1, value);
   return (int)value;
 }
 
 /* Whether `spawn`'s descriptor map hands the artifact descriptor on as
  * [`Proc.relaunch`] does: the retained descriptor, as the descriptor the
- * child's environment (argument 3) names its artifact's, from a process
+ * child's environment (slot 3) names its artifact's, from a process
  * that can still run its own core. A child that is this core -- started
  * directly, through a `#!` line naming it, or through a program that
  * runs it (`setsid`) -- adopts it as its own artifact and refuses it to
@@ -574,7 +620,7 @@ static bool handed_on (lua_State *L, lua_Integer target, lua_Integer fd) {
 }
 
 /* What `spawn`'s descriptor arguments ask: the standard streams
- * (arguments 5 to 7) and the map of the rest (argument 9). `source[t]`
+ * (slots 5 to 7) and the map of the rest (slot 9). `source[t]`
  * is the parent descriptor the child sees as t, or -1: for 0..2 that
  * means inherit, above that it means closed. `*top` is the highest child
  * descriptor named, at least 2. Raises for a malformed argument; returns
@@ -586,18 +632,18 @@ static int read_descriptors (lua_State *L, int *source, int *top) {
   source[2] = stream_source(L, 7);
   *top = 2;
   if (!lua_isnoneornil(L, 9)) {
-    luaL_checktype(L, 9, LUA_TTABLE);
+    if (!lua_istable(L, 9)) return luaL_argerror(L, 1, "fds: must be a table of descriptors");
     lua_pushnil(L);
     while (lua_next(L, 9) != 0) {
       if (!lua_isinteger(L, -2) || !lua_isinteger(L, -1))
-        return luaL_argerror(L, 9, "descriptors must map integers to integers");
+        return luaL_argerror(L, 1, "fds: descriptors must map integers to integers");
       lua_Integer target = lua_tointeger(L, -2);
       lua_Integer value = lua_tointeger(L, -1);
       if (target < 3 || target > CHILD_FD_MAX)
-        return luaL_argerror(L, 9, "a child descriptor must be 3 to 255");
+        return luaL_argerror(L, 1, "fds: a child descriptor must be 3 to 255");
       if (value < 0 || value > INT_MAX)
-        return luaL_argerror(L, 9, "descriptor is out of range");
-      if (!handed_on(L, target, value)) cosmic_argfd(L, 9, value);
+        return luaL_argerror(L, 1, "fds: descriptor is out of range");
+      if (!handed_on(L, target, value)) cosmic_argfd(L, 1, value);
       source[target] = (int)value;
       if (target > *top) *top = (int)target;
       lua_pop(L, 1);
@@ -609,7 +655,7 @@ static int read_descriptors (lua_State *L, int *source, int *top) {
   return 0;
 }
 
-/* What `spawn`'s sandbox (argument 10) and credentials (argument 11)
+/* What `spawn`'s sandbox (slot 10) and credentials (slot 11)
  * ask, read and checked before anything is made for the child. The
  * strings it points at are those of the tables given, which stay on the
  * stack for the call. */
@@ -687,9 +733,9 @@ static const char *bound_name (lua_State *L, const char *what,
   const char *name = plain_string(L, -1, what);
   size_t length = strlen(name);
   if (!plain_name(name) || length < 2 || name[length - 1] == '/')
-    luaL_argerror(L, 10, refused);
+    luaL_argerror(L, 1, lua_pushfstring(L, "sandbox: %s", refused));
   if (strcmp(name, "/.old") == 0 || strncmp(name, "/.old/", 6) == 0)
-    luaL_argerror(L, 10, old_refused);
+    luaL_argerror(L, 1, lua_pushfstring(L, "sandbox: %s", old_refused));
   return name;
 }
 
@@ -725,7 +771,7 @@ static void refuse_shared_names (lua_State *L, const struct spawn_options *o, co
     const struct keyed_path *a = &bound[i - 1], *b = &bound[i];
     if (strcmp(a->key, b->key) != 0) continue;
     if (from_at != NULL && from_at[a->index] && from_at[b->index] && strcmp(a->path, b->path) == 0) continue;
-    luaL_argerror(L, 10, "two paths are bound at one name");
+    luaL_argerror(L, 1, "sandbox: two paths are bound at one name");
   }
   lua_pop(L, 1);
 }
@@ -733,6 +779,8 @@ static void refuse_shared_names (lua_State *L, const struct spawn_options *o, co
 /* Reads the sandbox's `unveil`, the table on top, into `o`. Raises for a
  * malformed one. */
 static void read_unveil (lua_State *L, struct spawn_options *o) {
+  static const char *const known[] = { "reads", "writes", "at", "binds", "tmp", "tmp_exec", "host_proc" };
+  refuse_unknown_keys(L, -1, known, sizeof known / sizeof known[0], "sandbox: unveil");
   o->unveiling = 1;
   /* Room for each path of `reads`, `writes` and `binds`, made once from
    * their lengths: Lua owns it, so an error below frees it. */
@@ -744,7 +792,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     if (lua_istable(L, -1)) wanted += (lua_Integer)lua_rawlen(L, -1);
     lua_pop(L, 1);
   }
-  if (wanted > UNVEIL_MAX) luaL_argerror(L, 10, "too many unveiled paths");
+  if (wanted > UNVEIL_MAX) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
   size_t room = (size_t)wanted + 1;
   char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 4 * sizeof(int)), 0);
   lua_replace(L, o->unveil_anchor);
@@ -759,13 +807,13 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     lua_pushstring(L, w == 0 ? "reads" : "writes");
     lua_rawget(L, -2);
     if (!lua_isnil(L, -1)) {
-      if (!lua_istable(L, -1)) luaL_argerror(L, 10, "unveiled paths must be a list");
+      if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveiled paths must be a list");
       lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
       for (lua_Integer i = 1; i <= n; i++) {
         lua_rawgeti(L, -1, i);
         const char *unveil_path = plain_string(L, -1, "unveiled path");
-        if (unveil_path[0] != '/') luaL_argerror(L, 10, "an unveiled path must be absolute");
-        if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 10, "too many unveiled paths");
+        if (unveil_path[0] != '/') luaL_argerror(L, 1, "sandbox: an unveiled path must be absolute");
+        if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
         o->unveiled[o->unveil_count] = unveil_path;
         o->unveiled_at[o->unveil_count] = NULL;
         o->unveiled_writable[o->unveil_count] = w;
@@ -783,16 +831,18 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   lua_pushliteral(L, "binds");
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) luaL_argerror(L, 10, "unveil's binds must be a list");
+    if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's binds must be a list");
     lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
     for (lua_Integer i = 1; i <= n; i++) {
       lua_rawgeti(L, -1, i);
-      if (!lua_istable(L, -1)) luaL_argerror(L, 10, "a bind is a table");
-      if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 10, "too many unveiled paths");
+      if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: a bind is a table");
+      static const char *const bind_known[] = { "path", "at", "writable", "noexec", "fd", "idmap" };
+      refuse_unknown_keys(L, -1, bind_known, sizeof bind_known / sizeof bind_known[0], "sandbox: a bind");
+      if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
       lua_pushliteral(L, "path");
       lua_rawget(L, -2);
       const char *bind_path = plain_string(L, -1, "a bind's path");
-      if (bind_path[0] != '/') luaL_argerror(L, 10, "a bind's path must be absolute");
+      if (bind_path[0] != '/') luaL_argerror(L, 1, "sandbox: a bind's path must be absolute");
       lua_pushliteral(L, "at");
       lua_rawget(L, -3);
       const char *bind_at = NULL;
@@ -818,15 +868,15 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       lua_rawget(L, -7);
       o->unveiled_fd[at] = -1;
       if (!lua_isnil(L, -1)) {
-        if (!lua_isinteger(L, -1)) luaL_argerror(L, 10, "a bind's fd must be a descriptor");
+        if (!lua_isinteger(L, -1)) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
         lua_Integer given = lua_tointeger(L, -1);
-        if (given < 0 || given > INT_MAX) luaL_argerror(L, 10, "a bind's fd must be a descriptor");
-        cosmic_argfd(L, 10, given);
+        if (given < 0 || given > INT_MAX) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
+        cosmic_argfd(L, 1, given);
         int bind_fd = (int)given;
-        if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 10, "a bind's fd must be open");
-        if (o->unveiled_idmap[at]) luaL_argerror(L, 10, "a bind with an fd cannot be idmapped");
+        if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 1, "sandbox: a bind's fd must be open");
+        if (o->unveiled_idmap[at]) luaL_argerror(L, 1, "sandbox: a bind with an fd cannot be idmapped");
 #if !defined(__linux__)
-        luaL_argerror(L, 10, "a bind's fd is Linux's alone");
+        luaL_argerror(L, 1, "sandbox: a bind's fd is Linux's alone");
 #endif
         o->unveiled_fd[at] = bind_fd;
       }
@@ -841,21 +891,21 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
     if (!lua_isinteger(L, -1) || lua_tointeger(L, -1) < 1)
-      luaL_argerror(L, 10, "unveil's tmp is a size in bytes, at least 1");
+      luaL_argerror(L, 1, "sandbox: unveil's tmp is a size in bytes, at least 1");
     o->tmp_bytes = (unsigned long)lua_tointeger(L, -1);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "tmp_exec");
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
-    if (!lua_isboolean(L, -1)) luaL_argerror(L, 10, "unveil's tmp_exec must be a boolean");
+    if (!lua_isboolean(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's tmp_exec must be a boolean");
     o->tmp_exec = lua_toboolean(L, -1);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "host_proc");
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
-    if (!lua_isboolean(L, -1)) luaL_argerror(L, 10, "unveil's host_proc must be a boolean");
+    if (!lua_isboolean(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's host_proc must be a boolean");
     o->host_proc = lua_toboolean(L, -1);
   }
   lua_pop(L, 1);
@@ -863,7 +913,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   lua_pushliteral(L, "at");
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) luaL_argerror(L, 10, "unveil's at must be a table");
+    if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's at must be a table");
     /* The paths by name, sorted once, in memory Lua owns: each path `at`
      * names is a search, and every path it names takes the name. */
     int count = o->unveil_count;
@@ -892,7 +942,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
         from_at[sorted[i].index] = 1;
         found = 1;
       }
-      if (!found) luaL_argerror(L, 10, "unveil's at names a path not unveiled");
+      if (!found) luaL_argerror(L, 1, "sandbox: unveil's at names a path not unveiled");
       lua_pop(L, 1);
     }
     refuse_shared_names(L, o, from_at);
@@ -907,35 +957,37 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
 /* Reads the sandbox's `relay`, the table on top, into `o`. Raises for a
  * malformed one; returns 0, or the errno of a channel that is not open. */
 static int read_relay (lua_State *L, struct spawn_options *o) {
+  static const char *const known[] = { "fd", "ports" };
+  refuse_unknown_keys(L, -1, known, sizeof known / sizeof known[0], "sandbox: relay");
   lua_pushliteral(L, "fd");
   lua_rawget(L, -2);
-  if (!lua_isinteger(L, -1)) return luaL_argerror(L, 10, "relay's fd must be a descriptor");
+  if (!lua_isinteger(L, -1)) return luaL_argerror(L, 1, "sandbox: relay's fd must be a descriptor");
   lua_Integer channel = lua_tointeger(L, -1);
   /* Below 3 it would be a stdio descriptor the child may leave inherited. */
   if (channel < 3 || channel > INT_MAX)
-    return luaL_argerror(L, 10, "relay's fd is out of range: 3 or more");
-  cosmic_argfd(L, 10, channel);
+    return luaL_argerror(L, 1, "sandbox: relay's fd is out of range: 3 or more");
+  cosmic_argfd(L, 1, channel);
   o->relay_channel = (int)channel;
   lua_pop(L, 1);
   lua_pushliteral(L, "ports");
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1) || lua_rawlen(L, -1) != 2)
-      return luaL_argerror(L, 10, "relay's ports are two ports");
+      return luaL_argerror(L, 1, "sandbox: relay's ports are two ports");
     for (int i = 0; i < 2; i++) {
       lua_rawgeti(L, -1, i + 1);
-      if (!lua_isinteger(L, -1)) return luaL_argerror(L, 10, "a relay port is an integer");
+      if (!lua_isinteger(L, -1)) return luaL_argerror(L, 1, "sandbox: a relay port is an integer");
       lua_Integer port = lua_tointeger(L, -1);
-      if (port < 1 || port > 65535) return luaL_argerror(L, 10, "a relay port is 1 to 65535");
+      if (port < 1 || port > 65535) return luaL_argerror(L, 1, "sandbox: a relay port is 1 to 65535");
       o->relay_ports[i] = (int)port;
       lua_pop(L, 1);
     }
     if (o->relay_ports[0] == o->relay_ports[1])
-      return luaL_argerror(L, 10, "a relay's two ports differ");
+      return luaL_argerror(L, 1, "sandbox: a relay's two ports differ");
   }
   lua_pop(L, 1);
   if (!o->offline)
-    return luaL_argerror(L, 10, "relay requires offline: its listeners are bound in the "
+    return luaL_argerror(L, 1, "sandbox: relay requires offline: its listeners are bound in the "
                          "network namespace of the child's own");
   if (fcntl(o->relay_channel, F_GETFD) < 0) return errno;
   return 0;
@@ -946,7 +998,7 @@ static int read_relay (lua_State *L, struct spawn_options *o) {
 static int sandbox_flag (lua_State *L, const char *key, const char *refused) {
   lua_pushstring(L, key);
   lua_rawget(L, 10);
-  if (!lua_isnil(L, -1) && !lua_isboolean(L, -1)) luaL_argerror(L, 10, refused);
+  if (!lua_isnil(L, -1) && !lua_isboolean(L, -1)) luaL_argerror(L, 1, lua_pushfstring(L, "sandbox: %s", refused));
   int value = lua_toboolean(L, -1);
   lua_pop(L, 1);
   return value;
@@ -958,11 +1010,13 @@ static int sandbox_flag (lua_State *L, const char *key, const char *refused) {
  * process cannot give a child a profile of its own. */
 static int read_seatbelt (lua_State *L, struct spawn_options *o) {
   if (!lua_istable(L, -1))
-    return luaL_argerror(L, 10, "seatbelt must be a table of a profile and its parameters");
+    return luaL_argerror(L, 1, "sandbox: seatbelt must be a table of a profile and its parameters");
+  static const char *const known[] = { "profile", "parameters", "boot" };
+  refuse_unknown_keys(L, -1, known, sizeof known / sizeof known[0], "sandbox: seatbelt");
   lua_pushliteral(L, "profile");
   lua_rawget(L, -2);
   o->seatbelt_profile = plain_string(L, -1, "a seatbelt profile");
-  if (o->seatbelt_profile[0] == '\0') return luaL_argerror(L, 10, "a seatbelt profile is empty");
+  if (o->seatbelt_profile[0] == '\0') return luaL_argerror(L, 1, "sandbox: a seatbelt profile is empty");
   /* Before anything is made for the child: the trampoline's profile
    * would be a second one in a process this one's profile holds. */
   int unknown = 0;
@@ -989,13 +1043,13 @@ static int read_seatbelt (lua_State *L, struct spawn_options *o) {
   lua_rawget(L, -3);
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1))
-      return luaL_argerror(L, 10, "a seatbelt's parameters are a table of names and values");
+      return luaL_argerror(L, 1, "sandbox: a seatbelt's parameters are a table of names and values");
     lua_pushnil(L);
     while (lua_next(L, -2) != 0) {
       if (lua_type(L, -2) != LUA_TSTRING)
-        return luaL_argerror(L, 10, "a seatbelt parameter's name must be a string");
+        return luaL_argerror(L, 1, "sandbox: a seatbelt parameter's name must be a string");
       if (o->seatbelt_count >= 2 * SEATBELT_PARAMETER_MAX)
-        return luaL_argerror(L, 10, "too many seatbelt parameters");
+        return luaL_argerror(L, 1, "sandbox: too many seatbelt parameters");
       o->seatbelt_words[o->seatbelt_count++] = plain_string(L, -2, "a seatbelt parameter's name");
       o->seatbelt_words[o->seatbelt_count++] = plain_string(L, -1, "a seatbelt parameter's value");
       lua_pop(L, 1);
@@ -1006,11 +1060,11 @@ static int read_seatbelt (lua_State *L, struct spawn_options *o) {
 }
 #endif
 
-/* Reads `spawn`'s sandbox, argument 10, into `o`, and checks the options
+/* Reads `spawn`'s sandbox, slot 10, into `o`, and checks the options
  * against each other. Raises for a malformed or contradictory one;
  * returns 0, or the results it pushed for a start refused. */
 static int read_sandbox (lua_State *L, struct spawn_options *o) {
-  luaL_checktype(L, 10, LUA_TTABLE);
+  if (!lua_istable(L, 10)) return luaL_argerror(L, 1, "sandbox: must be a table");
   /* Options a caller once had, refused rather than passed over: a child
    * started without the hold its caller asked for would run unconfined. */
   static const char *const gone[] = { "ruleset", "pledge" };
@@ -1019,29 +1073,34 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     int given = lua_rawget(L, 10) != LUA_TNIL;
     lua_pop(L, 1);
     if (given)
-      return luaL_argerror(L, 10, "a sandbox's `ruleset` and `pledge` are gone: hold the child "
+      return luaL_argerror(L, 1, "sandbox: a sandbox's `ruleset` and `pledge` are gone: hold the child "
                                   "with `grants` and `promises`");
   }
+  static const char *const known[] = {
+    "grants", "resolved", "rlimits", "unveil", "noexec_scratch", "strict", "proc", "sockets",
+    "offline", "online", "relay", "user", "group", "promises", "seatbelt",
+  };
+  refuse_unknown_keys(L, 10, known, sizeof known / sizeof known[0], "sandbox");
   lua_pushliteral(L, "promises");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "promises must be a list");
+    if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: promises must be a list");
     o->promising = 1;
-    o->promise_bits = read_promises(L, lua_gettop(L), 10);
+    o->promise_bits = read_promises(L, lua_gettop(L), 1);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "sockets");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "sockets must be a list");
-    if (!o->promising) return luaL_argerror(L, 10, "sockets require promises");
+    if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: sockets must be a list");
+    if (!o->promising) return luaL_argerror(L, 1, "sandbox: sockets require promises");
     lua_Integer families = (lua_Integer)lua_rawlen(L, -1);
     for (lua_Integer i = 1; i <= families; i++) {
       lua_rawgeti(L, -1, i);
       const char *family = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
       if (strcmp(family, "unix") == 0) o->sockets |= COSMIC_SOCKETS_UNIX;
       else if (strcmp(family, "inet") == 0) o->sockets |= COSMIC_SOCKETS_INET;
-      else return luaL_argerror(L, 10, "a socket family is \"unix\" or \"inet\"");
+      else return luaL_argerror(L, 1, "sandbox: a socket family is \"unix\" or \"inet\"");
       lua_pop(L, 1);
     }
   }
@@ -1051,8 +1110,8 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "rlimits must be a table");
-    o->rlimit_count = read_rlimits(L, lua_gettop(L), 10, o->rlimits);
+    if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: rlimits must be a table");
+    o->rlimit_count = read_rlimits(L, lua_gettop(L), 1, o->rlimits);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "seatbelt");
@@ -1062,7 +1121,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     int refused = read_seatbelt(L, o);
     if (refused != 0) return refused;
 #else
-    return luaL_argerror(L, 10, "seatbelt is macOS's: this system holds a child by Landlock "
+    return luaL_argerror(L, 1, "sandbox: seatbelt is macOS's: this system holds a child by Landlock "
                          "and seccomp");
 #endif
   }
@@ -1070,10 +1129,10 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   lua_pushliteral(L, "grants");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "grants must be a list");
+    if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: grants must be a list");
     o->granting = 1;
     lua_Integer given = (lua_Integer)lua_rawlen(L, -1);
-    if (given > GRANT_MAX) return luaL_argerror(L, 10, "too many grants");
+    if (given > GRANT_MAX) return luaL_argerror(L, 1, "sandbox: too many grants");
     size_t room = (size_t)given + 1;
     char *block = lua_newuserdatauv(L, room * (sizeof(char *) + sizeof(unsigned) + PATH_MAX), 0);
     lua_replace(L, o->grants_anchor);
@@ -1081,19 +1140,19 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     o->grant_letters = (unsigned *)(o->grant_paths + room);
     o->grant_targets = (char *)(o->grant_letters + room);
     for (size_t i = 0; i < room; i++) o->grant_targets[i * PATH_MAX] = '\0';
-    o->grant_count = read_grants(L, lua_gettop(L), 10, o->grant_paths, o->grant_letters);
+    o->grant_count = read_grants(L, lua_gettop(L), 1, o->grant_paths, o->grant_letters);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "unveil");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "unveil must be a table");
+    if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: unveil must be a table");
     read_unveil(L, o);
   }
   lua_pop(L, 1);
   o->noexec_scratch = sandbox_flag(L, "noexec_scratch", "noexec_scratch must be a boolean");
   if (o->noexec_scratch && !o->unveiling)
-    return luaL_argerror(L, 10, "noexec_scratch requires unveil");
+    return luaL_argerror(L, 1, "sandbox: noexec_scratch requires unveil");
   lua_pushliteral(L, "offline");
   lua_rawget(L, 10);
   o->offline = lua_toboolean(L, -1);
@@ -1102,7 +1161,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   lua_pushliteral(L, "relay");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) return luaL_argerror(L, 10, "relay must be a table");
+    if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: relay must be a table");
     int error = read_relay(L, o);
     if (error != 0) return cosmic_fail(L, error);
   }
@@ -1113,56 +1172,58 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   lua_rawget(L, 10);
   if (!lua_isnil(L, -2) || !lua_isnil(L, -1)) {
     if (!lua_isinteger(L, -2) || !lua_isinteger(L, -1))
-      return luaL_argerror(L, 10, "a user and its group are integers, each with the other");
+      return luaL_argerror(L, 1, "sandbox: a user and its group are integers, each with the other");
     lua_Integer user = lua_tointeger(L, -2), group = lua_tointeger(L, -1);
     if (user <= 0 || user >= (lua_Integer)UINT32_MAX || group <= 0 ||
         group >= (lua_Integer)UINT32_MAX)
-      return luaL_argerror(L, 10, "a user and its group are 1 to 4294967294");
+      return luaL_argerror(L, 1, "sandbox: a user and its group are 1 to 4294967294");
     if (!o->unveiling && !o->proc_only)
-      return luaL_argerror(L, 10, "a user is given with unveil or proc");
+      return luaL_argerror(L, 1, "sandbox: a user is given with unveil or proc");
     o->dropping = 1;
     o->drop_uid = (uid_t)user;
     o->drop_gid = (gid_t)group;
   }
   lua_pop(L, 2);
-  if (o->idmapping && !o->dropping) return luaL_argerror(L, 10, "a bind's idmap requires a user");
-  if (o->proc_only && o->unveiling) return luaL_argerror(L, 10, "proc and unveil exclude each other");
-  if (o->tmp_bytes != 0 && !o->unveiling) return luaL_argerror(L, 10, "unveil's tmp requires unveil");
-  if (o->tmp_bytes != 0 && !o->strict) return luaL_argerror(L, 10, "unveil's tmp requires strict");
-  if (o->tmp_exec && o->tmp_bytes == 0) return luaL_argerror(L, 10, "unveil's tmp_exec requires tmp");
-  if (o->online && o->offline) return luaL_argerror(L, 10, "online and offline exclude each other");
+  if (o->idmapping && !o->dropping) return luaL_argerror(L, 1, "sandbox: a bind's idmap requires a user");
+  if (o->proc_only && o->unveiling) return luaL_argerror(L, 1, "sandbox: proc and unveil exclude each other");
+  if (o->tmp_bytes != 0 && !o->unveiling) return luaL_argerror(L, 1, "sandbox: unveil's tmp requires unveil");
+  if (o->tmp_bytes != 0 && !o->strict) return luaL_argerror(L, 1, "sandbox: unveil's tmp requires strict");
+  if (o->tmp_exec && o->tmp_bytes == 0) return luaL_argerror(L, 1, "sandbox: unveil's tmp_exec requires tmp");
+  if (o->online && o->offline) return luaL_argerror(L, 1, "sandbox: online and offline exclude each other");
   if (o->online && o->sockets != COSMIC_SOCKETS_INET)
-    return luaL_argerror(L, 10, "online needs sockets of \"inet\" alone: it is what it gives");
+    return luaL_argerror(L, 1, "sandbox: online needs sockets of \"inet\" alone: it is what it gives");
   if (o->sockets != 0 && !o->offline && !o->online)
-    return luaL_argerror(L, 10, "sockets require offline, the network namespace that holds them, "
+    return luaL_argerror(L, 1, "sandbox: sockets require offline, the network namespace that holds them, "
                          "or online, which says nothing does");
   /* What `nest` leaves to the child's own root and pid namespace: its files, which Landlock
    * would hold but for the mounts it refuses, and its signals, which the filter lets reach
    * any pid. */
   if ((o->promise_bits & COSMIC_PROMISE_NEST) && !(o->strict && o->unveiling))
-    return luaL_argerror(L, 10, "the \"nest\" promise needs strict and unveil: the root and "
+    return luaL_argerror(L, 1, "sandbox: the \"nest\" promise needs strict and unveil: the root and "
                          "pid namespace of its own that hold its files and signals");
   /* A pid namespace and a procfs of its own are an unveiled child's, with no paths to bind. */
   if (o->proc_only) o->unveiling = 1;
   return 0;
 }
 
-/* Reads `spawn`'s credentials, argument 11, into `o`. Raises for
+/* Reads `spawn`'s credentials, slot 11, into `o`. Raises for
  * malformed ones, or ones a sandbox excludes. */
 static void read_credentials (lua_State *L, struct spawn_options *o) {
-  luaL_checktype(L, 11, LUA_TTABLE);
+  if (!lua_istable(L, 11)) luaL_argerror(L, 1, "credentials: must be a table of user and group");
+  static const char *const known[] = { "user", "group" };
+  refuse_unknown_keys(L, 11, known, sizeof known / sizeof known[0], "credentials");
   lua_pushliteral(L, "user");
   lua_rawget(L, 11);
   lua_pushliteral(L, "group");
   lua_rawget(L, 11);
   if (!lua_isinteger(L, -2) || !lua_isinteger(L, -1))
-    luaL_argerror(L, 11, "credentials need integer user and group");
+    luaL_argerror(L, 1, "credentials: need integer user and group");
   lua_Integer user = lua_tointeger(L, -2), group = lua_tointeger(L, -1);
   if (user <= 0 || user >= (lua_Integer)UINT32_MAX || group <= 0 ||
       group >= (lua_Integer)UINT32_MAX)
-    luaL_argerror(L, 11, "credentials user and group are 1 to 4294967294");
+    luaL_argerror(L, 1, "credentials: user and group are 1 to 4294967294");
   if (o->unveiling || o->offline || o->dropping)
-    luaL_argerror(L, 11, "credentials exclude sandbox unveil, offline, user and group");
+    luaL_argerror(L, 1, "credentials: exclude sandbox unveil, offline, user and group");
   o->credentials = 1;
   o->credential_user = (uid_t)user;
   o->credential_group = (gid_t)group;
@@ -1563,14 +1624,16 @@ static bool close_range_works (void) {
 }
 #endif
 
-COSMIC_SYSCALL(spawn, 13) {
-  const char *path = plain_string(L, 1, "path");
-  luaL_checktype(L, 2, LUA_TTABLE);
-  if (!lua_isnoneornil(L, 3)) luaL_checktype(L, 3, LUA_TTABLE);
-  const char *cwd = lua_isnoneornil(L, 4) ? NULL : plain_string(L, 4, "cwd");
+COSMIC_SYSCALL(spawn, 1) {
+  unpack_options(L);
+  const char *path = plain_string(L, 1, "spawn: path");
+  if (!lua_istable(L, 2)) return luaL_argerror(L, 1, "argv: must be a list of strings");
+  if (!lua_isnil(L, 3) && !lua_istable(L, 3))
+    return luaL_argerror(L, 1, "environment: must be a table of names and values");
+  const char *cwd = lua_isnoneornil(L, 4) ? NULL : plain_string(L, 4, "spawn: cwd");
   int process_group = lua_toboolean(L, 8);
   if (!lua_isnoneornil(L, 12) && lua_type(L, 12) != LUA_TBOOLEAN && lua_type(L, 12) != LUA_TSTRING)
-    return luaL_argerror(L, 12, "terminal must be a boolean or the slave's path");
+    return luaL_argerror(L, 1, "terminal: must be a boolean or the slave's path");
   int terminal = lua_toboolean(L, 12);
   int ends_with_parent = lua_toboolean(L, 13);
 #if defined(__APPLE__)
@@ -1579,9 +1642,9 @@ COSMIC_SYSCALL(spawn, 13) {
   const char *terminal_path = NULL;
   if (terminal) {
     if (lua_type(L, 12) != LUA_TSTRING)
-      return luaL_argerror(L, 12, "a terminal on macOS needs the slave's path");
+      return luaL_argerror(L, 1, "terminal: a terminal on macOS needs the slave's path");
     terminal_path = plain_string(L, 12, "the terminal's path");
-    if (terminal_path[0] == '\0') return luaL_argerror(L, 12, "the terminal's path is empty");
+    if (terminal_path[0] == '\0') return luaL_argerror(L, 1, "terminal: the terminal's path is empty");
   }
 #endif
   int source[CHILD_FD_MAX + 1];
@@ -1592,8 +1655,9 @@ COSMIC_SYSCALL(spawn, 13) {
   memset(&o, 0, sizeof o);
   /* Stack slots that hold what is made for the grants, the unveiled paths
    * and the rest of the start as userdata, so an error frees it. They sit
-   * past the 13 arguments, which a caller may pass fewer of. */
-  lua_settop(L, 13);
+   * past the fields' slots; the options table above them goes, the
+   * fields' values staying held in their slots. */
+  lua_settop(L, SPAWN_FIELD_COUNT);
   lua_pushnil(L);
   o.grants_anchor = lua_gettop(L);
   lua_pushnil(L);
@@ -1672,16 +1736,16 @@ COSMIC_SYSCALL(spawn, 13) {
   if (descriptor_limit < 0) descriptor_limit = 1024;
 
   if (lua_rawlen(L, 2) == 0) {
-    return luaL_argerror(L, 2, "argv is empty");
+    return luaL_argerror(L, 1, "argv: is empty");
   }
   /* Validate everything that can raise before allocating native memory. */
-  size_t argc = checked_argv(L, 2);
+  size_t argc = checked_argv(L, 2, 1);
 
   lua_Integer envc = 0;
   if (!lua_isnoneornil(L, 3)) {
     lua_pushnil(L);
     while (lua_next(L, 3) != 0) {
-      checked_variable(L, 3);
+      checked_variable(L, 1);
       envc++;
       lua_pop(L, 1);
     }

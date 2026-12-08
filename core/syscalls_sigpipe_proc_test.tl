@@ -31,8 +31,8 @@ local function test_a_child_keeps_the_inherited_sigpipe_mask(tmp: string)
   assert(ignored((assert(sys.read(current, 65536)))) & bit ~= 0)
   assert(sys.close(current))
   local output = assert(sys.open(tmp .. "/status", sys.O_RDWR | sys.O_CREAT | sys.O_TRUNC, 384))
-  local pid = assert(process.spawn(probe, { probe, "cat", "/proc/self/status" },
-    nil, nil, nil, output, nil, false))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "cat", "/proc/self/status" },
+    stdout = output }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   local child = assert(sys.pread(output, 65536, 0))
   sys.close(output)

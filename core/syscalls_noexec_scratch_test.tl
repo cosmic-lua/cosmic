@@ -19,12 +19,11 @@ Test.policy{
 --- already holds, and with an unveiling that shows all of /.
 local function test_noexec_scratch_refuses_conflicting_mount_targets(tmp: string)
   for _, target in ipairs({ "/noexec", "/noexec/inside" }) do
-    local pid, trouble, errno = process.spawn("/missing", { "/missing" }, nil, "/",
-      nil, nil, nil, false, nil, { noexec_scratch = true, offline = true,
-        unveil = { reads = { tmp }, at = { [tmp] = target } } })
+    local pid, trouble, errno = process.spawn({ path = "/missing", argv = { "/missing" }, cwd = "/", sandbox = { noexec_scratch = true, offline = true,
+        unveil = { reads = { tmp }, at = { [tmp] = target } } } })
     assert(pid == nil and errno == sys.EINVAL, trouble)
   end
-  local pid, trouble, errno = process.spawn("/missing", { "/missing" }, nil, "/",
-    nil, nil, nil, false, nil, { noexec_scratch = true, offline = true, unveil = { reads = { "/" } } })
+  local pid, trouble, errno = process.spawn({ path = "/missing", argv = { "/missing" }, cwd = "/",
+    sandbox = { noexec_scratch = true, offline = true, unveil = { reads = { "/" } } } })
   assert(pid == nil and errno == sys.EINVAL, trouble)
 end

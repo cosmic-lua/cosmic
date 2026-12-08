@@ -194,17 +194,12 @@ local function refusing_sandboxes(fn: function()): integer
   local process = require("cosmic.internal.process")
   local spawn = process.spawn
   local refused = 0
-  process.spawn = function(path: string, argv: {string}, environment: {string:string}?, -- checked: field_fixed, not_assignable
-                           cwd: string?, stdin: integer?, stdout: integer?,
-                           stderr: integer?, process_group: boolean,
-                           fds?: {integer:integer}, sandbox?: raw_process.Sandbox,
-                           credentials?: raw_process.Credentials):
-      integer?, string, integer, string?
-    if sandbox ~= nil then
+  process.spawn = function(options: raw_process.SpawnOptions): integer?, string, integer, string? -- checked: field_fixed
+    if options.sandbox ~= nil then
       refused = refused + 1
       return nil, "Operation not permitted", sys.EPERM, "namespace"
     end
-    return spawn(path, argv, environment, cwd, stdin, stdout, stderr, process_group, fds, sandbox, credentials)
+    return spawn(options)
   end
   local ok, trouble: boolean, any = pcall(fn)
   process.spawn = spawn -- checked: field_fixed
@@ -311,13 +306,13 @@ test_child.register("raw_refusals", function(args: {string}): integer
   local promises: raw_process.Sandbox = { promises = {} }
   print(said("promises_alone", confine.call(function(...: any): any...
     confine.must_confine({ reads = { probe } })
-    local _, _ = process.spawn(probe, { probe, "exit", "0" }, nil, nil, nil, nil, nil, false, nil, promises)
+    local _, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, sandbox = promises })
     confine.confine(nil)
   end, nil, { tmp })))
   local grants: raw_process.Sandbox = { grants = {}, promises = {} }
   print(said("grants_alone", confine.call(function(...: any): any...
     confine.must_confine({ reads = { probe } })
-    local _, _ = process.spawn(probe, { probe, "exit", "0" }, nil, nil, nil, nil, nil, false, nil, grants)
+    local _, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, sandbox = grants })
     confine.confine(nil)
   end, nil, { tmp })))
   local held = { taken = process.spawn }
@@ -327,7 +322,7 @@ test_child.register("raw_refusals", function(args: {string}): integer
   local stale = assert(held["taken"])
   print(said("stale", confine.call(function(...: any): any...
     confine.must_confine({ reads = { probe } })
-    local _, _ = stale(probe, { probe, "exit", "0" }, nil, nil, nil, nil, nil, false)
+    local _, _ = stale({ path = probe, argv = { probe, "exit", "0" } })
     confine.confine(nil)
   end, nil, { tmp })))
   return 0

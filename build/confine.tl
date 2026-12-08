@@ -785,21 +785,25 @@ local function policy_kind(sandbox: raw_process.Sandbox): string
   return "held"
 end
 
+--- Whether `value` is a table every key of which, read raw, is a string
+--- `known` lists.
+local function only_fields(value: any, known: {string:boolean}): boolean
+  if not value is {any:any} then return false end -- declared: key_type
+  for key, _ in next, value do -- checked: overload_value
+    if not key is string or known[key] ~= true then return false end
+  end
+  return true
+end
+
 --- `sandbox` as the core reads it -- raw, with no metamethod standing
 --- in for a field -- in a plain table of its own; nil when a field holds
 --- what the core would refuse, for the core to refuse, or one this does
 --- not copy, which the core is given as it is.
 local function plain_sandbox(sandbox: raw_process.Sandbox): raw_process.Sandbox?
   local raw = sandbox as {string:any} -- checked: cast_refused
-  for key, _ in next, raw do -- checked: overload_value
-    if not key is string or plain_fields[key] ~= true then return nil end
-  end
+  if not only_fields(raw, plain_fields) then return nil end
   local listed = rawget(raw, "unveil")
-  if listed is {any:any} then -- declared: key_type
-    for key, _ in next, listed do -- checked: overload_value
-      if not key is string or plain_unveil_fields[key] ~= true then return nil end
-    end
-  end
+  if listed ~= nil and not only_fields(listed, plain_unveil_fields) then return nil end
   local plain: raw_process.Sandbox = {}
   local unveil = rawget(raw, "unveil")
   if unveil is {any:any} then -- declared: key_type
@@ -1023,25 +1027,30 @@ end
 --- What ends a stand-in (`enter`).
 local type Leave = function(): string?
 
---- Stands in for the process table's `spawn` until the function this
---- returns is called, which puts back what it stood in for and returns
---- the first spawn [`must_confine`] refused meanwhile, or nil. `own` holds
---- the directories the running test owns, which a confined process may
---- change: its own directory first. `sandboxed` says this
---- process runs in a sandbox every process it starts inherits -- a
---- sandboxed worker's (build/test_sandbox.tl) -- which holds a process
---- a library's work starts (`declaring`) in its place.
----
---- A process the test starts is confined ([`confine.confine`]) or held
---- by what its own sandbox gives it, which the stand-in decides; one
---- started past it, through a reference taken before it stood in, is
---- not. A reference to the stand-in taken while it stood in starts a
---- process as the process table's own does, once it no longer stands
---- in -- or, under [`must_confine`], none.
----
---- Beside that function it returns a list that the stand-in fills, as
---- each start that found nothing for what a sandboxed worker's sandbox
---- left out fails, with why ([`confine.unseen`]).
+--- The fields of `spawn`'s options, as the core reads them.
+local spawn_fields <const>: {string:boolean} = {
+  path = true, argv = true, environment = true, cwd = true, stdin = true, stdout = true, stderr = true,
+  process_group = true, fds = true, sandbox = true, credentials = true, terminal = true, ends_with_parent = true,
+}
+
+--- `options` with its environment, directory and sandbox replaced: what
+--- a stand-in hands the real `spawn` in place of what it was given. The
+--- options themselves where nothing is replaced; and where a field is
+--- one the core does not take, for the core to refuse, since a copy
+--- would pass over it.
+local function started_as(options: raw_process.SpawnOptions, environment: {string:string}?, cwd: string?,
+                          sandbox: raw_process.Sandbox?): raw_process.SpawnOptions
+  if environment == options.environment and cwd == options.cwd and sandbox == options.sandbox then
+    return options
+  end
+  if not only_fields(options, spawn_fields) then return options end
+  return { path = options.path, argv = options.argv, environment = environment, cwd = cwd,
+    stdin = options.stdin, stdout = options.stdout, stderr = options.stderr,
+    process_group = options.process_group, fds = options.fds, sandbox = sandbox,
+    credentials = options.credentials, terminal = options.terminal,
+    ends_with_parent = options.ends_with_parent }
+end
+
 local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
   -- The call the stand-in wraps: what `spawn` was as it began.
   local spawn = process.spawn
@@ -1050,12 +1059,9 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     owned[#owned + 1] = directory
   end
   local entry: Entry = { own = owned, sandboxed = sandboxed == true, unseen = {}, ended = false }
-  process.spawn = function(path: string, argv: {string}, environment: {string:string}?, -- checked: field_fixed, not_assignable
-                           cwd: string?, stdin: integer?, stdout: integer?,
-                           stderr: integer?, process_group: boolean,
-                           fds?: {integer:integer}, sandbox?: raw_process.Sandbox,
-                           credentials?: raw_process.Credentials, terminal?: boolean | string):
-      integer?, string, integer, string?
+  process.spawn = function(options: raw_process.SpawnOptions): integer?, string, integer, string? -- checked: field_fixed
+    local path, environment, sandbox = options.path, options.environment, options.sandbox
+    local cwd = options.cwd
     -- Declared as the real spawn is. For a process that started it returns
     -- its pid with nil in the reason and errno slots: they are filled only by
     -- a failure, and the real one leaves them out.
@@ -1067,8 +1073,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
         return nil, refuse(strict, path, "unveil and offline",
           "started through a spawn taken while an earlier stand-in ran", sys.EINVAL), sys.EINVAL, nil
       end
-      return own_spawn(path, argv, environment, cwd, stdin, stdout, stderr, process_group,
-        fds, sandbox, credentials, terminal)
+      return own_spawn(options)
     end
     -- A sandbox of its own that unveils and takes the network holds a
     -- process as a confinement does. It is read as the core reads it,
@@ -1088,8 +1093,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     end
     local strict = if declared_by.confinement ~= nil then declared_by.strict else nil end
     if plain ~= nil and plain.unveil ~= nil and plain.offline == true then
-      local pid, trouble, errno, stage = spawn(path, argv, environment, cwd, stdin, stdout,
-        stderr, process_group, fds, plain, credentials, terminal)
+      local pid, trouble, errno, stage = spawn(started_as(options, environment, cwd, plain))
       if pid == nil and cannot_confine(errno, stage) and strict ~= nil and runnable(path, cwd) then
         return nil, refuse(strict, path, "its own sandbox's unveil and offline",
           setup_trouble(trouble, stage), errno), errno, stage
@@ -1204,9 +1208,9 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
           renamed.COSMIC_PORTABLE_CACHE = leads -- checked: map_field
           given_environment = renamed
         end
-        local pid, trouble, errno, stage = spawn(path, argv, given_environment, start_in, stdin,
-          stdout, stderr, process_group, fds, { unveil = { reads = reads, writes = writes,
-            host_proc = asked.getenv(HOST_PROC) == "1" }, offline = true }, credentials, terminal)
+        local pid, trouble, errno, stage = spawn(started_as(options, given_environment, start_in,
+          { unveil = { reads = reads, writes = writes, host_proc = asked.getenv(HOST_PROC) == "1" },
+            offline = true }))
         if pid ~= nil or not cannot_confine(errno, stage) then
           return pid, trouble, errno, stage
         end
@@ -1224,8 +1228,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     -- Declared by nothing, or where the kernel cannot confine it: as the
     -- test asked, a sandboxed worker's process with this one's sandbox
     -- and no more.
-    local pid, trouble, errno, stage = spawn(path, argv, environment, cwd, stdin, stdout, stderr,
-      process_group, fds, sandbox, credentials, terminal)
+    local pid, trouble, errno, stage = spawn(started_as(options, environment, cwd, sandbox))
     if pid == nil and errno == sys.ENOENT and sandbox == nil and in_sandbox() then
       -- Found nothing for what the worker's sandbox left out: the start
       -- fails as it would have, saying so, and every running stand-in

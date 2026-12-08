@@ -39,8 +39,8 @@ end
 --- unveil: the filter is installed before exec reports the absent file.
 local function test_a_promises_filter_is_applied_before_an_absent_program_is_refused(tmp: string)
   local path = tmp .. "/absent"
-  local pid, why, errno = require("cosmic.internal.process").spawn(path, { path }, nil, nil, nil, nil, nil,
-    false, nil, { promises = {} })
+  local pid, why, errno = require("cosmic.internal.process").spawn({ path = path, argv = { path },
+    sandbox = { promises = {} } })
   assert(pid == nil)
   local names = assert(sys.uname())
   if names.sysname == "Linux" then

@@ -661,12 +661,13 @@ const char *plain_string (lua_State *L, int index, const char *what) {
 
 /* The length of the argv table at `index`, raising unless every entry
  * is a plain string and an array of that many pointers, and its NULL,
- * fits: what `execve` and `spawn` check before allocating anything. */
-size_t checked_argv (lua_State *L, int index) {
+ * fits: what `execve` and `spawn` check before allocating anything. A
+ * refusal names argument `arg`, the one that holds the table. */
+size_t checked_argv (lua_State *L, int index, int arg) {
   size_t count = lua_rawlen(L, index);
   if (count > (size_t)LUA_MAXINTEGER ||
       count > SIZE_MAX / sizeof(char *) - 1)
-    luaL_argerror(L, index, "argv is too large");
+    luaL_argerror(L, arg, "argv is too large");
   for (size_t i = 1; i <= count; i++) {
     lua_rawgeti(L, index, (lua_Integer)i);
     plain_string(L, -1, "argv entry");
@@ -676,13 +677,13 @@ size_t checked_argv (lua_State *L, int index) {
 }
 
 /* Raises unless the pair `lua_next` left on top of the stack, from the
- * environment table at `index`, is a plain string name, nonempty and
- * without '=', and a plain string value. */
-void checked_variable (lua_State *L, int index) {
+ * environment table of argument `arg`, is a plain string name, nonempty
+ * and without '=', and a plain string value. */
+void checked_variable (lua_State *L, int arg) {
   const char *name = plain_string(L, -2, "environment name");
   plain_string(L, -1, "environment value");
   if (*name == '\0' || strchr(name, '=') != NULL)
-    luaL_argerror(L, index, "environment name is empty or contains '='");
+    luaL_argerror(L, arg, "environment name is empty or contains '='");
 }
 
 /* Whether cosmic itself set SIGPIPE to be ignored, so that a program it
@@ -702,7 +703,7 @@ COSMIC_SYSCALL(execve, 3) {
   luaL_checktype(L, 2, LUA_TTABLE);
   luaL_checktype(L, 3, LUA_TTABLE);
 
-  size_t count = checked_argv(L, 2);
+  size_t count = checked_argv(L, 2, 2);
 
   /* Each "NAME=value" entry is built by concatenation and kept in a
    * table on the stack, which is what keeps its bytes alive; the key

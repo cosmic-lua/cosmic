@@ -25,8 +25,8 @@ local function run(tmp: string, rlimits: {string:integer}, args: {string}): stri
   local program = assert(Fake.build(tmp .. "/fake", "build.rlimits_child_fake"))
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, trouble, errno = process.spawn(program, { program, table.unpack(args) }, nil, nil, nil, output,
-    output, false, nil, { rlimits = rlimits })
+  local pid, trouble, errno = process.spawn({ path = program, argv = { program, table.unpack(args) }, stdout = output,
+    stderr = output, sandbox = { rlimits = rlimits } })
   if pid == nil then
     sys.close(output)
     return nil, trouble, errno
@@ -75,8 +75,8 @@ end
 local function test_a_limit_the_call_cannot_hold_raises(tmp: string)
   local program = assert(Fake.build(tmp .. "/fake", "build.rlimits_child_fake"))
   local function refuses(sandbox: any, text: string)
-    local ok, why = pcall(process.spawn, program, { program, "print", "x" }, nil, nil, nil, nil, nil, false, nil, -- checked: overload_none
-      sandbox)
+    local ok, why = pcall(process.spawn, { path = program, argv = { program, "print", "x" }, -- checked: overload_none
+      sandbox = sandbox })
     assert(not ok and tostring(why):find(text, 1, true) ~= nil, text .. ": " .. tostring(why))
   end
   refuses({ rlimits = { bogus = 1 } }, "an rlimit is")

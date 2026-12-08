@@ -27,8 +27,8 @@ local function spawn_again(chunk: string): integer
   local argv: mut {string} = { table.unpack(relaunch.argv) }
   argv[#argv + 1] = "-e"
   argv[#argv + 1] = chunk
-  return (assert(process.spawn(program, argv, relaunch.env, nil, nil, nil, nil, false,
-    relaunch.fds)))
+  return (assert(process.spawn({ path = program, argv = argv, environment = relaunch.env,
+    fds = relaunch.fds })))
 end
 
 --- A child is reaped only once its result can be built: a refusal before
