@@ -140,7 +140,8 @@ say("other", reach(%q))
 end
 
 --- A restricted process starts this program again: its file and, for a portable start, the core unpacked from it
---- ([`sys.core_path`]) are granted beside the policy, read and run. The second start goes through the launcher, which
+--- ([`sys.core_path`]) are granted beside the policy, read and run. The second start goes through the launcher, a
+--- shell script ("programs" runs /bin/sh), which
 --- runs the core from the cache by name only where its default leaf under HOME is warm and stamped (as the first
 --- start just left it); a start that is no portable one runs as its own core and is skipped.
 local function test_the_restricted_process_starts_this_program_again()
@@ -149,7 +150,7 @@ local function test_the_restricted_process_starts_this_program_again()
 local Proc = require("cosmic.proc")
 local program = assert(Proc.executable())
 say("core", sys.core_path() ~= program)
-do local ok, trouble = Sandbox.restrict({ grants = { { profile = "system" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
+do local ok, trouble = Sandbox.restrict({ grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
 local result, why = Child.run({ program, "-e", "print(6 * 7)" }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
 if result ~= nil then say("again", result.ok, result.stdout, result.stderr) else say("again", nil, tostring(why)) end
 ]])
