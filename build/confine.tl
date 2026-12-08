@@ -10,6 +10,7 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local Interpreter = require("cosmic.internal.interpreter")
 local sys = require("cosmic.sys")
 
 --- The raw process table, whose `spawn` [`cosmic.child`] starts every
@@ -85,6 +86,9 @@ local record Calls
   read: function(fd: integer, count: integer): string?, string, integer
   close: function(fd: integer): boolean, string, integer
 end
+--- The interpreter a program's start reads, as this module loads.
+local interpreter_of <const> = Interpreter.of
+
 local asked: Calls = {
   getcwd = sys.getcwd, realpath = sys.realpath, lstat = sys.lstat, stat = sys.stat,
   readdir = sys.readdir, getenv = sys.getenv, environ = sys.environ, access = sys.access,
@@ -872,20 +876,28 @@ end
 --- system's own paths is given with /usr, which every Linux host has, so
 --- with /usr there it is the host that lacks it. A start meets the same
 --- in the `#!` interpreter of a script that is there. Nil where the path
---- is relative or its first part is there: what is missing is then the
+--- is relative (but a bare name, below) or its first part is there: what is missing is then the
 --- test's own to report. Only a caller in such a sandbox asks: elsewhere
---- a first part missing is the host's own.
--- TODO: say the same of a program's ELF interpreter (its PT_INTERP,
--- /lib64/ld-linux-x86-64.so.2), which a host program declared in `host`
--- without `system` fails to start without, ENOENT: today the start says
--- only that.
--- TODO: say the same of a bare name (`Child.run({ "sh" })`), and of
--- Proc.find's finding nothing on PATH, where the sandbox has none of
--- the system's programs, once cosmic.child hears from the stand-in
--- before it adds its own hint: today a sandboxed start of "sh" says
--- Proc.find("sh") returns where a shell would find it, which there it
--- does not.
+--- a first part missing is the host's own. A start meets the same in a
+--- program's ELF interpreter (its PT_INTERP, /lib64/ld-linux-x86-64.so.2),
+--- which a host program copied where the sandbox has it, or granted in a
+--- sandbox without the system's paths, fails to start without. A bare
+--- name (`Child.run({ "sh" })`) no PATH directory holds, in a sandbox with
+--- none of the system's programs, is the sandbox's doing too: a shell
+--- outside it may find the name.
 local function unseen(path: string, use: confine.Use): string?
+  if use == "starts" and path ~= "" and not path:find("/", 1, true) then
+    local here, _ = asked.lstat(path)
+    if here ~= nil then return nil end
+    local found, _ = Proc.find(path)
+    if found ~= nil then return nil end
+    for _, top in ipairs({ "/usr", "/bin" }) do
+      local there, _ = asked.lstat(top)
+      if there ~= nil then return nil end
+    end
+    return string.format("%q", path) .. " is a bare name, and this test's sandbox has none " ..
+      "of the system's programs a PATH search would find it among: " .. remedy("/usr", use)
+  end
   local first = path:match("^/+([^/]+)")
   if first == nil then return nil end
   local top = "/" .. first
@@ -897,18 +909,22 @@ local function unseen(path: string, use: confine.Use): string?
       remedy(top, use)
   end
   if use ~= "starts" then return nil end
-  -- Only a regular file is read for its `#!`: a FIFO there would block.
+  -- Only a regular file is read for its `#!` or ELF header: a FIFO there
+  -- would block.
   local st, _ = asked.stat(path)
   if st == nil or st.kind ~= "file" then return nil end
   local fd, _ = asked.open(path, sys.O_RDONLY | sys.O_NONBLOCK)
   if fd == nil then return nil end
-  local head, _ = asked.read(fd, 256)
+  local head, _ = asked.read(fd, 2)
   local _, _ = asked.close(fd)
-  local interpreter = if head ~= nil then head:match("^#!%s*(/[^%s]+)") else nil end
-  if interpreter == nil or interpreter == path then return nil end
+  local found = interpreter_of(path)
+  if found == nil then return nil end
+  local interpreter = found.path
+  if interpreter == path or interpreter:sub(1, 1) ~= "/" then return nil end
   local why = unseen(interpreter, "starts")
   if why == nil then return nil end
-  return path .. " is a script " .. interpreter .. " runs, and " .. why
+  if head == "#!" then return path .. " is a script " .. interpreter .. " runs, and " .. why end
+  return path .. " is a program " .. interpreter .. " loads, and " .. why
 end
 confine.unseen = unseen
 

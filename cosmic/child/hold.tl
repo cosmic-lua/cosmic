@@ -118,7 +118,8 @@ function Hold.ungranted(files: {string}, grants: {Rules.Path}, cwd?: string): st
       if not given then missing[#missing + 1] = letter end
     end
     if #missing > 0 then
-      local what = if i == 1 then "the program" else "the interpreter the program starts through" end
+      local what = if i == 1 then "the program" else "a file the program starts through (an interpreter, or the program its " ..
+          "`#!/usr/bin/env` line runs)" end
       return string.format("%s %s is not granted %s: grant it, { path = %q, letters = \"rx\" }, " ..
           "or add the \"programs\" profile for the host's own programs", what, file,
         table.concat(missing, " and "), file)

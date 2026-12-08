@@ -10,16 +10,29 @@
 local Array = require("cosmic.array")
 local Test = require("cosmic.test")
 local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 
---- A bare name is not looked for on PATH, and the failure says so and
---- names what finds it; a path that is not there gets no such hint.
+--- A bare name is not looked for on PATH, and the failure says so, and
+--- names what finds it where Proc.find does (this program's own PATH holds
+--- a name in a directory set as PATH for the case), and that PATH holds it
+--- neither where it does not; a path that is not there gets no such hint.
 local function test_a_bare_name_not_found_points_at_proc_find(tmp: string)
   local _, trouble = Child.run({ "cosmic-no-such-program" }, { timeout_ns = Child.FOREVER, cwd = tmp })
   assert(assert(trouble).message:sub(1, 13) == "child: start:", trouble)
-  assert(assert(trouble).message:find("with no PATH search; " ..
-      "Proc.find(\"cosmic-no-such-program\") answers", 1, true) ~= nil, trouble)
+  assert(assert(trouble).message:find("with no PATH search, and no directory of this " ..
+      "process's PATH holds a program it may run there either", 1, true) ~= nil, trouble)
+  assert(Fs.mkdirs(tmp .. "/bin"))
+  assert(Fs.mkdirs(tmp .. "/work"))
+  assert(Fs.write(tmp .. "/bin/cosmic-on-path", "x"))
+  assert(sys.chmod(tmp .. "/bin/cosmic-on-path", 0x1c0))
+  local kept = Env.read("PATH")
+  assert(Env.set("PATH", tmp .. "/bin"))
+  local _, found = Child.run({ "cosmic-on-path" }, { timeout_ns = Child.FOREVER, cwd = tmp .. "/work" })
+  assert(Env.set("PATH", kept))
+  assert(assert(found).message:find("with no PATH search; Proc.find(\"cosmic-on-path\") " ..
+      "answers where a shell would find it: " .. tmp .. "/bin/cosmic-on-path", 1, true) ~= nil, found)
   local _, pathed = Child.run({ tmp .. "/cosmic-no-such-program" }, { timeout_ns = Child.FOREVER })
   assert(assert(pathed).message:find("Proc.find(", 1, true) == nil, pathed)
   -- A missing directory, or a script whose interpreter is missing, fails

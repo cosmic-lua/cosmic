@@ -3108,11 +3108,12 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local program, program_trouble = program_of(argv, relaunch, file, base)
   if program == nil then return nil, program_trouble end
   local path, link_name, link_real = program.path, program.link_name, program.link_real
-  local files, loader_trouble = Rules.loaders(path, base)
+  local files, loader_trouble = Rules.loaders(path, base, given_env(merged))
   if files == nil then return nil, tostring(loader_trouble) end
   -- What the program needs to start is the starter's need, not a right
   -- of the program's: the start grants a host program and each
-  -- interpreter its start reads (a `#!` line's, the ELF loader) `rx`, as
+  -- interpreter its start reads (a `#!` line's, the ELF loader, the
+  -- program a `#!/usr/bin/env` line finds on its PATH) `rx`, as
   -- it grants a core above, so a policy names only what the program may
   -- do once it runs, and the "system" profile reads libraries without
   -- running them. A file the policy lets the program change is not
@@ -3334,7 +3335,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- The program, and an interpreter its `#!` line names, are the first to
   -- fail a profile that does not grant them, as an EPERM of the exec,
   -- which this says in words.
-  local files, loader_trouble = Rules.loaders(path, opts.cwd) -- checked: nil_not_allowed
+  local files, loader_trouble = Rules.loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
   if files == nil then return nil, tostring(loader_trouble) end
   -- As under Landlock, the start grants a host program and the
   -- interpreters its start reads `rx`: the starter's need, not the
@@ -3765,9 +3766,18 @@ local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {s
   elseif (errno == sys.ENOENT or errno == sys.ENOTDIR) and missing_cwd(opts) then
     return ": cwd " .. string.format("%q", opts.cwd) .. " does not exist"
   elseif errno == sys.ENOENT and unfound_name(argv[1], opts.cwd) then -- checked: index_may_be_nil
-    return ": " .. string.format("%q", argv[1]) ..
-      " is run as a path, with no PATH search; Proc.find(" ..
-      string.format("%q", argv[1]) .. ") answers where a shell would find it"
+    -- Proc.find is offered only where it finds the name: a sandbox holding
+    -- this process may have none of the system's programs, and says so
+    -- itself before this.
+    local bare = argv[1]!
+    local name = string.format("%q", bare)
+    local on_path, _ = Proc.find(bare)
+    if on_path == nil then
+      return ": " .. name .. " is run as a path, with no PATH search, and no directory of " ..
+        "this process's PATH holds a program it may run there either"
+    end
+    return ": " .. name .. " is run as a path, with no PATH search; Proc.find(" ..
+      name .. ") answers where a shell would find it: " .. on_path
   elseif errno == sys.EINVAL or errno == sys.EMFILE then
     return descriptor_limit_hint(slots)
   elseif (errno == sys.EACCES or errno == sys.EPERM) and not string.find(tostring(trouble), ":", 1, true) and

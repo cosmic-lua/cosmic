@@ -364,8 +364,8 @@ end
 
 local function test_childs_hint_about_a_path_search_is_left_out()
   local ran = run({ "zzqqx-no-such-program" }, { why = "child: start: grant /nope: No such file or " ..
-      "directory: \"zzqqx-no-such-program\" is run as a path, with no PATH search; " ..
-      "Proc.find(\"zzqqx-no-such-program\") answers where a shell would find it" })
+      "directory: \"zzqqx-no-such-program\" is run as a path, with no PATH search, and no " ..
+      "directory of this process's PATH holds a program it may run there either" })
   assert(ran.code == 125, tostring(ran.code) .. ran.err)
   assert(ran.err == "cosmic: sandbox: child: start: grant /nope: No such file or directory\n", ran.err)
 end
