@@ -1,3 +1,4 @@
+local Compiled = require("cosmic.internal.compiled")
 local Globals = require("cosmic.internal.globals")
 local Hits = require("build.coverage_hits")
 
@@ -10,10 +11,10 @@ end
 
 local function test_distinct_long_strings_with_same_source_merge_hits()
   local name = "coverage.same." .. string.rep("long", 40)
-  local first = assert(load("local n = 1\nreturn n", "@" .. name, "t"))
+  local first = assert(Compiled.load("local n = 1\nreturn n", "@" .. name, {}))
   assert(first() == 1)
   local before = Hits.snapshot()
-  local second = assert(load(string.rep("\n", 8192) .. "local n = 2\nreturn n", "@" .. name, "t"))
+  local second = assert(Compiled.load(string.rep("\n", 8192) .. "local n = 2\nreturn n", "@" .. name, {}))
   assert(second() == 2)
   local after = Hits.snapshot()
   assert(hits_of(after, name)[1] == true)
@@ -27,7 +28,7 @@ end
 local function test_source_identity_survives_collection_and_stack_reuse()
   for i = 1, 40 do
     local name = "coverage.retained." .. tostring(i) .. string.rep("long", 40)
-    local probe = assert(load("return 42", "@" .. name, "t"))
+    local probe = assert(Compiled.load("return 42", "@" .. name, {}))
     assert(probe() == 42)
     -- Previous closures are unreachable; only their source names stay rooted.
     -- Long source strings are not interned; cached pointers must stay rooted.
@@ -41,11 +42,11 @@ local function test_source_identity_survives_collection_and_stack_reuse()
   end
 end
 
-local coroutine_probe = assert(load(table.concat({
+local coroutine_probe = assert(Compiled.load(table.concat({
   "while true do",
   "  coroutine.yield(42)",
   "end",
-}, "\n"), "@coverage.coroutine.sessions", "t"))
+}, "\n"), "@coverage.coroutine.sessions", Globals.table()))
 local shared_thread = coroutine.create(coroutine_probe) -- checked: overload_none
 
 local function check_fresh_session_and_coroutine()

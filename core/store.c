@@ -93,8 +93,9 @@ static bool out_of_memory (int rc) { return (rc & 0xff) == SQLITE_NOMEM; }
  * store: a project's program is checked (build/project_refusals.tl) and
  * may not `require` anything under `cosmic.internal`, by a name it
  * computes, through `package`, `debug`, `_G` or `_ENV`, or in a chunk of
- * bytecode, and a chunk that `load` builds with no environment has no
- * `require` at all (core/surface.c). Calling the searcher by hand always
+ * bytecode; a chunk that `load` builds with no environment has no
+ * `require` at all, and the global `require` refuses one to a chunk that
+ * `load` built with any (core/surface.c's `surface_require`). Calling the searcher by hand always
  * yielded the same table, so nothing is escalated: the process table's
  * `waitpid` can reap a child no handle of the caller's owns, which
  * [`cosmic.child`] never does, but that is a caller breaking its own

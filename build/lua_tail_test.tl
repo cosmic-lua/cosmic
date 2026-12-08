@@ -145,7 +145,7 @@ local function test_a_finalizer_of_a_numbered_chunk_is_counted_as_the_text_is()
     assert(ok, tostring(seen))
     return math.tointeger(seen) or 0
   end
-  local text = assert(load(source, "@lua_tail_finalizer_text", "t", {}))
+  local text = assert(Compiled.load(source, "@lua_tail_finalizer_text", {}))
   local numbered_code = assert(LuaTail.numbered(assert(LuaTail.bytecode_of(source, "lua_tail_finalizer_numbered",
     "finalizer.tl")), "lua_tail_finalizer_numbered"))
   local numbered = assert(Compiled.load_binary(numbered_code, "=lua_tail_finalizer_numbered", {}))

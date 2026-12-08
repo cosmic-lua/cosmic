@@ -86,7 +86,7 @@ local function test_native_collector_hits_executed_lines_only()
     "end", -- 7
     "return total", -- 8
   }, "\n")
-  local tiny, trouble = load(source, "@coverage_probe", "t")
+  local tiny, trouble = Compiled.load(source, "@coverage_probe", {})
   assert(tiny ~= nil, tostring(trouble))
   assert(tiny(true) == 1)
 

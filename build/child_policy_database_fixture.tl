@@ -3,6 +3,7 @@
 --- sealed by [`Store.seal`] whose main is a fixture module of the test's, and
 --- the reading of what that program prints.
 
+local Compiled = require("cosmic.internal.compiled")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Proc = require("cosmic.proc")
@@ -168,9 +169,11 @@ local function attach(tmp: string)
   }) do
     assert(db:exec(statement))
   end
-  local chunk = assert(load(MAIN, "=fixture.main"))
+  -- Named with '@' and dumped with its source: the core refuses `cosmic.internal` to a chunk the global `load` built
+  -- or whose source a stripped dump dropped (core/surface.c).
+  local chunk = assert(Compiled.load(MAIN, "@fixture.main", {}))
   assert(db:run("INSERT INTO modules VALUES ('fixture.main', 'fixture.main.tl', 'main', " ..
-      "X'00', X'', deflate(?1), '', X'')", { { blob = string.dump(chunk, true) } })) -- checked: not_assignable
+      "X'00', X'', deflate(?1), '', X'')", { { blob = string.dump(chunk, false) } })) -- checked: not_assignable
   for _, name in ipairs({ "cosmic.env", "cosmic.fs", "cosmic.proc", "cosmic.store", "cosmic.child" }) do
     assert(db:run("INSERT INTO imports VALUES ('fixture.main', ?1)", { text(name) }))
   end

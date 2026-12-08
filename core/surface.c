@@ -508,7 +508,7 @@ static int surface_getmetatable (lua_State *L) {
  * writes through its `load`. A binary chunk passed with no mode, or the
  * mode "t", is refused by Lua itself ("attempt to load a binary chunk").
  * An environment passed as the fourth argument, nil included, is Lua's
- * own rule. */
+ * own rule. Its chunk is never named with '@' (surface_require). */
 static int surface_load (lua_State *L) {
   int count = lua_gettop(L);
   if (lua_type(L, 3) == LUA_TSTRING) {
@@ -525,6 +525,16 @@ static int surface_load (lua_State *L) {
   if (count < 3) {
     lua_settop(L, 3);
     count = 3;
+  }
+  /* A name that begins with '@' names a chunk the store or the compiler
+   * loaded, which surface_require trusts; this chunk is named with '='
+   * instead, which Lua shows the same way. */
+  if (lua_type(L, 2) == LUA_TSTRING) {
+    const char *name = lua_tostring(L, 2);
+    if (name[0] == '@') {
+      lua_pushfstring(L, "=%s", name + 1);
+      lua_replace(L, 2);
+    }
   }
   lua_pushliteral(L, "t");
   lua_replace(L, 3);
@@ -600,10 +610,67 @@ static int open_compiled (lua_State *L) {
   return 1;
 }
 
+/* The prefix of the modules that are the tool's own raw C tables
+ * (core/store.c's `raw_values`), which a program reaches only through the
+ * public modules that wrap them. */
+static const char internal_prefix[] = "cosmic.internal";
+
+/* Lua's `require` (upvalue 1), except that a module under
+ * `cosmic.internal` is refused to a chunk the global `load` built. The
+ * checker refuses such a `require` in a project's code
+ * (build/project_refusals.tl), but no checker read the text a program
+ * hands to `load`, which may name any module through a `require` its
+ * environment holds. The caller is the first Lua function below this
+ * call, so `pcall(require, name)` is held too, and so is a coroutine
+ * whose body is `require`; the chunks the store and
+ * the compiler load are named with '@', and surface_load never names one
+ * so. A public module that requires its raw table on such a chunk's
+ * behalf is its own caller, and is served. What counts is the source a
+ * chunk carries, which a stripped dump drops ("=?", refused) and bytecode
+ * attached unchecked may name as it likes; such bytecode is trusted
+ * whole already. The gate trusts the caller's frame, so a tree function
+ * that calls a function its caller handed it with a string its caller
+ * chose (`cb(name)`, an `xpcall` handler over a raised string) would
+ * lend that function its trust: the tree passes no such pair. */
+static int surface_require (lua_State *L) {
+  const char *name = luaL_checkstring(L, 1);
+  size_t prefix = sizeof internal_prefix - 1;
+  bool internal = strncmp(name, internal_prefix, prefix) == 0 &&
+                  (name[prefix] == '\0' || name[prefix] == '.');
+  /* `package` (its `loaded`, `preload` and `searchers` hold every raw
+   * table) and `_G` (which holds `package`) are modules too, by the
+   * names luaL_requiref gave them. */
+  if (internal || strcmp(name, LUA_LOADLIBNAME) == 0 ||
+      strcmp(name, LUA_GNAME) == 0) {
+    lua_Debug ar;
+    /* With no Lua function below, the caller is the core's own C on the
+     * main thread, or a coroutine whose body is `require` itself, which
+     * any chunk can make. */
+    bool trusted = lua_pushthread(L) == 1;
+    lua_pop(L, 1);
+    for (int level = 1; lua_getstack(L, level, &ar); level++) {
+      if (!lua_getinfo(L, "S", &ar)) break;
+      if (strcmp(ar.what, "C") == 0) continue;
+      trusted = ar.source[0] == '@';
+      break;
+    }
+    if (!trusted)
+      return luaL_error(L, "require(\"%s\"): cosmic.internal, `package` and "
+                           "`_G` are the tool's own, and a chunk that load built "
+                           "may not require them: require the public module "
+                           "that wraps what it needs", name);
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+  return lua_gettop(L);
+}
+
 /* Replaces the global `load` with surface_load, and makes the template
  * of the environment it gives a chunk, whose libraries are copies made
  * now, so that a later change to the host's does not reach it. The
- * `load` in the template is the same text-only one. */
+ * `load` in the template is the same text-only one. Replaces the global
+ * `require` with surface_require. */
 static void install_load (lua_State *L) {
   lua_getglobal(L, "load");
   lua_pushvalue(L, -1);
@@ -634,6 +701,9 @@ static void install_load (lua_State *L) {
   lua_pop(L, 1);
   lua_pushcclosure(L, surface_load, 1);
   lua_setglobal(L, "load");
+  lua_getglobal(L, "require");
+  lua_pushcclosure(L, surface_require, 1);
+  lua_setglobal(L, "require");
 }
 
 /* lua_setinert, of patch/lua/26-finalizers-at-c-calls-inert-gc.txt: declared
