@@ -2,19 +2,31 @@
 -- `image-build` builds one image for one architecture and pushes it when
 -- PUBLISH is true, and `image-publish` joins one image's architectures
 -- under one tag and reports the index's digest on the run's summary.
+-- A fresh build (FRESH_FROM set, ci-images.yml's weekly run) builds from
+-- the newest image that tag names and, for ubuntu, the archive's snapshot
+-- of the day, in place of the Dockerfile's pins, under a tag of its own.
 -- Each reads its context from the environment the job sets, and runs
 -- `docker`, found on PATH, from the checkout's root (GITHUB_WORKSPACE).
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Seams = require("ci.seams")
 local StepEnv = require("ci.step_env")
+local Time = require("cosmic.time")
 
 local record Images
   --- How a command came out: 0 and "", or docker's failing status and why.
   record Outcome
     mut code: integer
     mut trouble: string
+  end
+
+  --- What a fresh build builds from in place of the Dockerfile's pins:
+  --- the base image by digest (`tag@sha256:...`) and the archive snapshot.
+  record Fresh
+    base: string
+    snapshot: string
   end
 
   --- The words after `docker` for each of publish's three commands.
@@ -36,24 +48,40 @@ function Images.name(repository: string, image: string): string
   return (("ghcr.io/" .. repository .. "-ci-" .. image):lower())
 end
 
+--- The tag a build's images go under: the commit `sha`, then `-VARIANT`
+--- where `env` names one (a fresh build's `fresh-<run id>`, so it never
+--- takes the pinned build's tag of the same commit).
+function Images.tag(env: {string:string}, sha: string): string
+  local variant = env["VARIANT"] or ""
+  if variant == "" then return sha end
+  return sha .. "-" .. variant
+end
+
 --- The words after `docker` that build the IMAGE for the ARCH `env` names,
 --- from the checkout's root. --provenance=false keeps it a plain image, so the
---- index publish joins holds the platforms and nothing else.
-function Images.build_argv(env: {string:string}): {string}
+--- index publish joins holds the platforms and nothing else. A `fresh` build
+--- passes its base (the Dockerfile's BASE) and snapshot in place of the pins.
+function Images.build_argv(env: {string:string}, fresh?: Images.Fresh): {string}
   local repository = required(env, "GITHUB_REPOSITORY")
   local image = required(env, "IMAGE")
   local arch = required(env, "ARCH")
   local sha = required(env, "GITHUB_SHA")
+  local snapshot = if fresh ~= nil then fresh.snapshot else required(env, "UBUNTU_SNAPSHOT") end
   local argv: mut {string} = {
     "buildx", "build",
     "--platform", "linux/" .. arch, "--provenance=false",
     "--label", "org.opencontainers.image.source=" ..
       required(env, "GITHUB_SERVER_URL") .. "/" .. repository,
     "--label", "org.opencontainers.image.revision=" .. sha,
-    "--build-arg", "UBUNTU_SNAPSHOT=" .. required(env, "UBUNTU_SNAPSHOT"),
+    "--build-arg", "UBUNTU_SNAPSHOT=" .. snapshot,
     "--secret", "id=ca,src=/etc/ssl/certs/ca-certificates.crt",
-    "--tag", Images.name(repository, image) .. ":" .. sha .. "-" .. arch,
+    "--tag", Images.name(repository, image) .. ":" .. Images.tag(env, sha) .. "-" .. arch,
   }
+  if fresh ~= nil then
+    argv[#argv + 1] = "--build-arg"
+    argv[#argv + 1] = "BASE=" .. fresh.base
+    argv[#argv + 1] = "--pull"
+  end
   if required(env, "PUBLISH") == "true" then argv[#argv + 1] = "--push" end
   argv[#argv + 1] = "ci/images/" .. image
   return argv
@@ -137,11 +165,39 @@ local function docker(env: {string:string}, words: {string},
   return code, label .. ": exit " .. tostring(code), ""
 end
 
+--- The snapshot of the Ubuntu archive a fresh build installs from: the
+--- start of the UTC day `now` (seconds) falls in, which the archive holds.
+function Images.snapshot_of(now: integer): string
+  return (Time.format_date(now * 1000000000):gsub("-", "")) .. "T000000Z"
+end
+
 --- Builds one image for one architecture, pushing it when PUBLISH is
---- true: 0, or docker's failing status and why.
+--- true: 0, or docker's failing status and why. Where FRESH_FROM names a
+--- tag (`alpine:3.24`), it builds fresh: from the image that tag names now,
+--- by its digest, and today's snapshot, under VARIANT's tag, which it
+--- requires, and says on the step summary what it built from, for the edit
+--- that moves the pins to it. Each architecture's job resolves the tag
+--- itself, so a tag that moves between them gives the joined index two
+--- bases; each job's summary line names its own, so the edit can see it.
 function Images.build(env: {string:string}): Images.Outcome
-  local code, trouble = docker(env, Images.build_argv(env))
-  return { code = code, trouble = trouble }
+  local from = env["FRESH_FROM"] or ""
+  local fresh: Images.Fresh? = nil
+  if from ~= "" then
+    local _ = required(env, "VARIANT")
+    local code, trouble, report = docker(env, { "buildx", "imagetools", "inspect", from }, nil, true)
+    if code ~= 0 then return { code = code, trouble = trouble } end
+    local digest = Images.digest(report)
+    if digest == nil then return { code = 1, trouble = "no digest for " .. from } end
+    fresh = { base = from .. "@" .. digest, snapshot = Images.snapshot_of(Clock.now_ns() // 1000000000) }
+  end
+  local code, trouble = docker(env, Images.build_argv(env, fresh))
+  if code ~= 0 or fresh == nil then return { code = code, trouble = trouble } end
+  local image = required(env, "IMAGE")
+  local said = image .. " " .. required(env, "ARCH") .. ": built fresh from `" .. fresh.base .. "`"
+  if image == "ubuntu" then said = said .. ", Ubuntu snapshot `" .. fresh.snapshot .. "`" end
+  local appended, append_trouble = StepEnv.summary(env, said .. "\n")
+  if not appended then return { code = 1, trouble = append_trouble } end
+  return { code = 0, trouble = "" }
 end
 
 --- Joins one image's architectures under `name:SOURCE_COMMIT`, the
@@ -152,7 +208,7 @@ end
 function Images.publish(env: {string:string}, out: integer): Images.Outcome
   local image = required(env, "IMAGE")
   local name = Images.name(required(env, "GITHUB_REPOSITORY"), image)
-  local sha = required(env, "SOURCE_COMMIT")
+  local sha = Images.tag(env, required(env, "SOURCE_COMMIT"))
   -- Checked before the push starts, not when the summary is written.
   local _ = required(env, "GITHUB_STEP_SUMMARY")
   local token = required(env, "TOKEN")

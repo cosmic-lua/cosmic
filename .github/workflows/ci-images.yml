@@ -15,8 +15,15 @@
   # (ci/images.tl): what goes into an image, the driver's code
   # that builds and publishes one, the driver's pin, and the publish
   # workflow start them, but not every change to the rest of the driver.
-  # TODO: rebuild on a schedule, so a security update in either base is a
-  # published image waiting for its digest to move, not a build to start.
+  # Each week, and on a manual run asked to, it builds fresh as well: from
+  # the newest image of each base's moving tag (FRESH_FROM below) and the
+  # Ubuntu archive's snapshot of the day, in place of the Dockerfiles'
+  # pins, under the tag <commit>-fresh-<run id>. The weekly run publishes
+  # it, so a security update in either base is a published image waiting
+  # for its digest to move (with the Dockerfile's pins, which the build's
+  # summary names), not a build to start. A manual fresh run, on a branch
+  # only, builds and publishes nothing: on main its publish would look
+  # for the pinned tag, so it is refused there.
   # TODO: prune old tags from GHCR, keeping every digest ci.yml has ever
   # named, once there is a retention rule that can tell which those are.
   "on": {
@@ -32,7 +39,18 @@
         "ci/cosmic-driver.pin",
       ],
     },
-    workflow_dispatch: {},
+    schedule: [
+      {cron: "37 5 * * 1"},
+    ],
+    workflow_dispatch: {
+      inputs: {
+        fresh: {
+          description: "on a branch: build from the newest bases and snapshot as the weekly run does, and publish nothing",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
   },
 
   permissions: {contents: "read"},
@@ -42,6 +60,7 @@
     # ci/images/ubuntu/Dockerfile. Moving it is a deliberate edit.
     UBUNTU_SNAPSHOT: "20260924T120000Z",
     PUBLISH: "${{ github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' }}",
+    VARIANT: "${{ (github.event_name == 'schedule' || inputs.fresh) && format('fresh-{0}', github.run_id) || '' }}",
   },
 
   jobs: {
@@ -57,13 +76,18 @@
         "fail-fast": false,
         matrix: {
           include: [
-            {image: "ubuntu", arch: "amd64", runner: "ubuntu-24.04"},
-            {image: "ubuntu", arch: "arm64", runner: "ubuntu-24.04-arm"},
-            {image: "alpine", arch: "amd64", runner: "ubuntu-24.04"},
+            {image: "ubuntu", arch: "amd64", runner: "ubuntu-24.04", tag: "ubuntu:24.04"},
+            {image: "ubuntu", arch: "arm64", runner: "ubuntu-24.04-arm", tag: "ubuntu:24.04"},
+            {image: "alpine", arch: "amd64", runner: "ubuntu-24.04", tag: "alpine:3.24"},
           ],
         },
       },
       steps: [
+        {
+          name: "refuse a manual fresh run of main",
+          if: "inputs.fresh && github.ref == 'refs/heads/main'",
+          run: "echo 'a fresh build of main publishes from the weekly run alone; run it on a branch' >&2; exit 1",
+        },
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
         },
@@ -85,6 +109,7 @@
           env: {
             IMAGE: "${{ matrix.image }}",
             ARCH: "${{ matrix.arch }}",
+            FRESH_FROM: "${{ env.VARIANT != '' && matrix.tag || '' }}",
           },
           "working-directory": "ci",
           run: "cosmic-ci image-build",
