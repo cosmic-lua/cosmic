@@ -77,9 +77,9 @@
 /* Opens the profile's file when COSMIC_PROFILE names a directory, first
  * thing as the process starts: before a sandbox layer holds it, so a
  * sandboxed process writes its profile too. Where COSMIC_PROFILE_FD names
- * a descriptor instead -- a pipe or socket it was handed, open for
- * writing -- it is a relay: the process, each fork of it, and an image an
- * exec starts that keeps it, writes its profile there in chunks, each one
+ * a descriptor instead -- a pipe it was handed, open for writing, which
+ * it closes on exec -- it is a relay: the process and each fork of it
+ * write their profiles there in chunks, each one
  * write of PIPE_BUF bytes at most that no other writer cuts (core/profile.c's
  * `relay_chunks`). One that names no such descriptor of its own -- a
  * child started with the relay closed, as [`Child.start`] closes what it

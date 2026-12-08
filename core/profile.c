@@ -629,10 +629,9 @@ static int open_profile (const char *dir) {
  * none this process may write a profile to: a pipe open for writing,
  * whose writes of PIPE_BUF bytes or fewer no other writer's cut. As the
  * runner gives it, the number alone; this process then names it by its
- * device and inode too ("N:dev:ino"), so that an image
- * an exec starts, which keeps the descriptor, takes it, and a process that
- * finds another file at that number -- one a start closed it in and
- * reused it -- takes none. */
+ * device and inode too ("N:dev:ino"), so that a process it starts, which
+ * finds another file at that number or none -- the relay is closed on
+ * exec -- takes it as none. */
 static int relay_descriptor (const char *given) {
   char *end = NULL;
   errno = 0;
@@ -723,9 +722,17 @@ void cosmic_profile_prepare (int argc, char **argv) {
   int relay_fd = relayed ? relay_descriptor(relay) : -1;
   if (relay_fd < 0 && (dir == NULL || dir[0] == '\0')) return;
   if (relay_fd >= 0) {
+    /* Closed on exec, as the directory's file is: a program a raw start
+     * runs holds only what it was given. */
+    int fd_flags = fcntl(relay_fd, F_GETFD);
+    if (fd_flags < 0 || fcntl(relay_fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0) return;
     out_fd = relay_fd;
     relaying = true;
     note_out();
+    /* A directory named beside a relay is not this process's to profile
+     * into (a sandboxed worker's runner passes on its own), nor its
+     * children's: they take no profile, as the relay is not theirs. */
+    unsetenv("COSMIC_PROFILE");
   } else {
     /* The directory is made where it is missing; one that is there is
      * used as it is. */
@@ -838,7 +845,6 @@ void cosmic_profile_report (void) {
   }
   fclose(f);
   if (relaying && relayed != NULL) {
-    /* The relay stays open: an image an exec starts takes it again. */
     relay_chunks(fd, relayed, relayed_size);
     free(relayed);
   }
