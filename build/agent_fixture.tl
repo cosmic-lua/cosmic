@@ -81,7 +81,7 @@ local function streamed(reply: string): Stream.Reader
   usage["output_tokens"] = nil
   local start: mut {string: Json.Value} = { type = "message", role = "assistant", content = Json.array({}),
     usage = usage }
-  for _, k in ipairs({ "model", "id", "diagnostics" }) do
+  for _, k in ipairs({ "model", "id", "diagnostics", "reasoning_details" }) do
     local v = m[k]
     if v ~= nil then start[k] = v end
   end
@@ -105,8 +105,11 @@ local function streamed(reply: string): Stream.Reader
       end
     elseif kind == "tool_use" then
       first["input"] = NONE
+      -- A block's `raw_input` streams as it is, JSON or not: a call cut off, say.
+      local raw = block["raw_input"]
+      first["raw_input"] = nil
       local input = block["input"]
-      local json = assert(Json.encode(if input == nil then NONE else input end))
+      local json = if raw is string then raw else assert(Json.encode(if input == nil then NONE else input end)) end
       deltas[#deltas + 1] = { type = "input_json_delta", partial_json = json:sub(1, 3) }
       deltas[#deltas + 1] = { type = "input_json_delta", partial_json = json:sub(4) }
     elseif kind == "compaction" then

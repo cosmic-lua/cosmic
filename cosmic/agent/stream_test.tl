@@ -59,6 +59,12 @@ local function test_a_streamed_reply_is_put_back_together()
     "data: {\"type\":\"message_stop\"}\n\n"
   local called = assert(Json.encode((assert(Streamed.message(reading(empty))))))
   assert(called:find('"input":{}', 1, true) ~= nil and called:find('"input_tokens":1', 1, true) ~= nil, called)
+  -- A call whose input is not a JSON object keeps an empty one, and bad_calls names it.
+  local broken = (empty:gsub('"partial_json":""', '"partial_json":"{\\"a"'))
+  assert(broken ~= empty, broken)
+  local told = assert(Json.encode((assert(Streamed.message(reading(broken))))))
+  assert(told:find('"bad_calls":{"t":"its input is not a JSON object', 1, true) ~= nil and
+      told:find('"input":{}', 1, true) ~= nil, told)
   local cut, cut_why = Streamed.message(reading(wire:sub(1, 300)))
   assert(cut == nil and cut_why:find("ended before its message did", 1, true) ~= nil, cut_why)
 end

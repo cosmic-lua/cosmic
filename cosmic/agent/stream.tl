@@ -2,7 +2,10 @@
 --- A streamed reply of the Messages API (`"stream": true`), read as
 --- server-sent events and put back together as the message the API
 --- sends without a stream: its content blocks whole, a tool call's
---- input decoded, the usage of its start and its end in one.
+--- input decoded, the usage of its start and its end in one. A call
+--- whose input is not JSON (cut off by max_tokens, say) keeps an empty
+--- input, and the message's `bad_calls` says why, by the call's id, so
+--- the agent tells the model rather than fail the turn.
 ---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
@@ -44,6 +47,8 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   local usage: mut {string: Json.Value} = {}
   local blocks: mut {integer: mut {string: Json.Value}} = {}
   local partial: mut {integer: string} = {}
+  -- The calls whose input came broken, by id: why.
+  local broken: mut {string: Json.Value} = {}
   local last = -1
   local started, stopped = false, false
 
@@ -94,11 +99,20 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
       local block = blocks[index]
       -- A call with no input streams none: the start's input stands.
       if json ~= nil and block ~= nil and not json:match("^%s*$") then
-        local input, input_bad = Json.decode(json, { null_value = Json.null })
+        local input, input_bad = Json.decode_object(json, { null_value = Json.null })
         if input == nil then
-          return false, "a tool call's streamed input is not JSON: " .. tostring(input_bad)
+          -- The call goes to the model as one not run, so it can send it again: a turn is not lost to it.
+          local id = block["id"]
+          if id is string then
+            broken[id] = "its input is not a JSON object (" .. tostring(input_bad) .. "): " .. json:sub(1, 200)
+            local none: {string: Json.Value} = {}
+            block["input"] = none
+          else
+            return false, "a tool call's streamed input is not a JSON object: " .. tostring(input_bad)
+          end
+        else
+          block["input"] = input
         end
-        block["input"] = input
         partial[index] = nil
       end
     elseif kind == "message_delta" then
@@ -136,6 +150,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   end
   message["content"] = Json.array(content)
   message["usage"] = usage
+  if next(broken) ~= nil then message["bad_calls"] = broken end
   return message, ""
 end
 

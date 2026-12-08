@@ -9,7 +9,8 @@
 --- - `body`, the request's JSON, from an [`Provider.Input`];
 --- - `headers`, the request's headers, from those a credential signs with;
 --- - `message`, a streamed reply read as one Messages API message (its
----   content blocks whole, a tool call's input decoded, its usage); and
+---   content blocks whole, a tool call's input decoded, its usage, and
+---   `bad_calls`, the calls whose input is not JSON, by id: why); and
 --- - `explain`, what a failed request's status and body say to the
 ---   person (or the model) who must act on them.
 ---
