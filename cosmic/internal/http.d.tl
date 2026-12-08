@@ -113,10 +113,10 @@ local record http
   -- (no numeric strings for the integers), a non-integer, or an
   -- integer out of range (below 0, `max_redirects` above 32767,
   -- `low_speed_seconds` above 65535). Data that cannot be sent as
-  -- given returns `nil, err`: a method that is no HTTP token, a
-  -- header name or value holding CR, LF or NUL, an empty header name
-  -- or one holding ':', a URL holding NUL, a `unix_socket` that is empty
-  -- or holds NUL.
+  -- given returns `nil, err`: a URL holding NUL, a `unix_socket` that
+  -- is empty or holds NUL. The method and header lines are not checked
+  -- here: cosmic.http, the one caller, refuses a method that is no
+  -- token and a line Fields.sendable refuses before it calls.
   --
   -- A request curl itself failed (not one refused up front, as above)
   -- also returns a third value naming the failure: "couldnt_connect"

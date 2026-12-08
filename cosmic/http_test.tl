@@ -516,35 +516,48 @@ local function test_a_header_value_with_crlf_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil"] = "value\r\nX-Injected: yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):lower():find("cr or lf", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("header X-Evil: its value holds a control byte", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_value_with_a_bare_lf_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil"] = "value\nX-Injected: yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("invalid header", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its value holds a control byte", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_crlf_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil\r\nX-Injected"] = "yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("invalid header", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_a_colon_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil: yes\r\nX-Injected"] = "yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("invalid header", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
 end
 
 local function test_an_empty_header_name_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { [""] = "yes" }, script = {} })
   assert(response == nil)
-  assert(tostring(trouble):find("invalid header", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
+end
+
+-- Header lines a client sends hold to the rule of every line cosmic writes: a name with a space, or a value
+-- with a control byte other than a tab, would reach curl as given.
+local function test_a_header_line_fields_refuse_is_not_sent()
+  local refused: {{string:string}} = { { ["X Evil"] = "v" }, { ["X-Bell"] = "a\7b" }, { ["X-Del"] = "a\127b" },
+    { ["X-Esc"] = "a\27b" } }
+  for _, headers in ipairs(refused) do
+    local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), headers = headers, script = {} })
+    assert(response == nil and tostring(trouble):find("header ", 1, true) ~= nil, tostring(trouble))
+  end
+  local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), headers = { ["X-Tab"] = "a\tb" } })
+  assert(sent:find("\r\nX-Tab: a\tb\r\n", 1, true) ~= nil, sent)
 end
 
 local function test_an_ordinary_header_is_sent()
@@ -589,16 +602,14 @@ local function test_a_header_value_with_a_nul_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-A"] = "v1\0INJECT" }, script = { reply("200 OK", "") } })
   assert(response == nil)
-  assert(tostring(trouble):find("invalid header X-A", 1, true) ~= nil, trouble)
-  assert(tostring(trouble):find("NUL", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find("header X-A: its value holds a control byte", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_a_nul_is_rejected()
   local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-A\0junk"] = "v" }, script = { reply("200 OK", "") } })
   assert(response == nil)
-  assert(tostring(trouble):find("invalid header X-A\0junk", 1, true) ~= nil, trouble)
-  assert(tostring(trouble):find("NUL", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):find('header "X-A\\0junk": its name is no token', 1, true) ~= nil, trouble)
 end
 
 local function test_a_method_with_a_nul_is_refused()

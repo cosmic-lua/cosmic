@@ -51,6 +51,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Innermost = require("cosmic.internal.innermost_guard")
 local Poll = require("cosmic.poll")
@@ -360,8 +361,8 @@ local record Http
   --- So does a `pace` that [`Http.pacer`] did not make, naming `opts.pace`.
   --- A value of the right shape that cannot be sent as given is data,
   --- returned as `nil, err`: a method that is no HTTP token, a header
-  --- name or value holding CR, LF or NUL (or a name that is empty or
-  --- holds ':'), a URL holding NUL or one curl rejects.
+  --- line [`Fields.sendable`] refuses (a name that is no token, a value
+  --- holding a control byte), a URL holding NUL or one curl rejects.
   ---
   --- Each call takes its own record of these: [`Http.OpenOptions`],
   --- [`Http.GetOptions`], [`Http.RequestOptions`] and
@@ -878,6 +879,32 @@ local function absent(value: any): boolean
   return value == nil
 end
 
+--- Why a request of `raw`'s method and headers cannot be sent as given,
+--- or "": a method that is no token, or a header line [`Fields.sendable`]
+--- refuses. curl reads each as a C string and writes it as given, so
+--- this is the one check of a request's head: a NUL would cut one short,
+--- a CR or LF smuggle in another line. A method or headers of the wrong
+--- shape is passed over, for the raw module to raise at. It takes the
+--- whole options, so that no parameter declares the type a Lua caller
+--- may not have kept.
+local function unsendable(raw: raw_http.Options): string
+  local method, headers = raw.method, raw.headers
+  -- What the types say is a string a Lua caller may make another value:
+  -- the raw module raises for that, which comes before any refusal of data.
+  if type(method) == "string" and not Fields.token(method) then
+    return "invalid method: must be an HTTP token"
+  end
+  if type(headers) ~= "table" then return "" end
+  for name, value in pairs(headers) do
+    if type(name) ~= "string" or type(value) ~= "string" then return "" end
+  end
+  for name, value in pairs(headers) do
+    local fine, why = Fields.sendable(name, value)
+    if not fine then return why! end
+  end
+  return ""
+end
+
 --- `opts` as the raw module reads them: its spans in the milliseconds
 --- (and, for `low_speed_ns`, the seconds) it counts them in, its `pin`
 --- as curl takes it, and, with `trusting`, the `ca_blob` of the roots it
@@ -918,9 +945,19 @@ local function raw_options(given: Http.Options, sent?: Sent,
     end
     blob = made
   end
+  -- The request sends a copy of a table of headers, which no one else
+  -- holds: the caller's table, checked once, could change before a retry
+  -- opens again. A value of another type goes on as it is (no parameter
+  -- of a function here takes it, so its declared type is not checked).
   local headers = opts.headers
-  -- A `headers` of the wrong shape goes on as it came, for the raw
-  -- module to refuse.
+  if type(headers) == "table" then
+    local copy: mut {string:string} = {}
+    for name, value in pairs(headers) do
+      copy[name] = value
+    end
+    headers = copy
+  end
+  -- A `headers` of the wrong shape goes on, for the raw module to refuse.
   if opts.decompress == true and (headers == nil or type(headers) == "table") then
     local named = false
     local copy: mut {string:string} = {}
@@ -939,7 +976,7 @@ local function raw_options(given: Http.Options, sent?: Sent,
   if opts.timeout_ns ~= Http.FOREVER then
     whole_ms = counted(opts.timeout_ns, MS, math.maxinteger, "timeout_ns")
   end
-  return { -- checked: literal_shape
+  local raw: raw_http.Options = { -- checked: literal_shape
     unix_socket = via and via.path,
     method = sent and sent.method,
     headers = headers,
@@ -957,7 +994,10 @@ local function raw_options(given: Http.Options, sent?: Sent,
     ca_blob = blob,
     -- In a task the run waits for the headers ([`opened`]), not curl.
     wait = not Poll.in_task(),
-  }, ""
+  }
+  local unsent = unsendable(raw)
+  if unsent ~= "" then return nil, unsent end
+  return raw, ""
 end
 
 --- Every byte a URL never holds literally, to its escape: a space, a
