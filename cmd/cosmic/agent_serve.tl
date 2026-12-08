@@ -70,10 +70,13 @@ local record Serve
   START_NS: integer
 
   build: function(options: Serve.Options): Serve.Built
-  --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` until it ends
-  --- or a signal comes. `say` writes a line to the person. The session has `start_ns` (START_NS) to write its first
-  --- line, before which no URL is printed.
-  main: function(command: {string}, port: integer, say: function(line: string), start_ns?: integer): integer
+  --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` of `host` (127.0.0.1 where nil) until
+  --- it ends or a signal comes. `say` writes a line to the person. The session has `start_ns` (START_NS) to write its
+  --- first line, before which no URL is printed. A `host` that is not the loopback is said, since any machine that
+  --- reaches it may try the token: it is for a container whose port is published to the host's loopback. The URL
+  --- printed, and the Host and Origin the page takes, stay 127.0.0.1 and `port`.
+  main: function(command: {string}, port: integer, say: function(line: string), start_ns?: integer,
+                 host?: string): integer
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
@@ -429,8 +432,15 @@ function Serve.build(options: Serve.Options): Serve.Built
 end
 
 --- A new random text, which only this process knows: the token of the URL.
-function Serve.main(command: {string}, port: integer, say: function(line: string), start_ns?: integer): integer
+function Serve.main(command: {string}, port: integer, say: function(line: string), start_ns?: integer,
+                    host?: string): integer
   local start = start_ns or Serve.START_NS
+  local at = host or "127.0.0.1"
+  if not Net.is_loopback(at) then
+    say("serve: listening at " .. at .. ", not the loopback: any machine that reaches this address (a container's " ..
+        "is reached from its network) may try the token; publish the port to the host's loopback, the same number " ..
+        "on both sides (container run -p 127.0.0.1:" .. tostring(port) .. ":" .. tostring(port) .. ")")
+  end
   local token = random_text()
   local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   if child == nil then
@@ -486,7 +496,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local code = 0
   local signalled: integer? = nil
   local served, trouble = Web.serve(built.app, {
-    listeners = { Net.tcp("127.0.0.1", port) },
+    listeners = { Net.tcp(at, port) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
       built.feed(opening)

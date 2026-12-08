@@ -210,10 +210,13 @@ local function waiting_spec(): mut {string: Flags.Option}
   return spec
 end
 
---- The options of `serve`: a waiting session's, and the port.
+--- The options of `serve`: a waiting session's, the port and the address it listens at.
 local function serve_spec(): mut {string: Flags.Option}
   local spec = waiting_spec()
   spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
+  spec["--bind"] = { value = "address", about = "listen at this numeric address, not 127.0.0.1: 0.0.0.0 in a container " ..
+      "whose port is published to the host's loopback as the same number; the URL and the page's Host stay " ..
+      "127.0.0.1 (see doc/guides/agent.md)" }
   return spec
 end
 

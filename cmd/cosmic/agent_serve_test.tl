@@ -269,6 +269,25 @@ local function test_a_session_that_does_not_start_is_refused_before_the_url()
     text)
 end
 
+--- An address that is not the loopback is said before anything starts: any machine that reaches it may try the token.
+--- Another loopback address is not.
+local function test_an_address_past_the_loopback_is_said()
+  local said: mut {string} = {}
+  local function say(line: string) said[#said + 1] = line end
+  local refused = { "/bin/sh", "-c", "exit 2" }
+  assert(Serve.main(refused, 8765, say, nil, "0.0.0.0") == 2)
+  local text = table.concat(said, "\n")
+  assert(text:find("serve: listening at 0.0.0.0, not the loopback: any machine that reaches this address", 1, true) ~=
+      nil and text:find("(container run -p 127.0.0.1:8765:8765)", 1, true) ~= nil, text)
+  said = {}
+  assert(Serve.main(refused, 8765, say, nil, "::") == 2)
+  assert(table.concat(said, "\n"):find("listening at ::, not the loopback", 1, true) ~= nil, table.concat(said, "\n"))
+  said = {}
+  assert(Serve.main(refused, 8765, say, nil, "127.0.0.2") == 2)
+  text = table.concat(said, "\n")
+  assert(text:find("not the loopback", 1, true) == nil, text)
+end
+
 --- A session that writes no first line in time is ended, and no URL is printed.
 local function test_a_session_silent_past_its_start_is_ended_before_the_url()
   local said: mut {string} = {}

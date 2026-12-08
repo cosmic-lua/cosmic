@@ -618,6 +618,65 @@ written before it is shown.
   layout of run's code given.
 - `cosmic help agent` lists every option.
 
+## serve in a container
+
+A Linux container keeps `serve` and its session apart from your own
+files. This is how it runs in Apple's `container` on a Mac. Docker is
+much the same.
+
+1. Make a volume that holds all the container keeps: a Linux cosmic at
+   `/work/bin/cosmic`, the checkout the agent works in at
+   `/work/cosmic`, and a home for the session at `/work/home`. The home
+   holds the data directory (sessions and sign-in) and the key, in
+   `/work/home/.config/anthropic/key` (mode 0600).
+2. Put this script in the volume as `/work/entrypoint.sh`. It makes an
+   unprivileged user, and runs `serve` as that user with no
+   capabilities:
+
+```text
+#!/bin/sh
+set -eu
+id agent >/dev/null 2>&1 || useradd --uid 1001 --home-dir /work/home --no-create-home agent
+chown -R agent:agent /work/home /work/cosmic
+cd /work/cosmic
+exec setpriv --reuid agent --regid agent --init-groups --inh-caps=-all \
+  env HOME=/work/home sh -c 'umask 077
+    key=$(cat "$HOME/.config/anthropic/key") || exit 1
+    export ANTHROPIC_API_KEY="$key"
+    exec /work/bin/cosmic agent serve --bind 0.0.0.0 --port 8765'
+```
+
+3. Start the container. Publish the port to the Mac's loopback only,
+   never to all addresses, and with the same number on both sides: the
+   page takes commands only from the origin `http://127.0.0.1:8765`.
+
+```text
+container run -d --name cosmic-agent -c 2 -m 3G \
+  -p 127.0.0.1:8765:8765 -v cosmic-work:/work \
+  ubuntu:24.04 /work/entrypoint.sh
+```
+
+4. Read the sign-in URL from the container's log, and open it on the
+   Mac: `container logs cosmic-agent`. A page opened without the URL
+   gives 401:
+   `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/`.
+
+`--bind 0.0.0.0` is needed because a published port reaches the
+container's own address, not its loopback. `serve` says so when it
+starts: any machine that reaches the port may try the token. Thus the
+`-p` line names `127.0.0.1`. The container's own address is still
+reached from its network (the Mac, other containers and VMs), and
+there the token is the only guard.
+
+The sandbox mounts a `/proc` of its own. Apple's `container` (1.7)
+masks parts of `/proc` (`/proc/keys`, `/proc/timer_list`), and the
+kernel then refuses that mount, so the session does not start and
+`serve` says why. There are two ways past it. Start the container
+with `--cap-add CAP_SYS_ADMIN`, and unmount the masks as root in the
+entrypoint before `setpriv`. Or run the session with `--sandbox off`,
+which makes the container the only boundary: the agent's commands can
+then read and change all of `/work`, the key too.
+
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl

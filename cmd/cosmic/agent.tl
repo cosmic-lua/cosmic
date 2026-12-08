@@ -1420,6 +1420,11 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     return bare.refused
   end
   local port = got.integers["--port"] or 8765
+  local bind = got.values["--bind"]
+  if bind ~= nil and bind:find("^[%x.:]+$") == nil then
+    r.complain("serve: --bind takes a numeric address (0.0.0.0, 127.0.0.1, ::), not '" .. bind .. "'")
+    return bare.refused
+  end
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
@@ -1430,13 +1435,13 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   while i <= #argv do
     local word = argv[i] or ""
     i = i + 1
-    if word == "--port" then
+    if word == "--port" or word == "--bind" then
       i = i + 1
-    elseif word:sub(1, 7) ~= "--port=" then
+    elseif word:sub(1, 7) ~= "--port=" and word:sub(1, 7) ~= "--bind=" then
       command[#command + 1] = word
     end
   end
-  return require("cmd.cosmic.agent_serve").main(command, port, r.complain)
+  return require("cmd.cosmic.agent_serve").main(command, port, r.complain, nil, bind)
 end
 
 --- `path` by its real name, where only some of it is there: its nearest
