@@ -7,6 +7,7 @@ local Codec = require("cosmic.codec")
 local Der = require("cosmic.internal.der")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
+local raw_sign = require("cosmic.internal.sign")
 local Rand = require("cosmic.rand")
 local rsa_fixture = require("build.rsa_fixture")
 local Bench = require("cosmic.bench")
@@ -368,10 +369,13 @@ end
 
 local function test_an_ml_dsa_key_of_both_seed_and_expanded_form_reads_its_seed()
   local seed = string.rep("s", 32)
-  local both = Der.sequence(Der.element(0x04, seed), Der.element(0x04, string.rep("x", 4032)))
+  local expanded = raw_sign.mldsa_expanded(65, seed)
+  assert(#expanded == 4032)
+  local both = Der.sequence(Der.element(0x04, seed), Der.element(0x04, expanded))
   local key = assert(Key.read(mldsa_pkcs8(both)))
   assert(key.alg == "ml-dsa-65" and key.secret == seed)
   assert(key.public.bytes == assert(Key.secret("ml-dsa-65", seed)).public.bytes)
+  assert(key:pem() == mldsa_pkcs8(Der.element(0x80, seed)))
 end
 
 local function test_an_ml_dsa_key_with_no_seed_or_a_bad_shape_is_refused()
@@ -382,6 +386,15 @@ local function test_an_ml_dsa_key_with_no_seed_or_a_bad_shape_is_refused()
     { mldsa_pkcs8(Der.element(0x80, seed) .. "\0"), "RFC 9881's ML-DSA-PrivateKey" },
     { mldsa_pkcs8(Der.element(0x02, seed)), "RFC 9881's ML-DSA-PrivateKey" },
     { mldsa_pkcs8(Der.element(0x80, seed), Der.NULL), "has no parameters" },
+    -- Both forms, where the expanded key is not the seed's.
+    { mldsa_pkcs8(Der.sequence(Der.element(0x04, seed), Der.element(0x04, string.rep("x", 4032)))),
+      "is not the one its seed expands to" },
+    { mldsa_pkcs8(Der.sequence(Der.element(0x04, seed), Der.element(0x04, raw_sign.mldsa_expanded(44, seed)))),
+      "is not the one its seed expands to" },
+    { mldsa_pkcs8(Der.sequence(Der.element(0x04, seed), Der.element(0x02, raw_sign.mldsa_expanded(65, seed)))),
+      "RFC 9881's ML-DSA-PrivateKey" },
+    { mldsa_pkcs8(Der.sequence(Der.element(0x04, string.rep("s", 31)), Der.element(0x04, "x"))),
+      "key: an ML-DSA seed is 32 bytes" },
   }
   for i, case in ipairs(cases) do
     local text, expected = assert(case[1]), assert(case[2])
@@ -402,4 +415,23 @@ local function test_an_ml_dsa_jwk_is_akp_and_its_spki_is_rfc_9881s()
   assert(spki:sub(1, 22) == "\x30\x82\x05\x32\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x11" ..
       "\x03\x82\x05\x21\x00", Codec.hex(spki:sub(1, 22)))
   assert(spki:sub(23) == key.public.bytes)
+  local big = Key.generate("ml-dsa-87").public:spki()
+  assert(big:sub(1, 22) == "\x30\x82\x0a\x32\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x13" ..
+      "\x03\x82\x0a\x21\x00", Codec.hex(big:sub(1, 22)))
+end
+
+local function test_each_ml_dsa_level_reads_back_as_itself_with_its_sizes()
+  local sizes: {Key.Alg: {integer}} = {
+    ["ml-dsa-44"] = { 1312, 2420, 2560 },
+    ["ml-dsa-65"] = { 1952, 3309, 4032 },
+    ["ml-dsa-87"] = { 2592, 4627, 4896 },
+  }
+  for alg, size in pairs(sizes) do
+    local key = Key.generate(alg)
+    local read = assert(Key.read(key:pem()))
+    assert(read.alg == alg and read.secret == key.secret, alg)
+    assert(#key.public.bytes == size[1] and #key:sign("m") == size[2], alg)
+    local level = assert(math.tointeger(tonumber(alg:sub(8))))
+    assert(#raw_sign.mldsa_expanded(level, key.secret) == size[3], alg)
+  end
 end

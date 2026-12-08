@@ -242,13 +242,17 @@ local function test_a_csr_refuses_no_names_and_a_name_that_is_no_dns_name()
   end
 end
 
-local function test_an_ed25519_key_is_refused_as_account_and_as_certificate_key()
-  local key = Key.generate("ed25519")
-  local made, why = pcall(Acme.client, { directory = BASE .. "/directory", key = key })
-  assert(not made and tostring(why):find("acme: opts.key is a P-256 or RSA key, not ed25519", 1, true) ~= nil,
-    tostring(why))
-  local csr, trouble = Acme.csr(key, { "example.com" })
-  assert(csr == nil and tostring(trouble):find("acme: a certificate's key is P-256 or RSA, not ed25519", 1, true) ~= nil, trouble)
+local function test_an_ed25519_or_ml_dsa_key_is_refused_as_account_and_as_certificate_key()
+  local algs: {Key.Alg} = { "ed25519", "ml-dsa-65" }
+  for _, alg in ipairs(algs) do
+    local key = Key.generate(alg)
+    local made, why = pcall(Acme.client, { directory = BASE .. "/directory", key = key })
+    assert(not made and tostring(why):find("acme: opts.key is a P-256 or RSA key, not " .. alg, 1, true) ~= nil,
+      tostring(why))
+    local csr, trouble = Acme.csr(key, { "example.com" })
+    assert(csr == nil and tostring(trouble):find("acme: a certificate's key is P-256 or RSA, not " .. alg, 1, true) ~= nil,
+      trouble)
+  end
 end
 
 local function test_issue_takes_rsa_account_and_certificate_keys()

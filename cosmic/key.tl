@@ -23,7 +23,7 @@
 ---   prefer "ml-dsa-65". It signs the message itself (pure ML-DSA) under
 ---   an empty context string. Its keys and signatures are large (a
 ---   public key of 1952 bytes and a signature of 3309 for ML-DSA-65),
----   and few peers take it yet: no CA issues for it, and its JOSE names
+---   and few peers take it yet: no public CA issues for it, and its JOSE names
 ---   are still a draft, so [`cosmic.jose`] does not sign with it.
 ---
 ---     local key = Key.generate("ed25519")
@@ -430,8 +430,8 @@ end
 --- big-endian P-256 scalar from 1 to n - 1, or a DER RSAPrivateKey (PKCS
 --- #1, the form `openssl genrsa -traditional` writes) of 2048 to 4096
 --- bits, or the 32-byte seed of an ML-DSA key (FIPS 204's ξ, which
---- ML-DSA.KeyGen_internal expands). Any 32 bytes are an X25519 key: RFC 7748 clamps the bits it
---- does not use. A Failure where the bytes are none of these. Raises on
+--- ML-DSA.KeyGen_internal expands). Any 32 bytes are an X25519 key:
+--- RFC 7748 clamps the bits it does not use. A Failure where the bytes are none of these. Raises on
 --- an algorithm not listed.
 ---
 ---     local key = assert(Key.secret("ed25519", (assert(Rand.entropy(32)))))
@@ -513,9 +513,10 @@ end
 
 --- The seed of RFC 9881's ML-DSA-PrivateKey `bytes`: the seed form ([0]
 --- IMPLICIT OCTET STRING), or the seed of the form that holds both the
---- seed and the expanded key, or nil and why. The expanded form alone
---- holds no seed, and a key here is its seed.
-local function mldsa_seed(bytes: string): string?, string
+--- seed and the expanded key, when the expanded key is the one the seed
+--- of `alg` expands to, or nil and why. The expanded form alone holds no
+--- seed, and a key here is its seed.
+local function mldsa_seed(alg: Alg, bytes: string): string?, string
   local whole = Der.read(bytes, 1)
   if whole == nil or whole.after ~= #bytes + 1 then
     return nil, "key: an ML-DSA private key is RFC 9881's ML-DSA-PrivateKey"
@@ -524,7 +525,14 @@ local function mldsa_seed(bytes: string): string?, string
   if whole.tag == 0x30 then
     local parts = Der.elements(whole.content)
     local seed = if parts == nil then nil else parts[1] end
-    if parts ~= nil and #parts == 2 and seed ~= nil and seed.tag == 0x04 then
+    local expanded = if parts == nil then nil else parts[2] end
+    if parts ~= nil and #parts == 2 and seed ~= nil and seed.tag == 0x04 and expanded ~= nil and
+        expanded.tag == 0x04 then
+      local ok, value = pcall(raw_sign.mldsa_expanded, assert(MLDSA[alg]).level, seed.content)
+      if not ok then return nil, refusal(value) end
+      if value ~= expanded.content then
+        return nil, "key: an ML-DSA private key's expanded key is not the one its seed expands to"
+      end
       return seed.content, ""
     end
   end
@@ -570,7 +578,7 @@ local function pkcs8_key(der_bytes: string): Key.Secret?, string
   local mldsa = mldsa_of(oid_der)
   if mldsa ~= nil then
     if parameters ~= nil then return nil, "key: an ML-DSA key's algorithm has no parameters" end
-    local seed, why = mldsa_seed(inner.content)
+    local seed, why = mldsa_seed(mldsa, inner.content)
     if seed == nil then return nil, why end
     return secret_of(mldsa, seed)
   end

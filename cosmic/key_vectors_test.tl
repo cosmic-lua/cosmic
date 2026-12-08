@@ -1190,4 +1190,9 @@ local function test_an_ml_dsa_seed_of_the_wrong_length_fails_and_bad_arguments_r
   local signed, trouble = pcall(raw_sign.mldsa, 65, seed, "message", string.rep("c", 256))
   assert(not signed and tostring(trouble):find("at most 255 bytes", 1, true) ~= nil, tostring(trouble))
   assert(#raw_sign.mldsa(65, seed, "message", string.rep("c", 255)) == 3309)
+  local public = raw_sign.mldsa_public(65, seed)
+  local checked, refused = pcall(raw_sign.mldsa_verify, 43, public, "message", "")
+  assert(not checked and tostring(refused):find("ML-DSA is 44, 65 or 87", 1, true) ~= nil, tostring(refused))
+  local long, past = pcall(raw_sign.mldsa_verify, 65, public, "message", "", string.rep("c", 256))
+  assert(not long and tostring(past):find("at most 255 bytes", 1, true) ~= nil, tostring(past))
 end
