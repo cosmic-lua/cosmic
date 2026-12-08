@@ -49,6 +49,7 @@
 #include <openssl/x509.h>
 
 #include "lauxlib.h"
+#include "trust.h"
 
 /* Opens the raw [`cosmic.internal.http`] module: `open`, returning a
  * userdata `Handle` with `status`, `url`, `headers`, `read`, `sent` and
@@ -83,25 +84,6 @@ bool cosmic_tls_policy (SSL_CTX *ctx, bool classical);
  * A server that ends or resets the connection with no alert leaves no
  * reason to name, so each caller adds that case itself. */
 bool cosmic_tls_refused_classical (const char *words);
-
-/* What [`cosmic_roots_distrust`] refused, for a failure's words: each
- * "" until it refuses so. */
-struct cosmic_distrust_note {
-  /* The subject of the first certificate OneCRL revokes. */
-  char revoked[160];
-  /* Which distrusted root refused the server's certificate, and why. */
-  char distrusted[256];
-};
-
-/* Asked by the verify callbacks of core/http.c (for curl) and of
- * core/tls.c of each certificate of a chain they verify: whether OneCRL
- * revokes that certificate, at any depth, or, at depth 0, a Mozilla
- * distrust date refuses the chain's root.
- * When it refuses, it sets `ctx`'s error (X509_V_ERR_CERT_REVOKED or
- * X509_V_ERR_CERT_REJECTED), writes why to `note` and returns true.
- * Before the trust store is loaded (`roots` of cosmic.internal.http) it
- * refuses none. Defined in core/http.c. */
-bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
 
 #ifdef COSMIC_CHECKED
 /* The checked core's count of transfers holding curl state: made by

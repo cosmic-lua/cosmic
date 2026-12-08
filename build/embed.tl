@@ -619,7 +619,7 @@ function embed.database(project: string, main: string, roots?: string): string?,
     if not copied then
       return nil, Failure.new(copy_trouble)
     end
-    -- The CA roots ([`build.roots`]): core/http.c reads them out of the
+    -- The CA roots ([`build.roots`]): core/trust.c reads them out of the
     -- program's own database, so without them it trusts no server.
     copied, copy_trouble = copy_rows(binary, out, "ca_roots",
       { "sha256", "label", "der", "distrust_after" },

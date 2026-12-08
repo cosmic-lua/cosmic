@@ -3,7 +3,7 @@
 --- feed): intermediates of CAs it still trusts, named by issuer and
 --- serial number, or by subject and public key so that every certificate
 --- of one name and key -- a cross-signed copy too -- is caught. One row
---- each in the shipped `ca_revoked` table, which [`core/http.c`] reads
+--- each in the shipped `ca_revoked` table, which [`core/trust.c`] reads
 --- as it verifies a chain and refuses one holding any of them.
 ---
 --- The writer fills the table in cosmic's own projection alone, as it

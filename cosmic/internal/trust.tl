@@ -1,7 +1,7 @@
 --- The CA roots a TLS client trusts, as [`cosmic.http`]'s `opts.roots`
 --- and `opts.ca` and [`Tls.client`]'s choose them: from the roots this
 --- binary carries (Mozilla's store, with its distrust dates and OneCRL,
---- which core/http.c holds), the certificates `$SSL_CERT_FILE` names,
+--- which core/trust.c holds), the certificates `$SSL_CERT_FILE` names,
 --- and the caller's own. Both clients read them here, so the two trust
 --- the same roots for the same words.
 
@@ -113,7 +113,7 @@ local function default_roots(who: string): string?, string
 end
 
 --- `roots` and `ca` as a [`Chosen`], or nil when they leave the trust
---- store core/http.c holds (every carried root) as it is; and "", or
+--- store core/trust.c holds (every carried root) as it is; and "", or
 --- why the roots a caller naming none trusts cannot be told
 --- ([`default_roots`]). Raises at `level` for either of the wrong
 --- shape, naming it as `who`'s `opts.roots` or `opts.ca`.

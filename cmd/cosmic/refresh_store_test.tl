@@ -384,7 +384,7 @@ end
 
 --- A root Mozilla trusts for no server certificate issued after a date
 --- refuses one issued after it, as the binary verifies a chain
---- (core/http.c's `cosmic_roots_distrust`), naming the root and the date,
+--- (core/trust.c's `cosmic_roots_distrust`), naming the root and the date,
 --- and trusts one issued before it. ISRG Root X1 dated 2020: R11 (issued
 --- 2024), which it issued, is refused; dated 2030, R11 is trusted, the
 --- positive control that a check too strict would fail. The root itself,

@@ -566,10 +566,10 @@ input to the build, never to the runtime. one database holds:
   Accept-Encoding. A program reads only its own build's payload, so no
   reader tolerates a table without `zstd`.
 - **ca_roots**: Mozilla's CA bundle, one DER certificate a row.
-  [`core/http.c`] reads it from the binary's own database alone.
+  [`core/trust.c`] reads it from the binary's own database alone.
 - **ca_revoked**: the certificates Mozilla's OneCRL revokes
   (`vendor/onecrl`), by issuer and serial number or by subject and
-  key. [`core/http.c`] refuses them anywhere in a chain.
+  key. [`core/trust.c`] refuses them anywhere in a chain.
 - **zoneinfo**: the IANA time zone database (`vendor/tzdata`), one
   TZif file per zone name. these are the only zone rules
   [`cosmic.time`] reads. a host's own zone files are never read, so a
@@ -1945,6 +1945,7 @@ in [roadmap.md](roadmap.md).
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/http.c`]: ../core/http.c
+[`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
 [`core/syscalls.c`]: ../core/syscalls.c
