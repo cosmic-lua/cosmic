@@ -68,6 +68,9 @@ local record Provider
   mut token_body?: string
   --- What its token endpoint waits on before it returns, where given.
   mut hold?: Poll.Notifier
+  --- What its discovery document and its keys wait on, where given.
+  mut discovery_hold?: Poll.Notifier
+  mut keys_hold?: Poll.Notifier
   --- The time, in seconds since the epoch.
   mut now: integer
   --- The lines the app's sink took.
@@ -102,6 +105,12 @@ local function fetch_of(p: Provider): Web.OidcFetch
     -- A redirect would take the fetch to a URL no check has seen.
     if opts.follow ~= false then error("a fetch of " .. url .. " follows redirects") end
     if url == ISSUER .. "/.well-known/openid-configuration" then
+      local held = p.discovery_hold
+      if held ~= nil then
+        -- A fetch whose request is cancelled fails so.
+        local ok, why = held:wait()
+        if not ok then return nil, why end
+      end
       if p.discovery_down then return nil, Failure.timeout("timed out") end
       return json_body({
         issuer = p.discovered_issuer,
@@ -113,6 +122,12 @@ local function fetch_of(p: Provider): Web.OidcFetch
       })
     end
     if url == ISSUER .. "/jwks" then
+      local held = p.keys_hold
+      if held ~= nil then
+        -- A fetch whose request is cancelled fails so.
+        local ok, why = held:wait()
+        if not ok then return nil, why end
+      end
       if p.keys_down then return nil, Failure.timeout("timed out") end
       local jwks: mut {Json.Value} = {}
       for i, s in ipairs(p.published) do
@@ -583,6 +598,144 @@ local function test_a_failed_fetch_of_the_keys_is_not_tried_again_at_once()
   p.now = p.now + 10
   assert(callback(client, start(client, p)).status == 303)
   assert(p.fetched[ISSUER .. "/jwks"] == 2)
+end
+
+--- Waits, a second at most, until a fetch waits on `hold`.
+local function wait_for(hold: Poll.Notifier)
+  for _ = 1, 1000 do
+    if hold:waiting() >= 1 then return end
+    assert(Clock.sleep(1000000))
+  end
+  error("no fetch came to wait on the provider")
+end
+
+--- Runs `each` in `n` tasks while `hold` is held, once one of them waits on it, then lets it go; returns
+--- what each returned.
+local function held_while(n: integer, set_hold: function(Poll.Notifier?), each: function(i: integer): integer):
+    {integer: integer}
+  local got: mut {integer: integer} = {}
+  Poll.run(function()
+    local hold = Poll.notifier()
+    set_hold(hold)
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, n do
+      tasks[#tasks + 1] = Poll.spawn(function() got[i] = each(i) end)
+    end
+    wait_for(hold)
+    -- The others have run up to their wait on the one fetch.
+    assert(Clock.sleep(5000000))
+    set_hold(nil)
+    hold:notify_all()
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+  end)
+  return got
+end
+
+--- Logins that come while the provider's document is being fetched wait for that fetch rather than each ask
+--- again: a provider that hangs is asked once.
+local function test_logins_share_a_discovery_under_way()
+  local p = provider_new()
+  local app = app_of(p)
+  local statuses = held_while(5, function(hold: Poll.Notifier?) p.discovery_hold = hold end, function(_: integer): integer
+    return browser(app):get("/auth/login").status
+  end)
+  for i = 1, 5 do
+    assert(statuses[i] == 302, statuses[i])
+  end
+  assert(p.fetched[DISCOVERY] == 1, p.fetched[DISCOVERY])
+end
+
+--- So do callbacks that come while the keys are being fetched, and they share its failure as well.
+local function test_callbacks_share_a_fetch_of_the_keys_under_way()
+  local p = provider_new()
+  local app = app_of(p)
+  local browsers: mut {Web.TestClient} = {}
+  local states: mut {string} = {}
+  for _ = 1, 5 do
+    local b = browser(app)
+    browsers[#browsers + 1] = b
+    local state = start(b, p)
+    states[#states + 1] = state
+  end
+  p.keys_down = true
+  local statuses = held_while(5, function(hold: Poll.Notifier?) p.keys_hold = hold end, function(i: integer): integer
+    return callback(assert(browsers[i]), assert(states[i])).status
+  end)
+  for i = 1, 5 do
+    assert(statuses[i] == 503, statuses[i])
+  end
+  assert(p.fetched[ISSUER .. "/jwks"] == 1, p.fetched[ISSUER .. "/jwks"])
+end
+
+--- Where the request that fetches is ended before the answer, one that waited on it fetches in its place.
+local function test_a_wait_on_a_fetch_whose_request_ended_fetches_again()
+  local p = provider_new()
+  local app = app_of(p)
+  local status = 0
+  Poll.run(function()
+    local hold = Poll.notifier()
+    p.discovery_hold = hold
+    local first = Poll.spawn(function() local _ = browser(app):get("/auth/login") end)
+    wait_for(hold)
+    local second = Poll.spawn(function() status = browser(app):get("/auth/login").status end)
+    assert(Clock.sleep(5000000))
+    assert(p.fetched[DISCOVERY] == 1, "the second waits on the first's fetch")
+    first:kill()
+    wait_for(hold)
+    p.discovery_hold = nil
+    hold:notify_all()
+    assert(second:join())
+  end)
+  assert(status == 302, status)
+  assert(p.fetched[DISCOVERY] == 2, p.fetched[DISCOVERY])
+end
+
+--- A login whose wait on the fetch is cancelled says nothing of the provider: where the fetch it waited on is cut
+--- short too, the next login asks again at once, with no wait before trying again.
+local function test_a_cancelled_wait_is_no_failure_of_the_provider()
+  local p = provider_new()
+  local app = app_of(p)
+  Poll.run(function()
+    local hold = Poll.notifier()
+    p.discovery_hold = hold
+    local first = Poll.spawn(function() local _ = browser(app):get("/auth/login") end)
+    wait_for(hold)
+    local second = Poll.spawn(function() local _ = browser(app):get("/auth/login") end)
+    assert(Clock.sleep(5000000))
+    second:cancel()
+    local _, _ = second:join()
+    first:kill()
+    p.discovery_hold = nil
+  end)
+  assert(p.fetched[DISCOVERY] == 1, p.fetched[DISCOVERY])
+  assert(browser(app):get("/auth/login").status == 302)
+  assert(p.fetched[DISCOVERY] == 2, p.fetched[DISCOVERY])
+end
+
+--- A fetch cut short by its own request's cancel says nothing of the provider either: a login that waited on it
+--- fetches in its place, at once.
+local function test_a_cancelled_fetch_is_no_failure_of_the_provider()
+  local p = provider_new()
+  local app = app_of(p)
+  local status = 0
+  Poll.run(function()
+    local hold = Poll.notifier()
+    p.discovery_hold = hold
+    local first = Poll.spawn(function() local _ = browser(app):get("/auth/login") end)
+    wait_for(hold)
+    local second = Poll.spawn(function() status = browser(app):get("/auth/login").status end)
+    assert(Clock.sleep(5000000))
+    first:cancel()
+    local _, _ = first:join()
+    wait_for(hold)
+    p.discovery_hold = nil
+    hold:notify_all()
+    assert(second:join())
+  end)
+  assert(status == 302, status)
+  assert(p.fetched[DISCOVERY] == 2, p.fetched[DISCOVERY])
 end
 
 --- A stranger mints a state with a login and trades it with a made-up
