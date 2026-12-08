@@ -19,6 +19,7 @@
 #include "crypto.h"
 #include "executable.h"
 #include "environment.h"
+#include "read.h"
 
 _Static_assert(COSMIC_PORTABLE_SHA256_LENGTH == COSMIC_SHA256_LENGTH,
                "a manifest names each core by its sha256");
@@ -248,13 +249,9 @@ static bool stamp_path (const struct cosmic_portable_entry *entry,
 static bool stamp_holds (const char *path, const struct stat *core_stat) {
   char expected[96];
   stamp_line(core_stat, expected, sizeof expected);
-  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-  if (fd < 0) return false;
   char found[sizeof expected];
-  ssize_t length = read(fd, found, sizeof found - 1);
-  close(fd);
-  if (length <= 0) return false;
-  found[length] = '\0';
+  if (cosmic_read_small(path, O_NOFOLLOW, found, sizeof found) <= 0)
+    return false;
   return strcmp(found, expected) == 0;
 }
 
@@ -304,12 +301,7 @@ static const char *entry_refusal (const char *directory, const char *stamp,
 
 /* The first line of the small file `path`, in `text`, or false. */
 static bool first_line (const char *path, char *text, size_t room) {
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  ssize_t length = read(fd, text, room - 1);
-  close(fd);
-  if (length <= 0) return false;
-  text[length] = '\0';
+  if (cosmic_read_small(path, 0, text, room) <= 0) return false;
   char *end = strchr(text, '\n');
   if (end != NULL) *end = '\0';
   return true;

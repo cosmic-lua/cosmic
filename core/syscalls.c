@@ -88,6 +88,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "portable.h"
 #include "process.h"
 #include "rand.h"
+#include "read.h"
 #include "retry.h"
 #include "startup.h"
 #include "store.h"
@@ -1200,7 +1201,7 @@ COSMIC_SYSCALL(flock_kind, 1) {
   if (wrote < 0 || (size_t)wrote >= sizeof device) return cosmic_fail(L, EOVERFLOW);
   char *text;
   size_t used;
-  int failure = read_whole("/proc/self/mountinfo", &text, &used);
+  int failure = cosmic_read_whole("/proc/self/mountinfo", &text, &used);
   if (failure == ENOMEM) return cosmic_fail(L, failure);
   bool local = failure == 0 && cosmic_mountinfo_local_flock(text, used, device);
   cosmic_free(text);

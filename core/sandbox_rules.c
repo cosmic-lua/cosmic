@@ -79,6 +79,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "process.h"
 #include "profile.h"
 #include "rand.h"
+#include "read.h"
 #include "retry.h"
 #include "startup.h"
 #include "store.h"
@@ -1517,7 +1518,7 @@ COSMIC_SYSCALL(maps_id, 1) {
   for (int m = 0; m < 2; m++) {
     char *text;
     size_t used;
-    int failure = read_whole(maps[m], &text, &used);
+    int failure = cosmic_read_whole(maps[m], &text, &used);
     if (failure != 0) return cosmic_fail_effect(L, failure);
     bool mapped = id_mapped(text, used, (uint64_t)id);
     cosmic_free(text);
