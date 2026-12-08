@@ -860,15 +860,9 @@ local function not_in_process(merged: Sandbox.Policy): string
       return "grant \"" .. grant.path .. "\" has from, which needs isolate file, which only a " ..
         "child can have"
     end
-    if grant.letters:find("u", 1, true) then
-      if rules.on_macos() then
-        -- TODO: hold a `u` grant on macOS, which Seatbelt.compile writes as
-        -- network-outbound to the path, as a child's profile has it, once a
-        -- test connects a restricted process to a granted socket and is
-        -- refused another.
-        return "grant \"" .. grant.path .. "\" has u, which a restriction on macOS does not " ..
-          "hold yet: start a child with Child.start and a policy instead"
-      end
+    -- On macOS the profile holds a `u` grant as network-outbound to the
+    -- socket's path, as a child's profile does, and refuses every other.
+    if grant.letters:find("u", 1, true) and not rules.on_macos() then
       -- The filter refuses socket(), so a grant to connect to a unix
       -- socket by path could not be used by the process that holds it.
       return "grant \"" .. grant.path .. "\" has u, which needs the network isolated and " ..
