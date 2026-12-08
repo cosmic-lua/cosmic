@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 
 #include "vfs.h"
+#include "chars.h"
 #include "portable.h"
 
 #include <string.h>
@@ -268,13 +269,9 @@ int cosmic_vfs_register (const char *path, int fd, int64_t offset,
 
 /* Percent-encodes what a `file:` URI cannot carry literally. */
 static bool append_escaped (char *into, size_t room, size_t *at, const char *s) {
-  static const char hex[] = "0123456789ABCDEF";
   for (; *s != '\0'; s++) {
     unsigned char c = (unsigned char)*s;
-    int plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_' ||
-                c == '.' || c == '~';
-    if (plain) {
+    if (cosmic_uri_plain(c, true)) {
       if (*at + 1 >= room) {
         return false;
       }
@@ -283,9 +280,8 @@ static bool append_escaped (char *into, size_t room, size_t *at, const char *s) 
       if (*at + 3 >= room) {
         return false;
       }
-      into[(*at)++] = '%';
-      into[(*at)++] = hex[c >> 4];
-      into[(*at)++] = hex[c & 15];
+      cosmic_percent_escape(c, into + *at);
+      *at += 3;
     }
   }
   into[*at] = '\0';

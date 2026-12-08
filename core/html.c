@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "chars.h"
 #include "lauxlib.h"
 
 #define SAFE_HTML_TYPE "cosmic.html.SafeHtml"
@@ -390,11 +391,6 @@ static int html_concat (lua_State *L) {
   return 1;
 }
 
-static bool is_url_unreserved (unsigned char c) {
-  return is_ascii_alphanumeric(c) || c == '-' || c == '.' || c == '_' ||
-         c == '~';
-}
-
 /* Pushes the string at the absolute `index` with every byte but the
  * unreserved ones (`A-Z a-z 0-9 - . _ ~`) written as `%` and two
  * uppercase hex digits, as [`Url.escape`] writes them. A string with none
@@ -413,25 +409,24 @@ static void push_url_escaped (lua_State *L, int index, bool dot_rule) {
   }
   bool plain = true;
   for (size_t i = 0; plain && i < len; i++) {
-    plain = is_url_unreserved((unsigned char)s[i]);
+    plain = cosmic_uri_plain((unsigned char)s[i], false);
   }
   if (plain) {
     lua_pushvalue(L, index);
     return;
   }
-  static const char hex[] = "0123456789ABCDEF";
   luaL_Buffer b;
   luaL_buffinit(L, &b);
   size_t kept = 0;
   for (size_t i = 0; i < len; i++) {
     unsigned char c = (unsigned char)s[i];
-    if (is_url_unreserved(c)) {
+    if (cosmic_uri_plain(c, false)) {
       continue;
     }
     luaL_addlstring(&b, s + kept, i - kept);
-    luaL_addchar(&b, '%');
-    luaL_addchar(&b, hex[c >> 4]);
-    luaL_addchar(&b, hex[c & 15]);
+    char escape[3];
+    cosmic_percent_escape(c, escape);
+    luaL_addlstring(&b, escape, sizeof escape);
     kept = i + 1;
   }
   luaL_addlstring(&b, s + kept, len - kept);
