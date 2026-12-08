@@ -78,6 +78,47 @@ local function test_a_step_that_names_no_commit_fails()
   assert(#fake.calls == 0)
 end
 
+--- An entry's base is asked for its queue run only where it is on main:
+--- one ahead in the queue may never merge, so its rows are not taken.
+local function test_an_entrys_base_is_taken_only_on_main()
+  for _, status in ipairs({ "identical", "ahead", "diverged", "behind", "failing" }) do
+    local fake = GithubFake.new(function(path: string, _nth: integer): string?
+      if path == "repos/o/r/compare/" .. SHA .. "...main" then
+        if status == "failing" then return nil end
+        return '{"status":"' .. status .. '"}'
+      end
+      if path == RUNS then return '{"workflow_runs":[' .. run(9, SHA) .. ']}' end
+      if path == artifacts_of(9) then
+        return '{"artifacts":[{"id":4,"name":"' .. ARTIFACT .. '","expired":false}]}'
+      end
+      return nil
+    end)
+    assert(QueueVerdicts.find_base(env(), fake.host) == 0, status)
+    if status == "identical" or status == "ahead" then
+      assert(GithubFake.text(fake.outputs) == "run=9\nartifact=4\n", status .. ": " .. GithubFake.text(fake.outputs))
+    else
+      assert(#fake.outputs == 0 and GithubFake.count(fake, RUNS) == 0, status .. ": " .. table.concat(fake.calls, "\n"))
+      assert(GithubFake.text(fake.summaries):find("is not on main", 1, true), status)
+    end
+  end
+  -- On main, but no run left the artifact: nothing is written, and it says so.
+  local none = GithubFake.new(function(path: string, _nth: integer): string?
+    if path == "repos/o/r/compare/" .. SHA .. "...main" then return '{"status":"ahead"}' end
+    if path == RUNS then return '{"workflow_runs":[' .. run(9, SHA) .. ']}' end
+    if path == artifacts_of(9) then return '{"artifacts":[]}' end
+    return nil
+  end)
+  assert(QueueVerdicts.find_base(env(), none.host) == 0 and #none.outputs == 0)
+  assert(GithubFake.text(none.summaries):find("no verdicts from the entry's base: run 9 holds no", 1, true),
+    GithubFake.text(none.summaries))
+  for _, field in ipairs({ "SHA", "ARTIFACT", "GITHUB_REPOSITORY" }) do
+    local bad = env()
+    bad[field] = "not one/of/them"
+    local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+    assert(QueueVerdicts.find_base(bad, fake.host) == 2 and #fake.calls == 0, field)
+  end
+end
+
 --- A cache with the table build/shared_verdicts.tl keeps, its rows by key
 --- and origin; `extra` adds a column the other side may lack.
 local function cache(path: string, rows: {string:string}, extra?: boolean)

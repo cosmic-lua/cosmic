@@ -124,6 +124,8 @@ local commands: {string:Command} = {
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
   ["queue-run"] = { about = "name the merge-queue run that tested SHA and uploaded ARTIFACT, the verdicts main's push takes",
     usage = "", handler = QueueVerdicts.find_command },
+  ["queue-base-run"] = { about = "name the merge-queue run that tested SHA, a queue entry's base on main, and uploaded ARTIFACT, the verdicts the entry takes",
+    usage = "", handler = QueueVerdicts.find_base_command },
   ["queue-ref-caches"] = { about = "fail a merge-queue run whose own ref, GITHUB_REF, holds a cache, which only code it ran could have saved",
     usage = "", handler = QueueVerdicts.ref_caches_command },
   ["queue-head"] = { about = "say which commits a merge-queue run tests (the entry's) and where its pull request's branch is",
