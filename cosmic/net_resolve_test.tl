@@ -1,6 +1,7 @@
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Address = require("cosmic.relay.address")
+local Resolv = require("cosmic.internal.relay_resolv")
 local Test = require("cosmic.test")
 
 --- The addresses `found` holds, one "family address" each, sorted.
@@ -101,4 +102,35 @@ local function test_the_longest_name_is_looked_up_and_one_byte_more_is_refused()
   assert(found == nil and tostring(why) ~= "Invalid argument", tostring(why))
   found, why = Net.resolve(longest .. "x", { timeout_ns = 0 })
   assert(found == nil and tostring(why) == "Invalid argument", tostring(why))
+end
+
+--- A link-local server c-ares lists with its interface (after the
+--- port, as it writes one) is read with it; an interface on an IPv4
+--- server, or one that is no interface name, is no server.
+local function test_a_link_local_name_server_is_read_with_its_interface()
+  local server = assert(Resolv.nameserver_of("[fe80::1]:53%eth0"))
+  assert(server.host == "fe80::1" and server.port == 53 and server.interface == "eth0")
+  assert(Resolv.server_entry(server) == "[fe80::1]:53%eth0")
+  local plain = assert(Resolv.nameserver_of("192.0.2.53:53"))
+  assert(plain.interface == nil and Resolv.server_entry(plain) == "192.0.2.53:53")
+  for _, entry in ipairs({ "192.0.2.53:53%eth0", "[fe80::1]:53%", "[fe80::1]:53%a,b", "[fe80::1]:53%" ..
+        string.rep("e", 16) }) do
+    assert(Resolv.nameserver_of(entry) == nil, entry)
+  end
+end
+
+--- A link-local server is handed to the resolver with its interface:
+--- the lookup asks it and fails as asking does (here, out of time or
+--- with the server unreachable), not as a bad argument; an interface on
+--- an IPv4 server, or one that is no interface name, raises.
+local function test_a_link_local_server_is_asked_on_its_interface()
+  local found, why = Net.resolve("example.test", { servers = { { host = "fe80::1", port = 9, interface = "lo" } },
+    timeout_ns = 0 })
+  assert(found == nil and tostring(why) ~= "Invalid argument", tostring(why))
+  Test.raises(function()
+    local _, _ = Net.resolve("example.test", { servers = { { host = "127.0.0.1", port = 53, interface = "lo" } } })
+  end)
+  Test.raises(function()
+    local _, _ = Net.resolve("example.test", { servers = { { host = "fe80::1", port = 53, interface = "lo,x" } } })
+  end)
 end

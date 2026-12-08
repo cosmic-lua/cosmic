@@ -438,13 +438,18 @@ local record Net
   type Listener = SocketListener
 
   --- One numeric endpoint, a DNS server of [`ResolveOptions.servers`]: a
-  --- canonical IPv4 or IPv6 `host` (no name, no scope, no leading zeroes)
-  --- and a `port`, 1 to 65535.
+  --- canonical IPv4 or IPv6 `host` (no name, no scope, no leading zeroes),
+  --- a `port`, 1 to 65535, and for a link-local IPv6 server the
+  --- `interface` it is reached on.
   record Endpoint
     --- The numeric address, no name.
     mut host: string
     --- The port.
     port: integer
+    --- The interface a link-local IPv6 server (`fe80::1` on `eth0`) is
+    --- reached on, by name: 1 to 15 letters, digits, `.`, `-` and `_`.
+    --- Nil for any other server.
+    interface?: string
   end
 
   --- One address a name resolves to, returned by [`Net.resolve`]: its
@@ -739,8 +744,11 @@ local function resolve_text(name: string, opts?: Net.ResolveOptions): {Net.Resol
       -- reach it, so one server cannot name another; the resolver
       -- refuses what is not an address.
       if host:find("[^%x:.]") then return nil, "Invalid argument" end
-      parts[#parts + 1] = if host:find(":", 1, true) then ("[" .. host .. "]:" .. tostring(port)) else
-        (host .. ":" .. tostring(port)) end
+      local interface = endpoint.interface
+      if interface ~= nil and (not Resolv.interface_name(interface) or not host:find(":", 1, true)) then
+        error("net: a server's interface is 1 to 15 letters, digits, '.', '-' and '_', of an IPv6 server", 3)
+      end
+      parts[#parts + 1] = Resolv.server_entry({ host = host, port = port, interface = interface })
     end
     servers = table.concat(parts, ",")
   end
@@ -777,7 +785,11 @@ end
 --- waits through the run, so only that task waits for the result, and a
 --- task cancelled in it ends the lookup and fails "cancelled"; anywhere
 --- else it holds the thread until it returns. A `timeout_ns` out of range,
---- an empty `servers` list or a server port outside 1 to 65535 raises.
+--- an empty `servers` list, a server port outside 1 to 65535, and a
+--- server `interface` that is no interface name or is on an IPv4 server
+--- raise. A link-local server whose interface the host does not have,
+--- or cannot name (a process held to a promises filter cannot ask), is
+--- left out, as c-ares does: with no other server the lookup fails.
 function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) | (nil, Failure)
   local value, why = resolve_text(name, opts)
   if value == nil then return nil, Failure.of_words(why) end
@@ -790,7 +802,7 @@ local function nameservers_text(): {Net.Endpoint}?, string
   if listed == nil then return nil, why end
   local out: mut {Net.Endpoint} = {}
   for i, server in ipairs(listed) do
-    out[i] = { host = server.host, port = server.port }
+    out[i] = { host = server.host, port = server.port, interface = server.interface }
   end
   return out, ""
 end
@@ -799,8 +811,8 @@ end
 --- takes them: as the system's resolver
 --- configuration gives them (resolv.conf on Linux, the system's DNS
 --- configuration on macOS). Where none is configured the resolver's
---- default, 127.0.0.1, stands. A server written with an interface
---- (`fe80::1%eth0`) is left out; the call fails where every server is.
+--- default, 127.0.0.1, stands. A link-local server written with its
+--- interface (`fe80::1%eth0`) comes with its [`Endpoint.interface`].
 ---
 ---     local servers = assert(Net.nameservers())
 ---     local found = assert(Net.resolve("localhost", { servers = servers }))
