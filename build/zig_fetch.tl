@@ -167,9 +167,10 @@ function ZigFetch.limits(connect_ns: integer, low_speed_bytes: integer, low_spee
   -- A community mirror's certificate may come from any CA Mozilla trusts,
   -- and the download is held to its sha256 whoever serves it, so it
   -- trusts every root rather than the minimal set a request trusts by
-  -- default.
+  -- default. For the same reason it takes a classical key exchange too: a
+  -- mirror may offer no hybrid ML-KEM one.
   return { connect_timeout_ns = connect_ns, low_speed_bytes = low_speed_bytes,
-    low_speed_ns = low_speed_ns, timeout_ns = timeout_ns, roots = "mozilla",
+    low_speed_ns = low_speed_ns, timeout_ns = timeout_ns, roots = "mozilla", classical = true,
     digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
 end
 

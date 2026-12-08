@@ -262,10 +262,13 @@ end
 
 --- The newest release of the repository whose tag is `<date>-<commit>`:
 --- the tag and the commit, or nil and why none can be named.
+--- Each request here takes a classical key exchange too
+--- ([`Http.Options.classical`]): GitHub's API offered no hybrid ML-KEM one (2026-12-08),
+--- and this script ran on releases whose TLS was classical before.
 local function newest_release(work: string): string?, string
   local listing = work .. "/releases.json"
   local got, got_why = Http.download("https://api.github.com/repos/" .. repository .. "/releases?per_page=20",
-    listing, { roots = "mozilla", timeout_ns = 30 * 1000000000 })
+    listing, { roots = "mozilla", timeout_ns = 30 * 1000000000, classical = true })
   if not got then return nil, "the releases cannot be listed: " .. tostring(got_why) end
   local text, trouble = Fs.read(listing)
   if text == nil then return nil, tostring(trouble) end
@@ -284,7 +287,8 @@ end
 local function release_cosmic(tag: string, work: string): string?, string
   local base = "https://github.com/" .. repository .. "/releases/download/" .. tag .. "/"
   local sums = work .. "/SHA256SUMS"
-  local listed, listed_why = Http.download(base .. "SHA256SUMS", sums, { roots = "mozilla", timeout_ns = 30 * 1000000000 })
+  local listed, listed_why = Http.download(base .. "SHA256SUMS", sums,
+    { roots = "mozilla", timeout_ns = 30 * 1000000000, classical = true })
   if not listed then return nil, "its SHA256SUMS: " .. tostring(listed_why) end
   local text, _ = Fs.read(sums)
   local digest = (text or ""):match("^(%x+)%s+cosmic\n")
@@ -296,7 +300,7 @@ local function release_cosmic(tag: string, work: string): string?, string
   local path = cache .. "/cosmic-" .. digest
   local part = path .. ".part." .. tostring(Proc.pid())
   local fetched, fetched_why = Http.download(base .. "cosmic", part,
-    { roots = "mozilla", timeout_ns = 300 * 1000000000, digests = { ["sha256"] = digest } })
+    { roots = "mozilla", timeout_ns = 300 * 1000000000, digests = { ["sha256"] = digest }, classical = true })
   if not fetched then
     local _, _ = Fs.remove(part)
     return nil, "its cosmic: " .. tostring(fetched_why)

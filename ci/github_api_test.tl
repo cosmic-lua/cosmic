@@ -190,15 +190,19 @@ local function test_a_download_reports_the_apis_refusal_and_the_fetchs_failure(t
   assert(not ok and why == "GET repos/o/r/artifacts/1/zip: HTTP 404: Not Found", why)
   ok, why = GithubApi.download(client, "repos/o/r/artifacts/2/zip", tmp .. "/z")
   assert(not ok and why == "GET repos/o/r/artifacts/2/zip: HTTP 410: Artifact has expired", why)
+  local classical: boolean? = nil
   local failing = assert(GithubApi.live({ GH_TOKEN = token, GITHUB_API_URL = "http://api.test" },
     { script = { { reply("302 Found", "Location: https://blob.test/signed?sig=abc\r\n") },
       { reply("403 Forbidden", "", "expired") } },
-      download = function(_url: string, _path: string, _opts?: Http.Options): (true) | (false, Failure)
+      download = function(_url: string, _path: string, opts?: Http.Options): (true) | (false, Failure)
+        if opts ~= nil then classical = opts.classical end
         return false, Failure.coded("https://blob.test/signed?sig=abc: HTTP 403", 403)
       end }))
   ok, why = GithubApi.download(failing, "repos/o/r/artifacts/3/zip", tmp .. "/z")
   -- The signed URL stays out of the message.
   assert(not ok and why == "GET repos/o/r/artifacts/3/zip: HTTP 403", why)
+  -- GitHub's hosts may offer no hybrid ML-KEM key exchange, so the download takes a classical one too.
+  assert(classical == true, "the download does not allow a classical key exchange")
 end
 
 --- Origins compare by scheme, host and port, a default port being the

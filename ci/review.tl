@@ -258,7 +258,8 @@ end
 local function live(guard: Signal.Guard): Review.Host
   return {
     get = function(url: string, headers: {string:string}): Http.Body?, string
-      local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(30) })
+      -- `classical`: api.github.com offered no hybrid ML-KEM key exchange (2026-12-08).
+      local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(30), classical = true })
       if got == nil then return nil, tostring(why) end
       return got, ""
     end,
