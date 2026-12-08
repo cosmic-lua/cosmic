@@ -69,8 +69,9 @@ end
 --- A policy may hold tailnet targets, and a malformed one is refused
 --- naming its place.
 local function test_a_policy_holds_tailnet_targets()
-  assert(Sandbox.check({ grants = { { connect = "tag:db:5432" }, { connect = "user:will@example.com:*" }, { connect = "example.com:443" } } }))
-  local ok, why = Sandbox.check({ grants = { { connect = "example.com:443" }, { connect = "tag:9db:5432" } } })
+  assert(Sandbox.check({ grants = { { connect = "tag:db:5432" }, { connect = "user:will@example.com:*" }, { connect = "example.com:443" } } }).ok)
+  local verdict = Sandbox.check({ grants = { { connect = "example.com:443" }, { connect = "tag:9db:5432" } } })
+  local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("$.grants[1].connect", 1, true) ~= nil and why:find("not a tailnet target", 1, true) ~= nil, why)
 end
 
@@ -116,7 +117,7 @@ end
 local function test_a_host_named_tag_is_still_a_name()
   local read, _ = Grant.tailnet("tag:443")
   assert(read == false, "tag:443 is a host named tag")
-  assert(Sandbox.check({ grants = { { connect = "tag:443" }, { connect = "user:22" } } }))
+  assert(Sandbox.check({ grants = { { connect = "tag:443" }, { connect = "user:22" } } }).ok)
 end
 
 --- Stands in for tailscaled, sending `body` for `status`, while

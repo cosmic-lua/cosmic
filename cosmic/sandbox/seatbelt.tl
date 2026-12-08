@@ -184,8 +184,8 @@ end
 --- [`Sandbox.restrict`] in the process that calls it.
 function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Seatbelt.Profile) | (nil, Failure)
   local setup = policy.setup or {}
-  local valid, why = rules.check(policy)
-  if not valid then return nil, Failure.new(why) end
+  local verdict = rules.check(policy)
+  if not verdict.ok then return nil, Failure.new(verdict.why) end
   local trouble = unsupported(policy)
   if trouble ~= "" then return refuse(trouble) end
   local relay_port = options and options.relay_port

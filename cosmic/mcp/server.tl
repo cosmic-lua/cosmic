@@ -2428,8 +2428,8 @@ function McpServer.command(spec: McpServer.CommandSpec): McpServer.ToolSpec
   -- Merged now, and so copied: what runs is the policy as it was given, and its profiles' paths as they are now.
   local merged, why = Sandbox.union(spec.policy)
   if merged == nil then refuse("command: " .. name .. ": " .. tostring(why)) end
-  local checked, check_why = Sandbox.check(merged)
-  if not checked then refuse("command: " .. name .. ": " .. check_why) end
+  local verdict = Sandbox.check(merged)
+  if not verdict.ok then refuse("command: " .. name .. ": " .. verdict.why) end
   for _, grant in ipairs(Sandbox.paths(merged)) do
     if grant.path:sub(1, 1) ~= "/" then
       refuse("command: " .. name .. ": grant " .. grant.path .. " is relative: a call would read it from the " ..
