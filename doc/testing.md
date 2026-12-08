@@ -448,6 +448,9 @@ refuses a module of the tree outside the closure.
   `cosmic test` whose workers are sandboxed, declare
   the grant `{ calls = "nest" }` (`nests`). Without it the kernel refuses
   the mounts a root is made of, the start fails and names the call.
+- To give a file the setuid or setgid bit (chmod, or creating it with
+  one), declare the grant `{ calls = "setid" }` (`setid`). Without it a
+  worker's filter refuses those bits on Linux with EPERM.
 
 ### the pure store
 

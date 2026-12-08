@@ -69,7 +69,7 @@ local record Sandbox
   type Isolate = rules.Isolate
 
   --- A part of what a program may do beyond its basics
-  --- ([`rules.Promise`]): `fork`, `jit`, `fattr`, `nest`.
+  --- ([`rules.Promise`]): `fork`, `jit`, `fattr`, `nest`, `setid`.
   type Promise = rules.Promise
 
   --- One thing a program may do: reach a path, make system calls beyond its basics, or reach a host

@@ -488,7 +488,7 @@ end
 --- refused outright, since no test reaches a host but loopback, and so is
 --- `setup`: what a worker's start sets up is the harness's to choose.
 --- The calls "fork", "jit" and "fattr" are accepted and change
---- nothing: no worker holds them yet.
+--- nothing: every worker holds them already.
 ---
 --- Internal to the harness: it exists so that cosmic/test_policy_test.tl
 --- can compare the runtime translation with the analyzer's; a test module

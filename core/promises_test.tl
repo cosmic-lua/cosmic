@@ -926,6 +926,13 @@ local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it
     call("open", "EPERM", 0, O_CREAT | O_TRUNC, 0x4ed),
   }
   local promise_sets: {{string}} = { {}, { "fork", "jit", "fattr" }, { "nest" } }
+  -- `setid` lets the mode through and holds the flags as before.
+  holds_on_both({ "setid" }, by_path)
+  holds_on_both({ "fattr", "setid" }, held, { truncate_held = true })
+  holds_on_both({ "setid" }, {
+    call("creat", "allow", 0, 0x9ed), call("openat", "allow", -100, 0, O_CREAT | O_TRUNC | 1, 0x9ed),
+    call("fchmodat", "EPERM", -100, 0, 0x9ed), call("fchmodat2", "EPERM", -100, 0, 0x1ed),
+  }, { truncate_held = true })
   for _, promises in ipairs(promise_sets) do
     holds_on_both(promises, by_path)
     holds_on_both(promises, written)
