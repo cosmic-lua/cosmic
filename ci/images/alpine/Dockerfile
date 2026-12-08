@@ -7,7 +7,10 @@
 # Alpine keeps no dated snapshot of its repositories and drops superseded
 # package versions, so a rebuild may install newer ones; the digest ci.yml
 # names is what stays fixed.
-FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+# BASE is the pin; ci-images.yml's weekly fresh build passes the newest
+# image of a moving tag in its place (ci/images.tl's `build`).
+ARG BASE=alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM ${BASE}
 
 RUN for attempt in 1 2 3; do \
       apk add --no-cache git tar zstd curl xz && break; \

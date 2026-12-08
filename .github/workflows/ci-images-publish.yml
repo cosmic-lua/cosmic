@@ -3,8 +3,8 @@
 {
   name: "ci-images-publish",
 
-  # Joins the architectures a ci-images run on main pushed (a push or a
-  # manual run, completed green) under that run's commit, and writes
+  # Joins the architectures a ci-images run on main pushed (a push, a
+  # manual run or the weekly fresh build, completed green) under that run's commit, and writes
   # each index's digest to this run's summary; see ci-images.yml. A
   # workflow of its own, so no branch's run shows this job as a skipped
   # check. A workflow_run always runs main's copy of this file, in
@@ -23,7 +23,7 @@
   jobs: {
     publish: {
       name: "publish ${{ matrix.image }}",
-      if: "github.repository == 'cosmic-lua/cosmic' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule')",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
       permissions: {
@@ -55,6 +55,9 @@
             IMAGE: "${{ matrix.image }}",
             ARCHES: "${{ matrix.arches }}",
             SOURCE_COMMIT: "${{ github.event.workflow_run.head_sha }}",
+            # ci-images.yml's weekly fresh build tags its images
+            # <commit>-fresh-<run id> (ci/images.tl's `tag`).
+            VARIANT: "${{ github.event.workflow_run.event == 'schedule' && format('fresh-{0}', github.event.workflow_run.id) || '' }}",
             TOKEN: "${{ secrets.GITHUB_TOKEN }}",
           },
           "working-directory": "ci",

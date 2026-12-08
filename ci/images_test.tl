@@ -1,3 +1,4 @@
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Images = require("ci.images")
 local Maps = require("ci.maps")
@@ -325,4 +326,60 @@ local function test_failed_image_output_does_not_append_the_summary(tmp: string)
   assert(Fs.close(output))
   assert(outcome.code == 1 and outcome.trouble == "injected output failure", outcome.trouble)
   assert(calls.value == 0 and assert(Fs.status(assert(env["GITHUB_STEP_SUMMARY"]))).exists == false)
+end
+
+local function test_a_variant_tags_apart_from_the_commit()
+  assert(Images.tag({}, "abc") == "abc")
+  assert(Images.tag({ VARIANT = "" }, "abc") == "abc")
+  assert(Images.tag({ VARIANT = "fresh-42" }, "abc") == "abc-fresh-42")
+end
+
+local function test_a_fresh_snapshot_is_the_start_of_its_utc_day()
+  -- 2026-12-07 23:59:59 UTC, then a second later.
+  assert(Images.snapshot_of(1796687999) == "20261207T000000Z", Images.snapshot_of(1796687999))
+  assert(Images.snapshot_of(1796688000) == "20261208T000000Z")
+end
+
+--- A fresh build takes the base by the digest its tag names now and today's snapshot in place of the pins, pulls,
+--- tags apart from the pinned build of its commit, and names what it built from on the summary.
+local function test_a_fresh_build_builds_from_the_tag_by_its_digest(tmp: string)
+  local env = Maps.with(Maps.with(fake(tmp), build_env("true")),
+    { FRESH_FROM = "ubuntu:24.04", VARIANT = "fresh-42" })
+  local outcome = Images.build(env)
+  assert(outcome.code == 0, outcome.trouble)
+  local log = read(assert(env["FAKE_LOG"]))
+  assert(log:find("argv [buildx] [imagetools] [inspect] [ubuntu:24.04]\n", 1, true), log)
+  local today = Images.snapshot_of(Clock.now_ns() // 1000000000)
+  assert(log:find("[--build-arg] [UBUNTU_SNAPSHOT=" .. today .. "]", 1, true), log)
+  assert(log:find("[--tag] [ghcr.io/owner/repo-ci-ubuntu:abc123-fresh-42-arm64]", 1, true), log)
+  assert(log:find("[--build-arg] [BASE=ubuntu:24.04@sha256:0123abcd] [--pull]", 1, true), log)
+  assert(not log:find("20260924T120000Z", 1, true), log)
+  assert(read(assert(env["GITHUB_STEP_SUMMARY"])) == "ubuntu arm64: built fresh from `ubuntu:24.04@sha256:0123abcd`, " ..
+      "Ubuntu snapshot `" .. today .. "`\n")
+end
+
+local function test_a_fresh_alpine_build_names_no_snapshot(tmp: string)
+  local env = Maps.with(Maps.with(fake(tmp), build_env("true")),
+    { IMAGE = "alpine", ARCH = "amd64", FRESH_FROM = "alpine:3.24", VARIANT = "fresh-42" })
+  local outcome = Images.build(env)
+  assert(outcome.code == 0, outcome.trouble)
+  assert(read(assert(env["GITHUB_STEP_SUMMARY"])) == "alpine amd64: built fresh from `alpine:3.24@sha256:0123abcd`\n")
+end
+
+local function test_a_fresh_build_needs_a_variant_and_a_base_digest(tmp: string)
+  local env = Maps.with(Maps.with(fake(tmp), build_env("true")), { FRESH_FROM = "alpine:3.24" })
+  Test.raises(function() Images.build(env) end, "VARIANT")
+  local outcome = Images.build(Maps.with(env, { VARIANT = "fresh-1", FAKE_INSPECT = "Name: x\n" }))
+  assert(outcome.code == 1 and outcome.trouble == "no digest for alpine:3.24", outcome.trouble)
+end
+
+local function test_a_variant_publish_joins_its_own_tags(tmp: string)
+  local env = Maps.with(publish_env(tmp), { VARIANT = "fresh-42" })
+  local out = assert(Fs.open_write(tmp .. "/out"))
+  local outcome = Images.publish(env, out)
+  assert(Fs.close(out))
+  assert(outcome.code == 0, outcome.trouble)
+  local name = "ghcr.io/owner/repo-ci-ubuntu"
+  assert(read(assert(env["FAKE_LOG"])):find("[--tag] [" .. name .. ":abc123-fresh-42] [" .. name ..
+      ":abc123-fresh-42-amd64] [" .. name .. ":abc123-fresh-42-arm64]", 1, true), read(assert(env["FAKE_LOG"])))
 end

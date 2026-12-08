@@ -11,7 +11,10 @@
 # as a secret (id `ca`) for that; apt verifies the archive's signed indexes
 # whatever the transport. The secret is readable by all because apt
 # fetches as its own unprivileged `_apt` user.
-FROM ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1bf33ca3
+# BASE is the pin; ci-images.yml's weekly fresh build passes the newest
+# image of a moving tag in its place (ci/images.tl's `build`).
+ARG BASE=ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1bf33ca3
+FROM ${BASE}
 
 ARG UBUNTU_SNAPSHOT
 RUN --mount=type=secret,id=ca,required=true,mode=0444 \
