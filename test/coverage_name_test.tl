@@ -1,3 +1,4 @@
+local Compiled = require("cosmic.internal.compiled")
 local Hits = require("build.coverage_hits")
 
 local function test_long_source_names_remain_distinct()
@@ -6,8 +7,8 @@ local function test_long_source_names_remain_distinct()
   local suffix = string.rep("shared", 50)
   local first = "coverage.first." .. suffix
   local second = "coverage.second." .. suffix
-  local a, a_trouble = load("local n = 1\nreturn n", "@" .. first, "t")
-  local b, b_trouble = load("\n\nlocal n = 2\nreturn n", "@" .. second, "t")
+  local a, a_trouble = Compiled.load("local n = 1\nreturn n", "@" .. first, {})
+  local b, b_trouble = Compiled.load("\n\nlocal n = 2\nreturn n", "@" .. second, {})
   assert(a ~= nil, tostring(a_trouble))
   assert(b ~= nil, tostring(b_trouble))
   assert(a() == 1)

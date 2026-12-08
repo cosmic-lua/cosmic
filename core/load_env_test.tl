@@ -147,3 +147,41 @@ local function test_no_load_loads_a_binary_chunk()
         tostring(why))
   end
 end
+
+--- What a chunk the global `load` built, with the globals as its environment, says of a call of `require` (given as
+--- the source of the call, `name` its argument): true and the value, or false and the message.
+local function required_by_loaded(call: string, name: string, chunkname: string): (boolean, any)
+  local chunk = assert(load("local name = ... local ok, value = pcall(function() return " .. call ..
+    " end) return ok, value", chunkname, "t", Globals.table()))
+  local ok, value: any, any = chunk(name)
+  return ok == true, value
+end
+
+--- A chunk no checker read may not require the tool's raw tables, or `package` or `_G`, which reach them, however it
+--- calls `require` and whatever it names itself: only the public module that wraps one,
+--- which requires it as its own caller.
+local function test_a_loaded_chunk_may_not_require_cosmic_internal()
+  for _, chunkname in ipairs({ "=loaded", "@cosmic.proc", "plain" }) do
+    for _, call in ipairs({ "require(name)", "(function() return require(name) end)()", "select(2, pcall(require, name))",
+        "coroutine.wrap(require)(name)", "coroutine.wrap(function() return require(name) end)()" }) do
+      for _, name in ipairs({ "cosmic.internal.process", "cosmic.internal", "package", "_G" }) do
+        -- `pcall(require, name)` returns the message where the others raise it.
+        local _, value = required_by_loaded(call, name, chunkname)
+        assert(tostring(value):find("are the tool's own", 1, true),
+          chunkname .. ": " .. call .. " " .. name .. ": " .. tostring(value))
+      end
+    end
+    local ok, value = required_by_loaded("require(name)", "cosmic.fs", chunkname)
+    assert(ok and value == require("cosmic.fs"), chunkname .. ": the public module: " .. tostring(value))
+  end
+  -- A name that only begins with the prefix's letters is any other module's.
+  local ok, value = required_by_loaded("require(name)", "cosmic.internalx", "=loaded")
+  assert(not ok and not tostring(value):find("the tool's own", 1, true), tostring(value))
+end
+
+--- A chunk named with '@' by `load` is named with '=' instead, which Lua shows the same way.
+local function test_a_loaded_chunk_named_with_an_at_sign_is_shown_by_its_name()
+  local chunk = assert(load("error('here')", "@cosmic.proc", "t"))
+  local ok, why = pcall(function() chunk() end)
+  assert(not ok and tostring(why) == "cosmic.proc:1: here", tostring(why))
+end

@@ -112,7 +112,8 @@ local requirers: {string: Restriction} = {
   ["cosmic.internal.compiled"] = {
     files = { "build.lua_tail", "cmd.cosmic.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
       "core.class_form_test", "lang.check_programs", "lang.codegen_test", "build.lua_tail_test", "build.pipeline_test",
-      "cosmic.coverage_test" },
+      "cosmic.coverage_test", "build.load_module", "build.child_policy_database_fixture", "build.coverage.syntax_lines_test",
+      "test.coverage_cache_test", "test.coverage_name_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
       "answers a metatable whatever `__metatable` says, and only those that check bytecode the tree dumped load it " ..
       "(`load_binary`), which Lua does not check: any other module loads text with `load`, which refuses both",

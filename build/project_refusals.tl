@@ -38,10 +38,10 @@
 --- refusing the mode 'b' by name whatever environment it is given (core/surface.c), so no program loads bytecode, which
 --- Lua does not check.
 ---
---- TODO: close the rest in the core as well -- `require` of `cosmic.internal`, and `package` -- so that a chunk of text a
---- program loads with an environment of its own holding `require` cannot reach them, once the core carries a gate on
---- `require` of its own (core/boot.c) that tells a project's chunk from the tree's; this check then reports in the words
---- of the checker what the core refuses at run time.
+--- The core closes `require` of `cosmic.internal` as this check does: its `require` refuses one to a chunk the global
+--- `load` built, whatever environment holds it, and refuses it `package` and `_G` too, the modules that would reach one
+--- (core/surface.c's `surface_require`), so this check reports in the words of the checker what the core refuses at run
+--- time.
 local Ast = require("lang.ast")
 local Node = require("build.syntax_node")
 local Scopes = require("lang.scopes")

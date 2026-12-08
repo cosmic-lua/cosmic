@@ -1,6 +1,7 @@
 --- Tests of [`build.coverage.syntax_lines`]: the executable lines of a source in the new grammar, and the
 --- `executable` table ([`build.analysis_schema`]'s) that a parse fills, so a run where a module's source has not changed
 --- reads from `build.db` instead of reparsing it.
+local Compiled = require("cosmic.internal.compiled")
 local Array = require("cosmic.array")
 local Derivation = require("build.syntax_derivation")
 local Node = require("build.syntax_node")
@@ -125,7 +126,7 @@ local function test_every_executable_line_of_straight_code_is_hit()
   assert(executable[3] == true, "a local function runs on its end line")
   assert(executable[6] == true, "function t.h runs on its first line")
   local name = "coverage.syntax_lines_test.straight"
-  local chunk = assert(load(source, "@" .. name, "t"))
+  local chunk = assert(Compiled.load(source, "@" .. name, {}))
   chunk()
   local hit = Hits.snapshot()[name] or {}
   for line in pairs(executable) do
