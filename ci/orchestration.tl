@@ -757,11 +757,18 @@ local checked_narrowing_test_timeout_s <const> = "120"
 -- A boot the product drives from another path compiles no C again (it
 -- compiles from copies in zig's cache, build.zig's `Own`), only the tree:
 -- about 110 s for the whole fixture in a local run on four cores, loaded.
--- TODO: lower these bounds once CI's own runs show the fixture's time
--- without the core's C compile they were sized for (about 110 s of it).
+-- Where no verdict stood, main's runs of 8 December 2026 (48023316390,
+-- 48019209054) took 124-321 s for the whole fixture (linux-x86_64 321,
+-- alpine 229, macOS 215, linux-aarch64 194), nearly all of it in its one
+-- self-boot test; the merge queue stands on verdicts and never runs it.
+-- The runtime fixture took 3-18 s on every leg and in eight merge-queue
+-- runs, so its bound is 2.5x that.
+-- TODO: lower the self-driven bounds once ten or more runs of main where
+-- no verdict stood, a weekly every_test run on a cold cache among them,
+-- show its time; two samples spread 2.6x across legs do not.
 local self_driven_test_timeout_ns <const> = Clock.seconds(600)
 local self_driven_per_test_timeout_s <const> = "480"
-local runtime_test_timeout_ns <const> = Clock.seconds(90)
+local runtime_test_timeout_ns <const> = Clock.seconds(45)
 -- The sandbox probe starts six trivial children; its bound is the
 -- tree's own load, which a booted tree has already paid.
 local sandbox_probe_timeout_ns <const> = Clock.seconds(60)
