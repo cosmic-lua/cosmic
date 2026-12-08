@@ -2545,6 +2545,15 @@ function worker.run(argv: {string}): integer
       return 2
     end
   end
+  -- A sandboxed worker's key holds the tree's files by their contents, never by what a stat says of them
+  -- ([`build.test_key`]'s rule): every file of the tree reads fixed times and an inode of its place.
+  if sandboxed then
+    local held_tree, tree_trouble = sys.hold_tree_times(root)
+    if not held_tree then
+      complain("test --worker: " .. root .. ": cannot hold the tree's times: " .. tree_trouble)
+      return 2
+    end
+  end
   -- Without a closure, a call as it is.
   local held: Held = function(fn: function(...: any): (any...), argument?: any): any
     return fn(argument)

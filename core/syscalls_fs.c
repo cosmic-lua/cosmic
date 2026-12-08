@@ -691,6 +691,143 @@ COSMIC_SYSCALL(lseek, 3) {
   return 1;
 }
 
+/* The tree a test worker holds the times and inodes of
+ * (`hold_tree_times`): "" until held, then for good. */
+static char tree_held[PATH_MAX];
+static size_t tree_held_length;
+
+/* The time every file of a held tree reports for each of its three
+ * times: 1980-01-01, the earliest a zip entry's DOS date can name. */
+#define COSMIC_TREE_TIME 315532800
+
+/* Where an open descriptor's file is, as a path: false where that
+ * cannot be said. */
+static bool descriptor_path (int fd, char out[PATH_MAX]) {
+#if defined(__APPLE__)
+  return fcntl(fd, F_GETPATH, out) == 0;
+#else
+  char link[64];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  ssize_t got = readlink(link, out, PATH_MAX - 1);
+  if (got <= 0 || got >= PATH_MAX - 1 || out[0] != '/') return false;
+  out[got] = '\0';
+  return true;
+#endif
+}
+
+COSMIC_SYSCALL(hold_tree_times, 1) {
+  const char *root = cosmic_path(L, 1);
+  if (root == NULL || root[0] != '/') return cosmic_fail_effect(L, EINVAL);
+  char real[PATH_MAX];
+  if (realpath(root, real) == NULL) return cosmic_fail_effect(L, errno);
+  struct stat st;
+  if (stat(real, &st) != 0) return cosmic_fail_effect(L, errno);
+  if (!S_ISDIR(st.st_mode)) return cosmic_fail_effect(L, ENOTDIR);
+  /* `fstat` places a descriptor by its name (/proc/self/fd): where that
+   * cannot be read, a descriptor's file would read as it is, so the
+   * hold is refused rather than left to fail open. */
+#if defined(__linux__)
+  /* O_PATH: a worker's ruleset need not let it list the tree. */
+  int fd = open(real, O_PATH | O_DIRECTORY | O_CLOEXEC);
+#else
+  int fd = open(real, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+#endif
+  if (fd < 0) return cosmic_fail_effect(L, errno);
+  char named[PATH_MAX];
+  bool placed = descriptor_path(fd, named) && strcmp(named, real) == 0;
+  close(fd);
+  if (!placed) return cosmic_fail_effect(L, ENOENT);
+  size_t length = strlen(real);
+  if (tree_held_length > 0) {
+    if (length == tree_held_length && memcmp(real, tree_held, length) == 0) {
+      lua_pushboolean(L, 1);
+      return 1;
+    }
+    return cosmic_fail_effect(L, EEXIST);
+  }
+  memcpy(tree_held, real, length + 1);
+  tree_held_length = length;
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* Gives the Stat table on top of the stack fixed times and an inode of
+ * its path where `real`, a path with no link in it, is the held tree or
+ * beneath it: every time COSMIC_TREE_TIME and the inode a hash of its
+ * place in the tree, so a test reads what every checkout of the same
+ * content gives (build/test_key.tl's rule). */
+static void hold_fields (lua_State *L, const char *real) {
+  if (tree_held_length == 0 || strncmp(real, tree_held, tree_held_length) != 0) return;
+  const char *rest = real + tree_held_length;
+  if (rest[0] != '\0' && rest[0] != '/' && tree_held[tree_held_length - 1] != '/') return;
+  uint64_t hash = 14695981039346656037ULL;
+  for (const char *c = rest; *c != '\0'; c++) {
+    hash ^= (unsigned char)*c;
+    hash *= 1099511628211ULL;
+  }
+  hash = (hash & 0x3fffffffffffffffULL) | 1;
+  static const char *const times[] = { "mtime", "atime", "ctime" };
+  for (size_t i = 0; i < 3; i++) {
+    push_field(L, times[i], COSMIC_TREE_TIME);
+    char nanos[16];
+    snprintf(nanos, sizeof nanos, "%s_ns", times[i]);
+    push_field(L, nanos, 0);
+  }
+  push_field(L, "ino", (lua_Integer)hash);
+}
+
+/* [`hold_fields`] of the file `path` names, the link itself where `link`:
+ * its directory resolved and its last name kept. A path that no longer
+ * resolves once its stat succeeded (a directory on it made unsearchable
+ * between the two) reads as it is. Each costs a realpath, an lstat a
+ * part, on every stat of the process once a tree is held. */
+static void hold_path (lua_State *L, const char *path, bool link) {
+  if (tree_held_length == 0) return;
+  char real[PATH_MAX];
+  if (!link) {
+    if (realpath(path, real) != NULL) hold_fields(L, real);
+    return;
+  }
+  const char *slash = strrchr(path, '/');
+  const char *name = slash == NULL ? path : slash + 1;
+  char directory[PATH_MAX];
+  if (slash == NULL) {
+    strcpy(directory, ".");
+  } else if (slash == path) {
+    strcpy(directory, "/");
+  } else {
+    size_t length = (size_t)(slash - path);
+    if (length >= sizeof directory) return;
+    memcpy(directory, path, length);
+    directory[length] = '\0';
+  }
+  if (realpath(directory, real) == NULL) return;
+  if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+    if (realpath(path, real) != NULL) hold_fields(L, real);
+    return;
+  }
+  size_t used = strlen(real);
+  if (used + 1 + strlen(name) >= sizeof real) return;
+  if (!(used == 1 && real[0] == '/')) real[used++] = '/';
+  strcpy(real + used, name);
+  hold_fields(L, real);
+}
+
+/* [`hold_fields`] of `name` in the directory open at `dir`, or of the
+ * descriptor's own file where `name` is NULL. */
+static void hold_descriptor (lua_State *L, int dir, const char *name) {
+  if (tree_held_length == 0) return;
+  char real[PATH_MAX];
+  if (!descriptor_path(dir, real)) return;
+  if (name != NULL) {
+    size_t used = strlen(real);
+    if (used + 1 + strlen(name) >= sizeof real) return;
+    if (!(used == 1 && real[0] == '/')) real[used++] = '/';
+    strcpy(real + used, name);
+  }
+  hold_fields(L, real);
+}
+
 COSMIC_SYSCALL(fstat, 1) {
   int fd = cosmic_checkfd(L, 1);
   struct stat st;
@@ -698,6 +835,7 @@ COSMIC_SYSCALL(fstat, 1) {
     return cosmic_fail(L, errno);
   }
   cosmic_push_stat(L, &st);
+  hold_descriptor(L, fd, NULL);
   return 1;
 }
 
@@ -709,6 +847,7 @@ COSMIC_SYSCALL(stat, 1) {
     return cosmic_fail(L, errno);
   }
   cosmic_push_stat(L, &st);
+  hold_path(L, path, false);
   return 1;
 }
 
@@ -720,6 +859,7 @@ COSMIC_SYSCALL(lstat, 1) {
     return cosmic_fail(L, errno);
   }
   cosmic_push_stat(L, &st);
+  hold_path(L, path, true);
   return 1;
 }
 
@@ -905,6 +1045,7 @@ COSMIC_SYSCALL(fstatat, 2) {
   struct stat st;
   if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return cosmic_fail(L, errno);
   cosmic_push_stat(L, &st);
+  hold_descriptor(L, dir, name);
   return 1;
 }
 
