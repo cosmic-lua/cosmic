@@ -286,11 +286,14 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   --   sysctl-read: the kernel's facts (hw.*, kern.osversion, ...) libSystem
   --     reads as it starts. Whatever the rule, a held program can still
   --     read kern.procargs2: the arguments and environment of every process
-  --     of the same user, tokens and keys among them.
-  -- TODO: refuse kern.procargs2 to a held program. A held copy of ps read
-  -- another process's arguments under a deny of kern.procargs, a
-  -- require-not of it and an allowlist of names alike, so it waits on a
-  -- Seatbelt operation that reaches the read (perhaps a process-info one).
+  --     of the same user, tokens and keys among them. No Seatbelt operation
+  --     reaches that read: on a macOS 15 runner (2026-12-08) a sysctl() of
+  --     KERN_PROCARGS2 and KERN_PROCARGS by number read another process's
+  --     arguments under a deny of sysctl*, of sysctl-read by name and by
+  --     prefix (kern.), of process-info* and of mach-task* alike (ps reads
+  --     kern.argmax first, which a deny of sysctl-read refuses it, so ps
+  --     alone looks held). So a secret goes to a program by a descriptor or
+  --     a file, never in argv or the environment.
   local text: mut {string} = { "(version 1)", "(deny default)",
     "(allow file-read-metadata)", '(allow file-read-data (literal (param "ROOT")))',
     "(allow sysctl-read)",

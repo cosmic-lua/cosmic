@@ -698,6 +698,49 @@ end
 --- The link macOS's /bin/sh reads to find the shell it runs.
 local SH_VARIANT <const> = "/private/var/select/sh"
 
+--- The library every xcrun shim of macOS's /usr/bin links, by the path
+--- its load command names.
+local XCSELECT <const> = "/usr/lib/libxcselect.dylib"
+
+--- The most of a program [`xcrun_shim`] reads: a shim is about 120 KB,
+--- its load commands in the first pages of each slice.
+local SHIM_HEAD <const> = 262144
+
+--- Whether `real`, a program of /usr/bin, is an xcrun shim on macOS (git,
+--- python3, make, clang, ...): one that links libxcselect, which finds the
+--- tool it runs in the developer directory.
+local function xcrun_shim(real: string): boolean
+  if not rules.on_macos() or real:match("^/usr/bin/[^/]+$") == nil then return false end
+  -- These two link libxcselect to choose the developer directory, not to
+  -- run a tool of it.
+  if real == "/usr/bin/xcrun" or real == "/usr/bin/xcode-select" then return false end
+  local fd, _ = sys.open(real, sys.O_RDONLY | sys.O_NONBLOCK)
+  if fd == nil then return false end
+  local head, _ = sys.read(fd, SHIM_HEAD)
+  local _, _ = sys.close(fd)
+  return head ~= nil and head:find(XCSELECT, 1, true) ~= nil
+end
+
+--- The tool the xcrun shim `name` runs, as xcrun finds it in the
+--- developer directory: `env`'s DEVELOPER_DIR, else the one
+--- xcode-select chose (/var/db/xcode_select_link), else the Command
+--- Line Tools'; its usr/bin, then its default toolchain's. Nil where
+--- none holds it.
+local function xcrun_tool(name: string, env?: {string:string}): string?
+  local developer = if env ~= nil then env["DEVELOPER_DIR"] else nil end
+  if developer == nil then
+    local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+    developer = chosen
+  end
+  if developer == nil then developer = "/Library/Developer/CommandLineTools" end
+  for _, at in ipairs({ developer .. "/usr/bin/" .. name,
+      developer .. "/Toolchains/XcodeDefault.xctoolchain/usr/bin/" .. name }) do
+    local real, _ = sys.realpath(at)
+    if real ~= nil then return real end
+  end
+  return nil
+end
+
 --- What the program at `path` needs to start, as real paths with no link
 --- left in them: the program itself first, then the interpreter its `#!`
 --- line or its ELF header (PT_INTERP) names, then that one's, as far as the
@@ -705,7 +748,11 @@ local SH_VARIANT <const> = "/private/var/select/sh"
 --- program to start at all. `path` is relative to `cwd` (this process's
 --- directory when nil). Nil and a Failure when the program or an interpreter it
 --- names does not exist. On macOS /bin/sh is followed by the shell it
---- runs, the one /private/var/select/sh names.
+--- runs, the one /private/var/select/sh names, and an xcrun shim of
+--- /usr/bin (git, python3, make, ...) fails, naming the tool to start
+--- instead where one is found, as no grant of the files a start reads
+--- lets it run. The developer directory is `env`'s DEVELOPER_DIR, the
+--- environment the program will run in, where it gives one.
 ---
 --- A script that starts with `#!/usr/bin/env python3` names /usr/bin/env,
 --- and the program env then finds is its start too: given `env`, the
@@ -742,11 +789,23 @@ function Sandbox.loaders(path: string, cwd?: string, env?: {string:string}): ({s
       if next_file == nil and real == "/bin/sh" and rules.on_macos() then
         -- macOS's /bin/sh is a stub that runs the shell /private/var/select/sh
         -- names (bash, unless the admin chose another), as an exec of its own.
-        -- TODO: follow the other macOS stubs that exec a tool of their own,
-        -- the xcrun shims (/usr/bin/git, /usr/bin/python3), which an r-only
-        -- "system" profile does not let run the tool they find.
         local variant, _ = sys.realpath(SH_VARIANT)
         if variant ~= nil and variant ~= real then next_file = variant end
+      end
+      -- An xcrun shim is a stub too, but one that cannot be followed by
+      -- granting the tool it runs: it loads libxcrun from the developer
+      -- directory, writes a cache in the user's temporary directory and,
+      -- missing it, runs xcodebuild to find the tool (seen on a macOS 15
+      -- runner, 2026-12-08), none of which a start grants.
+      if next_file == nil and xcrun_shim(real) then
+        local name = assert(real:match("[^/]+$"))
+        local tool = xcrun_tool(name, env)
+        local instead = if tool ~= nil then "start the tool it runs, " .. tool .. ", instead"
+          else "no tool named " .. name .. " was found in the developer directory's usr/bin or its default " ..
+            "toolchain (xcode-select --install installs one; xcrun --find " .. name .. " names it)" end
+        return refuse(real .. " is an xcrun shim, which loads libxcrun from the developer directory, " ..
+            "writes a cache in the user's temporary directory and may run xcodebuild, none of which a start " ..
+            "grants: " .. instead)
       end
       local name = if env ~= nil and found ~= nil and after == nil then env_name(found) else nil end
       if env ~= nil and found ~= nil and name ~= nil then
@@ -860,15 +919,9 @@ local function not_in_process(merged: Sandbox.Policy): string
       return "grant \"" .. grant.path .. "\" has from, which needs isolate file, which only a " ..
         "child can have"
     end
-    if grant.letters:find("u", 1, true) then
-      if rules.on_macos() then
-        -- TODO: hold a `u` grant on macOS, which Seatbelt.compile writes as
-        -- network-outbound to the path, as a child's profile has it, once a
-        -- test connects a restricted process to a granted socket and is
-        -- refused another.
-        return "grant \"" .. grant.path .. "\" has u, which a restriction on macOS does not " ..
-          "hold yet: start a child with Child.start and a policy instead"
-      end
+    -- On macOS the profile holds a `u` grant as network-outbound to the
+    -- socket's path, as a child's profile does, and refuses every other.
+    if grant.letters:find("u", 1, true) and not rules.on_macos() then
       -- The filter refuses socket(), so a grant to connect to a unix
       -- socket by path could not be used by the process that holds it.
       return "grant \"" .. grant.path .. "\" has u, which needs the network isolated and " ..
