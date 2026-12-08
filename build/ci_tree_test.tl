@@ -22,6 +22,7 @@ Test.policy{
     { path = "doc/", letters = "r" },
     { path = "ci/run_names.json", letters = "r" },
     { path = "ci/darwin-tests.txt", letters = "r" },
+    { path = "ci/aarch64-linux-tests.txt", letters = "r" },
     { path = "ci/strict-files.txt", letters = "r" },
     { path = "ci/bootstrap-files.txt", letters = "r" },
     { path = "ci/run_local.tl", letters = "r" },
@@ -141,26 +142,29 @@ local function test_no_tree_source_reads_what_a_suite_forgets()
   assert(#found == 0, "a tree source names a variable a suite forgets: " .. table.concat(found, ", "))
 end
 
---- ci/darwin-tests.txt names test modules of the tree, each once: a
---- module renamed or removed fails here rather than dropping out of the
---- macOS leg's darwin suite, whose `cosmic test` would refuse to run a
---- selector that chooses nothing only on macOS. The list is read as
---- ci.orchestration's `darwin_modules` reads it: one path a
---- line, with what a `#` starts and blank lines left out.
-local function test_the_darwin_list_names_test_modules_of_the_tree()
-  local modules: mut {string} = {}
-  for line in (assert(Fs.read("ci/darwin-tests.txt"))):gmatch("[^\n]+") do
-    local path = String.trim((line:gsub("#.*$", "")))
-    if path ~= "" then modules[#modules + 1] = path end
-  end
-  assert(#modules > 0, "the darwin list names no module")
-  local seen: mut {string:boolean} = {}
-  for _, module in ipairs(modules) do
-    assert(seen[module] ~= true, module .. ": listed twice")
-    seen[module] = true
-    assert(module:match("^[%w_/]+_test%.tl$"), module .. ": not a test module's path")
-    local st, _ = Fs.stat(module)
-    assert(st ~= nil and st.kind == "file", module .. ": no such test module")
+--- ci/darwin-tests.txt and ci/aarch64-linux-tests.txt name test
+--- modules of the tree, each once: a module renamed or removed fails
+--- here rather than dropping out of the macOS or aarch64 Linux leg's
+--- run of them, whose `cosmic test` would refuse to run a selector that
+--- chooses nothing only there. A list is read as ci.orchestration's
+--- `darwin_modules` reads it: one path a line, with what a `#` starts
+--- and blank lines left out.
+local function test_the_platform_lists_name_test_modules_of_the_tree()
+  for _, list in ipairs({ "ci/darwin-tests.txt", "ci/aarch64-linux-tests.txt" }) do
+    local modules: mut {string} = {}
+    for line in (assert(Fs.read(list))):gmatch("[^\n]+") do
+      local path = String.trim((line:gsub("#.*$", "")))
+      if path ~= "" then modules[#modules + 1] = path end
+    end
+    assert(#modules > 0, list .. " names no module")
+    local seen: mut {string:boolean} = {}
+    for _, module in ipairs(modules) do
+      assert(seen[module] ~= true, list .. ": " .. module .. ": listed twice")
+      seen[module] = true
+      assert(module:match("^[%w_/]+_test%.tl$"), list .. ": " .. module .. ": not a test module's path")
+      local st, _ = Fs.stat(module)
+      assert(st ~= nil and st.kind == "file", list .. ": " .. module .. ": no such test module")
+    end
   end
 end
 
