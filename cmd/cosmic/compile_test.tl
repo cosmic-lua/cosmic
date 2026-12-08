@@ -290,7 +290,7 @@ end
 --- What `--standalone` refuses of a project's program besides types (`package`, `_G`) is listed as `--standalone --check`
 --- lists it, with the Lua still written.
 local function test_a_file_alone_lists_the_refusals_standalone_makes_of_a_project(tmp: string)
-  local package_at = file(tmp, "pkg.tl", "print(package.path)\n")
+  local package_at = file(tmp, "pkg.tl", "print(package.config)\n")
   local ran = run({ "--errors", package_at })
   assert(ran.code == 0, ran.err)
   assert(ran.err:find("pkg.tl:1:7:", 1, true) and ran.err:find("`package` holds the loaded modules", 1, true), ran.err)

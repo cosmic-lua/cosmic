@@ -164,13 +164,9 @@ global os record
   field tmpname: function(): string
 global package record
   field config: string
-  field cpath: string
   field loaded: {string: any}
-  field loadlib: function(string, string): ((function(...: any): any...)?, string?, string?)
-  field path: string
   field preload: {string: function(p1?: string, p2?: any): any}
   field searchers: {function(string): ((function(p1?: string, p2?: any): any), any)}
-  field searchpath: function(string, string, p3?: string, p4?: string): string?, string?
 global string record
   field byte: function(string, p2?: integer): integer?
   field byte: function(string, integer, p3?: integer): integer...

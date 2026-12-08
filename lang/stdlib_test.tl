@@ -2,6 +2,7 @@
 --- function that returns nil where Lua does is declared so, a use of its result is held to that, and a callback of
 --- `string.gsub` is typed by its arity. The fork's own reading is pinned by build/stdlib_declarations_test.tl.
 local Fs = require("cosmic.fs")
+local Globals = require("cosmic.internal.globals")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
@@ -165,8 +166,6 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   -- `os.execute` always returns its three values, the status among them
   same("os", "execute", "function(string): boolean?, string, integer")
   same("os", "rename", "function(string, string): boolean?, string?, integer?")
-  same("package", "searchpath", "function(string, string, p3?: string, p4?: string): string?, string?")
-  same("package", "loadlib", "function(string, string): ((function(...: any): any...)?, string?, string?)")
   -- a function of `debug` that takes a coroutine takes the typed one
   same("debug", "getinfo", "function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), p3?: string): debug.GetInfoTable",
     "function<T, U, V>(Coroutine<T, U, V>, integer, p3?: string): debug.GetInfoTable?",
@@ -467,7 +466,8 @@ local function test_the_lowered_declarations_are_the_golden_ones()
 end
 
 --- Each member declared for a library the runtime has is there at run time: a declaration with no function behind it type
---- checks and then fails when called (math.pow and math.cosh did).
+--- checks and then fails when called (math.pow and math.cosh did, and package.path, cpath, loadlib and searchpath, which
+--- the runtime removes).
 local function test_each_declared_library_member_is_in_the_runtime()
   -- A chunk loaded with no environment of its own reads copies of the libraries, short of math.random, so each library
   -- is handed in as `lib`.
@@ -481,6 +481,13 @@ local function test_each_declared_library_member_is_in_the_runtime()
     table = function(field: string): boolean return has({ lib = table }, field) end,
     utf8 = function(field: string): boolean return has({ lib = utf8 }, field) end,
     coroutine = function(field: string): boolean return has({ lib = coroutine }, field) end,
+    -- A program may not read `package` (lang/stdlib.d.tl says why), and a chunk loaded with no environment of its own
+    -- holds an empty one, so the probe reads it from the program's own globals. `io`, `os` and `debug` are declared to no
+    -- program: their members raise "not available" where read.
+    package = function(field: string): boolean
+      local probe = assert(load("return package." .. field .. " ~= nil", "=probe", "t", Globals.table()))
+      return tostring(probe()) == "true"
+    end,
   }
   local library: string? = nil
   local checked = 0

@@ -122,7 +122,7 @@ local requirers: {string: Restriction} = {
     files = { "cosmic.fuzz", "build.load_module",
       "cmd.cosmic.sandbox", "build.sealed_worker_test", "build.standalone",
       "build.test_closure_diagnostic_test", "build.test_closure_test", "build.test_worker_test", "core.load_env_test", "core.surface_test",
-      "cosmic.coverage_test", "cosmic.flags_test", "test.coverage_cache_test" },
+      "cosmic.coverage_test", "cosmic.flags_test", "lang.stdlib_test", "test.coverage_cache_test" },
     why = "only the modules that run a program or a hook as a chunk of Lua text take the globals whole, as its " ..
       "environment: it holds `require`, which a chunk loads modules the build does not see by; any other module " ..
       "passes the chunk the few names it needs",
