@@ -1167,13 +1167,12 @@ local program_of = test_key.program_of
 --- inode, device, link count or owner of a file it did not make. One
 --- that needs them makes its own files in its temporary directory and
 --- sets them -- `utimensat` for the times, a fresh file for a new inode
---- -- so they are the same in every checkout.
--- TODO: enforce the rule in the worker, which holds only `require` to its
--- closure today: have `stat`, `lstat` and `fstat` of a path of the tree
--- return fixed times and inode there, once core/syscalls_fs.c's stat takes a
--- hold from build.test_worker (C, and a boot):
--- today a test that leans on a file of the tree's times sees what its
--- checkout gave it, and stands on a sibling's verdict where they differ.
+--- -- so they are the same in every checkout. A sandboxed worker holds
+--- its tree to the rule for the times and inodes ([`sys.hold_tree_times`],
+--- [`build.test_worker`]): `stat`, `lstat`, `fstat` and `fstatat` of a
+--- file of the tree read the same in every checkout, two hard links as
+--- two files. What else a stat says (device, link count, owner) it does
+--- not hold, nor `statfs`, nor what a process the test starts reads.
 local function declared_of(rec: Recording, m: Module, id: string, host?: string): string? -- checked: not_assigned
   local effective = assert(rec.effective[m.path])
   local runs_tool = tool_use(rec, m) == "allowed"
