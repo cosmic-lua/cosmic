@@ -511,8 +511,8 @@ end
 function confine.seccomp_available(): boolean, string
   local null, null_why = asked.open("/dev/null", sys.O_RDWR)
   if null == nil then error("the seccomp probe: /dev/null: " .. null_why, 0) end
-  local pid, why, errno = own_spawn(unrunnable_path, { unrunnable_path }, {}, nil, null, null, null, false,
-    nil, { promises = {} })
+  local pid, why, errno = own_spawn({ path = unrunnable_path, argv = { unrunnable_path }, environment = {},
+    stdin = null, stdout = null, stderr = null, sandbox = { promises = {} } })
   local _, _ = asked.close(null)
   if pid ~= nil then
     local _, _ = process.waitpid(pid, false)
