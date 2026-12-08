@@ -1192,6 +1192,20 @@ local function test_own_proc_answers_or_says_why_not()
   end
 end
 
+--- `mdwe` returns this process's PR_GET_MDWE bits on Linux, or why the
+--- kernel did not answer (EINVAL before 6.3), and off Linux, ENOSYS.
+--- That a child is held to it is core/promises_child_test.tl's.
+local function test_mdwe_answers_its_bits_or_says_why_not()
+  local bits, why, errno = process.mdwe()
+  if assert(sys.uname()).sysname ~= "Linux" then
+    failed_with(sys.ENOSYS, bits, why, errno)
+  elseif bits == nil then
+    failed_with(sys.EINVAL, bits, why, errno)
+  else
+    assert(math.type(bits) == "integer" and bits >= 0, tostring(bits))
+  end
+end
+
 --- `sandbox_platform` returns true on Linux, the one platform with a
 --- sandbox, whatever this host refuses of it, and false with ENOSYS
 --- elsewhere.
@@ -1218,7 +1232,7 @@ local function test_the_process_calls_are_off_the_public_table()
   local raw: {string: any} = process as {string: any} -- cast: to look a member up by name -- checked: cast_refused
   for _, name in ipairs({ "spawn", "waitpid", "subreaper", "sandbox_inits", "children", "maps_id",
       "may_map_ids", "own_proc", "sandbox_platform", "relaunch",
-      "ignore_sigpipe", "landlock_abi", "exit_watch",
+      "ignore_sigpipe", "landlock_abi", "mdwe", "exit_watch",
       "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
