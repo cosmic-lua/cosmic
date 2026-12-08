@@ -1235,7 +1235,9 @@ stands on the verdicts of a run without it.
 ### time
 
 Each test has 10 seconds, as in CI, or ten times `FUZZ_SECONDS` where that is set
-and longer (the fuzz tests, below). `--timeout <seconds>` or
+and longer (the fuzz tests, below). A module whose tests start this program
+(`profiles = { "cosmic" }`, which gives it `lua`, or `tool`) has 30 seconds at
+least: each start pays the program's startup. `--timeout <seconds>` or
 `COSMIC_TEST_TIMEOUT` sets another for the run. The limit a test ran under is part of its key.
 
 The limits are a test's on a four-core x86-64 host. A slower host says how

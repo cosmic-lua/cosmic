@@ -10,7 +10,8 @@ local plans = require("build.plans")
 local importer = require("build.importer")
 local work = require("build.work")
 
-Test.policy{ grants = { { path = "core", letters = "r" } } }
+-- Its walks over many generated trees passed 10 s on a loaded runner.
+Test.policy{ grants = { { path = "core", letters = "r" } }, timeout = 30 }
 
 --- How many modules the tree can have, and the bit of `edges` that is a module of
 --- the standard library, which each may require beside the others.

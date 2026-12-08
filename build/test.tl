@@ -7,7 +7,8 @@
 --- started with the test's module, name, and temporary directory, in a
 --- process group of its own, with its standard streams captured and a
 --- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 10 by
---- default, or at least ten times `FUZZ_SECONDS` where that is set, times
+--- default, or at least ten times `FUZZ_SECONDS` where that is set, 30 at
+--- least for a module whose tests start this program, times
 --- `COSMIC_TEST_SLOWDOWN` on a host that says it is slower -- past which
 --- the whole group is ended and the test fails.
 --- Up to `--jobs N` workers run at once, one more than the processors by default.

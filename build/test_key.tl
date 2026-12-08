@@ -231,7 +231,13 @@ local record test_key
     --- so no verdict of it stands ([`test_key.keep`]).
     clean: boolean
   end
+
+  --- The least limit, in nanoseconds on the reference host, of a module whose tests start this program
+  --- ([`timeout_ns_of`]): 30 s.
+  starts_program_ns: integer
 end
+
+test_key.starts_program_ns = Clock.seconds(30)
 
 local type Recording = State.Recording
 local type Job = State.Job
@@ -814,6 +820,10 @@ end
 --- run's. The key holds this limit, not the run's: a pass reached under a
 --- longer limit does not stand for a shorter one, and a module that declared
 --- a longer limit keeps its verdicts while the run's own stays below it.
+--- A module whose tests start this program (`tool` or `lua`) is given
+--- [`test_key.starts_program_ns`] at least: each start pays the program's
+--- startup, and a run of several of them on a loaded runner passed the
+--- run's 10 s while the same test took 2 s alone.
 --- The limits are a test's on the reference host, a four-core x86-64
 --- one; a slower host (CI's macOS and linux-aarch64 legs, ci.orchestration's
 --- `slowdowns`) multiplies them all, a declared limit too, so a test that
@@ -826,6 +836,9 @@ local function timeout_ns_of(rec: Recording, m: Module): integer
   local own = if inputs ~= nil then inputs.timeout else nil end
   local base = rec.timeout_ns
   if own ~= nil and Clock.seconds(own) > base then base = Clock.seconds(own) end
+  if inputs ~= nil and (inputs.tool == true or inputs.lua == true) and base < test_key.starts_program_ns then
+    base = test_key.starts_program_ns
+  end
   return base * rec.slowdown
 end
 
