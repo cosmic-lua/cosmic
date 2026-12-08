@@ -26,8 +26,8 @@
 --- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null.
 ---
 --- Under a policy the worker is held as Host.bash's programs are, with these changes. Where it runs no commands
---- ([`Worker.Options.commands`] false), on Linux no grant keeps `x`, and it has no fork promise, so no program runs; on
---- macOS the grants keep `x` (Seatbelt's `x` maps libraries too). Beside that: it runs as this program, whose core its
+--- ([`Worker.Options.commands`] false), no grant keeps `x`, and it has no fork promise, so no program runs (on macOS
+--- `r` still lets dyld map a library, as the profile has it). Beside that: it runs as this program, whose core its
 --- start runs with no grant of its file, and it is not given the nest promise, beside which this program cannot be
 --- started again, so Landlock holds its files too. Its environment is the policy's alone, so no key of the user's reaches it. With no
 --- policy (`--sandbox off`) it has the agent's whole environment, the API key included, and so does what it runs.
@@ -71,7 +71,9 @@ local record Worker
     serve?: Worker.Serve
     --- Whether a snippet may run programs (Host.bash, cosmic.child): false holds the worker to no new process and
     --- no file run, by its policy, so that what it does is only what the agent serves it and its grants allow. That
-    --- holds on Linux under a policy: on macOS, or with no policy, a snippet may still run a program. A run whose
+    --- holds under a policy, on Linux and on macOS: with no policy a snippet may still run a program. On macOS a start
+--- that cannot boot its core held ([`Child.start`]'s `booted`, a core under a grant of `w` or `c`) grants the core
+--- `rx`, so the worker could still run its core there. A run whose
     --- commands differ from the running worker's starts a new one; nil is false.
     commands?: boolean
     --- What a snippet may load code from, beside Host and its MCP modules: "cosmic" for the standard library, and a
@@ -170,13 +172,13 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
     end
   end
   local grants: mut {Sandbox.Grant} = {}
-  -- On macOS `x` lets dyld map a library as well as run a file, so it stays: with no `fork` the worker starts no
-  -- process there either, though it could still become another program.
-  -- TODO: hold an x grant on macOS as map-only (Seatbelt's file-map-executable alone) once a grant can say so.
-  local strip = (not runs or program ~= nil) and not Sandbox.on_macos()
+  -- On macOS too: the profile lets dyld map a library its grant reads (`r` is file-map-executable as well,
+  -- [`Seatbelt.compile`]), so a grant that loses its `x` still loads libraries, and runs no file.
+  local strip = not runs or program ~= nil
   if program ~= nil and not runs and Sandbox.on_macos() then
-    -- There every `x` stays and `fork` is given with the program, so what a snippet wrote could run any of them.
-    return nil, Failure.new("worker: cosmic runs from a snippet without --commands only on Linux, where its x grants go")
+    -- `cosmic test` and the programs it starts are not yet tested under the worker's profile there.
+    return nil, Failure.new("worker: cosmic runs from a snippet without --commands only on Linux: on macOS a program " ..
+        "run so is not yet tested under the worker's profile")
   end
   for _, grant in ipairs(Sandbox.paths(merged)) do
     -- With no commands, no grant runs a file. The worker is this program, which its start runs as its core

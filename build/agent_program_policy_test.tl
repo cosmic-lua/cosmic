@@ -1,5 +1,5 @@
 --- [`cosmic.agent.worker`]'s [`Worker.program`] under the policy of the agent's tools: Linux's alone, where a snippet
---- without commands may run this program (macOS keeps every `x` grant, so it refuses there).
+--- without commands may run this program (macOS refuses it, as it is not yet tested under the worker's profile there).
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Policy = require("cosmic.agent.policy")
