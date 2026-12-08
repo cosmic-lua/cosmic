@@ -190,13 +190,13 @@ function child_policy_database_fixture.seal(tmp: string, path: string): {string}
   return names
 end
 
---- The core to start bare, or nil where this process has none to relaunch
---- (a host program, which a bare core is not).
---- @return the core's path, or nil where this process has none to relaunch
-function child_policy_database_fixture.core_path(): string?
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then return nil end
-  return relaunch.argv[1]
+--- The core to start bare: what [`Proc.relaunch`] starts, which a module
+--- that calls this requires (`relaunch`), so its absence is a defect.
+--- @return the core's path
+function child_policy_database_fixture.core_path(): string
+  local relaunch, trouble = Proc.relaunch()
+  if relaunch == nil then error("no core to start bare: " .. tostring(trouble), 2) end
+  return relaunch.argv[1]!
 end
 
 --- The program's output as the lines `name<TAB>value` it prints.

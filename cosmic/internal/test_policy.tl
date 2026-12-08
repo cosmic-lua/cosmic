@@ -64,7 +64,8 @@ local record test_policy
     --- The resources the tests may spend. Not yet taken.
     mut limits?: Limits
     --- What the tests need of the host that no other field says, by name
-    --- from a closed table: `portable`, `root`, `unix_socket` (Unix stream
+    --- from a closed table: `portable`, `relaunch` (a program that can
+    --- start itself again: [`Proc.relaunch`]), `root`, `unix_socket` (Unix stream
     --- socket creation), `loopback` (a TCP listener and a UDP socket bound
     --- to 127.0.0.1), `path:<absolute path>` and
     --- `program:<name>`, the Linux-class `sandbox`, `landlock:N`, `userns`,

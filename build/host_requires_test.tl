@@ -2,7 +2,9 @@
 --- how a name is read and refused, what class each has, and what a probe
 --- of this host finds.
 
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
@@ -209,7 +211,7 @@ end
 --- host may lack.
 local function test_classes()
   for _, name in ipairs({ "sandbox", "landlock", "landlock:2", "userns", "nest", "own_proc", "proc",
-      "portable", "checked", "env:HOME" }) do
+      "portable", "relaunch", "checked", "env:HOME" }) do
     assert(host_names.class(name) == "platform", name)
   end
   for _, name in ipairs({ "root", "path:/etc", "program:sh", "all_cores", "pinned_zig", "loopback", "unix_socket" }) do
@@ -244,7 +246,8 @@ end
 --- absent carries a reason and no key.
 local function test_present_has_a_key_and_absent_a_reason()
   local host = host_with({ ok = true, why = "", broken = false })
-  for _, name in ipairs({ "sandbox", "landlock", "userns", "nest", "own_proc", "proc", "portable", "checked", "all_cores", "root",
+  for _, name in ipairs({ "sandbox", "landlock", "userns", "nest", "own_proc", "proc", "portable", "relaunch", "checked",
+      "all_cores", "root",
       "path:/proc/self" }) do
     local answer = ask(host, name)
     if answer.kind == "present" then
@@ -424,6 +427,29 @@ local function test_portable_is_a_portable_artifact()
   -- A native start is the context's say, whatever this run is.
   assert(ask(host_requires.new(), "portable").kind == "na")
   assert(ask(host_requires.new({ portable = false }), "portable").kind == "na")
+end
+
+--- `relaunch` follows [`Proc.relaunch`]: present where it starts this
+--- program again, n/a where this is a native start ([`Proc.NO_ARTIFACT`]),
+--- whatever the context says of `portable`, and a raise where the program
+--- cannot be reopened, which is a defect, never an absence.
+local function test_relaunch_follows_proc_relaunch()
+  local found, trouble = Proc.relaunch()
+  local answer = ask(host_requires.new({ portable = false }), "relaunch")
+  if found == nil then
+    assert(trouble.message == Proc.NO_ARTIFACT, tostring(trouble))
+    assert(answer.kind == "na", answer.kind)
+  else
+    assert(answer.kind == "present" and answer.key == "relaunch", answer.kind .. ": " .. answer.why)
+  end
+  local function native(): (Proc.Relaunch) | (nil, Failure)
+    return nil, Failure.new(Proc.NO_ARTIFACT)
+  end
+  assert(ask(host_requires.new({ relaunch = native }), "relaunch").kind == "na")
+  local function lost(): (Proc.Relaunch) | (nil, Failure)
+    return nil, Failure.system(sys.ENOENT)
+  end
+  Test.raises(function() ask(host_requires.new({ relaunch = lost }), "relaunch") end, "cannot start again")
 end
 
 --- The settings `userns` reads, standing in for the host's.

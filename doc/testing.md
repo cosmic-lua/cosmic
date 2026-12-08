@@ -749,8 +749,10 @@ fact cannot hide lost coverage. A skip with no `need`, or for a name
 the leg does not promise, stays a skip.
 
 Where a fact of the host alone decides, use `requires`, not a skip.
-Where no name stands for it (a native start with nothing to relaunch,
-a test of what only another platform does), skip.
+Where no name stands for it (a test of what only another platform
+does), skip. A module whose tests start this program's core bare, or
+start it again, requires `relaunch`: a native start, a core run with no
+artifact, has nothing to start again, and its tests are n/a there.
 
 `bin/cosmic fix --check .` fails a test that returns early from its own
 body ([`build.test_returns`]). That is an `if <condition> then return end`

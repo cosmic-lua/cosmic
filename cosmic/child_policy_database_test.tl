@@ -15,15 +15,15 @@ local fixture = require("build.child_policy_database_fixture")
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`], which a worker without the store is not given
 --- (the grant of o/cosmic.db). The core is started past its launcher
---- (the grant of o/bin).
--- The `core_path() == nil` returns wait on a `relaunch` name: see the TODO in
--- cosmic/child_policy_database_sandboxed_test.tl.
+--- (the grant of o/bin), which a native start has no core to start bare
+--- for (`relaunch`).
 Test.policy{
   profiles = { "cosmic" },
   grants = {
     { path = "o/bin", letters = "rx" },
     { path = "o/cosmic.db", letters = "r" },
   },
+  requires = { "relaunch" },
 }
 
 --- The core, started on the sealed file by hand, runs the main it names
@@ -31,10 +31,6 @@ Test.policy{
 --- found, though this tree has it.
 local function test_a_sealed_database_started_on_the_core_runs_its_main(tmp: string)
   local core = fixture.core_path()
-  if core == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   local names = fixture.seal(tmp, path)
   for _, name in ipairs(names) do
@@ -57,10 +53,6 @@ end
 --- digest: what `seal` records is the core's own.
 local function test_a_database_sealed_for_another_core_does_not_start(tmp: string)
   local core = fixture.core_path()
-  if core == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local db = assert(Sqlite.open(path, { writable = true }))
@@ -95,10 +87,6 @@ end
 --- refused, so a path swapped after the parent's check reaches nothing.
 local function test_a_database_handed_as_a_descriptor_is_the_one_the_core_reads(tmp: string)
   local core = fixture.core_path()
-  if core == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local held = assert(sys.open(path, sys.O_RDONLY))
@@ -118,10 +106,6 @@ end
 --- A descriptor field that is not a descriptor number refuses the start.
 local function test_a_malformed_database_descriptor_field_refuses_the_start(tmp: string)
   local core = fixture.core_path()
-  if core == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local held = assert(sys.open(path, sys.O_RDONLY))
@@ -140,10 +124,6 @@ end
 --- same bytes, is refused.
 local function test_a_database_cores_relaunch_hands_on_its_database_descriptor(tmp: string)
   local core = fixture.core_path()
-  if core == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local swap = tmp .. "/swap.db"
@@ -167,10 +147,6 @@ end
 --- holds the descriptor close-on-exec, and its start clears the variable.
 local function test_a_handed_database_descriptor_reaches_no_child_of_the_core(tmp: string)
   local core = fixture.core_path()
-  if core == nil then
-    Test.skip("there is no core of this program to give a database")
-    return
-  end
   local path = tmp .. "/sealed.db"
   fixture.seal(tmp, path)
   local held = assert(sys.open(path, sys.O_RDONLY))
