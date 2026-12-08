@@ -132,7 +132,7 @@ local function test_a_template_is_checked_as_a_build_checks_one()
   assert(counts(valid) == "0", messages_of(nth(valid, 1)))
   local wrong = only(nth(served(root, { initialize(root),
     open(root, "page.tmpl", "{{type Page from data}}{{mode text}}one {{.nope}}") }), 1))
-  assert(wrong.message == "`data.Page` has no field `nope` (field_unknown): declare `nope` in `data.Page`",
+  assert(wrong.message == "`data.Page` has no field `nope` (field_unknown): declare `nope` in `data.Page`; the members of `data.Page` are `title`",
     wrong.message)
   -- A place in the template's Teal is none in the template: its start.
   assert(edge(wrong, "start").line == 0 and edge(wrong, "start").character == 0)

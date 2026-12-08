@@ -32,6 +32,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
+local CheckCodes = require("lang.check_codes")
 
 local record CeilingsBase
   --- What the check asks of the checkout it holds the markers in: the history of the tree. [`CeilingsBase.live`] answers
@@ -213,6 +214,21 @@ end
 function CeilingsBase.live(root: string): CeilingsBase.Source
   local source: Live = { root = root, repo = nil, opened = false, listing = nil, listed = nil }
   return source
+end
+
+--- What the checker's catalog says fixes a finding of `code` (`checked and_ternary`, its stage and its code), so a refused
+--- marker names the change to make: "" for a code of another stage.
+local function fix_of(code: string): string
+  local name = code:match("^checked (%S+)$")
+  if name == nil then
+    return ""
+  end
+  for _, row in ipairs(CheckCodes.catalog) do
+    if tostring(row.code) == name then
+      return row.fix
+    end
+  end
+  return ""
 end
 
 --- The first of `names` that `env` sets to something.
@@ -482,6 +498,10 @@ local function marks_rise(root: string, base: string, held: CeilingsBase.Held, s
         if closed(code) then
           line = file .. ": " .. tostring(now) .. " of its markers hold " .. code .. " and no file held one at the merge base: " ..
             "this rule has no exceptions, so fix the code and write no marker"
+        end
+        local fix = fix_of(code)
+        if fix ~= "" then
+          line = line .. " (the catalog's fix, `<...>` the names of the code: " .. fix .. ")"
         end
         out[#out + 1] = line
       end
