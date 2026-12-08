@@ -463,6 +463,7 @@ const core_sources = [_][]const u8{
     "hook.c",
     "promises.c",
     "rand.c",
+    "read.c",
     "startup.c",
 };
 

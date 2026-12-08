@@ -82,6 +82,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "portable.h"
 #include "process.h"
 #include "rand.h"
+#include "read.h"
 #include "retry.h"
 #include "startup.h"
 #include "store.h"
@@ -2230,47 +2231,6 @@ COSMIC_SYSCALL(subreaper, 0) {
 #endif
 }
 
-#if defined(__linux__)
-/* Reads the file at `path` whole into a block of the core's C heap,
- * which the caller frees, and its length into `used`: 0, or the errno
- * that refused it, ENOMEM for a block refused. It calls nothing of
- * Lua's, so its descriptor is closed before a caller's Lua call can
- * raise. */
-int read_whole (const char *path, char **text, size_t *used) {
-  *text = NULL;
-  *used = 0;
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return errno;
-  size_t room = 4096, have = 0;
-  char *block = cosmic_malloc(room);
-  int failure = block == NULL ? ENOMEM : 0;
-  while (failure == 0) {
-    if (have == room) {
-      char *grown = room > SIZE_MAX / 2 ? NULL : cosmic_realloc(block, room * 2);
-      if (grown == NULL) {
-        failure = ENOMEM;
-        break;
-      }
-      block = grown;
-      room *= 2;
-    }
-    ssize_t got = read(fd, block + have, room - have);
-    if (got < 0 && errno == EINTR) continue;
-    if (got < 0) failure = errno;
-    if (got <= 0) break;
-    have += (size_t)got;
-  }
-  close(fd);
-  if (failure != 0) {
-    cosmic_free(block);
-    return failure;
-  }
-  *text = block;
-  *used = have;
-  return 0;
-}
-#endif
-
 COSMIC_SYSCALL(children, 0) {
 #if defined(__linux__)
   /* The list is read whole into a C block before anything is pushed;
@@ -2278,7 +2238,7 @@ COSMIC_SYSCALL(children, 0) {
   struct cosmic_guard *guard = cosmic_guard_push(L, cosmic_free);
   char *text;
   size_t used;
-  int failure = read_whole("/proc/thread-self/children", &text, &used);
+  int failure = cosmic_read_whole("/proc/thread-self/children", &text, &used);
   if (failure != 0) return cosmic_fail(L, failure);
   guard->resource = text;
   lua_newtable(L);
@@ -2344,7 +2304,7 @@ COSMIC_SYSCALL(children, 0) {
 static int status_threads (int *error) {
   char *text;
   size_t used;
-  *error = read_whole("/proc/thread-self/status", &text, &used);
+  *error = cosmic_read_whole("/proc/thread-self/status", &text, &used);
   if (*error != 0) return -1;
   static const char field[] = "\nThreads:";
   int count = -1;

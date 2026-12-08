@@ -269,8 +269,6 @@ int report_child_error (int fd, int number);
 
 void close_child_descriptors (int from, long limit);
 
-int read_whole (const char *path, char **text, size_t *used);
-
 void staged_message (int stage, int number, const char *path, char *message,
                      size_t room);
 
