@@ -38,29 +38,37 @@ local record resolv
 end
 
 --- One entry of c-ares's server list: the numeric host, the TCP port
---- and the interface of a link-local IPv6 server (written after the
---- port, a "%" and its name), or nil for an entry of none of the list's
---- forms.
+--- and the interface of a link-local IPv6 server, or nil for an entry of
+--- none of the list's forms. c-ares writes the interface after the port
+--- (`[fe80::1]:53%eth0`), or inside the brackets of its URI form
+--- (`dns://[fe80::1%eth0]:53`, written where the TCP port differs); it is
+--- read as c-ares reads one, any name of its own characters, so that an
+--- interface [`Net.resolve`] would not take still lists.
 function resolv.nameserver_of(entry: string): resolv.Endpoint?
   local host, port, rest: string?, string?, string?
+  local interface: string? = nil
   local uri = entry:match("^dns://(.*)$")
   if uri ~= nil then
     local tcp = uri:match("[?&]tcpport=(%d+)")
-    host, port, rest = uri:match("^%[([%x:%.]+)%]:(%d+)(.*)$")
+    local scoped: string?
+    host, scoped, port, rest = uri:match("^%[([%x:%.]+)(%%?[^%]]*)%]:(%d+)(.*)$")
     if host == nil then host, port, rest = uri:match("^([%d%.]+):(%d+)(.*)$") end
+    if scoped ~= nil and scoped ~= "" then interface = scoped:sub(2) end
     if rest ~= nil and rest:sub(1, 1) == "?" then rest = "" end
     port = tcp or port
   else
     host, port, rest = entry:match("^%[([%x:%.]+)%]:(%d+)(.*)$")
     if host == nil then host, port, rest = entry:match("^([%d%.]+):(%d+)(.*)$") end
-  end
-  if host == nil or port == nil or rest == nil then return nil end
-  local interface: string? = nil
-  if rest ~= "" then
-    interface = rest:match("^%%(.+)$")
-    if interface == nil or not resolv.interface_name(interface) or not host:find(":", 1, true) then
-      return nil
+    if rest ~= nil and rest ~= "" then
+      interface = rest:match("^%%(.*)$")
+      if interface == nil then return nil end
+      rest = ""
     end
+  end
+  if host == nil or port == nil or rest ~= "" then return nil end
+  if interface ~= nil and (interface:find("^[%w%.%-_\\:{}]+$") == nil or #interface > 63 or
+      not host:find(":", 1, true)) then
+    return nil
   end
   local number = math.tointeger(tonumber(port))
   if number == nil or number < 1 or number > 65535 or Address.parse(host) == nil then
@@ -69,9 +77,18 @@ function resolv.nameserver_of(entry: string): resolv.Endpoint?
   return { host = host, port = number, interface = interface }
 end
 
---- Whether `name` may name an interface in a server list: 1 to 15
---- letters, digits, `.`, `-` and `_`, as a Linux interface name is
---- (IFNAMSIZ less its NUL) and none of the list's own punctuation.
+--- Whether `host`, a numeric IPv6 address, is link-local (fe80::/10), the
+--- servers c-ares asks on an interface alone.
+function resolv.link_local(host: string): boolean
+  local bytes = Address.parse(host)
+  return bytes ~= nil and #bytes == 16 and bytes[1] == 0xfe and (assert(bytes[2]) & 0xc0) == 0x80
+end
+
+--- Whether `name` may name an interface in a server list that
+--- [`Net.resolve`] writes: 1 to 15 letters, digits, `.`, `-` and `_`
+--- (a Linux interface name is at most 15 bytes, IFNAMSIZ less its NUL),
+--- or an interface's index in digits; none of the list's own
+--- punctuation.
 function resolv.interface_name(name: string): boolean
   return #name >= 1 and #name <= 15 and name:find("^[%w%.%-_]+$") ~= nil
 end
