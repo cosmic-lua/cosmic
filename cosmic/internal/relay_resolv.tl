@@ -23,6 +23,9 @@ local record resolv
     servers?: string
     --- A hosts file to read in place of the system's.
     hosts?: string
+    --- Whether a family whose query failed while the other's answered
+    --- fails the lookup ([`Net.ResolveOptions.complete`]).
+    complete?: boolean
   end
 
   --- One numeric endpoint: a numeric `host` and a `port`
@@ -105,7 +108,8 @@ end
 local function run(name: string, request: resolv.Request): {raw_socket.Resolved}?, string
   local timeout_ns = request.timeout_ns
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
-  local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, request.hosts)
+  local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, request.hosts,
+    request.complete)
   if lookup == nil then return nil, said(why, errno) end
   local _closing <close> = lookup
   local in_task = Poll.in_task()
@@ -114,6 +118,13 @@ local function run(name: string, request: resolv.Request): {raw_socket.Resolved}
     local done, fds, events, timer_ms = lookup:step(ready_fds, ready_events)
     ready_fds, ready_events = nil, nil
     if done then
+      if request.complete == true then
+        local family, failed, failed_number = lookup:incomplete()
+        if family ~= nil then
+          return nil, "the " .. (if family == "ipv4" then "IPv4" else "IPv6" end) .. " lookup: " ..
+            said(failed, failed_number)
+        end
+      end
       local found, trouble, number = lookup:result()
       if found == nil then return nil, said(trouble, number) end
       return found, ""
@@ -156,7 +167,9 @@ end
 --- where the time ran out, "interrupted" where a guard caught a signal,
 --- [`Poll.CANCELLED`] for a task cancelled, "name not found", "name has no
 --- address", "name server failed", "Invalid argument", or the system's
---- words ("Connection refused" where every server refuses)
+--- words ("Connection refused" where every server refuses); a
+--- `complete` lookup that one family failed says which first: "the IPv6
+--- lookup: name server failed"
 function resolv.lookup(name: string, request: resolv.Request): {raw_socket.Resolved}?, string
   return run(name, request)
 end

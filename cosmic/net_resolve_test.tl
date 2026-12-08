@@ -21,14 +21,20 @@ local function test_a_hosts_file_answers_every_address_of_both_families(tmp: str
     "192.0.2.2 multi.example.test",
     "2001:db8::2 multi.example.test",
     "198.51.100.7 single.example.test",
+    "2001:db8::6 six.example.test",
     "",
   }, "\n")))
   local found, why = Net.resolve("multi.example.test", { hosts_file = hosts })
   assert(found ~= nil and why == nil, why)
   assert(table.concat(listed(found), ",") ==
       "ipv4 192.0.2.1,ipv4 192.0.2.2,ipv6 2001:db8::1,ipv6 2001:db8::2")
-  local only = assert(Net.resolve("single.example.test", { hosts_file = hosts }))
+  -- The file answers for both families: a name it gives one family's
+  -- address asks no server for the other's, so even a complete lookup
+  -- holds the one.
+  local only = assert(Net.resolve("single.example.test", { hosts_file = hosts, complete = true }))
   assert(#only == 1 and only[1].address == "198.51.100.7" and only[1].family == "ipv4")
+  local six = assert(Net.resolve("six.example.test", { hosts_file = hosts, complete = true }))
+  assert(#six == 1 and six[1].address == "2001:db8::6" and six[1].family == "ipv6")
 end
 
 local function test_nameservers_lists_numeric_servers_at_port_53()
