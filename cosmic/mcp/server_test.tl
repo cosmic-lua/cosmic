@@ -295,6 +295,36 @@ local function piped(server: Server.Instance, opts?: Client.Options): Client.Ses
   return Client.stdio(reader, writer, opts)
 end
 
+--- A client keeps the tools it listed for as long as the server's ttlMs says, and lists again after; a server that
+--- says 0 is asked each time.
+local function test_a_client_keeps_a_tool_list_for_the_servers_ttl()
+  local one: {Server.ToolSpec} = { { tool = { name = "add", inputSchema = Mcp.object_schema({}) }, call = add } }
+  local two: {Server.ToolSpec} = { one[1]!, { tool = { name = "boom", inputSchema = Mcp.object_schema({}) },
+    call = boom } }
+  for _, case in ipairs({ { ttl = 60000, after = 1 }, { ttl = 0, after = 2 }, { ttl = 1, after = 2 } }) do
+    local server = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ms = case.ttl, page_size = 1 }
+    local session = piped(server)
+    assert(#assert(session:tools()) == 1)
+    server:update({ tools = two })
+    -- Past a ttl of 1 ms, the list kept is let go.
+    local until_ns = Clock.monotonic_ns() + Clock.ms(5)
+    while case.ttl == 1 and Clock.monotonic_ns() < until_ns do end
+    local listed = assert(session:tools())
+    assert(#listed == case.after, tostring(case.ttl) .. " ms: " .. tostring(#listed) .. " tools")
+    assert(session:close())
+    -- A closed session says so, though it kept a list.
+    local after, why = session:tools()
+    assert(after == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))
+  end
+  -- A ttl past what a clock can hold is kept a day, and raises nothing.
+  local huge = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ms = math.maxinteger }
+  local session = piped(huge)
+  assert(#assert(session:tools()) == 1)
+  huge:update({ tools = two })
+  assert(#assert(session:tools()) == 1)
+  assert(session:close())
+end
+
 --- A server of the tool `measure`, which returns `answer`, promising `promised` where given.
 local function promising(answer: Mcp.ToolResult, promised?: {string: Json.Value}): Server.Instance
   return Server.new{ info = { name = "m", version = "1" }, tools = { {
