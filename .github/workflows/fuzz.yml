@@ -59,7 +59,10 @@
         contents: "read",
         packages: "read",
       },
-      "timeout-minutes": 60,
+      # The last two scheduled runs in a job container (47672402596,
+      # 46282733077) built for 18 min and were cancelled at 60 while still
+      # fuzzing; the restored cache cuts the build to about 6.
+      "timeout-minutes": 90,
       defaults: {
         run: {"working-directory": "ci", shell: "leg-shell {0}"},
       },
