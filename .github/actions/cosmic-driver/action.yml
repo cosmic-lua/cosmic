@@ -12,14 +12,10 @@
 #
 # Neither a job's `defaults.run` nor its `working-directory` reaches a
 # composite action's steps, so each says its own. A job whose steps run
-# through a shell of their own passes it as `shell`. One whose steps run
-# as another user than its job container's root (fuzz.yml) passes that
-# user as `owner` too, and uses this action after its hand-over. The
-# restore runs as root, like every action in a job container, so the
-# action hands what it restored to `owner` before the bootstrap runs as
-# that user, which then owns the driver's wrapper and cache. ci.yml's Linux
-# legs run their actions on the host, as a user of the container's
-# `runner`'s uid, and pass none.
+# through a shell of their own passes it as `shell`. ci.yml's Linux legs
+# (and fuzz.yml's) run their actions on the host, as a user of the
+# container's `runner`'s uid, so what the restore writes is the
+# bootstrap's already.
 #
 # build/workflows_test.tl holds the expressions here only to naming
 # inputs declared above (see the TODO there).
@@ -37,11 +33,6 @@
       description: "The shell the bootstrap runs under: the job's own, where its steps drop to an unprivileged user",
       required: false,
       default: "sh",
-    },
-    owner: {
-      description: "The user the restored cache is handed to, as the container's root, before the bootstrap runs as that user; empty for none",
-      required: false,
-      default: "",
     },
   },
 
@@ -61,15 +52,6 @@
           path: "${{ runner.temp }}/cache/cosmic/bootstrap",
           key: "cosmic-bootstrap-${{ hashFiles('ci/cosmic-driver.pin') }}",
         },
-      },
-
-      {
-        name: "hand the restored driver cache to the user the job runs as",
-        if: "inputs.owner != ''",
-        "working-directory": "/",
-        shell: "sh",
-        env: {OWNER: "${{ inputs.owner }}"},
-        run: "[ ! -e \"$RUNNER_TEMP/cache\" ] || chown -R \"$OWNER\" \"$RUNNER_TEMP/cache\"",
       },
 
       {

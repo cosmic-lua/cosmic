@@ -48,126 +48,67 @@
     fuzz: {
       if: "github.repository == 'cosmic-lua/cosmic'",
       "runs-on": "ubuntu-24.04",
-      # As ci.yml's linux-x86_64 leg: its image, and an unprivileged
-      # `runner` user owning the checkout, which every step after the
-      # hand-over runs as.
-      # TODO: start this image as ci.yml's platform job starts its Linux
-      # legs' (the userns switch off, the narrowed seccomp profile,
-      # apparmor=unconfined, .github/scripts/leg-container.sh and the
-      # leg-shell shell, no hand-over), so a fuzzed test can confine
-      # its children as the suite's do there; in this job container
-      # spawn's sandbox cannot unveil or go offline.
-      container: {
-        image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a",
-        credentials: {
-          username: "${{ github.actor }}",
-          password: "${{ secrets.GITHUB_TOKEN }}",
-        },
-        options: "--init",
-      },
+      # As ci.yml's checked job on linux-x86_64's host: its image, started
+      # by leg-setup as every Linux leg's is (.github/scripts/leg-container.sh:
+      # the userns switch off, the narrowed seccomp profile,
+      # apparmor=unconfined), so a fuzzed test confines its children as the
+      # suite's do there and its workers see the tree at /tree
+      # (build/test_sandbox.tl); every `run` step runs in it as the
+      # unprivileged `runner`, through `leg-shell`.
       permissions: {
         contents: "read",
         packages: "read",
       },
       "timeout-minutes": 60,
       defaults: {
-        run: {shell: "setpriv --reuid=runner --regid=runner --init-groups sh -e {0}"},
+        run: {"working-directory": "ci", shell: "leg-shell {0}"},
       },
+      # leg-shell passes only the variables of the names it lists (COSMIC_*
+      # among them) to the container, so the fuzz step sets FUZZ_* from these.
       env: {
-        FUZZ_SEED: "${{ inputs.seed || github.run_id }}",
-        FUZZ_ITERS: "${{ inputs.iters || '10000' }}",
-        FUZZ_SECONDS: "${{ inputs.seconds || '120' }}",
+        # Fail where a worker could not be sandboxed, rather than fuzz
+        # unconfined as this job did in a job container.
+        COSMIC_TEST_SANDBOX: "1",
+        COSMIC_FUZZ_SEED: "${{ inputs.seed || github.run_id }}",
+        COSMIC_FUZZ_ITERS: "${{ inputs.iters || '10000' }}",
+        COSMIC_FUZZ_SECONDS: "${{ inputs.seconds || '120' }}",
       },
       steps: [
-        {
-          name: "create the unprivileged builder",
-          "working-directory": "/",
-          shell: "sh",
-          run: "useradd -m -o -u \"$(stat -c %u \"$GITHUB_WORKSPACE\")\" runner",
-        },
-
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
         },
 
+        # The leg's container, the pinned zig, linux-x86_64's zig build
+        # outputs (restored, never saved here, so vendor/ and core/ are not
+        # compiled cold each week) and the CI driver, which points the
+        # later steps at those caches and at one $XDG_CACHE_HOME
+        # (.github/actions/leg-setup).
         {
-          name: "cache the pinned zig",
-          uses: "actions/cache@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
-          with: {
-            path: "${{ runner.temp }}/cache/cosmic/zig",
-            # v2: installs are named by the pin's sha too (build/zig.tl's
-            # install_name); bump it when that name's shape changes.
-            key: "zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/zig.pin', 'patch/zig-lib/**') }}",
-          },
+          name: "set up the leg",
+          id: "setup",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
         },
 
-        {
-          name: "hand the checkout and restored caches over to the unprivileged builder",
-          "working-directory": "/",
-          shell: "sh",
-          run: "chown -R runner \"$GITHUB_WORKSPACE\" \"$RUNNER_TEMP\"",
-        },
-
-        # One cosmic cache for every step after this: the tree's build
-        # directory (build/paths.tl) and the launcher's cores both lie
-        # under $XDG_CACHE_HOME, so a step without it looks for the
-        # checked core under /github/home/.cache, where the build did
-        # not put it. The bootstrap below puts the driver there too. The
-        # driver action's `zig-cache` input sets it as well, but with
-        # ci.yml's zig-cache seed variables, whose directories this job
-        # does not restore.
-        {
-          name: "name the cosmic cache every later step shares",
-          "working-directory": "/",
-          shell: "sh",
-          run: "echo \"XDG_CACHE_HOME=$RUNNER_TEMP/cache\" >> \"$GITHUB_ENV\"",
-        },
-
-        # A composite action's steps do not take defaults.run's shell: it
-        # is given again, with the user the restored cache goes to first.
-        {
-          name: "bootstrap the pinned CI driver",
-          id: "driver",
-          uses: "./.github/actions/cosmic-driver",
-          with: {
-            shell: "setpriv --reuid=runner --regid=runner --init-groups sh -e {0}",
-            owner: "runner",
-          },
-        },
-
-        # As ci.yml's platform legs: after the driver's bootstrap, the
-        # checkout moves to a path of this commit's own, which the log
-        # names; this job is the leg the path is chosen for.
-        # TODO: drop this and the move back once this job runs in a
-        # container given what spawn's sandbox needs, as ci.yml's Linux
-        # legs do: its workers then see the tree at /tree wherever it is
-        # (build/test_sandbox.tl), where today they run unsandboxed.
-        {
-          name: "move the tree to a path of this commit's own",
-          env: {COSMIC_WORKER: "fuzz"},
-          "working-directory": "ci",
-          run: "cosmic-ci place-tree",
-        },
-
-        # TODO: this compiles vendor/ and core/ cold each week; restoring
-        # ci.yml's zig build cache for the linux-x86_64 leg would save it.
+        # A restore gives each cached file a new inode, which zig reads as
+        # a changed source (ci/zig_restat.tl); the build then uses the
+        # restored project cache in place, as the driver's builds do
+        # (ci/orchestration.tl's `request_for`).
         {
           name: "build and boot the checked core",
-          run: "bin/zig build sanitized",
+          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build sanitized",
         },
 
         {
           name: "fuzz every property on the checked core",
-          "working-directory": "ci",
-          run: "cosmic-ci fuzz",
+          run: "export FUZZ_SEED=\"$COSMIC_FUZZ_SEED\" FUZZ_ITERS=\"$COSMIC_FUZZ_ITERS\" FUZZ_SECONDS=\"$COSMIC_FUZZ_SECONDS\" && cosmic-ci fuzz",
         },
 
         {
           name: "say how far a cancelled run got",
           # The checkout, and the driver it bootstraps, may not have
           # happened.
-          if: "cancelled() && steps.driver.outcome == 'success'",
-          "working-directory": "ci",
+          if: "cancelled() && steps.setup.outcome == 'success'",
           run: "cosmic-ci fuzz-cancelled",
         },
 
@@ -176,23 +117,25 @@
           if: "failure() || cancelled()",
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
-            name: "fuzz-inputs-${{ env.FUZZ_SEED }}",
+            name: "fuzz-inputs-${{ env.COSMIC_FUZZ_SEED }}",
             path: "${{ runner.temp }}/fuzz/*/real/*.input",
             "if-no-files-found": "ignore",
           },
         },
 
-        # As ci.yml's platform legs: the last step puts the tree back
-        # before the checkout's post step reads it. It runs as the other
-        # steps do, not as the container's root: the driver's launcher
-        # refuses a cache leaf another user owns, and the cores the
-        # earlier steps made are the builder's.
         {
-          name: "move the tree back to where it was checked out",
-          if: "always() && steps.driver.outcome == 'success'",
-          "working-directory": "ci",
-          env: {COSMIC_WORKER: "fuzz"},
-          run: "cosmic-ci place-tree --restore",
+          name: "describe the leg's container",
+          if: "failure()",
+          "working-directory": "/",
+          shell: "sh",
+          run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
+        },
+        {
+          name: "remove the leg's container",
+          if: "always()",
+          "working-directory": "/",
+          shell: "sh",
+          run: "docker rm -f cosmic-leg || :",
         },
       ],
     },
