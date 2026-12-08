@@ -1152,27 +1152,30 @@ local function test_maps_id_answers_as_the_namespace_maps_list()
 end
 
 --- `may_map_ids` returns whether this process is root holding
---- CAP_SETGID (6), CAP_SETUID (7) and CAP_SETFCAP (31) in effect, as
---- /proc/self/status says: false with EPERM where it is not; off Linux,
---- ENOSYS.
+--- CAP_SETGID (6) and CAP_SETUID (7) in effect, and, for a child that makes
+--- a namespace, CAP_SETFCAP (31), as /proc/self/status says: false with
+--- EPERM where it is not; off Linux, ENOSYS.
 local function test_may_map_ids_answers_as_the_status_says()
-  local ok, why, errno = process.may_map_ids()
   local names = assert(sys.uname())
-  if names.sysname ~= "Linux" then
-    assert(not ok and errno == sys.ENOSYS, why)
-    return
+  for _, namespace in ipairs({ true, false }) do
+    local ok, why, errno = process.may_map_ids(namespace)
+    if names.sysname ~= "Linux" then
+      assert(not ok and errno == sys.ENOSYS, why)
+    else
+      local status = read_file("/proc/self/status")
+      local effective = assert(status:match("\nUid:%s+%d+%s+(%d+)"), status)
+      local caps = assert(math.tointeger(tonumber(assert(status:match("\nCapEff:%s+(%x+)")):sub(-8), 16)))
+      local root = effective == "0" and (caps >> 6) & 1 == 1 and (caps >> 7) & 1 == 1 and
+        (not namespace or (caps >> 31) & 1 == 1)
+      if root then
+        assert(ok, why)
+      else
+        failed(ok, why, errno)
+        assert(errno == sys.EPERM, why)
+      end
+    end
   end
-  local status = read_file("/proc/self/status")
-  local effective = assert(status:match("\nUid:%s+%d+%s+(%d+)"), status)
-  local caps = assert(math.tointeger(tonumber(assert(status:match("\nCapEff:%s+(%x+)")):sub(-8), 16)))
-  local root = effective == "0" and (caps >> 6) & 1 == 1 and (caps >> 7) & 1 == 1 and
-    (caps >> 31) & 1 == 1
-  if root then
-    assert(ok, why)
-  else
-    failed(ok, why, errno)
-    assert(errno == sys.EPERM, why)
-  end
+  raises(process.may_map_ids, nil)
 end
 
 --- `own_proc` returns whether a sandbox gets a procfs of its own here:

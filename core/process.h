@@ -438,12 +438,13 @@ COSMIC_SYSCALL(restrict_self, 2);
 COSMIC_SYSCALL(maps_id, 1);
 
 /*
- * --- Whether this process may map ids of another user than its own into a user namespace from outside, as `spawn`'s `user` does: its effective user is root, holding CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect. False with EPERM where it may not, and ENOSYS off Linux.
+ * --- Whether this process may run a child as another user than its own: its effective user is root, holding CAP_SETUID and CAP_SETGID in effect, and, where `namespace`, CAP_SETFCAP too, which mapping the user into a user namespace from outside takes, as `spawn`'s `user` does for a child that makes one. A child that makes none gives root up directly (`spawn`'s `credentials`), which asks only the first two. False with EPERM where it may not, and ENOSYS off Linux.
+ * ---@param namespace boolean whether the child makes a user namespace its user is mapped into
  * ---@return boolean ok false on failure
  * ---@return string error what went wrong, when ok is false
  * ---@return integer errno the error number, when ok is false
  */
-COSMIC_SYSCALL(may_map_ids, 0);
+COSMIC_SYSCALL(may_map_ids, 1);
 
 /*
  * --- Whether a sandbox gets a procfs of its own pid namespace here (`spawn`'s `unveil`), tested by starting a child that mounts one as a sandbox does, in user, mount and pid namespaces of its own: false with the errno that refused it where it would get the host's /proc instead -- EPERM where a user namespace may not mount a procfs, as where a container's runtime masks parts of /proc, or where no user namespace is to be had; EINVAL from a kernel before 5.8; ECHILD where that child was ended by a signal -- and ENOSYS off Linux.

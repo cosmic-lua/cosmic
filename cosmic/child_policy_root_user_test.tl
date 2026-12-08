@@ -304,6 +304,7 @@ local function test_a_root_caller_s_closed_grant_fails_naming_it_without_isolate
       { path = dir, letters = letters } } }, at.work)
     assert(why:find("^child: start: sandbox: grant ") and why:find(dir, 1, true), why)
     assert(why:find("isolate \"file\"", 1, true) and why:find("owned by user", 1, true), why)
+    assert(why:find("a user other than root", 1, true), why)
   end
 end
 
@@ -333,6 +334,7 @@ local function test_a_root_caller_s_directory_above_a_grant_it_cannot_search_fai
     { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" },
     { path = shut .. "/in", letters = "r" } } }, at.work)
   assert(why:find(shut, 1, true) and why:find("search", 1, true), why)
+  assert(why:find("a user other than root", 1, true), why)
   -- Under isolate file the root holds the grant without walking to it.
   local ran = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = {
     { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" },

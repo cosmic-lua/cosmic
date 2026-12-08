@@ -428,7 +428,7 @@ end
 --- holding CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect
 --- (core/process.h's `may_map_ids`).
 function confine.may_map_ids(): boolean
-  local ok, _, _ = may_map_ids()
+  local ok, _, _ = may_map_ids(true)
   return ok
 end
 
