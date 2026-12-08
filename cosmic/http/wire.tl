@@ -136,6 +136,14 @@ local record wire
     value: string
   end
 
+  --- A header line to write.
+  record Line
+    --- A token, written in the case given.
+    name: string
+    --- One line's value, or a list that writes one line per element.
+    value: string | {string}
+  end
+
   --- A chunked body's size line read.
   record ChunkSize
     --- The chunk's size, 0 for the last chunk's.
@@ -675,14 +683,68 @@ function wire.body(input: wire.Input, head: wire.Head, on_first_read?: function(
   return r
 end
 
---- True, or nil and why the server cannot send `headers` as given: a
---- line [`Fields.sendable`] refuses, or a header the server writes itself.
-local function headers_trouble(headers: {string: string | {string}}): (true) | (nil, Failure)
-  for name, value in pairs(headers) do
-    local fine, why = Fields.sendable(name, value)
+--- `headers` as lines to write, in name order, leaving out one whose
+--- lowercased name is `skip`.
+function wire.lines(headers?: {string: string | {string}}, skip?: string): {wire.Line}
+  local given = headers or {}
+  local names: mut {string} = {}
+  for name in pairs(given) do
+    if name:lower() ~= skip then names[#names + 1] = name end
+  end
+  table.sort(names)
+  local out: mut {wire.Line} = {}
+  for _, name in ipairs(names) do
+    out[#out + 1] = { name = name, value = assert(given[name]) }
+  end
+  return out
+end
+
+--- True, or nil and a Failure that says why one of `lines` cannot be
+--- written: a name that is no token or a value that holds a control
+--- byte, as [`Fields.sendable`] says.
+function wire.lines_trouble(lines: {wire.Line}): (true) | (nil, Failure)
+  for _, line in ipairs(lines) do
+    local fine, why = Fields.sendable(line.name, line.value)
     if not fine then return nil, Failure.new(why) end
-    if OWNED[name:lower()] == true then
-      return nil, Failure.new(("header %s: the server writes it itself"):format(name))
+  end
+  return true
+end
+
+--- Appends `lines`, which [`wire.lines_trouble`] passed, to `out` as
+--- "name: value" text, one per value of a list.
+function wire.write_lines(out: mut {string}, lines: {wire.Line})
+  for _, line in ipairs(lines) do
+    local value = line.value
+    if value is string then
+      out[#out + 1] = line.name .. ": " .. value
+    else
+      for _, entry in ipairs(value) do
+        out[#out + 1] = line.name .. ": " .. entry
+      end
+    end
+  end
+end
+
+--- The size a Content-Length value to write names, the rule its reader
+--- holds to: nil for a list, for no digits, or for a size past 18 of
+--- them.
+function wire.length_of(value: string | {string}): integer?
+  if not value is string then return nil end
+  local size = decimal(value)
+  if size == math.maxinteger then return nil end
+  return size
+end
+
+--- True, or nil and why the server cannot send `headers` as given: a
+--- line [`wire.lines_trouble`] refuses, or a header the server writes
+--- itself.
+local function headers_trouble(headers: {string: string | {string}}): (true) | (nil, Failure)
+  local lines = wire.lines(headers)
+  local fine, why = wire.lines_trouble(lines)
+  if not fine then return nil, why end
+  for _, line in ipairs(lines) do
+    if OWNED[line.name:lower()] == true then
+      return nil, Failure.new(("header %s: the server writes it itself"):format(line.name))
     end
   end
   return true
@@ -800,23 +862,11 @@ local function head_text(reply: wire.Reply, length: integer?, chunked: boolean,
     ("HTTP/1.1 %d %s"):format(reply.status, wire.reason(reply.status)),
     "Date: " .. reply.date,
   }
-  local names: mut {string} = {}
-  local headers = reply.headers or {}
-  for name in pairs(headers) do
-    if name:lower() ~= "content-length" then names[#names + 1] = name end
+  wire.write_lines(lines, wire.lines(reply.headers, "content-length"))
+  if length ~= nil then
+    local line = "Content-Length: " .. tostring(length)
+    lines[#lines + 1] = line
   end
-  table.sort(names)
-  for _, name in ipairs(names) do
-    local value = headers[name]
-    if value is string then
-      lines[#lines + 1] = name .. ": " .. value
-    elseif value ~= nil then
-      for _, entry in ipairs(value) do
-        lines[#lines + 1] = name .. ": " .. entry
-      end
-    end
-  end
-  if length ~= nil then lines[#lines + 1] = "Content-Length: " .. tostring(length) end
   if chunked then lines[#lines + 1] = "Transfer-Encoding: chunked" end
   if close then lines[#lines + 1] = "Connection: close" end
   return table.concat(lines, "\r\n") .. "\r\n\r\n"

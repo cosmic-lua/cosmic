@@ -28,6 +28,23 @@ local function refusal(text: string, limits?: wire.Limits): integer
   return got.status
 end
 
+--- One header-line writer: headers in name order, a skipped name left
+--- out in any case, a list as one line per element, and lines checked.
+local function test_header_lines_are_ordered_checked_and_written()
+  local lines = wire.lines({ b = "2", ["Set-Cookie"] = { "x=1", "y=2" }, ["CONTENT-LENGTH"] = "9", a = "1" },
+    "content-length")
+  local out: mut {string} = {}
+  wire.write_lines(out, lines)
+  assert(table.concat(out, "|") == "Set-Cookie: x=1|Set-Cookie: y=2|a: 1|b: 2", table.concat(out, "|"))
+  assert(wire.lines_trouble(lines))
+  local fine, why = wire.lines_trouble({ { name = "a", value = "1" }, { name = "b c", value = "2" } })
+  assert(fine == nil and tostring(why):find("its name is no token", 1, true) ~= nil, tostring(why))
+  fine, why = wire.lines_trouble({ { name = "a", value = { "ok", "1\r\n2" } } })
+  assert(fine == nil and tostring(why):find("control byte", 1, true) ~= nil, tostring(why))
+  assert(wire.length_of("007") == 7 and wire.length_of(("0"):rep(30) .. "1") == 1)
+  assert(wire.length_of(("9"):rep(19)) == nil and wire.length_of("x") == nil and wire.length_of({ "1" }) == nil)
+end
+
 local function test_the_three_target_forms_are_read()
   local origin = assert(read("GET /a/b%20c?x=1&y HTTP/1.1\r\nHost: h\r\n\r\n").head)
   assert(origin.path == "/a/b%20c" and origin.query == "x=1&y", origin.path)
