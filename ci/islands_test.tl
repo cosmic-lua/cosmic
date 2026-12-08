@@ -2,6 +2,7 @@
 --- running driver's Teal refuses, and refuses a list that is stale or a run of the pinned binary nothing names.
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Islands = require("ci.islands")
 local Test = require("cosmic.test")
 
@@ -166,4 +167,20 @@ local function test_the_command_fails_for_a_refused_script_a_stale_entry_and_a_m
   assert(Islands.verdict(root) == 1)
   assert(Fs.remove(root .. "/ci/islands.txt"))
   assert(Islands.verdict(root) == 2)
+end
+
+--- A binary whose sha256 is not the pin's is named as not the pinned release, with how to fetch it; the pinned one,
+--- a pin with no digest, and a binary that cannot be read say nothing.
+local function test_a_driver_that_is_not_the_pinned_release_is_named(tmp: string)
+  local binary = tmp .. "/cosmic"
+  assert(Fs.write(binary, "stale bytes"))
+  local digest = "0b1d6b5f7c8a1f3d2e4a5b6c7d8e9f00112233445566778899aabbccddeeff00"
+  local pin = "d1ed75d8\nhttps://example.test/cosmic\n" .. digest .. "\n"
+  local said = Islands.unpinned(binary, pin)
+  assert(said:find("is not the pinned release (sha256 0b1d6b5f7c8a)", 1, true) ~= nil, said)
+  assert(said:find("bin/cosmic-bootstrap", 1, true) ~= nil, said)
+  local own = "d1ed75d8\nurl\n" .. Hash.hex_sha256("stale bytes") .. "\n"
+  assert(Islands.unpinned(binary, own) == "")
+  assert(Islands.unpinned(binary, "d1ed75d8\nurl\n") == "")
+  assert(Islands.unpinned(tmp .. "/missing", pin) == "")
 end
