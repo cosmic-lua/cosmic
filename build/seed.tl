@@ -24,6 +24,7 @@ local AnalysisSchema = require("build.analysis_schema")
 local CompileGrammar = require("build.compile_grammar")
 local Driver = require("build.driver")
 local Fs = require("cosmic.fs")
+local withheld = require("build.withheld")
 
 local record Seed
   --- The Lua of a module and the file it was written from.
@@ -68,9 +69,6 @@ function Seed.compile(sources: {CompileGrammar.Source}): {CompileGrammar.Compile
 end
 
 function Seed.program(root: string, declared: {string: string}): Seed.Program
-  -- TODO: give the build the globals adjustment of [`build.tree_program`]'s `globals` (the names the runtime withholds taken
-  -- away, `_G` added) once build/withheld.tl, which it reads, is in the seed list (build/seed.txt): the build here declares every name of
-  -- the standard library's declarations, so a use of a withheld one is not reported. The Lua is the same either way.
   local prelude, stdlib = declaration(root, PRELUDE), declaration(root, STDLIB)
   -- The two files of the globals must say they are the language's, as a tree's build holds them to ([`Driver.naming`]); every
   -- module the seed is asked for is then refused, as a seed that cannot trust its globals types nothing. The seed reads the
@@ -84,7 +82,9 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     end
   end
   local build = Driver.new({
-    globals = { prelude, stdlib }, adjust = nil, external = {}, types = false,
+    globals = { prelude, stdlib }, external = {}, types = false,
+    -- The globals adjustment of a build of the tree, so that the seed refuses a use of a withheld name as that does.
+    adjust = withheld.adjust,
   })
   --- The source of each module asked for, and the names the tree has none of, so that a file is read once.
   local sources: mut {string: Driver.Source} = {}

@@ -71,7 +71,7 @@ local record compile_grammar
   --- of the `cosmic.*` modules, as [`build.pipeline`] makes them for a standalone run.
   record Standalone
     globals: {Driver.Source}
-    adjust: function(globals: {string: Scopes.Global})
+    adjust: function(globals: mut {string: Scopes.Global})
     --- The names of the language's own modules ([`Driver.Options.library`]).
     library: {string: boolean}
     standard: Driver.Provider
