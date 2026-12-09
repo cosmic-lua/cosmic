@@ -87,6 +87,7 @@ local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
 local Attachment = require("cosmic.agent.attachment")
 local Worker = require("cosmic.agent.worker")
+local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
@@ -726,6 +727,12 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
 end
 
 --- What the next request of `s` is made from: its conversation up to `upto` messages (all where nil), and `stream`.
+--- The key that names `s`, kept somewhere, to a provider: a hash of its directory and id, which says neither, and
+--- differs between the sessions of two directories (and so mostly of two machines) that have the same id.
+local function session_key(s: Agent.Session): string
+  return Hash.hex_sha256("cosmic agent session\0" .. s.cwd .. "\0" .. tostring(s.id or 0)):sub(1, 32)
+end
+
 local function input_of(s: Agent.Session, upto?: integer): Provider.Input
   local sent: mut {Json.Value} = {}
   for i, m in ipairs(s.messages) do
@@ -734,7 +741,8 @@ local function input_of(s: Agent.Session, upto?: integer): Provider.Input
   end
   return { model = s.model, effort = s.effort, system = s.system, where = s.where,
     tools = Tools.definitions(s.tools, s.commands), messages = sent, max_tokens = (if upto ~= nil then 0 else MAX_TOKENS end),
-    stream = upto == nil, last_reply = s.last_reply }
+    stream = upto == nil, last_reply = s.last_reply,
+    session = if s.id ~= nil then session_key(s) else nil end }
 end
 
 local function headers(s: Agent.Session): {string: string}?, string
@@ -878,11 +886,14 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer): {
   local text, why = Json.encode(body)
   if text == nil then return failed(tostring(why)) end
   -- The body less what is kept elsewhere: the messages, the system
-  -- prompt, and the diagnostics, which name the reply before (its row's).
+  -- prompt, the diagnostics, which name the reply before (its row's), and the session's routing key, so the sessions
+  -- of one shape share its row.
   local whole, _ = Json.to_object(body)
   local rest: mut {string: Json.Value} = {}
   for k, v in pairs(whole or {}) do
-    if k ~= "messages" and k ~= "system" and k ~= "diagnostics" then rest[k] = v end
+    if k ~= "messages" and k ~= "system" and k ~= "diagnostics" and k ~= "session_id" then
+      rest[k] = v
+    end
   end
   local shape, _ = Json.encode(rest)
   r.shape = shape or "{}"
