@@ -49,6 +49,9 @@ local record Provider
     stream: boolean
     --- The id of the last reply, for a provider that diagnoses its cache; nil for none, "" to ask for it again.
     last_reply?: string
+    --- What names the conversation, the same for each of its requests, for a provider that routes a conversation
+    --- to the server that holds its cache (OpenRouter; the Messages API needs none); nil for a session kept nowhere.
+    session?: string
   end
 
   --- The provider's name, as `--provider` says it.

@@ -22,7 +22,11 @@
 --- request's reasoning effort (xhigh and max as high). There is no
 --- server-side compaction, so a conversation that outgrows the model's
 --- context fails with the provider's own words, and there is no cache
---- warming: the provider's cache is its own.
+--- warming. The cache is the provider's: OpenAI's, DeepSeek's and the
+--- like cache on their own, and Anthropic's and Google's Gemini models cache
+--- what is marked, so the system prompt is marked for them. Each request
+--- names its session (`session_id`), so OpenRouter sends a conversation
+--- to the server that holds its cache.
 
 local Auth = require("cosmic.agent.auth")
 local Failure = require("cosmic.failure")
@@ -100,8 +104,8 @@ end
 local function chat_messages(input: Provider.Input): {Json.Value}
   local out: mut {Json.Value} = {}
   if input.system ~= "" or input.where ~= "" then
-    if input.model:sub(1, 10) == "anthropic/" then
-      -- Anthropic's models cache what is marked, through OpenRouter too.
+    if input.model:sub(1, 10) == "anthropic/" or input.model:sub(1, 14) == "google/gemini-" then
+      -- Anthropic's and Google's Gemini models cache what is marked, through OpenRouter too.
       local blocks: mut {Json.Value} = {}
       if input.system ~= "" then
         blocks[#blocks + 1] = { type = "text", text = input.system, cache_control = { type = "ephemeral" } }
@@ -219,6 +223,9 @@ local function body(input: Provider.Input): {string: Json.Value}
     usage = { include = true },
   }
   if input.stream then out["stream_options"] = { include_usage = true } end
+  -- The same key for each request of a conversation keeps it on the server that holds its cache.
+  local session = input.session
+  if session ~= nil then out["session_id"] = session end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
   return out

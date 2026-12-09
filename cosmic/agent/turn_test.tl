@@ -4,6 +4,7 @@
 local Agent = require("cosmic.agent")
 local agent_fixture = require("build.agent_fixture")
 local Json = require("cosmic.json")
+local type Provider = require("cosmic.agent.provider")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
@@ -178,4 +179,26 @@ local function test_a_broken_call_beside_a_whole_one_and_again_and_again()
     { content = { cut }, stop_reason = "max_tokens" }, text_reply("never") })
   local ok, why = again:prompt("go")
   assert(not ok and why:find("3 replies in a row", 1, true) ~= nil and why:find("max_tokens", 1, true) ~= nil, why)
+end
+
+local function test_each_request_names_its_session_alike_and_says_nothing_of_it()
+  local Anthropic = require("cosmic.agent.anthropic")
+  local keys: mut {string} = {}
+  local s, _, db = kept({ { content = { say_call("t1", "one") }, stop_reason = "tool_use" }, text_reply("ok") })
+  s.provider = { ...Anthropic.provider, body = function(input: Provider.Input): {string: Json.Value}
+    keys[#keys + 1] = input.session or ""
+    local body: mut {string: Json.Value} = {}
+    for k, v in pairs(Anthropic.provider.body(input)) do
+      body[k] = v
+    end
+    body["session_id"] = input.session!
+    return body
+  end }
+  assert(s:prompt("go"))
+  assert(#keys == 2 and keys[1] == keys[2] and #keys[1] == 32, table.concat(keys, ","))
+  -- The key is no part of the request's kept shape, which sessions share.
+  local rows = assert(db:rows("SELECT body FROM shapes"))
+  for _, row in ipairs(rows) do
+    assert(not row:text(1):find("session_id", 1, true), row:text(1))
+  end
 end

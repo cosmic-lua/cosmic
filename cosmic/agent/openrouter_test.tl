@@ -197,3 +197,17 @@ local function test_reasoning_pieces_of_other_types_stay_apart()
   assert(details == '[{"index":0,"summary":"in short","type":"reasoning.summary"},' ..
       '{"data":"QUJD","index":0,"type":"reasoning.encrypted"},{"type":"reasoning.text"}]', details)
 end
+
+local function test_a_session_is_named_and_googles_models_are_marked_for_the_cache()
+  local input: Provider.Input = { model = "google/gemini-2.5-flash", effort = "low", system = "sys", where = "here",
+    tools = Json.array({}), messages = {}, max_tokens = 5, stream = true, session = "cosmic-agent-7" }
+  local text = assert(Json.encode(OpenRouter.provider.body(input)))
+  assert(has(text, '"session_id":"cosmic-agent-7"') and has(text, '"cache_control":{"type":"ephemeral"}'), text)
+  -- Another maker caches on its own: no mark, and no session where none is kept.
+  local plain = assert(Json.encode(OpenRouter.provider.body({ model = "openai/gpt-5", effort = "low", system = "sys",
+    where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
+  assert(not has(plain, "cache_control") and not has(plain, "session_id"), plain)
+  local gemma = assert(Json.encode(OpenRouter.provider.body({ model = "google/gemma-3-27b-it", effort = "low",
+    system = "sys", where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
+  assert(not has(gemma, "cache_control"), gemma)
+end
