@@ -169,7 +169,9 @@ local record rules
   --- [`Sandbox.intersect`] joins them as a union does.
   record Setup
     --- The variables set, by name. With `env` grants, the program's whole
-    --- environment; a name in both is set.
+    --- environment, plus PWD on macOS; a name in both is set. On macOS a
+    --- start sets PWD to the program's directory where neither names it, so
+    --- a shell finds the directory the profile lets it stat but not read.
     set_env?: {string:string}
     --- What a decoded, encoded policy holds in place of `set_env`'s
     --- values: for each name, the SHA-256 of its value in lowercase

@@ -3348,12 +3348,6 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     if widened == nil then return nil, tostring(widen_trouble) end
     merged = widened
   end
-  -- TODO: decide whether the profile should let a program getcwd in a
-  -- directory it grants nothing of: on the macOS leg a shell (bash as
-  -- /bin/sh) started in one prints "shell-init: error retrieving current
-  -- directory: getcwd: cannot access parent directories" and goes on, as
-  -- Linux's Landlock start never does. Until then a start whose output is
-  -- compared (test/terminal) gives the program the root as its `cwd`.
   local options, resolve_trouble = Seatbelt.resolve(policy, opts.cwd, core, sealed, terminal)
   if options == nil then return nil, "sandbox: " .. tostring(resolve_trouble) end
   options.serves_relay = serves_relay
@@ -3378,6 +3372,19 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local missing = ungranted(files, Rules.paths(merged), opts.cwd)
   if missing ~= "" then return nil, "sandbox: " .. missing end
   local env = given_env(merged)
+  -- The profile lets a program stat its directory but not read it, which getcwd(3) needs where nothing grants it:
+  -- a shell (bash as /bin/sh) started there prints "shell-init: error retrieving current directory". A shell takes
+  -- PWD in its place once a stat shows it names that directory, so the start sets it where the policy names no PWD
+  -- (by `env` or `set_env`): PWD alone, no grant to list the directory. getcwd(3) in another program still fails
+  -- there. The program learns its directory's real path, which it could stat its way to anyway.
+  local names_pwd = (setup_of(merged).set_env or {})["PWD"] ~= nil
+  for _, name in ipairs(Rules.env(merged)) do
+    if name == "PWD" then names_pwd = true end
+  end
+  if not names_pwd then
+    local here, _ = sys.realpath(opts.cwd or ".")
+    if here ~= nil then env["PWD"] = here end
+  end
   local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then

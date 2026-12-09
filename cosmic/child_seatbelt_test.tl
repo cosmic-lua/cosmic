@@ -250,6 +250,21 @@ local function test_the_environment_the_policy_gives_is_the_whole_environment(tm
   expect(result.ok and result.stdout == "[kept][][]\n", result)
 end
 
+--- A shell started in a directory the policy grants nothing of finds it by PWD, which the start sets: no
+--- "shell-init: error retrieving current directory". A PWD the policy sets is not replaced.
+local function test_a_shell_in_an_ungranted_directory_finds_it_by_pwd(tmp: string)
+  SeatbeltFixture.macos_only()
+  assert(Fs.mkdirs(tmp .. "/here"))
+  local here = assert(sys.realpath(tmp .. "/here"))
+  local result, why = Child.run({ SH, "-c", "pwd; echo \"[$PWD]\"" }, { policy = { grants = { { profile = "system" } } },
+    cwd = tmp .. "/here", stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(30) })
+  local ran = assert(result, why)
+  expect(ran.ok and ran.stdout == here .. "\n[" .. here .. "]\n" and (ran.stderr or "") == "", ran)
+  -- A PWD the policy sets is its own.
+  local named = run({ SH, "-c", "echo \"[$PWD]\"" }, { grants = { { profile = "system" } }, setup = { set_env = { PWD = "/" } } })
+  expect(named.ok and (named.stdout or ""):find("[/]", 1, true) ~= nil, named)
+end
+
 local function test_the_limits_the_profile_carries_are_the_childs(tmp: string)
   SeatbeltFixture.macos_only()
   local granted = files(tmp)
