@@ -4,10 +4,9 @@
 --- this module requires `checked`.
 
 local Codec = require("cosmic.codec")
-local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
-local Hash = require("cosmic.hash")
+local GitFixture = require("build.git_fixture")
 local Test = require("cosmic.test")
 local testing = require("cosmic.internal.testing")
 
@@ -15,23 +14,8 @@ Test.policy{ requires = { "checked" } }
 
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
-local function loose(root: string, kind: string, data: string): string
-  local whole = kind .. " " .. tostring(#data) .. "\0" .. data
-  local oid = Codec.hex(Hash.digest("unsafe-sha1", whole))
-  assert(Fs.mkdirs(root .. "/.git/objects/" .. oid:sub(1, 2)))
-  assert(Fs.write(root .. "/.git/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", whole))))
-  return oid
-end
-
-local function loose_commit(root: string, entries: {{string}}, parent?: string): string
-  local parts: mut {string} = {}
-  for _, e in ipairs(entries) do
-    parts[#parts + 1] = e[1]! .. " " .. e[2]! .. "\0" .. Codec.unhex(e[3]!)!
-  end
-  local tree = loose(root, "tree", table.concat(parts))
-  local parents = if parent ~= nil then "parent " .. parent .. "\n" else "" end
-  return loose(root, "commit", "tree " .. tree .. "\n" .. parents .. "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
-end
+local loose = GitFixture.loose
+local loose_commit = GitFixture.loose_commit
 
 --- The worktree holds the files of `oid` and nothing else, status clean.
 local function matches(repo: Git.Repo, root: string, oid: string)
