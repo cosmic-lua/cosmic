@@ -162,7 +162,7 @@ end
 --- linear piece's large run passed `GIVE_UP_NS` once at 80x, which alone ended its attempts.
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
-      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* " }) do
+      "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* ", "[`", "[a `", "![![", "[`x``x```x````x`````x" }) do
     local seen = {}
     local ok = false
     for _ = 1, ATTEMPTS do
@@ -180,6 +180,27 @@ local function test_pathological_input_is_linear()
   -- Many nested pairs at once: tags are joined once, not rebuilt per pair.
   local n = 60000
   assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)
+end
+
+--- The CommonMark forms the dialect once read otherwise: emphasis that
+--- closes out of order, a code span that holds the `]` of a link's text,
+--- a tab after a list marker, and an image in a link's text.
+local function test_commonmark_gaps()
+  assert(render("*a **b* c**") == "<p><em>a <em><em>b</em> c</em></em></p>\n")
+  assert(render("**a *b** c*") == "<p><em><em>a <em>b</em></em> c</em></p>\n")
+  assert(render("[a `b](c)` d") == "<p>[a <code>b](c)</code> d</p>\n")
+  assert(render("[`a`](b)") == '<p><a href="b" rel="noopener noreferrer"><code>a</code></a></p>\n')
+  assert(render("[a ``b](c) d") == '<p><a href="c" rel="noopener noreferrer">a ``b</a> d</p>\n')
+  assert(render("-\tfoo") == "<ul>\n<li>foo</li>\n</ul>\n")
+  assert(render("1.\tfoo\n\n\tbar") == "<ol>\n<li><p>foo</p>\n<p>bar</p></li>\n</ol>\n")
+  assert(render("[a ![b](c) d](e)") == '<p><a href="e" rel="noopener noreferrer">a b d</a></p>\n')
+  assert(render("![a ![b](c) d](e)") == '<p><a href="e" rel="noopener noreferrer">a b d</a></p>\n')
+  assert(render("[a \\`b](c)`") == '<p><a href="c" rel="noopener noreferrer">a `b</a>`</p>\n')
+  -- A span closing past what is read of a label gives up the link.
+  has(render("[a `b](u) " .. ("x"):rep(2100) .. "`"), "<p>[a <code>b](u) xxx")
+  -- Images nested in a link's text past 16 deep stay text, so each level is read once.
+  local deep = ("!["):rep(40) .. "x" .. ("](u)"):rep(40)
+  has(render("[" .. deep .. "](v)"), "![x](u)")
 end
 
 local function test_list_from_zero()
