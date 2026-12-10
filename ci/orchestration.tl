@@ -125,7 +125,9 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 --- Nothing holds a macOS worker to its declaration, but a Linux leg's
 --- sandbox holds the same test under the same declaration and closure,
 --- so a declaration that lies fails there before it merges. Only what
---- reads something only on macOS is the gap (build/test_key.tl's `prepare`).
+--- reads something only on macOS is the gap (build/test_key.tl's
+--- `prepare`), which the darwin suite covers for the modules
+--- ci/darwin-tests.txt lists ([`darwin_words`]).
 ---
 --- The run's event (COSMIC_CI_EVENT) is in `standing_events`: a push,
 --- main's as much as another branch's, a pull request's, or the merge queue's. Each
@@ -1664,10 +1666,11 @@ end
 --- native suite's ([`test_words`]), and `modules`, the darwin list's
 --- ([`darwin_modules`]): `--all` over those modules where the native
 --- suite stands on verdicts, so none of them stands on one, with its
---- `--bail` where it has one. A verdict
---- keyed by declarations stands on macOS for the key a Linux leg
---- reached, whose run never took the macOS branch its code has. Nil on
---- a run of every test already (the scheduled run, the backstop).
+--- `--bail` where it has one. A macOS verdict keyed by declarations
+--- keeps standing after an input changes that only the macOS branch
+--- reads and no declaration names: the leg's workers are unsandboxed,
+--- and a Linux leg's sandbox never takes that branch. Nil on a run of every test already (the scheduled
+--- run, the backstop).
 function Orchestration.darwin_words(words: {string}, modules: {string}): {string}?
   if #modules == 0 then return nil end
   for _, word in ipairs(words) do

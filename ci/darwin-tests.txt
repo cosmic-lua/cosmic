@@ -1,11 +1,13 @@
 # The test modules whose code under test takes a path only macOS takes,
 # one a line from the checkout's root. On the macOS leg's gating runs,
 # which stand on verdicts keyed by what each test declares, these run
-# every time all the same (ci/orchestration.tl's `darwin_words`):
-# a Linux leg's verdict stands for the same key on macOS, but it never
-# ran their macOS branch. The scheduled run's `--all` is the backstop
-# for every other test. build/ci_tree_test.tl holds each line
-# to a test module of the tree.
+# every time all the same (ci/orchestration.tl's `darwin_words`): the
+# macOS leg's workers are unsandboxed (`stands` there says why that is a
+# gap), and a Linux leg's sandbox never takes their macOS branch, so a
+# macOS verdict would keep standing after an input only that branch
+# reads, and no declaration names, changed. The scheduled run's `--all`
+# is the backstop for every other test. build/ci_tree_test.tl holds each
+# line to a test module of the tree.
 #
 # The core's platform-conditional C: the checked suite runs on
 # linux-x86_64 alone, so the macOS leg also runs these on its checked
