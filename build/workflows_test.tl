@@ -93,26 +93,17 @@ local record Action
   outputs?: {string: {string: string}}
   runs: Runs
 end
+--- A trigger's filters, read from a trigger that holds more (`inputs`, `workflows`, `types`, `branches-ignore`).
 local BRANCHES <const> = Shape.record_of("Branches")
-local WORKFLOW <const> = Shape.record_of("Workflow")
-local ACTION <const> = Shape.record_of("Action")
-local STEP <const> = Shape.record_of("Step")
+local WORKFLOW <const> = Shape.record_of("Workflow"):strict()
+local ACTION <const> = Shape.record_of("Action"):strict()
+local STEP <const> = Shape.record_of("Step"):strict()
 
 --- The `typed` record `text` holds, read once; a file of another shape, or
---- with a key no record names, fails, naming `path`.
-
--- TODO: ask the shape for a strict record, and drop the re-encoding below,
--- once [`Shape.record_of`] has a strict form (cosmic/shape.tl carries the TODO).
+--- with a key no record names (each shape above is strict), fails, naming `path`.
 local function read_as<T>(typed: Shape.Typed<T>, path: string, text: string): T
-  local raw, raw_trouble = Json.decode(text, READ)
-  assert(raw ~= nil, raw_trouble)
-  local record, err = typed:into(raw)
+  local record, err = typed:decode_into(text, READ)
   assert(record, path .. ": " .. tostring(err))
-  local kept, given = assert(Json.encode_any(record)), assert(Json.encode_any(raw))
-  local at = 1
-  while kept:byte(at) == given:byte(at) and at <= #given do at = at + 1 end
-  assert(kept == given, path .. ": a key no record names, or a number it writes otherwise, near " ..
-      given:sub(math.max(at - 40, 1), at + 40))
   return record
 end
 
@@ -170,6 +161,19 @@ local function test_an_app_token_names_its_permissions()
     end
   end
   assert(seen > 0, "no create-github-app-token step found")
+end
+
+--- A key no record names fails the file, in any record (a value typed
+--- `any`, as `with` and `on` are, is not looked into), naming where: a
+--- misspelled key (`timeout-minute`) would otherwise be dropped, and GitHub
+--- fails the run or ignores it.
+local function test_a_key_no_record_names_fails_the_file()
+  local ok, err = pcall(read_as, WORKFLOW, "w.yml",
+    '{ name: "w", on: { push: {} }, jobs: { j: { steps: [{ run: "true", "timeout-minute": 5 }] } } }')
+  assert(not ok and tostring(err):find("w.yml: ", 1, true) ~= nil and
+      tostring(err):find("timeout-minute", 1, true) ~= nil, tostring(err))
+  local _ = read_as(WORKFLOW, "w.yml",
+    '{ name: "w", on: { push: {} }, jobs: { j: { steps: [{ run: "true", "timeout-minutes": 5 }] } } }')
 end
 
 local function test_flow_workflows_keep_to_the_shared_subset()
