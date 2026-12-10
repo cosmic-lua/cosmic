@@ -229,6 +229,13 @@ local function test_push_refuses_before_sending(tmp: string)
   refused(got, why, "the repository has no remote origin to push to")
   got, why = AgentGithub.push(forge, scratch(tmp .. "/c", "https://gitlab.com/a/b"), "agent/x")
   refused(got, why, "not a github.com repository URL")
+  -- A pushInsteadOf that sends the push to another repository than the one fetched.
+  local forked = scratch(tmp .. "/d", ORIGIN)
+  local config = assert(Fs.read(forked.commondir .. "/config"))
+  assert(Fs.write(forked.commondir .. "/config", config .. "[url \"https://github.com/fork/\"]\n\tpushInsteadOf = " ..
+      ORIGIN:match("^(https://github.com/[^/]+/)")! .. "\n"))
+  got, why = AgentGithub.push(forge, assert(Git.open(forked.worktree)), "agent/x")
+  refused(got, why, "but fetches from elsewhere")
   assert(Fs.mkdirs(repo.commondir .. "/refs/remotes/origin"))
   assert(Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/agent/main\n"))
   got, why = AgentGithub.push(forge, repo, "agent/main")

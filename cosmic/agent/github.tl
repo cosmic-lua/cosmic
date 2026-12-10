@@ -192,10 +192,21 @@ local function refused_branch(forge: AgentGithub.Forge, name: string): string?
 end
 
 --- The origin of `repo`, as GitHub names it.
+--- The repository it pushes to must be the one it fetches from, whose
+--- default branch the clone recorded.
 local function origin(repo: Git.Repo): (Github.Repository) | (nil, Failure)
   local url = repo:remote_url("origin")
   if url == nil then return refuse("the repository has no remote origin to push to") end
-  return Github.repository(url)
+  local pushed, ptrouble = Github.repository(url)
+  if pushed == nil then return nil, ptrouble end
+  local fetch_url = repo:fetch_url("origin")
+  if fetch_url ~= nil then
+    local fetched, _ = Github.repository(fetch_url)
+    if fetched == nil or fetched.url ~= pushed.url then
+      return refuse("origin pushes to " .. pushed.url .. " but fetches from elsewhere; push only to the repository it fetches")
+    end
+  end
+  return pushed
 end
 
 --- The origin's default branch, as the clone recorded it: `main` for `refs/remotes/origin/HEAD` naming

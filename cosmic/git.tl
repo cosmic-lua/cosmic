@@ -330,9 +330,16 @@ local record Git
     --- detached HEAD) to the new commit, and writes its reflogs.
     --- Returns the new commit's oid.
     commit: function(Repo, opts: CommitOptions): (string) | (nil, Failure)
-    --- The URL of the remote `name` (`origin`) to push to: its
-    --- `pushurl`, else its `url`; nil when the config has neither.
+    --- The URL of the remote `name` (`origin`) to push to: its last
+    --- `pushurl`, else its first `url`; nil when the config has neither. As git
+    --- rewrites it: the longest `url.<base>.pushInsteadOf` that starts a
+    --- `url` puts `<base>` in its place, else the longest
+    --- `url.<base>.insteadOf` does; a `pushurl` takes `insteadOf` alone.
     remote_url: function(Repo, name: string): string?
+    --- The URL of the remote `name` to fetch from: its first `url`, rewritten by
+    --- the longest `url.<base>.insteadOf` that starts it; nil when the
+    --- config has none.
+    fetch_url: function(Repo, name: string): string?
     --- A pack (version 2, no deltas) of the objects the commits `tips`
     --- (each as `rev` reads it) reach and the commits `haves` do not,
     --- with how many objects it holds. Each have must be a commit or
@@ -832,6 +839,37 @@ local function config_get(c: Config, name: string): string?
   local list = c[name]
   if list == nil then return nil end
   return list[#list]
+end
+
+--- `url` as git rewrites it by `url.<base>.<key>` (`insteadof` or
+--- `pushinsteadof`): the longest value that starts it (an empty one
+--- starts every URL) is put back as its `<base>`; `url` as it is where
+--- none does. Of two bases with values of one length, the smaller wins:
+--- the config keeps no order across sections, which git would take.
+local function rewrite_url(c: Config, url: string, key: string): string
+  local best: string? = nil
+  local best_base = ""
+  local suffix = "." .. key
+  for name, values in pairs(c) do
+    if name:sub(1, 4) == "url." and name:sub(-#suffix) == suffix and #name > 4 + #suffix then
+      local base = name:sub(5, -#suffix - 1)
+      for _, prefix in ipairs(values) do
+        if url:sub(1, #prefix) == prefix and (best == nil or #prefix > #best or
+            (#prefix == #best and base < best_base)) then
+          best, best_base = prefix, base
+        end
+      end
+    end
+  end
+  if best == nil then return url end
+  return best_base .. url:sub(#best + 1)
+end
+
+--- The first value of `name`, or nil: a remote fetches from its first url.
+local function config_first(c: Config, name: string): string?
+  local list = c[name]
+  if list == nil then return nil end
+  return list[1]
 end
 
 local function config_bool(c: Config, name: string, default: boolean): boolean
@@ -3638,11 +3676,20 @@ local class Repository is Git.Repo
   -- push
   ----------------------------------------------------------------
 
-  -- TODO: apply url.<base>.insteadOf and pushInsteadOf once a remote
-  -- the agent pushes to is configured with them.
   function remote_url(self, name: string): string?
-    return config_get(self.config, "remote." .. name .. ".pushurl") or
-      config_get(self.config, "remote." .. name .. ".url")
+    local push = config_get(self.config, "remote." .. name .. ".pushurl")
+    if push ~= nil then return rewrite_url(self.config, push, "insteadof") end
+    local url = config_first(self.config, "remote." .. name .. ".url")
+    if url == nil then return nil end
+    local pushed = rewrite_url(self.config, url, "pushinsteadof")
+    if pushed ~= url then return pushed end
+    return rewrite_url(self.config, url, "insteadof")
+  end
+
+  function fetch_url(self, name: string): string?
+    local url = config_first(self.config, "remote." .. name .. ".url")
+    if url == nil then return nil end
+    return rewrite_url(self.config, url, "insteadof")
   end
 
   --- The commits `tips` reach and `haves` do not, each a commit oid. It

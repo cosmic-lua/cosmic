@@ -40,7 +40,7 @@ local record Github
     request?: Request
   end
 
-  --- A repository on github.com.
+  --- A repository on github.com or a GitHub Enterprise host.
   record Repository
     --- The user or organization: `owner`.
     owner: string
@@ -48,6 +48,12 @@ local record Github
     name: string
     --- Its HTTPS URL, to push to: `https://github.com/owner/name.git`.
     url: string
+    --- The host it is on: `github.com`, or an Enterprise host.
+    host: string
+    --- Its host's API root: `https://api.github.com`, or
+    --- `https://<host>/api/v3` on an Enterprise host. A call on it goes
+    --- there unless [`cosmic.github.Options.api`] says otherwise.
+    api: string
   end
 
   --- A GitHub App, as its settings page names it.
@@ -150,21 +156,53 @@ local API <const> = "https://api.github.com"
 local refuse <const> = Failure.refuser("github")
 
 --- The repository `url` names: `https://github.com/owner/name`, with or
---- without `.git` or a trailing slash. A URL with credentials in it, or
---- on another host, is refused.
--- TODO: read SSH remotes and GitHub Enterprise hosts once an agent
--- pushes to one.
-function Github.repository(url: string): (Github.Repository) | (nil, Failure)
-  if url:find("@", 1, true) ~= nil then
+--- without `.git` or a trailing slash, or an SSH remote of it,
+--- `git@github.com:owner/name.git` or `ssh://git@github.com/owner/name`
+--- (its `url` is the HTTPS one, which a push takes). A host named in
+--- `enterprise` (`git.example.com`) is a GitHub Enterprise host, read
+--- the same way. A URL with credentials in it, or on another host, is
+--- refused.
+function Github.repository(url: string, enterprise?: {string}): (Github.Repository) | (nil, Failure)
+  -- An SSH remote's one `@` follows its user, git; any other is
+  -- credentials, which no error names.
+  local _, ats = url:gsub("@", "")
+  if ats > 1 or (ats == 1 and url:find("^git@") == nil and url:find("^ssh://git@") == nil) then
     return refuse("a repository URL with credentials in it; send them as a token")
   end
-  local owner, name = url:match("^https://github%.com/([%w%-]+)/([%w%-_.]+)/*$")
-  if owner == nil or name == nil then return refuse("not a github.com repository URL: " .. url) end
+  local host, path = url:match("^https://([^/@]+)/(.*)$")
+  if host == nil then
+    host, path = url:match("^ssh://git@([^/@:]+)/(.*)$")
+  end
+  if host == nil then
+    host, path = url:match("^git@([^/@:]+):(.*)$")
+  end
+  if host ~= nil then host = host:lower() end
+  -- A query or a fragment may hold a token: the message leaves them out.
+  local shown = (url:gsub("[?#].*$", ""))
+  local known = host == "github.com"
+  for _, name in ipairs(enterprise or {}) do
+    if host ~= nil and host:lower() == name:lower() then known = true end
+  end
+  local where = if enterprise ~= nil and #enterprise > 0 then "GitHub" else "github.com" end
+  if host == nil or path == nil or not known then
+    return refuse("not a " .. where .. " repository URL: " .. shown)
+  end
+  local owner, name = path:match("^([%w%-]+)/([%w%-_.]+)/*$")
+  if owner == nil or name == nil then
+    return refuse("not a " .. where .. " repository URL: " .. shown)
+  end
   name = (name:gsub("%.git$", ""))
   if name == "" or name == "." or name == ".." then
-    return refuse("not a github.com repository URL: " .. url)
+    return refuse("not a " .. where .. " repository URL: " .. shown)
   end
-  return { owner = owner, name = name, url = "https://github.com/" .. owner .. "/" .. name .. ".git" }
+  local api = if host == "github.com" then API else "https://" .. host .. "/api/v3" end
+  return { owner = owner, name = name, url = "https://" .. host .. "/" .. owner .. "/" .. name .. ".git", host = host, api = api }
+end
+
+--- `opts` with the API root of `repo`'s host, unless it names its own.
+local function on_host(opts: Github.Options, repo: Github.Repository): Github.Options
+  if opts.api ~= nil or repo.api == API then return opts end
+  return { timeout_ns = opts.timeout_ns, api = repo.api, request = opts.request }
 end
 
 --- The headers a git push to github.com sends with `token`.
@@ -274,7 +312,8 @@ end
 --- (by default `contents` and `pull_requests` to write, what a push and
 --- a pull request need). The App must be installed on the repository.
 function Github.installation_token(app: Github.App, repo: Github.Repository, permissions?: {string:string},
-                                   opts: Github.Options): (Github.Token) | (nil, Failure)
+                                   given: Github.Options): (Github.Token) | (nil, Failure)
+  local opts = on_host(given, repo)
   local jwt, jtrouble = Github.app_jwt(app)
   if jwt == nil then return nil, jtrouble end
   local bearer = "Bearer " .. jwt
@@ -303,7 +342,8 @@ end
 --- or an installation's). GitHub refuses one whose head already has an
 --- open pull request; the error says so.
 function Github.create_pull(token: string, repo: Github.Repository, pull: Github.NewPull,
-                            opts: Github.Options): (Github.Pull) | (nil, Failure)
+                            given: Github.Options): (Github.Pull) | (nil, Failure)
+  local opts = on_host(given, repo)
   local request: mut {string: Json.Value} = { title = pull.title, head = pull.head, base = pull.base,
     draft = pull.draft == true }
   if pull.body ~= nil then request["body"] = pull.body end
@@ -330,7 +370,8 @@ end
 --- Adds a comment with `body` to the conversation of issue or pull
 --- request `number` of `repo`, and returns it as GitHub stored it.
 function Github.comment(token: string, repo: Github.Repository, number: integer, body: string,
-                        opts: Github.Options): (Github.Comment) | (nil, Failure)
+                        given: Github.Options): (Github.Comment) | (nil, Failure)
+  local opts = on_host(given, repo)
   local made, trouble = call("POST", repo_path(repo) .. "/issues/" .. tostring(number) .. "/comments",
     "Bearer " .. token, { body = body }, 201, opts)
   if made == nil then return nil, trouble end
@@ -345,7 +386,8 @@ end
 --- of `repo`, oldest first: the first 100.
 -- TODO: follow the Link header past 100 once a caller needs a long conversation whole.
 function Github.comments(token: string, repo: Github.Repository, number: integer,
-                         opts: Github.Options): ({Github.Comment}) | (nil, Failure)
+                         given: Github.Options): ({Github.Comment}) | (nil, Failure)
+  local opts = on_host(given, repo)
   local got, trouble = call_value("GET", repo_path(repo) .. "/issues/" .. tostring(number) .. "/comments?per_page=100",
     "Bearer " .. token, nil, 200, opts)
   if got == nil then return nil, trouble end
@@ -363,7 +405,8 @@ end
 --- How pull request `number` of `repo` stands, and the check runs on
 --- its head commit. It fails only when the pull request cannot be read.
 function Github.pull_state(token: string, repo: Github.Repository, number: integer,
-                           opts: Github.Options): (Github.PullState) | (nil, Failure)
+                           given: Github.Options): (Github.PullState) | (nil, Failure)
+  local opts = on_host(given, repo)
   local got, trouble = call("GET", repo_path(repo) .. "/pulls/" .. tostring(number), "Bearer " .. token, nil, 200, opts)
   if got == nil then return nil, trouble end
   local head = Json.object_of(got["head"]) or {}
