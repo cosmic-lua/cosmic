@@ -1,9 +1,11 @@
 --- The OpenRouter provider: the request it writes, the stream it reads, and what it says of a failure.
 
+local Agent = require("cosmic.agent")
+local Failure = require("cosmic.failure")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
-local type Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Test = require("cosmic.test")
@@ -210,4 +212,110 @@ local function test_a_session_is_named_and_googles_models_are_marked_for_the_cac
   local gemma = assert(Json.encode(OpenRouter.provider.body({ model = "google/gemma-3-27b-it", effort = "low",
     system = "sys", where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
   assert(not has(gemma, "cache_control"), gemma)
+end
+
+--- A reply of `text` alone, as OpenRouter streams it, having read `read` tokens of input, ended for `finish` (stop).
+local function streamed_text(text: string, read: integer, finish?: string): string
+  return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { content = text },
+    finish_reason = finish or "stop" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
+        ',"completion_tokens":3,"cost":0.01}}') .. "data: [DONE]\n\n"
+end
+
+--- A session on OpenRouter whose API replies with each of `replies` in turn (a stream, or a status and body where it
+--- starts with digits), the bodies it was sent, and the words shown as they streamed.
+local function session_on(replies: {string}): Agent.Session, {{string: Json.Value}}, {string}
+  local sent: mut {{string: Json.Value}} = {}
+  local shown: mut {string} = {}
+  local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    assert(url == "https://or.test/chat/completions", url)
+    local decoded = assert(Json.decode_object(opts.body or ""))
+    sent[#sent + 1] = decoded
+    local reply = replies[#sent]
+    if reply == nil then return nil, Failure.new("no more replies") end
+    local status = reply:match("^(%d%d%d) ")
+    if status ~= nil then
+      return { status = math.tointeger(tonumber(status))!, headers = {}, body = Stream.from_string(reply:sub(5)) }
+    end
+    return { status = 200, headers = {}, body = Stream.from_string(reply) }
+  end
+  local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "high", base_url = "https://or.test",
+    sign = function(): {string: string}?, string return { authorization = "Bearer k" }, "" end, system = "sys",
+    cwd = "/", send = send, tools = {} })
+  s.on = function(e: Agent.Event)
+    if e.kind == "delta" then shown[#shown + 1] = e.text end
+  end
+  return s, sent, shown
+end
+
+--- The messages of the `i`th body of `sent`, as JSON text.
+local function messages_sent(sent: {{string: Json.Value}}, i: integer): string
+  return (assert(Json.encode(assert(sent[i], "no request " .. tostring(i))["messages"]!)))
+end
+
+local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
+  local s, sent, shown = session_on({ streamed_text("first answer", OpenRouter.COMPACT_AT),
+    streamed_text("the summary", 900), streamed_text("second answer", 400), streamed_text("third answer", 600) })
+  assert(s:prompt("first question"))
+  assert(#sent == 1)
+  -- The next request is past the limit: a request for the summary of all of it goes first, at low effort, with no
+  -- tool called and no word of it shown.
+  assert(s:prompt("second question"))
+  assert(#sent == 3)
+  local asked = messages_sent(sent, 2)
+  assert(has(asked, "first question") and has(asked, "first answer") and has(asked, "second question") and
+      has(asked, "replaced by your summary"), asked)
+  assert(assert(Json.encode(sent[2]!["reasoning"]!)) == '{"effort":"low"}')
+  assert(not has(table.concat(shown, "|"), "the summary"), table.concat(shown, "|"))
+  -- The summary goes alone in place of the conversation, and heads the reply to it.
+  local alone = messages_sent(sent, 3)
+  assert(has(alone, "the summary") and not has(alone, "first question") and not has(alone, "second question"), alone)
+  local answer = assert(Json.encode(s.messages[4]!))
+  assert(has(answer, '{"content":"the summary","type":"compaction"}') and has(answer, "second answer"), answer)
+  -- A request after it sends the summary and what came since; under the limit, no summary is asked for.
+  assert(s:prompt("third question"))
+  assert(#sent == 4)
+  local after = messages_sent(sent, 4)
+  assert(not has(after, "first question") and has(after, OpenRouter.SUMMED_UP:sub(1, 30)) and
+      has(after, "the summary") and has(after, "second answer") and has(after, "third question"), after)
+end
+
+local function test_a_summary_that_fails_or_is_cut_off_leaves_the_conversation_whole()
+  local failing = { streamed_text("first answer", OpenRouter.COMPACT_AT + 1), '500 {"error":{"message":"down"}}',
+    streamed_text("second answer", OpenRouter.COMPACT_AT + 2) }
+  local cut = { streamed_text("first answer", OpenRouter.COMPACT_AT + 1), streamed_text("the summ", 900, "length"),
+    streamed_text("second answer", OpenRouter.COMPACT_AT + 2) }
+  for _, replies in ipairs({ failing, cut }) do
+    local s, sent = session_on(replies)
+    assert(s:prompt("first question"))
+    local ok, why = s:prompt("second question")
+    assert(ok, why)
+    assert(#sent == 3)
+    local whole = messages_sent(sent, 3)
+    assert(has(whole, "first question") and has(whole, "second question"), whole)
+    local answer = assert(Json.encode(s.messages[4]!))
+    assert(not has(answer, "compaction") and has(answer, "second answer"), answer)
+  end
+end
+
+local function test_a_summed_up_reply_keeps_its_calls_with_their_results()
+  local messages = assert(Json.decode_array('[' ..
+      '{"role":"user","content":[{"type":"text","text":"old question"}]},' ..
+      '{"role":"assistant","content":[{"type":"compaction","content":null},{"type":"text","text":"old"}]},' ..
+      '{"role":"assistant","content":[{"type":"compaction","content":"what came before"},' ..
+      '{"type":"tool_use","id":"c1","name":"run","input":{}}]},' ..
+      '{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"done"}]}]'))
+  local text = assert(Json.encode(OpenRouter.provider.body({ model = "x/y", effort = "low", system = "",
+    where = "", tools = Json.array({}), messages = messages, max_tokens = 5, stream = true })["messages"]!))
+  assert(text == '[{"content":"' .. OpenRouter.SUMMED_UP:gsub("\n", "\\n") .. 'what came before","role":"user"},' ..
+      '{"content":null,"role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"run"},"id":"c1",' ..
+      '"type":"function"}]},{"content":"done","role":"tool","tool_call_id":"c1"}]', text)
+end
+
+local function test_a_summary_names_the_tools_and_calls_none()
+  local tools = assert(Json.decode_array('[{"name":"run","description":"d","input_schema":{"type":"object"}}]'))
+  local input: Provider.Input = { model = "x/y", effort = "low", system = "sys", where = "", tools = Json.array(tools),
+    messages = assert(Json.decode_array('[{"role":"user","content":"hi"}]')), max_tokens = 8000, stream = true }
+  local summary = assert(OpenRouter.provider.summary)
+  local text = assert(Json.encode(summary(input)))
+  assert(has(text, '"tool_choice":"none"') and has(text, '"name":"run"') and has(text, "replaced by your summary"), text)
 end
