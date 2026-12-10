@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local shared_compiles = require("build.shared_compiles")
 local fanout = require("build.compile_fanout")
+local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local type importer = require("build.importer")
 
@@ -143,8 +144,11 @@ local function test_many_compiles_made_at_once_come_back_each_its_own(tmp: strin
   fanout.meminfo = plenty
   local fanned = fan(due, true, make)
   fanout.meminfo = nil
+  if Proc.cpu_count() < 2 then
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
+  end
   if fanned == nil then
-    Test.skip("this host makes no copy of the process: one processor")
+    Test.skip("this host made no copy of the process, though it has more than one processor: COSMIC_COMPILE_COPIES, memory room or a refused fork")
   end
   local made = assert(fanned)
   for _, m in ipairs(due) do
@@ -183,8 +187,11 @@ local function test_many_parses_made_at_once_come_back_each_its_own(tmp: string)
     return out
   end)
   fanout.meminfo = nil
+  if Proc.cpu_count() < 2 then
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
+  end
   if fanned == nil then
-    Test.skip("this host makes no copy of the process: one processor")
+    Test.skip("this host made no copy of the process, though it has more than one processor: COSMIC_COMPILE_COPIES, memory room or a refused fork")
   end
   local made = assert(fanned)
   for index = 1, count do

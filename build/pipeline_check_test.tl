@@ -81,7 +81,7 @@ end
 --- results kept in the memo.
 local function test_copies_of_the_process_answer_as_the_process_does(tmp: string)
   if Proc.cpu_count() < 2 then
-    Test.skip("this host has one processor, for which no copy is forked")
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
   end
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))

@@ -852,7 +852,7 @@ end
 --- lines the process tells running them all itself, in the same order.
 local function test_a_run_in_copies_tells_what_the_process_tells(dir: string)
   if Proc.cpu_count() < 2 then
-    Test.skip("this host has one processor, for which no copy is forked")
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
   end
   local own = dir .. "/fanned"
   assert(Fs.mkdirs(own))
@@ -1599,7 +1599,7 @@ end
 --- where copies of the process ([`build.compile_fanout`]) lower the files as where the process lowers them all.
 local function test_the_checks_find_the_same_in_copies_of_the_process(dir: string)
   if Proc.cpu_count() < 2 then
-    Test.skip("this host has one processor, for which no copy is forked")
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
   end
   local root = dir .. "/fannedchecks"
   typed_tree(root)

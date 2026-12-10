@@ -27,6 +27,8 @@
 --- - That boot builds each core with the pinned zig, which installs it in
 ---   the zig cache, so every Linux leg's checks of the core's C start it
 ---   (`pinned_zig`).
+--- - Every leg's runner has two processors or more (a hosted runner's
+---   least), so a build forks copies of the process (`processors`).
 --- - The ubuntu runner has curl, which cosmic/child_relay_curl_test.tl
 ---   runs in a sandbox as a client that honours the proxy variables.
 --- - The checked leg's core is the checked build, whose instruments the
