@@ -194,10 +194,13 @@ end
 
 --- Builds the project `handle` holds into `out`, its links naming no
 --- standard library ([`link_index.none`]), and returns its links,
---- each as `file:line kind symbol path#anchor`.
+--- each as `file:line kind symbol path#anchor`. A module of the project
+--- the build refuses fails the test with the refusal, rather than show
+--- as links that are missing.
 local function build_links(handle: work.Handle, out: string): {string}
   assert(work.stage(handle, { own = false }))
   local result = assert(importer.compile(handle, "link-index-test"))
+  assert(#result.refused == 0, "the fixture project did not build: " .. table.concat(result.refused, "\n"))
   assert(writer.write_result(handle, out, result, nil, link_index.none))
   local db = assert(Sqlite.open(out))
   local found = rows(db, "SELECT from_file || ':' || line, kind, symbol, path || '#' || anchor " ..
