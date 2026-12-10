@@ -234,11 +234,12 @@ local function test_tointeger_takes_an_integer_literal_alone()
   end
 end
 
-local function test_ieee754_answers_zero_and_overflow_at_any_exponent()
+local function test_ieee754_answers_zero_overflow_and_rounding_as_cast_does()
   local got = row("SELECT ieee754(0, 1000), ieee754(0, -1074), ieee754(1, 2000), " ..
-      "ieee754(3, 2000), ieee754(-3, 2000), ieee754(9007199254740995, 0), " ..
+      "ieee754(3, 2000), ieee754(-3, 2000), " ..
+      "ieee754(9007199254740995, 0) = CAST(9007199254740995 AS REAL), ieee754(9007199254740995, 0), " ..
       "ieee754_inc(-1.0, 1) < -1.0, ieee754_inc(0.0, -1) IS NULL")
-  local want = { "0.0", "0.0", "Inf", "Inf", "-Inf", "9007199254740994.0", "1", "1" }
+  local want = { "0.0", "0.0", "Inf", "Inf", "-Inf", "1", "9007199254740996.0", "1", "1" }
   for i, value in ipairs(want) do
     assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
   end
