@@ -368,7 +368,8 @@ local function test_a_cache_another_build_is_making_is_opened(tmp: string)
   assert(Fs.chmod(Fs.dirname(path), 0x1c0))
   local held = tmp .. "/held"
   -- Another build, as far as the file is concerned: it holds the write
-  -- lock of the fresh, rollback-mode file for half a second.
+  -- lock of the fresh, rollback-mode file for 200 ms from writing `held`,
+  -- which the open below starts as soon as it sees.
   local chunk = string.format([[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -376,7 +377,7 @@ local Sqlite = require("cosmic.sqlite")
 local db = assert(Sqlite.open(%q, { writable = true }))
 assert(db:exec("BEGIN IMMEDIATE"))
 assert(Fs.write(%q, ""))
-assert(Clock.sleep(500 * 1000000))
+assert(Clock.sleep(Clock.ms(200)))
 assert(db:exec("COMMIT"))
 assert(db:close())
 return 0
@@ -386,8 +387,8 @@ return 0
   local waited = 0
   while not assert(Fs.status(held)).exists do
     assert(waited < 10000, "the holder never took the lock")
-    assert(Clock.sleep(Clock.ms(10)))
-    waited = waited + 10
+    assert(Clock.sleep(Clock.ms(1)))
+    waited = waited + 1
   end
   local cache, trouble = shared_compiles.open(path)
   assert(cache ~= nil, trouble)

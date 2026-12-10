@@ -212,15 +212,22 @@ end
 --- A copy that ended in time is told as it ended though the process looks at it only after its patience is over.
 local function test_a_copy_that_ended_in_time_is_not_ended_for_a_late_look(tmp: string)
   local patience = fanout.patience_ns
-  fanout.patience_ns = 300 * 1000000
+  fanout.patience_ns = 100 * 1000000
   local looked = false
   local ran = fanout.run(1, function(copy: integer)
     assert(Fs.write(tmp .. "/" .. tostring(copy), "made"))
   end, function()
     if not looked then
       looked = true
-      -- By the end of this look the copy has long ended, and the patience is over.
-      local _, _ = sys.nanosleep(600 * 1000000)
+      -- By the end of this look the copy has long ended (it ends once it has written its file), and the patience is
+      -- over.
+      local tries = 0
+      while not assert(Fs.status(tmp .. "/1")).exists do
+        tries = tries + 1
+        assert(tries < 10000, "the copy never wrote its file")
+        local _, _ = sys.nanosleep(1000000)
+      end
+      local _, _ = sys.nanosleep(300 * 1000000)
     end
   end)
   fanout.patience_ns = patience
