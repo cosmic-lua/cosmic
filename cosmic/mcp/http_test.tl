@@ -232,7 +232,7 @@ local function slow_tool(name: string, steps: integer, seen: mut {string}): Serv
       for i = 1, steps do
         call.progress(i, steps, "step " .. tostring(i))
         call.progress(i, steps, "the same again, dropped")
-        local ok, why = Clock.sleep(Clock.ms(20))
+        local ok, why = Clock.sleep(Clock.ms(2))
         if not ok or call.cancelled() then
           local said = "cancelled: " .. tostring(why)
           seen[#seen + 1] = said
@@ -248,7 +248,7 @@ local function test_progress_comes_as_events_and_a_closed_stream_cancels()
   local seen: mut {string} = {}
   local troubles: mut {string} = {}
   local instance = Server.new{ info = { name = "slow", version = "1" }, tools = { slow_tool("slow", 3, seen),
-    slow_tool("long", 500, seen) },
+    slow_tool("long", 5000, seen) },
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end }
   serving(instance:handler{ authorize = Server.anyone }, function(url: string)
     local session = Client.http(url, { timeout_ns = WAIT })
@@ -263,15 +263,22 @@ local function test_progress_comes_as_events_and_a_closed_stream_cancels()
     local plain = assert(session:call("slow"))
     assert(assert(plain.content[1]).text == "done", "a call that asks for no progress is answered as JSON")
     -- A caller that gives up mid-call closes the stream, and the tool finds itself cancelled.
+    local working = false
     local caller = Poll.spawn(function()
-      local _, _ = session:call("long", {}, { on_progress = function(_: Mcp.Progress) end })
+      local _, _ = session:call("long", {}, { on_progress = function(_: Mcp.Progress)
+        working = true
+      end })
     end)
-    assert(Clock.sleep(Clock.ms(50)))
+    for _ = 1, 5000 do
+      if working then break end
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(working, "the long call never told its progress")
     caller:cancel()
     local _, _ = caller:join(WAIT)
-    for _ = 1, 500 do
+    for _ = 1, 5000 do
       if #seen > 0 then break end
-      assert(Clock.sleep(Clock.ms(10)))
+      assert(Clock.sleep(Clock.ms(1)))
     end
     assert(#seen == 1 and assert(seen[1]):find("cancelled", 1, true) ~= nil, table.concat(seen, "; "))
   end)
@@ -294,17 +301,17 @@ local function test_a_subscription_comes_as_events_and_ends_with_the_server()
       assert(ok, tostring(why))
       result = ok
     end)
-    for _ = 1, 2000 do
+    for _ = 1, 20000 do
       if agreed ~= nil then break end
-      assert(Clock.sleep(Clock.ms(10)))
+      assert(Clock.sleep(Clock.ms(1)))
     end
     local a = assert(agreed, "the acknowledgment comes first")
     assert(a.tools == true and a.prompts == false and #assert(a.uris) == 0, "it agrees only to what it offers")
     assert(session:call("echo", { text = "meanwhile" }))
     instance:update({ tools = { count_tool() } })
-    for _ = 1, 2000 do
+    for _ = 1, 20000 do
       if #notices > 0 then break end
-      assert(Clock.sleep(Clock.ms(10)))
+      assert(Clock.sleep(Clock.ms(1)))
     end
     instance:end_subscriptions()
     assert(listener:join(WAIT))
@@ -408,7 +415,7 @@ local function test_a_quiet_call_is_cancelled_soon_after_its_client_closes()
     call = function(_: {string: Json.Value}, call: Server.Call): (Mcp.ToolResult) | (nil, Failure)
       local until_ns = Clock.monotonic_ns() + Clock.seconds(10)
       while Clock.monotonic_ns() < until_ns do
-        local ok, _ = Clock.sleep(Clock.ms(10))
+        local ok, _ = Clock.sleep(Clock.ms(2))
         if not ok or call.cancelled() then
           cancelled_ns = Clock.monotonic_ns()
           return nil, Failure.new("cancelled")
@@ -435,13 +442,15 @@ local function test_a_quiet_call_is_cancelled_soon_after_its_client_closes()
       got = got .. piece
     end
     assert(got:find("^HTTP/1%.1 200") ~= nil and got:find("text/event-stream", 1, true) ~= nil, got)
-    assert(Clock.sleep(Clock.ms(300)))
+    -- Some turns of the tool and of the stream, each of which would see a client taken for gone (on Linux; macOS asks
+    -- once at once, then each 250 ms, and the first answer is the one a client sitting idle would change).
+    assert(Clock.sleep(Clock.ms(30)))
     assert(cancelled_ns == nil, "the call was cancelled while its client was there")
     closed_ns = Clock.monotonic_ns()
     assert(conn:close())
     local until_ns = closed_ns + Clock.seconds(3)
     while cancelled_ns == nil and Clock.monotonic_ns() < until_ns do
-      assert(Clock.sleep(Clock.ms(10)))
+      assert(Clock.sleep(Clock.ms(1)))
     end
   end)
   local at = assert(cancelled_ns, "the call was never cancelled")
