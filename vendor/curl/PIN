@@ -1,7 +1,7 @@
-version 8.23.0
-url https://curl.se/download/curl-8.23.0.tar.gz
-sha256 e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49
-strip curl-8.23.0/
+version 8.24.0
+url https://curl.se/download/curl-8.24.0.tar.gz
+sha256 879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4
+strip curl-8.24.0/
 keep COPYING
 keep include/curl/*.h
 keep lib/*.c
@@ -24,6 +24,10 @@ drop lib/vquic/cf-ngtcp2-cmn.c
 drop lib/vquic/cf-ngtcp2.c
 drop lib/vquic/cf-quiche.c
 drop lib/vquic/cf-ngtcp2-proxy.c
+drop lib/vquic/ngtcp2_shim.c
+drop lib/vquic/ngtcp2_shim.h
+drop lib/ngh2_shim.c
+drop lib/ngh2_shim.h
 drop lib/vdns/asyn-thrdd.c
 drop lib/ldap.c
 drop lib/imap.c
@@ -50,9 +54,6 @@ drop lib/vtls/rustls.c
 drop lib/vauth/krb5_gssapi.c
 drop lib/vauth/krb5_sspi.c
 drop lib/vauth/gsasl.c
-drop lib/vauth/ntlm.c
-drop lib/vauth/ntlm_sspi.c
-drop lib/curl_ntlm_core.c
 drop lib/curl_sasl.c
 drop lib/curl_gethostname.c
 drop include/curl/stdcheaders.h
@@ -76,8 +77,6 @@ drop lib/curl_get_line.h
 drop lib/curl_gethostname.h
 drop lib/curl_gssapi.c
 drop lib/curl_gssapi.h
-drop lib/curl_md4.h
-drop lib/curl_ntlm_core.h
 drop lib/curl_range.c
 drop lib/curl_range.h
 drop lib/curl_sasl.h
@@ -98,9 +97,7 @@ drop lib/hsts.c
 drop lib/http_aws_sigv4.c
 drop lib/http_httpsig.c
 drop lib/http_negotiate.c
-drop lib/http_ntlm.c
 drop lib/macos.c
-drop lib/md4.c
 drop lib/memdebug.c
 drop lib/netrc.c
 drop lib/pingpong.c

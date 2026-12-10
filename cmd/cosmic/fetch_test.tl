@@ -239,7 +239,7 @@ local function test_credentials_never_reach_a_message_or_the_json(tmp: string)
   assert(mismatch.code == 1 and not mismatch.err:find("hunter2", 1, true), mismatch.err)
   local json = run({ "head", "--json", secret }, { reply("200 OK", "") })
   assert(json.code == 0 and not json.out:find("hunter2", 1, true), json.out)
-  -- libcurl 8.23.0 leaves userinfo out of the effective URL, the URL's own and a redirect's
+  -- libcurl (since 8.23.0) leaves userinfo out of the effective URL, the URL's own and a redirect's
   -- (CVE-2026-94266), so what the JSON shows is without it before `redact_url` sees it.
   assert(json.out:find('"url": "http://cosmic.test/data"', 1, true), json.out)
   local moved = run({ "head", "--json", "http://cosmic.test/data" }, {

@@ -1,5 +1,3 @@
-#ifndef HEADER_CURL_ENDIAN_H
-#define HEADER_CURL_ENDIAN_H
 /***************************************************************************
  *                                  _   _ ____  _
  *  Project                     ___| | | |  _ \| |
@@ -23,14 +21,48 @@
  * SPDX-License-Identifier: curl
  *
  ***************************************************************************/
+#include "curl_setup.h"
 
-/* Converts a 16-bit integer from little endian */
-unsigned short Curl_read16_le(const unsigned char *buf);
+#include "curl_refcount.h"
 
-/* Converts a 32-bit integer from little endian */
-unsigned int Curl_read32_le(const unsigned char *buf);
+#if !defined(_WIN32) && !(defined(HAVE_ATOMIC) && defined(HAVE_STDATOMIC_H))
 
-/* Converts a 16-bit integer from big endian */
-unsigned short Curl_read16_be(const unsigned char *buf);
+#include "easy_lock.h"
 
-#endif /* HEADER_CURL_ENDIAN_H */
+#ifdef GLOBAL_INIT_IS_THREADSAFE
+static curl_simple_lock s_refcount_lock = CURL_SIMPLE_LOCK_INIT;
+#define refcount_lock()   curl_simple_lock_lock(&s_refcount_lock)
+#define refcount_unlock() curl_simple_lock_unlock(&s_refcount_lock)
+#else
+#define refcount_lock()   Curl_nop_stmt
+#define refcount_unlock() Curl_nop_stmt
+#endif
+
+uint32_t Curl_refcount_get(curl_refcount *c)
+{
+  uint32_t value;
+  refcount_lock();
+  value = *c;
+  refcount_unlock();
+  return value;
+}
+
+uint32_t Curl_refcount_incr(curl_refcount *c)
+{
+  uint32_t value;
+  refcount_lock();
+  value = ++(*c);
+  refcount_unlock();
+  return value;
+}
+
+uint32_t Curl_refcount_decr(curl_refcount *c)
+{
+  uint32_t value;
+  refcount_lock();
+  value = --(*c);
+  refcount_unlock();
+  return value;
+}
+
+#endif
