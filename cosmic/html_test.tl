@@ -53,6 +53,29 @@ local function test_escape_keeps_every_other_byte()
   assert(Html.raw(Html.escape("&amp;")) == "&amp;amp;")
 end
 
+--- Each byte `escape` and `escape_attr` change, alone at every place of a text longer than two of the
+--- 32-byte steps the core scans plain text in, and two of them in one step, are found where they are.
+local function test_escapes_find_each_byte_at_every_place_of_a_long_text()
+  local cases: {{string}} = {
+    { "&", "&amp;", "&amp;" }, { "<", "&lt;", "&lt;" }, { ">", "&gt;", "&gt;" }, { '"', "&quot;", "&quot;" },
+    { "'", "&#39;", "&#39;" }, { "`", "`", "&#96;" }, { "\0", "\0", "&#0;" }, { "\31", "\31", "&#31;" },
+    { "\127", "\127", "&#127;" },
+  }
+  for _, case in ipairs(cases) do
+    local c, text, attr = case[1], case[2], case[3]
+    for at = 1, 80 do
+      local before, after = ("a"):rep(at - 1), ("\xc3\xa9"):rep(20)
+      local s = before .. c! .. after
+      assert(Html.raw(Html.escape(s)) == before .. text! .. after, "escape finds byte " .. tostring(c!:byte()) .. " at " ..
+          tostring(at))
+      assert(Html.raw_attr(Html.escape_attr(s)) == before .. attr! .. after, "escape_attr finds byte " ..
+          tostring(c!:byte()) .. " at " .. tostring(at))
+      local twice = before .. c! .. "b" .. c! .. after
+      assert(Html.raw_attr(Html.escape_attr(twice)) == before .. attr! .. "b" .. attr! .. after, "two at " .. tostring(at))
+    end
+  end
+end
+
 --- The references `escape_attr` writes for an ASCII byte: the five of
 --- [`Html.escape`], the backtick, and the controls. Every other ASCII byte
 --- is kept.

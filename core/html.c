@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "bytes.h"
 #include "chars.h"
 #include "lauxlib.h"
 
@@ -48,43 +49,6 @@ static const char *text_entity (unsigned char c) {
   }
 }
 
-/* `escape`: the five characters that can end or open markup in text or
- * in a quoted attribute value. Nothing else changes, so any byte of
- * UTF-8 passes through as it came. A string with none of them is its own
- * escape and is wrapped as it is. */
-static int html_escape (lua_State *L) {
-  size_t len;
-  const char *s = luaL_checklstring(L, 1, &len);
-  bool plain = true;
-  for (size_t i = 0; plain && i < len; i++) {
-    plain = text_entity((unsigned char)s[i]) == NULL;
-  }
-  if (plain) {
-    lua_pushvalue(L, 1);
-  } else {
-    luaL_Buffer b;
-    luaL_buffinit(L, &b);
-    size_t kept = 0;
-    for (size_t i = 0; i < len; i++) {
-      const char *entity = text_entity((unsigned char)s[i]);
-      if (entity != NULL) {
-        luaL_addlstring(&b, s + kept, i - kept);
-        luaL_addstring(&b, entity);
-        kept = i + 1;
-      }
-    }
-    luaL_addlstring(&b, s + kept, len - kept);
-    luaL_pushresult(&b);
-  }
-  wrap(L, SAFE_HTML_TYPE);
-  return 1;
-}
-
-static bool is_ascii_alphanumeric (unsigned char c) {
-  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
-         (c >= 'a' && c <= 'z');
-}
-
 /* Whether `escape_attr` writes `c` as a reference: the five `escape`
  * makes entities, the backtick, and the C0 controls and DEL.
  *
@@ -101,6 +65,68 @@ static bool is_ascii_alphanumeric (unsigned char c) {
  * (`&#0;` as U+FFFD, as the literal would be). */
 static bool attr_escaped (unsigned char c) {
   return text_entity(c) != NULL || c == '`' || c < 0x20 || c == 0x7f;
+}
+
+/* Whether any of the 32 bytes in `x` is one `escape` writes as an entity,
+ * or, with `attr`, one [`attr_escaped`] names. */
+static bool any_escaped (cosmic_bytes32 x, bool attr) {
+  cosmic_bytes32 hit = (cosmic_bytes32)(x == '&') | (cosmic_bytes32)(x == '<') |
+                       (cosmic_bytes32)(x == '>') | (cosmic_bytes32)(x == '"') |
+                       (cosmic_bytes32)(x == '\'');
+  if (attr) hit |= (cosmic_bytes32)(x == '`') | (cosmic_bytes32)(x < 0x20) | (cosmic_bytes32)(x == 0x7f);
+  return __builtin_reduce_or(hit) != 0;
+}
+
+/* The place of the first byte of s[0..n) that `escape` writes as an
+ * entity, or with `attr` that [`attr_escaped`] names, or `n` where none
+ * is. Plain text is passed 32 bytes a step, as cosmic_find_byte
+ * (core/bytes.h) passes it; the step that holds one is read a byte at a
+ * time. */
+static size_t first_escaped (const char *s, size_t n, bool attr) {
+  const unsigned char *p = (const unsigned char *)s;
+  size_t i = 0;
+  while (n - i >= 32) {
+    cosmic_bytes32 x;
+    memcpy(&x, p + i, sizeof x);
+    if (any_escaped(x, attr)) break;
+    i += 32;
+  }
+  for (; i < n; i++) {
+    if (attr ? attr_escaped(p[i]) : text_entity(p[i]) != NULL) return i;
+  }
+  return n;
+}
+
+/* `escape`: the five characters that can end or open markup in text or
+ * in a quoted attribute value. Nothing else changes, so any byte of
+ * UTF-8 passes through as it came. A string with none of them is its own
+ * escape and is wrapped as it is. */
+static int html_escape (lua_State *L) {
+  size_t len;
+  const char *s = luaL_checklstring(L, 1, &len);
+  size_t i = first_escaped(s, len, false);
+  if (i == len) {
+    lua_pushvalue(L, 1);
+  } else {
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    size_t kept = 0;
+    while (i < len) {
+      luaL_addlstring(&b, s + kept, i - kept);
+      luaL_addstring(&b, text_entity((unsigned char)s[i]));
+      kept = i + 1;
+      i = kept + first_escaped(s + kept, len - kept, false);
+    }
+    luaL_addlstring(&b, s + kept, len - kept);
+    luaL_pushresult(&b);
+  }
+  wrap(L, SAFE_HTML_TYPE);
+  return 1;
+}
+
+static bool is_ascii_alphanumeric (unsigned char c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+         (c >= 'a' && c <= 'z');
 }
 
 /* `escape_attr`: the string with each byte [`attr_escaped`] names as a
@@ -127,21 +153,15 @@ static bool attr_escaped (unsigned char c) {
 static int html_escape_attr (lua_State *L) {
   size_t len;
   const char *s = luaL_checklstring(L, 1, &len);
-  bool plain = true;
-  for (size_t i = 0; plain && i < len; i++) {
-    plain = !attr_escaped((unsigned char)s[i]);
-  }
-  if (plain) {
+  size_t first = first_escaped(s, len, true);
+  if (first == len) {
     lua_pushvalue(L, 1);
   } else {
     luaL_Buffer b;
     luaL_buffinit(L, &b);
     size_t kept = 0;
-    for (size_t i = 0; i < len; i++) {
+    for (size_t i = first; i < len; i = kept + first_escaped(s + kept, len - kept, true)) {
       unsigned char c = (unsigned char)s[i];
-      if (!attr_escaped(c)) {
-        continue;
-      }
       luaL_addlstring(&b, s + kept, i - kept);
       const char *entity = text_entity(c);
       if (entity != NULL) {
