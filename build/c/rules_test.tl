@@ -138,6 +138,48 @@ int f(lua_State *L) {
 ]]), "held-across-raise", 9)
 end
 
+--- A descriptor `fcntl` duplicates, and a pipe's two ends, are held as `open`'s are; `fcntl`'s other commands
+--- take nothing, and closing an end of the pipe releases the pair.
+local function test_a_duplicated_descriptor_or_pipe_held_across_a_raise_is_found(tmp: string)
+  local fd_header = header .. "#include <fcntl.h>\n#include <unistd.h>\n"
+  one(findings(tmp, fd_header .. [[
+int f(lua_State *L, int fd) {
+  int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+  if (copy < 0) return 0;
+  lua_pushstring(L, "allocates");
+  close(copy);
+  return 1;
+}
+]]), "held-across-raise", 11)
+  one(findings(tmp, fd_header .. [[
+int f(lua_State *L) {
+  int ends[2];
+  if (pipe(ends) != 0) return 0;
+  lua_pushstring(L, "allocates");
+  close(ends[0]);
+  close(ends[1]);
+  return 1;
+}
+]]), "held-across-raise", 11)
+  none(findings(tmp, fd_header .. [[
+int flags(lua_State *L, int fd) {
+  int got = fcntl(fd, F_GETFL);
+  lua_pushinteger(L, got);
+  lua_pushstring(L, "allocates");
+  return 2;
+}
+
+int closed(lua_State *L) {
+  int ends[2];
+  if (pipe(ends) != 0) return 0;
+  close(ends[0]);
+  close(ends[1]);
+  lua_pushstring(L, "allocates");
+  return 1;
+}
+]]))
+end
+
 --- Clang accepts `$` in an identifier; a function named with one was once
 --- skipped by every function-level rule.
 local function test_a_dollar_named_function_is_checked_under_its_whole_name(tmp: string)
