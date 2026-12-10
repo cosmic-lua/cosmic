@@ -70,7 +70,7 @@ local function test_hangs()
   -- Still running a moment on, so what is found gone below was there:
   -- a probe that never started, or ended at once, fails this instead
   -- of timing out.
-  local _, _ = sys.nanosleep(300 * 1000 * 1000)
+  local _, _ = sys.nanosleep(100 * 1000 * 1000)
   local state = assert(assert(held[1]):try_wait())
   assert(not state.finished, "the probe is not running")
   while true do end

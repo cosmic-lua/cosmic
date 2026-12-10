@@ -151,8 +151,8 @@ do
   -- The caller's terminal is raw while the program runs.
   assert(not restored(caller), "the caller's terminal was not made raw")
   assert(sys.setwinsize(caller.master, 50, 120))
-  -- The relay looks at the window between its waits.
-  assert(sys.nanosleep(Clock.ms(300)))
+  -- The relay looks at the window between its waits, each at most 20 ms (TICK_MS): five of them.
+  assert(sys.nanosleep(Clock.ms(100)))
   assert(sys.write(caller.master, "hello\r"))
   wait_for(caller, "got:hello", 30)
   local result = assert(child:wait())
