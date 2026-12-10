@@ -66,6 +66,14 @@ local record testing
   --- does not say leaves it, so the entry is asked with an lstat.
   fail_at: function(point?: string, skip?: integer): boolean
 
+  --- The most bytes the Lua allocator and the core's own C heap
+  --- (core/memory.h and AWS-LC's blocks; not sqlite's, curl's or libc's
+  --- own) gained together since the mark was reset, and what they have
+  --- gained now, which is below 0 where more was freed than made; with
+  --- `reset`, or on the first call, the mark starts again from 0. It
+  --- counts through the state's allocator, so it needs no hook.
+  heap_peak: function(reset?: boolean): integer, integer
+
   --- How many HTTP transfers hold curl state: made by an open, and not
   --- yet released by a close, a failure or the collector.
   live_transfers: function(): integer

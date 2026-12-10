@@ -85,12 +85,47 @@ static int granted (int lua) {
   return 1;
 }
 
+/* The high-water mark of the Lua heap and the core's C heap together,
+ * since heap_peak last reset it: what a test reads to bound a call's
+ * memory (index_pack, fetch) without a hook, which coverage holds. */
+static struct {
+  int tracking;
+  /* Bytes the Lua allocator gained since the reset: signed, since what
+   * was made before it may be freed after. */
+  int64_t lua_delta;
+  /* The C heap's bytes at the reset. */
+  size_t c_base;
+  /* The most both gained together since the reset. */
+  int64_t peak;
+} heap;
+
+static struct {
+  size_t bytes;
+  size_t blocks;
+} c_heap;
+
+static int64_t heap_gained (size_t c_bytes) {
+  return heap.lua_delta + ((int64_t)c_bytes - (int64_t)heap.c_base);
+}
+
+static void note_peak (size_t c_bytes) {
+  if (!heap.tracking) return;
+  int64_t now = heap_gained(c_bytes);
+  if (now > heap.peak) heap.peak = now;
+}
+
 static void *failing_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
   (void)ud;
   /* With ptr NULL, osize names the kind of object, not a size. */
   int grows = nsize > 0 && (ptr == NULL || nsize > osize);
   if (grows && !granted(1)) return NULL;
-  return allocator.real(allocator.real_ud, ptr, osize, nsize);
+  void *got = allocator.real(allocator.real_ud, ptr, osize, nsize);
+  if (heap.tracking && (got != NULL || nsize == 0)) {
+    size_t was = ptr == NULL ? 0 : osize;
+    heap.lua_delta += (int64_t)nsize - (int64_t)was;
+    if (grows) note_peak(c_heap.bytes);
+  }
+  return got;
 }
 
 /* ---- the counted C heap (core/memory.h) ---------------------------- */
@@ -102,10 +137,6 @@ typedef union {
   size_t size;
 } block_header;
 
-static struct {
-  size_t bytes;
-  size_t blocks;
-} c_heap;
 
 void *cosmic_malloc (size_t size) {
   if (size > SIZE_MAX - sizeof(block_header) || !granted(0)) return NULL;
@@ -114,6 +145,7 @@ void *cosmic_malloc (size_t size) {
   h->size = size;
   c_heap.bytes += size;
   c_heap.blocks++;
+  note_peak(c_heap.bytes);
   return h + 1;
 }
 
@@ -136,6 +168,7 @@ void *cosmic_realloc (void *block, size_t size) {
   if (moved == NULL) return NULL;
   moved->size = size;
   c_heap.bytes = c_heap.bytes - old + size;
+  note_peak(c_heap.bytes);
   return moved + 1;
 }
 
@@ -369,6 +402,31 @@ static int testing_c_heap (lua_State *L) {
   return 2;
 }
 
+/* heap_peak(reset): the most bytes the Lua allocator and the core's C
+ * heap gained together since the mark was reset, and what they have
+ * gained now (less than 0 where more was freed than made); with
+ * `reset`, or on the first call, the mark starts again from 0 now. The
+ * first call puts the counting allocator in, as fail_allocations does. */
+static int testing_heap_peak (lua_State *L) {
+  settle_library();
+  if (!allocator.installed) {
+    allocator.real = lua_getallocf(L, &allocator.real_ud);
+    allocator.installed = 1;
+    lua_setallocf(L, failing_alloc, NULL);
+  }
+  if (!heap.tracking || lua_toboolean(L, 1)) {
+    heap.lua_delta = 0;
+    heap.c_base = c_heap.bytes;
+    heap.peak = 0;
+    heap.tracking = 1;
+  }
+  int64_t now = heap_gained(c_heap.bytes);
+  if (heap.peak < now) heap.peak = now;
+  lua_pushinteger(L, (lua_Integer)heap.peak);
+  lua_pushinteger(L, (lua_Integer)now);
+  return 2;
+}
+
 /* fail_at(point, skip): arms `point` to fail once, after letting `skip`
  * calls through it (0 by default); fail_at() disarms. Either way,
  * returns whether the point armed before was left unfired. */
@@ -437,6 +495,7 @@ static const luaL_Reg instruments[] = {
   {"socket_send_rights", testing_socket_send_rights},
   {"c_heap", testing_c_heap},
   {"fail_at", testing_fail_at},
+  {"heap_peak", testing_heap_peak},
   {"live_transfers", testing_live_transfers},
   {"executable_path", testing_executable_path},
   {"mountinfo_local_flock", testing_mountinfo_local_flock},
