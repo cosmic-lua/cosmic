@@ -22,11 +22,25 @@ local record tree_docs
   type Plurals = PluralSites.Plurals
 end
 
+--- `source` without the line comments and blank lines at its end, nor a
+--- comment after the code of its last line. (The grammar has no long
+--- comments, so none is looked for.)
+local function code_end(source: string): string
+  local text = source
+  while true do
+    local cut = text:match("^(.*)\n[ \t]*%-%-[^\n]*%s*$")
+    if cut == nil then break end
+    text = cut
+  end
+  return text:match("^(.-)[ \t]*%-%-[^\n]*%s*$") or text
+end
+
 --- The name of the record `source` returns, or nil for none: the returned
 --- name is the record itself (`return Child`), a record declared beside it
---- (`local module: Module`) or its capitalized form (`return module`).
+--- (`local module: Module`) or its capitalized form (`return module`). A
+--- comment after the return is no part of it.
 local function returned_record(source: string): string?
-  local returned = source:match("\nreturn ([%w_]+)%s*$")
+  local returned = code_end(source):match("\nreturn ([%w_]+)%s*$")
   if returned == nil then return nil end
   local record = source:match("\nlocal " .. returned .. "%s*:%s*([%w_]+)")
   if record == nil then

@@ -47,9 +47,10 @@ end
 --- one left local is refused, naming the module and the line, whether it
 --- is reached directly, through a field of an exported type, as a return
 --- value only, or through a method declared outside its record; the same
---- types exported (one under another name) pass.
+--- types exported (one under another name) pass, a comment after the
+--- return too.
 local function test_a_type_the_api_names_but_does_not_export_is_refused(dir: string)
-  local function tree(exported: boolean): build_schema.Build
+  local function tree(exported: boolean, tail?: string): build_schema.Build
     return fixture.database(dir, {
       ["cosmic/thing.tl"] = source(
         "local enum Where",
@@ -80,7 +81,7 @@ local function test_a_type_the_api_names_but_does_not_export_is_refused(dir: str
         "",
         "function Thing.run(options: Options) end",
         "function Thing.make(): Made end",
-        "return Thing"),
+        "return Thing" .. (tail or "")),
     })
   end
   local found = tree_docs.unnamed_types(tree(false))
@@ -91,6 +92,12 @@ local function test_a_type_the_api_names_but_does_not_export_is_refused(dir: str
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:5: cosmic%.thing: Made is named") ~= nil, text)
   assert(support.nth(found, 3):find("^cosmic/thing%.tl:1: cosmic%.thing: Where is named") ~= nil, text)
   found = tree_docs.unnamed_types(tree(true))
+  assert(#found == 0, table.concat(found, "\n"))
+  local tail = " -- the module\n-- a probe\n\n-- more\n"
+  found = tree_docs.unnamed_types(tree(false, tail))
+  text = table.concat(found, "\n")
+  assert(#found == 3 and found[1]:find("to Thing, so a caller can write Thing%.Gone") ~= nil, text)
+  found = tree_docs.unnamed_types(tree(true, tail))
   assert(#found == 0, table.concat(found, "\n"))
 end
 
