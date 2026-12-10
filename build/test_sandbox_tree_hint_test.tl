@@ -26,11 +26,25 @@ local function test_an_undeclared_tree_file_read_by_a_relative_path_names_the_gr
   assert(Fs.write(root .. "/fixture.txt", "top\n"))
   assert(Fs.write(root .. "/suite/data/present.txt", "here\n"))
   assert(Fs.write(root .. "/suite/data/granted.txt", "granted\n"))
+  assert(Fs.write(root .. "/suite/run.sh", "#!/bin/sh\necho ran\n", 493))
+  assert(Fs.write(root .. "/suite/plain.sh", "#!/bin/sh\necho ran\n", 420))
   assert(Fs.write(root .. "/suite/undeclared_test.tl", [[
+local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
-Test.policy { grants = { { path = "suite/data/granted.txt", letters = "r" } } }
+Test.policy { grants = { { path = "suite/data/granted.txt", letters = "r" }, { path = "suite/run.sh", letters = "r" },
+  { path = "suite/plain.sh", letters = "rx" } } }
+
+local function test_plain()
+  local result, why = Child.run({ "suite/plain.sh" }, { timeout_ns = 10000000000 })
+  assert(result ~= nil, tostring(why))
+end
+
+local function test_run()
+  local result, why = Child.run({ "suite/run.sh" }, { timeout_ns = 10000000000 })
+  assert(result ~= nil, tostring(why))
+end
 
 local function test_top()
   assert(Fs.read("fixture.txt"))
@@ -102,4 +116,11 @@ end
     assert(not said:find("sandbox", 1, true), said)
   end
   assert(not text:find("FAIL  suite.undeclared_test test_granted", 1, true), text)
+  -- A tree file declared `r` and started is told the `rx` grant.
+  local run = failure("test_run")
+  assert(run:find("\n  suite/run.sh is in this test's sandbox to read, not to run: grant it in Test.policy " ..
+      "{ grants = { { path = \"suite/run.sh\", letters = \"rx\" } } }", 1, true), run)
+  -- One it may run whose mode lets no one is told no grant.
+  local plain = failure("test_plain")
+  assert(not plain:find("grant it", 1, true), plain)
 end
