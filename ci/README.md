@@ -781,11 +781,15 @@ nobody collects). The runners are ephemeral VMs.
 
 Every declared-key verdict's key holds what of the host no file on it
 tells (`COSMIC_HOST_ID`, `build/declared_key.tl`'s `host_identity`): on
-a Linux leg its image and how it is started (all of it
-`leg-container.sh`'s and `seccomp-profile.sh`'s, which are hashed), and
-the engine's version; on macOS the runner's image label. Not ci.yml,
-whose every edit would move it. The verdict cache is also named by the
-series of the kernel's release ([`ci/host_id.tl`]), as every key
+a Linux leg how its container is started (all of it
+`leg-container.sh`'s and `seccomp-profile.sh`'s, which are hashed) and
+the engine's version; on macOS the runner's image label. What the host
+has installed is named apart (`COSMIC_SYSTEM_ID`, `system_identity`),
+which only the key of a module given the system's paths holds: a Linux
+leg's image, the macOS runner's image version. Not ci.yml, whose every
+edit would move them. The verdict cache is named by `COSMIC_HOST_ID`
+(on a Linux leg, with the image), and also by the series of the
+kernel's release ([`ci/host_id.tl`]), as every key
 holds it: `7.0` of both `7.0.0-1014-aws` and `7.0.0-1017-azure`, the
 builds ubuntu-24.04 runners land on, so those runners share one cache
 and their verdicts. A build or version string of one series is in

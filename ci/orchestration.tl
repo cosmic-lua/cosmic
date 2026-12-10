@@ -143,11 +143,12 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 -- TODO: share a Linux leg's verdicts across its runners only once the
 -- key holds what a host's package database does not say (the TODO on
 -- build/declared_key.tl's `system_identity`). Today they are keyed by
--- the leg's container as ci.yml names it (COSMIC_HOST_ID: the image
--- reference, a hash of .github/scripts/leg-container.sh and the seccomp
--- profile, which hold every option and host setting it starts with, and
--- the engine's version). A change inside an image under the same
--- reference, or on the runner beneath it, is not keyed. The macOS leg's
+-- the leg's container as ci.yml names it (COSMIC_HOST_ID: a hash of
+-- .github/scripts/leg-container.sh and the seccomp profile, which hold
+-- every option and host setting it starts with, and the engine's
+-- version; COSMIC_SYSTEM_ID: the image reference). A change inside an
+-- image under the same reference, or on the runner beneath it, is not
+-- keyed. The macOS leg's
 -- image names itself (COSMIC_SYSTEM_ID, host_id.tl),
 -- which every module given the system's paths is keyed by.
 ---

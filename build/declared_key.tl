@@ -1297,9 +1297,10 @@ local function system_of(from: declared_key.HostSources): {string}
 end
 
 --- The variable a host names more of itself in than [`host_identity`]
---- finds there: CI's legs, the container they run in -- its image, the
---- seccomp profile and options it is started with, the container
---- engine's version -- which no file inside it tells.
+--- finds there: CI's Linux legs, how the container they run in is
+--- started -- the seccomp profile and options, the container engine's
+--- version -- which no file inside it tells and which decide what a
+--- sandbox may do there. Its image is `system_variable`'s.
 local host_variable <const> = "COSMIC_HOST_ID"
 
 --- The variable a host names what it has installed in beyond what
@@ -1307,7 +1308,8 @@ local host_variable <const> = "COSMIC_HOST_ID"
 --- package database, what the sealed system volume does not hold --
 --- Xcode and its command line tools, whose shims /usr/bin's git, make
 --- and cc are, and /opt/homebrew and /usr/local -- as CI's macOS leg
---- names its runner image there. Only [`system_identity`] reads it, so
+--- names its runner image there, and CI's Linux legs their container's
+--- image. Only [`system_identity`] reads it, so
 --- only a module given the system's paths is keyed by it. The paths
 --- themselves are not walked, so a Linux runner outside a container may
 --- set it as the macOS leg does ("$ImageOS $ImageVersion") for its
@@ -1446,7 +1448,7 @@ end
 ---   expects different things of; and
 --- - what the host says of itself besides (`host_variable`): CI names
 ---   the container's seccomp profile and engine there, which decide
----   what a sandbox may do, beside its image.
+---   what a sandbox may do; its image is [`system_identity`]'s.
 ---
 --- What the host has installed -- its packages and the system it says
 --- it is -- is [`system_identity`]'s, which only the key of a module given
@@ -1457,11 +1459,6 @@ end
 --- names the leg's verdict cache too ([`host_kernel`],
 --- ci/host_id.tl): a change to how it is keyed changes both,
 --- and the command.
--- TODO: key the image apart from the seccomp profile and the engine, in
--- [`system_identity`], once ci.yml names them in variables of their own
--- (with the verdict caches' naming, which a later change reconsiders):
--- today COSMIC_HOST_ID holds all three, and every key holds it, so
--- CI's legs of two images share no verdict that turns on neither.
 function declared_key.host_identity(digests: declared_key.Digests,
                                     sources?: declared_key.HostSources): string
   return declared_key.host_split(digests, sources).identity

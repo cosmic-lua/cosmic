@@ -10,21 +10,25 @@
 --- NAME is the leg's (matrix.leg). On a Linux leg, IMAGE is its
 --- container's image and STARTED a hash of how the container is started
 --- (ci.yml's hashFiles of leg-container.sh, seccomp-profile.sh and the
---- seccomp profile), and COSMIC_HOST_ID is those two and the container
---- engine's version. The macOS leg, which has no container (IMAGE
+--- seccomp profile). COSMIC_HOST_ID is STARTED and the container
+--- engine's version, which decide what a sandbox may do there, so every
+--- key holds them; COSMIC_SYSTEM_ID is the image, what the container has
+--- installed, which only a key of a module given the system's paths
+--- holds (`system_identity`). The cache is named by all three, as
+--- before the image was keyed apart. The macOS leg, which has no container (IMAGE
 --- empty), is named by RUNNER, the image label it runs on (macos-15),
 --- which names the OS release; its kernel and sealed system volume key
 --- themselves (SystemVersion.plist, read by host_identity and by
 --- [`HostId.kernel`]), and what the image installs beside them --
 --- Xcode, /opt/homebrew, /usr/local -- goes in COSMIC_SYSTEM_ID as the
 --- runner names the image ("$ImageOS $ImageVersion"), which only a key of
---- a module given the system's paths holds (`system_identity`): an image
---- update that moves only those restores the cache and reruns only such
---- modules, and one that moves the OS build names a new cache.
+--- a module given the system's paths holds (`system_identity`): a macOS
+--- image update that moves only those restores the cache and reruns only
+--- such modules, and one that moves the OS build names a new cache.
 ---
---- It appends COSMIC_HOST_ID, and COSMIC_SYSTEM_ID on macOS, to
---- $GITHUB_ENV, and to $GITHUB_OUTPUT `prefix`,
---- verdicts-NAME-<16 hex of COSMIC_HOST_ID's sha256>-, and `verdicts`,
+--- It appends COSMIC_SYSTEM_ID and COSMIC_HOST_ID to $GITHUB_ENV, and to
+--- $GITHUB_OUTPUT `prefix`, verdicts-NAME-<16 hex of the sha256 of
+--- COSMIC_HOST_ID, after the image and a space on a Linux leg>-, and `verdicts`,
 --- that, the kernel and a `-`: the prefix a restore of the leg's
 --- verdicts falls back to. The processor's features are no part of the
 --- name, so runners of other processors restore one cache; a key holds
@@ -307,17 +311,26 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
     end
   end
   local id: string
+  -- What names the cache: on a Linux leg, the image beside what COSMIC_HOST_ID holds, as before the image was
+  -- keyed apart, so a new image still restores no verdicts.
+  -- TODO: name a Linux leg's cache without its image, so a new image restores the last one's verdicts and reruns
+  -- only the modules given the system's paths, once sharing a leg's verdicts across runners is decided (the TODO
+  -- on ci/orchestration.tl's `stands`).
+  local cached: string
   local env_lines: mut {string} = {}
   if image ~= "" then
     local version, why = facts.docker_version()
     if version == nil then return refuse(why, 1) end
-    id = image .. " " .. started .. " docker-" .. chomp(version)
+    id = started .. " docker-" .. chomp(version)
+    cached = image .. " " .. id
+    env_lines[#env_lines + 1] = "COSMIC_SYSTEM_ID=" .. image
   else
     id = runner
+    cached = id
     env_lines[#env_lines + 1] = "COSMIC_SYSTEM_ID=" .. system_os .. " " .. system_version
   end
   env_lines[#env_lines + 1] = "COSMIC_HOST_ID=" .. id
-  local prefix = "verdicts-" .. name .. "-" .. Hash.hex_sha256(id):sub(1, 16) .. "-"
+  local prefix = "verdicts-" .. name .. "-" .. Hash.hex_sha256(cached):sub(1, 16) .. "-"
   local function wrote(ok: boolean, trouble: string): boolean
     if not ok then
       local _, _ = Fs.put(Fs.stderr, "leg-host-id: " .. trouble .. "\n")

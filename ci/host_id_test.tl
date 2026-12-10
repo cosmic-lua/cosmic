@@ -1,6 +1,6 @@
---- `leg-host-id`, which names a CI leg's host (COSMIC_HOST_ID, and on
---- macOS COSMIC_SYSTEM_ID) and the leg's verdict cache:
---- `verdicts-<leg>-<16 hex of COSMIC_HOST_ID's sha256>-` and the host's
+--- `leg-host-id`, which names a CI leg's host (COSMIC_HOST_ID and
+--- COSMIC_SYSTEM_ID) and the leg's verdict cache:
+--- `verdicts-<leg>-<16 hex of a sha256 of COSMIC_HOST_ID, after a Linux leg's image>-` and the host's
 --- kernel, as ci.yml's restore, lookup and save key it. A Linux leg is
 --- named by its container, the macOS leg, which has none, by its runner.
 --- It runs against recorded hosts, whose digests and names are vectors
@@ -186,15 +186,21 @@ local IMAGE <const> = "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:" ..
   "947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a"
 local STARTED <const> = ("a"):rep(64)
 
---- A Linux leg is named by its container: the image, the hash of how it
---- is started, and the engine's version.
+--- A Linux leg is named by its container: the hash of how it is started and the engine's version, which every key
+--- holds (COSMIC_HOST_ID), and the image apart (COSMIC_SYSTEM_ID), which only a module given the system's paths is
+--- keyed by. Its cache is named by all three, as it was before the image was keyed apart: its name is unchanged.
 local function test_a_linux_leg_is_named_by_its_container(tmp: string)
   local env, output, said, code = named(tmp, LINUX, { "linux-x86_64", "ghcr.io/c/i@sha256:ab",
     "ubuntu-24.04", "cafe" }, { ImageOS = "ubuntu24", ImageVersion = "1" }, "28.0.4")
   assert(code == 0 and said == "", said)
-  assert(env == "COSMIC_HOST_ID=ghcr.io/c/i@sha256:ab cafe docker-28.0.4\n", env)
+  assert(env == "COSMIC_SYSTEM_ID=ghcr.io/c/i@sha256:ab\nCOSMIC_HOST_ID=cafe docker-28.0.4\n", env)
   assert(output == "prefix=verdicts-linux-x86_64-4a1d76e5ec7ac3c6-\n" ..
       "verdicts=verdicts-linux-x86_64-4a1d76e5ec7ac3c6-" .. LINUX_KERNEL .. "-\n", output)
+  -- Another image moves what is installed alone, which every key does not hold, and still names another cache.
+  local other_env, other_output = named(tmp, LINUX, { "linux-x86_64", "ghcr.io/c/i@sha256:cd",
+    "ubuntu-24.04", "cafe" }, { ImageOS = "ubuntu24", ImageVersion = "1" }, "28.0.4")
+  assert(other_env == "COSMIC_SYSTEM_ID=ghcr.io/c/i@sha256:cd\nCOSMIC_HOST_ID=cafe docker-28.0.4\n", other_env)
+  assert(other_output ~= output, "another image named the same cache")
 end
 
 --- The names ci.yml's three steps give: the platform job's, the checked
@@ -205,7 +211,7 @@ local function test_the_workflows_legs_are_named_as_the_script_named_them(tmp: s
   assert(platform == "prefix=verdicts-linux-x86_64-cd38a6c7ffd72fed-\n" ..
       "verdicts=verdicts-linux-x86_64-cd38a6c7ffd72fed-39eecf1242a56852-\n", platform)
   local env, checked = named(tmp, "this", { "linux-x86_64-checked", IMAGE, "ubuntu-24.04", STARTED }, {}, "28.0.4")
-  assert(env == "COSMIC_HOST_ID=" .. IMAGE .. " " .. STARTED .. " docker-28.0.4\n", env)
+  assert(env == "COSMIC_SYSTEM_ID=" .. IMAGE .. "\nCOSMIC_HOST_ID=" .. STARTED .. " docker-28.0.4\n", env)
   assert(checked == "prefix=verdicts-linux-x86_64-checked-cd38a6c7ffd72fed-\n" ..
       "verdicts=verdicts-linux-x86_64-checked-cd38a6c7ffd72fed-39eecf1242a56852-\n", checked)
   local none, light = named(tmp, "this", { "linux-x86_64", IMAGE, "ubuntu-24.04", STARTED },
@@ -247,7 +253,7 @@ end
 --- host; an engine that fails refuses the leg, and writes nothing.
 local function test_the_engines_version_is_taken_as_printed(tmp: string)
   local env = named(tmp, LINUX, { "linux-x86_64", "img", "r", "s" }, {}, "28.0.4\n\n\n")
-  assert(env == "COSMIC_HOST_ID=img s docker-28.0.4\n", tostring(env))
+  assert(env == "COSMIC_SYSTEM_ID=img\nCOSMIC_HOST_ID=s docker-28.0.4\n", tostring(env))
   local failed_env, failed_output, _, code = named(tmp, LINUX, { "linux-x86_64", "img", "r", "s" }, {})
   assert(code == 1 and failed_env == nil and failed_output == nil, tostring(code))
   -- The macOS leg asks no engine.
@@ -262,7 +268,7 @@ local function test_unset_files_say_their_lines_instead(tmp: string)
   local _, _, said, code = named(tmp, LINUX, { "linux-x86_64", "img", "r", "s" },
     { GITHUB_ENV = "", GITHUB_OUTPUT = "" }, "28.0.4")
   assert(code == 0)
-  assert(said == "COSMIC_HOST_ID=img s docker-28.0.4\n" ..
+  assert(said == "COSMIC_SYSTEM_ID=img\nCOSMIC_HOST_ID=s docker-28.0.4\n" ..
       "prefix=verdicts-linux-x86_64-2e4dd1599b5fdb64-\n" ..
       "verdicts=verdicts-linux-x86_64-2e4dd1599b5fdb64-" .. LINUX_KERNEL .. "-\n", said)
   local _, _, mac = named(tmp, "darwin-all", { "macos-aarch64", "", "macos-15", "cafe" },

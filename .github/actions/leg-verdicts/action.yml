@@ -45,7 +45,8 @@
     using: "composite",
     steps: [
       # What of the host every declared-key verdict's key holds
-      # (COSMIC_HOST_ID), and the verdict cache's name.
+      # (COSMIC_HOST_ID), what it has installed (COSMIC_SYSTEM_ID), and
+      # the verdict cache's name.
       {
         name: "name the leg's host",
         id: "host-id",
