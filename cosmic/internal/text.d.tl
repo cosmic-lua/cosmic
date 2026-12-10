@@ -1,4 +1,4 @@
--- Text cut into lines, lists sorted by their bytes, and hex and base64 coded, as the core
+-- Text cut into lines, lists sorted by their bytes, hex, base64 and URL percent-escapes coded, as the core
 -- provides them for [`cosmic.shell`] and [`cosmic.codec`].
 --- @kind binding
 
@@ -24,6 +24,14 @@ local record text
   -- the 1-based place of the first byte that is not a hex digit, or 0
   -- where `text` has an odd length.
   unhex: function(text: string): string?, integer
+  -- `text` with every byte but the unreserved ones (A-Z a-z 0-9 `-` `.`
+  -- `_` `~`) written as `%` and two uppercase hex digits.
+  url_escape: function(text: string): string
+  -- The bytes percent-escaped `text` spells, each `%` and two hex digits
+  -- of either case read as the byte they name. A `%` not followed by two
+  -- hex digits stays where `lenient`; else the answer is nil and the
+  -- 1-based place of the first such `%`.
+  url_unescape: function(text: string, lenient: boolean): string?, integer
   -- Why [`unbase64`] refused a text: a length not a multiple of 4, one
   -- character over (unpadded), `=` out of place, a byte outside the
   -- alphabet, or nonzero bits in the last character.

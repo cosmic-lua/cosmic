@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "bytes.h"
+#include "chars.h"
 #include "lauxlib.h"
 #include "simd_text.h"
 
@@ -396,6 +397,91 @@ static int text_unhex (lua_State *L) {
   return 1;
 }
 
+/* Whether a URL carries each byte as it is: RFC 3986's unreserved ones,
+ * `A-Z a-z 0-9 - . _ ~`, as cosmic_uri_plain in chars.h says without a slash. */
+static const uint8_t url_plain[256] = {
+  ['-'] = 1, ['.'] = 1, ['_'] = 1, ['~'] = 1,
+  ['0'] = 1, ['1'] = 1, ['2'] = 1, ['3'] = 1, ['4'] = 1,
+  ['5'] = 1, ['6'] = 1, ['7'] = 1, ['8'] = 1, ['9'] = 1,
+  ['A'] = 1, ['B'] = 1, ['C'] = 1, ['D'] = 1, ['E'] = 1, ['F'] = 1, ['G'] = 1,
+  ['H'] = 1, ['I'] = 1, ['J'] = 1, ['K'] = 1, ['L'] = 1, ['M'] = 1, ['N'] = 1,
+  ['O'] = 1, ['P'] = 1, ['Q'] = 1, ['R'] = 1, ['S'] = 1, ['T'] = 1, ['U'] = 1,
+  ['V'] = 1, ['W'] = 1, ['X'] = 1, ['Y'] = 1, ['Z'] = 1,
+  ['a'] = 1, ['b'] = 1, ['c'] = 1, ['d'] = 1, ['e'] = 1, ['f'] = 1, ['g'] = 1,
+  ['h'] = 1, ['i'] = 1, ['j'] = 1, ['k'] = 1, ['l'] = 1, ['m'] = 1, ['n'] = 1,
+  ['o'] = 1, ['p'] = 1, ['q'] = 1, ['r'] = 1, ['s'] = 1, ['t'] = 1, ['u'] = 1,
+  ['v'] = 1, ['w'] = 1, ['x'] = 1, ['y'] = 1, ['z'] = 1,
+};
+
+/* `url_escape(text)`: `text` with every byte but the unreserved ones
+ * written as `%` and two uppercase hex digits. A text with none is its own
+ * escape. The escapes are counted first, so the answer is written once,
+ * at its size. */
+static int text_url_escape (lua_State *L) {
+  size_t len = 0;
+  const unsigned char *in = (const unsigned char *)luaL_checklstring(L, 1, &len);
+  size_t escapes = 0;
+  for (size_t i = 0; i < len; i++) escapes += url_plain[in[i]] ^ 1u;
+  if (escapes == 0) {
+    lua_settop(L, 1);
+    return 1;
+  }
+  if (escapes > (SIZE_MAX - len) / 2) return luaL_error(L, "url_escape: %I bytes are too many to escape", (lua_Integer)len);
+  size_t size = len + 2 * escapes;
+  luaL_Buffer b;
+  char *out = luaL_buffinitsize(L, &b, size);
+  size_t at = 0;
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = in[i];
+    if (url_plain[c]) {
+      out[at++] = (char)c;
+    } else {
+      cosmic_percent_escape(c, out + at);
+      at += 3;
+    }
+  }
+  luaL_pushresultsize(&b, size);
+  return 1;
+}
+
+/* `url_unescape(text, lenient)`: the bytes percent-escaped `text` spells,
+ * each `%` and two hex digits of either case read as the byte they name.
+ * A `%` not followed by two hex digits stays where `lenient`; else the
+ * answer is nil and the 1-based place of the first such `%`. */
+static int text_url_unescape (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  int lenient = lua_toboolean(L, 2);
+  const char *first = memchr(in, '%', len);
+  if (first == NULL) {
+    lua_settop(L, 1);
+    return 1;
+  }
+  luaL_Buffer b;
+  char *out = luaL_buffinitsize(L, &b, len);
+  size_t kept = (size_t)(first - in);
+  memcpy(out, in, kept);
+  size_t at = kept;
+  size_t i = kept;
+  while (i < len) {
+    if (in[i] != '%') {
+      out[at++] = in[i++];
+      continue;
+    }
+    int hi = i + 2 < len ? hex_values[(unsigned char)in[i + 1]] : -1;
+    int lo = i + 2 < len ? hex_values[(unsigned char)in[i + 2]] : -1;
+    if ((hi | lo) < 0) {
+      if (!lenient) return hex_refuse(L, i + 1);
+      out[at++] = in[i++];
+      continue;
+    }
+    out[at++] = (char)(((unsigned)hi << 4) | (unsigned)lo);
+    i += 3;
+  }
+  luaL_pushresultsize(&b, at);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
   {"hex", text_hex},
@@ -404,6 +490,8 @@ static const luaL_Reg module[] = {
   {"sort", text_sort},
   {"unbase64", text_unbase64},
   {"unhex", text_unhex},
+  {"url_escape", text_url_escape},
+  {"url_unescape", text_url_unescape},
   {NULL, NULL},
 };
 
