@@ -21,6 +21,10 @@
 ---   policy grants.
 --- - Every Linux leg's kernel (an Ubuntu 24.04 runner's) lists a
 ---   process's children in /proc, CONFIG_PROC_CHILDREN.
+--- - Every Linux leg holds Landlock; the bare `landlock` (ABI 1 or
+---   later) is promised. The sandbox probe's "Landlock ABI" row in each
+---   leg's summary says the ABI its kernel gives, the N up to which a
+---   leg can promise `landlock:N` in the change that first requires it.
 --- - Every leg boots every core (`-Dboot-cores=all`,
 ---   ci.orchestration), so the modules that need a tool of the
 ---   portable programs run on all of them (`all_cores`).
@@ -45,9 +49,6 @@
 -- TODO: promise `loopback` on the macOS leg too, once its runs are held,
 -- or its summary checked against its promises: no other check there stops
 -- a probe that turns absent from skipping every loopback test.
--- TODO: promise `landlock:N` for the N the runners' kernels give (ubuntu-24.04's
--- and its arm image's), once a run's summary says the ABI they hold:
--- only the bare `landlock` (version 1 or later) is known to hold.
 local DataPath = require("ci.data_path")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
