@@ -2,6 +2,7 @@ local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
 local sql = require("cmd.cosmic.sql")
+local bare = require("build.bare")
 local support = require("build.test_support_fixture")
 
 local function argv_of(words: {string}): {string}
@@ -32,10 +33,7 @@ local function run(root: string, words: {string}, input?: string): integer, Writ
       assert(written.summary == "", "a second summary: " .. written.summary)
       written.summary = "sql: " .. detail
     end,
-  }, function(): string?, string
-    if input == nil then return nil, "no standard input given" end
-    return input, ""
-  end)
+  }, bare.stdin_of(input))
   return code, written
 end
 
@@ -459,7 +457,7 @@ local function test_standard_input_needs_as()
   assert(code == 2 and support.nth(written.err, 1):find("standard input has no extension", 1, true) ~= nil, written.err[1])
   assert(support.nth(written.err, 1):find("--as", 1, true))
   code, written = run(dir, { "--from", "-", "--as", "json", "SELECT 1" })
-  assert(code == 1 and support.nth(written.err, 1):find("standard input: no standard input given", 1, true) ~= nil, written.err[1])
+  assert(code == 1 and support.nth(written.err, 1):find("standard input: none in this test", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -480,7 +478,7 @@ local function test_db_dash_reads_a_database_from_standard_input()
   assert(code == 1 and support.nth(written.err, 1):find("standard input is no SQLite database", 1, true) ~= nil and
       support.nth(written.err, 1):find("--from -", 1, true) ~= nil, table.concat(written.err, "|"))
   code, written = run(root, { "--db", "-", "SELECT 1" })
-  assert(code == 1 and support.nth(written.err, 1):find("no standard input given", 1, true) ~= nil,
+  assert(code == 1 and support.nth(written.err, 1):find("standard input: none in this test", 1, true) ~= nil,
     table.concat(written.err, "|"))
   assert(Fs.remove_tree(root))
 end

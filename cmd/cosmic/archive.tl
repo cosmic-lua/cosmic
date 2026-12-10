@@ -33,9 +33,9 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io is bare.Io
-    --- Standard input as a stream, or nil and why. Read as it comes,
-    --- never whole: an archive of any size passes through.
-    stdin: function(): Stream.Reader?, string
+    --- Standard input ([`bare.stdin`]). Read as it comes, never whole: an archive of any size passes
+    --- through.
+    stdin: bare.Stdin
   end
 end
 
@@ -884,16 +884,10 @@ end
 -- the verb
 ------------------------------------------------------------------
 
---- The Reader over standard input, refusing a terminal, where nothing
---- would ever end the bytes.
-local function open_stdin(): Stream.Reader?, string
-  return bare.stdin_reader("no file given and standard input is a terminal; give a file or pipe an archive in")
-end
-
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
-  stdin = open_stdin,
+  stdin = bare.stdin,
 }
 
 --- `cosmic archive list|extract|create ...`: returns the exit code: 0

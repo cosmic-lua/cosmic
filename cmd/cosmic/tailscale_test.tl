@@ -13,6 +13,7 @@ local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local tailscale = require("cmd.cosmic.tailscale")
+local bare = require("build.bare")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 
@@ -249,11 +250,8 @@ local function run(tmp: string, words: {string}, status?: string, no_socket?: bo
           if data == nil then return nil, file .. ": No such file or directory" end
           return { reader = Stream.from_string(data), size = #data }, ""
         end,
-        stdin = function(): string?, string
-          local text = ran.stdin
-          if text == nil then return nil, "standard input is a terminal" end
-          return text, ""
-        end,
+        -- Read when the run reads it: a test sets `ran.stdin` after the stand-in is made.
+        stdin = function(): Stream.Reader?, string return bare.stdin_of(ran.stdin)() end,
         create = function(file: string): Stream.Writer?, string
           if file:match("^/ro/") ~= nil then return nil, file .. ": read-only file system" end
           local sink: Sink = { ran = ran, path = file, parts = {} }

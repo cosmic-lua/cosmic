@@ -58,7 +58,6 @@
 local Codec = require("cosmic.codec")
 local Verb = require("cmd.cosmic.help.rand")
 local Flags = require("cosmic.flags")
-local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
 local type Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
@@ -72,8 +71,8 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads, writes and draws: what a test stands in for.
   record Io is bare.Io
-    --- The whole of standard input, or nil and why.
-    stdin: function(): string?, string
+    --- Standard input: [`bare.stdin`].
+    stdin: bare.Stdin
     --- The operating system's entropy: [`Rand.entropy`] when nil.
     entropy: function(count: integer): (string) | (nil, Failure)
     --- The wall clock in nanoseconds: [`Clock.now_ns`] when nil.
@@ -201,15 +200,10 @@ local function arguments(argv: {string}): Request?, string
   return request, ""
 end
 
---- The bytes of standard input, refusing a terminal.
-local function read_stdin(): string?, string
-  return bare.stdin_text("no file given and standard input is a terminal; give a file or pipe lines in")
-end
-
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
-  stdin = read_stdin,
+  stdin = bare.stdin,
   entropy = Rand.entropy,
   now_ns = Clock.now_ns,
 }
@@ -405,15 +399,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
         end
       end
     else
-      local file = request.words[1]
-      local text: string?
-      local why: string
-      if file == nil or file == "-" then
-        text, why = to.stdin()
-      else
-        local read, failure = Fs.read(file)
-        text, why = read, if failure ~= nil then tostring(failure) else "" end
-      end
+      local text, why = bare.input(request.words[1], to.stdin)
       if text == nil then
         complain(why)
         return bare.undone
