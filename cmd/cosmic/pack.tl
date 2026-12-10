@@ -328,9 +328,6 @@ local function run(argv: {string}): integer
   end
   local changes = #with > 0 or #without > 0 or arch ~= nil or rebase or refreshes
   if bom_command ~= nil then
-    if bom_command ~= "list" and bom_command ~= "licenses" and bom_command ~= "cyclonedx" then
-      return refuse("--bom takes list, licenses or cyclonedx, not " .. bom_command)
-    end
     if changes then return refuse("--bom shows a binary; it changes nothing") end
     if out ~= nil and bom_command ~= "cyclonedx" then
       return refuse("-o with --bom writes a CycloneDX document")

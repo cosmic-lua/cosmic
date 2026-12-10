@@ -170,6 +170,9 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(listed.code == 0 and listed.stdout:find("\ncacert ", 1, true) ~= nil, listed.stdout .. listed.stderr)
   local shown = invoke.run({ "pack", tmp .. "/h" }, { cwd = tmp })
   assert(shown.code == 0 and shown.stdout:find("launcher       kept", 1, true) ~= nil, shown.stdout .. shown.stderr)
+  local unknown = invoke.run({ "pack", tmp .. "/h", "--bom", "spdx" }, { cwd = tmp })
+  assert(unknown.code == 2 and unknown.stderr:find("--bom takes list, licenses or cyclonedx, not spdx", 1, true) ~= nil,
+    unknown.stderr)
   local refused = invoke.run({ "pack", tmp .. "/h", "--bom", "list", "--without", "launcher" }, { cwd = tmp })
   assert(refused.code == 2, refused.stderr)
   -- Standard output holds the binary alone; what refresh says goes to stderr.

@@ -79,7 +79,8 @@ local command: Flags.Command = {
     ["--arch"] = { value = "system", about = "for a host program: the system whose core runs (default: the file's own, " ..
         "or this one's for a portable file)" },
     ["--rebase"] = { about = "carry this cosmic's launcher and cores, with the file's program" },
-    ["--bom"] = { value = "list|licenses|cyclonedx", about = "show the third-party components the file carries" },
+    ["--bom"] = { value = "kind", about = "show the third-party components the file carries",
+      choices = { "list", "licenses", "cyclonedx" } },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },
     ["--cacert"] = { value = "file", about = "refresh the CA roots from this certdata.txt (NSS's) or PEM bundle", dash = "input" },
     ["--onecrl"] = { value = "file", about = "refresh the revoked certificates from this OneCRL changeset", dash = "input" },
