@@ -70,6 +70,7 @@ local type Tailnet = require("cosmic.web.tailnet")
 -- load where an app asks for it.
 local type Oidc = require("cosmic.web.oidc")
 local type Tls = require("cosmic.tls")
+local type StaticFiles = require("cosmic.web.static")
 -- Only the type: passkeys, and the WebAuthn checks they carry, load where
 -- an app asks for them.
 local type Passkeys = require("cosmic.web.passkeys")
@@ -170,6 +171,10 @@ local record Web
   local_path: function(target: string): boolean
   --- Returns a response with no body, 204 unless told: see [`Response.empty`].
   empty: function(status?: integer, opts?: Types.ResponseOptions): Types.Response
+  --- What [`Web.file`] takes: see [`StaticFiles.FileOptions`].
+  type FileOptions = StaticFiles.FileOptions
+  --- Returns the reply for one file, with ETag, 304 and Range: see [`StaticFiles.file`].
+  file: function(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
   --- Returns a response with a Reader body read as it is sent: see [`Response.stream`].
   stream: function(body: Stream.Reader, content_type: string,
       opts?: Types.ResponseOptions): Types.Response
@@ -307,6 +312,9 @@ Web.safe_next = Response.safe_next
 Web.local_path = Response.local_path
 Web.empty = Response.empty
 Web.stream = Response.stream
+Web.file = function(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
+  return require("cosmic.web.static").file(req, path, opts)
+end
 Web.problem = Response.problem
 Web.abort = Response.abort
 Web.header = Response.header

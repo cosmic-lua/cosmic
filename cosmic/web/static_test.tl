@@ -477,6 +477,62 @@ local function test_the_directory_source_sends_last_modified_and_honors_if_modif
   assert(both.status == 200, "If-None-Match decides, and If-Modified-Since is ignored beside it")
 end
 
+--- Web.file serves one file a handler names with what the static
+--- handler gives a file: strong ETag, Last-Modified, 304, Range and
+--- If-Range; its own Cache-Control and headers; 404 for no file, a
+--- directory or a dotfile; 405 for a method but GET or HEAD.
+local function test_web_file_serves_one_file_with_validators_and_ranges(tmp: string)
+  assert(Fs.write(tmp .. "/report.csv", "a,b\n1,2\n"))
+  local mtime = 1700000000
+  assert(Fs.set_mtime(tmp .. "/report.csv", mtime))
+  assert(Fs.write(tmp .. "/.secret", "no"))
+  assert(Fs.mkdirs(tmp .. "/sub"))
+  local function serve(name: string, opts?: StaticFiles.FileOptions): Web.Handler
+    return function(req: Web.Request): Web.Response
+      return Web.file(req, tmp .. "/" .. name, opts)
+    end
+  end
+  local client = Web.test_client(Web.app{ routes = {
+    Web.route({ "GET", "HEAD", "POST" }, "/report", serve("report.csv")),
+    Web.get("/download", serve("report.csv", { cache_control = "private, max-age=60",
+      headers = { ["Content-Disposition"] = 'attachment; filename="r.csv"' } })),
+    Web.get("/missing", serve("nope.csv")),
+    Web.get("/dir", serve("sub")),
+    Web.get("/hidden", serve(".secret")),
+  } })
+  local res = client:get("/report")
+  assert(res.status == 200 and res.body == "a,b\n1,2\n", res.body)
+  assert(res.headers["content-type"] == "text/csv; charset=utf-8", res.headers["content-type"])
+  assert(res.headers["cache-control"] == "no-cache" and res.headers["accept-ranges"] == "bytes")
+  assert(res.headers["last-modified"] == Time.format_http(mtime * 1000000000))
+  local etag = assert(res.headers["etag"])
+  assert(etag:match('^"%x+"$'), etag)
+  assert(client:get("/report", { headers = { ["If-None-Match"] = etag } }).status == 304)
+  local since = client:get("/report", { headers = { ["If-Modified-Since"] = Time.format_http(mtime * 1000000000) } })
+  assert(since.status == 304 and since.body == "")
+  -- An edit is seen: the tag follows the content.
+  assert(Fs.write(tmp .. "/report.csv", "a,b\n3,4\n"))
+  assert(Fs.set_mtime(tmp .. "/report.csv", mtime + 1))
+  local edited = client:get("/report")
+  assert(edited.body == "a,b\n3,4\n" and edited.headers["etag"] ~= etag, edited.body)
+  etag = assert(edited.headers["etag"])
+  local part = client:get("/report", { headers = { Range = "bytes=0-2" } })
+  assert(part.status == 206 and part.body == "a,b" and part.headers["content-range"] == "bytes 0-2/8")
+  local stale = client:get("/report", { headers = { Range = "bytes=0-2", ["If-Range"] = '"old"' } })
+  assert(stale.status == 200 and stale.body == "a,b\n3,4\n")
+  assert(client:get("/report", { headers = { Range = "bytes=50-" } }).status == 416)
+  local head = client:head("/report")
+  assert(head.status == 200 and head.body == "" and head.headers["etag"] == etag)
+  local post = client:post("/report")
+  assert(post.status == 405 and post.headers["allow"] == "GET, HEAD")
+  local download = client:get("/download")
+  assert(download.headers["cache-control"] == "private, max-age=60")
+  assert(download.headers["content-disposition"] == 'attachment; filename="r.csv"')
+  assert(client:get("/missing").status == 404)
+  assert(client:get("/dir").status == 404)
+  assert(client:get("/hidden").status == 404)
+end
+
 local function test_an_edit_in_the_directory_changes_the_tag_and_the_fingerprint(tmp: string)
   assert(Fs.write(tmp .. "/a.css", "one"))
   assert(Fs.set_mtime(tmp .. "/a.css", 1700000000))

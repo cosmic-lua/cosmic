@@ -61,6 +61,17 @@ local record StaticFiles
     --- plain bytes.
     zstd?: boolean
   end
+
+  --- What [`StaticFiles.file`] takes.
+  record FileOptions
+    --- Cache-Control of the reply (default "no-cache": kept, but
+    --- revalidated by ETag every time).
+    cache_control?: string
+    --- Added to every 200, 206, 304 and 416, replacing a header of the
+    --- same name: a `Content-Disposition`, or a `Content-Type` in place
+    --- of the one [`Mime.of`] gives the file's name.
+    headers?: {string:string}
+  end
 end
 
 local DEFAULT_CACHE <const> = "public, no-cache"
@@ -69,6 +80,12 @@ local MAX_PATH <const> = 255
 local NS <const> = 1000000000
 
 local HEX10 <const> = ("[0-9a-f]"):rep(10)
+
+--- The sources [`StaticFiles.file`] reads through, by directory, so a file
+--- unchanged since it was last served is not read and hashed again.
+local MAX_FILE_SOURCES <const> = 64
+local file_sources: mut {string: Assets.Source} = {}
+local file_source_count = 0
 
 --- A fingerprinted name taken apart.
 local record Parts
@@ -187,6 +204,78 @@ local function validators(asset: Assets.Asset, etag: string, control: string,
   return headers
 end
 
+--- The reply to `req` (a GET or HEAD) for `asset`, under Cache-Control
+--- `control`: 304 for a validator that matches, 206 or 416 for a `Range`
+--- (with `If-Range`), and a stored zstd or gzip variant where `use_zstd`
+--- or `use_gzip` lets the client's Accept-Encoding choose one. `extra`'s
+--- headers replace those of the same name on every reply.
+local function answer(req: Types.Request, asset: Assets.Asset, control: string, use_zstd: boolean, use_gzip: boolean,
+                      extra: {string:string}?): Types.Response
+  local method = req.method
+  local has_range = req:header("range") ~= nil
+  -- A byte range is of the identity representation, so a Range request is
+  -- served plain whatever the client accepts: a range of the coded bytes
+  -- would name offsets the client's own copy of the file does not have.
+  local coding: string? = nil
+  if not has_range then
+    coding = coding_of(asset, req:header("accept-encoding"), use_zstd, use_gzip)
+  end
+  local etag = asset.etag
+  if coding ~= nil then etag = etag:sub(1, -2) .. '-' .. coding .. '"' end
+  local vary = (asset.gzip ~= nil and use_gzip) or (asset.zstd ~= nil and use_zstd)
+
+  local none_match = req:header("if-none-match")
+  local not_modified = false
+  if none_match ~= nil then
+    not_modified = Server.none_match(none_match, etag)
+  elseif asset.mtime > 0 then
+    local since = req:header("if-modified-since")
+    local stamp: integer? = nil
+    if since ~= nil then
+      local parsed, _ = Time.parse_http(since)
+      stamp = parsed
+    end
+    not_modified = stamp ~= nil and asset.mtime * NS <= stamp
+  end
+  if not_modified then
+    local res: Types.Response = { status = 304, headers = {
+      ["ETag"] = etag, ["Cache-Control"] = control } }
+    if asset.mtime > 0 then
+      Response.set_header(res, "Last-Modified", Time.format_http(asset.mtime * NS))
+    end
+    if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
+    return with_headers(res, extra)
+  end
+
+  local headers = validators(asset, etag, control, coding)
+  local res: Types.Response = { status = 200, headers = headers }
+  local data = asset.data
+  if coding == "zstd" then
+    data = assert(asset.zstd)
+  elseif coding == "gzip" then
+    data = assert(asset.gzip)
+  end
+  headers["Accept-Ranges"] = "bytes"
+  if method == "GET" and coding == nil and has_range and
+      if_range_holds(req:header("if-range"), asset.etag) then
+    local range = Server.range(req:header("range"), #data)
+    if range.kind == "span" then
+      res.status = 206
+      local first, last = assert(range.first), assert(range.last)
+      headers["Content-Range"] = ("bytes %d-%d/%d"):format(first, last, #data)
+      data = data:sub(first + 1, last + 1)
+    elseif range.kind == "unsatisfiable" then
+      res = { status = 416, headers = { ["Content-Range"] = "bytes */" .. tostring(#data),
+        ["X-Content-Type-Options"] = "nosniff" } }
+      if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
+      return with_headers(res, extra)
+    end
+  end
+  res.body = data
+  if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
+  return with_headers(res, extra)
+end
+
 --- A handler serving `opts.source`. Mount it, which strips its prefix
 --- from the path it sees: [`StaticFiles.mount`] does.
 --- @param opts Options | nil Where the files come from and how they are cached
@@ -254,69 +343,48 @@ function StaticFiles.handler(opts?: StaticFiles.Options): Types.Handler
     end
 
     local control = if by_digest then immutable_control else plain_control end
-    local has_range = req:header("range") ~= nil
-    -- A byte range is of the identity representation, so a Range request is
-    -- served plain whatever the client accepts: a range of the coded bytes
-    -- would name offsets the client's own copy of the file does not have.
-    local coding: string? = nil
-    if not has_range then
-      coding = coding_of(asset, req:header("accept-encoding"), use_zstd, use_gzip)
-    end
-    local etag = asset.etag
-    if coding ~= nil then etag = etag:sub(1, -2) .. '-' .. coding .. '"' end
-    local vary = (asset.gzip ~= nil and use_gzip) or (asset.zstd ~= nil and use_zstd)
-
-    local none_match = req:header("if-none-match")
-    local not_modified = false
-    if none_match ~= nil then
-      not_modified = Server.none_match(none_match, etag)
-    elseif asset.mtime > 0 then
-      local since = req:header("if-modified-since")
-      local stamp: integer? = nil
-      if since ~= nil then
-        local parsed, _ = Time.parse_http(since)
-        stamp = parsed
-      end
-      not_modified = stamp ~= nil and asset.mtime * NS <= stamp
-    end
-    if not_modified then
-      local res: Types.Response = { status = 304, headers = {
-        ["ETag"] = etag, ["Cache-Control"] = control } }
-      if asset.mtime > 0 then
-        Response.set_header(res, "Last-Modified", Time.format_http(asset.mtime * NS))
-      end
-      if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
-      return with_headers(res, o.headers)
-    end
-
-    local headers = validators(asset, etag, control, coding)
-    local res: Types.Response = { status = 200, headers = headers }
-    local data = asset.data
-    if coding == "zstd" then
-      data = assert(asset.zstd)
-    elseif coding == "gzip" then
-      data = assert(asset.gzip)
-    end
-    headers["Accept-Ranges"] = "bytes"
-    if method == "GET" and coding == nil and has_range and
-        if_range_holds(req:header("if-range"), asset.etag) then
-      local range = Server.range(req:header("range"), #data)
-      if range.kind == "span" then
-        res.status = 206
-        local first, last = assert(range.first), assert(range.last)
-        headers["Content-Range"] = ("bytes %d-%d/%d"):format(first, last, #data)
-        data = data:sub(first + 1, last + 1)
-      elseif range.kind == "unsatisfiable" then
-        res = { status = 416, headers = { ["Content-Range"] = "bytes */" .. tostring(#data),
-          ["X-Content-Type-Options"] = "nosniff" } }
-        if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
-        return with_headers(res, o.headers)
-      end
-    end
-    res.body = data
-    if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
-    return with_headers(res, o.headers)
+    return answer(req, asset, control, use_zstd, use_gzip, o.headers)
   end
+end
+
+--- The reply to `req` for the one file at `path` (a path the program
+--- chose, never one a client sent): what [`StaticFiles.handler`] gives a
+--- file, from the same logic, for a handler that serves one. Its ETag is
+--- strong, from the content's SHA-256, and its `Last-Modified` the
+--- file's; a matching `If-None-Match` or `If-Modified-Since` gets 304, a
+--- `Range` 206 or 416 (with `If-Range`). Its type is [`Mime.of`] its
+--- name. A method but GET or HEAD gets 405; a missing file, a
+--- directory, a dotfile, a link out of its own directory or one past
+--- 16 MiB, a 404 through the app's error page ([`Response.abort`]). The
+--- file is read whole, and read and hashed again only once its size or
+--- time changes.
+--- @param req Types.Request The request
+--- @param path string The file
+--- @param opts FileOptions | nil Its Cache-Control and more headers
+--- @return Types.Response The response
+function StaticFiles.file(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
+  local o: StaticFiles.FileOptions = opts or {}
+  if req.method ~= "GET" and req.method ~= "HEAD" then
+    return Response.text("Method Not Allowed\n", { status = 405, headers = { Allow = "GET, HEAD" } })
+  end
+  local dir, name = path:match("^(.*)/([^/]+)$")
+  if dir == nil or name == nil then
+    dir, name = ".", path
+  elseif dir == "" then
+    dir = "/"
+  end
+  local source = file_sources[dir]
+  if source == nil then
+    -- Bounded: a program that serves from many directories reads afresh.
+    if file_source_count >= MAX_FILE_SOURCES then
+      file_sources, file_source_count = {}, 0
+    end
+    source = Assets.directory(dir)
+    file_sources[dir], file_source_count = source, file_source_count + 1
+  end
+  local asset, _ = source:get(name)
+  if asset == nil then return Response.abort(404) end
+  return answer(req, asset, o.cache_control or "no-cache", false, false, o.headers)
 end
 
 --- The URL of the asset at `path` under `prefix`, in its fingerprinted
