@@ -561,8 +561,10 @@ local function execute(argv: {string}, program: string): integer
         local removed_worktree = privileged({ git, "-C", root, "worktree", "remove", "--force", candidate },
           { timeout_ns = Child.FOREVER, stdout = "null", stderr = "null" })
         if not removed_worktree.ok then assert(Fs.remove_tree(candidate)) end
-        git_run({ "worktree", "prune" })
       end
+      -- Always: a run stopped before it removed its worktree, or a candidate removed by hand, leaves one git
+      -- still names, at whose path `worktree add` refuses to add another.
+      git_run({ "worktree", "prune" })
       assert(Fs.remove_tree(state .. "/runner"))
       git_run({ "worktree", "add", "--quiet", "--detach", candidate, snapshot })
       reown(candidate, true)
