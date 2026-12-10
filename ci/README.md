@@ -157,7 +157,9 @@ project cache every checkout shares (`COSMIC_ZIG_CACHE`, default
 `~/.cache/cosmic/zig-project`). A full run takes a few minutes. The driver runs from a
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
-fixtures against the same products. Each phase's log is under
+fixtures against the same products. Named phases run in the order given;
+`assemble` needs `local-boundary` after `build` and before it, and a run
+that leaves it out is refused before anything runs. Each phase's log is under
 `$COSMIC_CI_LOCAL/logs/` (default `${TMPDIR:-/tmp}/cosmic-ci-local-<uid>/<key>`,
 keyed by the checkout's path, so worktrees can run at once). Each run on
 that default records its checkout in `<key>.source` beside its state, and
