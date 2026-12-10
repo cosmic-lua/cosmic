@@ -19,6 +19,7 @@
 
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
@@ -934,6 +935,12 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
       end
     end)
   end
+  -- A task killed while it sends (a slow client when the server stops
+  -- past its grace) runs only its `<close>` locals: the Reader body is
+  -- closed there, so what its close releases (an upload's files) goes.
+  local _dropping <close> = Defer.new(function()
+    if not ended then drop_body(given) end
+  end)
   local sending, sent = xpcall(send_reply, traced, conn)
   ended = true
   -- A watcher that is closing the Reader runs on to its end: its close

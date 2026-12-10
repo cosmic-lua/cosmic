@@ -12,6 +12,7 @@ local Net = require("cosmic.net")
 local Request = require("cosmic.web.request")
 local Router = require("cosmic.web.router")
 local Server = require("cosmic.http.server")
+local type Stream = require("cosmic.stream")
 -- Only the type: an app that serves no tailnet loads no client of
 -- tailscaled.
 local type Tailscale = require("cosmic.tailscale")
@@ -26,6 +27,56 @@ local record Answered
 end
 
 local record App
+end
+
+--- A reply's Reader body that closes the request's cleanups (an
+--- upload's spooled files) after its own close: so a handler may return
+--- a stream over an upload, and the files go once the reply is written.
+local class Carrier is Stream.Reader
+  inner: Stream.Reader
+  rest: {Stream.Reader}
+  mut closed: boolean
+  --- Present when `inner` can skip, which it passes on.
+  skip?: function(Carrier, integer): (true) | (nil, Failure)
+
+  function read(self, max?: integer): (string | false) | (nil, Failure)
+    return self.inner:read(max)
+  end
+
+  --- Closes the body, then the rest, each protected so a close that
+  --- raises leaves none after it open; what the body's close raised is
+  --- raised again once all have run.
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    local inner = self.inner
+    local failure: Failure? = nil
+    local ran, raised = pcall(function()
+      local ok, why = inner:close()
+      if not ok then failure = why end
+    end)
+    for _, body in ipairs(self.rest) do
+      local _, _ = pcall(function() local _, _ = body:close() end)
+    end
+    if not ran then error(raised, 0) end
+    local failed = failure
+    if failed ~= nil then return nil, failed end
+    return true
+  end
+end
+
+--- [`Carrier.skip`]: the inner body's.
+local function carrier_skip(self: Carrier, n: integer): (true) | (nil, Failure)
+  local inner = self.inner
+  if inner.skip == nil then return nil, Failure.new("web: the reply's body cannot skip") end
+  return inner:skip(n)
+end
+
+--- `body`, carrying `rest` to close after it.
+local function carried(body: Stream.Reader, rest: {Stream.Reader}): Stream.Reader
+  local carrier: Carrier = { inner = body, rest = rest, closed = false,
+    skip = if body.skip ~= nil then carrier_skip else nil end }
+  return carrier
 end
 
 --- How long requests in flight have to finish once the server stops.
@@ -172,18 +223,34 @@ function App.new(spec: Types.AppSpec): Types.App
     local answered: Answered = {}
     -- A `<close>` variable, not code after the call: a task killed where
     -- its handler waits (a client that went away mid-upload) runs the
-    -- pending closes of its coroutine and nothing after them. The bodies
-    -- a reply streams are the server's to close.
+    -- pending closes of its coroutine and nothing after them. Stream
+    -- bodies the reply does not carry close when the handler returns; a
+    -- reply that streams a Reader carries the cleanups, which close after
+    -- it, the server's to close once it has written the reply.
     local _closing <close> = Defer.new(function()
+      if answered.reply ~= nil then return end
       for _, body in ipairs(req.bodies) do
-        local reply = answered.reply
-        if reply == nil or reply.body ~= body then
-          local _, _ = body:close()
-        end
+        local _, _ = body:close()
+      end
+      for _, cleanup in ipairs(req.cleanups) do
+        local _, _ = cleanup:close()
       end
     end)
     local ok, reply = pcall(stack, req)
     if not ok then error(reply, 0) end
+    local given = reply.body
+    for _, body in ipairs(req.bodies) do
+      if body ~= given then
+        local _, _ = body:close()
+      end
+    end
+    if given ~= nil and not given is string and #req.cleanups > 0 then
+      reply.body = carried(given, req.cleanups)
+    else
+      for _, cleanup in ipairs(req.cleanups) do
+        local _, _ = cleanup:close()
+      end
+    end
     answered.reply = reply
     return reply
   end
