@@ -433,6 +433,41 @@ local function test_prepend_yields_the_prefix_then_the_reader()
   assert(none == nil)
 end
 
+--- A `max_bytes` below 1 raises from every Reader of the module, naming
+--- the count, rather than read as the end of the stream: it is no read of
+--- nothing that a caller could take for the end.
+local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
+  local path = tmp .. "/data"
+  assert(Fs.write(path, "xyz"))
+  local fd = assert(Fs.open_read(path))
+  local codec: Fake = {
+    pending = function(_self: Fake): boolean return false end,
+    update = function(_self: Fake, chunk: string, _max_bytes?: integer): (string) | (nil, Failure)
+      return chunk
+    end,
+    finish = function(_self: Fake): (string) | (nil, Failure) return "" end,
+  }
+  local lines = Stream.lines(Stream.from_string("a\nbc"))
+  assert(line_of(lines) == "a")
+  local readers: {string:Stream.Reader} = {
+    from_string = Stream.from_string("abc"),
+    prepend = Stream.prepend("ab", Stream.from_string("c")),
+    limit = Stream.limit(Stream.from_string("abc"), 2),
+    transform = Stream.transform(Stream.from_string("abc"), codec),
+    from_fd = Stream.from_fd(fd),
+    rest = lines:rest(),
+  }
+  for name, reader in pairs(readers) do
+    for _, count in ipairs({ 0, -1 }) do
+      local message = Test.raises(function() local _, _ = reader:read(count) end,
+        "stream: read's max_bytes must be at least 1, got " .. tostring(count))
+      assert(message:find("stream_test", 1, true) ~= nil, name .. ": " .. message)
+    end
+    assert(chunk_of(reader, 1) ~= "", name)
+  end
+  assert(Fs.close(fd))
+end
+
 local function test_prepend_of_nothing_is_the_reader_and_close_closes_it()
   local inner = Stream.from_string("xy")
   local r = Stream.prepend("", inner)

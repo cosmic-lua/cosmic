@@ -33,11 +33,9 @@ local sys = require("cosmic.sys")
 local record Stream
   interface Reader
     --- The next chunk of at most `max_bytes` bytes, `false` at the end,
-    --- or nil and a [`Failure`]; see the module's description.
-    -- TODO: a `max_bytes` below 1 returns `false`, a spurious end of
-    -- the stream, from Stream.from_string's and Stream.prepend's Readers
-    -- (so from a Lines' `rest` holding bytes read ahead); raise on it in
-    -- every Reader here instead, as Stream.lines does on its own.
+    --- or nil and a [`Failure`]; see the module's description. A
+    --- `max_bytes` below 1 raises in every Reader of this module, rather
+    --- than read as the end of the stream.
     read: function(Reader, max_bytes?: integer): (string | false) | (nil, Failure)
     --- Releases what the Reader holds. Safe to call more than once.
     close: function(Reader): (true) | (nil, Failure)
@@ -395,6 +393,14 @@ local closed_writer <const> = "stream: the writer is closed"
 -- * A method some instances lack is a field of those instances only
 --   (`skip` on a Reader of a regular file), never of the shared table.
 
+--- Raises, at the caller of a Reader's `read`, on a `max_bytes` below 1,
+--- which would otherwise read as the end of the stream.
+local function wanted(max_bytes?: integer)
+  if max_bytes ~= nil and max_bytes < 1 then
+    error("stream: read's max_bytes must be at least 1, got " .. tostring(max_bytes), 3)
+  end
+end
+
 local class FromStringReader is Stream.Reader
   data: string
   --- The most bytes a read returns.
@@ -403,11 +409,11 @@ local class FromStringReader is Stream.Reader
   mut closed: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    wanted(max_bytes)
     if self.closed then return nil, Failure.of_words(closed_reader) end
     local data, at = self.data, self.at
     if at > #data then return false end
     local want = max_bytes or (#data - at + 1)
-    if want <= 0 then return false end
     if want > self.most then want = self.most end
     -- Clamped before it is added, so a huge `max_bytes` cannot wrap `stop`.
     if want > #data - at + 1 then want = #data - at + 1 end
@@ -509,6 +515,7 @@ local class FdReader is Stream.Reader
   skip?: function(FdReader, n: integer): (true) | (nil, Failure)
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    wanted(max_bytes)
     local failed = self.failed
     if failed then return nil, Failure.of_words(failed) end
     if self.closed then return nil, Failure.of_words(closed_reader) end
@@ -660,6 +667,7 @@ local class TransformReader is Stream.Reader
   mut closed: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    wanted(max_bytes)
     local failed = self.failed
     if failed then return nil, failed end
     if self.closed then return nil, Failure.of_words(closed_reader) end
@@ -715,6 +723,7 @@ local class LimitReader is Stream.Reader
   mut closed: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    wanted(max_bytes)
     if self.closed then return nil, Failure.of_words(closed_reader) end
     if self.left <= 0 then return false end
     local want = max_bytes or chunk_size
@@ -747,11 +756,11 @@ local class PrependReader is Stream.Reader
   mut closed: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    wanted(max_bytes)
     if self.closed then return nil, Failure.of_words(closed_reader) end
     local prefix, at = self.prefix, self.at
     if at <= #prefix then
       local want = max_bytes or (#prefix - at + 1)
-      if want <= 0 then return false end
       local chunk = prefix:sub(at, at + want - 1)
       self.at = at + #chunk
       return chunk
@@ -933,7 +942,8 @@ local class SpentReader is Stream.Reader
   why: string
   mut closed: boolean
 
-  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    wanted(max_bytes)
     if self.closed then return nil, Failure.of_words(closed_reader) end
     if self.why == "" then return false end
     return nil, Failure.of_words(self.why)
