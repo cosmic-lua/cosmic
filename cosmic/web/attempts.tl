@@ -43,11 +43,16 @@
 --- Memory is bounded: a key holds at most `limit` times, and at most
 --- `max_keys` keys are kept. A new key that would pass `max_keys` first
 --- drops every key whose failures have all aged out, then, if none has,
---- the eighth of them whose newest failures are oldest. So `max_keys`
---- failures under new keys (made-up account names, many addresses) free
---- a refused key and start its count over: limit an account key together
---- with an address key, or raise `max_keys` past what a guesser can
---- send in a window. With a single key nothing is ever dropped.
+--- the eighth of them whose newest failures are oldest, of those not
+--- refused. A refused key is never dropped, so new keys (made-up account
+--- names, many addresses) cannot free it. Where fewer than an eighth are
+--- not refused, the limiter is full: every key it does not hold is
+--- refused too, a client that never failed among them, and its failures
+--- are not kept, until the first refusal ends. Filling it takes about
+--- `limit` times `max_keys` failures within a window, and locks out every
+--- new client for up to a window, which a second limiter on another key
+--- does not undo: raise `max_keys` past what a guesser can send in a
+--- window.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -128,6 +133,9 @@ local class Tracked is Attempts.Limiter
   times: mut {string: {integer}}
   --- How many keys `times` holds.
   mut count: integer
+  --- When the limiter is full (every kept key refused, `max_keys` of
+  --- them), the time the first refusal ends; else at most the last reading.
+  mut full_until: integer
 
   --- The clock, held from going backwards so the times stay in order.
   function tick(self): integer
@@ -136,10 +144,12 @@ local class Tracked is Attempts.Limiter
     return now
   end
 
-  --- Forgets `key`, which `times` holds.
+  --- Forgets `key`, which `times` holds: there is room, so the limiter is
+  --- not full.
   function drop(self, key: string)
     self.times[key] = nil
     self.count = self.count - 1
+    self.full_until = math.mininteger
   end
 
   --- `key`'s failure times within the window, oldest first, or nil (and
@@ -162,9 +172,13 @@ local class Tracked is Attempts.Limiter
   end
 
   --- Brings the count of keys below `max_keys`: by dropping those that
-  --- have aged out, else the eighth (at least one) whose newest failures
-  --- are oldest, so a flood of new keys pays for a sweep once in
-  --- `max_keys / 8` of them.
+  --- have aged out, else the eighth of them whose newest failures are
+  --- oldest, of those not refused, so a flood of new keys pays for a sweep
+  --- once in `max_keys / 8` of them. A refused key is never dropped, and
+  --- where fewer than that eighth are not refused, none is: a guesser that
+  --- filled the rest with refused keys would otherwise push its own key
+  --- out with each new one, before it is refused. Then sets `full_until`
+  --- to when the first refusal ends and leaves the count at `max_keys`.
   function make_room(self, now: integer)
     local keys: mut {string} = {}
     for key in pairs(self.times) do
@@ -175,26 +189,45 @@ local class Tracked is Attempts.Limiter
     end
     if self.count < self.max_keys then return end
     local newest: mut {string: integer} = {}
-    local held: mut {string} = {}
+    local open: mut {string} = {}
+    local soonest = math.maxinteger
     for key, list in pairs(self.times) do
-      newest[key] = assert(list[#list])
-      held[#held + 1] = key
+      local first = assert(list[1])
+      if #list < self.limit then
+        newest[key] = assert(list[#list])
+        open[#open + 1] = key
+      elseif first > 0 and self.window_ns > math.maxinteger - first then
+        -- The refusal ends when the oldest kept failure ages out.
+        soonest = math.min(soonest, math.maxinteger)
+      else
+        soonest = math.min(soonest, first + self.window_ns)
+      end
     end
-    table.sort(held, function(x: string, y: string): boolean
+    local eighth = math.max(1, self.max_keys // 8)
+    if #open < eighth then
+      self.full_until = soonest
+      return
+    end
+    table.sort(open, function(x: string, y: string): boolean
       local nx, ny = assert(newest[x]), assert(newest[y])
       if nx ~= ny then return nx < ny end
       return x < y
     end)
-    for i = 1, math.max(1, self.max_keys // 8) do
-      local key = held[i]
-      if key == nil then break end
-      self:drop(key)
+    for i = 1, eighth do
+      self:drop(assert(open[i]))
     end
+  end
+
+  --- Whether a key the limiter does not hold is refused now, as the
+  --- limiter is full.
+  function full(self, now: integer): boolean
+    return self.count >= self.max_keys and self.full_until > now
   end
 
   function wait_ns(self, key: string): integer
     local now = self:tick()
     local list = self:live(key, now)
+    if list == nil and self:full(now) then return self.full_until - now end
     if list == nil or #list < self.limit then return 0 end
     -- Written so as not to overflow: `now - list[1]` is below the window.
     return self.window_ns - (now - assert(list[1]))
@@ -209,7 +242,9 @@ local class Tracked is Attempts.Limiter
     local list = self:live(key, now)
     local kept: mut {integer} = {}
     if list == nil then
+      if self:full(now) then return end
       if self.count >= self.max_keys then self:make_room(now) end
+      if self.count >= self.max_keys then return end
       self.count = self.count + 1
     else
       local from = math.max(1, #list - self.limit + 2)
@@ -324,7 +359,7 @@ function Attempts.limiter(opts: Attempts.Options): Attempts.Limiter
     window_ns = positive(opts.window_ns, "window_ns"),
     max_keys = positive(opts.max_keys or DEFAULT_MAX_KEYS, "max_keys"),
     clock = opts.now_ns or Clock.monotonic_ns,
-    last = math.mininteger, times = {}, count = 0,
+    last = math.mininteger, times = {}, count = 0, full_until = math.mininteger,
   }
   return made
 end

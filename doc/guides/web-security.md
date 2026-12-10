@@ -230,9 +230,12 @@ an app with a few known users. A key per client address,
 request comes from the proxy, so there is one key for all, unless the app
 sets `trusted_proxy` (the next section). A key per account name lets
 anyone lock that account out. The limiter keeps at most `max_keys` keys.
-A flood of new keys (made-up names, many addresses) pushes old ones out
-and starts their count over, so limit an account key together with an
-address key. The counts live in memory, so a restart forgets them and each
+A flood of new keys (made-up names, many addresses) pushes out old keys
+that are not refused; a refused key stays. When nearly every kept key is
+refused, the limiter is full and refuses every new key, a client that never
+failed too, until the first refusal ends. Filling it takes about `limit`
+times `max_keys` failures in a window, so raise `max_keys` past what a
+guesser can send in one. The counts live in memory, so a restart forgets them and each
 process of an app keeps its own.
 
 ## behind a proxy

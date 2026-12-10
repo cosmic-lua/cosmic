@@ -96,21 +96,98 @@ local function test_max_keys_drops_the_key_whose_newest_failure_is_oldest()
   assert(l:allowed("c"))
 end
 
-local function test_a_flood_of_new_keys_pushes_out_the_oldest_eighth()
+local function test_a_flood_of_new_keys_pushes_out_the_oldest_eighth_not_refused()
   local fake: Fake = { now = 0 }
-  local l = limiter(fake, 1, Clock.minutes(5), 16)
+  local l = limiter(fake, 2, Clock.minutes(5), 16)
+  l:failed("victim")
   l:failed("victim")
   for i = 1, 15 do
     fake.now = fake.now + 1
     l:failed("flood" .. tostring(i))
   end
-  assert(not l:allowed("victim"), "at max_keys nothing is dropped yet")
+  assert(not l:allowed("victim"))
   fake.now = fake.now + 1
   l:failed("flood16")
-  assert(l:allowed("victim"), "the victim's newest failure was oldest")
-  assert(l:allowed("flood1"), "two keys, an eighth of 16, went")
-  assert(not l:allowed("flood2"))
-  assert(not l:allowed("flood16"))
+  assert(not l:allowed("victim"), "a refused key is not dropped, though its newest failure is oldest")
+  l:failed("flood3")
+  l:failed("flood1")
+  l:failed("flood2")
+  assert(not l:allowed("flood3"), "flood3 was kept: its second failure refuses it")
+  assert(l:allowed("flood1") and l:allowed("flood2"), "two keys not refused, an eighth of 16, went")
+end
+
+-- D115: a lockout outlives a flood of made-up keys.
+local function test_new_keys_do_not_free_a_refused_key()
+  local fake: Fake = { now = 0 }
+  local l = limiter(fake, 5, Clock.minutes(5))
+  for _ = 1, 5 do
+    l:failed("account:alice")
+  end
+  for i = 1, 10000 do
+    fake.now = fake.now + 1
+    l:failed("account:madeup" .. tostring(i))
+  end
+  assert(not l:allowed("account:alice"), "alice stays refused")
+  assert(l:wait_ns("account:alice") == Clock.minutes(5) - 10000)
+end
+
+-- A guesser that filled the rest with refused keys cannot push its own
+-- key out with each new one before it is refused.
+local function test_few_keys_not_refused_are_not_dropped()
+  local fake: Fake = { now = 0 }
+  local l = limiter(fake, 2, Clock.minutes(5), 16)
+  for i = 1, 15 do
+    l:failed("junk" .. tostring(i))
+    l:failed("junk" .. tostring(i))
+  end
+  for i = 1, 3 do
+    fake.now = fake.now + 1
+    l:failed("victim")
+    l:failed("new" .. tostring(i))
+  end
+  assert(not l:allowed("victim"), "the victim's failures were kept")
+  assert(not l:allowed("new1"), "the limiter is full")
+end
+
+local function test_a_reset_ends_a_full_limiter()
+  local fake: Fake = { now = 0 }
+  local l = limiter(fake, 2, 100, 3)
+  for _, key in ipairs({ "a", "b", "c" }) do
+    l:failed(key)
+    l:failed(key)
+  end
+  l:failed("d")
+  assert(not l:allowed("d"), "full")
+  l:reset("b")
+  l:failed("e")
+  l:failed("f")
+  l:failed("f")
+  assert(not l:allowed("f"), "e went to make room for f, whose failures were kept")
+end
+
+local function test_a_limiter_full_of_refused_keys_refuses_new_keys_until_the_first_refusal_ends()
+  local fake: Fake = { now = 0 }
+  local l = limiter(fake, 1, 100, 3)
+  l:failed("a")
+  fake.now = 10
+  l:failed("b")
+  fake.now = 20
+  l:failed("c")
+  assert(l:allowed("d"), "not full until a new key fails")
+  fake.now = 30
+  l:failed("d")
+  assert(not l:allowed("a") and not l:allowed("b") and not l:allowed("c"), "no refused key went")
+  assert(l:wait_ns("d") == 70, "d waits for a's refusal to end: " .. tostring(l:wait_ns("d")))
+  assert(l:wait_ns("e") == 70, "so does any key not held")
+  l:failed("e")
+  fake.now = 100
+  assert(l:allowed("a") and l:allowed("d") and l:allowed("e"), "a aged out: d and e may try")
+  l:failed("d")
+  assert(not l:allowed("d"), "d's failure is kept now that a aged out")
+  assert(not l:allowed("b"))
+  l:reset("b")
+  l:failed("e")
+  assert(not l:allowed("e"), "a reset makes room")
 end
 
 local function test_the_count_of_keys_stays_right_through_ageing_and_resets()
