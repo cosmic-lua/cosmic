@@ -891,16 +891,16 @@ end
 local function test_a_macos_host_is_keyed_by_its_system_version(tmp: string)
   local darwin = declared_key.system_sources("Darwin")
   local plist = "/System/Library/CoreServices/SystemVersion.plist"
-  assert(darwin[1] == plist and darwin[2] == plist and darwin[3] == "", table.concat(darwin, " "))
+  local cryptex_plist = "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
+  assert(darwin[1] == plist and darwin[2] == plist and darwin[3] == "" and darwin[4] == cryptex_plist,
+    table.concat(darwin, " "))
   assert(declared_key.system_sources("Linux")[2] == "/proc/sys/kernel/osrelease")
   local fake = tmp .. "/SystemVersion.plist"
-  local system: mut {string} = {}
-  for _, path in ipairs(darwin) do
-    system[#system + 1] = path == plist and fake or path -- checked: and_ternary
-  end
+  local cryptex = tmp .. "/cryptex/SystemVersion.plist"
+  local system: mut {string} = { fake, fake, "", cryptex }
   local sources: declared_key.HostSources = {
     packages = { tmp .. "/no-packages" }, system = system, status = tmp .. "/no-status",
-    cpu_features = {}, machine = "arm64", own_proc = false,
+    cpu_features = {}, machine = "arm64", own_proc = false, sysname = "Darwin",
     host_id = "macos-15", system_id = "macos15 20250901.1", uid = 501,
   }
   local function both(): string, string
@@ -917,6 +917,19 @@ local function test_a_macos_host_is_keyed_by_its_system_version(tmp: string)
   local same_host, other = both()
   assert(same_host == updated_host, "what is installed beyond the system moved the host")
   assert(other ~= updated, "what is installed beyond the system moved nothing installed")
+  -- A Rapid Security Response names itself only in the OS cryptex's plist: it moves the host, and its kernel.
+  local kernel = declared_key.host_kernel(sources)
+  assert(Fs.mkdirs(tmp .. "/cryptex"))
+  assert(Fs.write(cryptex, "<key>ProductVersionExtra</key><string>(a)</string>\n"))
+  local responded_host, responded = both()
+  assert(responded_host ~= same_host, "a Rapid Security Response moved no host")
+  assert(responded == other, "a Rapid Security Response moved what is installed beyond the system")
+  assert(declared_key.host_kernel(sources) ~= kernel, "a Rapid Security Response moved no kernel")
+  -- An empty or missing cryptex plist keys as the volume's alone.
+  assert(Fs.write(cryptex, ""))
+  assert(declared_key.host_kernel(sources) == kernel, "an empty cryptex plist moved the kernel")
+  assert(Fs.remove(cryptex))
+  assert(declared_key.host_kernel(sources) == kernel, "a missing cryptex plist moved the kernel")
 end
 
 --- Two hosts that differ only in what they have installed -- their

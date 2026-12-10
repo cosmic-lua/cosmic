@@ -1255,18 +1255,17 @@ local default_system: {string} = { "/etc/os-release", "/proc/sys/kernel/osreleas
 
 --- The same on macOS, where there is no /proc and no /etc/os-release:
 --- the system volume's SystemVersion.plist for the system it says it is
---- and for its kernel alike, and no third. Its ProductBuildVersion names
---- the whole sealed system volume -- the kernel, /System, /usr/bin and
---- /bin among it -- which System Integrity Protection keeps as built,
---- so it names everything there a worker can read.
--- TODO: read the OS cryptex's SystemVersion.plist too
--- (/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist),
--- beside this one, in ci/host_id.tl alike: a Rapid
--- Security Response updates the cryptex, not the sealed volume, and
--- names itself only there (ProductVersionExtra), so today a host
--- before one and after it key alike.
+--- and for its kernel alike, no third, and fourth the OS cryptex's. The
+--- volume's ProductBuildVersion names the whole sealed system volume --
+--- the kernel, /System, /usr/bin and /bin among it -- which System
+--- Integrity Protection keeps as built, so it names everything there a
+--- worker can read. A Rapid Security Response updates the cryptex, not
+--- the sealed volume, and names itself only in the cryptex's
+--- (ProductVersionExtra), which the kernel's text holds beside the
+--- volume's ([`kernel_text`]), as ci/host_id.tl's does.
 local darwin_system: {string} = { "/System/Library/CoreServices/SystemVersion.plist",
-  "/System/Library/CoreServices/SystemVersion.plist", "" }
+  "/System/Library/CoreServices/SystemVersion.plist", "",
+  "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist" }
 
 --- Where [`host_identity`], [`system_identity`] and [`host_kernel`] read
 --- the system the host says it is and its kernel's release (and version,
@@ -1318,7 +1317,9 @@ local system_variable <const> = "COSMIC_SYSTEM_ID"
 --- `system` (its second path, the release) gives it: on Linux, the
 --- release's series alone (`7.0` of `7.0.0-1017-azure`), or the whole
 --- release where it names none; on macOS, the system volume's
---- SystemVersion.plist whole. A missing file is read as empty. The
+--- SystemVersion.plist whole, and, where there is one, the OS cryptex's
+--- after it (`system`'s fourth path), which a Rapid Security Response
+--- moves. A missing file is read as empty. The
 --- kernel's build and version are left out: hosted runners of one CI
 --- leg run builds of one series from more than one cloud, and what a
 --- test can tell of a kernel -- Landlock's ABI, whether a sandbox gets a
@@ -1339,7 +1340,17 @@ local function kernel_text(from: declared_key.HostSources): string
     local names, _ = sys.uname()
     sysname = if names ~= nil then names.sysname else "" end
   end
-  if sysname == "Darwin" then return release end
+  if sysname == "Darwin" then
+    local cryptex_path = system_of(from)[4] or ""
+    local cryptex = ""
+    if cryptex_path ~= "" then
+      local read, _ = Fs.read(cryptex_path)
+      cryptex = read or ""
+    end
+    -- Without a cryptex, the text is the volume's alone, as before one was read.
+    if cryptex == "" then return release end
+    return release .. "\0cryptex\0" .. cryptex
+  end
   return release:match("^(%d+%.%d+)") or release
 end
 
@@ -1423,7 +1434,7 @@ end
 ---
 --- - its kernel's series (of /proc/sys/kernel/osrelease, [`host_kernel`];
 ---   on macOS, the system volume's SystemVersion.plist, which names its
----   build, `darwin_system`) and the Landlock ABI it gives
+---   build, and the OS cryptex's, `darwin_system`) and the Landlock ABI it gives
 ---   ([`confine.landlock_abi`]): the syscalls the core makes, and what a
 ---   sandbox is, are the kernel's. Not its build or version string:
 ---   hosted runners of one CI leg run builds of one series from more
@@ -1488,15 +1499,11 @@ end
 --- it -- Xcode or its command line tools, /opt/homebrew, /usr/local --
 --- is keyed by nothing here. CI's
 --- macOS leg names its runner image in COSMIC_SYSTEM_ID.
--- TODO: key what a developer's Mac has installed beyond the sealed
--- system volume (Xcode's or its command line tools' version, a walk of
--- /opt/homebrew and /usr/local's bin) for a module that declares
--- `system`: since every unsandboxed run stands on declared keys, a
--- `system` test there stands across an upgrade of any of them until a
--- forced run, where an observed key once ran it.
--- TODO: key the clock: a test whose verdict turns on the date stands on
--- one reached another day, which only a forced run (CI's scheduled one)
--- catches.
+--- Neither what a developer's Mac has installed beyond the sealed
+--- volume nor the clock is keyed, by choice: either would run
+--- tests again often for little; a `system` test there, or one whose
+--- verdict turns on the date, stands until a forced run (CI's scheduled
+--- one).
 function declared_key.system_identity(digests: declared_key.Digests,
                                       sources?: declared_key.HostSources): string
   local started = monotonic_ns()
@@ -1523,7 +1530,7 @@ end
 --- What of [`host_identity`] can differ between runners of one CI leg,
 --- as the first 16 hex digits of a sha256: the kernel's series
 --- ([`kernel_text`]), a missing release as empty -- on macOS, the system
---- volume's SystemVersion.plist (`darwin_system`).
+--- volume's SystemVersion.plist and the OS cryptex's (`darwin_system`).
 --- It is what ci/host_id.tl's `kernel` returns, which names a
 --- leg's verdict cache, so a run restores one whose keys its host
 --- reaches. The processor's features are no part of it: runners of

@@ -23,6 +23,8 @@ local record Vector
   machine: string
   cpuinfo?: string
   osrelease?: string
+  --- The OS cryptex's SystemVersion.plist, on macOS.
+  cryptex?: string
   version?: string
   sysctl?: {string:string}
   kernel: string
@@ -47,6 +49,7 @@ local function facts_of(vector: Vector, docker?: string): HostId.Facts
   end
   if vector.sysname == "Darwin" then
     put("/System/Library/CoreServices/SystemVersion.plist", vector.osrelease)
+    put("/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist", vector.cryptex)
   else
     put("/proc/cpuinfo", vector.cpuinfo)
     put("/proc/sys/kernel/osrelease", vector.osrelease)
@@ -113,6 +116,28 @@ local function test_what_moves_the_kernel_of_a_host()
   assert(HostId.kernel(facts_of(x86)) == x86.kernel)
 end
 
+--- On macOS the OS cryptex's SystemVersion.plist moves the kernel beside the system volume's, since a Rapid Security
+--- Response names itself only there; a host with none keys as its recorded vector does.
+local function test_a_macos_cryptex_moves_the_kernel()
+  local darwin = vector_named("darwin-all")
+  local function with_cryptex(text?: string): string
+    local facts = facts_of(darwin)
+    local read = facts.read
+    return HostId.kernel({ sysname = facts.sysname, machine = facts.machine, sysctl = facts.sysctl,
+      docker_version = facts.docker_version, read = function(path: string): string?
+        if path == "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist" then
+          return text
+        end
+        return read(path)
+      end })
+  end
+  assert(with_cryptex(nil) == darwin.kernel)
+  assert(with_cryptex("") == darwin.kernel)
+  local responded = with_cryptex("<key>ProductVersionExtra</key><string>(a)</string>\n")
+  assert(responded ~= darwin.kernel, "a Rapid Security Response moved no kernel")
+  assert(with_cryptex("<key>ProductVersionExtra</key><string>(b)</string>\n") ~= responded)
+end
+
 --- The features a host keys are those a core on it chooses code by, once,
 --- in byte order: features no core chooses code by, and their order,
 --- are not among them.
@@ -137,6 +162,10 @@ local function test_the_step_describes_the_host_it_hashed()
   assert(text:find("model name", 1, true) == nil and text:sub(-1) == "\n", text)
   local lacking = HostId.describe(facts_of(vector_named("x86-noaes")))
   assert(lacking:find("dispatched features absent .*aes") ~= nil, lacking)
+  local responded = HostId.describe(facts_of(vector_named("darwin-cryptex")))
+  assert(responded:find("kernel " .. vector_named("darwin-cryptex").kernel, 1, true) ~= nil, responded)
+  assert(responded:find("  cryptex ", 1, true) ~= nil, responded)
+  assert(HostId.describe(facts_of(vector_named("darwin-all"))):find("cryptex", 1, true) == nil)
 end
 
 --- Where the host's files are missing, or the machine is no x86 or arm

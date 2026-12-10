@@ -141,6 +141,8 @@ local darwin_features: {DarwinFeature} = {
 }
 
 local darwin_system <const> = "/System/Library/CoreServices/SystemVersion.plist"
+-- The OS cryptex's, which a Rapid Security Response updates in place of the sealed volume.
+local darwin_cryptex <const> = "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
 
 -- The names core/syscalls.c's `cpu_features` gives the vector state the
 -- system saves, which /proc/cpuinfo does not list, by the flag Linux
@@ -210,8 +212,8 @@ function HostId.cpu_flags(facts: HostId.Facts): {string}
 end
 
 --- The kernel's release and version as `facts` holds them, which
---- [`HostId.describe`] logs: macOS's alone is the system volume's
---- SystemVersion.plist.
+--- [`HostId.describe`] logs: macOS's release is the system volume's
+--- SystemVersion.plist, and it has no version.
 local function kernel_parts(facts: HostId.Facts): {string}
   if facts.sysname == "Darwin" then return { facts.read(darwin_system) or "" } end
   return { facts.read("/proc/sys/kernel/osrelease") or "", facts.read("/proc/sys/kernel/version") or "" }
@@ -220,11 +222,16 @@ end
 --- What [`HostId.kernel`] hashes of [`kernel_parts`]: on Linux, the
 --- release's series alone (`7.0` of `7.0.0-1017-azure`), or the whole
 --- release where it names none; on macOS, the system volume's
---- SystemVersion.plist whole.
+--- SystemVersion.plist whole, and the OS cryptex's after it where there
+--- is one, as build/declared_key.tl's [`kernel_text`] reads them.
 local function kernel_text(facts: HostId.Facts): string
   local parts = kernel_parts(facts)
   local release = parts[1] or ""
-  if facts.sysname == "Darwin" then return release end
+  if facts.sysname == "Darwin" then
+    local cryptex = facts.read(darwin_cryptex) or ""
+    if cryptex == "" then return release end
+    return release .. "\0cryptex\0" .. cryptex
+  end
   return release:match("^(%d+%.%d+)") or release
 end
 
@@ -238,6 +245,8 @@ function HostId.describe(facts: HostId.Facts): string
   lines[#lines + 1] = "kernel " .. HostId.kernel(facts)
   lines[#lines + 1] = "  release " .. string.format("%q", chomp(release or ""))
   if version ~= nil then lines[#lines + 1] = "  version " .. string.format("%q", chomp(version)) end
+  local cryptex = if facts.sysname == "Darwin" then facts.read(darwin_cryptex) or "" else "" end
+  if cryptex ~= "" then lines[#lines + 1] = "  cryptex " .. string.format("%q", chomp(cryptex)) end
   local model = (facts.read("/proc/cpuinfo") or ""):match("\n?model name%s*:%s*([^\n]*)") or
     (facts.read("/proc/cpuinfo") or ""):match("\n?Model%s*:%s*([^\n]*)")
   lines[#lines + 1] = "cpu " .. facts.machine .. " " .. string.format("%q", chomp(model or ""))
