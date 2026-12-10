@@ -33,6 +33,37 @@ local function build_and_write(root: string, whom: string, out: string,
   return handle, result
 end
 
+--- Cosmic's own tree's tool carries neither a scratch script at the root nor another app under cmd/, and starts in
+--- cmd/cosmic's main whichever main the tree compiled last; a module it carries that requires such a file is refused,
+--- since an edit to that file would move no fingerprint.
+local function test_the_tool_carries_no_root_script_or_other_app(tmp: string)
+  local root = tmp .. "/a"
+  assert(Fs.mkdirs(root .. "/cmd/cosmic"))
+  assert(Fs.mkdirs(root .. "/cmd/zoo"))
+  assert(Fs.write(root .. "/cmd/cosmic/main.tl", "return function(): integer return 0 end\n"))
+  assert(Fs.write(root .. "/cmd/zoo/main.tl", "return function(): integer return 1 end\n"))
+  assert(Fs.write(root .. "/scratch.tl", "local record scratch\nend\n\nreturn scratch\n"))
+  local handle = build_and_write(root, "world", tmp .. "/whole.db")
+  assert(work.close(handle))
+  assert(writer.carried(tmp .. "/whole.db", tmp .. "/carried.db"))
+  local db = assert(Sqlite.open(tmp .. "/carried.db"))
+  local carried = assert(db:rows("SELECT path FROM modules WHERE path IN ('scratch', 'cmd.zoo.main', 'cmd.cosmic.main')"))
+  local main = assert(db:rows("SELECT value FROM meta WHERE key = 'main'"))
+  assert(db:close())
+  assert(#carried == 1 and support.nth(carried, 1):text(1) == "cmd.cosmic.main", tostring(#carried))
+  assert(#main == 1 and support.nth(main, 1):text(1) == "cmd.cosmic.main", "the tool starts in cmd/cosmic")
+
+  local again = tmp .. "/b"
+  assert(Fs.mkdirs(again .. "/cmd/cosmic"))
+  assert(Fs.write(again .. "/cmd/cosmic/main.tl",
+    'local scratch = require("scratch")\nreturn function(): integer return scratch.n end\n'))
+  assert(Fs.write(again .. "/scratch.tl", "local record scratch\n  n: integer\nend\nscratch.n = 0\n\nreturn scratch\n"))
+  local other = build_and_write(again, "world", tmp .. "/again.db")
+  assert(work.close(other))
+  local ok, why = writer.carried(tmp .. "/again.db", tmp .. "/again-carried.db")
+  assert(not ok and why:find("requires scratch.tl, which the tool is not made of", 1, true) ~= nil, why)
+end
+
 --- The signature a projection at `path` carries in its own `meta`
 --- table, or "" when it has none.
 local function projected(path: string): string

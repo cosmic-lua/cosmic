@@ -1128,6 +1128,18 @@ local function test_identity_knows_a_static_asset_by_its_directory(_tmp: string)
   assert(not identity.is_tool("static/a.tl", true), "an asset is not part of the tool")
 end
 
+--- In cosmic's own tree, a scratch script at the root and another app under cmd/ are no part of the tool, so an edit to
+--- either rebuilds none; cmd/cosmic, the tool's other trees and its named root files are.
+local function test_identity_leaves_a_root_script_and_another_app_out_of_the_tool(_tmp: string)
+  assert(not identity.is_tool("scratch.tl", true) and not identity.is_tool("cmd/foo/main.tl", true))
+  assert(identity.is_tool("cmd/cosmic/main.tl", true) and identity.is_tool("cosmic/fs.tl", true))
+  assert(identity.is_tool("build.zig", true) and identity.is_tool("eval/agent.tl", true))
+  assert(identity.apart_from_tool("scratch.tl") and identity.apart_from_tool("cmd/foo/x.tl"))
+  assert(not identity.apart_from_tool("cmd/cosmic/x.tl") and not identity.apart_from_tool("build/x.tl"))
+  -- Another app's static asset is in the payload the tool carries, so it stays part of the tool.
+  assert(not identity.apart_from_tool("cmd/foo/static/a.css") and identity.is_tool("cmd/foo/static/a.css", true))
+end
+
 --- A stage records the code that staged it, which this code takes for
 --- its own; a database that records another code, or none, it takes for
 --- another's ([`work.other_code`]).

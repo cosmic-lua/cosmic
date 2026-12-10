@@ -8,6 +8,7 @@
 --- left out, which says that it was checked.
 
 local AnalysisSchema = require("build.analysis_schema")
+local identity = require("build.identity")
 
 local record refusals
   --- The refusals a run shows, sorted out ([`refusals.cascade`]).
@@ -154,25 +155,31 @@ local function test_side(file: string): boolean
   return AnalysisSchema.kind_of(file) == "test" or AnalysisSchema.is_support(file)
 end
 
+--- Whether `file` is one the tool carries none of: a test or test support ([`test_side`]), or a file apart from the tool
+--- ([`identity.apart_from_tool`]: a scratch script at the root, another app under `cmd/`).
+local function uncarried(file: string): boolean
+  return test_side(file) or identity.apart_from_tool(file)
+end
+
 --- Whether every refusal of `lines`, and every file `roots` holds out ([`importer.Result`]'s `refusal_roots`), is of a
---- test or test support: the modules a tool carries all built, so a tool written from them is whole, and the run that
---- names a refused test says why it fails. False where there is no refusal, or `roots` is nil, as a result from before
---- it was kept.
-function refusals.tests_only(lines: {string}, roots?: {string:{integer}}): boolean
+--- file the tool carries none of ([`uncarried`]): the modules a tool carries all built, since one that required a refused
+--- file would be refused too, so a tool written from them is whole, and the run that names a refused file says why it
+--- fails. False where there is no refusal, or `roots` is nil, as a result from before it was kept.
+function refusals.uncarried_only(lines: {string}, roots?: {string:{integer}}): boolean
   if #lines == 0 or roots == nil then return false end
   for _, line in ipairs(lines) do
-    if not test_side(file_of(line)) then return false end
+    if not uncarried(file_of(line)) then return false end
   end
   for file in pairs(roots) do
-    if not test_side(file) then return false end
+    if not uncarried(file) then return false end
   end
   return true
 end
 
---- What a boot says after [`refusals.text`] where it writes the tool all the same ([`refusals.tests_only`]).
-function refusals.written_without_tests(): string
-  return "only tests and test support are refused, which the tool carries none of, so the tool is written; " ..
-    "a run of them fails until they build"
+--- What a boot says after [`refusals.text`] where it writes the tool all the same ([`refusals.uncarried_only`]).
+function refusals.written_without_uncarried(): string
+  return "only files the tool carries none of (tests, test support, files at the root, apps under cmd/ but " ..
+    "cmd/cosmic/) are refused, so the tool is written; a run of them fails until they build"
 end
 
 return refusals

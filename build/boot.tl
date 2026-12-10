@@ -180,11 +180,11 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     return nil
   end
   -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
-  -- unless it refused only tests and test support, which the tool carries none of ([`refusals.tests_only`]).
+  -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
   local refused = result.refused
-  if refusals.tests_only(refused, result.refusal_roots) then
+  if refusals.uncarried_only(refused, result.refusal_roots) then
     log:complain(refusals.text(refused, result.refusal_roots or {}))
-    log:complain("boot: " .. refusals.written_without_tests())
+    log:complain("boot: " .. refusals.written_without_uncarried())
   elseif #refused > 0 then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local moved_paths, _ = work.moved_since_stage(handle)

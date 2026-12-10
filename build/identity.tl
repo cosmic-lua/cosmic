@@ -21,6 +21,9 @@ local record MetaRow
 end
 
 local record identity
+  --- The module the tool starts in: cmd/cosmic's main.
+  tool_main: string
+
   --- What the tool is made of, as two hashes: everything (`boot`), and
   --- the part the C core is built from (`image`). A binary carries both.
   --- A tree whose `boot` differs but whose `image` matches needs only a
@@ -315,6 +318,26 @@ function identity.is_input(file: string, own_tree: boolean): boolean
   return false
 end
 
+--- Whether `file`, a path in cosmic's own tree, is one the tool is never made of though the tree builds it: a file at the
+--- root (a scratch script), or one under `cmd/` but outside `cmd/cosmic/` (another program's app), but a static asset,
+--- which the tool's payload carries wherever it sits. So an edit to one rebuilds no tool, and one the checker refuses does
+--- not keep the tool from being written ([`build.refusals`]). The root is open to every importer
+--- ([`build.positions`]), so a carried module may require a root module all the same: the tool's carried database
+--- refuses that ([`build.writer`]'s `apart_required`).
+function identity.apart_from_tool(file: string): boolean
+  if identity.is_static(file) then return false end
+  if file:find("/", 1, true) == nil then return true end
+  return file:sub(1, 4) == "cmd/" and file:sub(1, 11) ~= "cmd/cosmic/"
+end
+
+identity.tool_main = "cmd.cosmic.main"
+
+--- [`identity.apart_from_tool`] as an SQL condition on the path `column`, for a statement over a projection's modules.
+function identity.apart_from_tool_sql(column: string): string
+  return "(" .. column .. " NOT GLOB '*/*' OR (" .. column .. " GLOB 'cmd/*' AND " .. column ..
+    " NOT GLOB 'cmd/cosmic/*'))"
+end
+
 --- Whether a Teal file is one the tool carries wherever it sits in the
 --- tree: every module the `inputs` view reads ([`build.analysis_schema`]:
 --- Teal outside a `testdata/` directory, and a template, whose module
@@ -351,7 +374,8 @@ function identity.is_tool(file: string, own_tree: boolean): boolean
   if first == "vendor" then
     return file:sub(-4) == "/PIN"
   end
-  if String.ends_with(file, "_test.tl") or not_carried[first] == true then
+  if String.ends_with(file, "_test.tl") or not_carried[first] == true or
+      (identity.apart_from_tool(file) and tool_files[file] ~= true) then
     return false
   end
   return tool_trees[first] == true or tool_files[file] == true or
