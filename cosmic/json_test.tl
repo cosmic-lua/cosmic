@@ -261,6 +261,19 @@ local function test_encode_refuses_what_is_not_utf8()
       assert(encode_failure(s) == "json: cannot encode a string that is not UTF-8", "a long text holding " .. s:sub(1, 8))
     end
   end
+  -- Lengths about COSMIC_SIMD_UTF8_MIN (32), with a character across the last two bytes or a stray last byte.
+  for n = 29, 35 do
+    local good = ("a"):rep(n - 2) .. "\xc3\xa9"
+    assert(encoded(good) == '"' .. good .. '"', "UTF-8 of " .. tostring(n) .. " bytes")
+    assert(utf8.len(good) == n - 1, "utf8.len of " .. tostring(n) .. " bytes")
+    local bad = ("a"):rep(n - 1) .. "\xc3"
+    assert(encode_failure(bad) == "json: cannot encode a string that is not UTF-8", "a cut character at byte " .. tostring(n))
+    local none, at = utf8.len(bad)
+    assert(none == nil and at == n, "utf8.len refuses byte " .. tostring(n))
+    -- A ranged call reads only what it names, and an explicit whole range refuses as the default does.
+    local whole, whole_at = utf8.len(bad, 1, -1)
+    assert(utf8.len(bad, 1, n - 1) == n - 1 and whole == nil and whole_at == n, "a range of " .. tostring(n))
+  end
   local long = ("\xf0\x9f\x98\x80\xe2\x82\xac\xc3\xa9a"):rep(20)
   assert(encoded(long) == '"' .. long .. '"', "long UTF-8 passes through unescaped")
 end
