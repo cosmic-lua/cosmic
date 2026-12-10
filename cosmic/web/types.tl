@@ -252,8 +252,8 @@ local record Types
   end
 
   --- What [`Web.route`] and the method constructors take beside the handler.
-  -- TODO: once Server.ServeSpec has `body_limit(method, path)`, add
-  -- `body_limit` here and give Web.serve the router's lookup of it, from
+  -- TODO: add `body_limit` here, and give Web.serve's server a
+  -- `body_limit(method, path)` that looks it up in the router, from
   -- `Route.input.max_bytes`.
   record RouteOptions
     --- The name [`App.url_for`] finds the route by, unique in its router.
@@ -534,10 +534,14 @@ local record Types
     routes?: {Route}
     --- The app's middleware, outermost first.
     middleware?: {Middleware}
-    --- Called once before the listeners open, outside the event loop (it
-    --- must not wait on [`cosmic.poll`]); returns the function that
-    --- cleans up after the server stops, or nil for none. Nil and why
-    --- stops [`Web.serve`] before it listens.
+    --- Called once before the listeners open, in a task of the server's
+    --- event loop, so it may wait on [`cosmic.poll`] (an HTTP fetch, a
+    --- child); returns the function that cleans up after the server
+    --- stops, or nil for none. Nil and why stops [`Web.serve`] before it
+    --- listens. A task it spawns (a sweep on a timer) must end once the
+    --- app stops, by `app:on_stop` or `app:stopping()`: the server's
+    --- run, and so [`Web.serve`], waits for it, and the cleanup runs
+    --- only after.
     lifespan?: function(app: App): Shutdown?, string
     --- Responds to a fault with a page holding its message and stack
     --- (false by default, never taken from the environment): it

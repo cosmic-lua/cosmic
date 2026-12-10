@@ -169,6 +169,8 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
       }, "text/event-stream")
     end) },
     lifespan = function(_app: Web.App): Web.Shutdown?, string
+      -- In the server's run: it may wait on Poll.
+      assert(Clock.sleep(Clock.ms(1)))
       events[#events + 1] = "lifespan start"
       return function() events[#events + 1] = "lifespan stop" end, ""
     end,

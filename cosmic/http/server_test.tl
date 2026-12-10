@@ -139,6 +139,8 @@ local record Tuning
   body_ns?: integer
   compress?: boolean | Server.Compression
   on_stop?: function(server: Net.Server)
+  body_limit?: function(method: string, path: string): integer?
+  on_start?: function(): (true) | (nil, Failure)
 end
 
 --- Runs a server of `handle` (and `tuning`'s fields) on the loopback
@@ -158,6 +160,8 @@ local function serving(handle: function(Server.Request): Server.Reply,
     body_ns = chosen.body_ns,
     compress = chosen.compress,
     on_stop = chosen.on_stop,
+    body_limit = chosen.body_limit,
+    on_start = chosen.on_start,
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local listening = assert(addresses[1], "the server listens")
@@ -386,6 +390,108 @@ local function test_each_limit_is_answered()
     assert(reply(second).status == 200)
   end, { limits = { head_bytes = 1024, body_bytes = 100, connections = 1 } })
   assert(#troubles == 0, troubles[1])
+end
+
+--- [`body_limit`] sets each route's own limit in place of body_bytes: an
+--- upload route takes past it, a form route less, at once by the
+--- Content-Length (before 100 Continue) and once past it for a chunked
+--- body; a route it gives nil keeps body_bytes.
+local function test_body_limit_is_each_routes_own()
+  local troubles = serving(function(req: Server.Request): Server.Reply
+    return { status = 200, body = tostring(#assert(Stream.read_all(req.body))) }
+  end, function(address: Net.Address)
+    local function put(path: string, size: integer, extra?: string): Got
+      local p <close> = peer(address)
+      send(p, "PUT " .. path .. " HTTP/1.1\r\nHost: test\r\nContent-Length: " .. tostring(size) .. "\r\n" ..
+          (extra or "") .. "\r\n")
+      if extra == nil then send(p, string.rep("x", size)) end
+      return reply(p)
+    end
+    local up = put("/upload", 500)
+    assert(up.status == 200 and up.body == "500", up.body)
+    assert(put("/upload", 1001).status == 413)
+    assert(put("/form", 11).status == 413)
+    assert(put("/form", 10).body == "10")
+    assert(put("/other", 101).status == 413)
+    assert(put("/other", 100).body == "100")
+    -- Refused before the client waiting for 100 Continue sends it.
+    local waiting = put("/form", 11, "Expect: 100-continue\r\n")
+    assert(waiting.status == 413 and waiting.headers["connection"] == "close")
+    local chunked <close> = peer(address)
+    send(chunked, "PUT /form HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n" ..
+        "8\r\n" .. string.rep("x", 8) .. "\r\n8\r\n" .. string.rep("y", 8) .. "\r\n0\r\n\r\n")
+    assert(reply(chunked).status == 413)
+    local big <close> = peer(address)
+    send(big, "PUT /upload HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n" ..
+        "200\r\n" .. string.rep("x", 512) .. "\r\n0\r\n\r\n")
+    assert(reply(big).body == "512")
+    -- The head is read with no cap of its own: a Content-Length past any
+    -- integer is still held to the route's limit, or body_bytes.
+    for _, path in ipairs({ "/upload", "/other" }) do
+      local p <close> = peer(address)
+      send(p, "PUT " .. path .. " HTTP/1.1\r\nHost: test\r\nContent-Length: 99999999999999999999\r\n\r\n")
+      local huge = reply(p)
+      assert(huge.status == 413, tostring(huge.status))
+    end
+    assert(put("/none", 1).status == 413)
+    assert(put("/none", 0).body == "0")
+  end, { limits = { body_bytes = 100 }, body_limit = function(_method: string, path: string): integer?
+    if path == "/upload" then return 1000 end
+    if path == "/none" then return 0 end
+    if path == "/form" then return 10 end
+    return nil
+  end })
+  assert(#troubles == 0, troubles[1])
+end
+
+--- A [`body_limit`] that raises, or gives what is no limit, gets 500 and
+--- goes to on_error; the handler never runs.
+local function test_body_limit_that_fails_gets_500()
+  local handled = 0
+  local troubles = serving(function(_req: Server.Request): Server.Reply
+    handled = handled + 1
+    return { status = 200 }
+  end, function(address: Net.Address)
+    for _, path in ipairs({ "/raise", "/negative" }) do
+      local p <close> = peer(address)
+      send(p, get(path))
+      local got = reply(p)
+      assert(got.status == 500 and got.headers["connection"] == "close", tostring(got.status))
+    end
+  end, { body_limit = function(_method: string, path: string): integer?
+    if path == "/raise" then error("no limit here") end
+    return -1
+  end })
+  assert(handled == 0, tostring(handled))
+  assert(#troubles == 2, tostring(#troubles))
+  assert(trouble_at(troubles, 1):find("GET /raise: body_limit raised: .*no limit here"), troubles[1])
+  assert(trouble_at(troubles, 2):find("body_limit returned %-1, not nil or an integer from 0"), troubles[2])
+end
+
+--- [`on_start`] runs in a task of the run before the server listens, and
+--- may wait there; a Failure it returns stops serve, which returns it,
+--- having listened nowhere.
+local function test_on_start_runs_before_listening()
+  local order: mut {string} = {}
+  local troubles = serving(echo, function(_address: Net.Address)
+    order[#order + 1] = "ready"
+  end, { on_start = function(): (true) | (nil, Failure)
+    assert(Poll.in_task(), "on_start runs in a task")
+    assert(Clock.sleep(Clock.ms(10)))
+    order[#order + 1] = "start"
+    return true
+  end })
+  assert(#troubles == 0, troubles[1])
+  assert(table.concat(order, ",") == "start,ready", table.concat(order, ","))
+  local listened = false
+  local ok, why = Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = echo,
+    on_start = function(): (true) | (nil, Failure) return nil, Failure.new("not ready") end,
+    on_listen = function() listened = true end,
+  }
+  assert(ok == nil and tostring(why) == "not ready", tostring(why))
+  assert(not listened)
 end
 
 --- `v` as untrusted data: a value reaches `any` as an argument to a parameter declared `any`.

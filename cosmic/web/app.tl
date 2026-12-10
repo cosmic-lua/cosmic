@@ -34,6 +34,8 @@ local GRACE_NS <const> = Clock.seconds(10)
 --- How [`App.serve`]'s server ended: why it failed, nil while it has not.
 local record Served
   mut failure: Failure?
+  --- What the lifespan returned to clean up with, once it has run.
+  mut shutdown?: Types.Shutdown
 end
 
 --- The streams an app allows when it is not served: half the server's
@@ -188,8 +190,9 @@ function App.new(spec: Types.AppSpec): Types.App
   return app
 end
 
---- Runs `app` over [`Server.serve`]: its lifespan first, then the server
---- until it stops, then the lifespan's cleanup: true when the server
+--- Runs `app` over [`Server.serve`]: its lifespan first, in a task of
+--- the server's run before it listens, then the server until it stops,
+--- then the lifespan's cleanup: true when the server
 --- stopped cleanly, or nil and a [`Failure`]. See [`Web.serve`].
 --- @param app Types.App The app
 --- @param opts Types.ServeOptions Where and how
@@ -272,14 +275,17 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   app.stopped = false
   app.stream_limit = app.spec.max_streams or ((opts.limits or {}).connections or 256) // 2
-  local shutdown: Types.Shutdown? = nil
+  local served: Served = { failure = nil, shutdown = nil }
   local lifespan = app.spec.lifespan
-  if lifespan ~= nil then
+  -- In a task of the server's run, before it listens: the lifespan may
+  -- wait on Poll.
+  local function start(): (true) | (nil, Failure)
+    if lifespan == nil then return true end
     local cleanup, why = lifespan(app)
-    if cleanup == nil and why ~= nil and why ~= "" then return declined(Failure.new(why)) end -- checked: compare_disjoint
-    shutdown = cleanup
+    if cleanup == nil and why ~= nil and why ~= "" then return nil, Failure.new(why) end -- checked: compare_disjoint
+    served.shutdown = cleanup
+    return true
   end
-  local served: Served = { failure = nil }
   local filed: Tailscale.Serving? = nil
   local refusal = ""
   local on_ready = opts.on_ready
@@ -302,13 +308,12 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     end
     if on_ready ~= nil then on_ready(addresses, server) end
   end
-  -- TODO: once Server.ServeSpec has an `on_start` run in a task before the
-  -- listeners open, run the lifespan there, so it may wait on Poll.
   local ran, raised = pcall(function()
     local ok, why = Server.serve({
       listeners = listeners, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
       idle_ns = opts.idle_ns, head_ns = opts.head_ns, body_ns = opts.body_ns, compress = opts.compress,
-      grace_ns = opts.grace_ns or GRACE_NS, on_ready = ready, on_listen = opts.on_listen, handle = handle,
+      grace_ns = opts.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = opts.on_listen,
+      handle = handle,
       on_stop = function(server: Net.Server)
         app.stopped = true
         -- The daemon stops sending requests before those in flight drain.
@@ -347,6 +352,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   app.serve_caps = nil
   local undo = unplace
   if undo ~= nil then undo() end
+  local shutdown = served.shutdown
   if shutdown ~= nil then
     local trouble = raised_by(shutdown)
     if trouble ~= nil then sink:line("lifespan cleanup: " .. trouble) end
