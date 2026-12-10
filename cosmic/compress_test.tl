@@ -1243,7 +1243,7 @@ end
 
 -- SHA-256 of `xz -c -<preset>` over xz_sample(), written once by the xz
 -- command (5.4.5) and found byte for byte what the vendored liblzma
--- (5.8.4) writes at each preset.
+-- (5.8.5) writes at each preset.
 local record XzDigest
   preset: integer
   extreme: boolean

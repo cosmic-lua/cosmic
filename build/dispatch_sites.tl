@@ -141,12 +141,11 @@ local sites: {string:dispatch_sites.Site} = {
   -- that says it may: neither reads a feature.
   ["vendor/xz/src/liblzma/check/crc_common.h"] = { lines = "02b9a4dfc40599e0", reads = {} },
   ["core/xz_config/config.h"] = { lines = "6696e76730b82c2d", reads = {} },
-  -- zstd's cpuid, and the two that call it for BMI1 and BMI2: every
+  -- zstd's cpuid, and the one that calls it for BMI1 and BMI2: every
   -- choice made by what it returns is under `#if DYNAMIC_BMI2`, which
   -- build.zig sets to 0, so it chooses no code.
   ["vendor/zstd/lib/common/cpu.h"] = { lines = "2a52cdfcf036b836", reads = {} },
   ["vendor/zstd/lib/common/zstd_internal.h"] = { lines = "7db2f12b59d3e0b4", reads = {} },
-  ["vendor/zstd/lib/compress/zstd_compress.c"] = { lines = "e1810b0562e88cca", reads = {} },
   -- mimalloc's unix primitives ask the processor (riscv hwprobe and
   -- /proc/cpuinfo) only on riscv, which no core targets.
   ["vendor/mimalloc/src/prim/unix/prim.c"] = { lines = "64214f7c092dc376", reads = {} },

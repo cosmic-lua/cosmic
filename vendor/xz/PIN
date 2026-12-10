@@ -1,7 +1,7 @@
-version 5.8.4
-url https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz
-sha256 0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9
-strip xz-5.8.4/
+version 5.8.5
+url https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz
+sha256 7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789
+strip xz-5.8.5/
 keep COPYING.0BSD
 keep src/liblzma/api/**
 drop src/liblzma/api/Makefile.am
