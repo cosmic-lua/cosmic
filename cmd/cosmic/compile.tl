@@ -69,10 +69,8 @@ local function base_of(path: string): string
   return (assert(path:match("([^/]*)$"), "the pattern matches an empty tail at worst"))
 end
 
---- What `argv` asks for, or nil and why it is refused.
-local function arguments(argv: {string}): Request?, string
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return nil, trouble end
+--- What the line `parsed` asks for, or nil and why it is refused.
+local function arguments(parsed: Flags.Parsed): Request?, string
   local request: Request = {
     files = parsed.words,
     directory = parsed.values["-o"],
@@ -149,10 +147,22 @@ end
 --- Runs the command line `argv`, `compile` at slot 1, and returns the
 --- exit code. `streams` is where it writes: what a test stands in for.
 function verb.run(argv: {string}, streams?: verb.Io): integer
+  local parsed, trouble = Flags.parse(argv, 2, spec)
+  if parsed == nil then
+    return Flags.refuser(Verb, "cosmic compile", bare.complainer("compile", (streams or { out = bare.out, err = bare.err }).err))(trouble)
+  end
+  return verb.run_parsed(parsed, streams)
+end
+
+--- Runs the line `line` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
+--- @param line the line's options and words
+--- @param streams the streams to use, the process's own by default
+--- @return the exit code
+function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
   local to = streams or { out = bare.out, err = bare.err }
   local complain = bare.complainer("compile", to.err)
   local refuse = Flags.refuser(Verb, "cosmic compile", complain)
-  local request, trouble = arguments(argv)
+  local request, trouble = arguments(line)
   if request == nil then
     return refuse(trouble)
   end
@@ -361,6 +371,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.compile_test", "cmd.cosmic.compile_grammar_test", "cmd.cosmic.compile_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(line: Flags.Parsed): integer return verb.run_parsed(line) end,
   bare = true,
   takes = "the .tl files to compile",
   exits = "`compile` prints the Lua of one file, or writes one .lua per file under `-o`, and exits 4 for a syntax error, 2 for a command line it refused, 5 for a file it could not read or write.",

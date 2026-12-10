@@ -6,6 +6,8 @@
 --- What a person reads about a verb -- its description and options -- stays
 --- in its module of [`cmd.cosmic.cli`] (cmd/cosmic/help/<verb>.tl).
 
+local Flags = require("cosmic.flags")
+
 local record verb_spec
   --- What a verb's module says about itself.
   record Spec
@@ -13,6 +15,9 @@ local record verb_spec
     name: string
     --- Runs the command line, `name` at slot 1, and returns the exit code.
     run: function(argv: {string}): integer
+    --- Runs the line [`Flags.dispatch`] already read for [`cmd/cosmic/dispatch.tl`], so the line is parsed
+    --- once; nil for a verb that reads its own line in `run`. Only a verb with no subcommands has one.
+    parsed?: function(line: Flags.Parsed): integer
     --- True when the verb prints no summary, its output being data for a
     --- pipe and its exit status saying how it went, and the tool's
     --- staleness is not checked after it.

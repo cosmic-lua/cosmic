@@ -670,13 +670,21 @@ end
 --- @param argv the command line, `profile` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
+  local line, trouble = Flags.parse(argv, 2, spec)
+  if line == nil then
+    return Flags.refuser(Verb, "cosmic profile", bare.complainer("profile", (io or standard).err))(trouble)
+  end
+  return verb.run_parsed(line, io)
+end
+
+--- Runs the line `parsed` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
+--- @param parsed the line's options and words
+--- @param io the streams to use, the process's own by default
+--- @return the exit code
+function verb.run_parsed(parsed: Flags.Parsed, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("profile", to.err)
   local refuse = Flags.refuser(Verb, "cosmic profile", complain)
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then
-    return refuse(trouble)
-  end
   if #parsed.words == 0 then
     return refuse("name a profile directory, a file, or - for standard input")
   end
@@ -730,6 +738,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.profile_test", "cmd.cosmic.profile_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(line: Flags.Parsed): integer return verb.run_parsed(line) end,
   bare = true,
   takes = "options and the profile directories or files",
   exits = "`profile` prints its report and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a file named itself is not a profile, no profile is left, or a write fails.",
