@@ -2182,14 +2182,18 @@ fn vendorLibraries(
     // libc exports malloc and the rest weakly, so mimalloc's own, built
     // with MI_MALLOC_OVERRIDE, are what Lua, SQLite, curl and libc's
     // own C call; core/entry.c references mimalloc, so the archive's
-    // one object is linked. MI_SECURE=5 keeps its free lists encoded,
-    // shuffled and slow to reuse, puts guard pages after its pages, and
-    // checks frees: a double free is found, and so is a write past a
-    // block, to the byte (level 5 checks every byte of the padding where
-    // level 4 checked a canary). Measured against level 4 on x86_64: the
-    // suite no slower, allocation micro-benches 0-7%. A macOS core keeps
-    // the system's malloc, which returns memory already; the archive is
-    // compiled for it and never linked.
+    // one object is linked. MI_SECURE=4 keeps its free lists encoded,
+    // shuffled and slow to reuse, and checks a canary at the end of each
+    // block on free: a double free or a write past a block is found, not
+    // made use of. MI_SECURE=5 adds a guard page after each mimalloc page
+    // (where the guard is at most a quarter of the page) and checks the
+    // first 16 bytes after the size asked for, which the canary at the
+    // block's end does not cover. Against level 4 on x86_64: the suite
+    // no slower, allocation micro-benches 0-7%. Each guard splits a
+    // mapping, so a heap of gigabytes of small blocks nears Linux's
+    // vm.max_map_count; a guard that cannot be made is skipped, not
+    // fatal. A macOS core keeps the system's malloc, which returns
+    // memory already; the archive is compiled for it and never linked.
     const mimalloc_flags = [_][]const u8{ "-std=c11", debug_dir, "-DNDEBUG", "-DMI_SECURE=5" };
     const linux_mimalloc_flags = mimalloc_flags ++ [_][]const u8{ "-DMI_MALLOC_OVERRIDE", "-DMI_LIBC_MUSL=1", "-fno-builtin-malloc" };
     vendorPart(b, &libraries, configuration, target, "mimalloc", &.{sources.mimalloc.path(b, "include")}).addCSourceFiles(.{
