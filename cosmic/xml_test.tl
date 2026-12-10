@@ -115,6 +115,32 @@ local function test_entity_expansion_is_refused_before_any_text()
   assert(why:match("amplification") ~= nil, why)
 end
 
+--- UTF-16 is read into UTF-8: a surrogate pair that straddles expat's
+--- 1024-byte conversion buffer comes out as one character, and a high
+--- surrogate with no low one after it is refused, not passed on.
+local function test_utf16_surrogates_are_read_whole_or_refused()
+  local function le(s: string): string
+    return (s:gsub(".", function(c: string): string return c .. "\0" end))
+  end
+  local bom = "\xff\xfe"
+  local body = string.rep("b", 1023)
+  local got = read(bom .. le("<a>" .. body) .. "\x3d\xd8\x00\xde" .. le("</a>"))
+  assert(got == 'start a|text "' .. body .. '\u{1F600}"|end a', got)
+  local why = refused(bom .. le("<a>x") .. "\x3d\xd8" .. le("</a>"))
+  assert(why:match("invalid token") ~= nil, why)
+end
+
+--- Names follow the XML 1.0 fifth edition: a character past U+FFFF may
+--- start one, and U+00AA, U+00B5 and U+00BA may not stand in one.
+local function test_names_follow_the_fifth_edition()
+  local got = read("<\u{10000}a/>")
+  assert(got == "start \u{10000}a|end \u{10000}a", got)
+  for _, name in ipairs({ "\u{AA}", "a\u{B5}", "a\u{BA}" }) do
+    local why = refused("<" .. name .. "/>")
+    assert(why:match("invalid token") ~= nil, why)
+  end
+end
+
 --- An external entity is never fetched: a reference to one is skipped.
 local function test_external_entities_are_not_read()
   local got = read('<!DOCTYPE a [<!ENTITY e SYSTEM "file:///etc/passwd">]><a>[&e;]</a>')
