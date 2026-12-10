@@ -147,6 +147,24 @@ function Env.set(name: string, value?: string): (true) | (nil, Failure)
   return true
 end
 
+--- Moves the value of the variable `name` of this process out of the
+--- memory it started with, where Linux's /proc/<pid>/environ and macOS's
+--- KERN_PROCARGS2 show it to another process (a Seatbelt-held program
+--- reads that of any process of its user): it is set again to the same
+--- value ([`Env.set`]), whose old bytes are written over. [`Env.get`] and
+--- a child handed the environment still see it. True where it was set,
+--- false where not. One set before, by [`Env.set`] or C, is gone from
+--- that memory already. Raises for a name that is empty or holds "=".
+function Env.hide(name: string): boolean
+  if name == "" or name:find("=", 1, true) ~= nil then
+    error("env: a name that is empty or holds \"=\" names no variable: " .. name, 2)
+  end
+  local value = sys.getenv(name)
+  if value == nil then return false end
+  local _ = assert(Env.set(name, value))
+  return true
+end
+
 --- Runs `f` with the variable `name` of this process set to `value`, or
 --- unset where `value` is nil, and puts back what it was after, though
 --- `f` raises; what `f` raised is raised again. A test sets a variable

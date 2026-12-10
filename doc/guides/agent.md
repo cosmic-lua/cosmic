@@ -420,7 +420,12 @@ What the default sandbox holds:
   nothing secret in it. `cosmic agent policy clear-home` empties it.
 - **Environment.** A command gets `PATH`, `LANG`, `LC_ALL` and `TERM`
   from yours, and its own `HOME`, `TMPDIR` and the like. No other
-  variable of yours is passed, so no key of yours reaches it.
+  variable of yours is passed, so no key of yours reaches it. On macOS a
+  command can read the environment your other processes started with
+  (Seatbelt does not stop it), so the agent moves its keys and tokens out
+  of its own as it starts. A key in the environment of another process
+  that runs meanwhile, an MCP server you hand one included, is still there
+  to read.
 - **Network.** There is none.
 
 The kernel holds it. On Linux, a command runs in a root of its own,
