@@ -101,9 +101,12 @@ local sites: {string:dispatch_sites.Site} = {
     aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
   -- The Arm detectors: HWCAP and HWCAP2 on Linux and the BSDs, sysctl on
   -- Apple's, Windows' own call and QNX's. None is run for a core that
-  -- targets another system, and each sets the same features.
+  -- targets another system, and each sets the same features. Apple's also
+  -- asks for DIT and, since AWS-LC 5.16, SB, the speculation barrier it
+  -- issues after it turns DIT on (else DSB and ISB): neither chooses an
+  -- output, so neither is keyed.
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_linux.c"] = { lines = "baa977436cfe19fd", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
-  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_apple.c"] = { lines = "9736dece2170e5cd", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_apple.c"] = { lines = "f8403663821eec9f", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_freebsd.c"] = { lines = "b56766c0f5dc7cf5", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_netbsd.c"] = { lines = "b59ae0558145e8c9", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
   ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_openbsd.c"] = { lines = "3cb9926c80f769ea", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
@@ -127,7 +130,7 @@ local sites: {string:dispatch_sites.Site} = {
   ["vendor/aws-lc/crypto/crypto.c"] = { lines = "41dbe6d4e25808b4", reads = {} },
   ["vendor/aws-lc/crypto/fipsmodule/bcm.c"] = { lines = "7355850c4d9be605", reads = {} },
   ["vendor/aws-lc/crypto/rand_extra/urandom.c"] = { lines = "b37d61558f3c00f7", reads = {} },
-  ["vendor/aws-lc/include/openssl/arm_arch.h"] = { lines = "45f9d7835a3f3992", reads = {} },
+  ["vendor/aws-lc/include/openssl/arm_arch.h"] = { lines = "51435500f249d9f9", reads = {} },
   ["vendor/aws-lc/include/openssl/crypto.h"] = { lines = "e9a2b97bc74907be", reads = {} },
   ["vendor/aws-lc/ssl/crypto_policy.cc"] = { lines = "9ddc95052144f31c", reads = {} },
   -- xz's CRC32 and CRC64 by carry-less multiply: cpuid leaf 1, ECX

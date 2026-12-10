@@ -1,5 +1,5 @@
 //! The files of vendor/aws-lc that each target compiles, relative to the
-//! tree's root. They are the lists AWS-LC's own CMake build (v5.15.0)
+//! tree's root. They are the lists AWS-LC's own CMake build (v5.16.0)
 //! compiles for libcrypto and libssl with `-DDISABLE_CPU_JITTER_ENTROPY=ON`,
 //! read from its compile_commands.json for each target, with each
 //! assembly file named by its pregenerated copy under generated-src/
