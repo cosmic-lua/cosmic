@@ -22,6 +22,7 @@ local process = require("cosmic.internal.process")
 
 local record SandboxProbe
   main: function({string}): integer
+  host: function(): {{string}}
   --- One part of the sandbox, as tried.
   record Part
     name: string
@@ -72,12 +73,16 @@ end
 
 --- What of this host bears on whether it can confine a process: the
 --- kernel, who this is, the filter and profile it already runs under,
---- and the switches that turn unprivileged user namespaces off.
-local function host(): {{string}}
+--- and the switches that turn unprivileged user namespaces off. It says
+--- the kernel's Landlock ABI too, which a leg can promise as
+--- `landlock:N` (ci/capabilities.json).
+function SandboxProbe.host(): {{string}}
   local status, _ = Fs.read("/proc/self/status")
   if status ~= nil then status = "\n" .. status end
+  local abi, no_abi, _ = process.landlock_abi()
   return {
     { "kernel", first_line("/proc/sys/kernel/osrelease") },
+    { "Landlock ABI", if abi ~= nil then tostring(abi) else "none: " .. no_abi end },
     { "uid", tostring(sys.getuid()) },
     { "seccomp mode (0 none, 2 filter)", status_field(status, "Seccomp") },
     { "seccomp filters", status_field(status, "Seccomp_filters") },
@@ -254,7 +259,7 @@ function SandboxProbe.run(tmp: string): SandboxProbe.Report
     { grants = grants, unveil = { reads = reads, writes = {} }, offline = true,
       promises = promises })
   add("all four", false, held, said)
-  return { parts = parts, host = host() }
+  return { parts = parts, host = SandboxProbe.host() }
 end
 
 --- Whether every part a confined test needs held, and, where one did

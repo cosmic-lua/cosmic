@@ -48,3 +48,15 @@ local function test_an_errno_is_named()
   assert(SandboxProbe.errno_name(sys.ENOSYS) == "ENOSYS")
   assert(SandboxProbe.errno_name(-7) == "errno -7")
 end
+
+--- The report CI writes to a leg's summary says the Landlock ABI: a
+--- number, or why there is none.
+local function test_the_report_says_the_landlock_abi()
+  local said: string? = nil
+  for _, pair in ipairs(SandboxProbe.host()) do
+    if pair[1] == "Landlock ABI" then said = pair[2] end
+  end
+  assert(said ~= nil and (said:match("^[1-9]%d*$") ~= nil or said:match("^none: .") ~= nil), tostring(said))
+  local text = SandboxProbe.markdown({ parts = {}, host = SandboxProbe.host() })
+  assert(text:find("| Landlock ABI | " .. said .. " |", 1, true), text)
+end
