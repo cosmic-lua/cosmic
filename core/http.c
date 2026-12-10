@@ -77,15 +77,97 @@
 #define MAX_REDIRECTS 0x7fff
 #define MAX_LOW_SPEED_SECONDS USHRT_MAX
 
+/* The most bytes of a request's head the scripted transport reads to
+ * find where its body ends. */
+#define SCRIPT_HEAD_MAX 8192
+
 /* One scripted connection's far end (-1 until curl opens it, and again
  * once curl closes its own), its canned reply, and how much of that
- * is written. */
+ * is written; and how far the first request curl sends on it has come,
+ * since the reply waits until that request is whole: its head, read
+ * into `head` up to its blank line, then its body, by Content-Length
+ * (`body_left`) or to a chunked body's last chunk (`last` holds the
+ * stream's latest bytes to find it). */
 struct scripted {
   int fd;
   char *reply;
   size_t reply_len;
   size_t written;
+  char head[SCRIPT_HEAD_MAX];
+  size_t head_len;
+  int head_done;
+  int chunked;
+  unsigned long long body_left;
+  char last[5];
+  int whole;
 };
+
+/* The value of header `name` (with its colon) in `head`, a request's
+ * head ending in its blank line, as a pointer into it; NULL where it is
+ * not there. */
+static const char *script_header (const char *head, const char *name) {
+  size_t n = strlen(name);
+  for (const char *line = strstr(head, "\r\n"); line != NULL; line = strstr(line + 2, "\r\n")) {
+    if (strncasecmp(line + 2, name, n) == 0) {
+      const char *value = line + 2 + n;
+      while (*value == ' ' || *value == '\t') value++;
+      return value;
+    }
+  }
+  return NULL;
+}
+
+/* Takes `len` bytes curl sent on `c` into the tally of its first
+ * request, setting `whole` once that request has all come: a reply
+ * curl reads before then ends the transfer, and the rest of the
+ * request goes unsent; a reply meant to come mid-upload (an early 413)
+ * comes after it all. A request that waits for `100 Continue` is
+ * whole at its head, since its body waits for the reply, and bytes that
+ * begin no HTTP request (a TLS handshake) at their first. */
+static void script_tally (struct scripted *c, const char *bytes, size_t len) {
+  size_t i = 0;
+  while (i < len && !c->whole) {
+    if (!c->head_done) {
+      /* No HTTP request (a TLS ClientHello) is replied to at once. */
+      if (c->head_len == SCRIPT_HEAD_MAX - 1 || (c->head_len == 0 && (bytes[i] < 'A' || bytes[i] > 'Z'))) {
+        c->whole = 1;
+        return;
+      }
+      c->head[c->head_len++] = bytes[i++];
+      c->head[c->head_len] = '\0';
+      if (c->head_len < 4 || memcmp(c->head + c->head_len - 4, "\r\n\r\n", 4) != 0) continue;
+      c->head_done = 1;
+      const char *expect = script_header(c->head, "Expect:");
+      const char *te = script_header(c->head, "Transfer-Encoding:");
+      const char *length = script_header(c->head, "Content-Length:");
+      if (expect != NULL && strncasecmp(expect, "100-continue", 12) == 0) {
+        c->whole = 1;
+      } else if (te != NULL && strncasecmp(te, "chunked", 7) == 0) {
+        c->chunked = 1;
+      } else if (length != NULL) {
+        errno = 0;
+        c->body_left = isdigit((unsigned char)*length) ? strtoull(length, NULL, 10) : 0;
+        /* A length no client sends is replied to at once, not waited on. */
+        c->whole = c->body_left == 0 || errno == ERANGE;
+      } else {
+        c->whole = 1;
+      }
+    } else if (c->chunked) {
+      memmove(c->last, c->last + 1, sizeof c->last - 1);
+      c->last[sizeof c->last - 1] = bytes[i++];
+      /* The last chunk and an empty trailer, found in the raw stream:
+       * best effort, as chunk data ending so would end it early, and the
+       * reply would then go as it did before the hold. */
+      if (memcmp(c->last, "0\r\n\r\n", 5) == 0) c->whole = 1;
+    } else {
+      size_t take = len - i;
+      if ((unsigned long long)take > c->body_left) take = (size_t)c->body_left;
+      c->body_left -= take;
+      i += take;
+      if (c->body_left == 0) c->whole = 1;
+    }
+  }
+}
 
 /* The test-only transport `opts.script` asks for: each connection curl
  * opens is one end of a fresh socketpair, whose other end replays the
@@ -420,7 +502,8 @@ static void sent_append (struct script *s, const char *bytes, size_t len) {
 }
 
 /* Moves bytes both ways on every far end without blocking: records
- * what curl sent, writes as much of the canned reply as fits, and
+ * what curl sent, writes as much of the canned reply as fits once the
+ * request it answers is whole, and
  * shuts the far end for writing once the whole reply is out, which is
  * how curl sees the server end the response. */
 static void script_step (struct script *s) {
@@ -431,9 +514,10 @@ static void script_step (struct script *s) {
     ssize_t got;
     while ((got = recv(c->fd, buf, sizeof buf, 0)) > 0) {
       sent_append(s, buf, (size_t)got);
+      script_tally(c, buf, (size_t)got);
     }
     int curl_closed = got == 0;
-    while (!curl_closed && c->written < c->reply_len) {
+    while (!curl_closed && c->whole && c->written < c->reply_len) {
 #ifdef MSG_NOSIGNAL
       ssize_t put = send(c->fd, c->reply + c->written,
                          c->reply_len - c->written, MSG_NOSIGNAL);
@@ -685,7 +769,7 @@ static CURLMcode pump_once (const char **which) {
       extra[extra_count].fd = c->fd;
       extra[extra_count].events =
           CURL_WAIT_POLLIN |
-          (c->written < c->reply_len ? CURL_WAIT_POLLOUT : 0);
+          (c->whole && c->written < c->reply_len ? CURL_WAIT_POLLOUT : 0);
       extra[extra_count].revents = 0;
       extra_count++;
     }
@@ -1548,7 +1632,7 @@ static int http_pump_fds (lua_State *L) {
       n++;
       lua_pushinteger(L, c->fd);
       lua_rawseti(L, -3, n);
-      lua_pushinteger(L, POLLIN | (c->written < c->reply_len ? POLLOUT : 0));
+      lua_pushinteger(L, POLLIN | (c->whole && c->written < c->reply_len ? POLLOUT : 0));
       lua_rawseti(L, -2, n);
     }
   }
