@@ -630,3 +630,33 @@ local function test_a_long_filename_is_cut_to_its_last_component_in_linear_time(
   assert(#names == 100 and names[1] == "c.txt" and names[100] == "c.txt", #names)
   assert(took < Clock.seconds(1), "took " .. tostring(took // 1000000) .. " ms")
 end
+
+--- sweep_uploads removes the spooled names last changed before its
+--- window, and leaves a fresh one, another name and a directory.
+local function test_sweep_uploads_removes_old_spooled_files_alone(tmp: string)
+  local old = tmp .. "/" .. ("a"):rep(32)
+  local fresh = tmp .. "/" .. ("b"):rep(32)
+  assert(Fs.write(old, "orphan"))
+  assert(Fs.write(fresh, "in flight"))
+  assert(Fs.write(tmp .. "/keep.txt", "mine"))
+  assert(Fs.mkdirs(tmp .. "/" .. ("c"):rep(32)))
+  local half = tmp .. "/" .. ("d"):rep(32) .. ".writing.123.4"
+  assert(Fs.write(half, "cut short"))
+  -- A link named as a spool is no spool: it stays, and so does its target.
+  local outside = tmp .. "/target.txt"
+  assert(Fs.write(outside, "elsewhere"))
+  local link = tmp .. "/" .. ("e"):rep(32)
+  assert(Fs.symlink("target.txt", link))
+  local hour_ago = Clock.now_ns() // 1000000000 - 3600
+  for _, path in ipairs({ old, half, outside, tmp .. "/keep.txt" }) do
+    assert(Fs.set_mtime(path, hour_ago))
+  end
+  assert(Input.sweep_uploads(tmp, Clock.seconds(600)) == 2)
+  assert(not assert(Fs.status(old)).exists and not assert(Fs.status(half)).exists)
+  assert(assert(Fs.status(link)).exists and assert(Fs.status(outside)).exists)
+  assert(assert(Fs.status(fresh)).exists and assert(Fs.status(tmp .. "/keep.txt")).exists)
+  assert(assert(Fs.status(tmp .. "/" .. ("c"):rep(32))).is_dir)
+  local none, _ = Input.sweep_uploads(tmp .. "/missing", 0)
+  assert(none == nil)
+  Test.raises(function() local _, _ = Input.sweep_uploads(tmp, -1) end, "nanoseconds")
+end

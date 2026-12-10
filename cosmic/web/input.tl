@@ -58,6 +58,7 @@
 --- its `field`: the dotted `field` is ambiguous for a key that holds a `.`.
 --- @public
 
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Fields = require("cosmic.http.fields")
@@ -72,6 +73,7 @@ local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
+local sys = require("cosmic.sys")
 local type Failure = require("cosmic.failure")
 
 local record Input
@@ -417,10 +419,9 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   local max_files = opts and opts.max_files or DEFAULT_FILES
   local max_parts = opts and opts.max_parts or DEFAULT_PARTS
   local dir = opts and opts.dir
-  -- TODO: a sweeper for the orphans a crash leaves in `opts.dir` (an
-  -- `Input.sweep_uploads(dir, older_than_ns)` for a lifespan hook), once an
-  -- app keeps uploads in a directory of its own that outlives a request; a
-  -- private directory under the temp directory is the system's to clean.
+  -- A crash leaves its spooled files in `opts.dir`, whole or half
+  -- written: Input.sweep_uploads removes them. A private directory under the temp directory is the
+  -- system's to clean.
   local spooled: Spooled = { kept = {} }
   local fields: Url.Query = { pairs = {}, by_name = {} }
   local files: mut {string: mut {Input.Upload}} = {}
@@ -1144,6 +1145,44 @@ function Input.form_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Ty
   if read_invalid ~= nil then return { invalid = read_invalid } end
   local out: Types.Parsed<T> = Input.bind_strings(assert(read.value), typed.spec, with_source(opts, "form"))
   return out
+end
+
+--- Removes the files [`Input.multipart`] spooled into `dir` (its
+--- `opts.dir`) and left there: the orphans of a run that ended before its
+--- handler returned, whole (32 lowercase hex digits) or still being
+--- written (that name and `.writing.<pid>.<n>`). Only such a name, a
+--- regular file itself (not a link), last changed more than
+--- `older_than_ns` ago, is removed; anything else in `dir` stays. A file
+--- being written changes with each write, so it stays; a whole one a
+--- handler still holds stays only for `older_than_ns` after its last
+--- write: choose a window longer than any handler keeps an upload, or call
+--- it once as the app starts, before it serves. For an app's lifespan,
+--- or a task of it on a timer. Returns how many it removed; nil and a
+--- [`Failure`] where `dir` cannot be listed. A file that cannot be removed
+--- is passed over.
+--- @param dir string The uploads' directory
+--- @param older_than_ns integer How long ago a file last changed, at least, to be an orphan
+--- @return integer How many it removed
+function Input.sweep_uploads(dir: string, older_than_ns: integer): (integer) | (nil, Failure)
+  if math.type(older_than_ns) ~= "integer" or older_than_ns < 0 then
+    error("web: Input.sweep_uploads takes a whole number of nanoseconds, 0 or more", 2)
+  end
+  local names, why = Fs.list(dir)
+  if names == nil then return nil, why end
+  local before = Clock.now_ns() - older_than_ns
+  local removed = 0
+  for _, name in ipairs(names) do
+    local hex = name:match("^([0-9a-f]+)$") or name:match("^([0-9a-f]+)%.writing%.%d+%.%d+$")
+    if hex ~= nil and #hex == 32 then
+      local path = dir .. "/" .. name
+      local st, _ = sys.lstat(path)
+      if st ~= nil and st.kind == "file" and st.mtime * 1000000000 + st.mtime_ns < before then
+        local gone, _ = Fs.remove(path)
+        if gone then removed = removed + 1 end
+      end
+    end
+  end
+  return removed
 end
 
 --- The text parts of the multipart body of `req`, read by
