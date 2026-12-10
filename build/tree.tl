@@ -43,12 +43,9 @@ end
 --- elsewhere, since a rebuild would replace the link, not the tool. A root
 --- with no build directory yet holds no tool, and a directory this process
 --- cannot resolve is in none it can see. `executable` is the path this
---- process was started as, by default.
--- TODO: refuse a host-built tool whose file was removed while it runs:
--- with no started-as path, Proc.executable falls back to /proc/self/exe,
--- which then reads ".../cosmic (deleted)", and a rebuild would write a
--- file of that name. Once Proc.executable says the file is gone, return
--- nil for it here.
+--- process was started as, by default. A host-built tool whose file was removed while it runs is refused: with no
+--- started-as path, [`Proc.executable`] falls back to /proc/self/exe, which then reads ".../cosmic (deleted)", and a
+--- rebuild would write a file of that name.
 function tree.own_tool(root: string, executable?: string): boolean?, string
   local running = executable
   if running == nil then
@@ -72,7 +69,19 @@ function tree.own_tool(root: string, executable?: string): boolean?, string
   if outputs == nil then
     return false, ""
   end
-  return Fs.within(directory .. "/" .. Fs.basename(running), outputs), ""
+  local inside = Fs.within(directory .. "/" .. Fs.basename(running), outputs)
+  -- A tool of the build directory removed while it runs: refused, since a rebuild would write the name /proc/self/exe
+  -- reads. One elsewhere (a release replaced while it runs) is a tool like any other, and a status that cannot be read
+  -- proves no file gone.
+  local suffix = " (deleted)"
+  if inside and running:sub(-#suffix) == suffix then
+    local there, _ = Fs.status(running)
+    if there ~= nil and not there.exists then
+      return nil, "this tool's file " .. running:sub(1, -#suffix - 1) .. " was removed while it runs; " ..
+        "run bin/cosmic again, which boots a new one"
+    end
+  end
+  return inside, ""
 end
 
 --- [`tree.standing`] once `here`, the canonical path of `root`, and `built`, what the tool records, are known.
