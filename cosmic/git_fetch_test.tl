@@ -9,6 +9,7 @@ local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
+local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } }, loopback = { "127.0.0.1" } }
@@ -204,7 +205,75 @@ local function test_fetch_keeps_a_pack_after_the_reply_lines(tmp: string)
     assert(assert(repo:read(blob_oid(base))).data == base)
     local name = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
     assert(Fs.read(name .. ".pack") == pack)
+    -- the reply went through a file no path names: none is left beside the pack
+    local left: mut {string} = {}
+    for _, entry in ipairs(assert(Fs.list(root .. "/.git/objects/pack"))) do
+      left[#left + 1] = entry
+    end
+    table.sort(left)
+    assert(table.concat(left, " ") == "pack-" .. Codec.hex(pack:sub(-20)) .. ".idx pack-" .. Codec.hex(pack:sub(-20)) ..
+        ".pack", table.concat(left, " "))
   end
+  -- a reply cut short fails the fetch and leaves nothing beside the packs either
+  local root = tmp .. "/cut"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local tip = blob_oid(base .. "b")
+  local cut = packed(pack)
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), cut:sub(1, #cut - 10) },
+  })
+  assert(got == nil, "a cut reply was taken")
+  assert(tostring(why) ~= "", "a cut reply fails with no reason")
+  local listed, _ = Fs.list(root .. "/.git/objects/pack")
+  assert(listed == nil or #listed == 0, table.concat(listed or {}, " "))
+end
+
+--- How many of this process's descriptors name a staged reply, where
+--- /proc tells; 0 elsewhere.
+local function open_replies(): integer
+  local listed, _ = Fs.list("/proc/self/fd")
+  local n = 0
+  for _, fd in ipairs(listed or {}) do
+    local target, _ = Fs.readlink("/proc/self/fd/" .. fd)
+    if target ~= nil and target:find("tmp_reply_", 1, true) ~= nil then n = n + 1 end
+  end
+  return n
+end
+
+--- A reply of many chunks (a blob of random bytes, which deflate does not
+--- shrink, past 64 KiB) goes through the staged file whole, and the
+--- fetch closes what it opened; a store whose pack directory cannot be
+--- made fails before the request for the pack is sent.
+local function test_fetch_stages_a_large_reply_and_closes_it(tmp: string)
+  local text = assert(Rand.entropy(300 << 10))
+  local pack = seal({ entry_header(3, #text) .. assert(Compress.encode("zlib", text)) }, 1)
+  local tip = blob_oid(text)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), packed(pack) },
+  })
+  assert(got ~= nil and got.objects == 1, tostring(why))
+  assert(assert(repo:read(tip)).data == text)
+  assert(open_replies() == 0, "the fetch left its staged reply open")
+  -- the pack directory is a file: nothing past the advertisement is asked
+  local blocked = tmp .. "/blocked"
+  empty(blocked)
+  assert(Fs.write(blocked .. "/.git/objects/pack", "not a directory\n"))
+  local stuck = assert(Git.open(blocked))
+  local sent: mut {string} = {}
+  local none, refused = stuck:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), sent = sent,
+    script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), packed(pack) },
+  })
+  assert(none == nil, "a store with no pack directory took a pack")
+  assert(tostring(refused):find("objects/pack", 1, true) ~= nil, tostring(refused))
+  assert(#sent == 1, "requests sent: " .. tostring(#sent))
+  assert(open_replies() == 0, "the refused fetch left its staged reply open")
 end
 
 --- A fetch into an empty store wants the ref's commit, keeps the pack the

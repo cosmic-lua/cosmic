@@ -19,11 +19,13 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Merge = require("cosmic.merge")
+local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("cosmic.internal.compress")
@@ -195,7 +197,9 @@ local record Git
     --- `refs/remotes/origin/main` for `refs/heads/main`. None are set where nil.
     remote?: string
     --- Bounds, lower than the defaults, for the pack the remote sends: see
-    --- [`PackLimits`]. The 1 GiB of the reply read before it stays.
+    --- [`PackLimits`]. The 1 GiB of the reply read before it stays. The
+    --- reply goes to a file no path names as it comes, in the store's
+    --- pack directory, and is held once, as one string, when it is kept.
     limits?: PackLimits
     --- Cuts the fetched history at this many commits from each ref, as
     --- `git fetch --depth` does: the store becomes shallow, and its
@@ -1737,14 +1741,63 @@ local function remote_of(url: string, opts: RemoteOptions, redirected: string): 
   }
 end
 
+--- A file in `dir` that no other path names: made new and unlinked at
+--- once, so nothing is left of it when it is closed, whatever stops. Its
+--- name starts `tmp_`, which `git gc` takes out of a pack directory, for
+--- the one case it stays: an unlink that fails.
+local function unnamed_file(dir: string): (integer) | (nil, Failure)
+  local made, mtrouble = Fs.mkdirs(dir)
+  if not made then return nil, mtrouble end
+  local token, rtrouble = Rand.entropy(8)
+  if token == nil then return nil, Failure.new("git: " .. tostring(rtrouble)) end
+  local path = dir .. "/tmp_reply_" .. Codec.hex(token)
+  local fd, _, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, 0x180)
+  if fd == nil then return nil, Failure.system(errno, path) end
+  local unlinked, _, uerrno = sys.unlink(path)
+  if not unlinked then
+    local _, _ = sys.close(fd)
+    return nil, Failure.system(uerrno, path)
+  end
+  return fd
+end
+
+--- Writes all of `data` to `fd`, which may take more than one write.
+local function write_all(fd: integer, data: string): (true) | (nil, Failure)
+  local from = 1
+  while from <= #data do
+    local put, _, errno = sys.write(fd, if from == 1 then data else data:sub(from) end)
+    if put == nil then return nil, Failure.system(errno, "a fetch's reply") end
+    if put <= 0 then return nil, Failure.new("git: a write of a fetch's reply wrote nothing") end
+    from = from + put
+  end
+  return true
+end
+
 --- One request to `path` beneath the remote, its reply read whole up to
 --- `most` bytes: a POST of `body` with `content_type` where given, else
 --- a GET. What it wrote goes to `r.sent`. A redirect is refused, not
---- followed: a POST it turned into a GET would not push.
-local function remote_exchange(r: Remote, path: string, most: integer, body?: string, content_type?: string, accept?: string):
-    (RemoteReply) | (nil, Failure)
+--- followed: a POST it turned into a GET would not push. With `stage`, a
+--- directory, the reply goes to an unnamed file there as it comes and is
+--- read back as one string: the chunks are not held while it comes, nor
+--- joined after, so it is held once, not twice. The file is made before
+--- the request, so a store it cannot be made in sends nothing.
+local function remote_exchange(r: Remote, path: string, most: integer, body?: string, content_type?: string, accept?: string,
+                               stage?: string): (RemoteReply) | (nil, Failure)
   local Http = require("cosmic.http")
   local target = r.base .. path
+  local staged: integer? = nil
+  if stage ~= nil then
+    local fd, strouble = unnamed_file(stage)
+    if fd == nil then return nil, strouble end
+    staged = fd
+  end
+  -- The file is closed however the block ends, a raise (memory, at the
+  -- read back of a large reply) included.
+  local _ <close> = Defer.new(function()
+    local fd = staged
+    staged = nil
+    if fd ~= nil then local _, _ = sys.close(fd) end
+  end)
   local headers: mut {string:string} = {}
   for k, v in pairs(r.headers) do
     headers[k] = v
@@ -1758,32 +1811,50 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
     timeout_ns = r.timeout_ns, classical = r.classical, script = script, follow = false,
   })
   if response == nil then return nil, trouble end
+  local open = true
+  local _ <close> = Defer.new(function()
+    if open then
+      open = false
+      local _, _ = response:close()
+    end
+  end)
   local parts: mut {string} = {}
   local got = 0
   while true do
     local chunk, rtrouble = response:read(1 << 16)
-    if chunk == nil then
-      local _, _ = response:close()
-      return nil, rtrouble
-    end
+    if chunk == nil then return nil, rtrouble end
     if chunk == false then break end
     got = got + #chunk
-    if got > most then
-      local _, _ = response:close()
-      return refuse(target .. " sent more than " .. size_text(most))
+    if got > most then return refuse(target .. " sent more than " .. size_text(most)) end
+    local fd = staged
+    if fd ~= nil then
+      local wrote, wtrouble = write_all(fd, chunk)
+      if not wrote then return nil, wtrouble end
+    else
+      parts[#parts + 1] = chunk
     end
-    parts[#parts + 1] = chunk
+  end
+  local fd = staged
+  if fd ~= nil then
+    -- One read of a regular file is one string of its size, no copy.
+    local whole, _, errno = sys.pread(fd, got, 0)
+    if whole == nil then return nil, Failure.system(errno, "a fetch's reply") end
+    if #whole ~= got then return nil, Failure.new("git: a fetch's reply read back short") end
+    parts = { whole }
   end
   local record_to = r.sent
   if record_to ~= nil then
     local wrote = response:sent()
     record_to[#record_to + 1] = wrote
   end
+  open = false
   local _, _ = response:close()
   if response.status // 100 == 3 then
     return refuse(target .. " redirects to " .. tostring(response.headers["location"]) .. "; " .. r.redirected)
   end
-  return { status = response.status, body = table.concat(parts), headers = response.headers }
+  -- One part is that part, not a copy of it.
+  local whole_body = if #parts == 1 then parts[1]! else table.concat(parts) end
+  return { status = response.status, body = whole_body, headers = response.headers }
 end
 
 --- The remote's refs for `service` (git-receive-pack or git-upload-pack),
@@ -4503,7 +4574,7 @@ local class Repository is Git.Repo
         request[#request + 1] = v
       end
       local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
-        "application/x-git-upload-pack-request", "application/x-git-upload-pack-result")
+        "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", self.object_dirs[1]! .. "/pack")
       if sent == nil then return nil, strouble end
       if sent.status ~= 200 then
         return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
