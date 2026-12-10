@@ -264,6 +264,33 @@ function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rule
         "; name the real path, which is what a bind holds"
     end
   end
+  -- The caps meet the grants by name (the merge, [`Rules.live_caps`]), but
+  -- a bind or rule holds the file a grant reaches: through a link, or from
+  -- `from`. One whose real path lies beneath a cap, or above one, where
+  -- its name does not, and that gives a letter the cap leaves out, would
+  -- give what the cap takes back, with no bind to hold it. Seatbelt holds
+  -- grants and caps by their real paths, so macOS needs no refusal.
+  if not Rules.on_macos() then
+    for _, grant in ipairs(Rules.paths(joined)) do
+      local real, _ = sys.realpath(grant.from or grant.path)
+      if real ~= nil and real ~= grant.path then
+        for _, cap in ipairs(Rules.caps(joined)) do
+          local at = cap.at_most
+          local past = (beneath(at, real) and not beneath(at, grant.path)) or
+            (beneath(real, at) and not beneath(grant.path, at))
+          local more = false
+          for letter in grant.letters:gmatch(".") do
+            if not lettered(cap.letters, letter) then more = true end
+          end
+          if past and more then
+            return nil, "grant \"" .. grant.path .. "\" is reached through a link, or from " .. real ..
+              ", and cap \"" .. at .. "\" holds that path but not the grant's name: a cap meets a grant by " ..
+              "name; name the grant's real path"
+          end
+        end
+      end
+    end
+  end
   local live = Rules.live_caps(joined)
   for _, held in ipairs(live) do
     local cap = held.cap.at_most

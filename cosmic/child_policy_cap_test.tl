@@ -160,3 +160,42 @@ local function test_a_cap_through_a_link_is_refused(tmp: string)
   local absent = ChildPolicy.refused(at.probe, { isolate = { "file" }, grants = missing }, at.work)
   assert(absent:find("a cap names what is there", 1, true) ~= nil, absent)
 end
+
+-- D081: a grant named through a link meets no cap by name, so it is
+-- refused where its real path is above a cap or beneath one.
+local function test_a_grant_through_a_link_past_a_cap_is_refused(tmp: string)
+  local at = placed(tmp)
+  local link = at.work .. "-link"
+  assert(sys.symlink(at.work, link))
+  local hooks = at.work .. "-hooks"
+  assert(sys.symlink(at.work .. "/.git/hooks", hooks))
+  for _, swap in ipairs({ { from = at.work, to = link }, { from = "", to = hooks } }) do
+    local grants: mut {Sandbox.Grant} = {}
+    for _, grant in ipairs(at.grants) do
+      if grant is Sandbox.Path and grant.path == swap.from then
+        grants[#grants + 1] = { path = swap.to, letters = "rwxc" }
+      else
+        grants[#grants + 1] = grant
+      end
+    end
+    if swap.from == "" then grants[#grants + 1] = { path = swap.to, letters = "rwc" } end
+    local why = ChildPolicy.refused(at.probe, { isolate = { "file" }, grants = grants }, at.work)
+    assert(why:find("is reached through a link", 1, true) ~= nil and why:find(swap.to, 1, true) ~= nil, why)
+  end
+  -- From a host path past the cap: the same.
+  local from: mut {Sandbox.Grant} = {}
+  for _, grant in ipairs(at.grants) do
+    from[#from + 1] = grant
+  end
+  from[#from + 1] = { path = "/w", from = at.work, letters = "rwc" }
+  local why = ChildPolicy.refused(at.probe, { isolate = { "file" }, grants = from }, at.work)
+  assert(why:find("or from " .. at.work, 1, true) ~= nil, why)
+  -- One that gives no letter the cap leaves out holds nothing back: it starts.
+  local reads: mut {Sandbox.Grant} = {}
+  for _, grant in ipairs(at.grants) do
+    reads[#reads + 1] = grant
+  end
+  reads[#reads + 1] = { path = hooks, letters = "r" }
+  local read = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = reads }, at.work, { "cat", ".git/config" })
+  assert(read.code == 0, tostring(read.code) .. ": " .. read.said)
+end
