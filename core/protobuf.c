@@ -12,6 +12,7 @@
 #include "lauxlib.h"
 #include "meta.h"
 #include "pb_decode.h"
+#include "simd_text.h"
 
 #define MESSAGE_TYPE "cosmic.protobuf.message"
 #define WRITER_TYPE "cosmic.protobuf.writer"
@@ -491,7 +492,7 @@ static int message_string (lua_State *L) {
   struct message *m = self_of(L);
   struct entry *e = find(L, m, wire_len);
   if (e == NULL ||
-      !cosmic_is_utf8((const unsigned char *)m->data + e->value, e->length)) {
+      !cosmic_utf8_valid((const unsigned char *)m->data + e->value, e->length)) {
     lua_pushnil(L);
     return 1;
   }
@@ -1069,7 +1070,7 @@ static int writer_string (lua_State *L) {
   struct writer *w = writer_of(L);
   size_t size;
   const char *body = luaL_checklstring(L, 3, &size);
-  if (!cosmic_is_utf8((const unsigned char *)body, size)) {
+  if (!cosmic_utf8_valid((const unsigned char *)body, size)) {
     if (!w->troubled) {
       lua_pushfstring(L, "protobuf: field %s: a string that is not UTF-8",
                       luaL_tolstring(L, 2, NULL));

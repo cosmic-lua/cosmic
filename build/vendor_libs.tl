@@ -41,7 +41,7 @@
 --- libraries' compiles is the same ([`VendorLibs.key`]): the patched
 --- vendor trees, each named by its contents in the manifest; every file
 --- under core/ but its own C and Teal (the configuration headers the
---- libraries read, and core/simd_base64.cpp, which simdutf's compiles);
+--- libraries read, and core/simd_text.cpp, which simdutf's compiles);
 --- patch/zig-lib/, which changes zig's library; build.zig, which holds
 --- the flags, and build/aws_lc.zig, AWS-LC's file lists;
 --- build.zig.zon; and bin/zig.pin, the compiler. A tree that

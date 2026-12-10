@@ -288,6 +288,21 @@ local function test_a_string_is_utf8_as_utf8_len_takes_it()
     else
       assert(message:string(1) == nil, hex .. " is not UTF-8")
     end
+    -- The same between runs of ASCII long enough that simdutf reads it (core/simd_text.h): the short text,
+    -- read by core/chars.h and Lua's own loop, says what the long one must be.
+    local long = ("a"):rep(80) .. text .. ("b"):rep(80)
+    local framed = assert(Protobuf.decode((assert(Protobuf.writer():bytes(1, long):encode()))))
+    local short_len, short_at = utf8.len(text)
+    local long_len, long_at = utf8.len(long)
+    if short_len then
+      assert(long_len == short_len + 160 and framed:string(1) == long, hex .. " is UTF-8 in a long text")
+      assert(Protobuf.writer():string(1, long):trouble() == "", hex .. " writes in a long text")
+    else
+      assert(long_len == nil and long_at == short_at! + 80, hex .. " is refused at its place in a long text")
+      assert(framed:string(1) == nil, hex .. " is not UTF-8 in a long text")
+      assert(Protobuf.writer():string(1, long):trouble() == "protobuf: field 1: a string that is not UTF-8",
+        hex .. " is not written in a long text")
+    end
   end
 end
 
