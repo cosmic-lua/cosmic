@@ -1100,6 +1100,39 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
   worker_close(w)
 end
 
+--- A --modules tree the worker cannot read says so in a refusal, with its reason, rather than only that it holds no
+--- module of the name; the --grant that reopens it is named for a tree outside the working directory only, which the
+--- sandbox always grants.
+local function test_a_tree_the_worker_cannot_read_says_so()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local outside = assert(Fs.mkdtemp("agent-worker-outside-"))
+  for _, shut in ipairs({ dir .. "/shut", outside .. "/shut" }) do
+    assert(Fs.mkdirs(shut))
+    assert(Fs.chmod(shut, 0))
+  end
+  if Fs.list(dir .. "/shut") ~= nil then
+    worker_close(w)
+    Test.skip("this user reads a directory of mode 0 (root)")
+  end
+  local answer: Worker.Answer? = nil
+  local ran, why = pcall(function()
+    answer = assert(worker_run(w, "local M = require(\"util_test\")\nreturn { m = M ~= nil }\n",
+      { cwd = dir, seconds = 60, modules = { "shut", outside .. "/shut" } }))
+  end)
+  for _, shut in ipairs({ dir .. "/shut", outside .. "/shut" }) do
+    assert(Fs.chmod(shut, 448))
+  end
+  assert(ran, tostring(why))
+  local got = assert(answer, "the run answered")
+  local said = tostring(Json.to_array(got["refused"])![1])
+  assert(said:find("; shut cannot be read here (", 1, true) ~= nil, shown(got))
+  assert(said:find("--grant shut:r", 1, true) == nil, shown(got))
+  assert(said:find("; " .. outside .. "/shut cannot be read here (", 1, true) ~= nil and
+      said:find("grant it with --grant " .. outside .. "/shut:r", 1, true) ~= nil, shown(got))
+  worker_close(w)
+end
+
 --- `modules` holds a snippet to the code it names: with none, it requires no `cosmic.*` module and no module of the
 --- tree, and `load` raises; Host stays.
 local function test_a_snippet_loads_no_code_its_modules_do_not_name()
@@ -1129,5 +1162,6 @@ local function test_a_snippet_loads_no_code_its_modules_do_not_name()
   local gone = Json.to_array(missing["refused"])!
   assert(tostring(gone[1]):find("require(\"util_test\"): no module of that name: neither util_test.tl nor " ..
       "util_test/init.tl is in the working directory", 1, true) ~= nil, shown(missing))
+  assert(tostring(gone[1]):find("cannot be read", 1, true) == nil, shown(missing))
   worker_close(w)
 end

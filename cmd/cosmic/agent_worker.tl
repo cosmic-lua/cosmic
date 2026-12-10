@@ -539,6 +539,25 @@ local function loads_of_trees(loading: Loading): string
   return table.concat(words, " or ")
 end
 
+--- What a refusal of a missing module adds for each of `loading`'s trees this worker cannot list: one the sandbox
+--- does not grant reads as holding no module at all, which is not what is wrong. The working directory is always
+--- granted, so a tree in it that cannot be read is held back by its own mode, and no --grant is named for it.
+local function unreadable_trees(loading: Loading): string
+  local words: mut {string} = {}
+  local here, _ = Fs.absolute(".")
+  for _, root in ipairs(loading.roots) do
+    local listed, why = Fs.list(root)
+    if listed == nil then
+      local at, _ = Fs.absolute(root)
+      local inside = here ~= nil and at ~= nil and (at == here or at:sub(1, #here + 1) == here .. "/")
+      words[#words + 1] = "; " .. (if root == "." then "the working directory" else root end) ..
+        " cannot be read here (" .. tostring(why) .. ")" ..
+        (if inside then "" else ": grant it with --grant " .. root .. ":r" end)
+    end
+  end
+  return table.concat(words)
+end
+
 --- The lines refusing each module `code`, or a module of a tree it reaches, requires and `loading` lets it load none
 --- of; {} where it lets each.
 local function unloadable(loading: Loading, code: string): {string}
@@ -562,7 +581,8 @@ local function unloadable(loading: Loading, code: string): {string}
         elseif not may_require(loading, name) and tree_name and #loading.roots > 0 then
           local stem = name:gsub("%.", "/")
           told[#told + 1] = file .. ": require(" .. Json.quote(name) .. "): no module of that name: neither " .. stem ..
-            ".tl nor " .. stem .. "/init.tl is in " .. loads_of_trees(loading) .. "; write it first, or check the name"
+            ".tl nor " .. stem .. "/init.tl is in " .. loads_of_trees(loading) .. "; write it first, or check the name" ..
+            unreadable_trees(loading)
         elseif not may_require(loading, name) then
           told[#told + 1] = file .. ": require(" .. Json.quote(name) .. "): a snippet here loads code only from " ..
             loads_of(loading) .. " (cosmic agent --modules)"
