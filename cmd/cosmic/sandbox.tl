@@ -106,9 +106,8 @@ local record verb
     --- and returns its exit status, as [`build.sandbox_connect`]'s `run`
     --- does, which is what it is when nil.
     connect?: function(args: {string}): integer
-    --- All of standard input, for `--database -`, or nil and why it could not be read; [`Flags.read`]
-    --- of "-" when nil.
-    stdin?: function(): string?, string
+    --- Standard input, for `--database -`; [`bare.stdin`] when nil.
+    stdin?: bare.Stdin
     --- Writes `--explain`'s text to standard output, as [`bare.out`] does, which is what it is when nil.
     out?: function(text: string): boolean, string
   end
@@ -488,8 +487,8 @@ end
 
 --- Standard input, a sealed database `--database -` names, kept as program.db in a directory of this
 --- run's own ([`scratch`]) that the program's user can read.
-local function spooled(read: function(): string?, string, held: mut {string}): Sealing
-  local bytes, why = read()
+local function spooled(stdin: bare.Stdin, held: mut {string}): Sealing
+  local bytes, why = bare.read_all(stdin)
   -- A terminal, or nothing piped in, is the command line's to fix.
   if bytes == nil then return { why = "--database -: " .. why, refused = true } end
   local dir, dir_why = scratch(held)
@@ -624,13 +623,6 @@ local function run_here(argv: {string}, opts: Child.Options): Child.Result?, str
   return result, ""
 end
 
---- All of standard input, as [`verb.Io`]'s `stdin` reads it.
-local function read_stdin(): string?, string
-  local bytes, why = Flags.read("-")
-  if bytes == nil then return nil, why end
-  return bytes, ""
-end
-
 --- The words of a list, or "none".
 local function listing(words: {string}): string
   if #words == 0 then return "none" end
@@ -726,7 +718,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   local request_database = request.database
   local request_modules = request.modules
   if request_database == "-" then
-    sealing = spooled(to.stdin or read_stdin, held)
+    sealing = spooled(to.stdin or bare.stdin, held)
   elseif request_database ~= nil then
     local path, why = absolute(request_database, request.cwd)
     sealing = { path = path, why = why, refused = true }

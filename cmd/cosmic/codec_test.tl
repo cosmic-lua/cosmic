@@ -13,6 +13,7 @@ local Codec = require("cosmic.codec")
 local Test = require("cosmic.test")
 local codec = require("cmd.cosmic.codec")
 local String = require("cosmic.string")
+local bare = require("build.bare")
 local type Failure = require("cosmic.failure")
 
 local record Ran
@@ -35,10 +36,7 @@ local function run(words: {string}, stdin?: string): Ran
       return true, ""
     end,
     err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): string?, string
-      if stdin == nil then return nil, "no standard input in this test" end
-      return stdin, ""
-    end,
+    stdin = bare.stdin_of(stdin),
   })
   return ran
 end
@@ -183,7 +181,7 @@ local function test_a_failed_write_exits_5_and_says_so()
     local code = codec.run(argv, {
       out = function(_: string): boolean, string return false, "No space left on device" end,
       err = function(line: string) complaints = complaints .. line .. "\n" end,
-      stdin = function(): string?, string return "Zm9v", "" end,
+      stdin = bare.stdin_of("Zm9v"),
     })
     assert(code == 5, code)
     assert(complaints == "cosmic: codec: standard output: No space left on device\n", complaints)
@@ -223,7 +221,7 @@ local function stream(words: {string}, chunk: string, rounds: integer, expect: s
     argv[#argv + 1] = word
   end
   local code = codec.run(argv, {
-    input = function(): Stream.Reader?, string return input, "" end,
+    stdin = function(): Stream.Reader?, string return input, "" end,
     out = function(text: string): boolean, string
       local body = text
       if newline and body:sub(-1) == "\n" then body = body:sub(1, -2) end
@@ -306,7 +304,7 @@ local function run_trickled(words: {string}, text: string): Ran
   end
   local ran: Ran = { code = -1, out = "", err = "" }
   ran.code = codec.run(argv, {
-    input = function(): Stream.Reader?, string return trickle(text), "" end,
+    stdin = function(): Stream.Reader?, string return trickle(text), "" end,
     out = function(text_out: string): boolean, string
       ran.out = ran.out .. text_out
       return true, ""
@@ -343,7 +341,7 @@ local function test_an_encoder_writes_as_it_reads_but_a_decoder_holds_a_chunk()
   }
   local seen: mut {integer} = {}
   local code = codec.run({ "codec", "hex" }, {
-    input = function(): Stream.Reader?, string return input, "" end,
+    stdin = function(): Stream.Reader?, string return input, "" end,
     out = function(_text: string): boolean, string
       writes = writes + 1
       seen[#seen + 1] = sent
@@ -354,15 +352,6 @@ local function test_an_encoder_writes_as_it_reads_but_a_decoder_holds_a_chunk()
   assert(code == 0)
   -- Each chunk's text was written before the next was read.
   assert(seen[1] == 1 and seen[2] == 2 and seen[3] == 3, tostring(seen[1]))
-end
-
-local function test_no_input_given_is_an_error_not_a_crash()
-  local complaint = ""
-  local code = codec.run({ "codec", "hex" }, {
-    out = function(_text: string): boolean, string return true, "" end,
-    err = function(line: string) complaint = line end,
-  })
-  assert(code == 5 and complaint:find("^cosmic: codec: ") ~= nil, complaint)
 end
 
 local NAMES <const>: {codec.Name} = { "hex", "base64", "base64url" }

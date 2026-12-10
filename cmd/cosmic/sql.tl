@@ -823,12 +823,6 @@ local function describe(db: Sqlite.Handle, tables: {dataset.Table}): {string}?, 
   return lines, ""
 end
 
---- The bytes of standard input, refusing a terminal, where nothing
---- would ever end them.
-local function read_stdin(): string?, string
-  return bare.stdin_text("standard input is a terminal; pipe the data in")
-end
-
 --- The bytes every SQLite database file opens with.
 local SQLITE_HEADER <const> = "SQLite format 3\0"
 
@@ -848,9 +842,9 @@ end
 --- The database `--db -` reads from standard input, kept in a file of its own, since SQLite opens a
 --- database by its path. Nil and "" when `source` is no "-"; nil and why when the bytes are not a SQLite
 --- database or cannot be kept.
-local function spool_of(source: sql.Source, stdin: function(): string?, string): Flags.Spool?, string
+local function spool_of(source: sql.Source, stdin: bare.Stdin): Flags.Spool?, string
   if source.path ~= "-" then return nil, "" end
-  local bytes, why = stdin()
+  local bytes, why = bare.read_all(stdin)
   if bytes == nil then return nil, why end
   if bytes:sub(1, #SQLITE_HEADER) ~= SQLITE_HEADER then
     return nil, "standard input is no SQLite database (it does not begin with \"SQLite format 3\"); " ..
@@ -951,7 +945,7 @@ end
 local function run_from(parsed: Flags.Parsed, to: sql.Output,
                         summarize: function(detail: string),
                         complain: function(line: string),
-                        stdin: function(): string?, string, writer: Writer?): integer
+                        stdin: bare.Stdin, writer: Writer?): integer
   local refuse = Flags.refuser(Verb, "cosmic sql", complain)
   for _, other in ipairs({ "--db", "--build", "--store" }) do
     if parsed.set[other] == true or parsed.all[other] ~= nil then
@@ -984,19 +978,9 @@ local function run_from(parsed: Flags.Parsed, to: sql.Output,
   end
   local tables: mut {dataset.Table} = {}
   for _, input in ipairs(inputs) do
-    local text: string?
-    local read_trouble: string
-    local path = input.path
-    if path == nil then
-      text, read_trouble = stdin()
-    else
-      local read, failure = Fs.read(path)
-      text, read_trouble = read, if failure ~= nil then tostring(failure) else "" end
-    end
-    if text == nil then
-      -- A file's failure already names the file; standard input's does not.
-      return fail(if input.path == nil then input.label .. ": " .. read_trouble else read_trouble end)
-    end
+    local text, read_trouble = bare.input(input.path, stdin)
+    -- A failure names its file, or standard input (bare.Stdin's).
+    if text == nil then return fail(read_trouble) end
     local loaded, load_trouble = dataset.load_text(db, input.table, input.format, text,
       { at = input.at, raw = input.raw }, input.path)
     if loaded == nil then
@@ -1046,10 +1030,8 @@ end
 ---   directory when nil
 --- @param output where rows, complaints and the summary go; stdout and
 ---   stderr when nil
---- @param stdin the whole of standard input for `--from -` or `--db -`, or nil and
----   why; the process's own when nil
-function sql.run(argv: {string}, root?: string, output?: sql.Output,
-                 stdin?: function(): string?, string): integer
+--- @param stdin standard input for `--from -` or `--db -`; the process's own ([`bare.stdin`]) when nil
+function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bare.Stdin): integer
   local started = Clock.monotonic_ns()
   local to = output or standard
   local function complain(line: string)
@@ -1088,7 +1070,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
   end
   if database == nil and (parsed.all["--from"] ~= nil or parsed.all["--as"] ~= nil or
       parsed.all["--at"] ~= nil or parsed.set["--raw"] == true) then
-    return run_from(parsed, to, summarize, complain, stdin or read_stdin, writer)
+    return run_from(parsed, to, summarize, complain, stdin or bare.stdin, writer)
   end
   -- A database named by --from, --db or --build is described when no
   -- statement is given, as a data file is.
@@ -1116,7 +1098,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
     end
     source = chosen
   end
-  local spool <close>, spool_trouble = spool_of(source, stdin or read_stdin)
+  local spool <close>, spool_trouble = spool_of(source, stdin or bare.stdin)
   if spool_trouble ~= "" then
     complain(spool_trouble)
     return 1

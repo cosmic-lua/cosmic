@@ -81,12 +81,8 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io is bare.Io
-    --- Standard input, or nil and why, read a chunk at a time. `run`
-    --- reads it when no file is named; `stdin` is the whole of it, in
-    --- a test's stead, and is used only when `input` is not given.
-    --- One of the two is required: `run` says so when neither is.
-    input?: function(): Stream.Reader?, string
-    stdin?: function(): string?, string
+    --- Standard input, read a chunk at a time when no file is named: [`bare.stdin`].
+    stdin: bare.Stdin
   end
 end
 
@@ -651,16 +647,10 @@ local function arguments(argv: {string}): Request?, string
   return request, ""
 end
 
---- Standard input, refusing a terminal, where nothing would ever end
---- the bytes.
-local function open_stdin(): Stream.Reader?, string
-  return bare.stdin_reader("no file given and standard input is a terminal; give a file or pipe bytes in")
-end
-
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
-  input = open_stdin,
+  stdin = bare.stdin,
 }
 
 --- The Writer a run gives [`Stream.transform_writer`]: what `to.out`
@@ -699,21 +689,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if request == nil then
     return refuse(trouble)
   end
-  local opened: Stream.Reader?
-  local read_trouble: string
-  local file = request.file
-  if file ~= nil then
-    local opened_got, read_trouble_failure = Stream.open(file)
-    opened, read_trouble = opened_got, if opened_got == nil then tostring(read_trouble_failure) else "" end
-  elseif to.input ~= nil then
-    opened, read_trouble = to.input()
-  elseif to.stdin ~= nil then
-    local whole: string?
-    whole, read_trouble = to.stdin()
-    if whole ~= nil then opened = Stream.from_string(whole) end
-  else
-    read_trouble = "no standard input is given to read"
-  end
+  local opened, read_trouble = bare.open(request.file, to.stdin)
   if opened == nil then
     complain(read_trouble)
     return bare.undone

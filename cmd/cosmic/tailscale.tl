@@ -93,8 +93,8 @@ local record verb
     --- A file to read as it is sent, and its size: [`Stream.open`] and
     --- [`Fs.stat`]; a directory is refused.
     open: function(path: string): verb.Opened?, string
-    --- The whole of standard input, or nil and why.
-    stdin: function(): string?, string
+    --- Standard input: [`bare.stdin`].
+    stdin: bare.Stdin
     --- A file written through a temporary neighbour, renamed into place
     --- on `close`: [`Stream.create`].
     create: function(path: string): Stream.Writer?, string
@@ -148,9 +148,7 @@ local standard: verb.Io = {
     if reader == nil then return nil, tostring(trouble) end
     return { reader = reader, size = st.size }, ""
   end,
-  stdin = function(): string?, string
-    return bare.stdin_text("send reads standard input, which is a terminal: name a file")
-  end,
+  stdin = bare.stdin,
   create = function(path: string): Stream.Writer?, string
     local writer, trouble = Stream.create(path)
     if writer == nil then return nil, tostring(trouble) end
@@ -680,7 +678,7 @@ local function file_send(to: verb.Io, complain: function(line: string), ts: Tail
   local body: Stream.Reader
   local size: integer
   if path == "-" then
-    local text, why = to.stdin()
+    local text, why = bare.read_all(to.stdin)
     if text == nil then
       complain(why)
       return bare.refused

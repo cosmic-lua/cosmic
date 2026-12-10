@@ -4,6 +4,7 @@
 --- and that every field of a policy has a flag.
 --- cmd/cosmic/sandbox_tool_test.tl starts programs in a sandbox.
 
+local bare = require("build.bare")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Fs = require("cosmic.fs")
@@ -67,10 +68,7 @@ local function run(words: {string}, answer?: Answer): Ran
       end
       return result, ""
     end,
-    stdin = function(): string?, string
-      if given.stdin == nil then return nil, "no standard input given" end
-      return given.stdin, ""
-    end,
+    stdin = bare.stdin_of(given.stdin),
   })
   return ran
 end
@@ -405,7 +403,7 @@ local function test_database_dash_reads_standard_input()
   assert(not assert(Fs.status(path)).exists, path .. " is left after the run")
   same(ran.argv, { "prog", "a" })
   local failed = run({ "--database", "-", "--", "prog" })
-  assert(failed.code == 2 and failed.err:find("--database -: no standard input given", 1, true) ~= nil,
+  assert(failed.code == 2 and failed.err:find("--database -: standard input: none in this test", 1, true) ~= nil,
     tostring(failed.code) .. failed.err)
   assert(failed.argv == nil, "nothing starts")
 end

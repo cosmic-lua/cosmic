@@ -11,6 +11,7 @@ local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
 local rand = require("cmd.cosmic.rand")
 local support = require("build.test_support_fixture")
+local bare = require("build.bare")
 
 local record Ran
   mut code: integer
@@ -38,11 +39,7 @@ local function run(words: {string}, stand?: Stand): Ran
       return true, ""
     end,
     err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): string?, string
-      local stdin = given.stdin
-      if stdin == nil then return nil, "no standard input in this test" end
-      return stdin, ""
-    end,
+    stdin = bare.stdin_of(given.stdin),
     entropy = given.entropy or Rand.entropy,
     now_ns = given.now_ns or function(): integer return 1700000000123456789 end,
   })
@@ -348,7 +345,7 @@ local function test_a_file_names_the_lines(tmp: string)
   local missing = run({ "shuffle", tmp .. "/nope.txt" })
   assert(missing.code == 5 and missing.out == "" and missing.err:find("cosmic: rand: ", 1, true) == 1)
   local unreadable = run({ "pick" })
-  assert(unreadable.code == 5 and unreadable.err:find("no standard input", 1, true) ~= nil, unreadable.err)
+  assert(unreadable.code == 5 and unreadable.err:find("standard input: none", 1, true) ~= nil, unreadable.err)
   local two = run({ "shuffle", path, path })
   assert(two.code == 2, two.err)
 end

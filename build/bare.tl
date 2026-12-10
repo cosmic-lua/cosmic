@@ -10,7 +10,6 @@
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local type Stream = require("cosmic.stream")
 
 --- The pieces of a bare verb.
@@ -26,6 +25,10 @@ local record bare
     --- Writes one complaint line, without its newline.
     err: function(line: string)
   end
+
+  --- What gives standard input as a Reader, or nil and why: the one type of a verb's `stdin`
+  --- ([`bare.stdin`]).
+  type Stdin = function(): Stream.Reader?, string
 
   --- How `escape` writes what it finds.
   record EscapeOptions
@@ -123,25 +126,59 @@ function bare.written(complain: function(line: string), ok: boolean, why: string
   return bare.undone
 end
 
---- The Reader over standard input, refusing a terminal, where nothing
---- would ever end the bytes: nil and `message` for one.
---- @param message what the refusal says, in the verb's own words
-function bare.stdin_reader(message: string): Stream.Reader?, string
-  if Proc.is_tty(Fs.stdin) then return nil, message end
-  -- [`Stream.from_fd`] borrows the descriptor, which stays open. cosmic.stream is required here, as only a verb that
-  -- reads standard input needs it.
-  return require("cosmic.stream").from_fd(Fs.stdin), ""
+--- Standard input as a Reader: [`Flags.reader`]'s for "-", which refuses a terminal, where nothing would
+--- end the bytes. The `stdin` of every verb's [`Io`] that reads standard input, and so the one place a
+--- verb's "-" reaches it.
+function bare.stdin(): Stream.Reader?, string
+  local reader, why = Flags.reader("-")
+  if reader == nil then return nil, why end
+  return reader, ""
 end
 
---- The bytes of standard input, refusing a terminal as [`stdin_reader`]
---- does; nil and why when there is none or it cannot be read.
---- @param message what the refusal says, in the verb's own words
-function bare.stdin_text(message: string): string?, string
-  local reader, why = bare.stdin_reader(message)
+--- The whole of what `open` gives (a verb's `stdin`), or nil and why: for a verb that reads its input
+--- whole rather than as it streams.
+--- @param open what gives the Reader, or nil and why
+function bare.read_all(open: bare.Stdin): string?, string
+  local reader, why = open()
   if reader == nil then return nil, why end
   local text, trouble = require("cosmic.stream").read_all(reader)
-  if text == nil then return nil, tostring(trouble) end
+  if text == nil then return nil, "standard input: " .. tostring(trouble) end
   return text, ""
+end
+
+--- The whole of the file `path` names, or of standard input (`stdin`) for "-" or no file at all: the one
+--- way a verb that reads its input whole reads "-". Nil and why, naming the file, where it cannot be read.
+--- @param path the file, "-", or nil for none named
+--- @param stdin what gives standard input
+--- @param read what reads a file whole, which a test stands in for; [`Fs.read`] when nil
+function bare.input(path: string?, stdin: bare.Stdin, read?: function(path: string): string?, string): string?, string
+  if path == nil or path == "-" then return bare.read_all(stdin) end
+  if read ~= nil then return read(path) end
+  local text, failure = Fs.read(path)
+  if text == nil then return nil, tostring(failure) end
+  return text, ""
+end
+
+--- The Reader over the file `path` names, or over standard input (`stdin`) for "-" or no file at all: the
+--- one way a verb that streams its input opens "-". Nil and why, naming the file, where it cannot be
+--- opened.
+--- @param path the file, "-", or nil for none named
+--- @param stdin what gives standard input
+function bare.open(path: string?, stdin: bare.Stdin): Stream.Reader?, string
+  if path == nil or path == "-" then return stdin() end
+  local reader, failure = require("cosmic.stream").open(path)
+  if reader == nil then return nil, tostring(failure) end
+  return reader, ""
+end
+
+--- A `stdin` that gives `text`, or refuses where it is nil: what a verb's test stands in for standard
+--- input with.
+--- @param text the bytes, or nil for none
+function bare.stdin_of(text?: string): bare.Stdin
+  return function(): Stream.Reader?, string
+    if text == nil then return nil, "standard input: none in this test" end
+    return require("cosmic.stream").from_string(text), ""
+  end
 end
 
 --- Whether code point `c` is a C1 control or a format character that
