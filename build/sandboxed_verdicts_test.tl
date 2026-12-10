@@ -546,7 +546,7 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
         end
       end
     end
-    if found == "" then assert(Clock.sleep(20000000)) end
+    if found == "" then assert(Clock.sleep(Clock.ms(5))) end
   end
   assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end))
   if found ~= "" then then_do(found) end
@@ -595,7 +595,7 @@ local function test_moving(tmp: string)
   while not assert(Fs.status(tmp .. "/stop")).exists and Clock.monotonic_ns() < deadline do
     local now, _ = Fs.read("suite/moving.txt")
     assert(now == was, "it moved")
-    assert(Clock.sleep(20000000))
+    assert(Clock.sleep(2000000))
   end
 end
 ]]))
@@ -661,7 +661,7 @@ local function test_b_watching(tmp: string)
   assert(Fs.write(tmp .. "/started", "yes"))
   local deadline = Clock.monotonic_ns() + 20000000000
   while not assert(Fs.status(tmp .. "/stop")).exists and Clock.monotonic_ns() < deadline do
-    assert(Clock.sleep(20000000))
+    assert(Clock.sleep(2000000))
   end
   assert(assert(Fs.status(tmp .. "/stop")).exists, "never told to stop")
 end

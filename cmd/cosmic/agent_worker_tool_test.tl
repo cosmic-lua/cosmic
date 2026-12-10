@@ -322,7 +322,7 @@ local function test_a_late_write_and_a_snippets_own_mark_are_not_the_next_snippe
   local wrote, _ = Fs.read(dir .. "/wrote")
   -- The shell makes the file before it writes the line, so an empty file is one not yet written.
   while wrote ~= "late\n" and Clock.monotonic_ns() < deadline do
-    local _, _ = Clock.sleep(Clock.ms(50))
+    local _, _ = Clock.sleep(Clock.ms(5))
     local again, _ = Fs.read(dir .. "/wrote")
     wrote = again
   end
@@ -362,11 +362,12 @@ local function test_calls_from_a_snippets_tasks_are_served_at_once()
       local deadline = Clock.monotonic_ns() + Clock.seconds(20)
       while most_held < 4 and Clock.monotonic_ns() < deadline do
         -- A cancelled task's sleep returns at once: stop, rather than spin to the deadline.
-        local slept, _ = Clock.sleep(Clock.ms(10))
+        local slept, _ = Clock.sleep(Clock.ms(1))
         if not slept then break end
       end
       held = held - 1
-    else
+    elseif n == 6 or n == 7 then
+      -- Still being served when its task is cancelled, or closed as another raises.
       local _, _ = Clock.sleep(Clock.ms(500))
     end
     if name == "fail" then return nil, Failure.new("refused " .. tostring(args)) end
