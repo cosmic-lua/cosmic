@@ -327,6 +327,80 @@ function test.absent(selectors: {string}, root: string): {string}
   return absent
 end
 
+--- The module name a refused file would have: its path without `.tl`, the slashes dots. A refusal line carries only the
+--- file, so a selector that names the module is matched against this.
+local function module_of_file(file: string): string
+  return (file:gsub("%.tl$", ""):gsub("/", "."))
+end
+
+--- How many test files [`test.unmatched`] names beside a selector.
+local shown_near = 5
+
+--- The test files beside the file `selector` names, a path of the tree at `root` ending in `.tl`, that most likely
+--- test what it meant, from its directory's `*_test.tl` files: first each whose name begins with the file's stem and
+--- `_` (`host_names_` of `host_names_test.tl` or `host_names.tl`), then each that requires the module the file is
+--- ([`build.host_names`]), each group by name; only where there is none of either, each whose name begins with the
+--- stem's first word and `_` (`host_`). None for any other selector.
+function test.near(selector: string, root: string): {string}
+  local path = split(selector)
+  if path:sub(-3) ~= ".tl" then return {} end
+  local directory = Fs.dirname(path)
+  local base = Fs.basename(path)
+  local stem = base:gsub("_test%.tl$", ""):gsub("%.tl$", "")
+  local first = stem:match("^([^_]+)") or ""
+  if first == "" then return {} end
+  local module = module_of_file((if directory == "." then "" else directory .. "/" end) .. stem)
+  local listed, _ = Fs.list(if directory == "." then root else root .. "/" .. directory end)
+  local named: mut {string} = {}
+  local requiring: mut {string} = {}
+  local alike: mut {string} = {}
+  for _, name in ipairs(listed or {}) do
+    if name:sub(-8) == "_test.tl" and name ~= base then
+      local file = if directory == "." then name else directory .. "/" .. name end
+      if name:sub(1, #stem + 1) == stem .. "_" then
+        named[#named + 1] = file
+      else
+        local text, _ = Fs.read(root .. "/" .. file)
+        if text ~= nil and text:find('require("' .. module .. '")', 1, true) ~= nil then
+          requiring[#requiring + 1] = file
+        elseif name:sub(1, #first + 1) == first .. "_" then
+          alike[#alike + 1] = file
+        end
+      end
+    end
+  end
+  table.sort(named)
+  table.sort(requiring)
+  table.sort(alike)
+  local near: mut {string} = {}
+  for _, file in ipairs(named) do
+    near[#near + 1] = file
+  end
+  for _, file in ipairs(requiring) do
+    near[#near + 1] = file
+  end
+  if #near == 0 then near = alike end
+  return near
+end
+
+--- The refusal of a run whose `selectors` match no test module, with the tests each most likely meant
+--- ([`test.near`]), at most [`shown_near`] of them and how many more.
+function test.unmatched(selectors: {string}, root: string): string
+  local parts: mut {string} = {}
+  for _, selector in ipairs(selectors) do
+    local near: mut {string} = {}
+    local found = test.near(selector, root)
+    for index = 1, math.min(#found, shown_near) do
+      near[index] = found[index]
+    end
+    local more = #found - #near
+    parts[#parts + 1] = if #near == 0 then selector else
+      selector .. " (tests nearby: " .. table.concat(near, ", ") ..
+        (if more > 0 then " and " .. tostring(more) .. " more" else "" end) .. ")" end
+  end
+  return "test: no test module matches: " .. table.concat(parts, ", ")
+end
+
 --- How many of a module's test names a refused name is shown beside.
 local shown_names = 10
 
@@ -377,12 +451,6 @@ end
 function test.selects(selector: string, path: string, file: string, name: string): boolean
   local _, named = split(selector)
   return test.matches(selector, path, file) and (named == nil or named == name)
-end
-
---- The module name a refused file would have: its path without `.tl`, the slashes dots. A refusal line carries only the
---- file, so a selector that names the module is matched against this.
-local function module_of_file(file: string): string
-  return (file:gsub("%.tl$", ""):gsub("/", "."))
 end
 
 --- The positions in the compile's refusals `lines` ([`importer.Result`]'s `refused`, each beginning with its file) of
@@ -3094,7 +3162,7 @@ local function select_tests(ctx: Run): integer?
         if refused[selector] ~= true then absent[#absent + 1] = selector end
       end
       if #absent > 0 then
-        log:complain("test: no test module matches: " .. table.concat(absent, ", "))
+        log:complain(test.unmatched(absent, assert(ctx.root)))
       end
       for _, line in ipairs(explained.lines) do
         log:complain(line)

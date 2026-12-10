@@ -3,6 +3,7 @@
 --- harness's digest holds.
 
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Speed = require("lang.speed")
@@ -1024,4 +1025,35 @@ local function test_declared_loopback_addresses_require_loopback()
   assert(requirements({ "127.0.0.1" }, { "root" }, true) == "loopback,root")
   assert(requirements({}, { "root" }, true) == "root")
   assert(requirements({ "127.0.0.1" }, {}, false) == "")
+end
+
+--- A named file no test module is (a source with no test file of its own, or a test file that does not exist) is
+--- refused naming the tests beside it that most likely test it: those named for it and those that require its module
+--- first; a test named only like it where there is neither.
+local function test_an_unmatched_file_names_the_tests_beside_it(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/host_names.tl", "return {}\n"))
+  assert(Fs.write(root .. "/suite/host_names_parse_test.tl", "local function test_a() assert(true) end\n"))
+  assert(Fs.write(root .. "/suite/host_requires_test.tl", "local function test_a() assert(true) end\n"))
+  assert(Fs.write(root .. "/suite/probes_test.tl",
+    'local names = require("suite.host_names")\nlocal function test_a() assert(names) end\n'))
+  assert(Fs.write(root .. "/suite/hostile_test.tl", "local function test_a() assert(true) end\n"))
+  local near = table.concat(test.near("suite/host_names_test.tl", root), " ")
+  assert(near == "suite/host_names_parse_test.tl suite/probes_test.tl", near)
+  assert(table.concat(test.near("suite/host_names.tl", root), " ") == near)
+  -- Where nothing is named for it or requires it, the tests that share its first word.
+  assert(table.concat(test.near("suite/host_other.tl", root), " ") ==
+      "suite/host_names_parse_test.tl suite/host_requires_test.tl")
+  assert(#test.near("suite/nothing_like_it_test.tl", root) == 0)
+  assert(#test.near("suite/_test.tl", root) == 0, "an empty stem named every test")
+  assert(#test.near("suite.host_names", root) == 0, "a module name is no file to look beside")
+  for index = 1, 7 do
+    assert(Fs.write(root .. "/suite/many_" .. tostring(index) .. "_test.tl", "\n"))
+  end
+  assert(#test.near("suite/many.tl", root) == 7)
+  assert(test.unmatched({ "suite/host_names_test.tl", "nowhere", "suite/many.tl" }, root) ==
+      "test: no test module matches: suite/host_names_test.tl (tests nearby: suite/host_names_parse_test.tl, " ..
+      "suite/probes_test.tl), nowhere, suite/many.tl (tests nearby: suite/many_1_test.tl, suite/many_2_test.tl, " ..
+      "suite/many_3_test.tl, suite/many_4_test.tl, suite/many_5_test.tl and 2 more)")
 end

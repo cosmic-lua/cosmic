@@ -233,7 +233,7 @@ local function options_of(argv: {string}): Read
   end
   local absent = test.absent(selectors, root)
   if #absent > 0 then
-    log:complain("test: no test module matches: " .. table.concat(absent, ", "))
+    log:complain(test.unmatched(absent, root))
     return { code = 1 }
   end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
