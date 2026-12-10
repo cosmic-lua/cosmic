@@ -1407,11 +1407,42 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     return ENOMEM;
   }
   r->resolved = block;
+  /* A path beneath one bound writable is reached by no link there
+   * (core/sandbox_rules.c's `cosmic_grant_open`): a program the root held
+   * may have planted it, and the bind would show what it names. One with
+   * a descriptor is bound from that. Linux alone builds a root. */
+#if defined(__linux__)
+  int *writers = malloc((size_t)count * sizeof *writers);
+  if (writers == NULL) {
+    free(at);
+    return ENOMEM;
+  }
+  int writer_count = cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers);
+#endif
   int failure = 0;
   for (int i = 0; !failure && i < count; i++) {
     char real[PATH_MAX];
-    if (realpath(o->unveiled[i], real) == NULL) {
-      failure = errno;
+    ssize_t got = -1;
+#if defined(__linux__)
+    int above;
+    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, writers, writer_count, i, &above);
+    if (held < 0 && o->unveiled_fd[i] < 0) {
+      failure = errno != 0 ? errno : EIO;
+      break;
+    }
+    /* The real path is the one the walk reached, read from its descriptor,
+     * not resolved again by name. */
+    if (held >= 0) {
+      char link[32];
+      snprintf(link, sizeof link, "/proc/self/fd/%d", held);
+      got = readlink(link, real, sizeof real);
+      close(held);
+    }
+#endif
+    if (got > 0 && (size_t)got < sizeof real) {
+      real[got] = '\0';
+    } else if (realpath(o->unveiled[i], real) == NULL) {
+      failure = errno != 0 ? errno : EIO;
       break;
     }
     size_t real_length = strlen(real);
@@ -1438,6 +1469,9 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     r->resolved[used + n] = '\0';
     used += n + 1;
   }
+#if defined(__linux__)
+  free(writers);
+#endif
   if (failure) {
     free(at);
     return failure;
@@ -1541,8 +1575,12 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
    * rule, the bind and the report, as the sandbox design has it, once
    * `spawn` hands `build_root` (core/sandbox_root.c) the grants' descriptors and returns the
    * resolutions it made. A link a host process swaps in between the two
-   * resolutions fails closed: the rule is on the file the grant named,
-   * so Landlock refuses what the swapped path holds. */
+   * resolutions fails closed where no grant above gives more: the rule is
+   * on the file the grant named, so Landlock refuses what the swapped path
+   * holds. Beneath a grant that gives `w` or `c`, the bind of the swapped
+   * path lies in that grant's, whose rule then covers it: a program running
+   * under that grant at the same time could swap a link in between the two
+   * resolutions (the ruleset refuses one already there). */
   if (!prepare_error && o->unveil_count > 0) prepare_error = resolve_unveiled(o, r);
   if (!prepare_error && o->noexec_scratch) {
     for (int i = 0; i < o->unveil_count; i++) {
