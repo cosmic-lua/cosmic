@@ -1176,3 +1176,19 @@ local function bench_stat_1000_files(b: Bench.B)
     end
   end
 end
+
+--- A sweep that finds a link where a scratch directory would be removes the link, never what it points at.
+local function test_a_scratch_sweep_removes_a_link_not_its_target(tmp: string)
+  local target = tmp .. "/elsewhere"
+  assert(Fs.mkdirs(target .. "/kept"))
+  assert(Fs.write(target .. "/owner", ""))
+  assert(Fs.mkdirs(tmp .. "/parent"))
+  assert(Fs.symlink(target, tmp .. "/parent/.scratch.linked"))
+  do
+    local scratch <close> = assert(Fs.scratch(tmp .. "/parent"))
+    assert(scratch.path ~= tmp .. "/parent/.scratch.linked")
+  end
+  assert(assert(Fs.status(target .. "/kept")).exists and assert(Fs.status(target .. "/owner")).exists,
+    "the sweep followed the link")
+  assert(table.concat(assert(Fs.list(tmp .. "/parent")), " ") == ".scratch-gate")
+end

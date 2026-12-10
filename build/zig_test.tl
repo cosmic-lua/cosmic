@@ -617,3 +617,66 @@ local function test_run_delivers_the_signal_it_caught_when_supervising_raises(tm
     "the guard did not deliver SIGTERM: code=" .. tostring(r.code) .. " signal=" .. tostring(r.signal) ..
       " " .. tostring(r.stderr))
 end
+
+--- [`Zig.retire_unused`] removes an install no run used for thirty days, with its stamp, and keeps the one in use, a
+--- recent one, a file, and what the pattern does not name; one with no stamp is dated, not removed. A second pass the
+--- same day does nothing, and a pass a day later removes what aged since.
+local function test_retire_unused_removes_what_no_run_used_for_thirty_days(tmp: string)
+  local day = 24 * 3600
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local function make(name: string, used_days_ago?: integer)
+    assert(Fs.mkdirs(tmp .. "/" .. name .. "/lib"))
+    if used_days_ago ~= nil then
+      assert(Fs.write(tmp .. "/" .. name .. ".used", ""))
+      assert(sys.utimensat(tmp .. "/" .. name .. ".used", nil, nil, now - used_days_ago * day, 0))
+    end
+  end
+  make("0.16.0-x86_64-linux-aaaaaaaaaaaaaaaa", 40)
+  make("0.17.0-x86_64-linux", 31)
+  make("0.17.1-x86_64-linux-bbbbbbbbbbbbbbbb", 40)
+  make("0.17.1-x86_64-linux-cccccccccccccccc", 2)
+  make("0.15.0-x86_64-linux-dddddddddddddddd")
+  make(".scratch.abcdef", 90)
+  assert(Fs.write(tmp .. "/0.14.0-file", "not a directory"))
+  local removed = Zig.retire_unused(tmp, "0.17.1-x86_64-linux-bbbbbbbbbbbbbbbb", "^%d", now)
+  assert(table.concat(removed, " ") == "0.16.0-x86_64-linux-aaaaaaaaaaaaaaaa 0.17.0-x86_64-linux", table.concat(removed, " "))
+  local left = table.concat(assert(Fs.list(tmp)), " ")
+  assert(left == ".retired .scratch.abcdef .scratch.abcdef.used 0.14.0-file 0.15.0-x86_64-linux-dddddddddddddddd " ..
+      "0.15.0-x86_64-linux-dddddddddddddddd.used 0.17.1-x86_64-linux-bbbbbbbbbbbbbbbb " ..
+      "0.17.1-x86_64-linux-bbbbbbbbbbbbbbbb.used 0.17.1-x86_64-linux-cccccccccccccccc " ..
+      "0.17.1-x86_64-linux-cccccccccccccccc.used", left)
+  make("0.16.1-x86_64-linux-eeeeeeeeeeeeeeee", 40)
+  local spared = Zig.retire_unused(tmp, "", "^%d", now + 3600)
+  assert(#spared == 0, table.concat(spared, " "))
+  local later = Zig.retire_unused(tmp, "0.17.1-x86_64-linux-bbbbbbbbbbbbbbbb", "^%d", now + 29 * day)
+  assert(table.concat(later, " ") == "0.16.1-x86_64-linux-eeeeeeeeeeeeeeee 0.17.1-x86_64-linux-cccccccccccccccc",
+    table.concat(later, " "))
+end
+
+--- A pass that died left a directory aside: once its pid is gone and the aside is an hour old, the next pass removes
+--- it; a younger one may be a live pass's in another pid namespace, and stays.
+local function test_retire_unused_removes_what_a_dead_pass_left_aside(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/0.16.0-x86_64-linux-aaaaaaaaaaaaaaaa.retiring-99999999/lib"))
+  assert(Fs.mkdirs(tmp .. "/0.16.0-x86_64-linux-bbbbbbbbbbbbbbbb.retiring-1/lib"))
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local _ = Zig.retire_unused(tmp, "", "^%d", now)
+  local young = table.concat(assert(Fs.list(tmp)), " ")
+  assert(young == ".retired 0.16.0-x86_64-linux-aaaaaaaaaaaaaaaa.retiring-99999999 " ..
+      "0.16.0-x86_64-linux-bbbbbbbbbbbbbbbb.retiring-1", young)
+  local _ = Zig.retire_unused(tmp, "", "^%d", now + 2 * 24 * 3600)
+  local left = table.concat(assert(Fs.list(tmp)), " ")
+  assert(left == ".retired 0.16.0-x86_64-linux-bbbbbbbbbbbbbbbb.retiring-1", left)
+end
+
+--- Beside an install, the pattern for patched libraries names `lib-<key>` alone: not zig's own `lib`, a stamp, or
+--- anything else the install holds.
+local function test_retire_unused_takes_only_stale_patched_libraries(tmp: string)
+  local now = Clock.now_ns() // Clock.seconds(1)
+  for _, name in ipairs({ "lib", "lib-0123456789abcdef", "lib-fedcba9876543210", "doc" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. name))
+    assert(Fs.write(tmp .. "/" .. name .. ".used", ""))
+    assert(sys.utimensat(tmp .. "/" .. name .. ".used", nil, nil, now - 60 * 24 * 3600, 0))
+  end
+  local removed = Zig.retire_unused(tmp, "lib-fedcba9876543210", "^lib%-%x+$", now)
+  assert(table.concat(removed, " ") == "lib-0123456789abcdef", table.concat(removed, " "))
+end

@@ -36,6 +36,30 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 
+--- Removes the scratch directory `path` ([`Fs.scratch`]) with its `owner` file last: everything else first, then `owner`,
+--- then the directory. A removal that fails partway leaves `owner`, so the next sweep can still lock it, prove its holder
+--- dead, and try again; one that took `owner` first would leave a directory no sweep proves dead.
+local function remove_owned(path: string)
+  -- A link where the directory was is removed, never followed, as [`Fs.remove_tree`] removes one.
+  local st, _ = sys.lstat(path)
+  if st == nil then return end
+  if st.kind ~= "dir" then
+    local _, _ = sys.unlink(path)
+    return
+  end
+  -- A directory that cannot be listed keeps its `owner`, for a later sweep to try again.
+  local entries, _ = sys.readdir(path)
+  if entries == nil then return end
+  for name in pairs(entries) do
+    if name ~= "owner" then
+      local removed, _ = sys.remove_tree(path .. "/" .. name)
+      if not removed then return end
+    end
+  end
+  local _, _ = sys.unlink(path .. "/owner")
+  local _, _ = sys.rmdir(path)
+end
+
 --- A private directory made by [`Fs.scratch`], removed with everything
 --- in it when a `<close>` variable holding it ends its scope.
 local class Scratch
@@ -50,7 +74,7 @@ local class Scratch
   function __close(self)
     -- A second close would close whatever descriptor reused `owner`.
     if self.owner < 0 then return end
-    local _, _ = sys.remove_tree(self.path)
+    remove_owned(self.path)
     local _, _ = sys.close(self.owner)
     self.owner = -1
   end
@@ -1233,18 +1257,15 @@ function Fs.scratch(parent: string): (Fs.Scratch) | (nil, Failure)
   if names == nil then return nil, list_why end
   for _, name in ipairs(names) do
     -- A name not of this form is not this function's to sweep, and one
-    -- with no owner file has nothing to prove its holder dead.
-    -- TODO: a removal that fails after deleting `owner` leaves a directory
-    -- no later sweep proves dead, so it stays; remove `owner` last (or
-    -- sweep an ownerless directory older than the gate's last hold) to
-    -- reclaim it.
+    -- with no owner file has nothing to prove its holder dead: each
+    -- removal takes `owner` last ([`remove_owned`]), so none is left so.
     if name:match("^%.scratch%.[%w]+$") then
       local path = parent .. "/" .. name
       local owner, _ = sys.open(path .. "/owner", sys.O_RDWR | sys.O_NOFOLLOW)
       if owner ~= nil then
         local probe <close>: Descriptor = { fd = owner }
         local dead, _ = sys.flock(probe.fd, "exclusive", 0)
-        if dead then local _, _ = Fs.remove_tree(path) end
+        if dead then remove_owned(path) end
       end
     end
   end
