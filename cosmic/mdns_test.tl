@@ -642,8 +642,8 @@ local function test_a_cancelled_tasks_search_ends_at_once_with_cancelled()
       found, why = Mdns.browse(HTTP, { address = LOOPBACK, port = assert(silent.address.port),
         timeout_ns = Clock.seconds(20) })
     end)
-    -- Long enough for the search to be waiting for a response.
-    assert(Clock.sleep(Clock.ms(50)))
+    -- Its question asked, the search waits for a response.
+    assert(silent:receive(Clock.seconds(10)))
     search:cancel()
     assert(search:join(Clock.seconds(10)))
     assert(found == nil and assert(why).kind == "cancelled", tostring(why))
@@ -659,11 +659,11 @@ local function test_other_tasks_go_on_while_a_search_waits()
     local ticker = Poll.spawn(function()
       while ticking do
         ticks = ticks + 1
-        assert(Clock.sleep(Clock.ms(10)))
+        assert(Clock.sleep(Clock.ms(2)))
       end
     end)
     local found = assert(Mdns.browse(HTTP, { address = LOOPBACK, port = assert(silent.address.port),
-      timeout_ns = Clock.ms(200) }))
+      timeout_ns = Clock.ms(40) }))
     ticking = false
     assert(ticker:join())
     assert(#found == 0 and ticks >= 3, tostring(ticks))
@@ -902,7 +902,9 @@ local function test_the_socket_is_closed_when_the_search_is_cancelled()
       _found, why = Mdns.browse(HTTP, { listen = "group", address = "239.255.53.7", via = { LOOPBACK },
         port = port, timeout_ns = Clock.seconds(20) })
     end)
-    assert(Clock.sleep(Clock.ms(50)))
+    -- The search binds its socket before its first wait. Asked once only: is_free binds the port unshared, so a loop
+    -- of it could take the port before the search's shared bind.
+    assert(Clock.sleep(0))
     assert(not is_free(port))
     search:cancel()
     assert(search:join(Clock.seconds(10)))

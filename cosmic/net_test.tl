@@ -321,7 +321,11 @@ local function test_a_wait_for_the_peer_to_go_ends_at_its_end_and_not_at_its_byt
       answered, ended_ns = gone, Clock.monotonic_ns()
     end)
     assert(client:write("pipelined"))
-    assert(Clock.sleep(Clock.ms(100)))
+    -- Loopback bytes are in the peer's buffer once written: a few turns of the run, each a poll of the waiter's
+    -- descriptor on Linux, would have ended the wait on them. (macOS asks once at once, then each 250 ms.)
+    for _ = 1, 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
     assert(answered == nil, "the peer's bytes ended the wait")
     local shut_ns = Clock.monotonic_ns()
     assert(client:shutdown("write"))
@@ -344,7 +348,8 @@ local function test_a_wait_for_the_peer_to_go_fails_once_closed_here()
       local gone, why = accepted:wait_gone()
       if not gone then failure = why.message end
     end)
-    assert(Clock.sleep(Clock.ms(20)))
+    -- The waiter runs to its wait.
+    assert(Clock.sleep(0))
     assert(accepted:close())
     assert(waiter:join(Clock.seconds(5)))
     assert(failure == "net: the connection is closed", failure)
