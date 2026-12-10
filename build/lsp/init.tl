@@ -56,8 +56,6 @@ end
 
 local spec = Verb.spec or {}
 
-local usage = "usage: cosmic lsp [--stdio] [--listen [host:]port] [--socket path]"
-
 --- The address `--listen` names: `port` alone is the loopback's, and a
 --- host is a numeric IPv4 address or an IPv6 one in brackets.
 local function listen_address(word: string): Net.Address?
@@ -245,24 +243,17 @@ end
 --- code.
 function lsp.run(argv: {string}): integer
   local complain = bare.complainer("lsp", bare.err)
+  local refuse = Flags.refuser(Verb, "cosmic lsp", complain)
   local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then
-    complain(trouble .. "; " .. usage)
-    return bare.refused
-  end
+  if parsed == nil then return refuse(trouble) end
   local given = parsed.words[1]
-  if given ~= nil then
-    complain("takes no words, given " .. given .. "; " .. usage)
-    return bare.refused
-  end
+  if given ~= nil then return refuse("takes no words, given " .. given) end
   local none: {string} = {}
   local listeners: mut {Net.Address} = {}
   for _, word in ipairs(parsed.all["--listen"] or none) do
     local address = listen_address(word)
     if address == nil then
-      complain("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " ..
-          word)
-      return bare.refused
+      return refuse("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " .. word)
     end
     listeners[#listeners + 1] = address
   end
@@ -270,8 +261,7 @@ function lsp.run(argv: {string}): integer
     listeners[#listeners + 1] = Net.unix(path)
   end
   if parsed.set["--stdio"] == true and #listeners > 0 then
-    complain("--stdio serves one editor, and takes no --listen or --socket; " .. usage)
-    return bare.refused
+    return refuse("--stdio serves one editor, and takes no --listen or --socket")
   end
   local root, root_trouble = Fs.absolute(".")
   if root == nil then

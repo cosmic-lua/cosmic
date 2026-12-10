@@ -135,7 +135,8 @@ local command: Flags.Command = {
         "no number is read, an empty cell is '' not NULL" },
     ["--at"] = { value = "path", about = "read the --from before it from the array at this " ..
         "JSONPath ($.data.rows), not the document" },
-    ["--to"] = { value = "format", about = "write the rows as csv or ndjson" },
+    ["--to"] = { value = "format", choices = { "csv", "ndjson" }, about = "write the rows in this format; " ..
+        "TSV when not given" },
   },
 }
 

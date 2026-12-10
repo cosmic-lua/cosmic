@@ -66,7 +66,7 @@ end
 
 local function test_the_options_reach_the_drawing()
   local code = assert(Qr.encode("x", { level = "H" }))
-  local ran = run({ "--level", "h", "--border", "1", "--invert", "--ascii", "x" })
+  local ran = run({ "--level", "H", "--border", "1", "--invert", "--ascii", "x" })
   assert(ran.code == 0 and ran.out == Qr.text(code, { quiet = 1, invert = true, ascii = true }), ran.err)
   local printed = run({ "--svg", "-", "--scale", "2", "--title", "an x", "--level", "H", "--border", "0", "x" })
   assert(printed.code == 0 and printed.out == Qr.svg(code, { quiet = 0, scale = 2, title = "an x" }) .. "\n",

@@ -29,7 +29,7 @@ end
 local function test_refusals_are_exit_2_and_too_large_exit_1_with_no_summary(tmp: string)
   local refused = tool_fixture.cosmic(tmp, { "qr", "--level", "X", "x" })
   assert(refused.code == 2 and refused.out == "", refused.out)
-  assert(refused.err:find("cosmic: qr: --level is L, M, Q or H, not X", 1, true), refused.err)
+  assert(refused.err:find("cosmic: qr: --level takes L, M, Q or H, not X", 1, true), refused.err)
   assert(not refused.err:find("qr: FAIL", 1, true), refused.err)
   local large = tool_fixture.cosmic(tmp, { "qr", "--max-version", "1", string.rep("a", 15) })
   assert(large.code == 1 and large.out == "", large.out)

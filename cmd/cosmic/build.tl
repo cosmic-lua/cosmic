@@ -106,11 +106,8 @@ local function run(argv: {string}, at?: string, carried?: string): integer
     log:complain("build: " .. unknown)
     return 2
   end
+  -- Flags.parse held --roots to its choices.
   local roots = parsed.values["--roots"]
-  if roots ~= nil and roots ~= "minimal" and roots ~= "mozilla" then
-    log:complain("build: --roots takes minimal or mozilla, not " .. roots:sub(1, 40))
-    return 2
-  end
   local root, root_trouble = Fs.absolute(at or ".")
   if root == nil then
     log:complain("build: " .. tostring(root_trouble))
