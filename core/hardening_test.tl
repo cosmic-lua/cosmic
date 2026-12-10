@@ -11,12 +11,12 @@ local testing = require("cosmic.internal.testing")
 
 Test.policy{ profiles = { "cosmic" }, requires = { "os:linux" } }
 
---- x86_64's canary load: `mov %fs:0x28, <register>`, with a REX prefix of W (rax to rdi) or W and R (r8 to r15), and
+--- x86_64's canary load as clang writes it: `mov %fs:0x28, <64-bit register>`, with a REX prefix of W (rax to rdi) or W and R (r8 to r15), and
 --- a ModRM byte naming the register and an absolute address, then the address 0x28. Its bytes 0x25 and 0x28 are `%`
 --- and `(`, escaped in the pattern.
 local canary_load <const> = "\x64[\x48\x4c]\x8b[\x04\x0c\x14\x1c\x24\x2c\x34\x3c]%%%(\0\0\0"
 
---- The fewest canary loads a protected core holds: main at 1c217d1 had 5784, and one with the protector off has none.
+--- The fewest canary loads a protected core holds: the host core had 5784 in 2026-12, and one with the protector off has none.
 local fewest <const> = 2000
 
 local function test_the_release_core_carries_stack_canaries()
