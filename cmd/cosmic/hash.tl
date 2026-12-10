@@ -42,8 +42,8 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io is bare.Io
-    --- A Reader over standard input, or nil and why.
-    stdin: function(): Stream.Reader?, string
+    --- Standard input: [`bare.stdin`].
+    stdin: bare.Stdin
   end
 
   --- One line of a sums file that named a file and its digest.
@@ -283,16 +283,10 @@ local function arguments(argv: {string}): Request?, string
   return request, ""
 end
 
---- The Reader over standard input, refusing a terminal, where nothing
---- would ever end the bytes.
-local function open_stdin(): Stream.Reader?, string
-  return bare.stdin_reader("standard input is a terminal; give a file, or pipe bytes in")
-end
-
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
-  stdin = open_stdin,
+  stdin = bare.stdin,
 }
 
 --- Whether `path` names a regular file, after links: what `check` will
@@ -305,19 +299,12 @@ end
 --- The digest of the file `name`, or of standard input for `-`; nil and
 --- why when it cannot be read. The reader is closed either way.
 local function digest_named(to: verb.Io, request: Request, name: string): string?, string
-  local reader: Stream.Reader?
-  local why: string
-  if name == "-" then
-    reader, why = to.stdin()
-  else
-    local reader_got, why_failure = Stream.open(name)
-    reader, why = reader_got, if reader_got == nil then tostring(why_failure) else "" end
-  end
+  local reader, why = bare.open(name, to.stdin)
   if reader == nil then return nil, why end
   local digest, trouble = digest_of(reader, request.algorithm, request.key)
   local _, _ = reader:close()
   if digest == nil then
-    return nil, (if name == "-" then "standard input" else name end) .. ": " .. trouble
+    return nil, Flags.input_name(name) .. ": " .. trouble
   end
   return digest, ""
 end
@@ -340,19 +327,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local key_file = request.key_file
   if key_file ~= nil then
-    local text, why: string?, string = nil, ""
-    if key_file == "-" then
-      local reader, open_why = to.stdin()
-      if reader ~= nil then
-        local whole, read_why = Stream.read_all(reader)
-        text, why = whole, if whole == nil then "standard input: " .. tostring(read_why) else "" end
-      else
-        why = open_why
-      end
-    else
-      local read, read_why = Flags.read(key_file)
-      text, why = read, read_why or ""
-    end
+    local text, why = bare.input(key_file, to.stdin)
     if text == nil then
       complain("--hmac-file: " .. why)
       return bare.undone
@@ -402,32 +377,17 @@ function verb.run(argv: {string}, io?: verb.Io): integer
 
   -- A sums file is a list, small beside what it names: read whole.
   local sums_name = check
-  local text: string
-  if sums_name == "-" then
-    local reader, why = to.stdin()
-    if reader == nil then
-      complain(why)
-      return bare.undone
-    end
-    local read, read_why = Stream.read_all(reader)
-    if read == nil then
-      complain("standard input: " .. tostring(read_why))
-      return bare.undone
-    end
-    text = read
-  else
-    local read, read_why = Fs.read(sums_name)
-    if read == nil then
-      complain(tostring(read_why))
-      return bare.undone
-    end
-    text = read
+  local read, read_why = bare.input(sums_name, to.stdin)
+  if read == nil then
+    complain(read_why)
+    return bare.undone
   end
+  local text: string = read
   if not request.named then
     local width = sums_width(text)
     local broken = BROKEN_BY_WIDTH[width]
     if broken ~= nil then
-      complain((if sums_name == "-" then "standard input" else sums_name end) .. ": its digests are as long as " ..
+      complain(Flags.input_name(sums_name) .. ": its digests are as long as " ..
           "a broken algorithm's; name it with " .. broken)
       return bare.undone
     end
@@ -435,11 +395,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local sums = verb.parse_sums(text, (assert(SIZE[request.algorithm], "every algorithm has its digest size")))
   for _, bad in ipairs(sums.bad) do
-    complain((if sums_name == "-" then "standard input" else sums_name end) .. ":" .. tostring(bad.line) .. ": " .. bad.why)
+    complain(Flags.input_name(sums_name) .. ":" .. tostring(bad.line) .. ": " .. bad.why)
   end
   if #sums.entries == 0 then
     if #sums.bad == 0 then
-      complain((if sums_name == "-" then "standard input" else sums_name end) .. ": no checksum lines found")
+      complain(Flags.input_name(sums_name) .. ": no checksum lines found")
     end
     return bare.undone
   end

@@ -36,8 +36,8 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io is bare.Io
-    --- The whole of standard input, or nil and why.
-    stdin: function(): string?, string
+    --- Standard input: [`bare.stdin`].
+    stdin: bare.Stdin
     --- Writes a file whole: [`Fs.write`].
     write: function(path: string, data: string): boolean, string
     --- Reads a file whole: [`Fs.read`].
@@ -138,9 +138,7 @@ end
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
-  stdin = function(): string?, string
-    return bare.stdin_text("standard input is a terminal; give the text or a file, or pipe it in")
-  end,
+  stdin = bare.stdin,
   write = function(path: string, data: string): boolean, string
     local wrote, why = Fs.write(path, data)
     if not wrote then return false, tostring(why) end
@@ -156,12 +154,7 @@ local standard: verb.Io = {
 --- `cosmic qr read`: prints the text of the code drawn in `file` ("-":
 --- standard input), and returns the exit code.
 local function read_back(to: verb.Io, complain: function(line: string), file: string): integer
-  local drawing, why: string?, string
-  if file == "-" then
-    drawing, why = to.stdin()
-  else
-    drawing, why = to.read(file)
-  end
+  local drawing, why = bare.input(file, to.stdin, to.read)
   if drawing == nil then
     complain(why)
     return bare.undone
@@ -198,7 +191,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if reading ~= nil then return read_back(to, complain, reading) end
   local text = request.text
   if text == nil then
-    local read, why = to.stdin()
+    local read, why = bare.read_all(to.stdin)
     if read == nil then
       complain(why)
       return bare.undone

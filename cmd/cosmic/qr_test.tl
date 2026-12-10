@@ -5,6 +5,7 @@
 
 local Qr = require("cosmic.qr")
 local qr = require("cmd.cosmic.qr")
+local bare = require("build.bare")
 
 local record Ran
   mut code: integer
@@ -26,10 +27,7 @@ local function run(words: {string}, stdin?: string, write_fails?: boolean): Ran
       return true, ""
     end,
     err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): string?, string
-      if stdin == nil then return nil, "no standard input in this test" end
-      return stdin, ""
-    end,
+    stdin = bare.stdin_of(stdin),
     write = function(path: string, data: string): boolean, string
       if write_fails == true then return false, path .. ": no room" end
       written[path] = data
@@ -63,7 +61,7 @@ local function test_standard_input_less_one_newline_is_the_text()
   end
   assert(run({ "" }).code == 2, "an empty word is an empty text")
   local none = run({})
-  assert(none.code == 5 and none.out == "" and none.err == "cosmic: qr: no standard input in this test\n", none.err)
+  assert(none.code == 5 and none.out == "" and none.err == "cosmic: qr: standard input: none in this test\n", none.err)
 end
 
 local function test_the_options_reach_the_drawing()

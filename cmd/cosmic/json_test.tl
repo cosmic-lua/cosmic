@@ -5,6 +5,7 @@
 local Fs = require("cosmic.fs")
 local json = require("cmd.cosmic.json")
 local support = require("build.test_support_fixture")
+local bare = require("build.bare")
 
 local DOC <const> = [[
 {"name": "cosmic", "n": 3, "tags": ["lua", "teal"], "nothing": null,
@@ -36,10 +37,7 @@ local function run(words: {string}, stdin?: string): Ran
       return true, ""
     end,
     err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): string?, string
-      if stdin == nil then return nil, "no standard input in this test" end
-      return stdin, ""
-    end,
+    stdin = bare.stdin_of(stdin),
   })
   return ran
 end
@@ -350,7 +348,7 @@ local function test_a_failed_write_exits_5_and_says_so(tmp: string)
   local code = json.run(argv_of({ file(tmp) }), {
     out = function(_: string): boolean, string return false, "No space left on device" end,
     err = function(line: string) complaints.value = complaints.value .. line .. "\n" end,
-    stdin = function(): string?, string return nil, "unused" end,
+    stdin = bare.stdin_of(nil),
   })
   assert(code == 5, code)
   assert(complaints.value == "cosmic: json: standard output: No space left on device\n", complaints.value)
@@ -358,7 +356,7 @@ local function test_a_failed_write_exits_5_and_says_so(tmp: string)
     local again = json.run(argv_of({ mode, file(tmp) }), {
       out = function(_: string): boolean, string return false, "closed" end,
       err = function(_: string) end,
-      stdin = function(): string?, string return nil, "unused" end,
+      stdin = bare.stdin_of(nil),
     })
     assert(again == 5, mode)
   end
@@ -637,8 +635,8 @@ end
 local function test_lines_prints_each_match_of_a_query_of_many(tmp: string)
   local tags = run({ "--lines", "$.tags[*]", file(tmp, LINES) })
   assert(tags.code == 0 and tags.out == '$.tags[0] = "a"\n$.tags[1] = "b"\n', tags.out)
-  local bare = run({ "--lines", "-r", "$..id", file(tmp, LINES) })
-  assert(bare.out == "1\n2\n3\n", bare.out)
+  local raw = run({ "--lines", "-r", "$..id", file(tmp, LINES) })
+  assert(raw.out == "1\n2\n3\n", raw.out)
 end
 
 --- `--lines` exits 1 when no line holds the path, 0 for `--exists` when
@@ -699,7 +697,7 @@ local function test_lines_reports_a_failed_write(tmp: string)
         return true, ""
       end,
       err = function(line: string) err = err .. line .. "\n" end,
-      stdin = function(): string?, string return nil, "none" end,
+      stdin = bare.stdin_of(nil),
     })
     assert(code == 5 and writes == fail_at and err:find("disk full", 1, true) ~= nil, ("%d: %d %s"):format(fail_at, code, err))
   end

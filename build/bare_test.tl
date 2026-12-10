@@ -41,15 +41,22 @@ end
 
 local function test_standard_input_is_read_unless_it_is_a_terminal()
   if Proc.is_tty(Fs.stdin) then
-    local reader, why = bare.stdin_reader("give a file")
-    assert(reader == nil and why == "give a file")
-    local text, text_why = bare.stdin_text("pipe it")
-    assert(text == nil and text_why == "pipe it")
+    local reader, why = bare.stdin()
+    assert(reader == nil and why:find("is a terminal", 1, true) ~= nil, why)
+    local text, text_why = bare.read_all(bare.stdin)
+    assert(text == nil and text_why == why, text_why)
     return
   end
-  local reader, why = bare.stdin_reader("give a file")
+  local reader, why = bare.stdin()
   assert(reader ~= nil and why == "", why)
   local _, _ = reader:close()
+end
+
+local function test_a_stood_in_stdin_is_read_whole_or_refused()
+  local text, why = bare.read_all(bare.stdin_of("a\nb\n"))
+  assert(text == "a\nb\n" and why == "", why)
+  local none, none_why = bare.read_all(bare.stdin_of(nil))
+  assert(none == nil and none_why == "standard input: none in this test", none_why)
 end
 
 local function test_every_control_byte_becomes_hex()

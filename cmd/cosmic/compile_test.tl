@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local compile = require("cmd.cosmic.compile")
 local Grammar = require("build.compile_grammar")
+local bare = require("build.bare")
 
 -- With no declaration file named the files are typed against the declarations the tool carries, which only a worker that holds
 -- the tool's database ("cosmic") has.
@@ -44,12 +45,7 @@ local function run(words: {string}, input?: string): Ran
       return true, ""
     end,
     err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): string?, string
-      if input == nil then
-        return nil, "standard input is a terminal; pipe the input in, or name a file"
-      end
-      return input, ""
-    end,
+    stdin = bare.stdin_of(input),
   })
   return ran
 end
@@ -311,6 +307,6 @@ local function test_a_dash_compiles_standard_input(tmp: string)
   assert(twice.code == 2 and twice.err:find("standard input is read once", 1, true) ~= nil, twice.err)
   local typed = run({ "-" }, "local x: integer = 'a'\nprint(x)\n")
   assert(typed.err:find("stdin.tl: 1 type error", 1, true) ~= nil, typed.err)
-  local terminal = run({ "-" })
-  assert(terminal.code == 5 and terminal.err:find("terminal", 1, true) ~= nil, terminal.err)
+  local none = run({ "-" })
+  assert(none.code == 5 and none.err:find("standard input: none in this test", 1, true) ~= nil, none.err)
 end

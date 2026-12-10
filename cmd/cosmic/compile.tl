@@ -47,8 +47,8 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` writes: what a test stands in for.
   record Io is bare.Io
-    --- The bytes of standard input, for "-", or nil and why: [`Flags.read`]'s of "-" when nil.
-    stdin?: function(): string?, string
+    --- Standard input, for "-": [`bare.stdin`] when nil.
+    stdin?: bare.Stdin
   end
 end
 
@@ -180,20 +180,13 @@ function verb.run(argv: {string}, streams?: verb.Io): integer
   for _, given in ipairs(request.files) do
     -- "-" is standard input, compiled as the module stdin at the root and named so in each message.
     local path = if given == "-" then "stdin.tl" else given end
-    local text, why: string?, string = nil, ""
-    if given == "-" then
-      local stdin = to.stdin
-      if stdin ~= nil then
-        text, why = stdin()
-      else
-        local read, read_why = Flags.read(given)
-        text, why = read, read_why or ""
+    local text, why = bare.input(given, to.stdin or bare.stdin, function(file: string): string?, string
+      local read, read_why = Fs.read(file)
+      if read == nil then
+        return nil, said(file, tostring(read_why)) .. ": check the path, which is read from this directory"
       end
-    else
-      local read, read_why = Fs.read(path)
-      text, why = read, if read == nil then said(path, tostring(read_why)) ..
-          ": check the path, which is read from this directory" else "" end
-    end
+      return read, ""
+    end)
     if text == nil then
       complain(why)
       return bare.undone

@@ -40,8 +40,8 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io is bare.Io
-    --- The whole of standard input, or nil and why.
-    stdin: function(): string?, string
+    --- Standard input: [`bare.stdin`].
+    stdin: bare.Stdin
   end
 
   --- What a command line asks for.
@@ -184,17 +184,10 @@ local function keys_of(value: any): string?, string
   return nil, "--keys needs an object or an array, got " .. shown(value)
 end
 
---- The bytes of standard input, refusing a terminal, where nothing
---- would ever end them.
-local function read_stdin(): string?, string
-  return bare.stdin_text("no file given and standard input is a terminal; give a file " ..
-      "(written ./name, or after --, when its name begins with $), or pipe JSON in")
-end
-
 local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
-  stdin = read_stdin,
+  stdin = bare.stdin,
 }
 
 --- `found` with each place once, where it first appears: a query such
@@ -382,17 +375,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     return Flags.refuser(Verb, "cosmic json", complain)(trouble .. "; " .. DOLLAR_FILE)
   end
   local request: verb.Request = parsed
-  local text: string?
-  local read_trouble: string
-  local file = request.file
-  if file == nil then
-    text, read_trouble = to.stdin()
-  else
-    local read, why = Fs.read(file)
-    text, read_trouble = read, if why ~= nil then tostring(why) else "" end
-  end
+  local text, read_trouble = bare.input(request.file, to.stdin)
   if text == nil then
     local named = request.file
+    -- A file named `$...` read as the path leaves standard input to read: say how to name it.
+    if named == nil then read_trouble = read_trouble .. "; " .. DOLLAR_FILE end
     if request.pathlike and named ~= nil then
       local there_status, _ = Fs.status(named)
       local there = there_status ~= nil and there_status.exists
