@@ -255,6 +255,12 @@ local function test_a_frame_of_a_numbered_chunk_is_shown_at_the_line_its_functio
       "  build.lib: in function <build/lib.tl:8>\n" ..
       "  build.lib: in function <build.lib:" .. tostring(base + 2) .. ">",
     shown)
+  -- A module made from a guide keeps its name, at the generated line, for doctest.in_doc to say at the guide's.
+  local guide = test.placed_positions("  doc.x: in function <doc.x:" .. tostring(base + 1) .. ">",
+    { ["doc.x"] = "doc/x.md" }, function(_: string): {integer:integer}?, string
+      return { [1] = 40 }, ""
+    end)
+  assert(guide == "  doc.x: in function <doc.x:40>", guide)
 end
 
 --- A row as the shared verdicts keep it, each module's lines as distances, is read as the row of its lines in
