@@ -550,6 +550,128 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
   return true;
 }
 
+/* The indices, among `count` grants, of those whose `flags` hold `mask`
+ * (a grant that gives `w` or `c`), written to `writers`, which has room
+ * for `count`: how many. A start's grants are many and its writable ones
+ * few, so [`cosmic_grant_open`] looks among these alone. The root is left
+ * out where its flags hold `root_mask`: a grant that writes / and creates
+ * there moves any file it reaches beneath a nested grant by itself, so a
+ * link it plants gives it nothing, and every other path beneath it would
+ * be refused for the links a system has (/lib on a merged /usr). */
+int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
+                          int count, int *writers) {
+  int found = 0;
+  for (int j = 0; j < count; j++) {
+    if ((flags[j] & mask) == 0) continue;
+    if ((flags[j] & root_mask) != 0 && paths[j][strspn(paths[j], "/")] == '\0') continue;
+    writers[found++] = j;
+  }
+  return found;
+}
+
+/* `path` with no trailing slash but the root's: its length. */
+static size_t trimmed (const char *path) {
+  size_t size = strlen(path);
+  while (size > 1 && path[size - 1] == '/') size--;
+  return size;
+}
+
+/* paths[i] opened with O_PATH, or -1 with errno. Where one of `writers`
+ * (indices of grants that give `w` or `c`, [`cosmic_grant_writers`]) is
+ * a directory above it, by their bytes, the deepest such is in `*above`
+ * (else -1): a program held to it may have put a link in the path beneath
+ * it, by which a rule or bind would land on what the link names. Then the
+ * shallowest such grant is opened as named and the rest walked a name at
+ * a time with O_NOFOLLOW. A link met is followed only where its target
+ * stays beneath that grant (no `..`, or the grant's own path); any other
+ * fails with ELOOP (a `..`, which a policy's clean paths never hold, too).
+ * Each step is held by its descriptor, so a link swapped in meanwhile is
+ * met too, a writable grant between included. */
+int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above) {
+  *above = -1;
+  size_t shallowest = 0, length_i = strlen(paths[i]);
+  for (int k = 0; k < writer_count; k++) {
+    int j = writers[k];
+    size_t size = trimmed(paths[j]);
+    if (j != i && length_i > size && beneath_bytes(paths[i], paths[j], size) &&
+        (*above < 0 || size < shallowest)) {
+      *above = j;
+      shallowest = size;
+    }
+  }
+  if (*above < 0) return open(paths[i], O_PATH | O_CLOEXEC);
+  /* What is left to walk: the path beneath the writer, then, after a
+   * link, its target and what followed it. */
+  char rest[2 * PATH_MAX];
+  if (snprintf(rest, sizeof rest, "%s", paths[i] + shallowest) >= (int)sizeof rest) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+  int links = 0;
+  int dir = open(paths[*above], O_PATH | O_DIRECTORY | O_CLOEXEC);
+  const char *at = rest;
+  while (dir >= 0) {
+    while (*at == '/') at++;
+    if (*at == '\0') return dir;
+    const char *end = strchr(at, '/');
+    size_t length = end != NULL ? (size_t)(end - at) : strlen(at);
+    char name[NAME_MAX + 1];
+    if (length > NAME_MAX) {
+      close(dir);
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+    memcpy(name, at, length);
+    name[length] = '\0';
+    at += length;
+    if (strcmp(name, ".") == 0) continue;
+    struct stat st;
+    int next = strcmp(name, "..") == 0 ? -1 : openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    int number = strcmp(name, "..") == 0 ? ELOOP : errno;
+    if (next >= 0 && fstat(next, &st) != 0) number = errno;
+    else if (next >= 0) number = 0;
+    if (number == 0 && S_ISLNK(st.st_mode)) {
+      /* A link is followed only where what it names stays beneath the
+       * writer: a target with no `..`, from the directory it is in, or
+       * one that names the writer's path, from there. Anything else, a
+       * program the writer held may have aimed out of it. */
+      char target[PATH_MAX];
+      ssize_t got = readlinkat(next, "", target, sizeof target - 1);
+      close(next);
+      size_t writer = trimmed(paths[*above]);
+      bool absolute = got > 0 && target[0] == '/';
+      if (got > 0) target[got] = '\0';
+      bool climbs = got <= 0 || strcmp(target, "..") == 0 || strncmp(target, "../", 3) == 0 ||
+                    strstr(target, "/../") != NULL ||
+                    ((size_t)got >= 3 && strcmp(target + got - 3, "/..") == 0);
+      bool inside = !climbs && (!absolute || ((size_t)got >= writer && strncmp(target, paths[*above], writer) == 0 &&
+                                              (target[writer] == '\0' || target[writer] == '/')));
+      char joined[2 * PATH_MAX];
+      if (!inside || ++links > 40 ||
+          snprintf(joined, sizeof joined, "%s/%s", absolute ? target + writer : target, at) >= (int)sizeof joined) {
+        close(dir);
+        errno = ELOOP;
+        return -1;
+      }
+      memcpy(rest, joined, strlen(joined) + 1);
+      at = rest;
+      if (absolute) {
+        close(dir);
+        dir = open(paths[*above], O_PATH | O_DIRECTORY | O_CLOEXEC);
+      }
+      continue;
+    }
+    close(dir);
+    if (number != 0) {
+      if (next >= 0) close(next);
+      errno = number;
+      return -1;
+    }
+    dir = next;
+  }
+  return -1;
+}
+
 /* A Landlock ruleset holding a child to `count` grants, as a descriptor,
  * or -1 with the errno in `error` and what to tell the caller in
  * `message`, which names the path or the remedy. `held` is what the
@@ -584,6 +706,9 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * Each path is opened once, followed through links, with O_PATH, and its
  * rule is added from that descriptor, so the rule is on the file the
  * path named at that moment and a link swapped in later changes nothing.
+ * Beneath a grant that gives `w` or `c` no link is followed
+ * ([`cosmic_grant_open`]): the start fails, since a program that grant held may
+ * have planted it.
  * A path that cannot be opened fails the start. A file takes only the
  * rights Landlock allows on one (a directory-only right is EINVAL
  * there); a grant whose letters leave nothing for a file -- `c` on one
@@ -688,8 +813,17 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     return -1;
   }
   int ruleset = (int)made;
+  int *writers = malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
+  if (writers == NULL) {
+    close(ruleset);
+    *error = ENOMEM;
+    snprintf(message, room, "no memory for the grants");
+    return -1;
+  }
+  int writer_count = cosmic_grant_writers(paths, letters, GRANT_WRITE | GRANT_CREATE, GRANT_CREATE, count, writers);
   for (int i = 0; i < count; i++) {
-    int fd = open(paths[i], O_PATH | O_CLOEXEC);
+    int above;
+    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above);
     if (targets != NULL && fd >= 0) {
       char *target = targets + (size_t)i * PATH_MAX;
       char link[32];
@@ -712,11 +846,19 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     if (fd >= 0) close(fd);
     if (number != 0) {
       close(ruleset);
+      free(writers);
       *error = number;
-      snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
+      if (number == ELOOP && above >= 0)
+        snprintf(message, room,
+                 "grant %s: reached through a link beneath grant %s, which gives w or c, so a program "
+                 "held to it may have put the link there; grant the real path",
+                 paths[i], paths[above]);
+      else
+        snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
       return -1;
     }
   }
+  free(writers);
   return ruleset;
 }
 
@@ -808,8 +950,17 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     return number;
   }
   int ruleset = (int)made;
+  int *writers = malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
+  if (writers == NULL) {
+    close(ruleset);
+    free(block);
+    snprintf(message, room, "no memory for the grants");
+    return ENOMEM;
+  }
+  int writer_count = cosmic_grant_writers(paths, letters, GRANT_WRITE | GRANT_CREATE, GRANT_CREATE, count, writers);
   for (int i = 0; i < count; i++) {
-    int fd = open(paths[i], O_PATH | O_CLOEXEC);
+    int above;
+    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above);
     struct stat st;
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
@@ -830,10 +981,12 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     if (number != 0) {
       close(ruleset);
       snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
+      free(writers);
       free(block);
       return number;
     }
   }
+  free(writers);
   free(block);
   int failure = 0;
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) failure = errno;

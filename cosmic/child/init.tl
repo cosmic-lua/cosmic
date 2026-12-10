@@ -3787,6 +3787,9 @@ local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {s
       "`r` and not `rx`"
   elseif held ~= nil and errno == sys.ENOSYS then
     return ": a policy is held by Landlock and seccomp, which only Linux gives"
+  elseif held ~= nil and errno == sys.ELOOP then
+    return ": a link loop, or a grant reached through a link beneath a grant that gives w or c, which a " ..
+      "program held to that grant may have put there (core/sandbox_rules.c's cosmic_grant_open); grant the real path"
   elseif (errno == sys.ENOENT or errno == sys.ENOTDIR) and missing_cwd(opts) then
     return ": cwd " .. string.format("%q", opts.cwd) .. " does not exist"
   elseif errno == sys.ENOENT and unfound_name(argv[1], opts.cwd) then -- checked: index_may_be_nil

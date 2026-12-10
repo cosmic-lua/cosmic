@@ -294,6 +294,11 @@ _Noreturn int spawn_child (void *argument);
 bool root_shows_no_socket (char *const *resolved, const char *const *at, int count,
                            const int *source, int top);
 
+int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
+                          int count, int *writers);
+
+int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above);
+
 int grants_ruleset (const char *const *paths, const unsigned *letters, char *targets, int count,
                     int inet, int unix_bound, int offline, int unix_tmp, char *message,
                     size_t room, int *error, unsigned *held);
