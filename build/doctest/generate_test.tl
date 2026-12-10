@@ -385,3 +385,29 @@ local function test_a_generated_line_is_relocated_to_the_doc_line_it_came_from()
   assert(doctest.relocate(code, assert(at["local a"]) - 3) == 10, "the example's own line")
   assert(doctest.relocate(code, 1) == nil, "a line before every example is a helper's")
 end
+
+--- A run-time error and the frames of its traceback name the generated module's lines: each is said at the doc's own
+--- line, and a helper's line, or a position in another chunk, is left as it is.
+local function test_a_run_time_error_names_the_doc_line_it_came_from()
+  local opening: Block = block("teal", "local a = 1\nlocal b = 2", no_mods)
+  opening.line = 10
+  local shown: Block = block("output", "", no_mods)
+  shown.line = 20
+  local code = assert(generate.from_blocks({ opening, shown }, "doc/x.md"))
+  local b_at = 0
+  local n = 0
+  for each in (code .. "\n"):gmatch("(.-)\n") do
+    n = n + 1
+    if each:find("local b = 2", 1, true) ~= nil then b_at = n end
+  end
+  local said = "doc.x:" .. tostring(b_at) .. ": boom\nstack traceback:\n\t[C]: in function 'error'\n" ..
+    "\tdoc.x:" .. tostring(b_at) .. ": in local 'test_1'\n\tdoc.x:1: in main chunk\n\tother.doc.x:" ..
+    tostring(b_at) .. ": in function <doc.x:" .. tostring(b_at) .. ">"
+  local placed = doctest.in_doc(code, "doc.x", "doc/x.md", said)
+  assert(placed == "doc/x.md:12: boom\nstack traceback:\n\t[C]: in function 'error'\n" ..
+      "\tdoc/x.md:12: in local 'test_1'\n\tdoc.x:1: in main chunk\n\tother.doc.x:" .. tostring(b_at) ..
+      ": in function <doc/x.md:12>", placed)
+  local dashed = doctest.in_doc(code, "doc.semantic-search", "doc/semantic-search.md",
+    "doc.semantic-search:" .. tostring(b_at) .. ": boom")
+  assert(dashed == "doc/semantic-search.md:12: boom", dashed)
+end

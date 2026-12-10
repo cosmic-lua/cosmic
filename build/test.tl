@@ -115,6 +115,7 @@
 --- chooses, whatever stands.
 
 local Child = require("cosmic.child")
+local Doctest = require("build.doctest")
 local type Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
 local Clock = require("cosmic.clock")
@@ -1499,6 +1500,11 @@ function test.placed_positions(said: string, files: {string:string},
     if ordinal > lua_tail.ordinal_base and file ~= nil then
       local defines, _ = defined_of(named)
       local line = if defines ~= nil then defines[ordinal - lua_tail.ordinal_base] else nil end
+      -- A module made from a guide keeps its own name: the line is the generated source's, which
+      -- [`doctest.in_doc`] says at the guide's.
+      if line ~= nil and file:sub(-3) == ".md" then
+        return "<" .. named .. ":" .. tostring(line) .. ">"
+      end
       if line ~= nil then return "<" .. file .. ":" .. tostring(line) .. ">" end
     end
     return "<" .. named .. ":" .. digits .. ">"
@@ -1733,6 +1739,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   local reported, passed = judged.report, judged.passed
   -- What is shown and recorded of the message says a position in a pure store's import at its line.
   local message = placed_positions(rec, judged.message)
+  -- A guide's example fails at a line of the module made from it: said at the guide's own line.
+  if job.m.generated == true and job.m.file:sub(-3) == ".md" then
+    message = Doctest.in_doc(job.m.source, job.m.path, job.m.file, message)
+  end
   local feature_failure = if passed then dispatch_failure(rec, job, reported) else "" end
   if feature_failure ~= "" then
     passed, message = false, feature_failure

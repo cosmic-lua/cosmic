@@ -99,4 +99,23 @@ function doctest.relocate(source: string, at: integer): integer?
   return nil
 end
 
+--- `text` (a failure, a traceback) with each position in the chunk `chunk`, a source `extract` made (`source`),
+--- said at the doc `file`'s own line where [`doctest.relocate`] finds one: a run-time error names the generated
+--- module's line (`doc.guides.x:72:`), which is no line of the doc. A position in the helpers is left as it is.
+--- @param source the generated source
+--- @param chunk the name its chunk runs under, the module's path
+--- @param file the doc's path
+--- @param text what to rewrite
+function doctest.in_doc(source: string, chunk: string, file: string, text: string): string
+  local quoted = chunk:gsub("%p", "%%%0")
+  local placed = ("\n" .. text):gsub("([%s<(\"'])" .. quoted .. ":(%d+)([:>])",
+    function(before: string, digits: string, after: string): string?
+      local at = math.tointeger(tonumber(digits))
+      local doc = if at ~= nil then doctest.relocate(source, at) else nil end
+      if doc == nil then return nil end
+      return before .. file .. ":" .. tostring(doc) .. after
+    end)
+  return placed:sub(2)
+end
+
 return doctest
