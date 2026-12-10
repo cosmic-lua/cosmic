@@ -139,7 +139,7 @@ end
 --- The slot of the program in `argv` (the verb at slot 1): the first word
 --- after the options that is not one, or the word after a `--`; nil when
 --- there is none. An option that takes a value takes the next word, whatever
---- it is, unless the value is attached (`--read=x`); [`Flags.parse`] judges
+--- it is, unless the value is attached (`--grant=x`); [`Flags.parse`] judges
 --- the rest. Everything from the program on is the program's own.
 --- @param argv the command line, the verb at slot 1
 --- @return the program's slot, or nil
@@ -236,31 +236,18 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   local grants: mut {{string:string}} = {}
   if parsed.set["--system"] == true then grants[#grants + 1] = { profile = "system" } end
   if parsed.set["--programs"] == true then grants[#grants + 1] = { profile = "programs" } end
-  local function grant(name: string, letters: string)
-    for _, path in ipairs(list(name)) do
-      grants[#grants + 1] = { path = path, letters = letters }
-    end
-  end
-  grant("--read", "r")
-  grant("--run", "rx")
-  grant("--write", "rwc")
-  for _, text in ipairs(list("--path")) do
-    local letters, path = text:match("^([^:]*):(.+)$")
-    if letters == nil or path == nil then
-      return nil, "--path takes LETTERS:PATH, as rwc:work, not " .. text
-    end
-    grants[#grants + 1] = { path = path, letters = letters }
+  for _, text in ipairs(list("--grant")) do
+    local given = Sandbox.split_grant(text)
+    grants[#grants + 1] = { path = given.path, letters = given.letters }
   end
   for _, text in ipairs(list("--cap")) do
-    local letters, path = text:match("^([^:]*):(.+)$")
-    if letters == nil or path == nil then
-      return nil, "--cap takes LETTERS:PATH, as r:.git, not " .. text
-    end
-    grants[#grants + 1] = { at_most = path, letters = letters }
+    local given = Sandbox.split_grant(text)
+    grants[#grants + 1] = { at_most = given.path, letters = given.letters }
   end
   for _, call in ipairs(list("--promise")) do
     grants[#grants + 1] = { calls = call }
   end
+  if parsed.set["--network"] == true then grants[#grants + 1] = { connect = "*:*" } end
   for _, target in ipairs(list("--connect")) do
     grants[#grants + 1] = { connect = target }
   end

@@ -13,9 +13,9 @@
 --- and `--programs` lets the program run the host's programs in turn (a
 --- shell's commands).
 ---
----     cosmic sandbox --system --read . -- ls -l
----     cosmic sandbox --system --programs --read . --promise fork -- sh -c 'ls | wc -l'
----     cosmic sandbox --system --programs --path rwxc:. --tmp --promise fork \
+---     cosmic sandbox --system --grant . -- ls -l
+---     cosmic sandbox --system --programs --grant . --promise fork -- sh -c 'ls | wc -l'
+---     cosmic sandbox --system --programs --grant .:rwxc --tmp --promise fork \
 ---       --isolate file -- make
 ---
 --- Each option is one field of the policy, and each number is a whole
@@ -23,9 +23,13 @@
 ---
 --- Paths:
 ---
---- - `--read`, `--run` and `--write` grant a path as `r`, `rx` and `rwc`.
----   `--path` gives the letters itself, from `rwxcu` in that order, each
----   once (`rwxc:.`).
+--- - `--grant PATH:LETTERS` grants a path the letters, from `rwxcu` in
+---   that order, each once (`--grant .:rwxc`); `--grant PATH` grants it
+---   `r`. The letters are those after the last colon, so a path that holds
+---   a colon still takes them (`--grant a:b:r`). `cosmic agent --grant`
+---   reads a grant the same way.
+--- - `--cap PATH:LETTERS` holds every other grant at the path and beneath
+---   it to `r` or `rx` (`--cap .git`).
 --- - A path is relative to the working directory, and must exist. `--cwd`
 ---   names the working directory, as if you ran `cd` there first; without
 ---   it, the directory is this process's own.
@@ -40,7 +44,7 @@
 --- process is root, the program's user runs a copy of the core that every
 --- user may run, made once in /run/cosmic-sandbox-cores.
 ---
----     cosmic sandbox --read . -- cosmic run.tl IN OUT
+---     cosmic sandbox --grant . -- cosmic run.tl IN OUT
 ---
 --- A file that it runs is run as `--standalone` (COSMIC_STANDALONE=1). So
 --- a grant to read the file is enough, and no build directory is written
@@ -88,6 +92,7 @@
 --- The network:
 ---
 --- `--connect HOST:PORT` grants a host and port, and may be repeated.
+--- `--network` grants every host and port, as `--connect '*:*'` does.
 --- A relay that the start runs connects the program to it: on Linux, in the program's own
 --- network; on macOS, on the host's loopback, behind a token drawn for the
 --- run. The proxy variables (`HTTPS_PROXY`, `ALL_PROXY` and the others)
@@ -111,10 +116,10 @@
 --- it exits 1 and says what the relay's reply means. ssh runs it as a
 --- program of its own, so the sandbox also needs `--system` (for ssh, its
 --- libraries and a shell for the ProxyCommand), `--promise fork`,
---- `--run` of this program's file, which the shell runs, and `--env PATH`
+--- a `--grant` of this program's file with `rx`, which the shell runs, and `--env PATH`
 --- so that the shell finds `cosmic` (or the ProxyCommand gives its absolute path):
 ---
----     cosmic sandbox --system --run "$(command -v cosmic)" --env PATH --promise fork --read ~/.ssh \
+---     cosmic sandbox --system --grant "$(command -v cosmic)":rx --env PATH --promise fork --grant ~/.ssh \
 ---       --connect github.com:22 -- ssh -o ProxyCommand='cosmic sandbox connect %h %p' git@github.com
 ---
 --- To run a program that is named `connect`, put it after `--`:
@@ -138,7 +143,7 @@
 --- for a start that would be refused, or on macOS, where a Seatbelt profile
 --- holds the program.
 ---
----     cosmic sandbox --explain --system --read . -- ls -l
+---     cosmic sandbox --explain --system --grant . -- ls -l
 ---
 --- The user, the streams and the terminal:
 ---
@@ -167,15 +172,12 @@ local command: Flags.Command = {
   about = "run a program held to what you grant it",
   usage = "[options] [--] <program> [args...]",
   examples = {
-    { line = "--system --read . -- ls -l", about = "run ls, able to read this directory and what a host program needs" },
-    { line = "--read . -- cosmic convert.tl", about = "run a script of yours the same way" },
+    { line = "--system --grant . -- ls -l", about = "run ls, able to read this directory and what a host program needs" },
+    { line = "--grant . -- cosmic convert.tl", about = "run a script of yours the same way" },
   },
   spec = {
-    ["--read"] = { value = "path", about = "grant a path to read (r)" },
-    ["--run"] = { value = "path", about = "grant a path to read and run (rx)" },
-    ["--write"] = { value = "path", about = "grant a path to read, write and create in (rwc)" },
-    ["--path"] = { value = "letters:path", about = "grant a path the letters of rwxcu, in that order" },
-    ["--cap"] = { value = "letters:path", about = "hold the other grants to r or rx at a path and beneath it" },
+    ["--grant"] = { value = "path[:rwxcu]", about = "grant a path these letters, in that order; r alone where none" },
+    ["--cap"] = { value = "path[:rx]", about = "hold the other grants to r (where none) or rx at a path and beneath it" },
     ["--system"] = { about = "the libraries and files a host's programs read" },
     ["--programs"] = { about = "run the host's programs from the program, as a shell does" },
     ["--database"] = { value = "path", about = "run this program on a sealed database: only its modules load",
@@ -184,6 +186,7 @@ local command: Flags.Command = {
     ["--closure"] = { about = "seal a script and the modules it requires, and run it on that" },
     ["--isolate"] = { value = "file|proc", about = "a root of its own, or a process space of its own" },
     ["--promise"] = { value = "name", about = "a system call it may make: fork, jit, fattr, nest or setid" },
+    ["--network"] = { about = "reach any host, through the relay, as --connect '*:*' does" },
     ["--connect"] = { value = "host:port", about = "a host it may reach, through a relay (Linux only)" },
     ["--loopback"] = { value = "addr", about = "an address of 127/8 it uses in its own network" },
     ["--env"] = { value = "name", about = "pass this variable through from the environment" },

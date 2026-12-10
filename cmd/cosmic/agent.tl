@@ -384,16 +384,16 @@ end
 local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Policy?, string
   local grants: mut {Sandbox.Path} = {}
   for _, given_grant in ipairs(got.all["--grant"] or {}) do
-    local path, letters = given_grant:match("^(.-):(%a+)$")
-    if letters ~= nil and letters:match("^[rwxc]+$") == nil then
+    local given = Sandbox.split_grant(given_grant)
+    local named, letters = given.path, given.letters
+    if letters:match("^[rwxc]+$") == nil then
       return nil, "--grant " .. given_grant .. ": the letters are of rwxc"
     end
-    local named = path or given_grant
     local home = r.io.env("HOME") or ""
     if named == "~" or named:sub(1, 2) == "~/" then named = home .. named:sub(2) end
     local real, real_why = Fs.absolute(if named:sub(1, 1) == "/" then named else here .. "/" .. named end)
     if real == nil then return nil, "--grant " .. given_grant .. ": " .. tostring(real_why) end
-    grants[#grants + 1] = { path = real, letters = letters or "r" }
+    grants[#grants + 1] = { path = real, letters = letters }
   end
   local connect: mut {string} = {}
   for _, target in ipairs(got.all["--connect"] or {}) do

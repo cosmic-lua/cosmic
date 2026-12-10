@@ -178,6 +178,20 @@ function Sandbox.check(p: Sandbox.Policy, exact?: boolean): Sandbox.Verdict
   return rules.check(p, exact)
 end
 
+--- The path and letters of a grant as a command line writes it: `PATH`,
+--- read alone, or `PATH:LETTERS`, the letters after the last colon. So
+--- `cosmic sandbox --grant` and `cosmic agent --grant` read a grant the
+--- same way, and a path that holds a colon still takes letters (`a:b:r`).
+--- The letters are not checked here: [`Sandbox.check`] judges them.
+---
+---     print(Sandbox.split_grant("work:rwc").letters) -- rwc
+---     print(Sandbox.split_grant("data").letters) -- r
+function Sandbox.split_grant(text: string): Sandbox.Path
+  local path, letters = text:match("^(.+):(%a+)$")
+  if path == nil or letters == nil then return { path = text, letters = "r" } end
+  return { path = path, letters = letters }
+end
+
 --- The grants of `p` that name a path, in its order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = "data", letters = "r" }, { calls = "fork" } } }
