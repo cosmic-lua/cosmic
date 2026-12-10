@@ -51,6 +51,11 @@ local function test_unhex_refuses_odd_length_and_non_digits()
   assert(tostring(odd):find("odd length 3", 1, true), tostring(odd))
   local _, digit = Codec.unhex("00g0")
   assert(tostring(digit):find("0x67 at 3", 1, true), tostring(digit))
+  -- The second digit of a pair, and the first bad byte after a long good run.
+  local _, second = Codec.unhex("0g")
+  assert(tostring(second):find("0x67 at 2", 1, true), tostring(second))
+  local _, late = Codec.unhex(string.rep("ab", 1000) .. "a\xffzz")
+  assert(tostring(late):find("0xff at 2002", 1, true), tostring(late))
 end
 
 local function test_base64_matches_rfc4648()
