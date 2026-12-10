@@ -194,11 +194,14 @@ Three limits apply, and the smallest wins:
   `input_options`.
 - **`max_file_bytes`**, the largest single file part: 8 MiB by default,
   also an `input_options` field. A file over it is a 413.
-- **`limits.body_bytes`**, the server's own limit on every request, 1 MiB
-  by default. Past it, the server responds with 413 before the route is
-  known, so a route that allows more cannot receive it. A larger upload
-  needs [`Web.serve`] given a higher `limits.body_bytes`, for the whole app
-  ([the deployment guide](web-deploy.md) shows where).
+- **The server's limit**, read before the handler runs: the route's own
+  `body_limit` (a [`Web.RouteOptions`] field), or [`Web.serve`]'s
+  `limits.body_bytes`, 1 MiB by default, for a route without one. Past it,
+  the server responds with 413 before the handler runs, so a route whose
+  `max_bytes` allows more cannot receive it. Give an upload route a
+  `body_limit` as high as its `max_bytes`; the rest of the app keeps the
+  smaller limit ([the deployment guide](web-deploy.md) shows where
+  `limits` goes).
 
 The test client calls the app in-process and does not meet the server's
 limit; [`Web.with_server`] serves the app on the loopback and does. A test
@@ -219,8 +222,8 @@ local record Avatar
 end
 local AVATAR <const> = Shape.record_of("Avatar")
 
---- The upload route. A file may be 1 MiB; the body as a whole 2 MiB, which
---- the server's own limit (1 MiB by default) still comes before.
+--- The upload route. A file may be 1 MiB; the body as a whole 2 MiB, and
+--- the route's `body_limit` lets the server read that much for it alone.
 function Upload.routes(): {Web.Route}
   return {
     Web.post("/avatar", Web.typed(Web.input(Web.NONE, Web.NONE, Web.multipart_body(AVATAR)),
@@ -229,7 +232,8 @@ function Upload.routes(): {Web.Route}
         local file = if avatars ~= nil then avatars[1] else nil end
         if file == nil then return Web.abort(422, "send an avatar file") end
         return Web.text(form.name .. ":" .. file.filename .. ":" .. tostring(file.size))
-      end), { input_options = { max_bytes = 2 * 1024 * 1024, max_file_bytes = 1024 * 1024 } }),
+      end), { input_options = { max_bytes = 2 * 1024 * 1024, max_file_bytes = 1024 * 1024 },
+        body_limit = 2 * 1024 * 1024 }),
   }
 end
 
@@ -266,10 +270,14 @@ local function test_a_file_over_max_file_bytes_is_413()
   assert(sent.status == 413)
 end
 
-local function test_the_servers_body_limit_comes_before_the_route_allows_more()
+local function test_the_routes_body_limit_lets_its_upload_past_the_servers()
   Web.with_server(app(), function(client: Web.LoopbackClient)
-    local refused = assert(client:post("/avatar", { body = body(1024 * 1024), content_type = BOUNDARY }))
-    assert(refused.status == 413, "1 MiB of file and a little more is past limits.body_bytes")
+    local taken = assert(client:post("/avatar", { body = body(1024 * 1024), content_type = BOUNDARY }))
+    assert(taken:text() == "Ada:a.png:1048576", "past limits.body_bytes, under the route's body_limit")
+  end)
+  Web.with_server(app(), function(client: Web.LoopbackClient)
+    local refused = assert(client:post("/avatar", { body = body(2 * 1024 * 1024), content_type = BOUNDARY }))
+    assert(refused.status == 413, "past the route's body_limit, the server refuses it")
   end)
 end
 ```
@@ -319,6 +327,7 @@ test: 9 tests passed
 [`Web.multipart_body`]: ../../cosmic/web/init.tl
 [`Web.no_body`]: ../../cosmic/web/init.tl
 [`Web.NONE`]: ../../cosmic/web/init.tl
+[`Web.RouteOptions`]: ../../cosmic/web/init.tl
 [`Web.serve`]: ../../cosmic/web/init.tl
 [`Web.typed`]: ../../cosmic/web/init.tl
 [`Web.with_server`]: ../../cosmic/web/init.tl

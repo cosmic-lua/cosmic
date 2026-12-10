@@ -334,6 +334,55 @@ local function test_an_upload_above_the_servers_body_limit_is_the_servers_413()
   end)
 end
 
+local function test_a_route_sets_the_servers_body_limit_for_itself()
+  local echo = function(req: Web.Request): Web.Response
+    return Web.text(tostring(#assert(req:bytes())))
+  end
+  local app = Web.app{ routes = {
+    Web.post("/up", echo, { body_limit = 2 * 1024 * 1024 }),
+    Web.post("/small", echo, { body_limit = 10 }),
+    Web.post("/plain", echo),
+    Web.mount("/api", { Web.put("/item", echo, { body_limit = 0 }) }),
+    Web.get("/page", echo, { body_limit = 0 }),
+  } }
+  local function head(path: string, method: string, length: integer): string
+    return method .. " " .. path .. " HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n" ..
+      "Content-Length: " .. tostring(length) .. "\r\nConnection: close\r\n\r\n"
+  end
+  local big = 1536 * 1024
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local taken = assert(client:post("/up", { body = ("x"):rep(big), content_type = "text/plain" }))
+    assert(taken.status == 200 and taken:text() == tostring(big), taken.status)
+    local fits = assert(client:post("/small", { body = "0123456789", content_type = "text/plain" }))
+    assert(fits.status == 200 and fits:text() == "10", fits.status)
+  end)
+  -- A refusal closes the connection: one server for each.
+  local function refused(path: string, method: string, length: integer, why: string)
+    Web.with_server(app, function(client: Web.LoopbackClient)
+      local reply = assert(client:raw(head(path, method, length), method))
+      assert(reply.status == 413, why .. ": " .. tostring(reply.status))
+    end)
+  end
+  refused("/up", "POST", 2 * 1024 * 1024 + 1, "over the route's own")
+  refused("/small", "POST", 11, "over a limit below the server's")
+  refused("/plain", "POST", big, "a route without one keeps limits.body_bytes")
+  refused("/api/item", "PUT", 1, "a mounted route keeps its own")
+  refused("/nowhere", "POST", big, "a miss keeps limits.body_bytes")
+  refused("/up/", "POST", big, "a trailing-slash redirect keeps limits.body_bytes")
+  refused("/page", "HEAD", 1, "HEAD keeps the GET route's")
+end
+
+local function test_a_body_limit_that_is_not_a_count_is_refused_at_the_route()
+  local handler = function(_req: Web.Request): Web.Response return Web.text("") end
+  Test.raises(function() Web.post("/a", handler, { body_limit = -1 }) end, "not an integer from 0")
+  -- Routes are plain data: one built by hand is checked when the app is.
+  local made: Web.Route = { methods = { "POST" }, pattern = "/a", handler = handler, name = "", middleware = {},
+    body_limit = -1 }
+  Test.raises(function() Web.app{ routes = { made } } end, "not an integer from 0")
+  local mount: Web.Route = { methods = {}, pattern = "/m", name = "", middleware = {}, routes = {}, body_limit = 5 }
+  Test.raises(function() Web.app{ routes = { mount } } end, "a mount takes no body_limit")
+end
+
 -- The server refuses on the Content-Length and stops reading after its
 -- linger, so a client still writing a body far past the socket buffers
 -- meets a reset. The client must still return the 413 the server sent.

@@ -665,10 +665,11 @@ end
 --- converted; another charset is 415. The body is spent by the read:
 --- `req:bytes()` afterward fails, unless it was read first.
 ---
---- The server's own `limits.body_bytes` (1 MiB) comes first: it responds 413
---- to a body above it before any handler runs, so `max_bytes` above it
---- changes nothing until [`Web.serve`] is given a higher `limits.body_bytes`,
---- which it applies to every route.
+--- The server's own limit comes first: it responds 413 to a body above it
+--- before any handler runs, so `max_bytes` above it changes nothing. It is
+--- the route's `body_limit` ([`Web.RouteOptions`]), or [`Web.serve`]'s
+--- `limits.body_bytes` (1 MiB) for a route without one: give an upload
+--- route a `body_limit` as high as its `max_bytes`.
 ---
 --- A body read past a limit is spent: a reader with a higher limit after a
 --- lower one that passed it (an [`Input.form`] before this, on a body with no
@@ -678,10 +679,6 @@ end
 --- @param req Types.Request The request
 --- @param opts Types.InputOptions | nil The limits and `dir`
 --- @return Types.Parsed<Input.Multipart> The parts, or why not
--- TODO: let a route raise the server's limit for its own uploads, once
--- Web.serve gives the server a `body_limit` from the router (the TODO at
--- `RouteOptions` in cosmic/web/types.tl); until then a large upload raises
--- `limits.body_bytes` for the whole server.
 function Input.multipart(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Input.Multipart>
   return read_multipart(req, opts and opts.max_bytes or DEFAULT_MULTIPART_MAX, opts)
 end

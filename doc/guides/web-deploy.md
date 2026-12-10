@@ -203,10 +203,10 @@ address is a setting and not code: `HELLO_LISTEN=0.0.0.0:8080` serves on
 every interface, and a proxy on the same machine reaches the default. It also
 takes:
 
-- **`limits`**: `body_bytes` is 1 MiB, for every request and before any
-  route is known. A larger upload needs it raised here, for the whole app
-  ([the forms guide](web-forms.md) explains the two other limits a route
-  has).
+- **`limits`**: `body_bytes` is 1 MiB, for every request to a route
+  without its own `body_limit`. An upload route raises its own limit
+  there, not this one ([the forms guide](web-forms.md) explains the limits
+  a route has).
 - **The timeouts**: `head_ns`, `body_ns`, `idle_ns` and `timeout_ns`. A
   handler runs in its connection's task and must not block the thread.
 - **`grace_ns`**, the time requests in flight have once the server stops.
@@ -240,7 +240,7 @@ return function(): integer
   }
   local ok, trouble = Web.serve(app, {
     listeners = { Net.tcp(settings.host, settings.port) },
-    -- The default, written out: raise it for an app that takes uploads.
+    -- The default, written out: an upload route sets its own body_limit.
     limits = { body_bytes = 1024 * 1024 },
   })
   if not ok then
