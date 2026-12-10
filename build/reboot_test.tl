@@ -346,7 +346,7 @@ end
 --- build directory from outside is outside, a name in it is inside even
 --- when the file is gone (renamed or removed while it runs), and a
 --- directory link into it counts. A tree with no build directory has no
---- tool of its own to judge.
+--- tool of its own to judge, and a removed file read through /proc/self/exe is refused.
 local function test_own_tool_is_a_binary_under_the_trees_outputs(tmp: string)
   local root = tmp .. "/tree"
   assert(Fs.mkdirs(root))
@@ -375,6 +375,16 @@ local function test_own_tool_is_a_binary_under_the_trees_outputs(tmp: string)
   -- A root whose build directory is not made holds no tool.
   local none, missing = tree.own_tool(tmp .. "/elsewhere", tmp .. "/elsewhere/cosmic")
   assert(none == false, missing)
+  -- The name /proc/self/exe reads once the running file is removed is refused, not rebuilt over; a file that has that
+  -- name is a name like any.
+  local removed, why = tree.own_tool(root, layout.tool .. " (deleted)")
+  assert(removed == nil and why:find("this tool's file " .. layout.tool .. " was removed while it runs", 1, true) ~= nil,
+    tostring(removed) .. " " .. why)
+  local release, release_why = tree.own_tool(root, tmp .. "/elsewhere/cosmic (deleted)")
+  assert(release == false, "a removed tool outside the build directory runs on: " .. tostring(release) .. release_why)
+  assert(Fs.write(layout.bin .. "/odd (deleted)", "binary", 0x1ed))
+  local named, named_why = tree.own_tool(root, layout.bin .. "/odd (deleted)")
+  assert(named == true, tostring(named) .. " " .. named_why)
 end
 
 --- A tool carries a tree's code when every module and main of the tree
