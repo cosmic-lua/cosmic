@@ -20,9 +20,15 @@
 --- model keeps its thinking across tool turns. The usage is OpenRouter's own: its `cost` (USD) is
 --- the request's cost, so any model has one. --effort goes as the
 --- request's reasoning effort (xhigh and max as high). There is no
---- server-side compaction, so a conversation that outgrows the model's
---- context fails with the provider's own words, and there is no cache
---- warming. The cache is the provider's: OpenAI's, DeepSeek's and the
+--- server-side compaction: past 100k tokens of input
+--- ([`OpenRouter.COMPACT_AT`]), the model sums up the conversation by a
+--- request of its own (no tool called), the next request sends that
+--- summary alone, as a user message, and its reply is kept headed by it
+--- as a compaction block, as the Messages API's server keeps its own.
+--- A request after one sends the summary and what came since, not what
+--- came before. A model
+--- whose context is smaller than that still fails with the provider's
+--- own words. There is no cache warming. The cache is the provider's: OpenAI's, DeepSeek's and the
 --- like cache on their own, and Anthropic's and Google's Gemini models cache
 --- what is marked, so the system prompt is marked for them. Each request
 --- names its session (`session_id`), so OpenRouter sends a conversation
@@ -42,7 +48,22 @@ local record OpenRouter
   base_url: function(env: function(string): string?): string
   --- What signs requests, from the environment `env` reads: nil and why where it has no key.
   sign: function(env: function(string): string?): Auth.Sign?, string
+  --- Past how many tokens of input the model sums up the conversation: under the 128k context many models have.
+  COMPACT_AT: integer
+  --- What a request for a summary asks the model, after the conversation.
+  SUMMARY_ASK: string
+  --- What comes before a summary, where a request sends it in place of what came before.
+  SUMMED_UP: string
 end
+
+OpenRouter.COMPACT_AT = 100000
+OpenRouter.SUMMARY_ASK = "The conversation so far is about to be replaced by your summary of it, so that it can go " ..
+  "on past the model's context. Write that summary now, for yourself, with no tool calls: the task and what the " ..
+  "user asked for, in their words where they matter; what is done and how; the files, names, commands and " ..
+  "results that the rest of the work needs; what failed and why; what is left to do next; and the last " ..
+  "message in full, since the work goes on from it. Leave out " ..
+  "what no longer matters."
+OpenRouter.SUMMED_UP = "The conversation before this point was replaced by this summary of it:\n\n"
 
 local ROOT <const> = "https://openrouter.ai/api/v1"
 local NO_INPUT <const>: {string: Json.Value} = {}
@@ -118,8 +139,21 @@ local function chat_messages(input: Provider.Input): {Json.Value}
       out[#out + 1] = { role = "system", content = both }
     end
   end
-  for _, item in ipairs(input.messages) do
-    local message, _ = Json.to_object(item)
+  -- A conversation summed up (by a compaction block) is sent from there on: the summary, then what came since.
+  local from = 1
+  for i, item in ipairs(input.messages) do
+    local message = Json.object_of(item)
+    if message ~= nil and message["role"] == "assistant" then
+      for _, b in ipairs(blocks_of(message["content"])) do
+        local block = Json.object_of(b)
+        if block ~= nil and block["type"] == "compaction" and block["content"] is string then
+          from = i
+        end
+      end
+    end
+  end
+  for i = from, #input.messages do
+    local message, _ = Json.to_object(input.messages[i])
     local role = message and message["role"]
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
@@ -170,6 +204,11 @@ local function chat_messages(input: Provider.Input): {Json.Value}
         if block ~= nil and kind == "text" then
           local said = block["text"]
           if said is string then words[#words + 1] = said end
+        elseif block ~= nil and kind == "compaction" and i == from then
+          local summed = block["content"]
+          if summed is string then
+            out[#out + 1] = { role = "user", content = OpenRouter.SUMMED_UP .. summed }
+          end
         elseif block ~= nil and kind == "tool_use" then
           local given = block["input"]
           local args, _ = Json.encode(if given == nil then NO_INPUT else given end)
@@ -177,7 +216,7 @@ local function chat_messages(input: Provider.Input): {Json.Value}
           calls[#calls + 1] = { id = if used is string then used else "" end, type = "function",
             ["function"] = { name = if name is string then name else "" end, arguments = args or "{}" } }
         end
-        -- Thinking and compaction blocks are the Messages API's own: left out.
+        -- Thinking blocks are the Messages API's own: left out.
       end
       if #words > 0 or #calls > 0 then
         local said: Json.Value = if #words > 0 then table.concat(words, "\n") else Json.null end
@@ -228,6 +267,25 @@ local function body(input: Provider.Input): {string: Json.Value}
   if session ~= nil then out["session_id"] = session end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
+  return out
+end
+
+--- The body of a request that asks the model to sum up the conversation of `input`: its messages, then the ask, with
+--- the tools named (the conversation holds calls of them) but none to be called.
+local function summary(input: Provider.Input): {string: Json.Value}
+  local asked: mut {Json.Value} = {}
+  for _, m in ipairs(input.messages) do
+    asked[#asked + 1] = m
+  end
+  asked[#asked + 1] = { role = "user", content = Json.array({ { type = "text", text = OpenRouter.SUMMARY_ASK } }) }
+  local out: mut {string: Json.Value} = {}
+  -- Low effort: a model whose reasoning counts against max_tokens keeps the most of them for the summary.
+  for k, v in pairs(body({ model = input.model, effort = "low", system = input.system, where = input.where,
+      tools = input.tools, messages = asked, max_tokens = input.max_tokens, stream = input.stream,
+      session = input.session })) do
+    out[k] = v
+  end
+  if out["tools"] ~= nil then out["tool_choice"] = "none" end
   return out
 end
 
@@ -461,6 +519,8 @@ OpenRouter.provider = {
   diagnoses = false,
   reports_cost = true,
   takes_audio = true,
+  compact_at = OpenRouter.COMPACT_AT,
+  summary = summary,
   headers = headers,
   body = body,
   message = message,

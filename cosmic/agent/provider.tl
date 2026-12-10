@@ -12,7 +12,11 @@
 ---   content blocks whole, a tool call's input decoded, its usage, and
 ---   `bad_calls`, the calls whose input is not JSON, by id: why); and
 --- - `explain`, what a failed request's status and body say to the
----   person (or the model) who must act on them.
+---   person (or the model) who must act on them; and
+--- - for a provider whose server compacts no conversation, `compact_at`
+---   and `summary`: past that many tokens of input, the model sums up
+---   the conversation by a request of its own, and the summary is kept
+---   as a compaction block, as the Messages API's server keeps its own.
 ---
 --- [`cosmic.agent.anthropic`] is the Messages API and
 --- [`cosmic.agent.openrouter`] is OpenRouter, which serves many models
@@ -70,6 +74,13 @@ local record Provider
   takes_audio: boolean
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
   reports_cost: boolean
+  --- Past how many tokens of input (those read from the cache too) the model sums up the conversation itself, by a
+  --- request of `summary`'s, for a provider whose server compacts none; nil where the server compacts (the Messages
+  --- API).
+  compact_at?: integer
+  --- The body of a request that asks the model to sum up the conversation of `input`, for a provider that `compact_at`
+  --- names; its reply's text becomes a compaction block, which the provider sends in place of what came before.
+  summary?: function(input: Provider.Input): {string: Json.Value}
   --- The request's headers, from those the credential signs with.
   headers: function(signed: {string: string}): {string: string}
   --- The request's body.
