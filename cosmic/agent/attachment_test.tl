@@ -177,3 +177,20 @@ local function test_one_prompt_past_the_total_is_told_to_send_less()
     data = string.rep("x", Attachment.SESSION_MAX) } })
   assert(not fresh and has(fresh_why, "send fewer") and not has(fresh_why, "--new"), fresh_why)
 end
+
+local function test_an_image_in_a_tool_result_counts_toward_the_total()
+  local data = string.rep("A", 100)
+  local held: {Json.Value} = { { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "t1",
+    content = Json.array({ { type = "text", text = "shot" },
+      { type = "image", source = { type = "base64", media_type = "image/png", data = data } } }) } }) } }
+  assert(Attachment.carried(held) == #data)
+  assert(not Attachment.holds_audio(held))
+  local heard: {Json.Value} = { { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "t2",
+    content = Json.array({ { type = "input_audio", input_audio = { data = data, format = "wav" } } }) } }) } }
+  assert(Attachment.holds_audio(heard) and Attachment.carried(heard) == #data)
+  -- A tool result of text alone, as the agent writes them today, beside an image the user sent.
+  local beside: {Json.Value} = { { role = "user", content = Json.array({
+    { type = "tool_result", tool_use_id = "t3", content = "ok" },
+    { type = "image", source = { type = "base64", media_type = "image/png", data = data } } }) } }
+  assert(Attachment.carried(beside) == #data and not Attachment.holds_audio(beside))
+end
