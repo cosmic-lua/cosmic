@@ -33,7 +33,8 @@ end
 --- Its index is a file of tracked paths, one a line, under the header [`INDEX`]; a file without the header is a
 --- corrupt index, which git refuses. A tree and a commit are what the tracked files held when they were
 --- written. A worktree is the files of its commit, and a `.git` file that names the commit, as a real
---- worktree's `.git` file names its git directory.
+--- worktree's `.git` file names its git directory. As git does, it remembers each worktree it added until it is
+--- removed or pruned (`registered`), and adds none at a path it remembers, even where that path is gone.
 local FAKE_GIT = "/fake/bin/git"
 local INDEX = "fake git index\n"
 
@@ -49,9 +50,11 @@ local record FakeGit
   mut made: integer
   trees: mut {string:{string:string}}
   calls: mut {GitCall}
+  --- The worktrees added and not yet removed or pruned, by path.
+  registered: mut {string:boolean}
 end
 
-local fake: FakeGit = { made = 0, trees = {}, calls = {} }
+local fake: FakeGit = { made = 0, trees = {}, calls = {}, registered = {} }
 
 --- Whether `.gitignore`'s lines name `name`: a line names a file of that name, or with a trailing `/` a
 --- directory of it.
@@ -152,6 +155,10 @@ local function fake_git(root: string, words: {string}, env: {string:string}, inp
     if files == nil or assert(Fs.status(at)).exists then
       return answered(128, "", "fatal: cannot add " .. at .. "\n")
     end
+    if fake.registered[at] == true then
+      return answered(128, "", "fatal: '" .. at .. "' is a missing but already registered worktree\n")
+    end
+    fake.registered[at] = true
     for path, bytes in pairs(files) do
       assert(Fs.mkdirs(Fs.dirname(at .. "/" .. path)))
       assert(Fs.write(at .. "/" .. path, bytes, assert(Fs.stat(root .. "/" .. path)).mode & 0x1ff))
@@ -164,8 +171,12 @@ local function fake_git(root: string, words: {string}, env: {string:string}, inp
       return answered(128, "", "fatal: not a worktree\n")
     end
     assert(Fs.remove_tree(at))
+    fake.registered[at] = nil
     return answered(0, "", "")
   elseif verb == "worktree prune" and #words == 2 then
+    for at in pairs(fake.registered) do
+      if not assert(Fs.status(at)).exists then fake.registered[at] = nil end
+    end
     return answered(0, "", "")
   end
   return answered(129, "", "fake git: not stood in for: " .. table.concat(words, " ") .. "\n")
@@ -338,7 +349,7 @@ local function test_snapshot_keeps_working_changes_and_the_real_index(tmp: strin
       assert(call.index == "", verb .. " was given the private index")
     end
   end
-  assert(table.concat(made, " ") == "rev-parse add write-tree commit-tree worktree", table.concat(made, " "))
+  assert(table.concat(made, " ") == "rev-parse add write-tree commit-tree worktree worktree", table.concat(made, " "))
   assert(assert(Fs.status(root .. "/ci/o")).exists == false, "source CI database was created")
   local environment = assert(Fs.read(assert(env["TRACE"]) .. ".env"))
   assert(environment:find(candidate, 1, true) and environment:find(assert(env["COSMIC_ZIG_CACHE"]), 1, true) and
@@ -357,6 +368,19 @@ local function test_snapshot_keeps_tracked_and_force_added_ignored_files(tmp: st
   assert(assert(Fs.read(candidate .. "/tracked")) == "updated tracked\n")
   assert(assert(Fs.read(candidate .. "/forced")) == "forced staged\n")
   assert(assert(Fs.read(root .. "/.git/index")) == index, "private snapshot changed the actual index")
+end
+
+--- A candidate a stopped run left registered but gone (its directory removed, the worktree never pruned) does not
+--- stop the next run: the run prunes before it adds the candidate again.
+local function test_a_candidate_left_registered_but_gone_is_pruned(tmp: string)
+  local root, env = checkout(tmp)
+  assert(invoke(root, env, { "build" }) == 0)
+  local candidate = assert(Fs.absolute(assert(env["COSMIC_CI_LOCAL"]) .. "/candidate"))
+  assert(fake.registered[candidate] == true, "the stand-in git did not register the candidate")
+  assert(Fs.remove_tree(candidate))
+  assert(Fs.write(root .. "/tracked", "after the stop\n"))
+  assert(invoke(root, env, { "build" }) == 0)
+  assert(assert(Fs.read(candidate .. "/tracked")) == "after the stop\n")
 end
 
 --- A named rerun copies ci/ afresh, the candidate kept; the driver's
