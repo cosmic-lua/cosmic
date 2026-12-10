@@ -1,0 +1,8 @@
+file: src/lutf8lib.c
+note: Includes core/simd_text.h, whose simdutf check and count utf8.len takes a whole long string to (patch/lua/39-utf8-len-simdutf.txt); build.zig puts a copy of it, and of core/chars.h, which it includes, on Lua's include path.
+--- find
+#include "lauxlib.h"
+--- replace
+#include "lauxlib.h"
+#include "simd_text.h"
+--- end

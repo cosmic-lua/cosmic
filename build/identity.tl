@@ -369,7 +369,7 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- it; an edit to any other core C file does not.
 local projection_core <const> = "path IN (" ..
   "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/hash.c', 'core/hash.h', " ..
-  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/simd_base64.cpp', 'core/simd_base64.h', " ..
+  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/simd_text.cpp', 'core/simd_text.h', " ..
   "'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
   "'core/vfs.c', 'core/vfs.h')"
 

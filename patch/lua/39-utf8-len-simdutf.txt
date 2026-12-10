@@ -1,0 +1,16 @@
+file: src/lutf8lib.c
+note: A strict utf8.len of a whole string of COSMIC_SIMD_UTF8_MIN bytes or more is checked and counted by simdutf, which reads well-formed UTF-8 as utf8_decode's strict mode does (no overlong form, surrogate or code past U+10FFFF). Where simdutf refuses the string, Lua's loop runs as before, so the fail and position it returns stay the same. Lax and ranged calls, and short strings, keep the loop.
+--- find
+  while (posi <= posj) {
+    const char *s1 = utf8_decode(s + posi, NULL, !lax);
+--- replace
+  if (!lax && posi == 0 && posj == (lua_Integer)len - 1 && len >= COSMIC_SIMD_UTF8_MIN) {
+    size_t count;
+    if (cosmic_simdutf_utf8_count(s, len, &count)) {
+      lua_pushinteger(L, (lua_Integer)count);
+      return 1;
+    }
+  }
+  while (posi <= posj) {
+    const char *s1 = utf8_decode(s + posi, NULL, !lax);
+--- end

@@ -255,6 +255,14 @@ local function test_encode_refuses_what_is_not_utf8()
   encode_failure({ ["\xff"] = 1 })
   assert(encoded("\xf0\x9f\x98\x80\xe2\x82\xac\xc3\xa9") == '"\xf0\x9f\x98\x80\xe2\x82\xac\xc3\xa9"',
     "UTF-8 passes through unescaped")
+  -- The same in strings long enough that simdutf checks them (core/simd_text.h), at the start, middle and end.
+  for _, bad in ipairs({ "\xff", "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x82", "\x80" }) do
+    for _, s in ipairs({ bad .. ("a"):rep(100), ("a"):rep(50) .. bad .. ("a"):rep(50), ("a"):rep(100) .. bad }) do
+      assert(encode_failure(s) == "json: cannot encode a string that is not UTF-8", "a long text holding " .. s:sub(1, 8))
+    end
+  end
+  local long = ("\xf0\x9f\x98\x80\xe2\x82\xac\xc3\xa9a"):rep(20)
+  assert(encoded(long) == '"' .. long .. '"', "long UTF-8 passes through unescaped")
 end
 
 local function test_encode_escapes()

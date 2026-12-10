@@ -6,7 +6,7 @@
 
 #include "bytes.h"
 #include "lauxlib.h"
-#include "simd_base64.h"
+#include "simd_text.h"
 
 /* `lines(text, bare)`: the lines of `text` as a new list, each without its
  * newline. A last line with no newline is one too; none follows a last
@@ -303,40 +303,16 @@ static int text_unbase64 (lua_State *L) {
  * alphabet, or the URL-safe one where `url`, with `=` padding to a multiple
  * of four characters where `padded`. No line breaks. */
 static int text_base64 (lua_State *L) {
-  static const char alphabets[2][65] = {
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
-  };
   size_t len = 0;
-  const unsigned char *in = (const unsigned char *)luaL_checklstring(L, 1, &len);
-  const char *a = alphabets[lua_toboolean(L, 2) ? 1 : 0];
+  const char *in = luaL_checklstring(L, 1, &len);
+  int url = lua_toboolean(L, 2);
   int padded = lua_toboolean(L, 3);
-  size_t whole = len - len % 3;
-  size_t left = len - whole;
-  size_t want = whole / 3 * 4 + (left == 0 ? 0 : padded ? 4 : left + 1);
+  size_t left = len % 3;
+  if (len / 3 > (SIZE_MAX - 4) / 4) return luaL_error(L, "base64: %I bytes are too many to encode", (lua_Integer)len);
+  size_t want = len / 3 * 4 + (left == 0 ? 0 : padded ? 4 : left + 1);
   luaL_Buffer b;
   char *out = luaL_buffinitsize(L, &b, want);
-  size_t o = 0;
-  for (size_t i = 0; i < whole; i += 3) {
-    unsigned v = ((unsigned)in[i] << 16) | ((unsigned)in[i + 1] << 8) | in[i + 2];
-    out[o++] = a[v >> 18];
-    out[o++] = a[(v >> 12) & 63];
-    out[o++] = a[(v >> 6) & 63];
-    out[o++] = a[v & 63];
-  }
-  if (left == 1) {
-    unsigned v = (unsigned)in[whole] << 4;
-    out[o++] = a[v >> 6];
-    out[o++] = a[v & 63];
-    if (padded) { out[o++] = '='; out[o++] = '='; }
-  } else if (left == 2) {
-    unsigned v = ((unsigned)in[whole] << 10) | ((unsigned)in[whole + 1] << 2);
-    out[o++] = a[v >> 12];
-    out[o++] = a[(v >> 6) & 63];
-    out[o++] = a[v & 63];
-    if (padded) out[o++] = '=';
-  }
-  luaL_pushresultsize(&b, o);
+  luaL_pushresultsize(&b, cosmic_simdutf_base64(in, len, out, url, padded));
   return 1;
 }
 

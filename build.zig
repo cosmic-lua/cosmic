@@ -1770,10 +1770,12 @@ fn vendorLibraries(
         },
     });
 
-    // simdutf decodes base64 for cosmic.codec (core/text.c falls back to
-    // its own decoder for what simdutf refuses, which names the refusal).
-    // It is C++: core/simd_base64.cpp includes its amalgamation and gives
-    // the core a C call. Only base64 is compiled (SIMDUTF_FEATURE_*). An
+    // simdutf encodes and decodes base64 for cosmic.codec (core/text.c
+    // falls back to its own decoder for what simdutf refuses, which names
+    // the refusal) and checks long strings are UTF-8 for core/json.c and
+    // core/protobuf.c. It is C++: core/simd_text.cpp includes its
+    // amalgamation and gives the core C calls. Only base64 and UTF-8 are
+    // compiled (SIMDUTF_FEATURE_*). An
     // x86_64 core is built for x86-64-v3, so simdutf takes Haswell's
     // kernel (AVX2) as its floor and Ice Lake's (AVX-512) where the host
     // has it, and compiles no portable one; Westmere's (SSE4.2) could
@@ -1785,7 +1787,7 @@ fn vendorLibraries(
     const simdutf_mod = vendorPart(b, &libraries, configuration, target, "simdutf", &.{simdutf});
     simdutf_mod.link_libcpp = true;
     simdutf_mod.addCSourceFile(.{
-        .file = sources.own.file("core/simd_base64.cpp"),
+        .file = sources.own.file("core/simd_text.cpp"),
         .language = .cpp,
         .flags = &.{
             "-std=c++17",
@@ -1795,7 +1797,7 @@ fn vendorLibraries(
             "-fno-threadsafe-statics",
             "-DSIMDUTF_NO_LIBCXX=1",
             "-DSIMDUTF_FEATURE_BASE64=1",
-            "-DSIMDUTF_FEATURE_UTF8=0",
+            "-DSIMDUTF_FEATURE_UTF8=1",
             "-DSIMDUTF_FEATURE_UTF16=0",
             "-DSIMDUTF_FEATURE_UTF32=0",
             "-DSIMDUTF_FEATURE_LATIN1=0",
@@ -1853,10 +1855,17 @@ fn vendorLibraries(
         if (configuration.sanitize) &lua_checked else &lua_base;
     const lua_src = lua.path(b, "src");
     // core/bytes.h, which string.find's plain search scans with
-    // (patch/lua/34-find-byte-include.txt), from a copy in the cache, as a
-    // config header is: the tree's own path would be named in the
+    // (patch/lua/34-find-byte-include.txt), and core/simd_text.h, whose
+    // simdutf count utf8.len takes (patch/lua/38-utf8-len-simdutf-include.txt),
+    // with core/chars.h, which it includes, each from a copy in the cache,
+    // as a config header is: the tree's own path would be named in the
     // checked core's debug information.
-    vendorPart(b, &libraries, configuration, target, "lua", &.{ lua_src, configFile(b, "core/bytes.h") }).addCSourceFiles(.{
+    vendorPart(b, &libraries, configuration, target, "lua", &.{
+        lua_src,
+        configFile(b, "core/bytes.h"),
+        configFile(b, "core/simd_text.h"),
+        configFile(b, "core/chars.h"),
+    }).addCSourceFiles(.{
         .root = lua_src,
         .files = &lua_sources,
         .flags = lua_flags,

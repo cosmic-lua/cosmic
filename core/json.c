@@ -15,6 +15,7 @@
 #include "guard.h"
 #include "lauxlib.h"
 #include "memory.h"
+#include "simd_text.h"
 #include "yyjson.h"
 
 /* The metatable that marks a table as a JSON array, so an empty one
@@ -1246,9 +1247,12 @@ static bool any_special (const unsigned char *s, bool ascii) {
   return __builtin_reduce_or(hit) != 0;
 }
 
-/* Whether s[0..n) is UTF-8 (core/chars.h), its ASCII runs skipped
- * sixteen bytes at a time. */
+/* Whether s[0..n) is UTF-8 (core/chars.h). A short string is read here,
+ * its ASCII runs skipped sixteen bytes at a time; a long one goes to
+ * simdutf (core/simd_text.h), whose call costs more than a short string
+ * takes to read. */
 static bool is_utf8 (const unsigned char *s, size_t n) {
+  if (n >= COSMIC_SIMD_UTF8_MIN) return cosmic_simdutf_is_utf8((const char *)s, n);
   size_t i = 0;
   while (i < n) {
     if (n - i >= 16 && !any_high(s + i)) {
