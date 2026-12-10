@@ -96,7 +96,7 @@
       permissions: {contents: "read", actions: "read"},
       "timeout-minutes": 10,
       steps: [
-        {uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"}, # v6
+        {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
         # The pinned driver, fetched and checked against its pin; the
         # cosmic-driver action would restore a cache first.
         {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
@@ -223,7 +223,7 @@
       },
       steps: [
         {
-          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           # The queue's or a pull request's merge and its parents, for the format check's base.
           with: {"fetch-depth": "${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && 2 || 1 }}"},
         },
@@ -280,7 +280,7 @@
           id: "queue-download",
           if: "steps.queue-run.outputs.run != ''",
           "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {
             name: "queue-verdicts-${{ matrix.leg }}",
             path: "${{ runner.temp }}/queue-verdicts",
@@ -297,7 +297,7 @@
         {
           name: "restore compiles and parses",
           id: "compiles-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
             key: "compiles-${{ matrix.leg }}-",
@@ -316,7 +316,7 @@
           id: "queue-compiles",
           if: "steps.queue-run.outputs.run != ''",
           "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {
             name: "queue-compiles-${{ matrix.leg }}",
             path: "${{ runner.temp }}/queue-compiles",
@@ -341,7 +341,7 @@
         {
           name: "restore the tree checks' memo",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push' && github.event.schedule != '41 3 * * 1-6'",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/cache/cosmic/build/checks.db",
             key: "checks-${{ matrix.leg }}-",
@@ -527,7 +527,7 @@
         {
           name: "upload the attested product",
           if: "github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable')",
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "portable-product-${{ matrix.leg }}",
             path: "${{ runner.temp }}/cosmic-ci/platform/product",
@@ -551,7 +551,7 @@
         {
           name: "upload the vendor library bundles",
           if: "steps.vendor-libs.outcome == 'success'",
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "vendor-libs",
             path: "${{ runner.temp }}/cosmic-ci/platform/vendor-libs",
@@ -584,7 +584,7 @@
           name: "upload what this failed try in the merge queue reached",
           if: "always() && github.event_name == 'merge_group' && job.status == 'failure' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "queue-tried-verdicts-${{ matrix.name }}",
             path: "${{ runner.temp }}/verdicts/*.db",
@@ -612,7 +612,7 @@
           name: "upload the merge queue's verdicts",
           if: "github.event_name == 'merge_group' && job.status == 'success' && steps.release-suite.outcome == 'success' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "queue-verdicts-${{ matrix.leg }}",
             path: "${{ runner.temp }}/verdicts/*.db\n${{ runner.temp }}/verdicts/cache-key",
@@ -627,7 +627,7 @@
           name: "upload the merge queue's compiles and parses",
           if: "github.event_name == 'merge_group' && job.status == 'success' && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != ''",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "queue-compiles-${{ matrix.leg }}",
             path: "${{ runner.temp }}/build-cache",
@@ -648,7 +648,7 @@
           name: "upload the merge queue's tree checks memo",
           if: "steps.checks-seal.outcome == 'success'",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "queue-checks-${{ matrix.leg }}",
             path: "${{ runner.temp }}/cache/cosmic/build/checks.db",
@@ -694,7 +694,7 @@
         {
           name: "save test verdicts",
           if: "always() && env.COSMIC_CI_SAVES == 'true' && (matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false') && steps.verdicts-trim.outputs.digest != '' && !(github.event.schedule == '41 3 * * 0' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
-          uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
             key: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}",
@@ -707,7 +707,7 @@
         {
           name: "save compiles and parses",
           if: "always() && env.COSMIC_CI_SAVES == 'true' && (matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false') && steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
-          uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
             key: "${{ steps.queue-compiles-taken.outcome == 'success' && format('compiles-{0}-queue-{1}', matrix.leg, github.sha) || format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest) }}",
@@ -732,7 +732,7 @@
         {
           name: "save zig build outputs",
           if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && (matrix.part == 'suite' || steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core)))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}boot-', steps.setup.outputs.vendor)))",
-          uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/zig-build",
             key: "${{ matrix.part == 'suite' && format('{0}boot-{1}-{2}-{3}', steps.setup.outputs.vendor, steps.setup.outputs.core, github.run_id, github.run_attempt) || steps.assemble.outcome == 'failure' && format('{0}part-{1}-{2}-{3}', steps.setup.outputs.vendor, steps.setup.outputs.core, github.run_id, github.run_attempt) || steps.setup.outputs.build-key }}",
@@ -741,7 +741,7 @@
         {
           name: "save the pinned zig",
           if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success') && env.COSMIC_CI_SAVES == 'true' && steps.setup.outputs.zig-hit != 'true'",
-          uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/cache/cosmic/zig",
             key: "${{ steps.setup.outputs.zig-key }}",
@@ -793,7 +793,7 @@
       },
       steps: [
         {
-          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
         },
         # A Linux leg's container, the pinned zig, the leg's zig build
         # outputs and the CI driver (.github/actions/leg-setup).
@@ -814,7 +814,7 @@
         {
           name: "restore compiles and parses",
           id: "compiles-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
             key: "compiles-linux-x86_64-",
@@ -848,7 +848,7 @@
         {
           name: "upload the C functions this share's tests did not enter",
           if: "matrix.shard != ''",
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "checked-unentered-${{ matrix.name }}",
             path: "${{ runner.temp }}/checked-unentered/",
@@ -879,7 +879,7 @@
           name: "upload what this try in the merge queue reached",
           if: "always() && github.event_name == 'merge_group' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "queue-tried-verdicts-${{ matrix.name }}",
             path: "${{ runner.temp }}/verdicts/*.db",
@@ -910,7 +910,7 @@
         {
           name: "save test verdicts",
           if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
-          uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
             key: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}",
@@ -953,7 +953,7 @@
       },
       steps: [
         {
-          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
         },
         # A Linux leg's container, the pinned zig, the leg's zig build
         # outputs and the CI driver (.github/actions/leg-setup).
@@ -974,7 +974,7 @@
         {
           name: "restore compiles and parses",
           id: "compiles-restore",
-          uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
             key: "compiles-linux-x86_64-",
@@ -1014,7 +1014,7 @@
           name: "upload what this try in the merge queue reached",
           if: "always() && github.event_name == 'merge_group' && steps.verdicts-trim.outputs.digest != ''",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "queue-tried-verdicts-${{ matrix.name }}",
             path: "${{ runner.temp }}/verdicts/*.db",
@@ -1045,7 +1045,7 @@
         {
           name: "save test verdicts",
           if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.verdicts-trim.outputs.digest != '' && !(github.event_name == 'schedule' && env.COSMIC_CI_DECLARED_KEYS == '1') && steps.verdicts.outputs.matched-key != format('{0}{1}', steps.verdicts.outputs.key, steps.verdicts-trim.outputs.digest)",
-          uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/verdicts",
             key: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}",
@@ -1081,7 +1081,7 @@
       steps: [
         {
           if: "github.event_name != 'pull_request'",
-          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
         },
         # In the merge queue, fetched and checked against its pin with no
         # cache restored, so the check below runs on what no restore wrote.
@@ -1131,7 +1131,7 @@
           id: "unentered-download",
           if: "needs.checked.result == 'success' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')",
           "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
         },
         {
@@ -1144,7 +1144,7 @@
           name: "download the C functions each checked share did not enter: second try",
           id: "unentered-retry",
           if: "steps.unentered-download.outcome == 'failure'",
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
         },
         {
@@ -1158,7 +1158,7 @@
           id: "products-download",
           if: "github.event_name != 'pull_request'",
           "continue-on-error": true,
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "portable-product-*", path: "${{ runner.temp }}/cosmic-ci/products"},
         },
         {
@@ -1170,7 +1170,7 @@
         {
           name: "download the products to compare: second try",
           if: "steps.products-download.outcome == 'failure'",
-          uses: "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", # v8
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "portable-product-*", path: "${{ runner.temp }}/cosmic-ci/products"},
         },
         {
@@ -1190,7 +1190,7 @@
           name: "preserve provenance operations",
           if: "always() && github.event_name != 'pull_request'",
           "continue-on-error": true,
-          uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "provenance-operations",
             path: "${{ runner.temp }}/cosmic-ci/operations.db",

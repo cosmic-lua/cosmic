@@ -908,7 +908,7 @@ local function refusal(steps: {Step}, env?: {string: string}): string
   return tostring(err)
 end
 
-local CHECKOUT <const> = "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"
+local CHECKOUT <const> = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 local DRIVER <const> = "./.github/actions/cosmic-driver"
 
 local function test_a_local_action_needs_a_checkout_before_it()
