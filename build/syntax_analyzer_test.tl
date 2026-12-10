@@ -505,6 +505,23 @@ local function test_the_values_of_an_enum_are_listed_in_order_and_each_carries_i
     table.concat(values, "|"))
 end
 
+--- A string enum's value is shown as the source writes it, each escape on its one line: `"\r\n"`, not `%q`'s
+--- backslash and line break, and a quote, a backslash or another control byte escaped too.
+local function test_a_value_of_a_string_enum_is_shown_with_the_source_s_escapes()
+  local found = analyzed(lines(
+    "local enum LineEnd",
+    "  \"\\n\"",
+    "  \"\\r\\n\"",
+    "  \"a\\\"b\\\\c\\0\\t\"",
+    "end"))
+  local signatures: mut {string} = {}
+  for _, entry in ipairs(found.docs) do
+    if entry.kind == "value" then signatures[#signatures + 1] = entry.signature end
+  end
+  assert(table.concat(signatures, "|") == "\"\\n\"|\"\\r\\n\"|\"a\\\"b\\\\c\\000\\t\"",
+    table.concat(signatures, "|"))
+end
+
 local function test_a_member_of_an_integer_enum_is_its_name_and_its_integer()
   local found = analyzed(lines(
     "local enum Code: integer",

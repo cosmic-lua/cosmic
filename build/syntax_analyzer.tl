@@ -606,6 +606,18 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
   end
 end
 
+-- The escapes a string literal is shown with: the source's own, not `%q`'s (which breaks a line at "\n").
+local escapes: {string:string} = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ["\\"] = "\\\\",
+  ["\""] = "\\\"" }
+
+--- `text` as a string literal is written in source: `"\r\n"` on one line, where `%q` gives a backslash and a line break.
+local function written_string(text: string): string
+  local escaped = text:gsub("[%c\\\"]", function(c: string): string
+    return escapes[c] or string.format("\\%03d", c:byte()!)
+  end)
+  return "\"" .. escaped .. "\""
+end
+
 --- Adds the entries for one record, interface, class or enum body under `symbol`: one per member, with a nested type
 --- recursing under its own name.
 type_docs = function(chunk: Ast.Chunk, lines: {string}, symbol: string, decl: Ast.Node, out: mut {Entry}) -- checked: view_as_mut
@@ -615,7 +627,7 @@ type_docs = function(chunk: Ast.Chunk, lines: {string}, symbol: string, decl: As
       local full = symbol .. "." .. value.value
       local n = value.number
       -- A member of an integer enum is a name and the integer it stands for; a value of a string enum is the string.
-      local signature = if n ~= nil then value.value .. " = " .. string.format("%d", n) else string.format("%q", value.value) end
+      local signature = if n ~= nil then value.value .. " = " .. string.format("%d", n) else written_string(value.value) end
       table.insert(out, { symbol = full, source_symbol = full, exported = false, kind = "value",
         signature = signature, text = doc_text(value.doc), line = line })
     end
