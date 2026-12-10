@@ -277,10 +277,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end,
   }
   local complain = bare.complainer("time", to.err)
-  local function refuse(line: string): integer
-    complain(line .. "; " .. Flags.usage(Verb, "cosmic time", { argv[2] or "" }))
-    return bare.refused
-  end
+  local refuser = Flags.refuser(Verb, "cosmic time", complain)
+  local function refuse(line: string): integer return refuser(line, argv[2] or "") end
   local sub = argv[2]
   if sub == nil then return refuse("name now, convert, between or add") end
   local described = subcommands[sub]

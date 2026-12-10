@@ -285,20 +285,14 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local first = argv[2]
   local named = first ~= nil and first:sub(1, 1) ~= "-"
   local command_name = if named and first ~= nil then first else "show" end
-  local usage = "usage: cosmic release " .. tostring(Verb.usage)
+  local refuser = Flags.refuser(Verb, "cosmic release", complain)
   -- `show` is typed by no word: a line naming it is refused as any other unknown word is.
   local described = if named and command_name == "show" then nil else commands[command_name] end
-  if described == nil then
-    complain("no such subcommand: " .. command_name .. "; " .. usage)
-    return bare.refused
-  end
+  if described == nil then return refuser("no such subcommand: " .. command_name) end
   local command: Flags.Command = described
-  if named then
-    usage = Flags.usage(command, "cosmic release " .. command_name)
-  end
   local function refuse(why: string): integer
-    complain((if named then command_name .. ": " else "" end) .. why .. "; " .. usage)
-    return bare.refused
+    if not named then return refuser(why) end
+    return refuser(command_name .. ": " .. why, command_name)
   end
   local function fail(why: string): integer
     complain(why)

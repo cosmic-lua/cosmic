@@ -88,11 +88,6 @@ end
 --- The subcommands, each with the options it takes, as [`cmd.cosmic.help.acme`] describes them.
 local subcommands = Verb.subcommands or {}
 
---- The usage line of the subcommand `sub`, which a refusal ends with; the verb's own where it names none.
-local function usage(sub: string): string
-  return Flags.usage(Verb, "cosmic acme", { sub })
-end
-
 --- Mode 0600: a key file only its owner reads.
 local OWNER_ONLY <const> = 0x180
 --- Mode 0644: a certificate chain anyone reads.
@@ -158,20 +153,18 @@ local standard: verb.Io = {
 --- `cosmic acme key`: writes a new key to the one word, "-" for standard
 --- output.
 local function make_key(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed): integer
+  local refuse = Flags.refuser(Verb, "cosmic acme", complain)
   if #parsed.words ~= 1 then
-    complain(("key takes one file, not %d; %s"):format(#parsed.words, usage("key")))
-    return bare.refused
+    return refuse(("key takes one file, not %d"):format(#parsed.words), "key")
   end
   local file = assert(parsed.words[1])
   if file == "" then
-    complain(bare.empty_file .. "; " .. usage("key"))
-    return bare.refused
+    return refuse(bare.empty_file, "key")
   end
   local bits_word = parsed.values["--bits"]
   local rsa = parsed.set["--rsa"] == true
   if bits_word ~= nil and not rsa then
-    complain("--bits is for --rsa; " .. usage("key"))
-    return bare.refused
+    return refuse("--bits is for --rsa", "key")
   end
   -- The option's choices, which Flags.parse holds it to, are whole numbers.
   local bits = assert(math.tointeger(tonumber(bits_word or "2048")), "--bits takes only its choices")
@@ -188,14 +181,10 @@ local function make_key(to: verb.Io, complain: function(line: string), parsed: F
   return bare.ok
 end
 
---- The key in the file the option `name` names, or nil after a complaint.
+--- The key in the file the option `name` names, which is not empty, or nil after a complaint.
 local function read_key(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed,
                         name: string): Key.Secret?
-  local file = parsed.values[name]
-  if file == nil or file == "" then
-    complain(name .. " names a key file (`cosmic acme key <file>` makes one); " .. usage("issue"))
-    return nil
-  end
+  local file = assert(parsed.values[name])
   local text, why = to.read(file)
   if text == nil then
     complain(if file == "-" then name .. ": " .. why else why end)
@@ -216,10 +205,8 @@ end
 --- `cosmic acme issue`: asks for a certificate for the words, and
 --- prints or writes its chain.
 local function issue(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed): integer
-  local function refuse(line: string): integer
-    complain(line .. "; " .. usage("issue"))
-    return bare.refused
-  end
+  local refuser = Flags.refuser(Verb, "cosmic acme", complain)
+  local function refuse(line: string): integer return refuser(line, "issue") end
   if #parsed.words == 0 then return refuse("issue names the certificate's DNS names") end
   local webroot, hook = parsed.values["--webroot"], parsed.values["--dns-hook"]
   if (webroot == nil) == (hook == nil) then
@@ -260,6 +247,12 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
     if seen[name] ~= true then
       seen[name] = true
       names[#names + 1] = name
+    end
+  end
+  for _, name in ipairs({ "--account", "--key" }) do
+    local file = parsed.values[name]
+    if file == nil or file == "" then
+      return refuse(name .. " names a key file (`cosmic acme key <file>` makes one)")
     end
   end
   local account_key = read_key(to, complain, parsed, "--account")
@@ -344,17 +337,16 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("acme", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic acme", complain)
   local sub = argv[2]
   local described = if sub ~= nil then subcommands[sub] else nil end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name key or issue" else "no subcommand " .. sub end) .. "; " .. usage(sub or ""))
-    return bare.refused
+    return refuse((if sub == nil then "name key or issue" else "no subcommand " .. sub end), sub or "")
   end
   local none: {string:boolean | Flags.Option} = {}
   local got, trouble = Flags.parse(argv, 3, described.spec or none)
   if got == nil then
-    complain(sub .. ": " .. trouble .. "; " .. usage(sub))
-    return bare.refused
+    return refuse(sub .. ": " .. trouble, sub)
   end
   local parsed: Flags.Parsed = got
   if sub == "key" then return make_key(to, complain, parsed) end

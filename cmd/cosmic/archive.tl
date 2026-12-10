@@ -905,41 +905,36 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("archive", to.err)
   local action = argv[2]
-  local usage = Flags.usage(Verb, "cosmic archive", { action or "" })
+  local refuser = Flags.refuser(Verb, "cosmic archive", complain)
+  local function refuse(why: string): integer return refuser(why, action or "") end
   local described = if action ~= nil then subcommands[action] else nil end
   if action == nil or described == nil then
-    complain((if action == nil then "name list, extract or create" else ("no such action: " .. action) end) ..
-        "; " .. usage)
-    return bare.refused
+    return refuse((if action == nil then "name list, extract or create" else ("no such action: " .. action) end) ..
+        "")
   end
   local none: {string:boolean | Flags.Option} = {}
   local parsed, trouble = Flags.parse(argv, 3, described.spec or none)
   if parsed == nil then
-    complain(action .. ": " .. trouble .. "; " .. usage)
-    return bare.refused
+    return refuse(action .. ": " .. trouble)
   end
   local flags: Flags.Parsed = parsed
   local words = flags.words
   local outcome: Outcome
   if action == "list" then
     if #words ~= 1 then
-      complain("give one file, or - for standard input; " .. usage)
-      return bare.refused
+      return refuse("give one file, or - for standard input")
     end
     if words[1] == "" then
-      complain(bare.empty_file .. "; " .. usage)
-      return bare.refused
+      return refuse(bare.empty_file)
     end
     outcome = list(words[1], flags.set["--json"] == true, to)
   elseif action == "extract" then
     local archive_file = words[1]
     if archive_file == nil then
-      complain("give a file, or - for standard input; " .. usage)
-      return bare.refused
+      return refuse("give a file, or - for standard input")
     end
     if archive_file == "" then
-      complain(bare.empty_file .. "; " .. usage)
-      return bare.refused
+      return refuse(bare.empty_file)
     end
     local members: mut {string} = {}
     for slot = 2, #words do
@@ -950,8 +945,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   else
     local output = words[1]
     if #words < 2 or output == nil then
-      complain("give an output file and at least one path; " .. usage)
-      return bare.refused
+      return refuse("give an output file and at least one path")
     end
     local paths: mut {string} = {}
     for slot = 2, #words do

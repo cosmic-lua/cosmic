@@ -48,11 +48,6 @@ end
 --- `qr`'s two commands: `draw`, typed by no word, and `read`.
 local commands = assert(Verb.subcommands, "qr names its commands")
 local spec = assert((assert(commands["draw"], "qr has a draw")).spec, "draw has options")
-local read_command = assert(commands["read"], "qr has a read")
-
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage <const> = Flags.usage(Verb, "cosmic qr")
-local read_usage <const> = Flags.usage(read_command, "cosmic qr read")
 
 local LEVELS <const>: {string: Qr.Level} = { L = "L", M = "M", Q = "Q", H = "H" }
 
@@ -192,11 +187,11 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("qr", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic qr", complain)
   local found, trouble = arguments(argv)
   if found == nil then
     local reading = argv[2] == "read"
-    complain((if reading then "read: " else "" end) .. trouble .. "; " .. (if reading then read_usage else usage end))
-    return bare.refused
+    return refuse((if reading then "read: " else "" end) .. trouble, if reading then "read" else "" end)
   end
   local request: Request = found
   local reading = request.reading
@@ -213,8 +208,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if text == "" then
     -- An empty word is the command line's; an empty standard input is the data's.
     if request.text ~= nil then
-      complain("the text is empty; give the text or pipe it in; " .. usage)
-      return bare.refused
+      return refuse("the text is empty; give the text or pipe it in")
     end
     complain("the text is empty; give the text or pipe it in")
     return bare.undone

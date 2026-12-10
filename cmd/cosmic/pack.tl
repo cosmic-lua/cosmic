@@ -42,8 +42,6 @@ local record pack
   end
 end
 
-local usage <const> = Flags.usage(Verb, "cosmic pack")
-
 local decode, compress = embed.zstd_expand, embed.zstd_frame
 
 --- `n` bytes for a person: 16 KiB, 3.2 MiB.
@@ -297,10 +295,9 @@ end
 --- `cosmic pack`'s command line.
 local function run(argv: {string}): integer
   local started = Clock.monotonic_ns()
-  local function refuse(why: string): integer
-    log:complain("pack: " .. why .. "; " .. usage)
-    return 2
-  end
+  local refuse = Flags.refuser(Verb, "cosmic pack", function(line: string)
+    log:complain("pack: " .. line)
+  end)
   local function fail(why: string): integer
     log:complain("pack: " .. why)
     return 1

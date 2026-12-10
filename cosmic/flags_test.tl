@@ -1500,6 +1500,19 @@ local function test_the_verdicts_say_why_on_err_and_answer_their_codes()
     table.concat(said, "|"))
 end
 
+local function test_a_refuser_ends_why_with_the_usage_line_of_the_named_subcommand()
+  local said: mut {string} = {}
+  local command: Flags.Command = { usage = "<command> ...", subcommands = {
+    count = { usage = "[options] <file>..." } } }
+  local refuse = Flags.refuser(command, "prog", function(line: string) said[#said + 1] = line end)
+  assert(refuse("give one path", "count") == Flags.REFUSED)
+  assert(refuse("no such command", "nope") == Flags.REFUSED)
+  assert(refuse("name a command") == Flags.REFUSED)
+  assert(said[1] == "give one path; usage: prog count [options] <file>...", said[1])
+  assert(said[2] == "no such command; usage: prog <command> ...", said[2])
+  assert(said[3] == "name a command; usage: prog <command> ...", said[3])
+end
+
 --- What `run` wrote to the descriptor `fd` (1 or 2), pointed at a file in
 --- `dir` while it runs.
 local function captured(fd: integer, dir: string, run: function()): string

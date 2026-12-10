@@ -136,14 +136,6 @@ local record Request
   words: mut {string}
 end
 
---- The usage line of the subcommand `command`, or of `rand` where `command` names none.
-local function usage_of(command?: string): string
-  local described = if command ~= nil then subcommands[command] else nil end
-  local help = if command ~= nil and described ~= nil then Flags.help(described, "cosmic rand " .. command)
-    else Flags.help(Verb, "cosmic rand") end
-  return help:match("^[^\n]*") or ""
-end
-
 --- What `argv` asks for, or nil and why it is refused.
 local function arguments(argv: {string}): Request?, string
   local command = argv[2]
@@ -251,12 +243,12 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("rand", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic rand", complain)
   local found, trouble = arguments(argv)
   if found == nil then
     local command = argv[2]
     local named = if command ~= nil and subcommands[command] ~= nil then command .. ": " else "" end
-    complain(named .. trouble .. "; " .. usage_of(command))
-    return bare.refused
+    return refuse(named .. trouble, command or "")
   end
   local request: Request = found
   local draw_entropy = to.entropy or Rand.entropy -- checked: condition_type

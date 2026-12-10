@@ -1906,6 +1906,24 @@ function Flags.verdicts(err: function(line: string)): Flags.Verdicts
   }
 end
 
+--- What refuses a command line of `command`, called as `name`: it says `<why>; <usage line>` on `err`,
+--- and returns [`Flags.REFUSED`]. The words after why name the subcommand whose usage line it ends with,
+--- outermost first, as [`Flags.usage`] takes them; a word that names none stops there.
+---
+---     local refuse = Flags.refuser(command, "prog", Flags.std_io().err)
+---     return refuse("give one path", "count") -- give one path; usage: prog count [options] <file>...
+--- @param command Command The command whose usage line ends each refusal
+--- @param name string The words it is called as; not empty, or a refusal raises
+--- @param err function Where the refusal is said
+--- @return function The refusal: says why and the usage line, and returns 2
+function Flags.refuser(command: Flags.Command, name: string, err: function(line: string)):
+    function(why: string, ...: string): integer
+  return function(why: string, ...: string): integer
+    err(why .. "; " .. Flags.usage(command, name, { ... }))
+    return Flags.REFUSED
+  end
+end
+
 --- How a message names the file `path`: "standard input" for "-", the path as it is otherwise. A command
 --- that writes to `path` names "-" with [`Flags.output_name`].
 function Flags.input_name(path: string): string

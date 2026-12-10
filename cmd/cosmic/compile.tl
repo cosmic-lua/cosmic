@@ -54,9 +54,6 @@ end
 
 local spec = Verb.spec or {}
 
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage <const> = Flags.usage(Verb, "cosmic compile")
-
 --- What a command line asks for.
 local record Request
   files: {string}
@@ -154,10 +151,10 @@ end
 function verb.run(argv: {string}, streams?: verb.Io): integer
   local to = streams or { out = bare.out, err = bare.err }
   local complain = bare.complainer("compile", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic compile", complain)
   local request, trouble = arguments(argv)
   if request == nil then
-    complain(trouble .. "; " .. usage)
-    return bare.refused
+    return refuse(trouble)
   end
 
   local root, root_why = Fs.absolute(request.root or ".")

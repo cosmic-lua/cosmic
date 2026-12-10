@@ -91,10 +91,6 @@ local commands = assert(Verb.subcommands, "hash names its commands")
 local digest_command = assert(commands["digest"], "hash has a digest")
 local check_command = assert(commands["check"], "hash has a check")
 
---- The usage line a refusal of each command ends with: the spec's ([`Flags.usage`]).
-local digest_usage <const> = Flags.usage(Verb, "cosmic hash")
-local check_usage <const> = Flags.usage(check_command, "cosmic hash check")
-
 --- `name` as a sums line writes it, and whether it needed escaping: a
 --- backslash, newline or carriage return becomes `\\`, `\n` or `\r`, as GNU
 --- coreutils writes them, and the line then begins with `\`.
@@ -335,11 +331,12 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("hash", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic hash", complain)
   local request, trouble = arguments(argv)
   if request == nil then
     local checking = argv[2] == "check"
-    complain((if checking then "check: " else "" end) .. trouble .. "; " .. (if checking then check_usage else digest_usage end))
-    return bare.refused
+    if checking then return refuse("check: " .. trouble, "check") end
+    return refuse(trouble)
   end
   local key_file = request.key_file
   if key_file ~= nil then

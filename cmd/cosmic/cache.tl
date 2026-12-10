@@ -18,10 +18,8 @@ local standard: verb.Io = { out = bare.out, err = bare.err }
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("cache", to.err)
-  local function refuse(why: string): integer
-    complain(why .. "; " .. Flags.usage(Verb, "cosmic cache", { argv[2] or "", argv[3] or "" }))
-    return bare.refused
-  end
+  local refuser = Flags.refuser(Verb, "cosmic cache", complain)
+  local function refuse(why: string): integer return refuser(why, argv[2] or "", argv[3] or "") end
   if argv[2] ~= "trim" then return refuse("give the trim operation") end
   local family = argv[3]
   if not (family is maintenance.Family) then return refuse("give compiles or verdicts") end
