@@ -29,9 +29,11 @@
 ---   refused. Replacing an existing path is refused unless `--force` is
 ---   given.
 --- - Only that refusal and a member not in the archive write nothing.
---- - An unsafe entry, or a file past the default size limits (1 GiB a
----   file, 8 GiB in all), stops the extraction. The entries before it
----   stay written, and the refused file itself is not left.
+--- - An unsafe entry, or a file past the size limits, stops the
+---   extraction. The entries before it stay written, and the refused
+---   file itself is not left. `--max-entry-bytes` (1 GiB by default)
+---   caps one file and `--max-bytes` (8 GiB) all of them, each counted
+---   as the bytes are written.
 ---
 --- Creating:
 ---
@@ -68,10 +70,14 @@ local command: Flags.Command = {
     },
     extract = {
       about = "unpack an archive, or the members named",
-      usage = "[-C <dir>] [--force] <file>|- [<member>...]",
+      usage = "[-C <dir>] [--force] [--max-bytes <n>] [--max-entry-bytes <n>] <file>|- [<member>...]",
       spec = {
         ["-C"] = { value = "dir", about = "unpack into dir", default = "." },
         ["--force"] = { about = "replace existing files" },
+        ["--max-bytes"] = { value = "n", about = "stop past n bytes written in all", integer = { min = 0 },
+          default = "8589934592" },
+        ["--max-entry-bytes"] = { value = "n", about = "stop at a file past n bytes", integer = { min = 0 },
+          default = "1073741824" },
       },
     },
     create = {
