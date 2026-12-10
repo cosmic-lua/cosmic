@@ -27,6 +27,18 @@ local function test_check_holds_letters_to_the_canonical_order_only_when_exact()
   assert(not bad and trouble:find("$.grants[0].connect", 1, true) ~= nil, trouble)
 end
 
+local function test_split_grant_takes_the_letters_after_the_last_colon()
+  local cases: {string:{string}} = {
+    ["a"] = { "a", "r" }, ["a:rwc"] = { "a", "rwc" }, ["a:b:r"] = { "a:b", "r" }, ["a:"] = { "a:", "r" },
+    [":r"] = { ":r", "r" }, ["a:1"] = { "a:1", "r" }, ["a:zz"] = { "a", "zz" },
+  }
+  for text, want in pairs(cases) do
+    local given = Sandbox.split_grant(text)
+    local got = given.path .. " " .. given.letters
+    assert(got == table.concat(want, " "), text .. ": " .. got)
+  end
+end
+
 --- A merged policy's loopback addresses come from many grants, so the failure names the address.
 local function test_a_loopback_conflict_of_the_merged_policy_is_named_by_its_path()
   local none, why = Sandbox.union({ grants = { { loopback = "127.0.0.1" } } }, { grants = { { connect = "127.0.0.1:80" } } })

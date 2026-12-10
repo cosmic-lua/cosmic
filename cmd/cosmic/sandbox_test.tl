@@ -95,7 +95,7 @@ local function same(got: {string}?, want: {string})
 end
 
 local function test_each_option_sets_its_field()
-  local ran = run({ "--read", "a", "--run", "b", "--write", "c", "--path", "rwxc:d", "--", "prog" })
+  local ran = run({ "--grant", "a", "--grant", "b:rx", "--grant", "c:rwc", "--grant", "d:rwxc", "--", "prog" })
   assert(ran.code == 0 and ran.err == "", ran.err)
   local policy = assert(ran.opts.policy)
   assert(letters(policy, "a") == "r" and letters(policy, "b") == "rx", letters(policy, "b"))
@@ -103,13 +103,13 @@ local function test_each_option_sets_its_field()
   same(ran.argv, { "prog" })
 
   ran = run({ "--system", "--programs", "--isolate", "file", "--isolate", "proc", "--promise", "fork",
-    "--promise", "nest", "--connect", "github.com:443", "--loopback", "127.0.0.2", "--env", "HOME",
+    "--promise", "nest", "--network", "--connect", "github.com:443", "--loopback", "127.0.0.2", "--env", "HOME",
     "--env", "TERM", "--set-env", "LANG=C", "--set-env", "EMPTY=", "--tmp", "prog" })
   policy = assert(ran.opts.policy)
   same(Sandbox.profiles(policy), { "system", "programs" })
   same(policy.isolate, { "file", "proc" })
   same(Sandbox.calls(policy), { "fork", "nest" })
-  same(Sandbox.connects(policy), { "github.com:443" })
+  same(Sandbox.connects(policy), { "*:*", "github.com:443" })
   same(Sandbox.loopback(policy), { "127.0.0.2" })
   same(Sandbox.env(policy), { "HOME", "TERM" })
   assert(assert(assert(policy.setup).set_env)["LANG"] == "C" and assert(assert(policy.setup).set_env)["EMPTY"] == "" and assert(policy.setup).tmp == true)
@@ -124,8 +124,14 @@ local function test_each_option_sets_its_field()
   assert(ran.opts.env == nil, "the policy's environment alone")
   assert(ran.opts.cwd == nil, "this process's own directory")
 
-  ran = run({ "--cwd", "work", "--read", ".", "prog" })
+  ran = run({ "--cwd", "work", "--grant", ".", "prog" })
   assert(ran.code == 0 and ran.opts.cwd == "work" and letters(assert(ran.opts.policy), ".") == "r", ran.err)
+end
+
+local function test_network_grants_every_host_and_port()
+  local ran = run({ "--network", "prog" })
+  assert(ran.code == 0, ran.err)
+  same(Sandbox.connects(assert(ran.opts.policy)), { "*:*" })
 end
 
 local function test_cwd_is_given_once()
@@ -142,9 +148,11 @@ local function test_a_policy_with_no_option_is_the_empty_one()
 end
 
 local function test_a_value_is_the_next_word_or_follows_an_equals_sign()
-  local ran = run({ "--read=a b", "--set-env=PATH=/x=y", "--timeout=5", "--path=r:c:d", "prog" })
+  local ran = run({ "--grant=a b", "--set-env=PATH=/x=y", "--timeout=5", "--grant=c:d:r", "--cap=e", "prog" })
   local policy = assert(ran.opts.policy)
   assert(letters(policy, "a b") == "r" and letters(policy, "c:d") == "r", "a path may hold a colon")
+  local cap = assert(Sandbox.caps(policy)[1])
+  assert(cap.at_most == "e" and cap.letters == "r", "a cap with no letters holds to r")
   assert(assert(assert(policy.setup).set_env)["PATH"] == "/x=y" and ran.opts.timeout_ns == 5000000000)
 end
 
@@ -157,22 +165,22 @@ local function test_the_program_is_the_first_word_no_option_claims()
     return sandbox.program_slot(argv)
   end
   assert(slot({ "ls", "-l" }) == 2)
-  assert(slot({ "--read", "/a", "--tmp", "ls", "--help" }) == 5)
-  assert(slot({ "--read=/a", "ls" }) == 3)
+  assert(slot({ "--grant", "/a", "--tmp", "ls", "--help" }) == 5)
+  assert(slot({ "--grant=/a", "ls" }) == 3)
   assert(slot({ "--", "--odd-name" }) == 3)
-  assert(slot({ "--read", "--", "ls" }) == 4, "an option's value is the next word")
+  assert(slot({ "--grant", "--", "ls" }) == 4, "an option's value is the next word")
   assert(slot({ "--tmp" }) == nil)
-  assert(slot({ "--read", "/a", "--" }) == nil)
+  assert(slot({ "--grant", "/a", "--" }) == nil)
   assert(slot({}) == nil)
 end
 
 local function test_words_after_the_program_are_the_programs()
-  local ran = run({ "--system", "ls", "--read", "x", "-l", "--", "--tmp" })
-  same(ran.argv, { "ls", "--read", "x", "-l", "--", "--tmp" })
+  local ran = run({ "--system", "ls", "--grant", "x", "-l", "--", "--tmp" })
+  same(ran.argv, { "ls", "--grant", "x", "-l", "--", "--tmp" })
   assert(#Sandbox.paths(assert(ran.opts.policy)) == 0 and (assert(ran.opts.policy).setup or {}).tmp ~= true)
-  ran = run({ "--", "--read", "x" })
-  same(ran.argv, { "--read", "x" })
-  ran = run({ "--read", "a", "--", "prog", "--", "b" })
+  ran = run({ "--", "--grant", "x" })
+  same(ran.argv, { "--grant", "x" })
+  ran = run({ "--grant", "a", "--", "prog", "--", "b" })
   same(ran.argv, { "prog", "--", "b" })
   assert(letters(assert(ran.opts.policy), "a") == "r")
   ran = run({ "prog", "" })
@@ -180,14 +188,14 @@ local function test_words_after_the_program_are_the_programs()
 end
 
 local function test_a_line_without_a_program_or_with_an_unknown_option_is_refused()
-  for _, words in ipairs({ {}, { "--tmp" }, { "--read", "a" }, { "--read", "a", "--" }, { "--" } }) do -- checked: literal_needs_type
+  for _, words in ipairs({ {}, { "--tmp" }, { "--grant", "a" }, { "--grant", "a", "--" }, { "--" } }) do -- checked: literal_needs_type
     assert(refused(words).err:find("give a program", 1, true))
   end
   assert(refused({ "--no-such", "ls" }).err:find("--no-such", 1, true))
   assert(refused({ "-x", "ls" }).err:find("-x", 1, true))
-  assert(refused({ "--read" }).err:find("--read needs a value", 1, true))
+  assert(refused({ "--grant" }).err:find("--grant needs a value", 1, true))
   assert(refused({ "--tmp=1", "ls" }).err:find("--tmp takes no value", 1, true))
-  assert(refused({ "--read", "--tmp", "ls" }).err:find("--read needs a value", 1, true))
+  assert(refused({ "--grant", "--tmp", "ls" }).err:find("--grant needs a value", 1, true))
 end
 
 local function test_user_names_the_user_and_group_by_number()
@@ -222,16 +230,14 @@ local function test_a_number_is_a_whole_one_in_range()
   end
 end
 
-local function test_a_path_names_its_letters_and_the_decoder_judges_them()
-  local ran = refused({ "--path", "xr:.", "prog" })
+local function test_a_grant_names_its_letters_and_the_decoder_judges_them()
+  local ran = refused({ "--grant", ".:xr", "prog" })
   assert(ran.err:find("rwxcu", 1, true) and ran.err:find("$.grants[0].letters", 1, true), ran.err)
   assert(not ran.err:find("sandbox: sandbox:", 1, true), ran.err)
-  assert(refused({ "--path", "z:.", "prog" }).err:find("letters", 1, true))
-  assert(refused({ "--path", ":.", "prog" }).err:find("letters", 1, true))
-  assert(refused({ "--path", "rw", "prog" }).err:find("LETTERS:PATH", 1, true))
-  assert(refused({ "--path", "r:", "prog" }).err:find("LETTERS:PATH", 1, true))
-  assert(refused({ "--read", "", "prog" }).err:find("$.grants[0].path", 1, true))
-  assert(refused({ "--read", "../x", "prog" }).err:find("..", 1, true))
+  assert(refused({ "--grant", ".:z", "prog" }).err:find("letters", 1, true))
+  assert(refused({ "--cap", ".git:rw", "prog" }).err:find("$.grants[0]", 1, true))
+  assert(refused({ "--grant", "", "prog" }).err:find("$.grants[0].path", 1, true))
+  assert(refused({ "--grant", "../x", "prog" }).err:find("..", 1, true))
 end
 
 local function test_the_other_values_are_the_decoders_too()
@@ -431,8 +437,8 @@ local POLICY <const> = Shape.record_of("cosmic.sandbox.Policy")
 --- the test reads back. A field added to the record fails the test below
 --- until it has a flag and a line here.
 local samples <const>: {string:{string}} = {
-  profile = { "--system" }, grants = { "--read", "x" }, isolate = { "--isolate", "proc" },
-  loopback = { "--loopback", "127.0.0.2" }, at_most = { "--cap", "r:.git" }, env = { "--env", "X" },
+  profile = { "--system" }, grants = { "--grant", "x" }, isolate = { "--isolate", "proc" },
+  loopback = { "--loopback", "127.0.0.2" }, at_most = { "--cap", ".git" }, env = { "--env", "X" },
   set_env = { "--set-env", "X=1" }, tmp = { "--tmp" },
   open_files = { "--open-files", "5" }, file_bytes = { "--file-bytes", "5" },
   cpu_seconds = { "--cpu-seconds", "5" }, processes = { "--processes", "5" },
@@ -452,7 +458,7 @@ local exempt <const>: {string:string} = {
 --- test_each_option_sets_its_field).
 local others <const>: {string:boolean} = {
   ["--fd"] = true, ["--timeout"] = true, ["--cwd"] = true,
-  ["--run"] = true, ["--write"] = true, ["--path"] = true,
+  ["--network"] = true,
   ["--programs"] = true, ["--promise"] = true, ["--connect"] = true, ["--explain"] = true,
   ["--database"] = true, ["--modules"] = true, ["--closure"] = true,
 }
@@ -514,7 +520,7 @@ end
 --- each, and starts nothing; a start that would be refused exits 125.
 local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
   local own = assert(Proc.executable())
-  local ran = run({ "--explain", "--read", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
+  local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
   if ran.code ~= 0 and assert(sys.uname()).sysname == "Darwin" then
     assert(ran.err:find("Seatbelt", 1, true) ~= nil, ran.err)
     return
