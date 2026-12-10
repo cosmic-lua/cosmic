@@ -816,3 +816,73 @@ local function bench_add_and_commit(b: Bench.B)
     assert(repo:commit({ message = "edit", author = WHO, committer = WHO }))
   end
 end
+
+--- Benches over a packed history: 1100 commits on the scratch
+--- repository's 3, each changing one of 50 files, kept as one pack (no
+--- loose objects) in a fresh store. The pack is made once per process
+--- and history length, and each batch keeps it in its own directory. A
+--- plain `cosmic test` calls each bench once (`b.n` 1), and then a
+--- history of 60 commits stands in, so the suite does not pay for 1100.
+local HISTORY <const> = 1100
+
+--- The pack of a history and its tip.
+local record History
+  pack: string
+  tip: string
+end
+local histories: mut {integer: History} = {}
+
+--- How many commits a bench's history has: the whole for a timed run.
+local function history_length(b: Bench.B): integer
+  return if b.n == 1 then 60 else HISTORY end
+end
+
+--- A repository at `dir`/packed whose main is the tip of a packed history
+--- of `commits` commits, its objects in the one pack; and the tip.
+local function packed_history(dir: string, commits: integer): (Git.Repo, string)
+  local made = histories[commits]
+  if made == nil then
+    assert(Fs.mkdirs(dir .. "/source"))
+    local root = scratch(dir .. "/source")
+    local repo = assert(Git.open(root))
+    for i = 1, commits do
+      local path = "f" .. tostring(i % 50) .. ".txt"
+      put(root, path, "edit " .. tostring(i) .. "\n" .. string.rep("same line\n", 20))
+      assert(repo:add({ path }))
+      assert(repo:commit({ message = "edit " .. tostring(i), author = WHO, committer = WHO }))
+    end
+    local tip, why = repo:head()
+    assert(tip is string, tostring(why))
+    made = { pack = (assert(repo:pack({ tip }, {}))), tip = tip }
+    histories[commits] = made
+  end
+  local root = dir .. "/packed"
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/refs/heads/main", made.tip .. "\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n"))
+  local repo = assert(Git.open(root))
+  assert(repo:index_pack(made.pack))
+  return repo, made.tip
+end
+
+local function bench_log_packed_history(b: Bench.B)
+  local commits = history_length(b)
+  local repo = packed_history(b.dir, commits)
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(repo:log({})) > commits)
+  end
+end
+
+--- HEAD~1000 of the whole history; most of the short one.
+local function bench_rev_deep_in_packed_history(b: Bench.B)
+  local commits = history_length(b)
+  local repo = packed_history(b.dir, commits)
+  local back = "HEAD~" .. tostring(commits * 10 // 11)
+  b.reset()
+  for _ = 1, b.n do
+    assert(repo:rev(back))
+  end
+end
