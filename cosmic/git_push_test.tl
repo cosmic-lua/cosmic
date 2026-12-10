@@ -383,6 +383,38 @@ local function test_remote_url_prefers_pushurl(tmp: string)
   assert(repo:remote_url("up") == nil and repo:remote_url("none") == nil)
 end
 
+--- `insteadOf` rewrites a remote's URL by the longest prefix that starts
+--- it, for fetch and push; `pushInsteadOf` rewrites the url for a push
+--- alone, and not an explicit pushurl, as git does.
+local function test_remote_urls_follow_instead_of(tmp: string)
+  local root = scratch(tmp)
+  local config = assert(Fs.read(root .. "/.git/config"))
+  assert(Fs.write(root .. "/.git/config", config ..
+      "[url \"https://github.com/\"]\n\tinsteadOf = gh:\n\tinsteadOf = git@github.com:\n" ..
+      "[url \"https://mirror.test/whilp/\"]\n\tinsteadOf = gh:whilp/\n" ..
+      "[url \"https://push.test/\"]\n\tpushInsteadOf = https://mirror.test/\n" ..
+      "[remote \"origin\"]\n\turl = git@github.com:owner/r.git\n" ..
+      "[remote \"mine\"]\n\turl = gh:whilp/r.git\n" ..
+      "[remote \"other\"]\n\turl = gh:whilp/r.git\n\tpushurl = gh:a/r.git\n" ..
+      "[remote \"plain\"]\n\turl = https://plain.test/r.git\n" ..
+      "[remote \"mirrored\"]\n\turl = https://mirror.test/x.git\n" ..
+      "[remote \"two\"]\n\turl = https://first.test/r.git\n\turl = https://second.test/r.git\n"))
+  local repo = assert(Git.open(root))
+  local function both(name: string, fetch: string, pushes: string)
+    assert(repo:fetch_url(name) == fetch, name .. " fetches from " .. tostring(repo:fetch_url(name)))
+    assert(repo:remote_url(name) == pushes, name .. " pushes to " .. tostring(repo:remote_url(name)))
+  end
+  both("origin", "https://github.com/owner/r.git", "https://github.com/owner/r.git")
+  -- The longer prefix wins; pushInsteadOf matches the url as written.
+  both("mine", "https://mirror.test/whilp/r.git", "https://mirror.test/whilp/r.git")
+  both("other", "https://mirror.test/whilp/r.git", "https://github.com/a/r.git")
+  both("plain", "https://plain.test/r.git", "https://plain.test/r.git")
+  both("mirrored", "https://mirror.test/x.git", "https://push.test/x.git")
+  -- The first url is the one fetched from and pushed to.
+  both("two", "https://first.test/r.git", "https://first.test/r.git")
+  assert(repo:fetch_url("none") == nil)
+end
+
 --- The remote's refs come from the first request alone, and the refusals are push's own.
 local function test_remote_refs_reads_the_advertisement(tmp: string)
   assert(Fs.mkdirs(tmp))

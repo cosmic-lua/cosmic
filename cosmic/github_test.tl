@@ -16,6 +16,28 @@ local fake = GithubFixture.fake
 
 local REPO <const> = "https://github.com/whilp/scratch"
 
+--- An SSH remote of github.com reads as its HTTPS URL; an Enterprise
+--- host is read only where the caller names it, with its own API root.
+local function test_repository_reads_ssh_and_enterprise_remotes()
+  for _, url in ipairs({ "git@github.com:whilp/scratch.git", "ssh://git@github.com/whilp/scratch", "git@GitHub.com:whilp/scratch" }) do
+    local repo, why = Github.repository(url)
+    assert(repo ~= nil, tostring(why))
+    assert(repo.owner == "whilp" and repo.name == "scratch" and repo.url == REPO .. ".git" and repo.host == "github.com" and
+        repo.api == "https://api.github.com", url)
+  end
+  local _, why = Github.repository("https://git.example.com/a/b")
+  assert(tostring(why):find("not a github.com repository URL", 1, true) ~= nil, tostring(why))
+  for _, url in ipairs({ "https://git.example.com/a/b.git", "git@Git.Example.com:a/b.git" }) do
+    local repo, ewhy = Github.repository(url, { "git.example.com" })
+    assert(repo ~= nil, tostring(ewhy))
+    assert(repo.url == "https://git.example.com/a/b.git" and repo.api == "https://git.example.com/api/v3", url)
+  end
+  local _, token = Github.repository("https://gitlab.com/a/b?access_token=SECRET")
+  assert(tostring(token):find("SECRET", 1, true) == nil, tostring(token))
+  local _, other = Github.repository("https://gitlab.com/a/b", { "git.example.com" })
+  assert(tostring(other):find("not a GitHub repository URL", 1, true) ~= nil, tostring(other))
+end
+
 --- An App key, made once: RSA, as GitHub makes them.
 local KEY <const> = Key.generate("rsa")
 
@@ -31,7 +53,8 @@ local function test_repository_reads_github_urls()
     local repo, why = Github.repository(url)
     assert(repo == nil and tostring(why):find("not a github.com repository URL", 1, true) ~= nil, url)
   end
-  for _, url in ipairs({ "https://x-access-token:SECRET@github.com/a/b", "https://x:SE/CRET@github.com/a/b" }) do
+  for _, url in ipairs({ "https://x-access-token:SECRET@github.com/a/b", "https://x:SE/CRET@github.com/a/b",
+      "ssh://me:SECRET@github.com/a/b", "git@x:SE@github.com:a/b" }) do
     local _, why = Github.repository(url)
     assert(tostring(why):find("credentials", 1, true) ~= nil and tostring(why):find("SE", 1, true) == nil,
       tostring(why))
