@@ -1,4 +1,4 @@
--- Text cut into lines, lists sorted by their bytes, and base64 decoded, as the core
+-- Text cut into lines, lists sorted by their bytes, and hex and base64 coded, as the core
 -- provides them for [`cosmic.shell`] and [`cosmic.codec`].
 --- @kind binding
 
@@ -18,6 +18,12 @@ local record text
   -- standard one, with `=` padding to a multiple of four characters where
   -- `padded`. No line breaks.
   base64: function(bytes: string, url: boolean, padded: boolean): string
+  -- `bytes` as lowercase hexadecimal, two digits per byte.
+  hex: function(bytes: string): string
+  -- The bytes hexadecimal `text` spells, reading either case. Else nil and
+  -- the 1-based place of the first byte that is not a hex digit, or 0
+  -- where `text` has an odd length.
+  unhex: function(text: string): string?, integer
   -- Why [`unbase64`] refused a text: a length not a multiple of 4, one
   -- character over (unpadded), `=` out of place, a byte outside the
   -- alphabet, or nonzero bits in the last character.

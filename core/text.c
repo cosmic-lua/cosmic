@@ -340,12 +340,94 @@ static int text_base64 (lua_State *L) {
   return 1;
 }
 
+/* Every byte's two lowercase hex digits, in byte order, and every byte's
+ * value as a hex digit (either case) or -1. Both are constant, not built at
+ * open: the checked core's coverage map wants every block of
+ * cosmic_open_text to keep a line of its own, and a lookup per byte runs
+ * well past a branch per digit on digits in random order. */
+static const char hex_pairs[513] =
+  "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+  "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+  "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+  "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
+  "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+  "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+  "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+static const int8_t hex_values[256] = {
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1,
+  -1, 10, 11, 12, 13, 14, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, 10, 11, 12, 13, 14, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+};
+
+/* `hex(bytes)`: `bytes` as lowercase hexadecimal, two digits per byte. */
+static int text_hex (lua_State *L) {
+  size_t len = 0;
+  const unsigned char *in = (const unsigned char *)luaL_checklstring(L, 1, &len);
+  if (len > (SIZE_MAX - 1) / 2) return luaL_error(L, "hex: %I bytes are too many to encode", (lua_Integer)len);
+  luaL_Buffer b;
+  char *out = luaL_buffinitsize(L, &b, len * 2);
+  for (size_t i = 0; i < len; i++) memcpy(out + 2 * i, hex_pairs + 2 * in[i], 2);
+  luaL_pushresultsize(&b, len * 2);
+  return 1;
+}
+
+/* Where [`text_unhex`] refused a text: nil and the 1-based place of the
+ * first byte that is not a hex digit, or 0 for an odd length. */
+static int hex_refuse (lua_State *L, size_t at) {
+  lua_pushnil(L);
+  lua_pushinteger(L, (lua_Integer)at);
+  return 2;
+}
+
+/* `unhex(text)`: the bytes hexadecimal `text` spells, reading either case,
+ * or nil and the 1-based position of the first byte that is not a hex
+ * digit, or nil and 0 for text of odd length. */
+static int text_unhex (lua_State *L) {
+  size_t len = 0;
+  const unsigned char *in = (const unsigned char *)luaL_checklstring(L, 1, &len);
+  if (len % 2 != 0) return hex_refuse(L, 0);
+  luaL_Buffer b;
+  unsigned char *out = (unsigned char *)luaL_buffinitsize(L, &b, len / 2);
+  /* A bad digit is -1, so OR-ing every pair's values marks any bad pair
+   * with the sign bit; the place is looked for only then. */
+  int bad = 0;
+  for (size_t i = 0; i < len; i += 2) {
+    int hi = hex_values[in[i]];
+    int lo = hex_values[in[i + 1]];
+    bad |= hi | lo;
+    out[i / 2] = (unsigned char)(((unsigned)hi << 4) | (unsigned)lo);
+  }
+  if (bad < 0) {
+    size_t at = 0;
+    while (hex_values[in[at]] >= 0) at++;
+    return hex_refuse(L, at + 1);
+  }
+  luaL_pushresultsize(&b, len / 2);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
+  {"hex", text_hex},
   {"lines", text_lines},
   {"newlines", text_newlines},
   {"sort", text_sort},
   {"unbase64", text_unbase64},
+  {"unhex", text_unhex},
   {NULL, NULL},
 };
 
