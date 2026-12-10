@@ -33,7 +33,7 @@ local function test_a_module_of_the_tree_outside_the_closure_is_refused()
 end
 
 --- A module the worker loaded for itself is no way around it:
---- [`cmd.cosmic.dispatch`], the program's entry, which starts the worker and
+--- [`cmd/cosmic/dispatch.tl`], the program's entry, which starts the worker and
 --- which no test's closure holds.
 local function test_a_module_the_worker_loaded_is_refused_too()
   local ok, why = pcall(dynamic_require, "cmd.cosmic", "dispatch")

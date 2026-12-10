@@ -1,5 +1,5 @@
 --- What `-e` loads and runs: the child most tests start is this program running a chunk, so every module
---- [`cmd.cosmic.dispatch`] requires ahead of it is paid by each of them, and a chunk is checked Teal, refused as a file is.
+--- [`cmd/cosmic/dispatch.tl`] requires ahead of it is paid by each of them, and a chunk is checked Teal, refused as a file is.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -26,7 +26,7 @@ test_child.register("loaded", function(_args: {string}): integer
   return 0
 end)
 
---- The modules of the verbs ([`cmd.cosmic.verb_list`]) and what only they read: `-e` loads the checker it
+--- The modules of the verbs ([`cmd/cosmic/verb_list.tl`]) and what only they read: `-e` loads the checker it
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
   "build.test", "cmd.cosmic.test", "build.fix", "cmd.cosmic.fix", "build.lsp", "build.embed", "cmd.cosmic.build", "cmd.cosmic.db", "cmd.cosmic.lsp", "cmd.cosmic.sql",

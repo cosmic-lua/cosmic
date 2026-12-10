@@ -14,7 +14,7 @@ local symbols = require("cosmic.internal.symbols")
 local support = require("build.test_support_fixture")
 local help_source = require("build.help_source")
 
--- The verbs these fixtures name, as [`cmd.cosmic.dispatch`] provides the tool's: no test of build/ loads it.
+-- The verbs these fixtures name, as [`cmd/cosmic/dispatch.tl`] provides the tool's: no test of build/ loads it.
 help_source.provide_verbs(function(): help_source.Verbs
   local names <const> = { "archive", "codec", "docs", "hash", "json", "rand", "sandbox", "sql", "test", "time" }
   local commands: mut {Doc.Command} = {}
@@ -631,7 +631,7 @@ end
 
 --- A bare name that is a module and a verb finds the module, and the
 --- verb is a see-also line after it: `docs test` shows [`cosmic.test`], then
---- points to [`cmd.cosmic.help.test`].
+--- points to [`cmd/cosmic/help/test.tl`].
 local function test_a_short_module_name_leads_and_its_verb_is_a_see_also(dir: string)
   local db = built(dir, {
     ["cosmic/test.tl"] = source(
