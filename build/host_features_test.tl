@@ -157,10 +157,8 @@ local function test_a_macos_host_is_named_by_its_system_version(tmp: string)
   assert(darwin[2] == "/System/Library/CoreServices/SystemVersion.plist", darwin[2])
   assert(darwin[3] == "", "a version beside the system's")
   local plist = tmp .. "/SystemVersion.plist"
-  local system: mut {string} = {}
-  for _, path in ipairs(darwin) do
-    system[#system + 1] = path == darwin[2] and plist or path -- checked: and_ternary
-  end
+  -- No cryptex: the host's own, on a Mac, is no part of what this test holds.
+  local system: mut {string} = { plist, plist, "", tmp .. "/no-cryptex" }
   local sources: declared_key.HostSources = {
     packages = {}, system = system, cpu_features = {}, machine = "arm64", sysname = "Darwin",
     status = tmp .. "/status", own_proc = false, host_id = "macos-15", uid = 501,
@@ -185,6 +183,7 @@ local record Vector
   machine: string
   cpuinfo: string?
   osrelease: string?
+  cryptex: string?
   version: string?
   sysctl: {string:string}?
   kernel: string
@@ -224,6 +223,9 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
     if osrelease ~= nil then assert(Fs.write(release, osrelease)) end
     local vector_version = vector.version
     if vector_version ~= nil then assert(Fs.write(version, vector_version)) end
+    local cryptex = tmp .. "/cryptex-" .. tostring(i)
+    local vector_cryptex = vector.cryptex
+    if vector_cryptex ~= nil then assert(Fs.write(cryptex, vector_cryptex)) end
     local features: mut {string} = {}
     if vector.sysname == "Darwin" then
       for name, answer in pairs(vector.sysctl or {}) do -- checked: literal_needs_type
@@ -244,7 +246,7 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
       end
     end
     local sources: declared_key.HostSources = {
-      system = { "", release, if vector.sysname == "Darwin" then "" else version end },
+      system = if vector.sysname == "Darwin" then { "", release, "", cryptex } else { "", release, version } end,
       cpu_features = features, machine = vector.machine, sysname = vector.sysname,
     }
     local named = declared_key.host_kernel(sources)

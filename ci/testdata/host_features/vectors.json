@@ -307,6 +307,23 @@
  },
  {
   "cpuinfo": null,
+  "cryptex": "<key>ProductVersionExtra</key><string>(a)</string>\n",
+  "kernel": "926027966a902ce0",
+  "kept": "aes asimd crc32 pmull",
+  "machine": "arm64",
+  "name": "darwin-cryptex",
+  "osrelease": "<key>ProductBuildVersion</key><string>24G84</string>\n",
+  "sysctl": {
+   "hw.optional.AdvSIMD": "1",
+   "hw.optional.arm.FEAT_AES": "1",
+   "hw.optional.arm.FEAT_PMULL": "1",
+   "hw.optional.armv8_crc32": "1"
+  },
+  "sysname": "Darwin",
+  "version": null
+ },
+ {
+  "cpuinfo": null,
   "kernel": "02bdd768a50cb64e",
   "kept": "",
   "machine": "arm64",
