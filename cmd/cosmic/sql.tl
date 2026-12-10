@@ -1073,10 +1073,8 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
     if times > 1 then
       return refuse("give --to once")
     end
-    local make = writers[format]
-    if make == nil then
-      return refuse("--to writes csv or ndjson, not " .. format .. "; without it the rows are TSV")
-    end
+    -- Flags.parse held --to to its choices, the writers' names.
+    local make = assert(writers[format])
     if #parsed.words == 0 then
       return refuse("--to writes a statement's rows: give one")
     end

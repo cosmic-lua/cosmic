@@ -791,7 +791,7 @@ local function test_to_refuses_what_it_cannot_write()
     assert(written.summary == "", written.summary)
   end
   local code, written = run(dir, { "--from", "-", "--as", "csv", "--to", "xml", "SELECT 1" }, "a\n1\n")
-  assert(code == 2 and support.nth(written.err, 1):find("--to writes csv or ndjson, not xml; without it the rows are TSV; ", 1, true) ~= nil,
+  assert(code == 2 and support.nth(written.err, 1):find("--to takes csv or ndjson, not xml; usage: ", 1, true) ~= nil,
     written.err[1])
   code, written = run(dir, { "--from", "-", "--as", "csv", "--to", "csv" }, "a\n1\n")
   assert(code == 2 and support.nth(written.err, 1):find("--to writes a statement's rows", 1, true) ~= nil, written.err[1])

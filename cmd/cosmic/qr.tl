@@ -67,14 +67,6 @@ local record Request
   mut reading?: string
 end
 
---- `word` as a whole number from `lo` to `hi`, or nil.
-local function whole(word: string, lo: integer, hi: integer): integer?
-  if not word:match("^%d+$") then return nil end
-  local n = math.tointeger(tonumber(word))
-  if n == nil or n < lo or n > hi then return nil end
-  return n
-end
-
 --- What `argv` asks for, or nil and why it is refused.
 local function arguments(argv: {string}): Request?, string
   if argv[2] == "read" then
@@ -90,37 +82,16 @@ local function arguments(argv: {string}): Request?, string
   end
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then return nil, trouble end
-  local request: Request = { level = "M", max_version = 40, quiet = 4, invert = parsed.set["--invert"] == true,
-    ascii = parsed.set["--ascii"] == true, color = parsed.set["--color"] == true, scale = 8,
+  -- The spec's choices, bounds and defaults hold these: Flags.parse refused any other value.
+  local request: Request = { level = assert(LEVELS[assert(parsed.values["--level"])]),
+    max_version = assert(parsed.integers["--max-version"]), quiet = assert(parsed.integers["--border"]),
+    invert = parsed.set["--invert"] == true, ascii = parsed.set["--ascii"] == true,
+    color = parsed.set["--color"] == true, scale = assert(parsed.integers["--scale"]),
     svg = parsed.values["--svg"], title = parsed.values["--title"] }
-  local level = parsed.values["--level"]
-  if level ~= nil then
-    local named = LEVELS[level:upper()]
-    if named == nil then return nil, "--level is L, M, Q or H, not " .. level end
-    request.level = named
-  end
-  local bounds: {{string | integer}} = { { "--max-version", 1, 40 }, { "--border", 0, 16 }, { "--scale", 1, 1000 } }
-  for _, bound in ipairs(bounds) do
-    local name, lo, hi = bound[1], bound[2], bound[3]
-    assert(name is string and lo is integer and hi is integer)
-    local given = parsed.values[name]
-    if given ~= nil then
-      local n = whole(given, lo, hi)
-      if n == nil then
-        return nil, ("%s needs a whole number from %d to %d, not %s"):format(name, lo, hi, given)
-      end
-      if name == "--max-version" then
-        request.max_version = n
-      elseif name == "--border" then
-        request.quiet = n
-      else
-        request.scale = n
-      end
-    end
-  end
   if request.svg == nil then
+    -- `all` holds what the line gave; `values` holds --scale's default too.
     for _, name in ipairs({ "--scale", "--title" }) do
-      if parsed.values[name] ~= nil then return nil, name .. " is for --svg" end
+      if parsed.all[name] ~= nil then return nil, name .. " is for --svg" end
     end
   else
     for _, name in ipairs({ "--invert", "--ascii", "--color" }) do

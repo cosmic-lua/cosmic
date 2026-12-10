@@ -621,7 +621,7 @@ local function arguments(argv: {string}): Request?, string
     return nil, ("no such encoding: %s; there are %s"):format(words[1], table.concat(names, ", "))
   end
   local request: Request = {
-    name = name, decode = parsed.set["-d"] == true or parsed.set["--decode"] == true,
+    name = name, decode = parsed.set["--decode"] == true,
     wrap = 0, lenient = parsed.set["--lenient"] == true,
   }
   if #words > 2 then
@@ -631,16 +631,12 @@ local function arguments(argv: {string}): Request?, string
   local file = request.file
   if file == "" then return nil, bare.empty_file end
   if file == "-" then request.file = nil end
-  local wrap = parsed.values["--wrap"]
+  local wrap = parsed.integers["--wrap"]
   if wrap ~= nil then
-    local n = math.tointeger(tonumber(wrap))
-    if n == nil or n < 1 then
-      return nil, "--wrap needs a whole number of columns, at least 1, not " .. wrap
-    end
     if request.decode then
       return nil, "--wrap shapes what is written by an encoding, which -d does not do"
     end
-    request.wrap = n
+    request.wrap = wrap
   end
   if request.lenient then
     if not request.decode then return nil, "--lenient is for -d" end

@@ -28,9 +28,8 @@ local command: Flags.Command = {
     { line = "base64 -d notes.b64", about = "decode it" },
   },
   spec = {
-    ["-d"] = { about = "decode text to bytes, ignoring whitespace" },
-    ["--decode"] = { about = "decode text to bytes, ignoring whitespace" },
-    ["--wrap"] = { value = "n", about = "wrap encoded text at n columns; no wrapping by default" },
+    ["--decode"] = { about = "decode text to bytes, ignoring whitespace", aliases = { "-d" } },
+    ["--wrap"] = { value = "n", about = "wrap encoded text at n columns; no wrapping by default", integer = { min = 1 } },
     ["--lenient"] = { about = "with -d, accept missing base64 padding, or base64url padding" },
   },
 }

@@ -121,8 +121,8 @@ local command: Flags.Command = {
         "environment says (cosmic docs cosmic.fuzz)" },
     ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: the batches timed of " ..
         "each bench (default 5)" },
-    ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, about = "with --bench: the least " ..
-        "length of one batch; its n doubles until a batch takes it (default 50)" },
+    ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
+        "the least length of one batch; its n doubles until a batch takes it" },
     ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table" },
     ["--against"] = { value = "binary", about = "with --bench: time each bench on this old cosmic and on this " ..
         "one, alternating, each running its own copy of the chosen test files outside the checkout, and say of " ..
@@ -145,7 +145,8 @@ local command: Flags.Command = {
         "parameter, return value and record field write against its type's kind, run every " ..
         "test, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
-    ["--jobs"] = { value = "n", about = "run n tests at once; by default one for each processor and one more" },
+    ["--jobs"] = { value = "n", integer = { min = 1 }, about = "run n tests at once; by default one for each " ..
+        "processor and one more" },
     ["--min"] = { value = "pct", about = "fail the run, as a failing test does (status 1), when the " ..
         "tree's line coverage, C included, is under pct percent; a run on standing verdicts " ..
         "has the lines they hit; needs a whole run (no selector, no --shard)" },

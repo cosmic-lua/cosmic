@@ -97,7 +97,7 @@ local function arguments(argv: {string}): verb.Request?, string
   if #modes > 1 then
     return nil, "name one of " .. table.concat(modes, " and ") .. ", not both"
   end
-  local raw = parsed.set["-r"] == true or parsed.set["--raw"] == true
+  local raw = parsed.set["--raw"] == true
   local compact = parsed.set["--compact"] == true
   local lines = parsed.set["--lines"] == true
   if lines and #modes == 1 and modes[1] ~= "--exists" then
