@@ -202,10 +202,11 @@ local acquires: {string: integer} = {
   sqlite3_open = 2, sqlite3_open_v2 = 2,
 }
 
---- `fcntl`'s commands that hand back a new descriptor, by their values in
---- the Linux compile the check reads (the dump holds a macro's value, not
---- its name): F_DUPFD and F_DUPFD_CLOEXEC, which sys.dup calls.
-local fcntl_duplicates: {integer: boolean} = { [0] = true, [1030] = true }
+--- `fcntl`'s commands that hand back a new descriptor, by their values
+--- (the dump holds a macro's value, not its name): F_DUPFD, and
+--- F_DUPFD_CLOEXEC, which sys.dup calls, as Linux (1030) and macOS (67)
+--- number it; neither system has the other's as a command.
+local fcntl_duplicates: {integer: boolean} = { [0] = true, [1030] = true, [67] = true }
 
 --- The calls that take nothing when they fail, telling it by an answer
 --- other than 0: SQLite leaves a statement it could not prepare NULL, and
@@ -324,7 +325,8 @@ local function referenced(node: Node): string?
 end
 
 --- The local array an element of which `node` names (`ends[0]`), or nil:
---- closing an end of a pipe releases the pair.
+--- closing an end of a pipe releases the pair, and nothing else an
+--- element is handed releases its array.
 local function subscripted(node: Node): string?
   local bare = tree.bare(node)
   if bare.kind ~= "ArraySubscriptExpr" then return nil end
@@ -706,7 +708,10 @@ local function expression(ctx: Context, node: Node, state: State)
       local always_released = name ~= nil and releases[name] == true
       if always_released or released_at ~= nil then
         for i, argument in ipairs(arguments(n)) do
-          local id = referenced(argument) or subscripted(argument)
+          local id = referenced(argument)
+          local array = if id == nil then subscripted(argument) else nil end
+          local pair = if array ~= nil then state.held[array] else nil end
+          if pair ~= nil and (pair.from == "pipe" or pair.from == "pipe2") then id = array end
           if id ~= nil and (always_released or (released_at ~= nil and released_at[i] == true)) then
             state.held[id] = nil
           end
@@ -807,8 +812,9 @@ local function tested(cond: Node, state: State): Absent
   local op = bare.text:match("'([^']*)'$")
   -- A failed status says what the call that returned it never took.
   if op == "!=" or op == "==" then
-    for _, side in ipairs({ left, right }) do
+    for i, side in ipairs({ left, right }) do
       local b = tree.bare(side)
+      local other = if i == 1 then right else left end
       local absent: string? = nil
       if b.kind == "CallExpr" then
         local name = tree.callee(b)
@@ -821,7 +827,9 @@ local function tested(cond: Node, state: State): Absent
         local id = referenced(b)
         if id ~= nil then absent = state.status[id] end
       end
-      if absent ~= nil then
+      -- Only against 0, SQLITE_OK's value and a pipe's success: `pipe(ends)
+      -- == -1` is a failure where it holds, which this does not read.
+      if absent ~= nil and constant(other) == 0 then
         if op == "!=" then return { yes = absent } end
         return { no = absent }
       end
