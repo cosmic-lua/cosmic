@@ -72,8 +72,12 @@ local function test_escapes_find_each_byte_at_every_place_of_a_long_text()
           tostring(c!:byte()) .. " at " .. tostring(at))
       local twice = before .. c! .. "b" .. c! .. after
       assert(Html.raw_attr(Html.escape_attr(twice)) == before .. attr! .. "b" .. attr! .. after, "two at " .. tostring(at))
+      assert(Html.raw(Html.escape(twice)) == before .. text! .. "b" .. text! .. after, "two in text at " .. tostring(at))
     end
   end
+  -- A long text of bytes either side of what is changed (space, `~`, `=`, `?`) comes back as it was.
+  local plain = (" ~=?/;%@!#$()*+,-.:[]^_{|}\x80\xff"):rep(4)
+  assert(#plain > 64 and Html.raw(Html.escape(plain)) == plain and Html.raw_attr(Html.escape_attr(plain)) == plain)
 end
 
 --- The references `escape_attr` writes for an ASCII byte: the five of
