@@ -176,6 +176,13 @@ local record Git
     sent?: mut {string}
   end
 
+  --- Which tags [`Repo.fetch`] brings: see [`FetchOptions.tags`].
+  enum FetchTags
+    "follow"
+    "all"
+    "none"
+  end
+
   record FetchOptions
     --- Sent with each request, as `Authorization`: none for a public repository.
     headers?: {string:string}
@@ -190,6 +197,22 @@ local record Git
     --- Bounds, lower than the defaults, for the pack the remote sends: see
     --- [`PackLimits`]. The 1 GiB of the reply read before it stays.
     limits?: PackLimits
+    --- Cuts the fetched history at this many commits from each ref, as
+    --- `git fetch --depth` does: the store becomes shallow, and its
+    --- `shallow` file names the cut commits. On a shallow store a larger
+    --- depth deepens the history. At least 1; nil fetches all history.
+    depth?: integer
+    --- Which tags come too, each set at `refs/tags/<name>`: `"follow"`,
+    --- each tag the remote has on an object the fetch brought, as `git
+    --- fetch` does by default; `"all"`, every tag the remote has, as
+    --- `--tags` does; `"none"`, as `--no-tags`. nil is `"follow"` with
+    --- `remote` and `"none"` without it. A tag the store has at another
+    --- object stays there, and [`Fetched.held`] names it.
+    tags?: FetchTags
+    --- With `remote` and `refs/heads/*` among the refs: removes each of the
+    --- remote's tracking refs whose branch is gone from the remote, as
+    --- `git fetch --prune` does.
+    prune?: boolean
     --- For tests: the server's two replies, as [`Http.Options.script`].
     script?: {string}
     --- For tests with a `script`: what each request wrote is appended.
@@ -224,6 +247,13 @@ local record Git
     head?: string
     --- How many objects the remote sent: 0 when the store held every one.
     objects: integer
+    --- Each tag the fetch set, by full name, at its object.
+    tags: {string:string}
+    --- Each tag left where the store had it, at another object than the
+    --- remote's, by full name.
+    held: {string}
+    --- Each tracking ref `prune` removed, by full name.
+    pruned: {string}
   end
 
   --- An open repository. Each method reads the files it needs when it
@@ -330,13 +360,22 @@ local record Git
     remote_refs: function(Repo, url: string, opts: PushOptions): ({string:string}) | (nil, Failure)
     --- Reads refs of the repository at `url` and the objects they reach
     --- that the store lacks, as `git fetch` does over smart HTTP (protocol
-    --- version 0, no side band): each of `refs` is a full ref name or
-    --- `HEAD` (none means `HEAD`), and one the remote lacks is refused. The
-    --- pack the remote sends is checked and kept with its index under
+    --- version 0, no side band): each of `refs` is a full ref name,
+    --- `HEAD`, a pattern `refs/heads/*` (each ref the remote has beneath
+    --- `refs/heads/`), or a commit's full hash (none means `HEAD`). A ref
+    --- the remote lacks is refused, and so is a hash the remote neither
+    --- advertises nor serves (`allow-reachable-sha1-in-want`). The pack the
+    --- remote sends is checked and kept with its index under
     --- `objects/pack`, as `git index-pack` keeps it. With `opts.remote`, each
-    --- fetched branch moves its tracking ref, as a forced refspec does. A
-    --- shallow store says so to the remote. A URL with credentials in it is
-    --- refused, as `push` refuses it. Tags, pruning and deepening are not here.
+    --- fetched branch moves its tracking ref, as a forced refspec does.
+    --- `opts.depth` cuts the history, `opts.tags` brings tags and
+    --- `opts.prune` drops tracking refs of gone branches. A shallow store
+    --- says so to the remote; a shallow remote's cut commits that the fetch
+    --- brings become cut in the store too. A URL with credentials in it is
+    --- refused, as `push` refuses it. A pack refused once kept is taken
+    --- out again, but a failure while refs move (a tracking ref, a tag)
+    --- leaves the refs moved before it. A tag whose object the remote does
+    --- not send (one without `include-tag`) is not followed.
     fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
     --- Keeps `pack` (version 2 or 3, its trailing checksum checked) in the
     --- store with an index of version 2: every delta is resolved and every
@@ -1587,6 +1626,9 @@ local record Advertisement
   caps: {string:boolean}
   --- What each symbolic ref the remote names (`symref=HEAD:refs/heads/main`) points at.
   symrefs: {string:string}
+  --- The commits a shallow remote's history is cut at (`shallow` lines),
+  --- which an upload-pack alone may send.
+  shallow: {string}
 end
 
 local function parse_advertisement(body: string, url: string, service?: string): (Advertisement) | (nil, Failure)
@@ -1600,6 +1642,7 @@ local function parse_advertisement(body: string, url: string, service?: string):
   local haves: mut {string} = {}
   local caps: mut {string:boolean} = {}
   local symrefs: mut {string:string} = {}
+  local shallow: mut {string} = {}
   for i = 3, #lines do
     local line = lines[i]!
     if line == "" then break end
@@ -1614,10 +1657,13 @@ local function parse_advertisement(body: string, url: string, service?: string):
       line = line:sub(1, nul - 1)
     end
     local oid, name = line:match("^(%x+) (.+)$")
-    if line:find("^shallow ") ~= nil then
-      -- A pack is cut against the haves' whole history, which a shallow
-      -- remote lacks.
+    local cut = line:match("^shallow (%x+)$")
+    if line:find("^shallow ") ~= nil and service ~= "git-upload-pack" then
+      -- A pack pushed is cut against the haves' whole history, which a
+      -- shallow remote lacks.
       return refuse(url .. " is a shallow repository")
+    elseif cut ~= nil and is_oid(cut) then
+      shallow[#shallow + 1] = cut
     elseif oid == nil or name == nil or not is_oid(oid) then
       return refuse(url .. " sent a malformed ref line: " .. line:sub(1, 100))
     elseif name == ".have" then
@@ -1626,7 +1672,7 @@ local function parse_advertisement(body: string, url: string, service?: string):
       refs[name] = oid
     end
   end
-  return { refs = refs, haves = haves, caps = caps, symrefs = symrefs }
+  return { refs = refs, haves = haves, caps = caps, symrefs = symrefs, shallow = shallow }
 end
 
 --- `n` bytes, in the largest unit that holds it whole: "2 GiB", "512 KiB".
@@ -4162,21 +4208,178 @@ local class Repository is Git.Repo
     return #entries
   end
 
+  --- The full names of the refs beneath `prefix` (`refs/remotes/origin/`),
+  --- loose or packed, sorted.
+  function refs_under(self, prefix: string): ({string}) | (nil, Failure)
+    local names: mut {string:boolean} = {}
+    local top = self.commondir .. "/" .. prefix
+    local loose, ltrouble = Fs.walk(top)
+    if loose == nil then
+      if ltrouble.errno ~= sys.ENOENT and ltrouble.errno ~= sys.ENOTDIR then
+        return nil, ltrouble
+      end
+      loose = {}
+    end
+    for _, path in ipairs(loose) do
+      if path:sub(-5) ~= ".lock" and valid_ref(prefix .. path) then names[prefix .. path] = true end
+    end
+    local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
+    if packed == nil and ptrouble.errno ~= sys.ENOENT then return nil, ptrouble end
+    for line in (packed or ""):gmatch("[^\n]+") do
+      local oid, name = line:match("^(%x+) (.+)$")
+      if oid ~= nil and name ~= nil and name:sub(1, #prefix) == prefix and valid_ref(name) then
+        names[name] = true
+      end
+    end
+    local out: mut {string} = {}
+    for name in pairs(names) do
+      out[#out + 1] = name
+    end
+    table.sort(out)
+    return out
+  end
+
+  --- Removes `ref`, which must be at `old`, loose and packed, with its
+  --- reflog, under its lock and packed-refs' lock, as `git update-ref -d`
+  --- does.
+  function delete_ref(self, ref: string, old: string): (true) | (nil, Failure)
+    local lock, ltrouble = self:lock_ref(ref, old, old)
+    if lock == nil then return nil, ltrouble end
+    local packed_path = self.commondir .. "/packed-refs"
+    local plock, pltrouble = take_lock(packed_path, "")
+    if plock == nil then
+      drop_lock(lock)
+      return nil, pltrouble
+    end
+    local packed, ptrouble = Fs.read(packed_path)
+    if packed == nil and ptrouble.errno ~= sys.ENOENT then
+      drop_lock(plock)
+      drop_lock(lock)
+      return nil, ptrouble
+    end
+    local rewrite = false
+    if packed ~= nil then
+      local kept: mut {string} = {}
+      local dropped = false
+      local skip_peel = false
+      for line in packed:gmatch("[^\n]*\n?") do
+        if line ~= "" then
+          local _, name = line:match("^(%x+) ([^\n]+)")
+          if name == ref then
+            dropped, skip_peel = true, true
+          elseif skip_peel and line:sub(1, 1) == "^" then
+            skip_peel = false
+          else
+            skip_peel = false
+            kept[#kept + 1] = line
+          end
+        end
+      end
+      if dropped then
+        local wrote, wtrouble = Fs.write(plock, table.concat(kept))
+        if not wrote then
+          drop_lock(plock)
+          drop_lock(lock)
+          return nil, wtrouble
+        end
+        rewrite = true
+      end
+    end
+    if rewrite then
+      local ok, ctrouble = commit_lock(plock)
+      if not ok then
+        drop_lock(lock)
+        return nil, ctrouble
+      end
+    else
+      drop_lock(plock)
+    end
+    local removed, rtrouble = Fs.remove(self:ref_path(ref))
+    if not removed and rtrouble.errno ~= sys.ENOENT then
+      drop_lock(lock)
+      return nil, rtrouble
+    end
+    local _, _ = Fs.remove(self.commondir .. "/logs/" .. ref)
+    drop_lock(lock)
+    -- Directories the ref and its log leave empty go too, up to refs/
+    -- and logs/refs/, so a ref of that name can be made later.
+    for _, top in ipairs({ self.commondir .. "/", self.commondir .. "/logs/" }) do
+      local dir = Fs.dirname(ref)
+      while dir:find("/", 1, true) ~= nil do
+        local gone, _ = sys.rmdir(top .. dir)
+        if not gone then break end
+        dir = Fs.dirname(dir)
+      end
+    end
+    return true
+  end
+
+  --- Adds the cuts `added` to the store's `shallow` file and takes out
+  --- `removed`, as git keeps the commits a shallow history is cut at:
+  --- read and written under its lock, and gone once it names none.
+  function write_shallow(self, added: {string}, removed: {string}): (true) | (nil, Failure)
+    local path = self.commondir .. "/shallow"
+    local lock, ltrouble = take_lock(path, "")
+    if lock == nil then return nil, ltrouble end
+    local text, rtrouble = Fs.read(path)
+    if text == nil and rtrouble.errno ~= sys.ENOENT then
+      drop_lock(lock)
+      return nil, rtrouble
+    end
+    local set: mut {string:boolean} = {}
+    for oid in (text or ""):gmatch("%x+") do
+      set[oid] = true
+    end
+    for _, oid in ipairs(added) do
+      set[oid] = true
+    end
+    for _, oid in ipairs(removed) do
+      set[oid] = nil
+    end
+    local cuts: mut {string} = {}
+    for oid in pairs(set) do
+      cuts[#cuts + 1] = oid
+    end
+    table.sort(cuts)
+    self.shallow = nil
+    if #cuts == 0 then
+      local gone, gtrouble = Fs.remove(path)
+      drop_lock(lock)
+      if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
+      return true
+    end
+    local wrote, wtrouble = Fs.write(lock, table.concat(cuts, "\n") .. "\n")
+    if not wrote then
+      drop_lock(lock)
+      return nil, wtrouble
+    end
+    return commit_lock(lock)
+  end
+
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
     local r, why_not = remote_of(url, opts, "fetch from that URL")
     if r == nil then return nil, why_not end
-    if opts.remote ~= nil and not valid_ref("refs/remotes/" .. opts.remote .. "/x") then
-      return refuse("not a remote name: " .. opts.remote)
+    local remote = opts.remote
+    if remote ~= nil and not valid_ref("refs/remotes/" .. remote .. "/x") then
+      return refuse("not a remote name: " .. remote)
+    end
+    local depth = opts.depth
+    if depth ~= nil and (depth < 1 or depth > 0x7fffffff) then
+      return refuse("a fetch's depth is from 1 to 2147483647, not " .. tostring(depth))
+    end
+    local tags: Git.FetchTags = opts.tags or (if remote ~= nil then "follow" else "none" end)
+    if opts.prune == true and remote == nil then
+      return refuse("opts.prune removes a remote's tracking refs, so it needs opts.remote")
     end
     local asked: {string} = if #refs == 0 then { "HEAD" } else refs end
     for _, ref in ipairs(asked) do
-      if ref ~= "HEAD" and (ref:find("^refs/") == nil or not valid_ref(ref)) then
-        return refuse("not a full ref name: " .. ref)
+      if ref ~= "HEAD" and ref ~= "refs/heads/*" and not is_oid(ref) and
+          (ref:find("^refs/") == nil or not valid_ref(ref)) then
+        return refuse("not a full ref name, refs/heads/* or a commit's full hash: " .. ref)
       end
     end
     local ad, atrouble = remote_advertisement(r, "git-upload-pack")
     if ad == nil then return nil, atrouble end
-    local found: mut {string:string} = {}
     -- The remote names its HEAD's branch; one that is no branch name is
     -- taken for none, since it becomes a path under refs/.
     local named_head = ad.symrefs["HEAD"]
@@ -4184,13 +4387,55 @@ local class Repository is Git.Repo
     if named_head ~= nil and named_head:find("^refs/heads/.") ~= nil and valid_ref(named_head) then
       head = named_head
     end
+    -- Each ref the remote has, by name, sorted; peeled tags (`^{}`) aside.
+    local names: mut {string} = {}
+    local advertised_oids: mut {string:boolean} = {}
+    for name, oid in pairs(ad.refs) do
+      if name == "HEAD" or valid_ref(name) then
+        advertised_oids[oid] = true
+        names[#names + 1] = name
+      end
+    end
+    table.sort(names)
+    local found: mut {string:string} = {}
+    local order: mut {string} = {}
+    local function take(name: string, oid: string)
+      if found[name] == nil then
+        found[name] = oid
+        order[#order + 1] = name
+      end
+    end
+    local by_hash = ad.caps["allow-reachable-sha1-in-want"] == true or ad.caps["allow-any-sha1-in-want"] == true or
+      ad.caps["allow-tip-sha1-in-want"] == true
+    local branches_asked = false
+    for _, ref in ipairs(asked) do
+      if ref == "refs/heads/*" then
+        branches_asked = true
+        for _, name in ipairs(names) do
+          if name:find("^refs/heads/.") ~= nil then take(name, ad.refs[name]!) end
+        end
+      elseif is_oid(ref) then
+        if advertised_oids[ref] == nil and not by_hash then
+          return refuse(url .. " serves no commit by its hash alone, and advertises no ref at " .. ref)
+        end
+        take(ref, ref)
+      else
+        local oid = ad.refs[ref]
+        if oid == nil then return refuse(ref .. " is not on " .. url) end
+        take(ref, oid)
+      end
+    end
+    if tags == "all" then
+      for _, name in ipairs(names) do
+        if name:find("^refs/tags/.") ~= nil then take(name, ad.refs[name]!) end
+      end
+    end
     local wants: mut {string} = {}
     local wanted: mut {string:boolean} = {}
-    for _, ref in ipairs(asked) do
-      local oid = ad.refs[ref]
-      if oid == nil then return refuse(ref .. " is not on " .. url) end
-      found[ref] = oid
-      if wanted[oid] == nil and not self:has(oid) then
+    for _, name in ipairs(order) do
+      local oid = found[name]!
+      -- Deepening asks again for what the store has: its cut moves.
+      if wanted[oid] == nil and (depth ~= nil or not self:has(oid)) then
         wanted[oid] = true
         wants[#wants + 1] = oid
       end
@@ -4214,20 +4459,15 @@ local class Repository is Git.Repo
       end
       local mine, _ = self:head()
       if mine ~= nil and mine ~= false then have(mine) end
-      for _, ref in ipairs(asked) do
+      for _, ref in ipairs(order) do
         local branch = (if ref == "HEAD" then head or "" else ref end):match("^refs/heads/(.+)$")
         if branch ~= nil then
-          for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (opts.remote or "origin") .. "/" .. branch }) do
+          for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
             local oid, _ = self:resolve_ref(local_ref)
             if oid is string then have(oid) end
           end
         end
       end
-      local names: mut {string} = {}
-      for name in pairs(ad.refs) do
-        names[#names + 1] = name
-      end
-      table.sort(names)
       for _, name in ipairs(names) do
         if #haves >= 256 then break end
         have(ad.refs[name])
@@ -4239,12 +4479,13 @@ local class Repository is Git.Repo
         cuts[#cuts + 1] = oid
       end
       table.sort(cuts)
-      if #cuts > 0 then
+      if #cuts > 0 or depth ~= nil then
         if ad.caps["shallow"] == nil then
-          return refuse(url .. " cannot fetch into a shallow repository")
+          return refuse(url .. " cannot fetch " .. (if depth ~= nil then "a cut history" else "into a shallow repository" end))
         end
         caps = caps .. " shallow"
       end
+      if tags == "follow" and ad.caps["include-tag"] ~= nil then caps = caps .. " include-tag" end
       local request: mut {string} = { pkt("want " .. wants[1]! .. " " .. caps .. "\n") }
       for i = 2, #wants do
         request[#request + 1] = pkt("want " .. wants[i]! .. "\n")
@@ -4252,6 +4493,7 @@ local class Repository is Git.Repo
       for _, oid in ipairs(cuts) do
         request[#request + 1] = pkt("shallow " .. oid .. "\n")
       end
+      if depth ~= nil then request[#request + 1] = pkt("deepen " .. tostring(depth) .. "\n") end
       request[#request + 1] = "0000"
       for _, oid in ipairs(haves) do
         request[#request + 1] = pkt("have " .. oid .. "\n")
@@ -4266,7 +4508,13 @@ local class Repository is Git.Repo
       if sent.status ~= 200 then
         return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
       end
-      -- pkt-lines (NAK, ACK, a flush, shallow lines), then the pack.
+      -- pkt-lines (shallow and unshallow lines, a flush, NAK, ACK), then
+      -- the pack.
+      local cut_now: mut {string:boolean} = {}
+      for oid in pairs(shallow) do
+        cut_now[oid] = true
+      end
+      local unshallowed: mut {string} = {}
       local body = sent.body
       local at = 1
       while body:sub(at, at + 3) ~= "PACK" do
@@ -4282,24 +4530,94 @@ local class Repository is Git.Repo
           if line:find("^ERR ") ~= nil then
             return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
           end
+          local word, oid = line:match("^(%a+) (%x+)\n?$")
+          if word == "shallow" or word == "unshallow" then
+            -- A server cuts a history only where it was asked to.
+            if depth == nil or oid == nil or not is_oid(oid) then
+              return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
+            end
+            if word == "shallow" then
+              cut_now[oid] = true
+            else
+              cut_now[oid] = nil
+              unshallowed[#unshallowed + 1] = oid
+            end
+          end
           at = at + n
         end
       end
+      -- A shallow remote's own cuts stay cuts here, for the commits this
+      -- fetch brings alone: a commit the store holds keeps its history.
+      for _, oid in ipairs(ad.shallow) do
+        if not self:has(oid) then cut_now[oid] = true end
+      end
+      -- The pack is checked against the cut it makes: a cut commit's
+      -- parents may be missing. A pack kept here and refused after is
+      -- taken out again, so no commit stays without its parents uncut.
+      local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body:sub(-20))
+      local pack_was, _ = sys.lstat(pack_name .. ".idx")
+      local function unkept(_: nil, trouble: Failure): (nil, Failure)
+        self.shallow = nil
+        if pack_was == nil then
+          local _, _ = Fs.remove(pack_name .. ".idx")
+          local _, _ = Fs.remove(pack_name .. ".pack")
+          self.packs = nil
+        end
+        return nil, trouble
+      end
+      self.shallow = cut_now
       local indexed, itrouble = self:keep_pack(body, at, opts.limits)
-      if indexed == nil then return nil, itrouble end
+      if indexed == nil then
+        self.shallow = nil
+        return nil, itrouble
+      end
       objects = indexed
       for _, oid in ipairs(wants) do
-        if not self:has(oid) then return refuse(url .. " sent a pack without " .. oid) end
+        if not self:has(oid) then return unkept(refuse(url .. " sent a pack without " .. oid)) end
+      end
+      -- A commit no longer cut has its parents now.
+      for _, oid in ipairs(unshallowed) do
+        local c, _ = self:commit_info(oid)
+        local whole = c ~= nil
+        if c ~= nil then
+          for _, parent in ipairs(c.parents) do
+            if not self:has(parent) then whole = false end
+          end
+        end
+        if not whole then
+          return unkept(refuse(url .. " uncut " .. oid .. " but sent no parents of it"))
+        end
+      end
+      -- Cuts the store does not hold are no cuts of its history; one
+      -- that is no commit is refused.
+      local added: mut {string} = {}
+      local removed: mut {string} = {}
+      for oid in pairs(cut_now) do
+        if shallow[oid] == nil and self:has(oid) then
+          local c, _ = self:read_kind(oid, "commit")
+          if c == nil then
+            return unkept(refuse(url .. " cut the history at " .. oid .. ", which is no commit"))
+          end
+          added[#added + 1] = oid
+        end
+      end
+      for oid in pairs(shallow) do
+        if cut_now[oid] == nil then removed[#removed + 1] = oid end
+      end
+      self.shallow = nil
+      if #added > 0 or #removed > 0 then
+        local wrote, wtrouble = self:write_shallow(added, removed)
+        if not wrote then return unkept(nil, wtrouble) end
       end
     end
-    local remote = opts.remote
+    local who, _ = self:identity("committer")
+    if who == nil then
+      who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
+    end
+    local pruned: mut {string} = {}
     if remote ~= nil then
-      local who, _ = self:identity("committer")
-      if who == nil then
-        who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
-      end
       -- A branch is at a commit; one the remote puts elsewhere moves no ref.
-      for _, ref in ipairs(asked) do
+      for _, ref in ipairs(order) do
         if (if ref == "HEAD" then head or "" else ref end):find("^refs/heads/") ~= nil then
           local c, ctrouble = self:read_kind(found[ref]!, "commit")
           if c == nil then
@@ -4307,7 +4625,26 @@ local class Repository is Git.Repo
           end
         end
       end
-      for _, ref in ipairs(asked) do
+      -- Gone branches first, as git prunes: a branch renamed to a name
+      -- that held a directory (feature/x to feature) needs it gone.
+      if opts.prune == true and branches_asked then
+        local prefix = "refs/remotes/" .. remote .. "/"
+        local tracked, ttrouble = self:refs_under(prefix)
+        if tracked == nil then return nil, ttrouble end
+        for _, tracking in ipairs(tracked) do
+          local branch = tracking:sub(#prefix + 1)
+          if branch ~= "HEAD" and ad.refs["refs/heads/" .. branch] == nil then
+            local current, ctrouble = self:ref_value(tracking)
+            if current == nil then return nil, ctrouble end
+            if current is string and is_oid(current) then
+              local gone, gtrouble = self:delete_ref(tracking, current)
+              if not gone then return nil, gtrouble end
+              pruned[#pruned + 1] = tracking
+            end
+          end
+        end
+      end
+      for _, ref in ipairs(order) do
         local branch = (if ref == "HEAD" then head or "" else ref end):match("^refs/heads/(.+)$")
         if branch ~= nil then
           local tracking = "refs/remotes/" .. remote .. "/" .. branch
@@ -4322,7 +4659,29 @@ local class Repository is Git.Repo
         end
       end
     end
-    return { refs = found, head = head, objects = objects }
+    -- Tags: those asked for, or each the remote has on an object the
+    -- store now holds. A tag is never moved.
+    local set_tags: mut {string:string} = {}
+    local held: mut {string} = {}
+    if tags ~= "none" then
+      for _, name in ipairs(names) do
+        local oid = ad.refs[name]!
+        if name:find("^refs/tags/.") ~= nil and (found[name] ~= nil or (tags == "follow" and self:has(oid))) then
+          local current, ctrouble = self:ref_value(name)
+          if current == nil then return nil, ctrouble end
+          if current == false then
+            if self:has(oid) then
+              local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
+              if not moved then return nil, mtrouble end
+              set_tags[name] = oid
+            end
+          elseif current ~= oid then
+            held[#held + 1] = name
+          end
+        end
+      end
+    end
+    return { refs = found, head = head, objects = objects, tags = set_tags, held = held, pruned = pruned }
   end
 
   --- The directory that holds `path`'s last part, from the top of the
