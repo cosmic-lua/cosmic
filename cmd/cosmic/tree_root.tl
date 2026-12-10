@@ -74,9 +74,8 @@ end
 -- prose alone (`doc/`, whose Markdown the walk skips), or one made
 -- since -- which is now a root of its own: `cosmic fix` there fails
 -- `../x.tl` as outside the project and builds it as one. The fix is
--- for the build to record the directories it walked, less the trees of
--- their own within it (`eval/`, [`build.identity.is_foreign_tree`]), and to climb
--- on that record.
+-- for the build to record the directories it walked, and to climb on
+-- that record.
 local function staged(root: string, path: string): boolean?, string
   local file = build_paths.resolve(root).working
   local db, open_trouble = Sqlite.open(file)

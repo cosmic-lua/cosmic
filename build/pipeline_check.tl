@@ -10,7 +10,7 @@
 ---
 --- It also holds the Lua the generator writes for each module to a limit on the locals of its main chunk ([`build.main_locals`]),
 --- since the Lua is written here. That covers the modules the working database stages that the generator writes Lua for: not
---- the tree of `eval/` (a project of its own, which the database does not stage), not a declaration file, and not a module the
+--- a declaration file, and not a module the
 --- checker or the generator refuses for something else (listed as above, with no Lua to count). A module with an error no marker holds is
 --- still counted. A chunk Lua refuses for its registers and not its locals is left alone ([`build.main_locals`]'s `over`).
 
@@ -19,7 +19,6 @@ local type Database = work_schema.Database
 local CompileGrammar = require("build.compile_grammar")
 local MainLocals = require("build.main_locals")
 local Pipeline = require("build.pipeline")
-local identity = require("build.identity")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
@@ -45,7 +44,7 @@ local record PipelineCheck
   --- The lines that tell where the pipeline and the tree's checks differ over the `count` files `row_at` returns by position.
   --- `declared` and `checked` are the lines the checks of the tree return ([`build.tree_checks.checked`]'s `declared` and `checked`).
   --- `memo` keeps the result for a module under its key.
-  --- A tree whose compared modules are not exactly the tree's own (every file but those of `eval/`, the declarations of the standard library apart) fails, since
+  --- A tree whose compared modules are not exactly the tree's own (every module of the tree, the declarations of the standard library apart) fails, since
   --- a comparison of a few agrees with everything. It says how many it compared.
   compare: function(
     root: string,
@@ -403,16 +402,11 @@ function PipelineCheck.compare(
       end
     end
   end
-  -- The working database stages every module of the tree but those of a tree of its own in it (`foreign_trees`).
-  local expected = 0
-  for _, row in ipairs(rows) do
-    if not identity.is_foreign_tree(identity.first_of(row.file)) then
-      expected = expected + 1
-    end
-  end
+  -- The working database stages every module of the tree.
+  local expected = #rows
   if compared ~= expected then
     out[#out + 1] = "the pipeline was compared on " .. String.counted(compared, "module") .. " where the tree has " ..
-      tostring(expected) .. " outside the trees of their own: the staging and the tree differ"
+      tostring(expected) .. ": the staging and the tree differ"
   end
   logger.log:say("fix: pipeline: compared " .. String.counted(compared, "module") .. " of the tree's " ..
       tostring(expected) .. " the working database stages")

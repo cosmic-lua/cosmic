@@ -139,11 +139,6 @@ local tool_dirs: {string:boolean} = {
   ["bin"] = true,
 }
 
---- Trees of their own that sit inside cosmic's: none now. `ci/` and `eval/` are parts of the tree. A tree of its
---- own would keep its own `o/`, so this tree's build would never read its modules or tests; it would walk it, all
---- but that `o/`, only for the TODOs its files hold ([`build.work`]).
-local foreign_trees: {string:boolean} = {}
-
 --- Directories of cosmic's own tree whose modules the tree builds, checks
 --- and tests but the tool never carries: `ci/`, the CI driver, which runs
 --- on the release ci/cosmic-driver.pin names from a copy of `ci/` alone
@@ -170,12 +165,6 @@ end
 --- variables it reads are set. So `cosmic test` in the tree never runs one.
 function identity.is_driver_fixture(file: string): boolean
   return file:sub(1, #"ci/fixtures/") == "ci/fixtures/"
-end
-
---- Whether `name`, a directory at the root of cosmic's own tree, is a
---- tree of its own (`foreign_trees`).
-function identity.is_foreign_tree(name: string): boolean
-  return foreign_trees[name] == true
 end
 
 --- The top-level directory an entry sits under, or the entry itself
@@ -235,9 +224,6 @@ function identity.skip_in_own_tree(entry: string, name: string): boolean
   end
   if name:sub(1, 1) == "." then
     return true
-  end
-  if foreign_trees[first] == true then
-    return entry == first .. "/o"
   end
   -- A stale ci/o, from when ci/ was a tree of its own, is a build directory, not input.
   if not_carried[first] == true and entry == first .. "/o" then
@@ -300,7 +286,7 @@ end
 --- is made of, nor the declarations of the new checker's globals (`global_declarations`).
 function identity.is_input(file: string, own_tree: boolean): boolean
   local first = identity.first_of(file)
-  if not_input[first] == true or (own_tree and (foreign_trees[first] == true or global_declarations[file] == true)) then
+  if not_input[first] == true or (own_tree and global_declarations[file] == true) then
     return false
   end
   if identity.is_static(file) then

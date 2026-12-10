@@ -56,7 +56,6 @@ local analysis_schema = require("build.analysis_schema")
 local graph = require("build.lsp.graph")
 local held = require("build.lsp.held")
 local hover = require("build.lsp.hover")
-local identity = require("build.identity")
 local importer = require("build.importer")
 local lines = require("build.lsp.lines")
 local plan = require("build.lsp.plan")
@@ -535,8 +534,8 @@ local function checked_of(checker: Checker, document: Document): Checked
   local text = document.text
   -- A document the refusal names is told that alone, at its first line ([`source.refusal`]); every other is told the stage's
   -- text before what its own check finds. A file the build does not read is told none, as the refusal is not of it: a fixture
-  -- under `testdata/` ([`build.tree_program.skipped`]), and, not checked here at all, a file of a tree of its own ([`apart`]) such
-  -- as `ci/` from the root, one that is no module file (a static asset), and one outside the root ([`unread`]).
+  -- under `testdata/` ([`build.tree_program.skipped`]), and, not checked here at all, one that is no module file (a static
+  -- asset) and one outside the root ([`unread`]).
   local told = source.refusal(checker.source, document.name, text)
   local banner = source.banner(checker.source)
   local function with_banner(found: {plan.Refusal}): {plan.Refusal}
@@ -738,16 +737,10 @@ local function checked_now(checker: Checker, document: Document): Checked
   return checked
 end
 
---- Whether the file `name` is in a tree of its own inside cosmic's
---- ([`identity.is_foreign_tree`]), which a build of it never reads.
-local function apart(checker: Checker, name: string): boolean
-  return source.standing(checker.source).own and identity.is_foreign_tree(identity.first_of(name))
-end
-
---- Brings the stage up to the files on disk, and returns whether `document` is checked against it: false in a root no build
---- was started in and for a file in a tree of its own. A build started where there was none moves every open document, which
---- is checked again against the modules now found; the check that finds it says so, and no other need.
-local function staged(checker: Checker, document: Document): boolean
+--- Brings the stage up to the files on disk, and returns whether a document is checked against it: false in a root no
+--- build was started in. A build started where there was none moves every open document, which is checked again against
+--- the modules now found; the check that finds it says so, and no other need.
+local function staged(checker: Checker): boolean
   local outside = source.outside(checker.source)
   source.refresh(checker.source)
   local banner = source.banner(checker.source) or ""
@@ -758,7 +751,7 @@ local function staged(checker: Checker, document: Document): boolean
     checker.graph_moved = true
     checker.epoch = checker.epoch + 1
   end
-  if source.outside(checker.source) or apart(checker, document.name) then return false end
+  if source.outside(checker.source) then return false end
   if outside then
     checker.graph_moved = true
     checker.epoch = checker.epoch + 1
@@ -774,7 +767,7 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
     document.published = none
     return none
   end
-  if not staged(checker, document) then
+  if not staged(checker) then
     document.published = none
     return none
   end
@@ -846,7 +839,7 @@ end
 --- returned before as it was.
 function check.read(checker: Checker, document: Document): check.Reading?
   if unread(document) or document.name:match("%.tmpl$") ~= nil then return nil end
-  if not staged(checker, document) then return nil end
+  if not staged(checker) then return nil end
   refresh_program(checker)
   local checked = checked_now(checker, document)
   local found = checked.outcome

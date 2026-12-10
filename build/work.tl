@@ -1364,7 +1364,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
   local links_only: mut {string:boolean} = {}
   local link_skip = link_files.skipper(root)
   local function for_links(entry: string): boolean
-    return not link_skip(entry) and not (own_tree and identity.is_foreign_tree(identity.first_of(entry)))
+    return not link_skip(entry)
   end
   local walking: Walking = { ancestors = nil, above = "" }
   local function skip(entry: string, name: string, kind: string): boolean
@@ -1375,9 +1375,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       end
       links_only[entry] = true
     end
-    if own_tree and links_only[entry] ~= true and
-        not identity.is_foreign_tree(identity.first_of(entry)) and
-        (kind == "dir" or kind == "link") then
+    if own_tree and links_only[entry] ~= true and (kind == "dir" or kind == "link") then
       local st, _ = Fs.stat(root .. "/" .. entry)
       if st == nil then
         local link, _ = sys.lstat(root .. "/" .. entry)

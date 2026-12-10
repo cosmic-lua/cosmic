@@ -627,8 +627,8 @@ local watched_trees: {string:boolean} = {
 
 --- Whether a walk of the root passes by `entry` (bare name `name`):
 --- anything hidden, `o`, the checkout-local build directory older tools
---- wrote, and `ci/` and `eval/`, trees of their own the boot never stages
---- (build/identity.tl's `foreign_trees`, which this file, run standalone, cannot require).
+--- wrote, and `ci/` and `eval/`, which this walk leaves out (this file
+--- runs standalone and cannot require build/identity.tl).
 local function unwatched(entry: string, name: string, _kind: Fs.Kind): boolean
   return name:sub(1, 1) == "." or entry == "o" or entry == "ci" or entry == "eval"
 end
