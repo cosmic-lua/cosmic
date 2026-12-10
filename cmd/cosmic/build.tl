@@ -101,6 +101,11 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   end
   local arch = parsed.values["--arch"]
   local host = parsed.set["--host"] == true or arch ~= nil
+  local unknown = if arch ~= nil then embed.unknown_arch(arch) else nil end
+  if unknown ~= nil then
+    log:complain("build: " .. unknown)
+    return 2
+  end
   local roots = parsed.values["--roots"]
   if roots ~= nil and roots ~= "minimal" and roots ~= "mozilla" then
     log:complain("build: --roots takes minimal or mozilla, not " .. roots:sub(1, 40))

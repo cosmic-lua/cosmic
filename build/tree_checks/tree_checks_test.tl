@@ -3,11 +3,13 @@
 --- tree with the defect it is for planted in it, and passes the same
 --- tree without it.
 
+local Clock = require("cosmic.clock")
 local Driver = require("build.driver")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local fanout = require("build.compile_fanout")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local PluralSites = require("build.plural_sites")
 local SyntaxNode = require("build.syntax_node")
 local fixture = require("build.docs_fixture")
@@ -1670,7 +1672,8 @@ local function test_the_projection_of_the_tree_checks_is_written_by_the_code_tha
 end
 
 --- A run of some paths keeps the carried database of a projection under a name of its signature: a second run of the
---- same projection opens the one the first made, and a run of a new signature makes its own and removes the old one.
+--- same projection opens the one the first made, a run removes the scratch copy a killed run left, and a run of a new
+--- signature makes its own and removes the old one.
 local function test_the_carried_database_of_a_projection_is_kept_for_its_signature(dir: string)
   assert(fixture.database(dir, { ["cosmic/thing.tl"] = source("--- A thing.", "local thing = {}", "", "return thing") }):close())
   local projection = ""
@@ -1699,6 +1702,23 @@ local function test_the_carried_database_of_a_projection_is_kept_for_its_signatu
   local kept = names()
   assert(#kept == 1 and kept[1] == made[1], table.concat(kept, " "))
   assert(assert(assert(Fs.status(dir .. "/" .. kept[1])).stat).ino == before.ino, "the same file is opened again")
+  -- A killed run's scratch copy, unwritten for ten minutes, is removed by the next run; a live run's (pid 1 runs), or
+  -- one written a moment ago, is left.
+  local dead, live = kept[1]! .. ".part.99999999", kept[1]! .. ".part.1"
+  local fresh = kept[1]! .. ".part.99999998"
+  local long_ago = Clock.now_ns() // 1000000000 - 600
+  assert(Fs.write(dir .. "/" .. dead, "a killed run's copy"))
+  assert(sys.utimensat(dir .. "/" .. dead, nil, nil, long_ago, 0))
+  assert(Fs.write(dir .. "/" .. live, "a live run's copy"))
+  assert(sys.utimensat(dir .. "/" .. live, nil, nil, long_ago, 0))
+  -- Written a moment ago: it may be a live run's in another pid namespace.
+  assert(Fs.write(dir .. "/" .. fresh, "a copy still being written"))
+  local swept = assert(tree_checks.carried_named(db, projection, docs_check))
+  assert(swept:close())
+  local left = names()
+  assert(#left == 3 and left[1] == kept[1] and left[2] == live and left[3] == fresh, table.concat(left, " "))
+  assert(Fs.remove(dir .. "/" .. live))
+  assert(Fs.remove(dir .. "/" .. fresh))
   assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('projected', 'two')"))
   local other = assert(tree_checks.carried_named(db, projection, docs_check))
   assert(other:close())

@@ -1538,6 +1538,12 @@ local function test_a_portable_build_on_a_host_only_tool_boots_every_core(tmp: s
   local host: mut {string:string} = { answer = "booted for a --host build" }
   local built = build_on(host_only_tool(host), tmp, { "build", "--host", "cmd/one" })
   assert(built.code == 0 and host["asked"] == nil, tostring(built.code) .. tostring(host["asked"]) .. built.stderr)
+
+  -- `--arch` of a system whose core the tool holds a placeholder for boots every core too.
+  local arched: mut {string:string} = { answer = "bin/zig build boot -Dboot-cores=all failed" }
+  local other = build_on(host_only_tool(arched), tmp, { "build", "--arch", "linux-aarch64", "cmd/one" })
+  assert(arched["asked"] == "build --arch linux-aarch64 cmd/one\n", tostring(arched["asked"]))
+  assert(other.code == 3, tostring(other.code) .. other.stderr)
 end
 
 --- A build that stops for another reason boots nothing: a program that does not compile is the tree's to mend.
@@ -1996,7 +2002,7 @@ end
 
 --- `--arch` writes the native form of a tree's program with the core of the system it names, from a tool that
 --- carries one for each, and `pack --rebase` does the same of a built program. A system the tool has no core for is
---- refused, naming those it has, and writes nothing.
+--- refused before anything compiles, naming those it has, and writes nothing.
 local function test_arch_writes_the_native_program_with_that_systems_core(tmp: string)
   write_two_programs(tmp)
   local tool = carrying_tool()
@@ -2018,10 +2024,15 @@ local function test_arch_writes_the_native_program_with_that_systems_core(tmp: s
   assert(made:sub(1, 14) == "CORE-mac\0three", "not the macos core")
   assert(assert(artifact.split(made)).database == parts.database, "the database is the program's")
 
-  local refused = build_on(tool, tmp, { "build", "--arch", "linux-riscv64", "cmd/one" })
-  assert(refused.code == 1 and refused.stderr:find("carries linux-x86_64", 1, true) ~= nil,
-    tostring(refused.code) .. refused.stderr)
   local nothing = build_on(host_only_tool({}), tmp, { "build", "--arch", "linux-aarch64", "cmd/one" })
   assert(nothing.code == 1 and nothing.stderr:find("--arch linux-aarch64", 1, true) ~= nil,
     tostring(nothing.code) .. nothing.stderr)
+
+  -- A system the tool has no arm for is refused as a usage error, before the tree compiles.
+  assert(Fs.write(tmp .. "/cmd/one/main.tl", 'local n: integer = "x"\nreturn function(): integer return n end\n'))
+  local refused = build_on(tool, tmp, { "build", "--arch", "linux-riscv64", "cmd/one" })
+  assert(refused.code == 2 and refused.stderr:find("no such system; this tool carries linux-x86_64", 1, true) ~= nil,
+    tostring(refused.code) .. refused.stderr)
+  assert(refused.stderr:find("not compile", 1, true) == nil and refused.stderr:find("integer", 1, true) == nil,
+    refused.stderr)
 end
