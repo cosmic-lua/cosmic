@@ -598,10 +598,6 @@ local standard: sql.Output = {
   end,
 }
 
---- The usage of `--from`, in a complaint about the line.
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage_line <const> = Flags.usage(Verb, "cosmic sql")
-
 --- A table name from a file name: its stem (without the last
 --- extension), each run of anything but a letter, digit or underscore
 --- an underscore, and a leading underscore when it would begin with a
@@ -956,11 +952,7 @@ local function run_from(parsed: Flags.Parsed, to: sql.Output,
                         summarize: function(detail: string),
                         complain: function(line: string),
                         stdin: function(): string?, string, writer: Writer?): integer
-  local usage = usage_line
-  local function refuse(why: string): integer
-    complain(why .. "; " .. usage)
-    return 2
-  end
+  local refuse = Flags.refuser(Verb, "cosmic sql", complain)
   for _, other in ipairs({ "--db", "--build", "--store" }) do
     if parsed.set[other] == true or parsed.all[other] ~= nil then
       return refuse("--from is a database of its own, not to be given with " .. other)
@@ -1066,11 +1058,10 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
   local function summarize(detail: string)
     to.summary(detail .. ", " .. clock.took(started))
   end
-  local usage = usage_line
+  local refuse = Flags.refuser(Verb, "cosmic sql", complain)
   local parsed, parse_trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    complain(parse_trouble .. "; " .. usage)
-    return 2
+    return refuse(parse_trouble)
   end
   local writer: Writer? = nil
   local format = parsed.values["--to"]
@@ -1080,24 +1071,20 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
       if option == "--to" then times = times + 1 end
     end
     if times > 1 then
-      complain("give --to once; " .. usage)
-      return 2
+      return refuse("give --to once")
     end
     local make = writers[format]
     if make == nil then
-      complain("--to writes csv or ndjson, not " .. format .. "; without it the rows are TSV; " .. usage)
-      return 2
+      return refuse("--to writes csv or ndjson, not " .. format .. "; without it the rows are TSV")
     end
     if #parsed.words == 0 then
-      complain("--to writes a statement's rows: give one; " .. usage)
-      return 2
+      return refuse("--to writes a statement's rows: give one")
     end
     writer = make()
   end
   local database, database_trouble = from_database(parsed)
   if database_trouble ~= "" then
-    complain(database_trouble .. "; " .. usage)
-    return 2
+    return refuse(database_trouble)
   end
   if database == nil and (parsed.all["--from"] ~= nil or parsed.all["--as"] ~= nil or
       parsed.all["--at"] ~= nil or parsed.set["--raw"] == true) then
@@ -1109,8 +1096,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
     (database ~= nil or parsed.values["--db"] ~= nil or parsed.set["--build"] == true)
   local statement_text = parsed.words[1]
   if not describes and (#parsed.words ~= 1 or statement_text == nil) then
-    complain("give one statement, quoted as one argument; " .. usage)
-    return 2
+    return refuse("give one statement, quoted as one argument")
   end
   if root == nil then
     local here, trouble = Fs.absolute(".")
@@ -1126,8 +1112,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
   else
     local chosen, source_trouble = sql.source(root, parsed)
     if chosen == nil then
-      complain(source_trouble .. "; " .. usage)
-      return 2
+      return refuse(source_trouble)
     end
     source = chosen
   end

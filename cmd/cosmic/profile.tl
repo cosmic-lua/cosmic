@@ -99,7 +99,6 @@ local record verb
   end
 end
 
-local usage <const> = Flags.usage(Verb, "cosmic profile")
 local spec = assert(Verb.spec, "profile has options")
 
 --- Each `--by` word as its list.
@@ -673,34 +672,29 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("profile", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic profile", complain)
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    complain(trouble .. "; " .. usage)
-    return bare.refused
+    return refuse(trouble)
   end
   if #parsed.words == 0 then
-    complain("name a profile directory, a file, or - for standard input; " .. usage)
-    return bare.refused
+    return refuse("name a profile directory, a file, or - for standard input")
   end
   if parsed.set["--folded"] == true and parsed.values["--by"] ~= nil then
-    complain("--folded prints stacks alone, not --by; " .. usage)
-    return bare.refused
+    return refuse("--folded prints stacks alone, not --by")
   end
   for _, word in ipairs(parsed.words) do
     if word == "" then
-      complain(bare.empty_file .. "; " .. usage)
-      return bare.refused
+      return refuse(bare.empty_file)
     end
   end
   local by = parsed.values["--by"]
   local against_word = parsed.values["--against"]
   if against_word ~= nil and (parsed.set["--folded"] == true or (by ~= nil and by ~= "span")) then
-    complain("--against compares the spans, so it takes --by span or no --by; " .. usage)
-    return bare.refused
+    return refuse("--against compares the spans, so it takes --by span or no --by")
   end
   if against_word ~= nil and parsed.set["--per-process"] == true then
-    complain("--against compares the spans of whole runs, not --per-process; " .. usage)
-    return bare.refused
+    return refuse("--against compares the spans of whole runs, not --per-process")
   end
   local only = parsed.integers["--process"]
   local gathered, why = gather(to, parsed.words, only)

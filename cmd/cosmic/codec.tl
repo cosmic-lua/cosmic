@@ -365,9 +365,6 @@ end
 
 local spec = Verb.spec or {}
 
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage <const> = Flags.usage(Verb, "cosmic codec")
-
 --- The encodings, by the name a command line gives.
 local names: {verb.Name} = { "hex", "base64", "base64url" }
 
@@ -697,10 +694,10 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("codec", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic codec", complain)
   local request, trouble = arguments(argv)
   if request == nil then
-    complain(trouble .. "; " .. usage)
-    return bare.refused
+    return refuse(trouble)
   end
   local opened: Stream.Reader?
   local read_trouble: string

@@ -46,9 +46,6 @@ end
 
 local spec = assert(Verb.spec)
 
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage <const> = Flags.usage(Verb, "cosmic mcp")
-
 --- How many words each action takes after its name: the least and the most.
 local ACTIONS <const>: {string: {integer}} = {
   discover = { 0, 0 }, tools = { 0, 0 }, resources = { 0, 0 }, templates = { 0, 0 }, prompts = { 0, 0 },
@@ -262,10 +259,10 @@ local standard: verb.Io = { out = bare.out, err = bare.err, env = Env.get }
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("mcp", to.err)
+  local refuse = Flags.refuser(Verb, "cosmic mcp", complain)
   local found, trouble = arguments(argv)
   if found == nil then
-    complain(trouble .. "; " .. usage)
-    return bare.refused
+    return refuse(trouble)
   end
   local request: Request = found
   local session, failed = session_of(to, request)

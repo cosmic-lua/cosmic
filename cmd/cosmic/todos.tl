@@ -175,15 +175,13 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local root: string = found_root
   local overlay, rest = overlay_of(argv)
   local command = rest[2]
+  local refuse = Flags.refuser(Verb, "cosmic todos", function(line: string)
+    log:complain("todos: " .. line)
+  end)
   if command == nil then
-    log:complain("todos: give a command (list, items, code, add, search, show, ...); usage: cosmic todos " ..
-        tostring(Verb.usage))
-    return 2
+    return refuse("give a command (list, items, code, add, search, show, ...)")
   end
-  if command:sub(1, 1) == "-" then
-    log:complain("todos: no such option: " .. command .. "; usage: cosmic todos " .. tostring(Verb.usage))
-    return 2
-  end
+  if command:sub(1, 1) == "-" then return refuse("no such option: " .. command) end
   if command ~= "list" then
     local given: mut {string} = { command }
     if overlay ~= nil and command ~= "areas" and command ~= "help" and command ~= "docs" then -- "" turns the overlay off, even against $TODO_DIR
@@ -216,10 +214,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local list_spec: {string: boolean | Flags.Option} = { ["--oldest"] = { about = "list the oldest first, even when searching" } }
   local parsed, parse_trouble = Flags.parse(listing, 2, list_spec)
-  if parsed == nil then
-    log:complain("todos: " .. parse_trouble .. "; usage: cosmic todos " .. tostring(Verb.usage))
-    return 2
-  end
+  if parsed == nil then return refuse(parse_trouble) end
   local oldest = parsed.set["--oldest"] == true
   local arguments = todos.arguments(root, parsed.words)
   local paths, words = arguments.paths, arguments.words

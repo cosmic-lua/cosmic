@@ -91,24 +91,17 @@ local function run(argv: {string}): integer
   local command = if named and first ~= nil then first else "list" end
   local label = if named then command .. ": " else "" end
   local described = subcommands[command]
-  local usage = "usage: cosmic bom " .. tostring(Verb.usage)
-  if described ~= nil and named then
-    usage = Flags.usage(described, "cosmic bom " .. command)
+  local refuser = Flags.refuser(Verb, "cosmic bom", function(line: string)
+    log:complain("bom: " .. line)
+  end)
+  local function refuse(why: string): integer
+    return refuser(why, if named then command else "" end)
   end
-  if described == nil then
-    log:complain("bom: no such subcommand: " .. command .. "; " .. usage)
-    return 2
-  end
+  if described == nil then return refuse("no such subcommand: " .. command) end
   local none: {string:boolean | Flags.Option} = {}
   local parsed, parse_trouble = Flags.parse(argv, if named then 3 else 2 end, described.spec or none)
-  if parsed == nil then
-    log:complain("bom: " .. label .. parse_trouble .. "; " .. usage)
-    return 2
-  end
-  if #parsed.words > 0 then
-    log:complain("bom: " .. label .. "takes no words, not " .. parsed.words[1] .. "; " .. usage)
-    return 2
-  end
+  if parsed == nil then return refuse(label .. parse_trouble) end
+  if #parsed.words > 0 then return refuse(label .. "takes no words, not " .. parsed.words[1]) end
   local databases = Store.databases()
   local carried = databases[#databases]
   if carried == nil then

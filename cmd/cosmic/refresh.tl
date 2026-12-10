@@ -733,9 +733,6 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
   return lines, ""
 end
 
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage <const> = Flags.usage(Verb, "cosmic refresh")
-
 --- `cosmic refresh`'s command line: see [`cmd.cosmic.help.refresh`].
 local function run(argv: {string}): integer
   local started = Clock.monotonic_ns()
@@ -744,10 +741,9 @@ local function run(argv: {string}): integer
     local _, _ = logger.summary("refresh", detail .. ", " .. clock.took(started))
     return 0
   end
-  local function refuse(why: string): integer
-    log:complain("refresh: " .. why .. "; " .. usage)
-    return 2
-  end
+  local refuse = Flags.refuser(Verb, "cosmic refresh", function(line: string)
+    log:complain("refresh: " .. line)
+  end)
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
     return refuse(parse_trouble)

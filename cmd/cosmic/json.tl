@@ -68,9 +68,8 @@ end
 
 local spec = Verb.spec or {}
 
---- The usage line a refusal ends with: the spec's ([`Flags.usage`]).
-local usage <const> = Flags.usage(Verb, "cosmic json") ..
-  "; a file whose name begins with $ is written ./name, or follows --"
+--- What a refusal says before the usage line: a word that begins with `$` is read as a path.
+local DOLLAR_FILE <const> = "a file whose name begins with $ is written ./name, or follows --"
 
 --- Whether a lone word is the path and not the file: a JSONPath query
 --- begins with `$`, and nothing else does.
@@ -380,8 +379,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local parsed, trouble = arguments(argv)
   if parsed == nil then
-    complain(trouble .. "; " .. usage)
-    return bare.refused
+    return Flags.refuser(Verb, "cosmic json", complain)(trouble .. "; " .. DOLLAR_FILE)
   end
   local request: verb.Request = parsed
   local text: string?

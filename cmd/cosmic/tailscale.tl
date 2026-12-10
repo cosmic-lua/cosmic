@@ -110,9 +110,9 @@ end
 --- The subcommands, each with the options it takes, as [`cmd.cosmic.help.tailscale`] describes them.
 local subcommands = Verb.subcommands or {}
 
---- The usage line of the subcommand the words name, outermost first, which a refusal ends with.
-local function usage(...: string): string
-  return Flags.usage(Verb, "cosmic tailscale", { ... })
+--- Refuses the line on `complain`: why, then the usage line of the subcommand the words name, outermost first.
+local function refuse(complain: function(line: string), why: string, ...: string): integer
+  return Flags.refuser(Verb, "cosmic tailscale", complain)(why, ...)
 end
 
 local KINDS <const>: {string: Tailscale.PingKind} = {
@@ -370,8 +370,7 @@ end
 local function show_status(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                            parsed: Flags.Parsed): integer
   if #parsed.words > 0 then
-    complain("status takes no words; " .. usage("status"))
-    return bare.refused
+    return refuse(complain, "status takes no words", "status")
   end
   local status, why = ts:status()
   if status == nil then
@@ -408,8 +407,7 @@ end
 local function show_whois(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                           parsed: Flags.Parsed): integer
   if #parsed.words ~= 1 then
-    complain(("whois takes one address, not %d; %s"):format(#parsed.words, usage("whois")))
-    return bare.refused
+    return refuse(complain, ("whois takes one address, not %d"):format(#parsed.words), "whois")
   end
   local address, unknown = address_of(ts, assert(parsed.words[1]))
   if address == nil then
@@ -462,33 +460,22 @@ local function show_whois(to: verb.Io, complain: function(line: string), ts: Tai
 end
 
 --- `--min-validity`'s duration as nanoseconds: hours, minutes and
---- seconds, and days of 24 hours. Nil after a complaint.
-local function validity(complain: function(line: string), text: string): integer?
+--- seconds, and days of 24 hours. Nil and why it is refused otherwise.
+local function validity(text: string): integer?, string
   local d, why = Time.parse_duration(text)
-  if d == nil then
-    complain("--min-validity: " .. tostring(why) .. "; " .. usage("cert"))
-    return nil
-  end
+  if d == nil then return nil, "--min-validity: " .. tostring(why) end
   if (d.years or 0) ~= 0 or (d.months or 0) ~= 0 then
-    complain("--min-validity is days, hours, minutes and seconds, not years or months: " .. text .. "; " .. usage("cert"))
-    return nil
+    return nil, "--min-validity is days, hours, minutes and seconds, not years or months: " .. text
   end
   local days, rest = d.days or 0, d.ns or 0
-  if days < 0 or rest < 0 then
-    complain("--min-validity is not negative: " .. text .. "; " .. usage("cert"))
-    return nil
-  end
+  if days < 0 or rest < 0 then return nil, "--min-validity is not negative: " .. text end
   -- Past what nanoseconds hold, and no certificate lives so long.
   if days > (math.maxinteger - rest) // DAY_NS then
-    complain("--min-validity is too long: " .. text .. "; " .. usage("cert"))
-    return nil
+    return nil, "--min-validity is too long: " .. text
   end
   local ns = days * DAY_NS + rest
-  if ns < 0 then
-    complain("--min-validity is not negative: " .. text .. "; " .. usage("cert"))
-    return nil
-  end
-  return ns
+  if ns < 0 then return nil, "--min-validity is not negative: " .. text end
+  return ns, ""
 end
 
 --- A file `cert` writes: its path ("-": standard output), its bytes and
@@ -503,30 +490,27 @@ end
 local function write_cert(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                           parsed: Flags.Parsed): integer
   if #parsed.words > 1 then
-    complain(("cert takes at most one domain, not %d; %s"):format(#parsed.words, usage("cert")))
-    return bare.refused
+    return refuse(complain, ("cert takes at most one domain, not %d"):format(#parsed.words), "cert")
   end
   local min_validity: integer? = nil
   local validity_text = parsed.values["--min-validity"]
   if validity_text ~= nil then
-    min_validity = validity(complain, validity_text)
-    if min_validity == nil then return bare.refused end
+    local ns, refused = validity(validity_text)
+    if ns == nil then return refuse(complain, refused, "cert") end
+    min_validity = ns
   end
   local cert_file, key_file = parsed.values["--cert-file"], parsed.values["--key-file"]
   if cert_file == "" or key_file == "" then
-    complain(bare.empty_file .. "; " .. usage("cert"))
-    return bare.refused
+    return refuse(complain, bare.empty_file, "cert")
   end
   if cert_file ~= nil and cert_file == key_file and cert_file ~= "-" then
-    complain("--cert-file and --key-file name one file, which the key would write over; " .. usage("cert"))
-    return bare.refused
+    return refuse(complain, "--cert-file and --key-file name one file, which the key would write over", "cert")
   end
   local domain = parsed.words[1]
   if domain ~= nil then
     domain = domain:gsub("%.$", "")
     if domain == "" or domain:match("^[%w.-]+$") == nil then
-      complain("no such domain " .. string.format("%q", parsed.words[1]) .. "; " .. usage("cert"))
-      return bare.refused
+      return refuse(complain, "no such domain " .. string.format("%q", parsed.words[1]), "cert")
     end
   else
     local status, why = ts:status()
@@ -591,8 +575,7 @@ end
 local function show_ping(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                          parsed: Flags.Parsed): integer
   if #parsed.words ~= 1 then
-    complain(("ping takes one address, not %d; %s"):format(#parsed.words, usage("ping")))
-    return bare.refused
+    return refuse(complain, ("ping takes one address, not %d"):format(#parsed.words), "ping")
   end
   -- The option's choices, which Flags.parse holds it to, are KINDS' keys.
   local kind = assert(KINDS[parsed.values["--kind"] or "disco"], "--kind takes only its choices")
@@ -649,8 +632,7 @@ end
 local function file_targets(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                             parsed: Flags.Parsed): integer
   if #parsed.words > 0 then
-    complain("file targets takes no words; " .. usage("file", "targets"))
-    return bare.refused
+    return refuse(complain, "file targets takes no words", "file", "targets")
   end
   local targets, why = ts:file_targets()
   if targets == nil then
@@ -681,23 +663,19 @@ end
 local function file_send(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                          parsed: Flags.Parsed): integer
   if #parsed.words ~= 2 then
-    complain("file send takes a file and a target, not " .. plural.count(#parsed.words, "word") .. "; " .. usage("file", "send"))
-    return bare.refused
+    return refuse(complain, "file send takes a file and a target, not " .. plural.count(#parsed.words, "word"), "file", "send")
   end
   local path, word = assert(parsed.words[1]), assert(parsed.words[2])
   if path == "" then
-    complain(bare.empty_file .. "; " .. usage("file", "send"))
-    return bare.refused
+    return refuse(complain, bare.empty_file, "file", "send")
   end
   local name = parsed.values["--name"] or (if path == "-" then nil else path:match("([^/]+)/*$") end)
   if name == nil then
-    complain("a file sent from standard input needs --name; " .. usage("file", "send"))
-    return bare.refused
+    return refuse(complain, "a file sent from standard input needs --name", "file", "send")
   end
   if not Tailscale.file_name_ok(name) then
-    complain("no file may go as " .. string.format("%q", name) ..
-        ": a name is one path element, with no control byte or backslash, not ending in .partial or .deleted; " .. usage("file", "send"))
-    return bare.refused
+    return refuse(complain, "no file may go as " .. string.format("%q", name) ..
+        ": a name is one path element, with no control byte or backslash, not ending in .partial or .deleted", "file", "send")
   end
   local body: Stream.Reader
   local size: integer
@@ -741,8 +719,7 @@ end
 local function file_list(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                          parsed: Flags.Parsed): integer
   if #parsed.words > 0 then
-    complain("file list takes no words; " .. usage("file", "list"))
-    return bare.refused
+    return refuse(complain, "file list takes no words", "file", "list")
   end
   local files, why = ts:waiting_files()
   if files == nil then
@@ -779,8 +756,7 @@ end
 local function file_get(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                         parsed: Flags.Parsed): integer
   if #parsed.words ~= 1 then
-    complain(("file get takes one directory, not %d; %s"):format(#parsed.words, usage("file", "get")))
-    return bare.refused
+    return refuse(complain, ("file get takes one directory, not %d"):format(#parsed.words), "file", "get")
   end
   local dir = assert(parsed.words[1]):gsub("/+$", "")
   if dir == "" then dir = "/" end
@@ -930,15 +906,13 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local function complain(line: string) said(safe(line)) end
   local got, trouble = line_of(argv)
   if got == nil then
-    complain(trouble .. "; " .. usage(argv[2] or "", argv[3] or ""))
-    return bare.refused
+    return refuse(complain, trouble, argv[2] or "", argv[3] or "")
   end
   local line: Line = got
   local parsed = line.flags
   local socket = parsed.values["--socket"]
   if socket == "" then
-    complain(bare.empty_file .. "; " .. usage(line.command, line.action))
-    return bare.refused
+    return refuse(complain, bare.empty_file, line.command, line.action)
   end
   local ts, why = to.connect({ socket = socket })
   if ts == nil then
