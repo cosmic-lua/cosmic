@@ -47,7 +47,7 @@
       {
         name: "restore the pinned CI driver",
         id: "restore",
-        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+        uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
         with: {
           path: "${{ runner.temp }}/cache/cosmic/bootstrap",
           key: "cosmic-bootstrap-${{ hashFiles('ci/cosmic-driver.pin') }}",
@@ -65,7 +65,7 @@
       {
         name: "save the pinned CI driver",
         if: "steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')",
-        uses: "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25", # v5.1.0
+        uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
         with: {
           path: "${{ runner.temp }}/cache/cosmic/bootstrap",
           key: "cosmic-bootstrap-${{ hashFiles('ci/cosmic-driver.pin') }}",

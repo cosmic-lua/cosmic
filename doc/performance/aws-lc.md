@@ -10,7 +10,7 @@ build.
 
 - AWS-LC at commit `4eecb79` (main, 2026-12-04), full `crypto` and `ssl`
   targets, nothing pruned. CMake with Ninja drives `zig cc` and
-  `zig c++` from [`bin/zig.pin`] (0.17.0), with the pre-generated assembly
+  `zig c++` from [`bin/zig.pin`] (0.17.1), with the pre-generated assembly
   and no Go or Perl:
 
   ```text

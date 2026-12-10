@@ -112,7 +112,7 @@ end
 --- Where NSS's release tags are listed, and where each release's
 --- certdata.txt -- Mozilla's root store, with its trust bits and
 --- distrust dates -- is served by its tag.
-local nss_tags <const> = "https://api.github.com/repos/nss-dev/nss/git/matching-refs/tags/NSS_?per_page=100"
+local nss_tags <const> = "https://api.github.com/repos/mozilla/nss/git/matching-refs/tags/NSS_?per_page=100"
 
 --- What GitHub's API wants of a request: it refuses one with no
 --- User-Agent.
@@ -120,7 +120,7 @@ local github_headers <const>: {string:string} = {
   ["Accept"] = "application/vnd.github+json",
   ["User-Agent"] = "cosmic-refresh",
 }
-local nss_certdata <const> = "https://raw.githubusercontent.com/nss-dev/nss/%s/lib/ckfw/builtins/certdata.txt"
+local nss_certdata <const> = "https://raw.githubusercontent.com/mozilla/nss/%s/lib/ckfw/builtins/certdata.txt"
 
 --- Mozilla's OneCRL, as its remote settings changeset: the newest state,
 --- and the same URL asking for one state by its timestamp.

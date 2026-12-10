@@ -1,7 +1,7 @@
-version 3.6.1
-url https://github.com/microsoft/mimalloc/archive/refs/tags/v3.6.1.tar.gz
-sha256 d0ae452351e9a7576b7e980f09eaad643302fcb6fc44d524d5e907326a6ec059
-strip mimalloc-3.6.1/
+version 3.7.2
+url https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.2.tar.gz
+sha256 c3b0725b34ab44761e39a3654429809c3f1f3061e446c3f9cbd984ebffc6bd28
+strip mimalloc-3.7.2/
 keep LICENSE
 keep include/**.h
 keep src/**.c

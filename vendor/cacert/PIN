@@ -1,6 +1,6 @@
-version NSS_3_132_RTM
-url https://raw.githubusercontent.com/nss-dev/nss/NSS_3_132_RTM/lib/ckfw/builtins/certdata.txt
-sha256 3ec2b4d240dc12c747eaf450061db84af757c483bbda302f9e29ceb5d70be510
+version NSS_3_135_RTM
+url https://raw.githubusercontent.com/mozilla/nss/NSS_3_135_RTM/lib/ckfw/builtins/certdata.txt
+sha256 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292
 file certdata.txt
 keep certdata.txt
 kind data
