@@ -323,13 +323,10 @@ local release_assets <const> = "http://uploads.test/repos/o/r/releases/5/assets"
 
 local function test_an_upload_sends_the_bytes_to_the_upload_origin_with_the_token()
   local client, sent = live({ { reply("201 Created", "", '{"id":1,"name":"a b","state":"uploaded"}') } })
-  -- Small enough to fit one write to the script's socket on every leg:
-  -- the script replies at once, and curl ends the request once the
-  -- response is whole, so macOS's small socket buffer would leave the
-  -- rest of a larger body unsent and unrecorded.
-  -- TODO: send a body the size of a real asset once core/http.c's
-  -- script holds its reply until the request it replies to is whole.
-  local bytes = "\0\1binary\255" .. string.rep("x", 2000)
+  -- The size of a real asset: the script holds its reply until the
+  -- request is whole, so the body is sent and recorded on every leg,
+  -- macOS's small socket buffer too.
+  local bytes = "\0\1binary\255" .. string.rep("x", 3 * 1024 * 1024)
   local ok, why = GithubApi.upload(client, release_assets .. "{?name,label}", "a b", bytes)
   assert(ok, why)
   assert(#sent == 1)
