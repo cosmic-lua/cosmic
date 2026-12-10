@@ -264,9 +264,8 @@ promises lean on come first:
   for one larger than a caller would hold; and a chunked body's trailers,
   which are checked and dropped.
 - [`cosmic.web.middleware`] past what the first parts need, each once a part of
-  the web layer wants one: `Web.timing`, `Web.request_id` (paired with the
-  CSP nonce and sessions) and `Web.limit_body` (paired with
-  [`Server.ServeSpec.body_limit`]).
+  the web layer wants one: `Web.timing` and `Web.request_id` (paired
+  with the CSP nonce and sessions).
 - [`cosmic.web.session.cookie`] past signing, once a caller needs it: an
   encrypted store over [`cosmic.cipher`]'s ChaCha20-Poly1305, for values
   the user must not read, under the token's `v` field.
@@ -602,7 +601,6 @@ four-producer provenance join.
 [`Server.none_match`]: ../cosmic/http/server.tl
 [`Server.range`]: ../cosmic/http/server.tl
 [`Server.serve`]: ../cosmic/http/server.tl
-[`Server.ServeSpec.body_limit`]: ../cosmic/http/server.tl
 [`Server.ServeSpec.tls`]: ../cosmic/http/server.tl
 [`Shape.list`]: ../cosmic/shape.tl
 [`Shape.map`]: ../cosmic/shape.tl

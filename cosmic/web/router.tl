@@ -256,6 +256,10 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   local what = ("%q"):format(pattern)
   if route.handler == nil then refuse(what, "it has no handler") end
   if #route.methods == 0 then refuse(what, "it names no method") end
+  local limit = route.body_limit
+  if limit ~= nil and not (math.type(limit) == "integer" and limit >= 0) then
+    refuse(what, ("its body_limit is %s, not an integer from 0"):format(tostring(limit)))
+  end
   if ctx.keep_prefix and reserved(ctx.prefix, segments) then
     refuse(what, "/_web/ is reserved for cosmic.web's own assets")
   end
@@ -287,7 +291,8 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   end
   local handler = Middleware.compose(stack, assert(route.handler))
   local full_name = if route.name ~= "" then ctx.name_prefix .. route.name else "" end
-  local info: Types.RouteInfo = { name = full_name, pattern = full_pattern, methods = route.methods }
+  local info: Types.RouteInfo = { name = full_name, pattern = full_pattern, methods = route.methods,
+    body_limit = route.body_limit }
   for _, method in ipairs(route.methods) do
     if not method:find(METHOD) then
       refuse(what, ("%q is not a method in capitals"):format(method))
@@ -405,6 +410,9 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
   end
   local segments = parsed.segments
   local what = ("mount %q"):format(route.pattern)
+  if route.body_limit ~= nil then
+    refuse(what, "a mount takes no body_limit: give it to the routes inside")
+  end
   if ctx.keep_prefix and reserved(ctx.prefix, segments) then
     refuse(what, "/_web/ is reserved for cosmic.web's own assets")
   end

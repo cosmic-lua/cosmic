@@ -80,6 +80,9 @@ local record Types
     --- The methods the route takes; empty for a mount that serves a
     --- handler, which takes every method.
     methods: {string}
+    --- The server's body limit for the route: [`RouteOptions.body_limit`];
+    --- nil for the server's own.
+    body_limit?: integer
   end
 
   --- What the router does about a trailing "/": see [`Web.RouterOptions`].
@@ -246,15 +249,14 @@ local record Types
     fallback?: Handler
     --- A mount's reverse resolver: see [`Web.MountOptions.reverse`].
     reverse?: function(prefix: string, params: {string:string}): string?, string
+    --- The server's body limit for the leaf: [`RouteOptions.body_limit`].
+    body_limit?: integer
     --- What a typed route binds, erased of its types; nil for a plain
     --- route and for a mount.
     mut input?: RouteInput
   end
 
   --- What [`Web.route`] and the method constructors take beside the handler.
-  -- TODO: add `body_limit` here, and give Web.serve's server a
-  -- `body_limit(method, path)` that looks it up in the router, from
-  -- `Route.input.max_bytes`.
   record RouteOptions
     --- The name [`App.url_for`] finds the route by, unique in its router.
     name?: string
@@ -267,6 +269,18 @@ local record Types
     --- For a typed route: the body limit, the names left out of a
     --- re-render and the rest of [`Input.Options`].
     input_options?: InputOptions
+    --- The most bytes of a request body the server reads for this route,
+    --- in place of [`Web.serve`]'s `limits.body_bytes` (1 MiB): so an
+    --- upload route takes more than the rest, or a form route less. The
+    --- server refuses a larger body with 413 before the handler runs. It
+    --- bounds what the server reads; a reader's own `max_bytes` still
+    --- bounds what the handler takes. An integer from 0. The server knows
+    --- only the method and path when it chooses: a request the app then
+    --- refuses (a host outside `trusted_hosts`, middleware that turns it
+    --- away) may still have that much read and dropped, so raise it only
+    --- on routes that take large bodies. A mount of a handler
+    --- ([`Web.mount_handler`]) keeps the server's limit.
+    body_limit?: integer
   end
 
   --- What [`Web.mount`] and [`Web.mount_handler`] take.

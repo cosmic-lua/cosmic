@@ -286,6 +286,17 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     served.shutdown = cleanup
     return true
   end
+  -- The matched route's own limit; nil, the server's, for any other
+  -- outcome (a miss, a redirect, a mount of a handler). The request is
+  -- matched again in `app.handle`: a match does not wait or raise, and
+  -- the head's size bounds its cost.
+  local router = app.router
+  local function body_limit(method: string, path: string): integer?
+    local outcome = router:match(method, path)
+    local route = outcome.route
+    if outcome.kind ~= "match" or route == nil then return nil end
+    return route.body_limit
+  end
   local filed: Tailscale.Serving? = nil
   local refusal = ""
   local on_ready = opts.on_ready
@@ -313,7 +324,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       listeners = listeners, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
       idle_ns = opts.idle_ns, head_ns = opts.head_ns, body_ns = opts.body_ns, compress = opts.compress,
       grace_ns = opts.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = opts.on_listen,
-      handle = handle,
+      handle = handle, body_limit = body_limit,
       on_stop = function(server: Net.Server)
         app.stopped = true
         -- The daemon stops sending requests before those in flight drain.
