@@ -375,7 +375,10 @@ local record Git
     --- (as [`fast_forward`]) or `merge`, a commit of both as parents and the
     --- message `Merge <rev>`, its files merged path by path: a change on
     --- one side is kept, a file both changed is merged as [`Merge.three`]
-    --- does, and added files, deleted files and mode changes are taken.
+    --- does, and added files, deleted files and mode changes are taken. A
+    --- file one side renamed (the same blob, or at least half its lines, at
+    --- a new path) takes the other side's change at its new path.
+    --- `ORIG_HEAD` names where HEAD was, as git keeps it.
     --- Refused, with nothing changed, when a tracked file has changes,
     --- staged or not, when an untracked file is in the way, when a
     --- submodule changes, when another program holds the index's lock or
@@ -388,7 +391,10 @@ local record Git
     --- `git rebase` does, each with its author and message, and moves
     --- HEAD's branch to the last: HEAD's commit and `up to date`,
     --- `fast-forward` or `rebase`. A commit whose change is already in
-    --- `onto` is dropped. Refused, and nothing changed, on the conditions
+    --- `onto` is dropped; one that was empty to begin with is kept. Renames
+    --- are followed as `merge` follows them, each commit is made at the
+    --- time it is replayed, `ORIG_HEAD` names where HEAD was, and the
+    --- reflogs say `rebase (finish): <branch> onto <commit>`. Refused, and nothing changed, on the conditions
     --- `merge` refuses, when a replayed commit conflicts (the message names
     --- it and its paths), or when HEAD's commits include a merge.
     rebase: function(Repo, onto: string, who?: Person): (string, string) | (nil, Failure)
@@ -1862,6 +1868,32 @@ local record PackEntry
   --- Once resolved: what it is and its name.
   mut kind?: Git.Kind
   mut oid?: string
+end
+
+--- The most pairs of a dropped and an added path a merge compares by
+--- their lines to find a rename, and the most bytes of a blob it reads
+--- for that; past them, only renames of the same blob are found.
+local RENAME_PAIRS <const> = 10000
+local RENAME_BYTES <const> = 1 << 20
+--- The most bytes of blobs one side's rename search reads in all.
+local RENAME_BUDGET <const> = 64 << 20
+--- The empty blob, which git's merge pairs with nothing.
+local EMPTY_BLOB <const> = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
+--- A dropped path, an added one, and how alike their lines are.
+local record RenamePair
+  from: string
+  to: string
+  score: number
+end
+
+--- The sides of a merge with their renames carried: see `renamed`.
+local record Renamed
+  base: {string:Git.TreeEntry}
+  ours: {string:Git.TreeEntry}
+  theirs: {string:Git.TreeEntry}
+  --- Paths both sides moved, each to its own new name.
+  clashes: {string}
 end
 
 --- How many links `place` has made, so each temporary name is new.
@@ -4741,6 +4773,22 @@ local class Repository is Git.Repo
       drop_lock(index_lock)
       return nil, rtrouble
     end
+    -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
+    -- first, as git writes it, so a failure to keep it changes nothing.
+    if head ~= nil then
+      local orig_lock, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
+      if orig_lock == nil then
+        drop_lock(ref_lock)
+        drop_lock(index_lock)
+        return nil, otrouble
+      end
+      local kept, ktrouble = commit_lock(orig_lock)
+      if not kept then
+        drop_lock(ref_lock)
+        drop_lock(index_lock)
+        return nil, ktrouble
+      end
+    end
     local wrote, atrouble = self:checkout_tree(old, new, verb, index_lock)
     if wrote == nil then
       drop_lock(ref_lock)
@@ -4795,6 +4843,182 @@ local class Repository is Git.Repo
     return self:tree_of(entries)
   end
 
+  --- The three sides of a merge with each rename one side made carried
+  --- to the other two: the base's and the other side's entry at the old
+  --- path move to the new one. A path both sides moved, to two places,
+  --- is a clash.
+  function renamed(self, base: {string:Git.TreeEntry}, ours: {string:Git.TreeEntry},
+                   theirs: {string:Git.TreeEntry}): (Renamed) | (nil, Failure)
+    local function moves(side: {string:Git.TreeEntry}): ({string:string}) | (nil, Failure)
+      local gone: mut {string} = {}
+      local added: mut {string} = {}
+      for path, e in pairs(base) do
+        if side[path] == nil and (e.mode == "100644" or e.mode == "100755" or e.mode == "120000") then
+          gone[#gone + 1] = path
+        end
+      end
+      for path, e in pairs(side) do
+        if base[path] == nil and (e.mode == "100644" or e.mode == "100755" or e.mode == "120000") then
+          added[#added + 1] = path
+        end
+      end
+      table.sort(gone)
+      table.sort(added)
+      local out: mut {string:string} = {}
+      if #gone == 0 or #added == 0 then return out end
+      local taken: mut {string:boolean} = {}
+      -- The same blob first.
+      local by_oid: mut {string:string} = {}
+      -- Keyed by kind too: a link pairs with a link alone. An empty
+      -- blob pairs with nothing, as git's merge pairs none.
+      local function key_of(e: Git.TreeEntry): string
+        return (if e.mode == "120000" then "l" else "f" end) .. e.oid
+      end
+      for _, path in ipairs(added) do
+        local e = side[path]!
+        if by_oid[key_of(e)] == nil and e.oid ~= EMPTY_BLOB then by_oid[key_of(e)] = path end
+      end
+      local left: mut {string} = {}
+      for _, path in ipairs(gone) do
+        local to = by_oid[key_of(base[path]!)]
+        if to ~= nil and taken[to] == nil then
+          out[path] = to
+          taken[to] = true
+        else
+          left[#left + 1] = path
+        end
+      end
+      -- Then like text, for as many pairs as stay cheap.
+      local fresh: mut {string} = {}
+      for _, path in ipairs(added) do
+        if taken[path] == nil and side[path]!.mode ~= "120000" and side[path]!.oid ~= EMPTY_BLOB then
+          fresh[#fresh + 1] = path
+        end
+      end
+      if #left == 0 or #fresh == 0 or #left * #fresh > RENAME_PAIRS then return out end
+      -- Each blob's lines, read while their bytes stay under the budget.
+      local budget = RENAME_BUDGET
+      local function lines_of(oid: string): ({string:integer}, integer) | (nil, Failure)
+        local counts: mut {string:integer} = {}
+        if budget <= 0 then return counts, 0 end
+        local blob, btrouble = self:read_kind(oid, "blob")
+        if blob == nil then return nil, btrouble end
+        local n = 0
+        budget = budget - #blob.data
+        if #blob.data > RENAME_BYTES or budget < 0 or blob.data:find("%z") ~= nil then
+          return counts, 0
+        end
+        for line in blob.data:gmatch("[^\n]*\n?") do
+          if line ~= "" then
+            counts[line] = (counts[line] or 0) + 1
+            n = n + 1
+          end
+        end
+        return counts, n
+      end
+      local fresh_lines: mut {{string:integer}} = {}
+      local fresh_counts: mut {integer} = {}
+      for i, path in ipairs(fresh) do
+        local counts, n = lines_of(side[path]!.oid)
+        if counts == nil then return nil, n end
+        fresh_lines[i] = counts
+        fresh_counts[i] = n
+      end
+      -- Every pair at least half alike, as git scores them (the lines
+      -- both hold over the larger file's), best first.
+      local pairs_found: mut {RenamePair} = {}
+      for _, path in ipairs(left) do
+        if base[path]!.mode ~= "120000" and base[path]!.oid ~= EMPTY_BLOB then
+          local counts, n = lines_of(base[path]!.oid)
+          if counts == nil then return nil, n end
+          for i = 1, #fresh do
+            local m = fresh_counts[i]!
+            if n > 0 and m > 0 then
+              local shared = 0
+              for line, k in pairs(counts) do
+                shared = shared + math.min(k, fresh_lines[i]![line] or 0)
+              end
+              local score = shared / math.max(n, m)
+              if score >= 0.5 then
+                pairs_found[#pairs_found + 1] = { from = path, to = fresh[i]!, score = score }
+              end
+            end
+          end
+        end
+      end
+      table.sort(pairs_found, function(x: RenamePair, y: RenamePair): boolean
+        if x.score ~= y.score then return x.score > y.score end
+        if x.from ~= y.from then return x.from < y.from end
+        return x.to < y.to
+      end)
+      for _, pair in ipairs(pairs_found) do
+        if out[pair.from] == nil and taken[pair.to] == nil then
+          out[pair.from] = pair.to
+          taken[pair.to] = true
+        end
+      end
+      return out
+    end
+    local ours_moves, otrouble = moves(ours)
+    if ours_moves == nil then return nil, otrouble end
+    local theirs_moves, ttrouble = moves(theirs)
+    if theirs_moves == nil then return nil, ttrouble end
+    local nb: mut {string:Git.TreeEntry} = {}
+    local no: mut {string:Git.TreeEntry} = {}
+    local nt: mut {string:Git.TreeEntry} = {}
+    for k, v in pairs(base) do
+      nb[k] = v
+    end
+    for k, v in pairs(ours) do
+      no[k] = v
+    end
+    for k, v in pairs(theirs) do
+      nt[k] = v
+    end
+    local clashes: mut {string} = {}
+    local function carry(from: string, to: string, other: mut {string:Git.TreeEntry})
+      -- The other side deleted what this one moved: git's rename/delete.
+      if other[from] == nil then
+        clashes[#clashes + 1] = from
+        return
+      end
+      local e = nb[from]!
+      nb[from] = nil
+      nb[to] = { mode = e.mode, name = to:match("[^/]*$")!, oid = e.oid }
+      local o = other[from]
+      other[from] = nil
+      if o ~= nil then other[to] = { mode = o.mode, name = to:match("[^/]*$")!, oid = o.oid } end
+    end
+    local olds: mut {string} = {}
+    for from in pairs(ours_moves) do
+      olds[#olds + 1] = from
+    end
+    for from in pairs(theirs_moves) do
+      if ours_moves[from] == nil then olds[#olds + 1] = from end
+    end
+    table.sort(olds)
+    for _, from in ipairs(olds) do
+      local o_to, t_to = ours_moves[from], theirs_moves[from]
+      if o_to ~= nil and t_to ~= nil then
+        -- Both moved it: to one place, the move stands on both sides;
+        -- to two, it is a clash.
+        if o_to == t_to then
+          local e = nb[from]!
+          nb[from] = nil
+          nb[o_to] = { mode = e.mode, name = o_to:match("[^/]*$")!, oid = e.oid }
+        else
+          clashes[#clashes + 1] = from
+        end
+      elseif o_to ~= nil then
+        -- A path the other side added at the new name too is no move.
+        if nt[o_to] == nil then carry(from, o_to, nt) end
+      elseif t_to ~= nil then
+        if no[t_to] == nil then carry(from, t_to, no) end
+      end
+    end
+    return { base = nb, ours = no, theirs = nt, clashes = clashes }
+  end
+
   --- The files of `ours` and `theirs`, each a change of `base`'s, merged
   --- as `git merge` does, path by path: a change on one side is taken; a
   --- file both changed is merged by [`Merge.three`] and its modes by the
@@ -4811,6 +5035,12 @@ local class Repository is Git.Repo
     local function plain(e: Git.TreeEntry?): boolean
       return e ~= nil and (e.mode == "100644" or e.mode == "100755")
     end
+    -- Renames, as git finds them: a path one side dropped and another it
+    -- added with the same blob, or with at least half its lines, is one
+    -- file moved, so the other side's change to it follows it.
+    local renames, rtrouble = self:renamed(base, ours, theirs)
+    if renames == nil then return nil, rtrouble end
+    base, ours, theirs = renames.base, renames.ours, renames.theirs
     local paths: mut {string:boolean} = {}
     for _, side in ipairs({ base, ours, theirs }) do
       for path in pairs(side) do
@@ -4824,6 +5054,9 @@ local class Repository is Git.Repo
     table.sort(names)
     local merged: mut {string:Git.TreeEntry} = {}
     local conflicts: mut {string} = {}
+    for _, path in ipairs(renames.clashes) do
+      conflicts[#conflicts + 1] = path
+    end
     for _, path in ipairs(names) do
       local b, o, t = base[path], ours[path], theirs[path]
       local took: Git.TreeEntry? = nil
@@ -4993,6 +5226,8 @@ local class Repository is Git.Repo
     local who = self:actor(given)
     for i = #replay, 1, -1 do
       local c = replay[i]!
+      -- Each commit is made when it is replayed, as git makes it.
+      who = self:actor(given)
       local parent_files, pf = self:files(c.parents[1]!)
       if parent_files == nil then return nil, pf end
       local c_files, cf = self:files(c.oid)
@@ -5005,8 +5240,11 @@ local class Repository is Git.Repo
       if tree == nil then return nil, wtrouble end
       local tip_commit, tcrouble = self:commit_info(tip)
       if tip_commit == nil then return nil, tcrouble end
-      -- A commit whose change is already there is dropped, as git does.
-      if tree ~= tip_commit.tree then
+      -- A commit whose change is already there is dropped, as git does;
+      -- one that was empty to begin with is kept, as git keeps it.
+      local parent_commit, pctrouble = self:commit_info(c.parents[1]!)
+      if parent_commit == nil then return nil, pctrouble end
+      if tree ~= tip_commit.tree or c.tree == parent_commit.tree then
         local oid, ctrouble = self:commit_object(tree, { tip }, c.author, who, c.message)
         if oid == nil then return nil, ctrouble end
         tip = oid
@@ -5015,7 +5253,7 @@ local class Repository is Git.Repo
     end
     local held_ref: string = if ref ~= false then ref else "HEAD" end
     local moved, utrouble = self:move_head(old_files, tip_files, "rebase", held_ref, head, tip,
-      "rebase onto " .. onto .. ": finished", who)
+      "rebase (finish): " .. held_ref .. " onto " .. target, who)
     if not moved then return nil, utrouble end
     return tip, "rebase"
   end

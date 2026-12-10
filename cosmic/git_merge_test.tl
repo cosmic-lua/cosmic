@@ -184,3 +184,59 @@ local function test_rebase_conflict_is_refused_and_changes_nothing(tmp: string)
   assert(read(s.root, "f.txt") == "1\ntwo\n3\n" and read(s.root, "x.txt") == "x\n")
   clean(s.repo)
 end
+
+--- A file our side renamed takes their change at its new path, by the
+--- same blob or by most of its lines; and their rename takes ours.
+local function test_merge_follows_renames(tmp: string)
+  local text = "1\n2\n3\n4\n5\n6\n7\n8\n"
+  local s = scene(tmp, { { path = "old.txt", text = text }, { path = "keep.txt", text = "k\n" } },
+    { { { path = "old.txt" }, { path = "dir/new.txt", text = text } } },
+    { { { path = "old.txt", text = "1\n2\n3\n4\n5\n6\n7\neight\n" } } })
+  local _, result = assert(s.repo:merge(s.theirs[1]!, WHO))
+  assert(result == "merge", result)
+  assert(read(s.root, "old.txt") == nil and read(s.root, "dir/new.txt") == "1\n2\n3\n4\n5\n6\n7\neight\n",
+    tostring(read(s.root, "dir/new.txt")))
+  clean(s.repo)
+  -- Their rename with an edit, against our change elsewhere in the file.
+  local t = scene(tmp .. "/2", { { path = "a.txt", text = text } },
+    { { { path = "a.txt", text = "one\n2\n3\n4\n5\n6\n7\n8\n" } } },
+    { { { path = "a.txt" }, { path = "b.txt", text = "1\n2\n3\n4\n5\n6\n7\nEIGHT\n" } } })
+  assert(t.repo:merge(t.theirs[1]!, WHO))
+  assert(read(t.root, "a.txt") == nil and read(t.root, "b.txt") == "one\n2\n3\n4\n5\n6\n7\nEIGHT\n",
+    tostring(read(t.root, "b.txt")))
+  clean(t.repo)
+  -- Both sides moved it, each to its own name: a clash, nothing changed.
+  local u = scene(tmp .. "/3", { { path = "a.txt", text = text } },
+    { { { path = "a.txt" }, { path = "mine.txt", text = text } } },
+    { { { path = "a.txt" }, { path = "yours.txt", text = text } } })
+  local got, why = u.repo:merge(u.theirs[1]!, WHO)
+  assert(got == nil and tostring(why):find("conflicts in a.txt", 1, true) ~= nil, tostring(why))
+  assert(u.repo:head() == u.ours[1])
+  -- One side moved it, the other deleted it: a clash, not a silent loss.
+  local v = scene(tmp .. "/4", { { path = "a.txt", text = text }, { path = "k.txt", text = "k\n" } },
+    { { { path = "a.txt" }, { path = "moved.txt", text = text } } },
+    { { { path = "a.txt" } } })
+  got, why = v.repo:merge(v.theirs[1]!, WHO)
+  assert(got == nil and tostring(why):find("conflicts in a.txt", 1, true) ~= nil, tostring(why))
+  assert(read(v.root, "moved.txt") == text)
+end
+
+--- A rebase keeps a commit that was empty to begin with, follows a
+--- rename, writes ORIG_HEAD and logs as git does.
+local function test_rebase_keeps_empty_commits_and_writes_orig_head(tmp: string)
+  local text = "1\n2\n3\n4\n5\n6\n7\n8\n"
+  local s = scene(tmp, { { path = "a.txt", text = text } },
+    { { { path = "a.txt", text = "one\n2\n3\n4\n5\n6\n7\n8\n" } } },
+    { { { path = "a.txt" }, { path = "b.txt", text = text } } })
+  local empty_oid = assert(s.repo:commit({ message = "nothing\n", author = WHO, committer = WHO, allow_empty = true }))
+  local oid, result = assert(s.repo:rebase(s.theirs[1]!, WHO))
+  assert(result == "rebase", result)
+  local log = assert(s.repo:log({ limit = 3 }))
+  assert(log[1]!.oid == oid and log[1]!.message == "nothing\n" and log[2]!.message == "ours 1\n", log[1]!.message)
+  assert(log[1]!.tree == log[2]!.tree)
+  assert(read(s.root, "b.txt") == "one\n2\n3\n4\n5\n6\n7\n8\n" and read(s.root, "a.txt") == nil)
+  assert(read(s.root, ".git/ORIG_HEAD") == empty_oid .. "\n")
+  local reflog = assert(read(s.root, ".git/logs/refs/heads/main"))
+  assert(reflog:find("\trebase (finish): refs/heads/main onto " .. s.theirs[1]! .. "\n", 1, true) ~= nil, reflog)
+  clean(s.repo)
+end
