@@ -39,7 +39,11 @@ Test.policy{
     { path = "o/fixtures/performance/program", letters = "r" },
     { path = "o/fixtures/performance/perf.tl", letters = "r" },
   },
+  env = { "COSMIC_FIXTURE_PLACED" },
   profiles = { "system" },
+  requires = {
+    "env:COSMIC_FIXTURE_PLACED",
+  },
 }
 
 -- The controller's entry is the lifecycle seam, which takes a few pairs where

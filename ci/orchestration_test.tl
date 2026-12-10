@@ -885,6 +885,13 @@ local function test_every_sandboxed_fixture_is_keyed_by_the_product(tmp: string)
     end
     if Orchestration.sandboxed_fixtures()[name] == true then
       sandboxed = sandboxed + 1
+      -- Only its run sets a COSMIC_FIXTURE_* variable, and it reads files
+      -- only its run places: a plain `cosmic test` in ci/ finds it n/a.
+      local policy = assert(code:match("\nTest%.policy%s*%(?%s*(%b{})"), name .. ": no Test.policy")
+      local requires = policy:match("requires%s*=%s*(%b{})") or ""
+      assert(requires:find('"env:COSMIC_FIXTURE_[A-Z_]+"') ~= nil,
+        name .. ": a sandboxed fixture requires no variable only its run sets " ..
+          "(COSMIC_FIXTURE_PLACED where it reads only what was placed)")
       local host = declared_reads(name)
       if name == "performance" then
         assert(host["o/fixtures/performance/program"] == true and
@@ -2087,7 +2094,7 @@ end
 
 --- The fixture project holds the driver namespace's JSON data beside its
 --- modules (the capabilities and run names the driver reads), leaves its
---- directories, and refuses any file but a module among the fixtures.
+--- directories and its own tests, and refuses any file but a module among the fixtures.
 local function test_a_fixture_project_takes_the_drivers_json_data(tmp: string)
   local Orchestration = require("ci.orchestration")
   local driver = tmp .. "/ci/driver.tl"
@@ -2096,7 +2103,11 @@ local function test_a_fixture_project_takes_the_drivers_json_data(tmp: string)
   assert(Fs.write(driver, "return 0\n"))
   assert(Fs.write(tmp .. "/ci/capabilities.json", "{}\n"))
   assert(Fs.write(tmp .. "/ci/run_names.json", "{}\n"))
+  assert(Fs.write(tmp .. "/ci/driver_test.tl", "\n"))
   local project = Orchestration.fixture_project(driver, tmp .. "/work")
+  assert(assert(Fs.status(project .. "/ci/driver_test.tl")).exists ~= true,
+    "the namespace's own test was copied")
+  assert(assert(Fs.read(project .. "/ci/driver.tl")) == "return 0\n")
   assert(assert(Fs.read(project .. "/ci/capabilities.json")) == "{}\n")
   assert(assert(Fs.read(project .. "/ci/run_names.json")) == "{}\n")
   assert(assert(Fs.status(project .. "/ci/fixtures")).exists ~= true, "the fixtures were copied as modules")
