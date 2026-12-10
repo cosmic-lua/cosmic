@@ -428,6 +428,36 @@ function test_report.missing_relative_paths(message: string): {string}
   return found
 end
 
+--- The relative paths a failure `message` says a child could not start for want of `rx` (cosmic.child's
+--- `child: start: Permission denied: running "PATH"`, or "Operation not permitted" under Seatbelt), each once, in order; none that is absolute or leaves the
+--- tree.
+function test_report.unstarted_relative_paths(message: string): {string}
+  local found: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  -- Landlock refuses with EACCES, Seatbelt with EPERM.
+  local denied: mut {string:boolean} = { [sys.errno_message(sys.EACCES)] = true, [sys.errno_message(sys.EPERM)] = true }
+  for why, path in message:gmatch("child: start: ([^:\n]+): running \"([^\"]+)\"") do
+    local leaves = denied[why] ~= true or path:sub(1, 1) == "/"
+    for part in path:gmatch("[^/]+") do
+      if part == ".." then leaves = true end
+    end
+    if not leaves and seen[path] == nil then
+      seen[path] = true
+      found[#found + 1] = path
+    end
+  end
+  return found
+end
+
+--- What a failure says of `path`, a file of the tree a test started that its sandbox does not let it run: the
+--- grant that lets it start the file. `readable` says the test declared it to read (`r`), so it is told it may read
+--- it and not run it; otherwise it is not in the sandbox at all.
+function test_report.run_hint(path: string, readable: boolean): string
+  return path .. (if readable then " is in this test's sandbox to read, not to run" else
+    " is not in this test's sandbox, though it is in the tree" end) .. ": grant it in " ..
+    "Test.policy { grants = { { path = \"" .. path .. "\", letters = \"rx\" } } } (see cosmic docs cosmic.test)"
+end
+
 --- What a failure says of `path`, a file of the tree the test read without
 --- declaring it: it is in the tree, not in the sandbox the test runs in. A
 --- file in a directory is told the directory's grant too, for a test that

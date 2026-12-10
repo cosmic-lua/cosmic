@@ -1726,6 +1726,24 @@ local function tree_note(rec: Recording, job: Job, message: string): string
       lines[#lines + 1] = "\n  " .. hint
     end
   end
+  -- A file of the tree it started and may not run: declared `r` alone, or not at all. One it may run already, or
+  -- whose mode lets no one run it, is no grant's to mend. A path is read from the tree's root, as the test's is
+  -- unless it started the child elsewhere.
+  for _, said in ipairs(test_report.unstarted_relative_paths(message)) do
+    local path = said
+    while path:sub(1, 2) == "./" do path = path:sub(3) end
+    local there_status, _ = Fs.status(rec.root .. "/" .. path)
+    local stat = if there_status ~= nil then there_status.stat else nil end
+    local runnable = stat ~= nil and stat.mode & 73 ~= 0
+    local runs = false
+    for _, granted in ipairs(effective.runs or {}) do
+      local dir = granted:gsub("/+$", "")
+      if path == dir or path:sub(1, #dir + 1) == dir .. "/" then runs = true end
+    end
+    if path ~= "" and runnable and not runs then
+      lines[#lines + 1] = "\n  " .. test_report.run_hint(path, in_sandbox(effective, path))
+    end
+  end
   return table.concat(lines)
 end
 

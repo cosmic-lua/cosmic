@@ -334,6 +334,27 @@ local function test_a_failure_names_the_relative_paths_it_did_not_find()
       "(see cosmic docs cosmic.test)")
 end
 
+--- A failure to start a file for want of `rx` names its relative path once, and its hint the `rx` grant; an
+--- absolute path or one out of the tree is none of its business.
+local function test_a_failure_names_the_relative_paths_it_could_not_start()
+  local function found(message: string): string
+    return table.concat(test_report.unstarted_relative_paths(message), " ")
+  end
+  local denied = "child: start: Permission denied: running "
+  assert(found("x:8: " .. denied .. "\"bin/tool\" (the program, or the interpreter it starts through)") == "bin/tool")
+  assert(found(denied .. "\"a.sh\" " .. denied .. "\"a.sh\" " .. denied .. "\"b.sh\"") == "a.sh b.sh")
+  assert(found(denied .. "\"/usr/bin/env\"") == "")
+  assert(found(denied .. "\"../x.sh\"") == "")
+  assert(found("a.sh: No such file or directory") == "")
+  assert(found("child: start: Operation not permitted: running \"c.sh\"") == "c.sh", "Seatbelt's EPERM")
+  assert(found("child: start: Exec format error: running \"d.sh\"") == "")
+  assert(test_report.run_hint("bin/tool", false):find("^bin/tool is not in this test's sandbox, though it is in the " ..
+      "tree: grant it in Test.policy { grants = { { path = \"bin/tool\", letters = \"rx\" } } }") ~= nil)
+  assert(test_report.run_hint("bin/tool", true) == "bin/tool is in this test's sandbox to read, not to run: grant it in " ..
+      "Test.policy { grants = { { path = \"bin/tool\", letters = \"rx\" } } } (see cosmic docs cosmic.test)",
+    test_report.run_hint("bin/tool", true))
+end
+
 --- A file in a directory is told the directory's grant too, for a test that reads more of it.
 local function test_a_file_in_a_directory_is_told_the_directory_grant()
   assert(test_report.tree_hint("a/b/c.txt") == "a/b/c.txt is not in this test's sandbox, though it is in the " ..
