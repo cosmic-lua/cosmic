@@ -706,7 +706,7 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
       ok(what .. " -> listening on 127.0.0.1:" .. tostring(port))
       return { server = server, port = port }
     end
-    local _, _ = Clock.sleep(Clock.ms(50))
+    local _, _ = Clock.sleep(Clock.ms(5))
   end
   local text, _ = Fs.read(out_path)
   fail(g, what .. " printed no 'listening on 127.0.0.1:<port>' line in 5s: " ..
@@ -2071,7 +2071,7 @@ local function relay_split(g: Grade, target: Target, port: integer)
   local _, _ = conn:shutdown("write")
   local deadline = Clock.monotonic_ns() + Clock.seconds(2)
   while #target.split == before and Clock.monotonic_ns() < deadline do
-    local _, _ = Clock.sleep(Clock.ms(20))
+    local _, _ = Clock.sleep(Clock.ms(2))
   end
   local kept = target.split[before + 1]
   check(g, kept == "after", "what a client sends after its target half-closed still reaches it",

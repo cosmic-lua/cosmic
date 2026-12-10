@@ -2156,7 +2156,7 @@ local function real(out: string): Agent.System
         stop()
         return nil, "it ended before it served"
       end
-      local _, _ = Clock.sleep(50000000)
+      local _, _ = Clock.sleep(Clock.ms(5))
     end
     stop()
     return nil, "it did not serve in " .. tostring(seconds) .. " s"
@@ -2352,7 +2352,8 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
         end
       end
     end
-    local _, _ = Clock.sleep(200000000)
+    -- Arms run for minutes: a tenth of a second of lag costs nothing and wakes this process little.
+    local _, _ = Clock.sleep(Clock.ms(100))
   end
   if #failed > 0 then
     return nil, "the process of an arm ended with an error: " .. table.concat(failed, ", ")

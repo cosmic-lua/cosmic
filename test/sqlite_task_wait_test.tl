@@ -18,9 +18,9 @@ local function held(path: string, lock: string): Sqlite.Handle, Sqlite.Handle
 end
 
 --- Runs `wait` as a task beside one that ends `holder`'s transaction
---- after `hold_ns`: what `wait` returned, and whether the other task
---- let go before `wait` returned.
-local function race(holder: Sqlite.Handle, hold_ns: integer, wait: function(): boolean): boolean, boolean
+--- once `wait` has run to the lock and parked there: what `wait`
+--- returned, and whether the other task let go before `wait` returned.
+local function race(holder: Sqlite.Handle, wait: function(): boolean): boolean, boolean
   local answered, released_first = false, false
   local released = false
   Poll.run(function()
@@ -28,7 +28,11 @@ local function race(holder: Sqlite.Handle, hold_ns: integer, wait: function(): b
       answered = wait()
       released_first = released
     end)
-    assert(Clock.sleep(hold_ns))
+    -- The waiting task runs to the lock and parks; a wait that held the thread would come back here only once
+    -- it had failed. (The spawned task runs ahead of this one in the next turn, so one yield does it; the second is
+    -- margin.)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
     assert(holder:exec("COMMIT"))
     released = true
     assert(waiting:join())
@@ -38,7 +42,7 @@ end
 
 local function test_a_run_parks_at_a_write_lock(tmp: string)
   local holder, waiter = held(tmp .. "/run.db", "BEGIN IMMEDIATE")
-  local ok, first = race(holder, Clock.ms(30), function(): boolean
+  local ok, first = race(holder, function(): boolean
     local done, _ = waiter:run("INSERT INTO t VALUES (?1)", { 1 })
     return done == true
   end)
@@ -50,7 +54,7 @@ end
 
 local function test_a_transact_parks_at_its_begin(tmp: string)
   local holder, waiter = held(tmp .. "/transact.db", "BEGIN IMMEDIATE")
-  local ok, first = race(holder, Clock.ms(30), function(): boolean
+  local ok, first = race(holder, function(): boolean
     local done, _ = waiter:transact(function(): (true) | (nil, Failure)
       return waiter:run("INSERT INTO t VALUES (2)")
     end)
@@ -68,7 +72,7 @@ local function test_a_query_parks_at_a_read_lock(tmp: string)
   -- Prepared before the lock, so the wait is the step's, not the schema's.
   local reading = assert(waiter:prepare("SELECT x FROM t"))
   assert(holder:exec("COMMIT; BEGIN EXCLUSIVE"))
-  local ok, first = race(holder, Clock.ms(30), function(): boolean
+  local ok, first = race(holder, function(): boolean
     local rows, _ = reading:rows()
     return rows ~= nil and #rows == 1
   end)
@@ -83,7 +87,7 @@ local function test_a_prepare_parks_at_a_schema_read(tmp: string)
   local holder, waiter = held(path, "BEGIN EXCLUSIVE")
   -- A handle reads the schema at its first prepare, under the lock.
   local fresh = assert(Sqlite.open(path, { wait = Clock.seconds(5) }))
-  local ok, first = race(holder, Clock.ms(30), function(): boolean
+  local ok, first = race(holder, function(): boolean
     local statement, _ = fresh:prepare("SELECT x FROM t")
     if statement == nil then return false end
     statement:close()
@@ -113,7 +117,8 @@ local function test_a_task_waits_its_turn_behind_one_parked_on_its_handle(tmp: s
       assert(not done)
       order[#order + 1] = "transact"
     end)
-    assert(Clock.sleep(Clock.ms(30)))
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
     assert(holder:exec("COMMIT"))
     assert(writing:join())
     assert(undoing:join())
@@ -190,7 +195,7 @@ local function test_a_task_cancelled_at_a_lock_fails_cancelled(tmp: string)
       local _, trouble = waiter:run("INSERT INTO t VALUES (1)")
       why = trouble
     end)
-    assert(Clock.sleep(Clock.ms(20)))
+    assert(Clock.sleep(0))
     waiting:cancel()
     assert(waiting:join())
   end)
