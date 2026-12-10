@@ -155,6 +155,9 @@ local exempt: {string: string} = {
   ["core/syscalls.c cosmic_sys_openpty held-across-raise"] =
     "the answer table and interned keys are made before either descriptor: " ..
     "the remaining integer pushes and rawsets into its two reserved slots allocate nothing",
+  ["core/syscalls.c cosmic_sys_pipe held-across-raise"] =
+    "the answer table and its interned keys are made before the pipe: " ..
+    "the integer pushes and rawsets into its two reserved slots allocate nothing",
   ["core/syscalls_fs.c cosmic_sys_open_temporary held-across-raise"] =
     "its answer, and the answer's \"fd\" key, exist before the file is opened, " ..
     "so setting the descriptor into it allocates nothing",
@@ -204,11 +207,13 @@ local acquires: {string: integer} = {
 --- its name): F_DUPFD and F_DUPFD_CLOEXEC, which sys.dup calls.
 local fcntl_duplicates: {integer: boolean} = { [0] = true, [1030] = true }
 
---- The calls that take nothing when they fail: SQLite leaves a statement
---- it could not prepare NULL. A connection it could not open is not, and
---- must still be closed.
+--- The calls that take nothing when they fail, telling it by an answer
+--- other than 0: SQLite leaves a statement it could not prepare NULL, and
+--- a pipe that fails opens no end. A connection SQLite could not open is
+--- not, and must still be closed.
 local absent_on_failure: {string: boolean} = {
   sqlite3_prepare = true, sqlite3_prepare_v2 = true, sqlite3_prepare_v3 = true,
+  pipe = true, pipe2 = true,
 }
 
 --- The calls that release a resource passed to them.

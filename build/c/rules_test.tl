@@ -171,7 +171,7 @@ int flags(lua_State *L, int fd) {
 
 int closed(lua_State *L) {
   int ends[2];
-  if (pipe(ends) != 0) return 0;
+  if (pipe(ends) != 0) return luaL_error(L, "a failed pipe opens no end");
   close(ends[0]);
   close(ends[1]);
   lua_pushstring(L, "allocates");
