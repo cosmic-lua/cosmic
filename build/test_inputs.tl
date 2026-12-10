@@ -128,9 +128,9 @@ for _, name in ipairs(Test.runtime_environment) do
 end
 
 --- The modules of the tree a process of this program runs before the
---- chunk `cosmic -e` hands it runs ([`cmd.cosmic.dispatch`], then [`cmd.cosmic.eval`]), and
+--- chunk `cosmic -e` hands it runs ([`cmd/cosmic/dispatch.tl`], then [`cmd/cosmic/eval.tl`]), and
 --- nothing else of the tree: cosmic's main and the lean way dispatch
---- takes to `-e` and `--version` ([`cmd.cosmic.version`]), with what each requires at its top level. `-e` checks and
+--- takes to `-e` and `--version` ([`cmd/cosmic/version.tl`]), with what each requires at its top level. `-e` checks and
 --- compiles its chunk with the checker ([`build.standalone`] and what it
 --- requires), so a module that declares `lua` ([`cosmic.test`]) holds that
 --- closure beside these, as if it required [`build.standalone`] at its top
@@ -166,7 +166,7 @@ test_inputs.standalone_loads = {
 --- is sought ([`build.key_parts`]' `reads_compiler`), for its key: every
 --- one of them but `lua_loads` and `standalone_loads` where it declares
 --- `lua`. Neither way reads it before its chunk or
---- file runs, and [`cmd.cosmic.dispatch`] reaches it only through
+--- file runs, and [`cmd/cosmic/dispatch.tl`] reaches it only through
 --- build.run_stamp ([`run_stamp.own_tool`]), a reader itself: so a closure
 --- that lets a process reach that read holds a reader the search finds, and
 --- an edit to the compiler, which moves its identity, runs a test that

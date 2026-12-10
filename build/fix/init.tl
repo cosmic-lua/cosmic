@@ -2169,7 +2169,7 @@ end
 --- tree's own databases hold, so its links are that tree's run's.
 --- `root`, [`rebuild.here`] and [`docs.databases`] are the working
 --- directory, which a run started below the tree's root has already
---- moved to that root ([`cmd.cosmic.tree_root`]).
+--- moved to that root ([`cmd/cosmic/tree_root.tl`]).
 local function check_links(ctx: Fix)
   local c_files = assert(ctx.c_files)
   local ready = assert(ctx.ready)
