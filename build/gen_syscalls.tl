@@ -106,6 +106,15 @@ local record generator
   Member: Member
   Alias: Alias
   Declarations: Declarations
+
+  --- What [`generator.prechecked`] finds before a boot.
+  record Prechecked
+    --- The first header's refusal, naming the header; nil for none.
+    refused: string?
+    --- A line for each binding that takes a descriptor and has no case
+    --- in core/artifact_fd_test.tl.
+    notes: {string}
+  end
 end
 
 --- Whether a binding's parameter, by its name and its declaration's
@@ -722,6 +731,62 @@ function generator.declaration(header: string, target?: Target): string?, string
   end
   out[#out + 1] = ""
   return table.concat(out, "\n"), ""
+end
+
+--- The keys of the table `name` declared in core/artifact_fd_test.tl's
+--- text (`fd_test`), one per line (`  key = ...`): its `cases`, and the
+--- `not_descriptors` it exempts.
+local function fd_test_keys(fd_test: string, name: string): {string:boolean}
+  local out: mut {string:boolean} = {}
+  local block = ("\n" .. fd_test):match("\nlocal " .. name .. "[^\n]*= {\n(.-)\n}\n") or ""
+  for key in ("\n" .. block):gmatch("\n  ([%w_]+) = ") do
+    out[key] = true
+  end
+  return out
+end
+
+--- What a boot would refuse in the binding headers, read before it
+--- compiles a line, so that a slip in an annotation costs no zig build:
+--- `headers` holds each of [`generator.targets`]' header texts by its
+--- path (one missing is skipped). Its `refused` is the first header's
+--- refusal, naming the header; its `notes` say of every binding that
+--- takes a descriptor ([`generator.descriptor`]) with no case in
+--- core/artifact_fd_test.tl (`fd_test`, its text; none when nil) that
+--- its test fails until it has one.
+--- @param headers each header's text, by its path in the tree
+--- @param fd_test the text of core/artifact_fd_test.tl
+function generator.prechecked(headers: {string:string}, fd_test?: string): generator.Prechecked
+  local cases = if fd_test ~= nil then fd_test_keys(fd_test, "cases") else nil end
+  local none: {string:boolean} = {}
+  local exempt = if fd_test ~= nil then fd_test_keys(fd_test, "not_descriptors") else none end
+  local notes: mut {string} = {}
+  if cases ~= nil and next(cases) == nil then
+    notes[#notes + 1] = "core/artifact_fd_test.tl: no `cases` table read from it, so no binding is checked for " ..
+      "a case of its own; that test still checks them"
+    cases = nil
+  end
+  for _, derivation in ipairs(generator.targets) do
+    local path = derivation.target.header
+    local header = headers[path]
+    if header ~= nil then
+      local found, trouble = generator.read(header)
+      if found == nil then
+        return { refused = path .. ": " .. trouble, notes = notes }
+      end
+      for _, call in ipairs(found.calls) do
+        if cases ~= nil and cases[call.name] == nil and exempt[call.name] == nil then
+          for _, parameter in ipairs(call.parameters) do
+            if generator.descriptor(parameter) then
+              notes[#notes + 1] = path .. ": " .. call.name .. " takes a descriptor (" .. parameter.name ..
+                ") and core/artifact_fd_test.tl's `cases` has no case for it; that test fails until it has one"
+              break
+            end
+          end
+        end
+      end
+    end
+  end
+  return { refused = nil, notes = notes }
 end
 
 return generator

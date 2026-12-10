@@ -86,6 +86,36 @@ local function test_boot_into_reports_a_failed_boot(tmp: string)
   assert(assert(Fs.read(root .. "/bin/ran")) == boot_words() .. "\n")
 end
 
+--- A binding header the boot would refuse is refused before bin/zig
+--- starts, naming the header, where the tree reads headers as this tool
+--- does; where the tree's reader differs, the boot goes on, saying so.
+local function test_boot_into_refuses_a_refused_header_before_zig(tmp: string)
+  local root = tree_with_zig(tmp, 1)
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/build"))
+  assert(Fs.write(root .. "/core/socket.h", table.concat({
+    "/*",
+    " * --- Does a thing.",
+    " * ---@return boolean|nil ok what it made",
+    " * ---@return string error what went wrong",
+    " * ---@return integer errno the error number",
+    " */",
+    "COSMIC_SYSCALL(thing, 0);",
+    "",
+  }, "\n")))
+  assert(Fs.write(root .. "/build/gen_syscalls.tl", assert(Store.source("build.gen_syscalls"))))
+  local trouble = reboot.boot_into(root, { "test" }, {})
+  assert(trouble:find("^core/socket%.h: thing: .*never boolean|nil; fix it") ~= nil, trouble)
+  assert(Fs.read(root .. "/bin/ran") == nil, "bin/zig ran")
+  assert(Fs.write(root .. "/build/gen_syscalls.tl", "-- another reader\n"))
+  local failed, said = complaints(function(): string
+    return reboot.boot_into(root, { "test" }, {})
+  end)
+  assert(failed:find("bin/zig " .. boot_words() .. " failed", 1, true), failed)
+  assert(said:find("core/socket.h: thing:", 1, true) ~= nil and said:find("booting all the same", 1, true) ~= nil,
+    said)
+end
+
 --- The boot a run holding the rebuild lock starts is handed that lock
 --- (build/zig.tl takes it otherwise, and would wait on its parent for
 --- good); one started by a run that holds none is handed nothing.

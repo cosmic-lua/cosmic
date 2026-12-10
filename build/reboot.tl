@@ -33,6 +33,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local gen_syscalls = require("build.gen_syscalls")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -959,6 +960,28 @@ end
 local function boot(root: string, argv: {string}, host_only: boolean, why: string,
                     run_in: mut {string:string}, entered: string): string
   local command = table.concat(reboot.boot_command("bin/zig", host_only), " ")
+  -- A binding header the boot would refuse is refused here, before minutes of zig.
+  local headers: mut {string:string} = {}
+  for _, derivation in ipairs(gen_syscalls.targets) do
+    local text, _ = Fs.read(root .. "/" .. derivation.target.header)
+    if text ~= nil then headers[derivation.target.header] = text end
+  end
+  local fd_test, _ = Fs.read(root .. "/core/artifact_fd_test.tl")
+  local prechecked = gen_syscalls.prechecked(headers, fd_test)
+  local refused = prechecked.refused
+  if refused ~= nil then
+    -- Only this tool's own reader may refuse: a tree whose reader moved may take what this one does not.
+    local own, _ = Store.source("build.gen_syscalls")
+    local tree_reader, _ = Fs.read(root .. "/build/gen_syscalls.tl")
+    if own ~= nil and own == tree_reader then
+      return refused .. "; fix it and run this again (" .. command ..
+        " was not started; run it yourself to boot all the same)"
+    end
+    log:complain(refused .. " (by this tool's build/gen_syscalls.tl, which the tree's has replaced; booting all the same)")
+  end
+  for _, note in ipairs(prechecked.notes) do
+    log:complain(note)
+  end
   -- The rebuild takes minutes with cold caches (about 3 on a 4-vCPU VM), so a caller can put it in the background at once.
   log:complain(why .. "; running " .. command .. " (a cold rebuild takes a few minutes)")
   -- The boot takes the rebuild lock (build/zig.tl), which a guard
