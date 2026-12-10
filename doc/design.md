@@ -856,9 +856,11 @@ across rename and unlink. when the C core's inputs differ, only zig
 can build it. so the tree's tool runs `bin/zig build boot` and
 re-enters. under `COSMIC_AUTO_BOOT=0` it refuses with exit 3 instead.
 a rebuild or a boot that the checker refuses writes no tool, unless it
-refused only tests and test support (`*_test.tl`, `test/`), which the
-tool carries none of ([`build.refusals.tests_only`]). it then says the
-refusals and writes the tool. a run of a refused test fails.
+refused only files the tool carries none of
+([`build.refusals.uncarried_only`]): tests and test support
+(`*_test.tl`, `test/`), a script at the root, and an app under `cmd/`
+but `cmd/cosmic/` ([`build.identity.apart_from_tool`]). it then says the
+refusals and writes the tool. a run of a refused file fails.
 
 semantic identities keep different kinds of reuse separate:
 
@@ -2012,8 +2014,9 @@ in [roadmap.md](roadmap.md).
 [`Store.web_asset`]: ../cosmic/store.tl
 [`Test.policy`]: ../cosmic/test.tl
 
+[`build.identity.apart_from_tool`]: ../build/identity.tl
 [`build.pipeline`]: ../build/pipeline.tl
-[`build.refusals.tests_only`]: ../build/refusals.tl
+[`build.refusals.uncarried_only`]: ../build/refusals.tl
 [`build/aws_lc.zig`]: ../build/aws_lc.zig
 [`build/embed.tl`]: ../build/embed.tl
 [`build/markers.tl`]: ../build/markers.tl

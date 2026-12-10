@@ -521,7 +521,7 @@ local function test_self_rebuild_past_a_refused_test(tmp: string)
   took_compiles("refused test", seed, since, err)
   Fixture.contains(outcome.out, "step8-docs-marker")
   Fixture.contains(outcome.err, "build/zz_refused_test.tl")
-  Fixture.contains(outcome.err, "only tests and test support are refused")
+  Fixture.contains(outcome.err, "only files the tool carries none of")
   assert(Fixture.hash(program) ~= before_hash,
     "refused test: the rebuild did not write the tool")
 

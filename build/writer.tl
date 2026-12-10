@@ -1466,20 +1466,35 @@ function writer.write_recorded(handle: work.Handle, out: string, result: importe
   return true, ""
 end
 
+--- Whether the projection `whole` is of cosmic's own tree, whose program is the tool ([`identity.tool_main`]): only there
+--- are files apart from the tool ([`identity.apart_from_tool`]); a fixture's tree of flat modules at its root is carried
+--- whole.
+local tool_tree <const> = "EXISTS (SELECT 1 FROM whole.modules WHERE path = '" .. identity.tool_main .. "')"
+
 --- The modules a projection holds that the tool built from it does not
 --- carry: its tests and examples, and the CI driver's modules under `ci/`,
 --- which run on the pinned release from a copy ([`identity.is_tool`]'s
---- `not_carried`). A module a carried one requires is
---- carried anyway, since the tool could not load without it. A module's
+--- `not_carried`), and the files at the root and the apps under `cmd/` but `cmd/cosmic/`
+--- ([`identity.apart_from_tool`]). A module a carried one requires is
+--- carried anyway, since the tool could not load without it ([`apart_required`] refuses that of a file apart from the
+--- tool, whose edits move no fingerprint). A module's
 --- kind is only its file name. Each statement below names `dropped` from
 --- this, so a row is left out only for being about one.
 local dropped_modules <const> =
   "WITH RECURSIVE carried(path) AS (" ..
   "SELECT path FROM whole.modules WHERE kind NOT IN ('test', 'example') AND file NOT GLOB 'ci/*' " ..
+  "AND NOT (" .. identity.apart_from_tool_sql("file") .. " AND " .. tool_tree .. ") " ..
   "UNION SELECT i.requires FROM whole.imports i " ..
   "JOIN carried c ON i.path = c.path), " ..
   "dropped(path) AS (SELECT path FROM whole.modules " ..
   "EXCEPT SELECT path FROM carried) "
+
+--- The files apart from the tool ([`identity.apart_from_tool`]) that a carried module requires all the same, by
+--- `dropped_modules`'s `carried`: the tool would carry them, but an edit to one moves no fingerprint, so the tool would
+--- go stale without saying so.
+local apart_required <const> = dropped_modules ..
+  "SELECT file FROM whole.modules WHERE path IN carried AND " .. identity.apart_from_tool_sql("file") .. " AND " ..
+  tool_tree .. " ORDER BY file"
 
 --- The type a doc row `d` of a library module that is not public (a
 --- `cosmic.internal.*` one, or a closed directory's own) is or is
@@ -1539,6 +1554,9 @@ local carry: {string} = {
   -- carry (see [`writer.carried`]).
   "INSERT INTO main.meta SELECT * FROM whole.meta WHERE key NOT IN ('projected', 'projected_code') " ..
     "ORDER BY key",
+  -- The tool's main is cmd/cosmic's, which the projection's `main` need not name: that is the last main the tree
+  -- compiled, and an app under cmd/ beside it ([`identity.apart_from_tool`]) compiles after it.
+  "UPDATE main.meta SET value = '" .. identity.tool_main .. "' WHERE key = 'main' AND " .. tool_tree,
   dropped_modules .. "INSERT INTO main.modules SELECT * FROM whole.modules " ..
     "WHERE path NOT IN dropped ORDER BY path",
   dropped_modules .. "INSERT INTO main.imports SELECT * FROM whole.imports " ..
@@ -1636,6 +1654,21 @@ function writer.carried(whole: string, out: string,
       "ATTACH DATABASE ?1 AS whole", { text(whole) })
     if not attached then
       return false, tostring(attach_trouble)
+    end
+    local apart, apart_trouble = db:rows(apart_required)
+    if apart == nil then
+      local _, _ = db:exec("DETACH whole")
+      return false, tostring(apart_trouble)
+    end
+    if #apart > 0 then
+      local _, _ = db:exec("DETACH whole")
+      local files: mut {string} = {}
+      for _, row in ipairs(apart) do
+        files[#files + 1] = row:text(1)
+      end
+      return false, "a module the tool carries requires " .. table.concat(files, ", ") ..
+        ", which the tool is not made of (a file at the root, or an app under cmd/ but cmd/cosmic/); " ..
+        "move it under a tree the tool is made of, such as cosmic/ or build/"
     end
     local made, refused = db:transact(function(): (true) | (nil, Failure)
       for _, statement in ipairs(carry) do
