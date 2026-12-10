@@ -186,18 +186,23 @@ local exempt: {string: string} = {
 
 --- The calls that take a resource, and the argument that receives it
 --- when it is not the call's value: `sqlite3_prepare_v2(db, sql, n,
---- &statement, tail)` hands its statement back through its fourth.
--- TODO: count `fcntl(fd, F_DUPFD_CLOEXEC, ...)` (sys.dup) and `pipe`'s
--- two ends as acquisitions: a raise between one and its release goes
--- unseen today. `fcntl` takes a descriptor only for its F_DUPFD
--- commands, so this waits on the rule telling a call by its arguments.
+--- &statement, tail)` hands its statement back through its fourth, and
+--- `pipe(ends)` its two descriptors through its first, an array held as
+--- one: the first `close` of either end releases it. `fcntl` is one only
+--- for its duplicating commands ([`fcntl_duplicates`]).
 local acquires: {string: integer} = {
   malloc = 0, calloc = 0, realloc = 0, strdup = 0, strndup = 0,
   fopen = 0, fdopen = 0, opendir = 0, fdopendir = 0,
   open = 0, openat = 0, mkstemp = 0, mkostemp = 0, dup = 0, socket = 0,
+  pipe = 1, pipe2 = 1,
   sqlite3_prepare = 4, sqlite3_prepare_v2 = 4, sqlite3_prepare_v3 = 5,
   sqlite3_open = 2, sqlite3_open_v2 = 2,
 }
+
+--- `fcntl`'s commands that hand back a new descriptor, by their values in
+--- the Linux compile the check reads (the dump holds a macro's value, not
+--- its name): F_DUPFD and F_DUPFD_CLOEXEC, which sys.dup calls.
+local fcntl_duplicates: {integer: boolean} = { [0] = true, [1030] = true }
 
 --- The calls that take nothing when they fail: SQLite leaves a statement
 --- it could not prepare NULL. A connection it could not open is not, and
@@ -311,6 +316,15 @@ local function referenced(node: Node): string?
   local r = tree.referent(bare)
   if r ~= nil and (r.kind == "Var" or r.kind == "ParmVar") then return r.id end
   return nil
+end
+
+--- The local array an element of which `node` names (`ends[0]`), or nil:
+--- closing an end of a pipe releases the pair.
+local function subscripted(node: Node): string?
+  local bare = tree.bare(node)
+  if bare.kind ~= "ArraySubscriptExpr" then return nil end
+  local base = bare.children[1]
+  return if base ~= nil then referenced(base) else nil end
 end
 
 --- Whether a call is handed the state, directly or through a buffer,
@@ -687,7 +701,7 @@ local function expression(ctx: Context, node: Node, state: State)
       local always_released = name ~= nil and releases[name] == true
       if always_released or released_at ~= nil then
         for i, argument in ipairs(arguments(n)) do
-          local id = referenced(argument)
+          local id = referenced(argument) or subscripted(argument)
           if id ~= nil and (always_released or (released_at ~= nil and released_at[i] == true)) then
             state.held[id] = nil
           end
@@ -707,6 +721,10 @@ local function expression(ctx: Context, node: Node, state: State)
       end
       local slot: integer? = nil
       if name ~= nil then slot = acquires[name] end
+      if name == "fcntl" then
+        local command = constant_at(arguments(n), 2)
+        if command ~= nil and fcntl_duplicates[command] == true then slot = 0 end
+      end
       if name ~= nil and slot ~= nil then
         local held: Local?
         if slot == 0 then
