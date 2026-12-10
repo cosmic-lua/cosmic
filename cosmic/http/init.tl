@@ -1385,16 +1385,16 @@ end
 ---     local gone = assert(Http.request("DELETE", "https://example.com/items/1", { timeout_ns = Clock.seconds(30) }))
 ---     print(put.status, gone.status)
 ---
---- An empty `method`, or an `opts.body` with "GET" or "HEAD", raises:
---- the request would not be the one asked for.
+--- An empty `method`, or an `opts.body` with "HEAD", raises: the
+--- request would not be the one asked for. A GET may carry a body (a
+--- search API's query), sent as it is with the method named.
 function Http.request(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
   stated(opts)
   if method == nil or method == "" then -- checked: compare_disjoint
     error("http: Http.request's method is empty; name one, as \"GET\" or \"PUT\"", 2)
   end
-  -- core/http.c's set_method drops a body sent with HEAD, and sends one
-  -- with GET as a POST (its TODO says when that changes).
-  if opts.body ~= nil and (method == "GET" or method == "HEAD") then
+  -- core/http.c's set_method drops a body sent with HEAD.
+  if opts.body ~= nil and method == "HEAD" then
     error(("http: Http.request sends no body with %s"):format(method), 2)
   end
   local limit = body_limit(opts.max_bytes)

@@ -1075,10 +1075,10 @@ struct request {
     }                                                                \
   } while (0)
 
-/* Sets the request's method and body. GET, HEAD and POST use curl's
- * own options for them, so a redirect curl follows changes the method
- * exactly as RFC 9110 says (a 303, or a 301/302 after POST, becomes a
- * GET); any other method is sent as a custom one, still with the body,
+/* Sets the request's method and body. HEAD, POST and a GET without a
+ * body use curl's own options for them, so a redirect curl follows
+ * changes the method exactly as RFC 9110 says (a 303, or a 301/302
+ * after POST, becomes a GET); any other method, a GET with a body too, is sent as a custom one, still with the body,
  * and keeps it through a 301 or 302: curl sends that body as a POST's,
  * and would otherwise turn the method into a GET there as it does a
  * POST's. */
@@ -1098,12 +1098,10 @@ static CURLcode set_method (struct transfer *t, const struct request *r,
     SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)0);
     SET(CURLOPT_POSTFIELDS, "");
   }
-  /* TODO: a string `body` with `method = "GET"` goes as a POST, since
-   * CURLOPT_POSTFIELDS makes it one and GET is not named: name it too
-   * once a caller needs a GET with a body (Http.request refuses one
-   * until then). */
+  /* CURLOPT_POSTFIELDS makes a request a POST: a GET with a body is
+   * named, as any other method is, so it goes as the GET it is. */
   if (method != NULL && strcmp(method, "POST") != 0 &&
-      strcmp(method, "GET") != 0) {
+      (strcmp(method, "GET") != 0 || r->body != NULL)) {
     SET(CURLOPT_CUSTOMREQUEST, method);
     SET(CURLOPT_POSTREDIR, (long)(CURL_REDIR_POST_301 | CURL_REDIR_POST_302));
     t->keeps_body = 1;

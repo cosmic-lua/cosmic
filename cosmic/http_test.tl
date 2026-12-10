@@ -160,23 +160,28 @@ local function test_a_307_after_post_repeats_the_post_and_its_body()
 end
 
 --- A 301 or 302 after a method with a body other than POST repeats it,
---- body and all: only a POST's becomes a GET. A 303 still does.
+--- body and all: only a POST's becomes a GET. A 303 still does, without
+--- the body. A GET with a body is such a method.
 local function test_a_301_or_302_after_put_repeats_the_put_and_its_body()
-  for _, status in ipairs({ "301 Moved Permanently", "302 Found" }) do
-    local response, _, sent = fetch({
-      reply(status, "Location: /again\r\n"),
-      reply("200 OK", "", "ok"),
-    }, { timeout_ns = Clock.seconds(60), method = "PUT", body = "payload" })
-    assert(response.status == 200)
-    assert(sent:find("PUT /again HTTP/1.1\r\n", 1, true) ~= nil, sent)
-    assert(count(sent, "payload") == 2, sent)
+  for _, method in ipairs({ "PUT", "GET" }) do
+    for _, status in ipairs({ "301 Moved Permanently", "302 Found" }) do
+      local response, _, sent = fetch({
+        reply(status, "Location: /again\r\n"),
+        reply("200 OK", "", "ok"),
+      }, { timeout_ns = Clock.seconds(60), method = method, body = "payload" })
+      assert(response.status == 200)
+      assert(sent:find(method .. " /again HTTP/1.1\r\n", 1, true) ~= nil, sent)
+      assert(count(sent, "payload") == 2, sent)
+    end
+    local _, _, sent = fetch({
+      reply("303 See Other", "Location: /done\r\n"),
+      reply("200 OK", "", "got"),
+    }, { timeout_ns = Clock.seconds(60), method = method, body = "payload" })
+    assert(sent:find("GET /done HTTP/1.1\r\n", 1, true) ~= nil, sent)
+    assert(count(sent, "payload") == 1, sent)
+    local after = sent:sub(assert(sent:find("GET /done", 1, true)))
+    assert(after:lower():find("content-length", 1, true) == nil, sent)
   end
-  local _, _, sent = fetch({
-    reply("303 See Other", "Location: /done\r\n"),
-    reply("200 OK", "", "got"),
-  }, { timeout_ns = Clock.seconds(60), method = "PUT", body = "payload" })
-  assert(sent:find("GET /done HTTP/1.1\r\n", 1, true) ~= nil, sent)
-  assert(count(sent, "payload") == 1, sent)
 end
 
 local function test_a_custom_method_is_sent_as_is()
@@ -1205,12 +1210,11 @@ local function test_request_sends_its_method()
 end
 
 --- The request is the one asked for, or none: an empty method, and a
---- body with GET or HEAD, raise before anything is sent.
+--- body with HEAD, raise before anything is sent.
 local function test_request_refuses_what_it_would_not_send_as_asked()
   local script = { reply("200 OK", "") }
   local refused: {string:Http.RequestOptions} = {
     [""] = { timeout_ns = Clock.seconds(60), script = script },
-    GET = { timeout_ns = Clock.seconds(60), body = "x", script = script },
     HEAD = { timeout_ns = Clock.seconds(60), body = "x", script = script },
   }
   for method, opts in pairs(refused) do
@@ -1219,6 +1223,19 @@ local function test_request_refuses_what_it_would_not_send_as_asked()
   end
   local got, trouble = Http.request("PUT", url, { timeout_ns = Clock.seconds(60), script = script })
   assert(got ~= nil and got.status == 200, trouble)
+end
+
+--- A GET with a body goes as a GET, the body with it: CURLOPT_POSTFIELDS
+--- alone would make it a POST.
+local function test_a_get_with_a_body_goes_as_a_get()
+  local got, trouble = Http.request("GET", url,
+    { timeout_ns = Clock.seconds(60), body = '{"q":1}', script = { reply("200 OK", "", "found") } })
+  assert(got ~= nil and got.body == "found", trouble)
+  local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), method = "GET", body = "q=1" })
+  assert(sent:find("^GET ") ~= nil, sent)
+  assert(sent:find("\r\nContent-Length: 3\r\n", 1, true) ~= nil and sent:find("\r\n\r\nq=1$") ~= nil, sent)
+  local _, _, plain = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), body = "q=1" })
+  assert(plain:find("^POST ") ~= nil, plain)
 end
 
 --- The options a caller passes are left as they were.
