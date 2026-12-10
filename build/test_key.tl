@@ -22,17 +22,6 @@
 --- modules the harness holds is outside build/harness_epoch.tl's `library`
 --- rule (the TODO at `key_roots`).
 
--- TODO: name this module where the comments of build/test_policy.tl,
--- build/test_sandbox.tl, build/closure_store.tl, build/schema.tl,
--- build/artifact.tl and cosmic/store.tl still name build.test for what
--- moved here (`launch`, `scratch`, [`worker_environment`], [`sealed_for`],
--- `store_writer`, [`sweep_stores`], [`base_name`], `erased_require`, `harness`),
--- with the next edit to each that runs every test again anyway: the
--- runtime every key holds is made from the digests of the first two, a
--- store's address from the source of the next two, and the core's identity
--- from the last two, so a comment edit in any of them moves every key or
--- every store address, which this move leaves alone.
-
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -3506,13 +3495,12 @@ end
 ---
 --- A worker forks for its module's tests only where one after another can be given what each is promised: where
 --- a sandbox holds it, so that all it can write is its sandbox's /tmp, or its scratch directory alone where that
---- is the host's, which its worker puts back between tests (the host caches a module declares apart, which every
---- worker shares as it is), it has no loopback, whose sockets one test would leave the next, a Landlock ruleset
---- holds it (its policy's, where it may run this program; one whose module declares `nests` has none), and this
---- host's Landlock scopes signals.
+--- is the host's (as it is for a module that declares `noexec`, whose /noexec is a bind of a directory in it),
+--- which its worker puts back between tests (the host caches a module declares apart, which every worker shares
+--- as it is), it has no loopback, whose sockets one test would leave the next, a Landlock ruleset holds it (its
+--- policy's, where it may run this program; one whose module declares `nests` has none), and this host's
+--- Landlock scopes signals.
 ---
---- TODO: fork for a module that declares `noexec`, once its worker puts back the private directory it is given
---- at /noexec between tests as it does /tmp.
 --- TODO: fork for a module that declares `loopback`, once a copy can be given a network namespace of its own, so
 --- that no test meets the sockets an earlier one left closing.
 --- TODO: fork in an unsandboxed run (macOS, COSMIC_TEST_SANDBOX=0), once a worker there can tell that a test left
@@ -3520,8 +3508,7 @@ end
 local function relay_for(s: Starting): Prepared?
   local declares = s.effective
   local scoped, _ = worker.forks_here()
-  if s.rec.sandbox and next(declares.network) == nil and declares.nests ~= true and
-      declares.noexec ~= true and scoped then
+  if s.rec.sandbox and next(declares.network) == nil and declares.nests ~= true and scoped then
     local made_relay, relay_trouble = worker.relay()
     if made_relay == nil then
       return cannot("a stream for its worker's reports: " .. relay_trouble, false, nil)
