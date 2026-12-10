@@ -43,9 +43,9 @@ local function test_a_granted_file_is_read_and_an_ungranted_one_is_not(tmp: stri
   assert(Fs.mkdirs(tmp .. "/other"))
   assert(Fs.write(tmp .. "/ro/a", "alpha\n"))
   assert(Fs.write(tmp .. "/other/b", "beta\n"))
-  local ran = cosmic(tmp, { "sandbox", "--system", "--read", tmp .. "/ro", "--", "cat", tmp .. "/ro/a" })
+  local ran = cosmic(tmp, { "sandbox", "--system", "--grant", tmp .. "/ro", "--", "cat", tmp .. "/ro/a" })
   assert(ran.code == 0 and ran.out == "alpha\n" and ran.err == "", tostring(ran.code) .. ran.out .. ran.err)
-  local denied = cosmic(tmp, { "sandbox", "--system", "--read=" .. tmp .. "/ro", "cat", tmp .. "/other/b" })
+  local denied = cosmic(tmp, { "sandbox", "--system", "--grant=" .. tmp .. "/ro", "cat", tmp .. "/other/b" })
   assert(denied.code ~= 0 and denied.code < 125, tostring(denied.code))
   assert(denied.out == "" and denied.err:find("Permission denied", 1, true) ~= nil, denied.err)
   -- Nothing but what is granted: not the working directory either.
@@ -78,13 +78,13 @@ local function test_a_start_that_fails_exits_125_with_the_reason(tmp: string)
   assert(ran.code == 125 and ran.out == "", tostring(ran.code) .. ran.err)
   assert(ran.err:find("^cosmic: sandbox: ") and ran.err:find("limits.processes", 1, true), ran.err)
   -- A grant that names nothing is a start that cannot be met.
-  local missing = cosmic(tmp, { "sandbox", "--system", "--read", tmp .. "/absent", "--", "true" })
+  local missing = cosmic(tmp, { "sandbox", "--system", "--grant", tmp .. "/absent", "--", "true" })
   assert(missing.code == 125 and missing.err:find("absent", 1, true) ~= nil, tostring(missing.code) .. missing.err)
 end
 
 local function test_help_is_the_verbs_before_the_program_and_the_programs_after(tmp: string)
   local ran = cosmic(tmp, { "sandbox", "--help" })
-  assert(ran.code == 0 and ran.out:find("cosmic sandbox", 1, true) ~= nil and ran.out:find("--read", 1, true) ~= nil,
+  assert(ran.code == 0 and ran.out:find("cosmic sandbox", 1, true) ~= nil and ran.out:find("--grant", 1, true) ~= nil,
     ran.out)
   assert(cosmic(tmp, { "sandbox", "--system", "--help" }).out:find("--isolate", 1, true))
   local index = cosmic(tmp, { "help" })
@@ -119,10 +119,10 @@ local function test_cwd_starts_the_program_there_and_relative_paths_are_its(tmp:
   assert(Fs.mkdirs(tmp .. "/work"))
   assert(Fs.write(tmp .. "/work/a", "alpha\n"))
   searchable.open(tmp .. "/work/.")
-  local ran = cosmic(tmp, { "sandbox", "--system", "--cwd", "work", "--read", ".", "--", "cat", "a" })
+  local ran = cosmic(tmp, { "sandbox", "--system", "--cwd", "work", "--grant", ".", "--", "cat", "a" })
   assert(ran.code == 0 and ran.out == "alpha\n" and ran.err == "", tostring(ran.code) .. ran.out .. ran.err)
   -- The grant is the directory --cwd names, not the caller's.
-  local caller = cosmic(tmp, { "sandbox", "--system", "--cwd", "work", "--read", ".", "--", "ls", ".." })
+  local caller = cosmic(tmp, { "sandbox", "--system", "--cwd", "work", "--grant", ".", "--", "ls", ".." })
   assert(caller.code ~= 0 and caller.out == "", tostring(caller.code) .. caller.out)
 end
 
@@ -132,7 +132,7 @@ local function test_cosmic_alone_runs_this_program_under_the_sandbox(tmp: string
   assert(Fs.write(tmp .. "/work/run.tl", 'print("ran")\n'))
   searchable.share(tmp .. "/work")
   searchable.share(tmp .. "/work/run.tl")
-  local ran = cosmic(tmp .. "/work", { "sandbox", "--write", ".", "--",
+  local ran = cosmic(tmp .. "/work", { "sandbox", "--grant", ".:rwc", "--",
     (assert(Proc.executable())), "run.tl" })
   assert(ran.code == 0 and ran.out == "ran\n", tostring(ran.code) .. ": " .. ran.out .. ran.err)
 end

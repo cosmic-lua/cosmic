@@ -32,7 +32,7 @@ end
 
 local function test_a_command_line_it_refuses_exits_2(tmp: string)
   for _, words in ipairs({ { "sandbox" }, { "sandbox", "--system" }, { "sandbox", "--nope", "true" },
-      { "sandbox", "--path", "xr:.", "true" } }) do
+      { "sandbox", "--grant", ".:xr", "true" } }) do
     local ran = cosmic(tmp, words)
     assert(ran.code == 2 and ran.out == "", table.concat(words, " ") .. ": " .. tostring(ran.code) .. ran.err)
     assert(ran.err:find("^cosmic: sandbox: "), ran.err)
@@ -43,7 +43,7 @@ end
 --- A start the policy cannot make is the start's failure, 125, not the
 --- program's 127, whatever the program: here a grant of a path that is not there.
 local function test_a_start_the_policy_cannot_make_exits_125_not_127(tmp: string)
-  local grant = cosmic(tmp, { "sandbox", "--system", "--read", tmp .. "/absent", "--", "ls" })
+  local grant = cosmic(tmp, { "sandbox", "--system", "--grant", tmp .. "/absent", "--", "ls" })
   assert(grant.code == 125 and grant.out == "" and not grant.err:find("no PATH search", 1, true),
     tostring(grant.code) .. grant.err)
 end
@@ -52,6 +52,6 @@ local function test_a_program_that_cannot_be_run_exits_126(tmp: string)
   assert(Fs.write(tmp .. "/plain", "#!/bin/sh\n"))
   assert(sys.chmod(tmp .. "/plain", 420))
   searchable.open(tmp)
-  local ran = cosmic(tmp, { "sandbox", "--system", "--run", tmp .. "/plain", "--", tmp .. "/plain" })
+  local ran = cosmic(tmp, { "sandbox", "--system", "--grant", tmp .. "/plain:rx", "--", tmp .. "/plain" })
   assert(ran.code == 126 and ran.out == "", tostring(ran.code) .. ran.err)
 end
