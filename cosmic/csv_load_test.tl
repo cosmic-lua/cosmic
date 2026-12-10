@@ -36,6 +36,17 @@ local function test_load_keeps_text_as_written_when_raw()
   assert(db:close())
 end
 
+--- SQLite's CSV table reads a short record's missing cells as NULL, not
+--- the '' an empty cell is, so `load` can tell them apart
+--- (patch/sqlite-ext/16-csv-reports-what-the-reader-refuses.txt).
+local function test_csv_table_reads_a_short_records_missing_cells_as_null()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE VIRTUAL TABLE temp.c USING csv(data='a,b,c\n1\n2,,\n', header=1)"))
+  local got = quoted(db, "SELECT quote(a), quote(b), quote(c) FROM temp.c ORDER BY rowid")
+  assert(got == "'1'|NULL|NULL;'2'|''|''", got)
+  assert(db:close())
+end
+
 local function test_load_names_columns_as_csv_table_does()
   local db = assert(Sqlite.memory())
   assert(assert(Csv.load(db, "t", { text = "\xEF\xBB\xBFa,A,,rowid\n1,2,3,4\n" })).count == 1)

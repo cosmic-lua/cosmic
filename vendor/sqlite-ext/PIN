@@ -1,7 +1,7 @@
-version 3.54.1
-url https://www.sqlite.org/2026/sqlite-src-3540100.zip
-sha3-256 877c6f4996ce7adb368686bce21638de9e3d91534832ad3d9d119037d1bc22ad
-strip sqlite-src-3540100/
+version 3.55.0
+url https://www.sqlite.org/2026/sqlite-src-3550000.zip
+sha3-256 1f452f4ec87773effe57e6cb21a437383b90837d4ad68873de3cecca3c193f0f
+strip sqlite-src-3550000/
 keep src/sqlite3ext.h
 keep ext/misc/base64.c
 keep ext/misc/base85.c

@@ -675,9 +675,10 @@ print(row:text(1), row:text(2), row:text(3), row:text(4))
   blob is read as a big-endian real, here and in `ieee754_mantissa` and
   `ieee754_exponent`; any other X is read as SQLite reads a value as a
   real: NULL as 0.0, text as the number it begins with, if any, else 0.0.
-- `ieee754(M, E)`: the real M × 2^E, truncated toward zero to the 53 bits
-  a real holds: -0.0 for a negative M that underflows, ±Inf past the
-  largest real. M and E are read as integers: a real is truncated, and
+- `ieee754(M, E)`: the real M × 2^E. An M wider than the 53 bits a real
+  holds is rounded to them as CAST rounds, to nearest with ties to even; a
+  result below the smallest normal real is truncated toward zero, -0.0 for
+  a negative M that underflows; ±Inf past the largest real. M and E are read as integers: a real is truncated, and
   held to the 64-bit range. M of -2^63 or less gives NULL.
 - `ieee754_mantissa(X)`: the M of `ieee754(X)`.
 - `ieee754_exponent(X)`: the E of `ieee754(X)`.

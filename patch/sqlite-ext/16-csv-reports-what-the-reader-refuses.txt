@@ -1,5 +1,5 @@
 file: ext/misc/csv.c
-note: The reader records a stray quote, an unterminated quoted field, a failed allocation and (10-csv-reads-0xff-and-reports-a-read-error.txt) a read error, but nothing reports them during a scan: the statement succeeds with rows split, shifted, merged or cut short, and `"a"bc,d` loses `b` and `d`. This fails the statement with the reader's message. Clearing a short row's unread columns stops at the first that holds nothing, since the filled ones are a prefix: upstream clears every column on every short row, which a wide first line and many blank lines make quadratic. Upstream reads so as of 3.54.1.
+note: The reader records a stray quote, an unterminated quoted field, a failed allocation and (10-csv-reads-0xff-and-reports-a-read-error.txt) a read error, but nothing reports them during a scan: the statement succeeds with rows split, shifted, merged or cut short, and `"a"bc,d` loses `b` and `d`. This fails the statement with the reader's message. A short row's unread columns stay NULL, so a missing field differs from an empty one and a blank line reads as a row of NULLs (25-csv-reads-a-blank-line-as-nulls.txt); clearing them stops at the first that holds nothing, since the filled ones are a prefix. Upstream fails no statement as of 3.55.0, and fills every unread column of every short row with a new '' (unchecked), which a wide first line and many blank lines make quadratic.
 --- find
       i++;
     }
@@ -10,7 +10,7 @@ note: The reader records a stray quote, an unterminated quoted field, a failed a
     pCur->iRowid++;
     while( i<pTab->nCol ){
       sqlite3_free(pCur->azVal[i]);
-      pCur->azVal[i] = 0;
+      pCur->azVal[i] = sqlite3_mprintf("");
       pCur->aLen[i] = 0;
 --- replace
       i++;

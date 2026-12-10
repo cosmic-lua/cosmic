@@ -276,7 +276,7 @@ local record sqlite
   open_result: function(path: string, writable?: boolean, immutable?: boolean, create?: boolean, defensive?: boolean): OpenResult
   --- Disowns every connection this process has open through this module ([`cosmic.sqlite`]'s `disown`).
   disown: function()
-  --- The SQLite library's version, such as "3.54.1".
+  --- The SQLite library's version, such as "3.55.0".
   version: string
   --- `x` as SQLite writes a REAL as text: what `CAST(x AS TEXT)` and a
   --- column's text give for it.
