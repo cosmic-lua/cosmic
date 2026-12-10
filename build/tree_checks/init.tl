@@ -624,6 +624,42 @@ function tree_checks.named_plurals(prefix: string, named: {string: string}): {st
   return out
 end
 
+--- How long a scratch copy stays unwritten before a run whose pid is gone may remove it: a run in another pid namespace
+--- that shares the build directory looks gone, and writes its copy in seconds, moving its time all the while.
+local ORPHAN_SECONDS <const> = 60
+
+--- Whether `name`, a scratch copy (`<docs check>.named-<hash>.part.<pid>`, nothing after) in `directory` that
+--- [`carried_named`] gave, is a gone run's, killed before it renamed its copy into place, and unwritten for
+--- [`ORPHAN_SECONDS`]. Each is a whole copy of the carried docs database. A live run's scratch copy is its own to rename
+--- or remove.
+local function orphaned(directory: string, name: string, pid_text: string): boolean
+  local pid = math.tointeger(tonumber(pid_text))
+  if pid == nil or pid == Proc.pid() then return false end
+  local gone, _ = Proc.gone(pid)
+  if not gone then return false end
+  local st, _ = Fs.stat(directory .. "/" .. name)
+  return st ~= nil and Clock.now_ns() // 1000000000 - st.mtime > ORPHAN_SECONDS
+end
+
+--- Removes the copies beside `docs_check` that no run is to read: each scratch copy [`orphaned`] names and, with
+--- `replaced`, each whole copy (`.named-<hash>`, nothing after) but `keep`, which the run that made `keep` has just
+--- replaced. A run that only opens `keep` removes no whole copy: a run of another signature beside it may read its own.
+--- A database's `-wal` or `-journal` beside it matches neither, and is left.
+local function sweep_named(docs_check: string, keep: string, replaced: boolean)
+  local directory, base = Fs.dirname(docs_check), Fs.basename(docs_check)
+  local listed, _ = Fs.list(directory)
+  for _, entry in ipairs(listed or {}) do
+    if entry:sub(1, #base) == base and entry ~= Fs.basename(keep) then
+      local rest = entry:sub(#base + 1)
+      local pid_text = rest:match("^%.named%-%x+%.part%.(%d+)$")
+      local whole = rest:match("^%.named%-%x+$") ~= nil
+      if (replaced and whole) or (pid_text ~= nil and orphaned(directory, entry, pid_text)) then
+        local _, _ = Fs.remove(directory .. "/" .. entry)
+      end
+    end
+  end
+end
+
 --- The database a release binary carries of the projection `db` at `projection` ([`docs_checks.carried`]), for a run
 --- of some paths: kept beside `docs_check` under a name of the projection's signature (its `projected`), so a run of
 --- the same projection opens the one an earlier run made rather than carrying it again. A scratch name of its own: a
@@ -635,12 +671,14 @@ function tree_checks.carried_named(db: Build, projection: string, docs_check: st
   if signature == "" then
     return docs_checks.carried(projection, docs_check .. ".named")
   end
-  local prefix = Fs.basename(docs_check) .. ".named-"
   local name = docs_check .. ".named-" .. Hash.hex_sha256(signature):sub(1, 16)
   local status, _ = Fs.status(name)
   if status ~= nil and status.exists then
     local kept, _ = Sqlite.open(name, { schema = build_schema.Build })
-    if kept ~= nil then return kept, "" end
+    if kept ~= nil then
+      sweep_named(docs_check, name, false)
+      return kept, ""
+    end
   end
   local scratch = name .. ".part." .. tostring(Proc.pid())
   local made, trouble = docs_checks.carried(projection, scratch, true)
@@ -659,12 +697,7 @@ function tree_checks.carried_named(db: Build, projection: string, docs_check: st
     local _, _ = Fs.remove(scratch)
     return made, ""
   end
-  local listed, _ = Fs.list(Fs.dirname(docs_check))
-  for _, entry in ipairs(listed or {}) do
-    if entry:sub(1, #prefix) == prefix and entry ~= Fs.basename(name) and not entry:find(".part.", 1, true) then
-      local _, _ = Fs.remove(Fs.dirname(docs_check) .. "/" .. entry)
-    end
-  end
+  sweep_named(docs_check, name, true)
   return made, ""
 end
 

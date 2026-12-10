@@ -185,6 +185,20 @@ function embed.arch_core(name: string): raw_store.Core?, string
   return core, ""
 end
 
+--- Why `name` (`--arch`) names no system this tool has an arm for, or nil where it names one, or the tool carries no
+--- portable prefix to tell by ([`embed.arch_core`] says why then): asked before anything compiles, so a misspelled
+--- system costs no build.
+function embed.unknown_arch(name: string): string?
+  local prefix, _ = embed.portable.prefix()
+  if prefix == nil then return nil end
+  local known = artifact.systems(prefix)
+  if #known == 0 then return nil end
+  for _, each in ipairs(known) do
+    if each == name then return nil end
+  end
+  return "--arch " .. name .. ": no such system; this tool carries " .. table.concat(known, ", ")
+end
+
 --- The `<name>` of `cmd/<name>/main.tl`, from its import path.
 local function name_of(main: string): string?
   return main:match("^cmd%.([^%.]+)%.main$")
@@ -1063,6 +1077,12 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   local source_trouble: string
   if host == true and arch ~= nil then
     core, source_trouble = embed.arch_core(arch)
+    -- A tool that carries the host's core alone has a placeholder where the system's core goes: the boot of every core
+    -- gives it, as it does a portable program's.
+    if core == nil and report ~= nil then
+      local trusted, _ = embed.portable.prefix()
+      report.host_only = trusted ~= nil and artifact.host_only(trusted)
+    end
   elseif host == true then
     core, source_trouble = artifact.trusted_core()
   else

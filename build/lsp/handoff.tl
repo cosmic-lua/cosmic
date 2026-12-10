@@ -28,6 +28,7 @@
 local Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local Shape = require("cosmic.shape")
 local sys = require("cosmic.sys")
@@ -96,12 +97,6 @@ function handoff.nonce(): string?, string
   return table.concat(out), ""
 end
 
---- Whether the process `pid` is gone.
-local function gone(pid: integer): boolean
-  local alive, _, errno = sys.kill(pid, 0)
-  return not alive and errno == sys.ESRCH
-end
-
 --- Removes the files in `directory` that no process is to read: those of this process but `keep` (a predecessor of
 --- this pid left them: the pid is this one's now), those of a process that is gone, and those a day old.
 local function sweep(directory: string, keep: string)
@@ -116,7 +111,8 @@ local function sweep(directory: string, keep: string)
       local old = false
       local st, _ = Fs.stat(path)
       if st ~= nil and now - st.mtime > OLD_SECONDS then old = true end
-      if pid == sys.getpid() or old or gone(pid) then
+      local gone, _ = Proc.gone(pid)
+      if pid == sys.getpid() or old or gone then
         local _, _ = Fs.remove(path)
       end
     end

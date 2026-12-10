@@ -86,6 +86,15 @@ function Proc.pid(): integer
   return sys.getpid()
 end
 
+--- Whether no process `pid` runs: `kill(pid, 0)` failed with `ESRCH`. A process this one may not signal (`EPERM`) runs, so
+--- it is not gone, and why `kill` failed comes second; a pid the system gave again to another process is not gone either.
+function Proc.gone(pid: integer): boolean, string
+  local alive, why, errno = sys.kill(pid, 0)
+  if alive then return false, "" end
+  if errno == sys.ESRCH then return true, "" end
+  return false, tostring(why)
+end
+
 --- The logical path that directly relaunches this program. A portable program
 --- returns its artifact path rather than the private cached native core.
 --- Nil and a [`Failure`] where the path cannot be read.
