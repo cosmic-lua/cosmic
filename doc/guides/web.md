@@ -213,7 +213,8 @@ a prefix and, if it is named, prefixes theirs (`api:show`).
 A handler takes a [`Web.Request`] and returns a [`Web.Response`], the
 server's own reply record. The constructors are [`Web.html`] (which takes
 only [`Html.SafeHtml`], never a string), [`Web.json`], [`Web.text`],
-[`Web.redirect`], [`Web.empty`], [`Web.stream`] and [`Web.problem`].
+[`Web.redirect`], [`Web.empty`], [`Web.stream`], [`Web.problem`] and
+[`Web.file`] (one file the program names, with ETag, 304 and Range).
 [`Web.abort`] ends the request from anywhere with a status. A handler
 that raises any other error gets a 500, with nothing of the fault shown
 (`debug = true` shows it, in development only). A response is a
@@ -862,6 +863,7 @@ Each guide below builds a small project of its own and can be read alone.
 [`Web.app`]: ../../cosmic/web/init.tl
 [`Web.delete`]: ../../cosmic/web/init.tl
 [`Web.empty`]: ../../cosmic/web/init.tl
+[`Web.file`]: ../../cosmic/web/init.tl
 [`Web.get`]: ../../cosmic/web/init.tl
 [`Web.html`]: ../../cosmic/web/init.tl
 [`Web.json`]: ../../cosmic/web/init.tl
