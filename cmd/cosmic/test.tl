@@ -68,7 +68,8 @@ end
 --- command line's options; the deadline's default from
 --- `COSMIC_TEST_TIMEOUT`. Nil and why for a value that is not a
 --- positive whole number.
-local function limits_of(values: {string:string}): State.Limits?, string
+local function limits_of(parsed: Flags.Parsed): State.Limits?, string
+  local values = parsed.values
   local limits: State.Limits = {
     timeout_ns = Clock.seconds(default_timeout_s),
     slowdown = 1,
@@ -120,12 +121,9 @@ local function limits_of(values: {string:string}): State.Limits?, string
     if seconds == nil then return nil, trouble end
     limits.deadline_s = seconds
   end
-  local jobs_flag = values["--jobs"]
-  if jobs_flag ~= nil then
-    local jobs, trouble = positive(jobs_flag, "--jobs")
-    if jobs == nil then return nil, trouble end
-    limits.jobs = jobs
-  end
+  -- Flags.parse held --jobs to the spec's bounds.
+  local jobs = parsed.integers["--jobs"]
+  if jobs ~= nil then limits.jobs = jobs end
   -- A fuzz property may draw for FUZZ_SECONDS, then shrink what failed
   -- and report it (cosmic/fuzz.tl): a deadline under that ends the
   -- test before it says what it found.
@@ -186,7 +184,7 @@ local function options_of(argv: {string}): Read
     })
     fuzz_deep = true
   end
-  local limits, limits_trouble = limits_of(parsed.values)
+  local limits, limits_trouble = limits_of(parsed)
   if limits == nil then
     log:complain("test: " .. limits_trouble)
     return { code = 2 }
@@ -279,18 +277,18 @@ local function options_of(argv: {string}): Read
   end
   -- A bench run times what it selects, whatever verdict stands, one worker at a time: two at once time each other.
   if parsed.set["--bench"] == true then
-    local target_ms = math.tointeger(tonumber(parsed.values["--target-ms"] or "50")) or 50
+    local target_ms = assert(parsed.integers["--target-ms"], "--target-ms has a default")
     local old = parsed.values["--against"]
     if old ~= nil then
       return { code = test_against.run({ root = root, selectors = selectors, old = old, binary = parsed.values["--binary"],
-        rounds = math.tointeger(tonumber(parsed.values["--rounds"] or "")) or test_against.DEFAULT_ROUNDS,
+        rounds = parsed.integers["--rounds"] or test_against.DEFAULT_ROUNDS,
         target_ms = target_ms, json = parsed.set["--json"] == true }) }
     end
     if parsed.values["--binary"] ~= nil then
       log:complain("test: --binary names the new side of --against")
       return { code = 2 }
     end
-    local rounds = math.tointeger(tonumber(parsed.values["--rounds"] or "5")) or 5
+    local rounds = parsed.integers["--rounds"] or 5
     bench = { target_ns = target_ms * 1000000, rounds = rounds, json = parsed.set["--json"] == true }
     forced = true
     limits.jobs = 1
@@ -299,7 +297,8 @@ local function options_of(argv: {string}): Read
     forced = true
   else
     for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against", "--binary" }) do
-      if parsed.values[flag] ~= nil or parsed.set[flag] == true then
+      -- `all` holds what the line gave; `values` holds --target-ms's default too.
+      if parsed.all[flag] ~= nil or parsed.set[flag] == true then
         log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")
         return { code = 2 }
       end

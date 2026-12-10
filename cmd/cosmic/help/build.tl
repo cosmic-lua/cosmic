@@ -90,8 +90,8 @@ local command: Flags.Command = {
     ["--from"] = { moved = "`cosmic pack <program> -o <out> --rebase --without launcher` makes a built program native" },
     ["--out"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..
         "not built leaves none there or in bin/" },
-    ["--roots"] = { value = "set", about = "the CA roots its requests trust by default: minimal (the default) " ..
-        "or mozilla; every root goes along either way" },
+    ["--roots"] = { value = "set", choices = { "minimal", "mozilla" }, about = "the CA roots its requests trust by " ..
+        "default, minimal when not given; every root goes along either way" },
   },
 }
 

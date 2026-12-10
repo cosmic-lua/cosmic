@@ -125,9 +125,6 @@ local NOT_FOUND <const> = 127
 
 local spec = Verb.spec or {}
 
---- The longest `--timeout`, a year, well inside what a start accepts.
-local MOST_SECONDS <const> = 31536000
-
 --- Whether a flag of `spec` takes a value, read as [`Flags.parse`] does.
 local function takes_value(name: string): boolean
   local entry = spec[name]
@@ -167,21 +164,19 @@ local function whole(text: string, least: integer, most: integer): integer?
   return number
 end
 
---- An option of `spec` that gives a limit.
+--- An option of `spec` that gives a limit, whose bounds the spec's `integer` holds.
 local record Limit
   flag: string
   --- The field of the policy's limits it sets.
   field: string
-  --- The least it takes.
-  least: integer
 end
 
 --- The options of `spec` that give a limit.
 local limits <const>: {Limit} = {
-  { flag = "--open-files", field = "open_files", least = 1 },
-  { flag = "--file-bytes", field = "file_bytes", least = 0 },
-  { flag = "--cpu-seconds", field = "cpu_seconds", least = 1 },
-  { flag = "--processes", field = "processes", least = 1 },
+  { flag = "--open-files", field = "open_files" },
+  { flag = "--file-bytes", field = "file_bytes" },
+  { flag = "--cpu-seconds", field = "cpu_seconds" },
+  { flag = "--processes", field = "processes" },
 }
 
 --- The fields of a policy's `setup` the flags give.
@@ -292,14 +287,9 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   for _, limit in ipairs(limits) do
     local given = list(limit.flag)
     if #given > 1 then return nil, limit.flag .. " is given more than once" end
-    local text = given[1]
-    if text ~= nil then
-      local number = whole(text, limit.least, math.maxinteger)
-      if number == nil then
-        return nil, limit.flag .. " takes a whole number, " .. tostring(limit.least) .. " or more, not " .. text
-      end
-      held[limit.field] = number
-    end
+    -- Flags.parse held the value to the spec's bounds.
+    local number = parsed.integers[limit.flag]
+    if number ~= nil then held[limit.field] = number end
   end
   if next(held) ~= nil then policy.limits = held end
   local users = list("--user")
@@ -389,24 +379,15 @@ local function request_of(argv: {string}): Request?, string
   elseif request.closure and argv[at + 1] == nil then
     return nil, "--closure runs a script: give it after the program, as -- cosmic run.tl"
   end
+  -- Flags.parse held each value to the spec's bounds.
   for _, text in ipairs(parsed.all["--fd"] or {}) do
-    local number = whole(text, 3, 255)
-    if number == nil then
-      return nil, "--fd takes a descriptor from 3 to 255 (0 to 2 are always the program's), not " .. text
-    end
+    local number = assert(math.tointeger(tonumber(text)))
     request.fds[number] = number
   end
   local seconds = parsed.all["--timeout"] or {}
   if #seconds > 1 then return nil, "--timeout is given more than once" end
-  local given_seconds = seconds[1]
-  if given_seconds ~= nil then
-    local number = whole(given_seconds, 1, MOST_SECONDS)
-    if number == nil then
-      return nil, "--timeout takes a whole number of seconds, 1 to " .. tostring(MOST_SECONDS) ..
-        ", not " .. given_seconds
-    end
-    request.timeout_ns = number * 1000000000
-  end
+  local timeout = parsed.integers["--timeout"]
+  if timeout ~= nil then request.timeout_ns = timeout * 1000000000 end
   local cwd = parsed.all["--cwd"] or {}
   if #cwd > 1 then return nil, "--cwd is given more than once" end
   request.cwd = cwd[1]

@@ -98,8 +98,8 @@ local command: Flags.Command = {
   },
   spec = {
     ["--compact"] = { about = "print the value on one line" },
-    ["-r"] = { about = "print a string as its text, without quotes; a query's matches as bare values" },
-    ["--raw"] = { about = "print a string as its text, without quotes; a query's matches as bare values" },
+    ["--raw"] = { about = "print a string as its text, without quotes; a query's matches as bare values",
+      aliases = { "-r" } },
     ["--flat"] = { about = "print every leaf under the path as a `path = value` line" },
     ["--exists"] = { about = "print nothing; exit 0 when the path exists, 1 when not" },
     ["--lines"] = { about = "read JSON Lines: look the path up in each line, and print what each holds" },

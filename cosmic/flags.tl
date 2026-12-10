@@ -105,10 +105,6 @@ local record Flags
     "output"
   end
 
-  -- TODO: move the other verbs' value checks onto `choices` and `integer` (qr, codec, sandbox,
-  -- test, build, sql, lsp), their "(default ...)" text onto `default`, and json's -r and codec's -d onto
-  -- `aliases`; each still words its own refusal of a bad value. A gap: it waits on nothing.
-
   --- The bounds of a whole number an option takes, each inclusive; no bound where nil.
   record Range
     --- The least whole number taken.
