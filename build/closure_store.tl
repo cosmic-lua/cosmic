@@ -2,7 +2,7 @@
 --- sandboxed worker of a test whose module does not declare `store` is
 --- given at o/cosmic.db in the projection's place ([`build.test_sandbox`]),
 --- derived from the projection [`build.writer`] writes and kept by
---- `cosmic test` under the build directory's stores/ by its address ([`build.test`]), so an
+--- `cosmic test` under the build directory's stores/ by its address ([`build.test_key`]), so an
 --- edit to a module outside the closure leaves the store as it was. A
 --- test's key holds the store by the digest of its bytes
 --- ([`build.declared_key`]'s `store_digest`), not by its address: the
@@ -11,7 +11,7 @@
 --- moves no key.
 ---
 --- It is apart from the projection's writer because its code salts
---- every store's address ([`build.test`]'s `store_writer`), and that
+--- every store's address ([`build.test_key`]'s `store_writer`), and that
 --- writer's need not. What the writer writes reaches a store only
 --- through rows and orderings the address digests
 --- ([`closure_store.basis`]): each module's columns, the stored (deflated)
@@ -124,7 +124,7 @@ end
 
 --- `value`, bound as TEXT: [`build.bind`]'s `text`, restated rather than
 --- required so that what salts a store's address is this module and the
---- schema alone ([`build.test`]'s `store_writer`), and an edit to the
+--- schema alone ([`build.test_key`]'s `store_writer`), and an edit to the
 --- binds the rest of the build shares moves no address.
 local function text(value: string): Sqlite.Value
   return { text = value }
@@ -190,7 +190,7 @@ end
 --- that types it fails rather than standing. Scanned here rather than taken from the
 --- importer's parse, which the projection does not keep of a
 --- declaration: a require of [`build.syntax_analyzer`] would salt every store's
---- address with it ([`build.test`]'s `store_writer`). [`build.tree_checks`]
+--- address with it ([`build.test_key`]'s `store_writer`). [`build.tree_checks`]
 --- holds the tree to declarations that require only declarations
 --- (`declared`).
 function closure_store.required_by(source: string): {string}
@@ -885,7 +885,7 @@ end
 --- (`candidates`), its declarations' lines (`declared`), the basis's
 --- shared digest, the digest of the `gated_meta` row where `names` holds a
 --- module that reads it, and `salt`, which names the code that writes it
---- ([`build.test`] passes a digest of this module's and build.schema's
+--- ([`build.test_key`] passes a digest of this module's and build.schema's
 --- sources and bytecode, and nothing of the projection's writer, whose
 --- edits leave a store's bytes alone). An edit to a module or a
 --- declaration outside the closure moves none of these, and neither
@@ -1273,7 +1273,7 @@ function closure_store.write(whole: string, out: string, names: {string},
     -- other run writes or sweeps meanwhile: only `cosmic test` writes a
     -- checkout's stores, and one run of it at a time holds the
     -- checkout's rebuild lock (build.rebuild_lock), so a `.building`
-    -- that build.test's `sweep_stores` finds is one cut short.
+    -- that build.test_key's `sweep_stores` finds is one cut short.
     local _, _ = Fs.remove(out .. ".building")
     local vacuumed, vacuum_trouble = db:run("VACUUM INTO ?1", { text(out .. ".building") })
     if not vacuumed then return false, tostring(vacuum_trouble) end

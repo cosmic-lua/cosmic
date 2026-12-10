@@ -249,6 +249,52 @@ end
   assert(shown == 4 and distinct == 1, text)
 end
 
+--- A module that declares `noexec` shares workers too: what a test left in the private directory it is given at
+--- /noexec is gone before the next test runs, as what it left in its own directory is.
+local function test_a_noexec_directory_is_put_back_between_tests(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/noexec_test.tl", [[
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+
+Test.policy { grants = { { path = "/noexec", letters = "rwc" } } }
+
+local function fresh(mark: string)
+  assert(not assert(Fs.status("/noexec/mark")).exists, "/noexec holds what an earlier test left")
+  assert(Fs.mkdirs("/noexec/made"))
+  assert(Fs.write("/noexec/mark", mark))
+end
+
+local function test_a_first()
+  fresh("the first")
+end
+local function test_b_second()
+  fresh("the second")
+end
+local function test_c_third()
+  fresh("the third")
+end
+]]))
+  local output = tmp .. "/run.out"
+  local env = fixture.environment()
+  env["TMPDIR"] = tmp .. "/temp"
+  env["COSMIC_TEST_SANDBOX"] = ""
+  assert(Fs.mkdirs(tmp .. "/temp"))
+  local result = fixture.invoke(root, output, { "--timeout", "30", "--jobs", "1" }, env)
+  local text = assert(Fs.read(output))
+  if text:find("; sandboxed", 1, true) == nil then
+    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
+  end
+  local refused = text:match("since none could fork %(suite%.noexec_test: ([^\n]*)")
+  if refused ~= nil and refused:find("Landlock", 1, true) ~= nil then
+    Test.skip("its run's workers could not fork here: " .. refused)
+  end
+  assert(refused == nil, "its workers did not fork for suite.noexec_test: " .. tostring(refused))
+  assert(result.ok, text)
+  assert(text:find("forks: 3 tests ran in copies of 1 worker", 1, true), text)
+end
+
 --- A test its worker saw pass and the runner failed (it made no call to `assert`, in a held run) keeps its
 --- directory too: the worker empties none before the runner has passed its test.
 local function test_a_test_the_runner_fails_keeps_its_directory(tmp: string)
