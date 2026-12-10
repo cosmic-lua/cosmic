@@ -23,6 +23,7 @@
 
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.internal.ip")
+local raw = require("cosmic.internal.text")
 local String = require("cosmic.string")
 
 local record Url
@@ -87,29 +88,6 @@ end
 --- [`Failure`] of `why` under its name.
 local refuse <const> = Failure.refuser("url")
 
---- Every byte's escape, by the byte: itself for an unreserved one
---- (A-Z a-z 0-9 - . _ ~), `%` and two uppercase hex digits for any
---- other. `gsub` takes the table as its replacement, one lookup a byte.
-local escape_of: mut {string:string} = {}
---- Every pair of hex digits, either case, to the byte it spells.
-local byte_of_hex: mut {string:string} = {}
-do
-  for byte = 0, 255 do
-    local ch = string.char(byte)
-    if ch:find("^[A-Za-z0-9._~-]$") then
-      escape_of[ch] = ch
-    else
-      escape_of[ch] = ("%%%02X"):format(byte)
-    end
-    local lower, upper = ("%02x"):format(byte), ("%02X"):format(byte)
-    for _, h in ipairs({ lower:sub(1, 1), upper:sub(1, 1) }) do
-      for _, l in ipairs({ lower:sub(2, 2), upper:sub(2, 2) }) do
-        byte_of_hex[h .. l] = ch
-      end
-    end
-  end
-end
-
 --- `text` with every byte but the unreserved ones (A-Z a-z 0-9 `-` `.`
 --- `_` `~`) written as `%` and two uppercase hex digits. What it
 --- returns is safe as a path segment, a query name or a query value:
@@ -123,21 +101,18 @@ end
 --- @param text string Any bytes
 --- @return string The escaped text
 function Url.escape(text: string): string
-  return (text:gsub(".", escape_of))
+  return raw.url_escape(text)
 end
 
 --- `text` with each `%` and two hex digits, of either case, replaced by
 --- the byte they spell; `offset` is added to a byte position named in a
 --- refusal, for text taken from inside a longer string.
 local function unescape(text: string, offset: integer): (string) | (nil, Failure)
-  local at = text:find("%", 1, true)
-  while at ~= nil do
-    if not text:find("^%x%x", at + 1) then
-      return refuse(("'%%' at byte %d is not followed by two hex digits"):format(at + offset))
-    end
-    at = text:find("%", at + 3, true)
+  local bytes, at = raw.url_unescape(text, false)
+  if bytes == nil then
+    return refuse(("'%%' at byte %d is not followed by two hex digits"):format(at + offset))
   end
-  return (text:gsub("%%(%x%x)", byte_of_hex))
+  return bytes
 end
 
 --- The bytes percent-escaped `text` spells: each `%` and two hex digits,
@@ -201,7 +176,7 @@ end
 local function decode_piece(piece: string, at: integer, lenient: boolean): (string) | (nil, Failure)
   piece = (piece:gsub("%+", " "))
   if lenient then
-    return (piece:gsub("%%(%x%x)", byte_of_hex))
+    return (assert(raw.url_unescape(piece, true)))
   end
   return unescape(piece, at - 1)
 end

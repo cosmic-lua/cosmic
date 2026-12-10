@@ -20,6 +20,23 @@ local function test_unescape_reads_either_case_and_any_byte()
   assert(assert(Url.unescape("plain")) == "plain")
 end
 
+local function test_escape_and_unescape_round_trip_every_byte_in_a_long_text()
+  local bytes: mut {string} = {}
+  for byte = 0, 255 do
+    bytes[#bytes + 1] = string.char(byte)
+  end
+  local all = table.concat(bytes)
+  local text = all:rep(40)
+  local escaped = Url.escape(text)
+  assert(#escaped == 40 * (66 + 3 * 190), #escaped)
+  assert(assert(Url.unescape(escaped)) == text)
+  local plain = ("az09-._~"):rep(1000)
+  assert(Url.escape(plain) == plain)
+  local late = ("a"):rep(5000) .. "%4"
+  local got, why = Url.unescape(late)
+  assert(got == nil and tostring(why) == "url: '%' at byte 5001 is not followed by two hex digits", why)
+end
+
 local function test_unescape_leaves_a_plus_as_it_is()
   assert(assert(Url.unescape("a+b%2B")) == "a+b+")
 end
@@ -263,6 +280,7 @@ end
 
 local function test_decode_query_lenient_keeps_a_stray_percent()
   assert(names_values(decoded("q=100%&r=%4&s=%41%zz", { lenient = true })) == "q=100%|r=%4|s=A%zz")
+  assert(names_values(decoded("a=%%41&b=x%", { lenient = true })) == "a=%A|b=x%")
 end
 
 local function test_decode_query_refuses_invalid_utf8_unless_told_not_to()
