@@ -107,7 +107,7 @@ end
 --- the run's own format of each is then a look-up, and a file not laid out is left for the run to format.
 local function test_a_fan_keeps_the_files_its_copies_found_laid_out()
   if Proc.cpu_count() < 2 then
-    Test.skip("this host has one processor, for which no copy is forked")
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
   end
   local least, meminfo = fanout.least, fanout.meminfo
   fanout.least = 2

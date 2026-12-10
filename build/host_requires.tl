@@ -49,6 +49,10 @@
 ---   where it is not installed a check falls back to bin/zig, which a
 ---   sandboxed worker cannot start or let fetch;
 --- - `root`: the run's user is root;
+--- - `processors`: the run has more than one processor ([`Proc.cpu_count`]),
+---   so a copy of the process may be forked ([`build.compile_fanout`]); a test
+---   of the copies skips naming it ([`Test.skip`]'s `need`), and a leg that
+---   promises it fails such a skip;
 --- - `cpu:<feature>[+<feature>...]`: the processor has each feature
 ---   ([`cosmic.sys`]'s `cpu_features`);
 --- - `unix_socket`: this host permits creation of a Unix stream socket,
@@ -118,6 +122,7 @@ local own_proc_given, landlock_abi = confine.own_proc_given, confine.landlock_ab
 local unix_socket_available, seccomp_available = confine.unix_socket_available, confine.seccomp_available
 local userns_available = confine.userns_available
 local cpu_features = sys.cpu_features
+local cpu_count = Proc.cpu_count
 local loopback_available = confine.loopback_available
 local hex_sha256 = digest.hex_sha256
 local system_paths = confine.system_paths
@@ -198,6 +203,9 @@ local record host_requires
     --- A stand-in for the processor's features ([`cosmic.sys`]'s
     --- `cpu_features`), which `cpu:` reads; nil asks the processor.
     cpu_features?: function(): {string}
+    --- How many processors the run has, which `processors` reads; nil asks
+    --- [`Proc.cpu_count`].
+    cpu_count?: function(): integer
     --- Whether this run's workers run sandboxed, each with a loopback of
     --- its own in its own network namespace: then `loopback` is present
     --- (`worker`) without probing this process's namespace, which a
@@ -666,6 +674,14 @@ local table_of: {string:Entry} = {
       local key, why = ask()
       if key == nil then return absent(why) end
       return present(key)
+    end },
+  processors = {
+    probe = function(_: string, host: host_requires.Host): Found
+      local count = (host.context.cpu_count or cpu_count)()
+      if count < 2 then
+        return absent("this run has " .. tostring(count) .. " processor, where no copy is forked")
+      end
+      return present("processors")
     end },
   cpu = {
     probe = function(argument: string, host: host_requires.Host): Found

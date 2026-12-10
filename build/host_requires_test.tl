@@ -225,7 +225,7 @@ local function test_classes()
     assert(host_names.class(name) == "platform", name)
   end
   for _, name in ipairs({ "root", "path:/etc", "program:sh", "all_cores", "pinned_zig", "loopback", "unix_socket",
-      "cpu:avx2" }) do
+      "cpu:avx2", "processors" }) do
     assert(host_names.class(name) == "host", name)
   end
 end
@@ -504,6 +504,19 @@ local function test_cpu_names_every_feature_it_needs()
   -- This processor answers for itself: a feature it lists is present.
   local first = sys.cpu_features()[1]
   if first ~= nil then assert(ask(host_requires.new(), "cpu:" .. first).kind == "present") end
+end
+
+--- `processors` is present where the run has two processors or more, keyed by its name alone (a host of eight and
+--- one of two key alike), and skipped saying the count where it has one.
+local function test_processors_needs_more_than_one()
+  local function count_of(n: integer): host_requires.Host
+    return host_requires.new({ cpu_count = function(): integer return n end })
+  end
+  local many = ask(count_of(8), "processors")
+  assert(many.kind == "present" and many.key == "processors", many.kind)
+  assert(ask(count_of(2), "processors").key == "processors")
+  local one = ask(count_of(1), "processors")
+  assert(one.kind == "skipped" and one.why:find("1 processor", 1, true) ~= nil, one.why)
 end
 
 --- The settings `userns` reads, standing in for the host's.

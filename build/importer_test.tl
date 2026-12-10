@@ -9,6 +9,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local store_lookups = require("build.store_lookups")
 local String = require("cosmic.string")
+local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local identity = require("build.identity")
@@ -2807,8 +2808,11 @@ local function test_modules_compiled_in_copies_are_those_one_process_compiles()
   local told_broken = told_by_copies
   fanout.least = least
   fanout.meminfo = nil
+  if Proc.cpu_count() < 2 then
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
+  end
   if not fanned then
-    Test.skip("this host makes no copy of the process: one processor")
+    Test.skip("this host made no copy of the process, though it has more than one processor: COSMIC_COMPILE_COPIES, memory room or a refused fork")
   end
   assert(forks(), "no copy of the process could be forked")
   local alone, _, _ = compiled("alone", files, false)
@@ -2903,8 +2907,11 @@ local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_
   work.close(handle)
   fanout.least = least
   fanout.meminfo = nil
+  if Proc.cpu_count() < 2 then
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
+  end
   if not fanned then
-    Test.skip("this host makes no copy of the process: one processor")
+    Test.skip("this host made no copy of the process, though it has more than one processor: COSMIC_COMPILE_COPIES, memory room or a refused fork")
   end
   assert(forks(), "no copy of the process could be forked")
   assert(result == nil and trouble:find("a_needed.tl", 1, true) ~= nil, trouble)

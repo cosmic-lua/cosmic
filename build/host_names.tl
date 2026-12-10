@@ -33,6 +33,8 @@
 ---   installed in the zig cache, or a COSMIC_ZIG under it, where workers
 ---   are sandboxed. A seeded boot takes a release core and installs none;
 --- - `root`: the run's user is root;
+--- - `processors`: the run has more than one processor, where a copy of
+---   the process may be forked ([`build.compile_fanout`]);
 --- - `cpu:<feature>[+<feature>...]`: the processor has every feature named,
 ---   each as [`cosmic.sys`]'s `cpu_features` lists it (`avx512_vnni`,
 ---   `xcr0_zmm`, `asimd`). No CI leg can promise one, since the hosts a
@@ -144,6 +146,7 @@ local shapes: {string:Shape} = {
   all_cores = { class = "host", argument = false, optional = false },
   pinned_zig = { class = "host", argument = false, optional = false },
   root = { class = "host", argument = false, optional = false },
+  processors = { class = "host", argument = false, optional = false },
   cpu = { class = "host", argument = true, optional = false },
   path = { class = "host", argument = true, optional = false },
   program = { class = "host", argument = true, optional = false },
