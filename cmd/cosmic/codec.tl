@@ -604,10 +604,8 @@ local record Request
   mut file?: string
 end
 
---- What `argv` asks for, or nil and why it is refused.
-local function arguments(argv: {string}): Request?, string
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return nil, trouble end
+--- What the line `parsed` asks for, or nil and why it is refused.
+local function arguments(parsed: Flags.Parsed): Request?, string
   local words = parsed.words
   if #words == 0 then
     return nil, "name an encoding: " .. table.concat(names, ", ")
@@ -678,10 +676,22 @@ end
 --- @param argv the command line, `codec` at slot 1
 --- @param io where the text is read and written; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
+  local parsed, trouble = Flags.parse(argv, 2, spec)
+  if parsed == nil then
+    return Flags.refuser(Verb, "cosmic codec", bare.complainer("codec", (io or standard).err))(trouble)
+  end
+  return verb.run_parsed(parsed, io)
+end
+
+--- Runs the line `given` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
+--- @param given the line's options and words
+--- @param io the streams to use, the process's own by default
+--- @return the exit code
+function verb.run_parsed(given: Flags.Parsed, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("codec", to.err)
   local refuse = Flags.refuser(Verb, "cosmic codec", complain)
-  local request, trouble = arguments(argv)
+  local request, trouble = arguments(given)
   if request == nil then
     return refuse(trouble)
   end
@@ -740,6 +750,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.codec_test", "cmd.cosmic.codec_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(line: Flags.Parsed): integer return verb.run_parsed(line) end,
   bare = true,
   takes = "an encoding and a file",
   exits = "`codec` prints its text or bytes and nothing after, and exits 0 when it wrote them, 2 for a command line it refused, 5 for an input it could not read or decode, or a write that failed.",

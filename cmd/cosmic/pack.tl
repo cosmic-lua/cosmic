@@ -292,8 +292,8 @@ local function refreshing(values: {string:string}): Refreshing?, string
   return { chosen = chosen, sources = sources, every = every, spool = spool }, ""
 end
 
---- `cosmic pack`'s command line.
-local function run(argv: {string}): integer
+--- Runs the line `parsed` that [`Flags.dispatch`] read, or that the verb's `run` parsed.
+local function run_parsed(parsed: Flags.Parsed): integer
   local started = Clock.monotonic_ns()
   local refuse = Flags.refuser(Verb, "cosmic pack", function(line: string)
     log:complain("pack: " .. line)
@@ -302,8 +302,6 @@ local function run(argv: {string}): integer
     log:complain("pack: " .. why)
     return 1
   end
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then return refuse(parse_trouble) end
   if #parsed.words > 1 then return refuse("it takes one file") end
   local out = parsed.values["-o"]
   local with = split_list(parsed.values["--with"])
@@ -464,11 +462,23 @@ local function run(argv: {string}): integer
   return 0
 end
 
+--- `cosmic pack`'s command line `argv`, `pack` at slot 1: parses it, then runs it as [`run_parsed`] does.
+local function run(argv: {string}): integer
+  local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
+  if parsed == nil then
+    return Flags.refuser(Verb, "cosmic pack", function(line: string)
+      log:complain("pack: " .. line)
+    end)(trouble)
+  end
+  return run_parsed(parsed)
+end
+
 pack.spec = {
   name = "pack",
   guide = "none: changes the form of a built binary, which `cosmic help pack` describes",
   tests = { "cmd.cosmic.pack_test" },
   run = function(argv: {string}): integer return run(argv) end,
+  parsed = function(line: Flags.Parsed): integer return run_parsed(line) end,
   bare = false,
   takes = "a file",
 }
