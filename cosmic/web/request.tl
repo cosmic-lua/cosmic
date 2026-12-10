@@ -348,7 +348,7 @@ function Request.new(app: Types.App, raw: Server.Request, parts: Request.Parts):
     raw = raw, method = raw.method, path = parts.path, segments = parts.segments,
     query_string = raw.query, headers = headers, params = {}, mount_path = "", app = app,
     state = {}, client = client, scheme = scheme, host = host, trailing = parts.trailing,
-    slots = {}, bodies = {}, route = nil, outcome = nil, body_text = nil, body_failure = nil,
+    slots = {}, bodies = {}, cleanups = {}, route = nil, outcome = nil, body_text = nil, body_failure = nil,
   }
   return request
 end

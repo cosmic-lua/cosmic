@@ -172,6 +172,77 @@ local function test_files_are_removed_when_the_handler_raises_or_discards(tmp: s
   assert(reply.status == 500 and #assert(Fs.list(tmp)) == 0, "removed though the handler raised")
 end
 
+--- A Reader of the file at `path`, opened at the first read: an open
+--- descriptor would keep the bytes of a file removed too soon.
+local class Late is Stream.Reader
+  path: string
+  --- Its close raises, as a faulty body's may.
+  faulty: boolean
+  mut opened?: Stream.Reader
+  skip?: function(Late, integer): (true) | (nil, Failure)
+
+  function read(self, max?: integer): (string | false) | (nil, Failure)
+    if self.opened == nil then self.opened = assert(Stream.open(self.path)) end
+    return assert(self.opened):read(max)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    local opened = self.opened
+    if opened ~= nil then assert(opened:close()) end
+    if self.faulty then error("faulty close") end
+    return true
+  end
+end
+
+local function test_a_reply_may_stream_an_upload_whose_files_go_after_it(tmp: string)
+  local reply = post(body_of(file("f", "a.txt", "stream me"), file("g", "b.txt", "other")),
+    function(req: Web.Request): Web.Response
+      local up = upload(assert(Input.multipart(req, { dir = tmp }).value), "f")
+      local reader: Late = { path = up.path, faulty = false, opened = nil, skip = nil }
+      return Web.stream(reader, "text/plain")
+    end)
+  assert(reply.status == 200, reply.status)
+  assert(#assert(Fs.list(tmp)) == 2, "the files stay while the reply is unwritten")
+  local body = reply.body
+  assert(body ~= nil and not body is string)
+  assert(assert(Stream.read_all(body)) == "stream me")
+  assert(body:close())
+  assert(#assert(Fs.list(tmp)) == 0, "the files go once the reply's body is closed")
+  assert(body:close(), "a second close is harmless")
+end
+
+local function test_the_test_client_and_a_faulty_close_still_remove_the_files(tmp: string)
+  local faulty = false
+  local app = Web.app{ routes = { Web.post("/x", function(req: Web.Request): Web.Response
+    local up = upload(assert(Input.multipart(req, { dir = tmp }).value), "f")
+    local reader: Late = { path = up.path, faulty = faulty, opened = nil, skip = nil }
+    return Web.stream(reader, "text/plain")
+  end) }, sink = { line = function(_self: Web.Sink, _text: string) end } }
+  local client = Web.test_client(app)
+  local sent = client:post("/x", { body = body_of(file("f", "a.txt", "via client")),
+    headers = { ["Content-Type"] = FORM_TYPE } })
+  assert(sent.status == 200 and sent:text() == "via client", sent.status)
+  assert(#assert(Fs.list(tmp)) == 0, "the client closed the body, and the files went")
+  faulty = true
+  local reply = post(body_of(file("f", "a.txt", "x")), function(req: Web.Request): Web.Response
+    local up = upload(assert(Input.multipart(req, { dir = tmp }).value), "f")
+    local reader: Late = { path = up.path, faulty = faulty, opened = nil, skip = nil }
+    return Web.stream(reader, "text/plain")
+  end)
+  local body = reply.body
+  assert(body ~= nil and not body is string)
+  Test.raises(function() local _, _ = body:close() end, "faulty close")
+  assert(#assert(Fs.list(tmp)) == 0, "a body whose close raised still lets the files go")
+end
+
+local function test_a_reply_without_a_stream_removes_the_files_when_the_handler_returns(tmp: string)
+  local reply = post(body_of(file("f", "a.txt", "x")), function(req: Web.Request): Web.Response
+    assert(Input.multipart(req, { dir = tmp }).value)
+    return Web.text("done")
+  end)
+  assert(reply.status == 200 and #assert(Fs.list(tmp)) == 0)
+end
+
 local function test_a_blank_file_input_is_not_a_file(tmp: string)
   local m: Input.Multipart? = nil
   post(body_of(file("none", "", ""), file("empty", "e.txt", ""), file("noname", "", "data")),

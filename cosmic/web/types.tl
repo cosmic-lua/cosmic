@@ -183,8 +183,13 @@ local record Types
     --- The typed values of [`Web.key`], by key.
     slots: {any:any} -- declared: key_type
     --- The stream bodies made for this request ([`Sse.EventStream`]):
-    --- the app closes those the final reply does not carry.
+    --- the app closes those the final reply does not carry when the
+    --- handler returns.
     bodies: mut {Stream.Reader}
+    --- What releases what the request made that a reply may still read
+    --- (an upload's spooled files): closed when the handler returns, or,
+    --- when the reply's body is a Reader, once the server has closed that.
+    cleanups: mut {Stream.Reader}
     --- The body once read, nil until then.
     mut body_text?: string
     --- Why reading the body failed, nil until it did.

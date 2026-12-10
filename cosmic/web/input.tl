@@ -579,10 +579,9 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   settled = true
   m.size = total()
   if #spooled.kept > 0 or spooled.made ~= nil then
-    -- The app closes a request's bodies when the handler has returned: the
-    -- files go with them.
-    -- TODO: once the app can run a hook after the reply is written, remove
-    -- the files there, so a handler may return a stream over an upload.
+    -- The app closes a request's bodies when the handler has returned, or
+    -- once a reply that streams a Reader is written: the files go with
+    -- them.
     local cleanup: Stream.Reader = { -- checked: literal_shape
       read = function(_self: Stream.Reader, _max?: integer): (string | false) | (nil, Failure)
         return false
@@ -592,7 +591,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         return true
       end,
     }
-    req.bodies[#req.bodies + 1] = cleanup
+    req.cleanups[#req.cleanups + 1] = cleanup
   end
   return remember({ value = m })
 end
@@ -653,7 +652,9 @@ end
 --- parts as a form's pairs, each file part spooled to a file of its own as
 --- it arrives, so memory holds the parser's buffer and the text parts, not
 --- the upload. The files go when the handler returns (the app closes the
---- request's bodies) or at [`Input.Multipart.discard`]; a handler that keeps
+--- request's bodies), or, for a reply that streams a Reader body ([`Web.stream`]),
+--- once the server has written and closed it, so a handler may stream an
+--- upload back; or at [`Input.Multipart.discard`]. A handler that keeps
 --- one moves it first. Nothing the client sent names a file.
 ---
 --- Refused: 415 for another Content-Type; 400 for a body that is not
