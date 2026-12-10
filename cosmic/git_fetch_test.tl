@@ -8,6 +8,7 @@ local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local GitFixture = require("build.git_fixture")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
 
@@ -708,24 +709,8 @@ end
 
 --- Writes `data` as a loose object of `kind` in the store at `root` and
 --- returns its oid.
-local function loose(root: string, kind: string, data: string): string
-  local whole = kind .. " " .. tostring(#data) .. "\0" .. data
-  local oid = Codec.hex(Hash.digest("unsafe-sha1", whole))
-  assert(Fs.mkdirs(root .. "/.git/objects/" .. oid:sub(1, 2)))
-  assert(Fs.write(root .. "/.git/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", whole))))
-  return oid
-end
-
---- A commit of the tree `entries` (mode, name, oid triples), written loose.
-local function loose_commit(root: string, entries: {{string}}, parent?: string): string
-  local parts: mut {string} = {}
-  for _, e in ipairs(entries) do
-    parts[#parts + 1] = e[1]! .. " " .. e[2]! .. "\0" .. Codec.unhex(e[3]!)!
-  end
-  local tree = loose(root, "tree", table.concat(parts))
-  local parents = if parent ~= nil then "parent " .. parent .. "\n" else "" end
-  return loose(root, "commit", "tree " .. tree .. "\n" .. parents .. "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
-end
+local loose = GitFixture.loose
+local loose_commit = GitFixture.loose_commit
 
 --- A fast-forward to a hostile tree is refused before anything is
 --- written: a `..` part, a link named .gitmodules, a blob the store

@@ -1,0 +1,36 @@
+--- Loose objects and commits written straight into a repository's
+--- store, for the tests of cosmic.git that need a tree no worktree made.
+--- Test support.
+
+local Codec = require("cosmic.codec")
+local Compress = require("cosmic.compress")
+local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
+
+local record git_fixture
+end
+
+--- Writes `data` as a loose object of `kind` under `root`/.git and
+--- returns its oid.
+function git_fixture.loose(root: string, kind: string, data: string): string
+  local whole = kind .. " " .. tostring(#data) .. "\0" .. data
+  local oid = Codec.hex(Hash.digest("unsafe-sha1", whole))
+  assert(Fs.mkdirs(root .. "/.git/objects/" .. oid:sub(1, 2)))
+  assert(Fs.write(root .. "/.git/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", whole))))
+  return oid
+end
+
+--- Writes a commit of a tree of `entries` (mode, name, oid), over
+--- `parent` where given, and returns its oid.
+function git_fixture.loose_commit(root: string, entries: {{string}}, parent?: string): string
+  local parts: mut {string} = {}
+  for _, e in ipairs(entries) do
+    parts[#parts + 1] = e[1]! .. " " .. e[2]! .. "\0" .. Codec.unhex(e[3]!)!
+  end
+  local tree = git_fixture.loose(root, "tree", table.concat(parts))
+  local parents = if parent ~= nil then "parent " .. parent .. "\n" else "" end
+  return git_fixture.loose(root, "commit", "tree " .. tree .. "\n" .. parents ..
+      "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
+end
+
+return git_fixture
