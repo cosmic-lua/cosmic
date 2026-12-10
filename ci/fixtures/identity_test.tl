@@ -38,7 +38,11 @@ Test.policy{
     { path = "o/fixtures/runtime/sanitized-cores/sanitized-aarch64-macos/cosmic-core", letters = "r" },
     { path = "o/fixtures/runtime/tool.tar", letters = "r" },
   },
+  env = { "COSMIC_FIXTURE_PLACED" },
   profiles = { "system" },
+  requires = {
+    "env:COSMIC_FIXTURE_PLACED",
+  },
 }
 
 local start, finish, supervised = Process.start, Process.finish, Process.supervised

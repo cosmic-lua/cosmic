@@ -75,10 +75,9 @@ local record Fixture
 end
 
 -- Each module of fixtures/ requires `env:` of each variable it reads
--- here, so a plain `cosmic test` in ci/ finds it n/a.
--- TODO: give identity_test, performance_test and runtime_test, which read
--- no variable, only files their run places, a requirement their run alone
--- meets, so a plain `cosmic test` in ci/ finds them n/a too.
+-- here, so a plain `cosmic test` in ci/ finds it n/a. One that reads no
+-- variable, only what its run placed, requires COSMIC_FIXTURE_PLACED,
+-- which the driver sets where it placed a setup's output (`prepare_fixture`).
 function Fixture.required(name: string): string
   return (assert(Env.get(name), "fixture environment is missing " .. name))
 end

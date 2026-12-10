@@ -865,11 +865,16 @@ local checked_margin_ns <const> = Clock.seconds(240)
 --- Copies the modules of `source` to `destination`. Where `data`
 --- (the driver's namespace, ci/) it copies the JSON files beside them
 --- that the modules read too, and leaves the rest there (directories,
---- docs and lists); else every entry must be a module.
+--- docs and lists) and the namespace's own tests (its `*_test.tl`),
+--- which no fixture runs or requires: the fixture's run builds every
+--- module of its project, and those tests are about half of that build
+--- ([`ci.fixture.driver_project`] leaves them out too); else every entry
+--- must be a module.
 local function copy_flat_dir(source: string, destination: string, data: boolean)
   local names: mut {string} = {}
   for _, name in ipairs((assert(Fs.list(source)))) do
-    local wanted = (name:match("%.tl$") ~= nil or (data and name:match("%.json$") ~= nil)) and
+    local module = name:match("%.tl$") ~= nil and not (data and name:match("_test%.tl$") ~= nil)
+    local wanted = (module or (data and name:match("%.json$") ~= nil)) and
       assert(Fs.stat(source .. "/" .. name)).kind == "file"
     assert(wanted or data, "invalid fixture source entry: " .. name)
     if wanted then names[#names + 1] = name end
@@ -1127,7 +1132,20 @@ local function prepare_fixture(c: Context, work: string, spec: FixtureSpec,
   end
   -- No --census: a fixture's run holds too few tests for its key parts
   -- to say much, and an unsandboxed one's are keyed by nothing.
-  local env = environment(Maps.with({ COSMIC_TEST_TIMEOUT = fixture_test_timeout_s }, spec.extra))
+  local own: mut {string:string} = { COSMIC_TEST_TIMEOUT = fixture_test_timeout_s }
+  local placements = spec.placements or {}
+  if #placements > 0 then
+    -- Set only by this run, which placed them: a fixture that reads no
+    -- variable but what was placed requires it, so a plain `cosmic test`
+    -- in ci/ finds it n/a ([`Fixture.placed`]).
+    local kinds: mut {string} = {}
+    for _, placement in ipairs(placements) do
+      kinds[#kinds + 1] = placement.kind
+    end
+    table.sort(kinds)
+    own["COSMIC_FIXTURE_PLACED"] = table.concat(kinds, ",")
+  end
+  local env = environment(Maps.with(own, spec.extra))
   local command = { Launch.cosmic() or assert(Proc.executable()), "test" }
   if jobs then
     command[#command + 1] = "--jobs"

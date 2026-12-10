@@ -33,7 +33,11 @@ Test.policy{
     { path = "o/fixtures/runtime/hooked-build/core/aarch64-linux-musl/cosmic-core", letters = "r" },
     { path = "o/fixtures/runtime/hooked-build/core/aarch64-macos/cosmic-core", letters = "r" },
   },
+  env = { "COSMIC_FIXTURE_PLACED" },
   profiles = { "system" },
+  requires = {
+    "env:COSMIC_FIXTURE_PLACED",
+  },
 }
 
 local type Running = Process.Running
