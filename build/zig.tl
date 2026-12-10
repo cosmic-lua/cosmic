@@ -321,6 +321,97 @@ function Zig.resolve(name: string, path: string): (string) | (nil, integer)
   return nil, 127
 end
 
+--- How long an install, or a patched library beside one, lives after the last run that used it: a pin or record set
+--- another checkout still names is used by that checkout's runs, which date it again.
+local UNUSED_S <const> = 30 * 24 * 3600
+
+--- How long a pass over a directory spares it after the one before.
+local SPARED_S <const> = 24 * 3600
+
+--- The file whose modification time is the last use of `path` ([`Zig.mark_used`]): a sibling, so the directory's own
+--- bytes are left as installed.
+local function used_stamp(path: string): string
+  return path .. ".used"
+end
+
+--- Dates the use of the install or patched library at `path` now, for [`Zig.retire_unused`]. A stamp that cannot be
+--- written is no failure: the directory then lives on its last date.
+function Zig.mark_used(path: string)
+  local stamp = used_stamp(path)
+  local fd, _ = sys.open(stamp, sys.O_WRONLY | sys.O_CREAT | sys.O_NOFOLLOW, 0x1a4)
+  if fd ~= nil then local _, _ = sys.close(fd) end
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local _, _ = sys.utimensat(stamp, nil, nil, now, 0)
+end
+
+--- How old the stamp at `stamp` is on `now`, in seconds; nil where there is none or it is no regular file.
+local function stamp_age(stamp: string, now: integer): integer?
+  local st, _ = sys.lstat(stamp)
+  if st == nil or st.kind ~= "file" then return nil end
+  return now - st.mtime
+end
+
+--- Removes from `dir` each directory whose name `pattern` matches, but `keep`, that no run has used for thirty days
+--- ([`Zig.mark_used`]), with its stamp: the installs no pin names any more under the zig cache, or the patched libraries
+--- no record set names beside an install. A directory with no stamp is dated now, so one from before stamps lives
+--- thirty days from the first pass that sees it. One is renamed aside before it is removed and put back if a run dated
+--- it in the meantime, so a run that dates its use before it reads the directory is never left without it; one a pass
+--- that died left aside is removed once that pass's pid is gone. A pass runs at most once a day per `dir`, dated by
+--- `dir/.retired`, and only once `now` (seconds) is past that. Nothing here fails a run: what cannot be removed stays.
+--- Returns the names it removed.
+function Zig.retire_unused(dir: string, keep: string, pattern: string, now: integer): {string}
+  local removed: mut {string} = {}
+  local pass = dir .. "/.retired"
+  local last = stamp_age(pass, now)
+  if last ~= nil and last >= 0 and last < SPARED_S then return removed end
+  local fd, _ = sys.open(pass, sys.O_WRONLY | sys.O_CREAT | sys.O_NOFOLLOW, 0x1a4)
+  if fd ~= nil then local _, _ = sys.close(fd) end
+  local _, _ = sys.utimensat(pass, nil, nil, now, 0)
+  local names, _ = Fs.list(dir)
+  for _, name in ipairs(names or {}) do
+    local path = dir .. "/" .. name
+    local base, aside_pid = name:match("^(.+)%.retiring%-(%d+)$")
+    if base ~= nil and aside_pid ~= nil then
+      -- A pass in another pid namespace sharing the cache looks gone: only an aside an hour old, far past the moment a
+      -- pass holds one between its rename and its recheck, is another's to remove.
+      local pid = math.tointeger(tonumber(aside_pid)) or 0
+      local st, _ = sys.lstat(path)
+      if base:match(pattern) ~= nil and pid > 0 and pid <= 0x7fffffff and pid ~= Proc.pid() and st ~= nil and
+          now - st.ctime > 3600 then
+        local alive, _, errno = sys.kill(pid, 0)
+        if not alive and errno == sys.ESRCH then
+          local _, _ = Fs.remove_tree(path)
+        end
+      end
+    elseif name ~= keep and name:match(pattern) ~= nil then
+      local st, _ = sys.lstat(path)
+      local stamp = used_stamp(path)
+      local age = stamp_age(stamp, now)
+      if st ~= nil and st.kind == "dir" then
+        if age == nil then
+          Zig.mark_used(path)
+        elseif age > UNUSED_S then
+          local aside = path .. ".retiring-" .. tostring(Proc.pid())
+          local moved, _ = sys.rename(path, aside)
+          if moved then
+            local again = stamp_age(stamp, now)
+            if again ~= nil and again > UNUSED_S then
+              local gone, _ = Fs.remove_tree(aside)
+              if gone then
+                local _, _ = Fs.remove(stamp)
+                removed[#removed + 1] = name
+              end
+            else
+              local _, _ = sys.rename(aside, path)
+            end
+          end
+        end
+      end
+    end
+  end
+  return removed
+end
+
 --- How many of a pin's sha256 hex digits name its install. The name
 --- only has to tell apart the pins one cache sees over time (a
 --- re-released tarball under an unchanged version, a pin edited by
@@ -338,12 +429,7 @@ local INSTALL_SHA_DIGITS <const> = 16
 --- does not names a new install rather than finding the old one in
 --- place. Nil and why when the pin names no sha256 for `host`, or one
 --- that is not 64 hex digits.
--- TODO: remove installs no pin names any more. Each stays until it is
--- removed by hand: one per version and sha a cache has seen, and any
--- `<version>-<host>` directory with no sha, from a naming this no longer
--- uses. That wants a way to tell an install another checkout's pin
--- still names (a last-used stamp touched on each run, say) from one
--- none does.
+-- An install no pin names any more is removed once no run has used it for thirty days ([`Zig.retire_unused`]).
 function Zig.install_name(pin: Zig.Pin, host: string): string?, string
   local sha256 = pin.shas[host]
   if sha256 == nil then
@@ -430,9 +516,8 @@ end
 --- `env` among them, rather than run on a library the tree did not ask
 --- for. Builds that start at once before it exists each copy it, and all
 --- but the first to finish discard theirs.
--- TODO: remove the `lib-<key>` libraries no record set names any more:
--- each record edit leaves the one before beside the install (234 MB for
--- zig 0.17), as Zig.install_name's TODO says of whole installs.
+-- A `lib-<key>` no record set names any more (each record edit leaves the one before, 234 MB for zig 0.17) is removed
+-- once no run has used it for thirty days ([`Zig.retire_unused`]).
 -- TODO: drop patch/zig-lib/ and this function's call once bin/zig.pin
 -- names a zig whose library carries its fixes (cosmic-lua/zig's branches
 -- cache-same-contents-hit and build-root-path, not yet sent upstream).
@@ -466,12 +551,15 @@ local function patched_lib(root: string, install: string): string?, string
     return nil, ""
   end
   local out = install .. "/lib-" .. Zig.lib_key(records)
+  -- Dated before it is looked for, so no pass beside this run retires it between the look and the use.
+  Zig.mark_used(out)
   local made_status, made_trouble = Fs.status(out)
   if made_status == nil then
     return nil, tostring(made_trouble)
   end
   local made = made_status.exists
   if made then
+    local _ = Zig.retire_unused(install, Fs.basename(out), "^lib%-%x+$", Clock.now_ns() // Clock.seconds(1))
     return out, ""
   end
   local result, trouble = standalone(root, "build/patch.tl",
@@ -506,11 +594,14 @@ local function locate(root: string): Located?, string
   if install == nil then
     return nil, trouble
   end
+  -- Dated before it is looked for, so no pass beside this run retires it between the look and the use.
+  Zig.mark_used(install.path)
   local zig, install_trouble = Zig.ensure_installed(root, cache, install.path, install.pin,
     install.host)
   if zig == nil then
     return nil, install_trouble
   end
+  local _ = Zig.retire_unused(cache, Fs.basename(install.path), "^%d", Clock.now_ns() // Clock.seconds(1))
   return { zig = zig, install = install.path }, ""
 end
 
