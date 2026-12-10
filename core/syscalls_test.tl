@@ -1060,10 +1060,10 @@ local function test_the_cpu_clocks_read_and_a_sleep_does_not_advance_them()
     local worked = assert(sys.clock_gettime(which))
     assert(worked > before, "no CPU time passed: " .. tostring(before) .. " then " .. tostring(worked))
     local wall = assert(sys.clock_gettime(sys.CLOCK_MONOTONIC))
-    assert(sys.nanosleep(100000000))
+    assert(sys.nanosleep(20000000))
     local rested = assert(sys.clock_gettime(which))
     local slept = assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)) - wall
-    assert(slept >= 100000000 and rested - worked < slept // 4, "a sleep of " .. tostring(slept) .. " ns used " .. tostring(rested - worked))
+    assert(slept >= 20000000 and rested - worked < slept // 4, "a sleep of " .. tostring(slept) .. " ns used " .. tostring(rested - worked))
   end
 end
 

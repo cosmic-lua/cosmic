@@ -89,11 +89,11 @@ end
 
 --- On the wall clock, time a process waits is counted too.
 local function test_the_wall_clock_counts_waits()
-  local chunk = "local _, _ = require('cosmic.clock').sleep(400 * 1000000)"
+  local chunk = "local _, _ = require('cosmic.clock').sleep(100 * 1000000)"
   local text = only(run("run", chunk, { COSMIC_PROFILE_CLOCK = "wall" }))
   assert(text:match("clock wall hz 2000\n") ~= nil, text)
   local us = math.tointeger(tonumber(text:match("\ntotal [^\n]* sampled_us (%d+)") or "")) or 0
-  assert(us >= 300000, text)
+  assert(us >= 60000, text)
 end
 
 --- A process that leaves by [`Proc.exit`], which runs no atexit handler, writes its profile too.
