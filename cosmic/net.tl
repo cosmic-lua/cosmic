@@ -557,6 +557,17 @@ local record Net
     --- opened. What it raises, [`Net.serve`] raises, having closed
     --- every listener.
     on_listen?: function(addresses: {Address}, server: Server)
+    --- Called once, before anything else: in a task of the server's
+    --- run, before its signal guard is held, `tls` first loads or any
+    --- listener opens. It is where a protocol readies what it serves
+    --- -- opens a database, fetches what it needs -- and it may wait on
+    --- [`cosmic.poll`] to do so. A [`Failure`] it returns stops
+    --- [`Net.serve`] before it listens, which returns it; what it
+    --- raises, [`Net.serve`] raises, as a message with its stack. A
+    --- signal while it runs does what it would with no server. A task
+    --- it spawns is of the run, which [`Net.serve`] waits for: it must
+    --- end once the server stops (see `on_stop`).
+    on_start?: function(): (true) | (nil, Failure)
     --- Called once, as the server begins to stop -- at [`Server.stop`],
     --- or at a SIGINT or SIGTERM its guard caught -- in a task of the
     --- server's run, with the server, once every listener is closed;
@@ -1532,14 +1543,23 @@ local function serving(spec: Net.ServeSpec): boolean, string
   return true, ""
 end
 
+--- How [`Net.serve`]'s run went: `serving`'s answer, or what
+--- `on_start` returned.
+local record Served
+  mut ok: boolean
+  mut why: string
+  mut failure?: Failure
+end
+
 --- Serves `spec.serve` at each of `spec.listeners`, each connection in a
 --- task of its own, in a [`Poll.run`] of its own: so it cannot be called
 --- in a task of another. It returns true once [`Server.stop`] has been
 --- called, or a signal has stopped it, and every task of the run has
 --- ended -- each connection's, and any [`Net.ServeSpec.on_ready`] or
---- [`Net.ServeSpec.on_stop`] spawned -- and nil and a Failure, having called
---- nothing, where a listener cannot listen or its signal guard cannot
---- be opened, or where the first load of `spec.tls` fails (`clear`
+--- [`Net.ServeSpec.on_stop`] spawned -- and nil and a Failure, having
+--- called nothing but [`Net.ServeSpec.on_start`], where that returns
+--- one, or a listener cannot listen or its signal guard cannot be
+--- opened, or where the first load of `spec.tls` fails (`clear`
 --- having served meanwhile), or, having served, where the guard cannot
 --- restore the dispositions it found. What
 --- [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`] raises, it raises,
@@ -1582,8 +1602,21 @@ function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
         "from the same program, call serve outside any Poll.run and connect in a task that `spec.on_ready` spawns " ..
         "(`Poll.spawn`), or serve with `Net.with_loopback`", 2)
   end
-  local served = { ok = true, why = "" }
-  Poll.run(function() served.ok, served.why = serving(spec) end)
+  local served: Served = { ok = true, why = "", failure = nil }
+  Poll.run(function()
+    local on_start = spec.on_start
+    if on_start ~= nil then
+      local started, why = on_start()
+      if not started then
+        -- A Lua caller may give no Failure: the run still fails.
+        served.ok, served.why, served.failure = false, "net: spec.on_start failed, saying nothing", why
+        return
+      end
+    end
+    served.ok, served.why = serving(spec)
+  end)
+  local failure = served.failure
+  if failure ~= nil then return nil, failure end
   if not served.ok then return nil, Failure.new(served.why) end
   return true
 end

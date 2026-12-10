@@ -537,8 +537,11 @@ end
 --- @param fn function(client: Testing.Client) The test
 function Testing.with_client(app: Types.App, fn: function(client: Testing.Client))
   local client <close> = Testing.test_client(app) -- checked: close_not_closable
-  start(client)
-  Poll.run(function() fn(client) end)
+  -- In the run, as Web.serve runs it: the lifespan may wait on Poll.
+  Poll.run(function()
+    start(client)
+    fn(client)
+  end)
 end
 
 --- How long a connect, a read or a write of the loopback client waits: a

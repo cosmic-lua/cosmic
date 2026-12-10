@@ -60,7 +60,8 @@ local record Server
     --- The body, read as it arrives: a Content-Length's bytes, or a
     --- chunked body decoded, and nothing for a request with neither.
     --- [`Stream.read_all`] reads it whole, for the common case; it
-    --- holds at most `limits.body_bytes`. A read past that fails, and
+    --- holds at most `limits.body_bytes`, or what
+    --- [`Server.ServeSpec.body_limit`] gives its route. A read past that fails, and
     --- the server sends 413 in place of the handler's reply (so a
     --- handler may simply `assert` the read); a chunked body
     --- malformed fails the same way, and gets 400. A body the handler
@@ -185,17 +186,23 @@ local record Server
       line_bytes?: integer
       --- The most header lines of a head (100), past which 431.
       max_headers?: integer
-      --- The most bytes of a request's body (1 MiB); past it, 413.
-      -- TODO: let a request's route choose its own limit
-      -- (`ServeSpec.body_limit(method, path)`). A lower one needs only exchange to consult it before
-      -- wire.body; a higher one (an upload route) waits on
-      -- wire.read_head, which returns 413 for a Content-Length past the
-      -- server-wide `body_bytes` before the route is known: it would
-      -- take the Content-Length check out of read_head into the caller.
+      --- The most bytes of a request's body (1 MiB); past it, 413. See
+      --- [`Server.ServeSpec.body_limit`] for a route's own.
       body_bytes?: integer
     end
     --- Bounds on what the server takes on; nil for every default.
     limits?: Limits
+    --- The most bytes of the body of a request of `method` to `path`
+    --- (still %-escaped), in place of `limits.body_bytes`, which nil
+    --- keeps: so an upload route takes more than the rest, or a form
+    --- route less. Called in the connection's task once the head is
+    --- read, before the body: a Content-Length past it gets 413 at
+    --- once, before a client waiting with `Expect: 100-continue` sends
+    --- the body, and a chunked body 413 once past it. What it raises,
+    --- or a value but nil or an integer from 0, gets 500, and goes to
+    --- `on_error`. It must not wait: a head with a large Content-Length
+    --- is held by nothing else until it returns.
+    body_limit?: function(method: string, path: string): integer?
     --- Serves HTTPS, presenting these certificates: see
     --- [`Net.ServeSpec.tls`]. Nil to serve in the clear.
     tls?: Tls.Certs
@@ -257,6 +264,11 @@ local record Server
     on_ready?: function(addresses: {Net.Address}, server: Net.Server)
     --- As [`Net.ServeSpec.on_listen`].
     on_listen?: function(addresses: {Net.Address}, server: Net.Server)
+    --- As [`Net.ServeSpec.on_start`]: called once in a task of the
+    --- server's run, before any listener opens; it may wait on
+    --- [`cosmic.poll`], and a [`Failure`] it returns stops
+    --- [`Server.serve`] before it listens, which returns it.
+    on_start?: function(): (true) | (nil, Failure)
     --- As [`Net.ServeSpec.on_stop`]: called once, as the server begins
     --- to stop, in a task of its run. The server has by then marked
     --- itself stopping (a reply in flight is sent with `Connection:
@@ -316,8 +328,8 @@ local LINGER_BYTES <const> = 256 * KIB
 
 local SPEC_FIELDS <const>: {string:boolean} = {
   listeners = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
-  idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_stop = true,
-  on_error = true,
+  idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_start = true, on_stop = true,
+  on_error = true, body_limit = true,
 }
 
 local LIMIT_FIELDS <const>: {string:boolean} = {
@@ -410,6 +422,9 @@ end
 local record Serving
   spec: Server.ServeSpec
   limits: wire.Limits
+  --- What a head is read under: `limits`, but with [`body_limit`] no
+  --- Content-Length is refused before the route's own limit is known.
+  head_limits: wire.Limits
   timeout_ns: integer
   idle_ns: integer
   head_ns: integer
@@ -967,6 +982,35 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   return true
 end
 
+--- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
+--- gives its route: true where the request may go on; false where the
+--- server answered it (413, or 500 for a limit it could not take) and
+--- the connection closes.
+local function limited(s: Serving, conn: Net.Conn, head: wire.Head): boolean
+  local choose = assert(s.spec.body_limit)
+  local ok, chosen = xpcall(choose, traced, head.method, head.path)
+  local trouble = ""
+  if not ok then
+    trouble = "body_limit raised: " .. tostring(chosen)
+  elseif chosen ~= nil and not (math.type(chosen) == "integer" and chosen >= 0) then
+    trouble = "body_limit returned " .. tostring(chosen) .. ", not nil or an integer from 0"
+  end
+  if trouble ~= "" then
+    report(s, head.method .. " " .. head.target .. ": " .. trouble)
+    answer(s, conn, head, 500, "")
+    linger(conn)
+    return false
+  end
+  local bytes: integer = if chosen is integer then chosen else s.limits.body_bytes end
+  local refused = head.parser:limit_body(bytes)
+  if refused ~= nil then
+    answer(s, conn, head, refused.code, refused.reason)
+    linger(conn)
+    return false
+  end
+  return true
+end
+
 --- Serves `conn`, one request after another, until it closes, fails,
 --- or idles past `idle_ns`.
 local function serve_conn(s: Serving, conn: Net.Conn)
@@ -994,7 +1038,7 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       if ok ~= true then return end
     end
     timed.deadline = Clock.monotonic_ns() + s.head_ns
-    local read = wire.read_head(input, s.limits)
+    local read = wire.read_head(input, s.head_limits)
     timed.deadline = nil
     local head = read.head
     if head == nil then
@@ -1006,6 +1050,7 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
       return
     end
+    if s.spec.body_limit ~= nil and not limited(s, conn, head) then return end
     local kept = exchange(s, conn, input, head, timed, peer)
     timed.deadline = nil
     if not kept then return end
@@ -1053,7 +1098,7 @@ end
 --- 1.1 (505); a head past `limits.head_bytes`, a line past
 --- `limits.line_bytes` or more than `limits.max_headers` headers (431); a head slower than
 --- `head_ns` (408), or a body slower than `body_ns` or one of its reads
---- slower than `timeout_ns` (408); a body past `limits.body_bytes` (413, at once where the Content-Length
+--- slower than `timeout_ns` (408); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
 --- says so, before a client waiting with `Expect: 100-continue` sends
 --- it); any other expectation (417). A client sending that expectation
 --- is sent `100 Continue` when the handler first reads the body.
@@ -1112,10 +1157,15 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
   elseif compress ~= nil then
     compress_from = compress.min_bytes or 1024
   end
+  local held: wire.Limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB,
+    line_bytes = limits.line_bytes or 8 * KIB, max_headers = limits.max_headers or 100 }
   local s: Serving = {
     spec = spec,
-    limits = { head_bytes = limits.head_bytes or 64 * KIB, body_bytes = limits.body_bytes or 1024 * KIB,
-      line_bytes = limits.line_bytes or 8 * KIB, max_headers = limits.max_headers or 100 },
+    limits = held,
+    head_limits = if spec.body_limit == nil then held else {
+      head_bytes = held.head_bytes, body_bytes = math.maxinteger, line_bytes = held.line_bytes,
+      max_headers = held.max_headers,
+    } end,
     timeout_ns = spec.timeout_ns or Clock.seconds(30),
     idle_ns = spec.idle_ns or Clock.seconds(5),
     head_ns = spec.head_ns or Clock.seconds(30),
@@ -1133,6 +1183,7 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     clear = spec.clear,
     timeout_ns = s.timeout_ns,
     grace_ns = spec.grace_ns,
+    on_start = spec.on_start,
     on_ready = spec.on_ready,
     on_listen = spec.on_listen,
     on_stop = function(server: Net.Server)

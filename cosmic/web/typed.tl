@@ -63,8 +63,8 @@ end
 --- @param t Shape.Typed<B> The body's record and spec, of the text fields
 --- @return Types.Body<B> The slot
 -- TODO: let a route raise the server's body limit for its own uploads, once
--- `ServeSpec.body_limit` exists (the TODO at `Server.Limits.body_bytes` in
--- cosmic/http/server.tl).
+-- Web.serve gives the server a `body_limit` from the router (the TODO at
+-- `RouteOptions` in cosmic/web/types.tl).
 -- TODO: bind a file part into the record, as `Input.upload` in input.md
 -- section 4 has it, once cosmic.shape can carry a marker kind a
 -- `record_of` field may name; until then a handler reads the files from

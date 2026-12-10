@@ -679,9 +679,9 @@ end
 --- @param opts Types.InputOptions | nil The limits and `dir`
 --- @return Types.Parsed<Input.Multipart> The parts, or why not
 -- TODO: let a route raise the server's limit for its own uploads, once
--- `ServeSpec.body_limit` exists (the TODO at `Server.Limits.body_bytes` in
--- cosmic/http/server.tl); until then a large upload raises `limits.body_bytes`
--- for the whole server.
+-- Web.serve gives the server a `body_limit` from the router (the TODO at
+-- `RouteOptions` in cosmic/web/types.tl); until then a large upload raises
+-- `limits.body_bytes` for the whole server.
 function Input.multipart(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Input.Multipart>
   return read_multipart(req, opts and opts.max_bytes or DEFAULT_MULTIPART_MAX, opts)
 end

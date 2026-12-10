@@ -275,6 +275,12 @@ local record wire
     taken: function(Parser): integer
     --- Whether the message is read whole: the next step is `done`.
     ended: function(Parser): boolean
+    --- Holds the body to `bytes` in place of the grammar's `body_bytes`:
+    --- once the `head` step, before the body's first byte (it raises
+    --- otherwise). Returns the refusal, 413, where the head's
+    --- Content-Length already passes it, and every later step returns
+    --- it too; nil where the body may be read.
+    limit_body: function(Parser, bytes: integer): Event?
   end
 
   --- A reply to write, checked by [`wire.check`] first.
@@ -1055,7 +1061,7 @@ local function over_head(p: StepParser): wire.Event
 end
 
 local function over_body(p: StepParser): wire.Event
-  return refuse(p, 413, "the body is longer than " .. String.counted(p.g.body_bytes, "byte"))
+  return refuse(p, 413, "the body is longer than " .. String.counted(p.body_bytes, "byte"))
 end
 
 --- What the first line decides: a refusal, or nil to go on.
@@ -1204,7 +1210,7 @@ local function framed(p: StepParser, after: integer): wire.Event
     p.phase = "end"
     return parsed(p, after, protocol, nil, false, true)
   end
-  if length > p.g.body_bytes then return over_body(p) end
+  if length > p.body_bytes then return over_body(p) end
   if length == 0 then
     p.phase = "complete"
     return parsed(p, after, protocol, 0, false, false)
@@ -1261,7 +1267,7 @@ local function whole_line(p: StepParser, text: string, after: integer): wire.Eve
       body_line(p, "trailers")
       return nil
     end
-    if chunk.size > p.g.body_bytes - p.body_size then return over_body(p) end
+    if chunk.size > p.body_bytes - p.body_size then return over_body(p) end
     p.left, p.phase = chunk.size, "data"
     return nil
   elseif phase == "data end" then
@@ -1311,6 +1317,8 @@ local class StepParser is wire.Parser
   --- Bytes left of the Content-Length, or of the chunk being read.
   mut left: integer
   mut body_size: integer
+  --- The most bytes of the body: the grammar's, or what [`limit_body`] set.
+  mut body_bytes: integer
   --- The head, once read.
   mut head?: wire.Parsed
 
@@ -1363,7 +1371,7 @@ local class StepParser is wire.Parser
       elseif phase == "end" then
         local got = size - pos + 1
         if most ~= nil and most < got then got = most end
-        if got > self.g.body_bytes - self.body_size then return over_body(self) end
+        if got > self.body_bytes - self.body_size then return over_body(self) end
         local piece = chunk:sub(pos, pos + got - 1)
         self.body_size = self.body_size + got
         self.used = self.used + got
@@ -1410,6 +1418,16 @@ local class StepParser is wire.Parser
   function ended(self): boolean
     return self.phase == "complete"
   end
+
+  function limit_body(self, bytes: integer): wire.Event?
+    if bytes < 0 then error("http: a parser's body limit must be from 0", 2) end
+    if self.head == nil or self.body_size > 0 then
+      error("http: a parser's body limit is set after the head and before the body", 2)
+    end
+    self.body_bytes = bytes
+    if self.phase == "length" and self.left > bytes then return over_body(self) end
+    return nil
+  end
 end
 
 --- A parser held to `g`.
@@ -1417,7 +1435,7 @@ function wire.parser(g: wire.Grammar): wire.Parser
   local p: StepParser = {
     g = g, phase = "start", response = g.kind == "response", used = 0, pieces = {}, line_size = 0,
     budget = 0, budget_of = "", spent = 0, first = "", second = "", third = "", headers = {}, repeated = {},
-    count = 0, left = 0, body_size = 0, final = nil, head = nil,
+    count = 0, left = 0, body_size = 0, body_bytes = g.body_bytes, final = nil, head = nil,
   }
   head_line(p)
   return p
