@@ -474,6 +474,13 @@ local function missing_above(dir: string): {string}
   return out
 end
 
+--- The caps `extract` passes to [`Archive.extract`]: `--max-bytes` and `--max-entry-bytes`, or its defaults
+--- where nil.
+local record Limits
+  max_bytes?: integer
+  max_entry_bytes?: integer
+end
+
 --- An archive read once, as it arrives: unpacked into a staging
 --- directory (inside `dest` when that exists, else beside it), with
 --- every check `extract` makes of a file made as the members go by, and
@@ -491,7 +498,8 @@ end
 --- at that instant is worth. A kill before the move leaves only the
 --- staging directory.
 local function extract_streamed(file: string, source: Stream.Reader, dest: string, force: boolean,
-                                wanted: {string}, selected: function(string): boolean, to: verb.Io): Outcome
+                                wanted: {string}, selected: function(string): boolean, limits: Limits,
+                                to: verb.Io): Outcome
   local reader, open_why = Archive.open(source)
   if reader == nil then return fail(bare.refused, trouble_of(file, file, tostring(open_why))) end
   local inner: Archive.Reader = reader
@@ -586,6 +594,8 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     links = "create",
     filter = selected,
     resolve_in = if dest_exists then dest else nil end,
+    max_bytes = limits.max_bytes,
+    max_entry_bytes = limits.max_entry_bytes,
   })
   -- The rest of the stream, as [`Archive.list`] would have read it whole
   -- before anything was written: its trouble comes first.
@@ -632,7 +642,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   return print_written(written, to)
 end
 
-local function extract(file: string, dest: string, force: boolean, members: {string},
+local function extract(file: string, dest: string, force: boolean, members: {string}, limits: Limits,
                        to: verb.Io): Outcome
   local wanted: mut {string} = {}
   for _, member in ipairs(members) do
@@ -685,21 +695,18 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     -- `tar -x`'s way of extracting into a directory that already holds
     -- files, with only what a look at the listing can settle first (a
     -- missing member, an overwrite) checked before anything is written.
-    -- TODO: the verb names no size limit, so [`Archive.extract`]'s defaults
-    -- (1 GiB a file, 8 GiB in all) hold, here and in [`extract_streamed`],
-    -- and a tree past them cannot be extracted by it. Add `--max-bytes`
-    -- and `--max-entry-bytes` flags, passed through as
-    -- [`Archive.ExtractOptions`]' `max_bytes` and `max_entry_bytes`.
     local written, extract_why = Archive.extract(path, dest, {
       links = "create",
       filter = selected,
+      max_bytes = limits.max_bytes,
+      max_entry_bytes = limits.max_entry_bytes,
     })
     if written == nil then
       return fail(bare.refused, trouble_of(file, path, tostring(extract_why)))
     end
     return print_written(written, to)
   end, function(source: Stream.Reader): Outcome
-    return extract_streamed(file, source, dest, force, wanted, selected, to)
+    return extract_streamed(file, source, dest, force, wanted, selected, limits, to)
   end)
 end
 
@@ -934,8 +941,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     for slot = 2, #words do
       members[#members + 1] = words[slot]
     end
-    outcome = extract(archive_file, flags.values["-C"] or ".", flags.set["--force"] == true,
-      members, to)
+    outcome = extract(archive_file, flags.values["-C"] or ".", flags.set["--force"] == true, members,
+      { max_bytes = flags.integers["--max-bytes"], max_entry_bytes = flags.integers["--max-entry-bytes"] }, to)
   else
     local output = words[1]
     if #words < 2 or output == nil then

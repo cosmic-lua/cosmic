@@ -367,6 +367,23 @@ local function test_extract_reads_standard_input(tmp: string)
   assert(assert(Fs.read(tmp .. "/o/top.txt")) == "top")
 end
 
+--- `--max-entry-bytes` and `--max-bytes` cap what extract writes, from a file and from standard input alike;
+--- a file within them is written.
+local function test_extract_takes_its_size_limits(tmp: string)
+  local members = { file_member("a.txt", "12345"), file_member("b.txt", "6789") }
+  local tar = make_tar(tmp .. "/s.tar", members)
+  local one = run({ "extract", "--max-entry-bytes", "4", tar, "-C", tmp .. "/one" })
+  assert(one.code == 2 and one.err:find("max_entry_bytes", 1, true) ~= nil, one.err)
+  local piped = run({ "extract", "--max-entry-bytes", "4", "-", "-C", tmp .. "/piped" }, assert(Fs.read(tar)))
+  assert(piped.code == 2 and piped.err:find("max_entry_bytes", 1, true) ~= nil, piped.err)
+  local all = run({ "extract", "--max-bytes", "8", tar, "-C", tmp .. "/all" })
+  assert(all.code == 2 and all.err:find("max_bytes", 1, true) ~= nil, all.err)
+  local fits = run({ "extract", "--max-bytes", "9", "--max-entry-bytes", "5", tar, "-C", tmp .. "/fits" })
+  assert(fits.code == 0 and assert(Fs.read(tmp .. "/fits/b.txt")) == "6789", fits.err)
+  local negative = run({ "extract", "--max-bytes", "-1", tar })
+  assert(negative.code == 2 and negative.err:find("usage: cosmic archive extract", 1, true) ~= nil, negative.err)
+end
+
 local function test_a_missing_member_of_standard_input_names_it_so(tmp: string)
   -- A missing member of standard input is named "standard input", not
   -- "-": a zip there is spooled to a file first, a tar is streamed.
