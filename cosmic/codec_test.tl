@@ -54,6 +54,9 @@ local function test_unhex_refuses_odd_length_and_non_digits()
   -- The second digit of a pair, and the first bad byte after a long good run.
   local _, second = Codec.unhex("0g")
   assert(tostring(second):find("0x67 at 2", 1, true), tostring(second))
+  local _, odd_bad = Codec.unhex("zzz")
+  assert(tostring(odd_bad):find("odd length 3", 1, true), tostring(odd_bad))
+  assert(Codec.hex("") == "" and assert(Codec.unhex("")) == "")
   local _, late = Codec.unhex(string.rep("ab", 1000) .. "a\xffzz")
   assert(tostring(late):find("0xff at 2002", 1, true), tostring(late))
 end
