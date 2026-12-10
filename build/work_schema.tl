@@ -256,7 +256,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 ---
 --- `linked` is every file whose links `cosmic fix` checks that is not
 --- Teal ([`build.link_files.checked`]): its Markdown, its Zig and, in cosmic's
---- own tree, its C, but for a tree of its own inside it (`ci/`).
+--- own tree, its C.
 --- Fingerprinted like `tool`, with the kind of file it is, and read to
 --- find its links: `linked_found` holds each link as [`build.link_files.found`]
 --- reads it, and `linked_texts` each text so read, whether or not it

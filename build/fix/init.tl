@@ -421,37 +421,6 @@ local function workflow_sources(dir: string, root: string): {string}?, string
   return out, ""
 end
 
---- The tree of its own inside cosmic's ([`identity.is_foreign_tree`], `eval/`) that the absolute path `real` is, or is below, from
---- `root`'s: nil for any other path.
-local function foreign_tree_in(root: string, real: string): string?
-  local top, _ = Fs.absolute(root)
-  if top == nil then return nil end
-  local relative, _ = Fs.relative(real, top)
-  if relative == nil then return nil end
-  local first = relative:match("^([^/]+)") or relative
-  if first ~= ".." and identity.is_foreign_tree(first) then return first end
-  return nil
-end
-
---- Why the tree's run refuses a path in the tree of its own `foreign`.
-local function foreign_refusal(foreign: string): string
-  return "in " .. foreign .. "/, a project of its own whose modules are named from its own root, which the tree's run " ..
-    "does not check: run `cosmic fix --check` with " .. foreign .. "/ as the working directory"
-end
-
---- The refusal of each of `paths` that is in a tree of its own inside cosmic's own tree at `root` ([`identity.is_foreign_tree`]),
---- which the tree's run does not check.
-function fix.foreign_paths(root: string, paths: {string}): {string}
-  local out: mut {string} = {}
-  for _, path in ipairs(paths) do
-    local absolute, _ = Fs.absolute(path)
-    local foreign: string? = nil
-    if absolute ~= nil then foreign = foreign_tree_in(root, absolute) end
-    if foreign ~= nil then out[#out + 1] = path .. ": " .. foreign_refusal(foreign) end
-  end
-  return out
-end
-
 --- The files one invocation covers: whatever paths were named, or the
 --- whole tree when none were.
 ---
@@ -485,12 +454,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     if found_templates == nil then
       return nil, templates_trouble
     end
-    local templates: mut {string} = {}
-    for _, file in ipairs(found_templates) do
-      if not (own and identity.is_foreign_tree(identity.first_of(file))) then
-        templates[#templates + 1] = file
-      end
-    end
+    local templates: {string} = found_templates
     local c_files: {string} = {}
     local flow_files: {string} = {}
     if own then
@@ -535,8 +499,6 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
       refused[#refused + 1] = tostring(missing)
     elseif real ~= nil and under_static(real) then
       refused[#refused + 1] = path .. ": a static asset, which is carried verbatim, not laid out"
-    elseif own and real ~= nil and foreign_tree_in(root, real) ~= nil then
-      refused[#refused + 1] = path .. ": " .. foreign_refusal(assert(foreign_tree_in(root, real)))
     elseif what.kind == "dir" then
       local under, trouble = sources(path)
       if under == nil then
@@ -562,12 +524,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
         return nil, templates_trouble
       end
       for _, file in ipairs(templates) do
-        local named = path .. "/" .. file
-        -- A template of a tree of its own is that tree's to check, as its Teal is.
-        local absolute, _ = Fs.absolute(named)
-        if not (own and absolute ~= nil and foreign_tree_in(root, absolute) ~= nil) then
-          templates_out[#templates_out + 1] = named
-        end
+        templates_out[#templates_out + 1] = path .. "/" .. file
       end
       if own then
         local c_under, c_trouble = c_check.sources(path)
@@ -1307,16 +1264,6 @@ function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
   return out
 end
 
---- Whether `file` is in a tree of its own inside cosmic's own tree at
---- `root` ([`identity.is_foreign_tree`]).
-local function in_foreign_tree(root: string, file: string): boolean
-  local absolute, _ = Fs.absolute(file)
-  if absolute == nil then return false end
-  local relative, _ = Fs.relative(absolute, root)
-  local first = if relative ~= nil then relative:match("^([^/]+)/") else nil end
-  return first ~= nil and identity.is_foreign_tree(first)
-end
-
 --- What the phases of [`fix_verb`] pass on to each other.
 local record Fix
   argv: {string}
@@ -1457,16 +1404,6 @@ local function choose_files(ctx: Fix): integer?
     if not picked.whole then
       log:complain("fix: --changed covers only cosmic's own tree, whose checks span files")
       return 2
-    end
-    -- A path in a tree of its own is not the tree's to check, as a named path is refused in [`fix.chosen`].
-    if standing.own then
-      local refusals = fix.foreign_paths(root, paths)
-      if #refusals > 0 then
-        for _, why in ipairs(refusals) do
-          log:complain(why)
-        end
-        return 1
-      end
     end
     picked = fix.narrowed(root, picked, paths, Store.databases())
     local widened = picked.widened
@@ -2165,8 +2102,6 @@ end
 --- names is read from the project's databases, rebuilt first so a
 --- narrowed run sees the tree as it stands; over the whole tree, the
 --- tree checks just wrote them.
---- A file of a tree inside cosmic's own (`ci/`) names what that
---- tree's own databases hold, so its links are that tree's run's.
 --- `root`, [`rebuild.here`] and [`docs.databases`] are the working
 --- directory, which a run started below the tree's root has already
 --- moved to that root ([`cmd.cosmic.tree_root`]).
@@ -2191,7 +2126,7 @@ local function check_links(ctx: Fix)
   if picked.every ~= nil then groups = { every.files, every.c_files, every.checked } end
   for _, group in ipairs(groups) do
     for _, file in ipairs(group) do
-      if not (own and in_foreign_tree(root, file)) then linked[#linked + 1] = file end
+      linked[#linked + 1] = file
     end
   end
   local linked_out: fix.Linked

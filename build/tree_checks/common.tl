@@ -1,7 +1,6 @@
 --- What the checks of the tree share: the `.tl` sources of a tree, and the lines a check of markers tells.
 
 local Fs = require("cosmic.fs")
-local identity = require("build.identity")
 local Ast = require("lang.ast")
 local Ceilings = require("build.ceilings")
 local SyntaxNode = require("build.syntax_node")
@@ -94,8 +93,7 @@ end
 --- The `.tl` files of the tree at `root`, read from disk ([`tree_common.sources_of`]).
 local function read_sources(root: string): {{string}}?, string
   local listed, trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
-    return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o" or
-      identity.is_foreign_tree(relative))
+    return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o")
   end })
   if listed == nil then
     return nil, tostring(trouble)
