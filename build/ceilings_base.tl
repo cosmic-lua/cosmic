@@ -17,26 +17,25 @@
 --- (the scheduled run, a manual run of main and a push to main), whose changes the merge queue held to their base before
 --- they landed. In every other CI run (a branch push, the merge queue, a manual run of a branch) a missing base fails the check: a skip there would let a
 --- raise through whenever the base could not be found, and a CI run is repeated at no cost. Where a base is named, its
---- commit is fetched (`--depth=1` from origin) if the checkout lacks it, and a base that cannot be read fails.
+--- commit is fetched from an https origin (one commit deep where the checkout is shallow) if the checkout lacks it, and a
+--- base that cannot be read fails.
 ---
 --- The base is what CI says it is; the check cannot tell a base the workflow was edited to name from the real one
 --- (the workflow's edits are in the diff a reviewer reads). It does refuse a name that is not a full commit hash, and,
 --- where the checkout holds enough history to tell (a shallow one, as CI's branch pushes are, cannot), a base that is not an
 --- ancestor of HEAD.
 local Markers = require("build.markers")
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
-local Proc = require("cosmic.proc")
 local CheckCodes = require("lang.check_codes")
 
 local record CeilingsBase
   --- What the check asks of the checkout it holds the markers in: the history of the tree. [`CeilingsBase.live`] answers
-  --- from the checkout's own files ([`cosmic.git`]); the one thing it cannot do without a git program is fetch a commit.
+  --- from the checkout's own files ([`cosmic.git`]); a missing base it fetches from origin
+  --- with [`cosmic.git.Repo.fetch`].
   interface Source
     --- Whether the tree is a git checkout.
     checkout: function(Source): boolean
@@ -44,8 +43,9 @@ local record CeilingsBase
     merge_base: function(Source, a: string, b: string): string?
     --- Whether the checkout holds the commit `base`.
     has: function(Source, base: string): boolean
-    --- Brings the commit `base` from origin (`--depth=1`) into the checkout, if it can; the caller asks `has` again.
-    fetch: function(Source, base: string)
+    --- Brings the commit `base` from an https origin (one commit deep in a shallow checkout) into the checkout, if it
+    --- can, and says why where it could not; the caller asks `has` again.
+    fetch: function(Source, base: string): string?
     --- Whether the checkout is shallow: its history is cut, so ancestry cannot be told.
     shallow: function(Source): boolean
     --- Whether the commit `base` is an ancestor of HEAD.
@@ -84,7 +84,7 @@ local record CeilingsBase
   inputs: function(root: string, env: {string:string}, source: Source): string
 end
 
---- How long the fetch of one commit may take.
+--- How long each of the two requests of the fetch of one commit may take.
 local fetch_timeout_ns <const> = Clock.seconds(60)
 
 local class Live is CeilingsBase.Source
@@ -135,18 +135,30 @@ local class Live is CeilingsBase.Source
     return commit ~= nil
   end
 
-  function fetch(self, base: string)
-    local git, _ = Proc.find("git")
-    if git == nil then return end
-    -- A fetch never asks for credentials: it works with what the checkout keeps or fails.
-    local env = Env.all()
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    local _, _ = Child.run({ git, "-C", self.root, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", base },
-      { env = env, stdin = "null", stdout = "null", stderr = "null", timeout_ns = fetch_timeout_ns })
+  function fetch(self, base: string): string?
+    local repo = self:open()
+    if repo == nil then return "this tree is no git checkout" end
+    local url = repo:fetch_url("origin")
+    if url == nil then return "this checkout names no origin" end
+    -- No credentials are sent: the repository is public, and a private one fails here. `classical`: the commit is asked
+    -- for by its hash and every object the pack holds is checked against the hashes that name it, so the key exchange
+    -- guards no secret and no content; GitHub offered no hybrid ML-KEM one (2026-12-08).
+    -- One commit deep only where the history is cut already: a full clone stays whole, and the fetch sends HEAD as a have.
+    -- The bounds are far above a one-commit pack of this tree and far below what a hostile origin could tie up.
+    local _, trouble = repo:fetch(url, { base }, {
+      depth = if repo:is_shallow() then 1 else nil end,
+      tags = "none",
+      timeout_ns = fetch_timeout_ns,
+      classical = true,
+      limits = { objects = 200000, inflated = 512 * 1024 * 1024 },
+    })
     self.opened = false
     self.repo = nil
     self.listed = nil
     self.listing = nil
+    -- The remote's own text may be in it: no control character reaches the log, where a line could pose as a workflow command.
+    if trouble ~= nil then return (tostring(trouble):gsub("%c", " ")) end
+    return nil
   end
 
   function shallow(self): boolean
@@ -542,9 +554,10 @@ function CeilingsBase.check(root: string, env: {string:string}, source: Ceilings
     base = sha
   end
   if not source:has(base) then
-    source:fetch(base)
+    local why = source:fetch(base)
     if not source:has(base) then
-      return failed("the base " .. base .. " is not in this checkout and `git fetch origin " .. base .. "` did not bring it")
+      return failed("the base " .. base .. " is not in this checkout and a fetch from origin did not bring it" ..
+          (if why ~= nil then " (" .. why .. ")" else "" end) .. "; `git fetch origin " .. base .. "` brings it")
     end
   end
   -- A shallow checkout (a branch push's holds HEAD and the fetched base alone) cannot say whether one commit is another's
@@ -593,8 +606,9 @@ local class Recorded is CeilingsBase.Source
   end
 
   -- A fetch changes the checkout, so it is not asked: the base it would bring is missing, which the answer before it says.
-  function fetch(self, _base: string)
+  function fetch(self, _base: string): string?
     self:say("fetch not asked")
+    return nil
   end
 
   function shallow(self): boolean

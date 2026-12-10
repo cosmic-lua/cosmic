@@ -38,9 +38,13 @@ local class Fake is CeilingsBase.Source
   function checkout(self): boolean return self.inside end
   function merge_base(self, _a: string, _b: string): string? return self.base end
   function has(self, _base: string): boolean return self.present end
-  function fetch(self, _base: string)
+  function fetch(self, _base: string): string?
     self.fetched = self.fetched + 1
-    if self.arrives then self.present = true end
+    if self.arrives then
+      self.present = true
+      return nil
+    end
+    return "the remote refused"
   end
   function shallow(self): boolean return self.cut end
   function ancestor(self, _base: string): boolean return self.descends end
@@ -115,7 +119,8 @@ local function test_a_base_the_checkout_lacks_is_fetched_once_and_a_fetch_that_f
   local root = tree_with(tmp)
   local checkout = nothing()
   local verdict = CeilingsBase.check(root, ci({ COSMIC_CEILINGS_BASE = BASE }), checkout)
-  assert(#verdict.lines == 1 and has(verdict.lines[1], "is not in this checkout"), table.concat(verdict.lines, "\n"))
+  assert(#verdict.lines == 1 and has(verdict.lines[1], "is not in this checkout") and
+      has(verdict.lines[1], "(the remote refused)"), table.concat(verdict.lines, "\n"))
   assert(checkout.fetched == 1, "fetched " .. tostring(checkout.fetched))
   -- a fetch that brings the base is the end of the matter
   local arriving = nothing()
@@ -382,6 +387,11 @@ local function test_the_checkout_tells_the_files_it_holds_as_the_commit_does(tmp
   assert(Fs.remove(root .. "/build/gone.tl"))
   assert(Fs.write(root .. "/build/new.tl", "new()\n"))
   local source = CeilingsBase.live(root)
+  -- a checkout with no origin fetches nothing, and says so; a tree that is no checkout says that
+  local missing = ("0"):rep(40)
+  assert(source:fetch(missing) == "this checkout names no origin")
+  assert(not source:has(missing))
+  assert(CeilingsBase.live(tmp):fetch(missing) == "this tree is no git checkout")
   local same = source:same(commit, root, { "build/a.tl", "build/b.tl", "build/c.tl", "build/gone.tl", "build/new.tl" })
   local found: mut {string} = {}
   for path in pairs(same) do
