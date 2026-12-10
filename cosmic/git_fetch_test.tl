@@ -296,13 +296,239 @@ local function test_fetch_refuses(tmp: string)
   end
   refused({ "refs/heads/nope" }, { advertised({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }) },
     "refs/heads/nope is not on " .. URL)
-  refused({ "main" }, {}, "not a full ref name: main")
+  refused({ "main" }, {}, "not a full ref name, refs/heads/* or a commit's full hash: main")
   refused({}, { advertised({ { "HEAD", THIRD } }),
     reply("200 OK", "application/x-git-upload-pack-result", pkt("ERR upload-pack: not our ref\n")) },
     "refused the fetch: upload-pack: not our ref")
   refused({}, {}, "has credentials in its URL", "https://me:secret@cosmic.test/r.git")
   refused({}, { reply("200 OK", "text/html", "<html></html>") }, "is not a git smart-HTTP server")
   refused({}, { reply("404 Not Found", "text/plain", "") }, "no such repository")
+end
+
+--- An upload-pack advertisement as `advertised` makes one, with `caps`
+--- in place of its capabilities and `more` lines (shallow ones) after
+--- the refs.
+local function advertised_with(refs: {{string}}, caps: string, more?: string): string
+  local lines: mut {string} = { pkt("# service=git-upload-pack\n"), "0000" }
+  for i, r in ipairs(refs) do
+    lines[#lines + 1] = pkt(r[2]! .. " " .. r[1]! .. (if i == 1 then "\0" .. caps else "" end) .. "\n")
+  end
+  lines[#lines + 1] = (more or "") .. "0000"
+  return reply("200 OK", "application/x-git-upload-pack-advertisement", table.concat(lines))
+end
+
+--- A pack of the commit `oid` and its whole tree, without its parents:
+--- what a server sends for a fetch cut at depth 1.
+local function cut_pack(source: Git.Repo, oid: string): string
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local codes: {string:integer} = { commit = 1, tree = 2, blob = 3, tag = 4 }
+  local body: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  local function put(name: string)
+    if seen[name] == true then return end
+    seen[name] = true
+    local o = assert(source:read(name))
+    local entry = entry_header(codes[o.kind]!, #o.data) .. zip(o.data)
+    body[#body + 1] = entry
+  end
+  local function walk(tree: string)
+    put(tree)
+    for _, e in ipairs(assert(source:tree(tree))) do
+      if e.mode == "40000" then walk(e.oid) else put(e.oid) end
+    end
+  end
+  put(oid)
+  walk(assert(source:commit_info(oid)).tree)
+  return seal(body, #body)
+end
+
+local function packed_after(lines: string, pack: string): string
+  return reply("200 OK", "application/x-git-upload-pack-result", lines .. pkt("NAK\n") .. pack)
+end
+
+local CAPS <const> = "multi_ack ofs-delta shallow include-tag symref=HEAD:refs/heads/main agent=git/github-g0"
+
+--- `depth` cuts the history: the request says `deepen`, the server's
+--- `shallow` line makes the store shallow at that commit, and a deeper
+--- fetch later uncuts it, the store whole again; a cut the server makes
+--- unasked, or an uncut without the parents, is refused.
+local function test_fetch_cuts_and_deepens_the_history(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local refs = { { "HEAD", THIRD }, { "refs/heads/main", THIRD } }
+  local sent: mut {string} = {}
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", depth = 1, sent = sent,
+    script = { advertised_with(refs, CAPS), packed_after(pkt("shallow " .. THIRD .. "\n") .. "0000", cut_pack(source, THIRD)) },
+  })
+  assert(got ~= nil, tostring(why))
+  local body = sent[2]!:match("\r\n\r\n(.*)$")!
+  assert(body:find(pkt("want " .. THIRD .. " ofs-delta agent=git/cosmic shallow include-tag\n"), 1, true) == 1, body)
+  assert(body:find(pkt("deepen 1\n") .. "0000", 1, true) ~= nil, body)
+  assert(repo:is_shallow() and Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+  assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
+  assert(#assert(repo:log({ from = THIRD })) == 1)
+  -- An uncut whose parents the pack lacks is refused, and the cut stays.
+  local _, lacking = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), depth = 5,
+    script = { advertised_with(refs, CAPS), packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)) },
+  })
+  assert(tostring(lacking):find("uncut " .. THIRD .. " but sent no parents", 1, true) ~= nil, tostring(lacking))
+  assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+  -- The pack it kept is taken out again.
+  local empty_pack = root .. "/.git/objects/pack/pack-" .. Codec.hex(seal({}, 0):sub(-20))
+  assert(not assert(Fs.status(empty_pack .. ".idx")).exists and not assert(Fs.status(empty_pack .. ".pack")).exists)
+  -- Deeper: the request names the cut and asks again for what the store has.
+  sent = {}
+  got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), depth = 5, sent = sent,
+    script = { advertised_with(refs, CAPS),
+      packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", (assert(source:pack({ SECOND }, {})))) },
+  })
+  assert(got ~= nil, tostring(why))
+  body = sent[2]!:match("\r\n\r\n(.*)$")!
+  assert(body:find(pkt("shallow " .. THIRD .. "\n") .. pkt("deepen 5\n") .. "0000", 1, true) ~= nil, body)
+  assert(not repo:is_shallow() and not assert(Fs.status(root .. "/.git/shallow")).exists)
+  assert(#assert(repo:log({ from = THIRD })) == 3)
+  -- A cut the fetch did not ask for is refused.
+  local other = tmp .. "/o"
+  empty(other)
+  local _, unasked = assert(Git.open(other)):fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised_with(refs, CAPS), packed_after(pkt("shallow " .. THIRD .. "\n") .. "0000", cut_pack(source, THIRD)) },
+  })
+  assert(tostring(unasked):find("sent a shallow line the fetch did not ask for", 1, true) ~= nil, tostring(unasked))
+  -- A depth below 1, and one a server without `shallow` cannot serve.
+  local _, low = repo:fetch(URL, {}, { timeout_ns = Clock.seconds(30), depth = 0 })
+  assert(tostring(low):find("depth is from 1", 1, true) ~= nil, tostring(low))
+  local _, unable = assert(Git.open(other)):fetch(URL, {}, {
+    timeout_ns = Clock.seconds(30), depth = 1, script = { advertised_with(refs, "ofs-delta symref=HEAD:refs/heads/main") },
+  })
+  assert(tostring(unable):find("cannot fetch a cut history", 1, true) ~= nil, tostring(unable))
+end
+
+--- A shallow remote's cut is the store's cut too: the fetch keeps a
+--- history that ends there and names it in `shallow`.
+local function test_fetch_from_a_shallow_remote(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. THIRD .. "\n")),
+      packed(cut_pack(source, THIRD)) },
+  })
+  assert(got ~= nil, tostring(why))
+  assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+  -- A cut the remote names at a commit the store holds whole is not
+  -- taken: that history stays whole.
+  local whole = assert(Git.open(scratch(tmp, "whole")))
+  got, why = whole:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. SECOND .. "\n")) },
+  })
+  assert(got ~= nil and not whole:is_shallow(), tostring(why))
+end
+
+--- Tags: by default with a remote, each tag on an object the store then
+--- holds is set, and one the store has elsewhere is held where it is;
+--- `"none"` sets none and `"all"` asks for every tag.
+local function test_fetch_brings_tags(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local pack = (assert(source:pack({ THIRD }, {})))
+  local far = blob_oid("far away\n")
+  local refs = { { "HEAD", THIRD }, { "refs/heads/main", THIRD }, { "refs/tags/v1", THIRD }, { "refs/tags/v0", FIRST },
+    { "refs/tags/moved", SECOND }, { "refs/tags/far", far } }
+  local root = tmp .. "/r"
+  empty(root)
+  assert(Fs.mkdirs(root .. "/.git/refs/tags"))
+  local repo = assert(Git.open(root))
+  local none, nwhy = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", tags = "none", script = { advertised_with(refs, CAPS), packed(pack) },
+  })
+  assert(none ~= nil and next(none.tags) == nil, tostring(nwhy))
+  assert(repo:rev("refs/tags/v1") == nil)
+  assert(Fs.write(root .. "/.git/refs/tags/moved", FIRST .. "\n"))
+  local sent: mut {string} = {}
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", sent = sent, script = { advertised_with(refs, CAPS) },
+  })
+  assert(got ~= nil, tostring(why))
+  assert(got.tags["refs/tags/v1"] == THIRD and got.tags["refs/tags/v0"] == FIRST and got.tags["refs/tags/far"] == nil, "tags")
+  assert(#got.held == 1 and got.held[1] == "refs/tags/moved", tostring(got.held[1]))
+  assert(repo:rev("refs/tags/v1") == THIRD and repo:rev("refs/tags/moved") == FIRST)
+  assert(repo:rev("refs/tags/far") == nil)
+  -- "all" wants a tag's object the store lacks.
+  local blob = "far away\n"
+  local zip = assert(Compress.encode("zlib", blob))
+  sent = {}
+  got, why = repo:fetch(URL, {}, {
+    timeout_ns = Clock.seconds(30), tags = "all", sent = sent,
+    script = { advertised_with(refs, CAPS), packed(seal({ entry_header(3, #blob) .. zip }, 1)) },
+  })
+  assert(got ~= nil and got.tags["refs/tags/far"] == far, tostring(why))
+  local body = sent[2]!:match("\r\n\r\n(.*)$")!
+  assert(body:find(pkt("want " .. far .. " ofs-delta agent=git/cosmic\n"), 1, true) == 1, body)
+end
+
+--- `prune` with `refs/heads/*` drops each tracking ref, loose or packed,
+--- whose branch is gone from the remote, with its reflog; the rest stay.
+local function test_fetch_prunes_gone_branches(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  local git = root .. "/.git"
+  assert(Fs.mkdirs(git .. "/refs/remotes/origin"))
+  assert(Fs.mkdirs(git .. "/logs/refs/remotes/origin"))
+  assert(Fs.write(git .. "/refs/remotes/origin/main", SECOND .. "\n"))
+  assert(Fs.write(git .. "/refs/remotes/origin/gone", FIRST .. "\n"))
+  assert(Fs.write(git .. "/logs/refs/remotes/origin/gone", "log\n"))
+  assert(Fs.mkdirs(git .. "/refs/remotes/origin/feature"))
+  assert(Fs.write(git .. "/refs/remotes/origin/feature/x", FIRST .. "\n"))
+  local had = Fs.read(git .. "/packed-refs") or ""
+  assert(Fs.write(git .. "/packed-refs", had .. FIRST .. " refs/remotes/origin/packed-gone\n^" .. SECOND .. "\n" ..
+      FIRST .. " refs/remotes/other/gone\n"))
+  local got, why = repo:fetch(URL, { "refs/heads/*" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", prune = true, tags = "none",
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD }, { "refs/heads/dev", SECOND },
+      { "refs/heads/feature", SECOND } }, CAPS) },
+  })
+  assert(got ~= nil, tostring(why))
+  -- feature/x went first, so feature could take its directory's place.
+  assert(#got.pruned == 3 and got.pruned[1] == "refs/remotes/origin/feature/x" and got.pruned[2] == "refs/remotes/origin/gone" and
+      got.pruned[3] == "refs/remotes/origin/packed-gone", table.concat(got.pruned, " "))
+  assert(repo:rev("refs/remotes/origin/feature") == SECOND)
+  local packed_now = assert(Fs.read(git .. "/packed-refs"))
+  assert(packed_now:find("packed-gone", 1, true) == nil and packed_now:find("^" .. SECOND, 1, true) == nil and
+      packed_now:find(FIRST .. " refs/remotes/other/gone\n", 1, true) ~= nil, packed_now)
+  assert(repo:rev("refs/remotes/origin/gone") == nil and repo:rev("refs/remotes/origin/packed-gone") == nil)
+  assert(not assert(Fs.status(git .. "/logs/refs/remotes/origin/gone")).exists)
+  assert(repo:rev("refs/remotes/other/gone") == FIRST)
+  assert(repo:rev("refs/remotes/origin/main") == THIRD and repo:rev("refs/remotes/origin/dev") == SECOND)
+  local _, unnamed = repo:fetch(URL, { "refs/heads/*" }, { timeout_ns = Clock.seconds(30), prune = true })
+  assert(tostring(unnamed):find("needs opts.remote", 1, true) ~= nil, tostring(unnamed))
+end
+
+--- A commit asked for by its hash: one the remote advertises, or any
+--- when it serves reachable hashes; refused otherwise.
+local function test_fetch_by_hash(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local refs = { { "HEAD", THIRD }, { "refs/heads/main", THIRD } }
+  local _, refused = repo:fetch(URL, { SECOND }, { timeout_ns = Clock.seconds(30), script = { advertised_with(refs, CAPS) } })
+  assert(tostring(refused):find("serves no commit by its hash alone", 1, true) ~= nil, tostring(refused))
+  local sent: mut {string} = {}
+  local got, why = repo:fetch(URL, { SECOND }, {
+    timeout_ns = Clock.seconds(30), depth = 1, sent = sent,
+    script = { advertised_with(refs, CAPS .. " allow-reachable-sha1-in-want"),
+      packed_after(pkt("shallow " .. SECOND .. "\n") .. "0000", cut_pack(source, SECOND)) },
+  })
+  assert(got ~= nil and got.refs[SECOND] == SECOND, tostring(why))
+  assert(repo:has(SECOND) and not repo:has(THIRD) and repo:is_shallow())
 end
 
 --- A delta that copies all of `base` (up to 65535 bytes) and adds `more`.
