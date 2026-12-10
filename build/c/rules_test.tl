@@ -161,12 +161,31 @@ int f(lua_State *L) {
   return 1;
 }
 ]]), "held-across-raise", 11)
+  -- Freeing an element of a held list is not freeing the list.
+  one(findings(tmp, fd_header .. [[
+int f(lua_State *L) {
+  char **list = calloc(2, sizeof *list);
+  if (list == NULL) return 0;
+  free(list[0]);
+  lua_pushstring(L, "allocates");
+  free(list);
+  return 1;
+}
+]]), "held-across-raise", 12)
   none(findings(tmp, fd_header .. [[
 int flags(lua_State *L, int fd) {
   int got = fcntl(fd, F_GETFL);
   lua_pushinteger(L, got);
   lua_pushstring(L, "allocates");
   return 2;
+}
+
+int compared(lua_State *L) {
+  int ends[2];
+  if (0 != pipe(ends)) return luaL_error(L, "a failed pipe opens no end");
+  close(ends[1]);
+  close(ends[0]);
+  return 0;
 }
 
 int closed(lua_State *L) {
