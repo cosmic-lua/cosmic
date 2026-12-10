@@ -279,18 +279,18 @@ static struct parser *check_open (lua_State *L) {
   return p;
 }
 
-/* How much of a chunk expat is handed at once: its buffer doubles an
- * `int` and refuses past 1 GiB, and copies what it is handed whole. */
+/* How much of a chunk expat is handed at once: it copies what it is
+ * handed whole into its own buffer, so a piece bounds that copy. */
 #define PIECE ((size_t)16 << 20)
 
 /* Hands `len` bytes at `s` to expat, the last of the input when `final`,
- * in pieces `XML_Parse` can count. False when it refused them, a raise
+ * in pieces of at most PIECE bytes. False when it refused them, a raise
  * was caught, or memory ran out. */
 static bool parse (struct parser *p, const char *s, size_t len, bool final) {
   do {
     size_t n = len < PIECE ? len : PIECE;
     len -= n;
-    if (XML_Parse(p->parser, s, (int)n, final && len == 0) !=
+    if (XML_Parse64(p->parser, s, n, final && len == 0) !=
         XML_STATUS_OK) {
       return false;
     }

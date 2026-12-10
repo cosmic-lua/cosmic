@@ -1809,6 +1809,9 @@ fn vendorLibraries(
     // library's include path alone.
     // Its hash salt comes from arc4random_buf on macOS, which cannot
     // fail, and from getentropy on Linux, whose musl has no arc4random.
+    // -fno-strict-aliasing as expat's own build sets it since 2.11.0:
+    // it has strict-aliasing violations the compiler does not flag, which
+    // -O2 can miscompile.
     const expat_lib = expat.path(b, "lib");
     vendorPart(b, &libraries, configuration, target, "expat", &.{ config.expat, expat_lib }).addCSourceFiles(.{
         .root = expat_lib,
@@ -1819,7 +1822,7 @@ fn vendorLibraries(
             "xcs.c",
             if (target_record.query.os_tag == .macos) "random_arc4random_buf.c" else "random_getentropy.c",
         },
-        .flags = &.{ "-std=c11", debug_dir },
+        .flags = &.{ "-std=c11", "-fno-strict-aliasing", debug_dir },
     });
 
     // LUA_USE_LINUX and LUA_USE_MACOSX both drag in LUA_USE_DLOPEN (and
