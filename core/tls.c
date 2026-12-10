@@ -692,12 +692,18 @@ static int bio_read (BIO *bio, char *data, int size) {
 }
 
 /* The BIO's control: a flush, which a socket needs none of, succeeds;
- * the rest are unknown. */
+ * BIO_eof answers whether the peer's socket ended, which the library asks
+ * before it reads a 0 from bio_read as the end with no close_notify (else
+ * it waits to read again); the rest are unknown. */
 static long bio_ctrl (BIO *bio, int command, long number, void *pointer) {
-  (void)bio;
   (void)number;
   (void)pointer;
-  return command == BIO_CTRL_FLUSH ? 1 : 0;
+  if (command == BIO_CTRL_FLUSH) return 1;
+  if (command == BIO_CTRL_EOF) {
+    struct session *s = BIO_get_data(bio);
+    return s->peer_gone ? 1 : 0;
+  }
+  return 0;
 }
 
 static BIO_METHOD *socket_method;
