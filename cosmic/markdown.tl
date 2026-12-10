@@ -34,15 +34,16 @@
 ---   line of a quote or an item needs its `>` or its indent).
 ---
 --- Work is linear in the text: a link, a code span or an emphasis that does
---- not close costs a bounded scan, and blocks nest at most 16 deep, then
---- stay text.
+--- not close costs a bounded scan, and blocks, and images in a link's
+--- text, nest at most 16 deep, then stay text.
 
 local Html = require("cosmic.html")
 
 local record Markdown
 end
 
---- The deepest nesting of quotes and lists: past it, a `>` or a marker is text.
+--- The deepest nesting of quotes and lists, and of images in a link's text: past it, a `>`, a marker or a `[` is
+--- text.
 local MAX_DEPTH <const> = 16
 
 --- The most bytes of a link's text, and of its URL or title, read before the link is given up on.
@@ -63,6 +64,37 @@ local record Node
   mut close: boolean
   mut before: mut {string}
   mut after: mut {string}
+end
+
+--- Where each whole run of backticks in a text starts, by its length, in order: read once, so a code span's
+--- closer is found without reading the text again. A search starts just past a whole run or in other text, so
+--- its closer is always a whole run.
+local type Runs = mut {integer: mut {integer}}
+
+local function runs_of(text: string): Runs
+  local runs: Runs = {}
+  local look = 1
+  while true do
+    local s, e = text:find("`+", look)
+    if s == nil or e == nil then break end
+    local starts: mut {integer} = runs[e - s + 1] or {}
+    starts[#starts + 1] = s
+    runs[e - s + 1] = starts
+    look = e + 1
+  end
+  return runs
+end
+
+--- Where the first whole run of exactly `n` backticks at or after `from` starts, or nil.
+local function next_run(runs: Runs, n: integer, from: integer): integer?
+  local starts = runs[n]
+  if starts == nil then return nil end
+  local lo, hi = 1, #starts + 1
+  while lo < hi do
+    local mid = (lo + hi) // 2
+    if (starts[mid] or 0) < from then lo = mid + 1 else hi = mid end
+  end
+  return starts[lo]
 end
 
 local record Link
@@ -145,8 +177,8 @@ local function unescape(s: string): string
   return out
 end
 
---- The link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil.
-local function scan_link(text: string, open: integer): Link?
+--- The link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil. `runs` are `text`'s backtick runs.
+local function scan_link(text: string, open: integer, runs: Runs): Link?
   local depth = 1
   local p = open + 1
   local limit = math.min(#text, open + MAX_PART)
@@ -154,6 +186,20 @@ local function scan_link(text: string, open: integer): Link?
     local b = text:byte(p)
     if b == 92 then
       p = p + 2
+    elseif b == 96 then
+      -- A code span binds tighter than the link: a `]` inside one does
+      -- not close the label (CommonMark 6.1).
+      -- A run after a backslash starts past the escaped backtick; its closer is a whole run all the same.
+      local n = #(text:match("^`+", p) or "`")
+      local closer = next_run(runs, n, p + n)
+      if closer == nil then
+        p = p + n
+      elseif closer + n - 1 > limit then
+        -- The span closes past what is read of a label: the link is given up on, the span left to close.
+        return nil
+      else
+        p = closer + n
+      end
     else
       if b == 91 then
         depth = depth + 1
@@ -223,13 +269,14 @@ local function scan_link(text: string, open: integer): Link?
 end
 
 --- The HTML of one run of inline text (no block structure in it). `in_link` is true inside a link's text,
---- where another link may not open and an image is only its text.
-local function inline(text: string, in_link: boolean): string
+--- where another link may not open and an image is only its text. `depth` is how many links' texts hold it: at
+--- `MAX_DEPTH` a `[` is text.
+local function inline(text: string, in_link: boolean, depth: integer): string
   local nodes: mut {Node} = {}
   local pos = 1
   local len = #text
   local fails = 0
-  local no_closer: mut {integer:boolean} = {}
+  local runs = runs_of(text)
 
   local function skip_spaces(from: integer): integer
     local _, e = text:find("^ *", from)
@@ -267,22 +314,8 @@ local function inline(text: string, in_link: boolean): string
         local ticks = text:match("^`+", hit) or "`"
         local n = #ticks
         pos = hit + n
-        local found_at: integer? = nil
-        local found_end = 0
-        if no_closer[n] ~= true then
-          local from = pos
-          while true do
-            local s, e = text:find("`+", from)
-            if s == nil or e == nil then break end
-            if e - s + 1 == n then
-              found_at = s
-              found_end = e
-              break
-            end
-            from = e + 1
-          end
-          if found_at == nil then no_closer[n] = true end
-        end
+        local found_at = next_run(runs, n, pos)
+        local found_end = if found_at ~= nil then found_at + n - 1 else 0 end
         if found_at == nil then
           nodes[#nodes + 1] = node(ticks)
         else
@@ -320,14 +353,14 @@ local function inline(text: string, in_link: boolean): string
       elseif c == "!" and text:sub(pos, pos) == "[" or c == "[" then
         local open = if c == "!" then pos else hit end
         local link: Link? = nil
-        if (c == "!" or not in_link) and fails < MAX_FAILS then
-          link = scan_link(text, open)
+        if (c == "!" or not in_link) and fails < MAX_FAILS and depth < MAX_DEPTH then
+          link = scan_link(text, open, runs)
           if link == nil then fails = fails + 1 end
         end
         if link == nil then
           nodes[#nodes + 1] = node(c)
         else
-          local label = inline(link.label, true)
+          local label = inline(link.label, true, depth + 1)
           if c == "!" and in_link then
             nodes[#nodes + 1] = node(label)
           else
@@ -480,6 +513,18 @@ local function marker(l: string): Marker?
     num = math.tointeger(tonumber(digits)) or 1
   end
   local after = s:sub(#mark + 1)
+  local gap = after:match("^[ \t]*") or ""
+  if gap:find("\t", 1, true) ~= nil then
+    -- A tab after the marker stops at the next 4-column stop, counted from the start of `l`: the line's at the
+    -- top level, but inside a quote or an item the start of its text.
+    -- TODO: count from the line's own start inside a quote or an item, so `- -\tfoo` gives its inner item the
+    -- width CommonMark does (a column offset carried through Walk.blocks and list()).
+    local col = ind + #mark
+    for i = 1, #gap do
+      if gap:byte(i) == 9 then col = col + 4 - col % 4 else col = col + 1 end
+    end
+    after = (" "):rep(col - ind - #mark) .. after:sub(#gap + 1)
+  end
   if after ~= "" and after:sub(1, 1) ~= " " then return nil end
   local spaces = #(after:match("^ *") or "")
   if is_blank(after) then
@@ -632,7 +677,7 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean): string
       out[#out + 1] = "<pre><code>" .. esc(table.concat(body, "\n") .. "\n") .. "</code></pre>\n"
     elseif heading ~= nil then
       local tag = "h" .. tostring(heading.level)
-      out[#out + 1] = "<" .. tag .. ">" .. inline(heading.text, false) .. "</" .. tag .. ">\n"
+      out[#out + 1] = "<" .. tag .. ">" .. inline(heading.text, false, 0) .. "</" .. tag .. ">\n"
       i = i + 1
     elseif is_thematic(l) then
       out[#out + 1] = "<hr>\n"
@@ -658,7 +703,7 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean): string
         local function row(cells: {string}, cell: string)
           for c = 1, #aligns do
             local a = aligns[c] or ""
-            local content = inline(cells[c] or "", false)
+            local content = inline(cells[c] or "", false, 0)
             rows[#rows + 1] = "<" .. cell .. (if a ~= "" then ' align="' .. a .. '"' else "" end) .. ">" ..
               content .. "</" .. cell .. ">\n"
           end
@@ -698,7 +743,7 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean): string
           para[#para + 1] = (nx:gsub("^ +", ""))
           i = i + 1
         end
-        local text = inline(trim(table.concat(para, "\n")), false)
+        local text = inline(trim(table.concat(para, "\n")), false, 0)
         if setext > 0 then
           local tag = "h" .. tostring(setext)
           out[#out + 1] = "<" .. tag .. ">" .. text .. "</" .. tag .. ">\n"
@@ -740,7 +785,7 @@ end
 --- @param text string Markdown, UTF-8
 --- @return Html.SafeHtml The markup
 function Markdown.inline(text: string): Html.SafeHtml
-  return Html.trust(inline(trim((text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))), false))
+  return Html.trust(inline(trim((text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))), false, 0))
 end
 
 return Markdown
