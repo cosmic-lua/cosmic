@@ -923,6 +923,8 @@ COSMIC_SYSCALL(renameat, 3) {
   if (from == NULL || !one_name(from)) return cosmic_fail_effect(L, EINVAL);
   const char *to = cosmic_path(L, 3);
   if (to == NULL || !one_name(to)) return cosmic_fail_effect(L, EINVAL);
+  /* The checked core's fault point fails a rename as a full disk would. */
+  if (COSMIC_FAULT("renameat")) return cosmic_fail_effect(L, ENOSPC);
   if (renameat(dir, from, dir, to) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }
