@@ -134,6 +134,57 @@ local function fallible(first: string): string
   })
 end
 
+--- Before a boot, a header the boot would refuse is refused, naming the
+--- header; a binding that takes a descriptor with no case in
+--- core/artifact_fd_test.tl's `cases` (and none it exempts) gets a note,
+--- and none without that file's text.
+local function test_a_boot_is_prechecked_for_refused_headers_and_missing_fd_cases()
+  local refused = gen_syscalls.prechecked({ ["core/socket.h"] = fallible("boolean|nil") }).refused
+  assert(refused ~= nil and refused:find("^core/socket%.h: .*never boolean|nil") ~= nil, refused)
+  local taking = lines({
+    "/*",
+    " * --- Whether it went.",
+    " * ---@param fd integer the descriptor",
+    " * ---@return boolean gone whether it went",
+    " */",
+    "COSMIC_SYSCALL(gone, 1);",
+    "",
+    "/*",
+    " * --- Whether it came.",
+    " * ---@param fd integer the descriptor",
+    " * ---@return boolean came whether it came",
+    " */",
+    "COSMIC_SYSCALL(came, 1);",
+    "",
+    "/*",
+    " * --- Hands descriptors on.",
+    " * ---@param fds integer[] the descriptors",
+    " * ---@return boolean ok whether it did",
+    " */",
+    "COSMIC_SYSCALL(relaunch, 1);",
+  })
+  local fd_test = lines({
+    "local not_descriptors: {string: boolean} = {",
+    "  relaunch = true, -- not this process's",
+    "}",
+    "",
+    "local cases: {string: function(at: integer, fd: integer)} = {",
+    "  came = function(_: integer, fd: integer) socket.came(fd) end,",
+    "}",
+  })
+  local found = gen_syscalls.prechecked({ ["core/socket.h"] = taking }, fd_test)
+  assert(found.refused == nil, found.refused)
+  local notes = found.notes
+  assert(#notes == 1, table.concat(notes, "\n"))
+  assert(notes[1]:find("^core/socket%.h: gone takes a descriptor %(fd%) and core/artifact_fd_test%.tl's") ~= nil,
+    notes[1])
+  local unasked = gen_syscalls.prechecked({ ["core/socket.h"] = taking }).notes
+  assert(#unasked == 0, table.concat(unasked, "\n"))
+  local unread = gen_syscalls.prechecked({ ["core/socket.h"] = taking }, "local cases = {}\n").notes
+  assert(#unread == 1 and unread[1]:find("no `cases` table read from it", 1, true) ~= nil,
+    table.concat(unread, "\n"))
+end
+
 --- A fallible call is an effect, failing with false, or a value,
 --- failing with nil: `boolean|nil` says it is both.
 local function test_a_fallible_call_is_an_effect_or_a_value()
