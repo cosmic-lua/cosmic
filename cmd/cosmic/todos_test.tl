@@ -68,6 +68,45 @@ local function test_a_sentence_opened_on_a_new_line_starts_a_new_paragraph()
     todo.text)
 end
 
+--- Outside a script's leading header a TODO of several sentences is one TODO: a sentence opened on a new line carries it on.
+local function test_a_todo_of_several_sentences_past_the_header_is_kept_whole()
+  local found = todo_scan.scan(text({
+    "#!/bin/sh",
+    "# Runs a thing.",
+    "x=1",
+    "# TODO: say more.",
+    "# Then say the rest.",
+    "",
+    "-- TODO: first sentence.",
+    "-- Second sentence.",
+  }))
+  assert(#found == 2, "found " .. tostring(#found))
+  assert(support.nth(found, 1).text == "say more. Then say the rest." and support.nth(found, 1).last == 5,
+    support.nth(found, 1).text)
+  assert(support.nth(found, 2).text == "first sentence. Second sentence.", support.nth(found, 2).text)
+  -- A header may follow `#!` and a blank line; a C file's `#include` is no header.
+  local spaced = todo_scan.scan(text({ "#!/bin/sh", "", "# TODO: say more.", "# Runs a thing." }))
+  assert(#spaced == 1 and support.nth(spaced, 1).text == "say more.", support.nth(spaced, 1).text)
+  local c = todo_scan.scan(text({ "#include <x.h>", "// TODO: say more.", "// Then the rest." }))
+  assert(#c == 1 and support.nth(c, 1).text == "say more. Then the rest.", support.nth(c, 1).text)
+end
+
+--- A block comment's `*/` ends a TODO, so the next comment is not taken in.
+local function test_the_end_of_a_block_comment_ends_a_todo()
+  local found = todo_scan.scan(text({
+    "/* TODO: one block. */",
+    "/* Another comment. */",
+    "/*",
+    " * TODO: keep going",
+    " * across lines. */",
+    "/* A NaN key. */",
+  }))
+  assert(#found == 2, "found " .. tostring(#found))
+  assert(support.nth(found, 1).text == "one block." and support.nth(found, 1).last == 1, support.nth(found, 1).text)
+  assert(support.nth(found, 2).text == "keep going across lines." and support.nth(found, 2).last == 5,
+    support.nth(found, 2).text)
+end
+
 local function test_a_c_comment_block()
   local found = todo_scan.scan(text({
     "/*",
@@ -126,14 +165,21 @@ local function test_a_near_miss_of_the_spelling_is_found_apart()
     " * TODO there is prose */",
     "-- Does a thing.",
     "-- TODO handle more",
+    "y = 2 -- TODO: after code",
+    "s = \"x -- TODO: in a string\"",
+    "t = [[ -- TODO: in a long string",
+    "  -- TODO: indexed, a comment of its own",
+    "z = f(\"a\") -- TODO: after a closed string",
+    "w(); /* TODO: after C code */",
   })
   local found = todo_scan.misses(source)
   local said: mut {string} = {}
   for _, miss in ipairs(found) do
     said[#said + 1] = tostring(miss.line) .. " " .. miss.spelling
   end
-  assert(table.concat(said, "|") == "1 TODO(perf):|2 FIXME:|3 TODO|9 TODO()|13 TODO", table.concat(said, "|"))
-  assert(#todo_scan.scan(source) == 1)
+  assert(table.concat(said, "|") == "1 TODO(perf):|2 FIXME:|3 TODO|9 TODO()|13 TODO|14 TODO: after code|18 TODO: after code|19 TODO: after code",
+    table.concat(said, "|"))
+  assert(#todo_scan.scan(source) == 2)
 end
 
 --- `cosmic todos` says in its summary how many comments open with a near miss, where the first is, and how to spell it
@@ -157,6 +203,12 @@ local function test_todos_names_what_it_did_not_index_and_a_word_read_as_a_path(
   local tags = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(tags.stderr:find("3 comments open with `TODO(perf):` or the like and are not indexed (a.tl:2 and 2 more): " ..
       "write `TODO: <tag>: ...`", 1, true), tags.stderr)
+  -- a TODO after code is named, with where to put it
+  assert(Fs.write(root .. "/c.tl", text({ "local y = 2 -- TODO: after code" })))
+  local after = invoke.run({ "todos", "list" }, { cwd = root, env = env })
+  assert(after.stderr:find("1 comment opens with `TODO:` after code and is not indexed (c.tl:1): " ..
+      "write the TODO on a line of its own", 1, true), after.stderr)
+  assert(Fs.remove(root .. "/c.tl"))
   -- `data` names a directory, so it narrows to one that holds none
   local narrowed = invoke.run({ "todos", "list", "data" }, { cwd = root, env = env })
   assert(narrowed.code == 0 and narrowed.stdout == "", narrowed.stdout .. narrowed.stderr)

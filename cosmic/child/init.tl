@@ -1190,6 +1190,7 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
   -- test_a_killed_protocols_close_cannot_wait, which hold those waits
   -- to raising, break with it. (b) It stays task-only, and the
   -- branches here stay.
+  --
   -- A wait that yields never, as one with no time to wait does, is
   -- no wait of the run's: it looks and goes on.
   local in_run = timeout_ns ~= 0 and through_run()

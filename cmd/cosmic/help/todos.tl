@@ -9,7 +9,7 @@
 --- opening with `#`, `##` or `*` is read as such a comment, and a line of
 --- prose or an HTML comment is none. A
 --- comment that opens with a near miss (`TODO(tag):`, `FIXME:`, a `TODO`
---- with no colon) is not listed, and the summary counts those, naming
+--- with no colon, a `TODO:` after code) is not listed, and the summary counts those, naming
 --- the spelling that is. An argument that names a path narrows it to that
 --- path; the rest are words to search the TODOs' text for, best match
 --- first, in FTS5's own syntax ("a phrase", OR, prefix*) when they
