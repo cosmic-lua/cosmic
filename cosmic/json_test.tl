@@ -160,6 +160,10 @@ local function test_decode_scalars()
   assert(decoded("true") == true and decoded("false") == false, "the booleans")
   local value, err = Json.decode("null")
   assert(rawequal(value, Json.null) and err == nil, "null alone is Json.null")
+  local with_opts, _ = Json.decode("false", { json5 = true })
+  assert(with_opts == false, "false is false under options too, not Json.null")
+  local member, _ = Json.get(decoded('{"on": false}'), { "on" })
+  assert(member == false, "a member that is false is got as false")
   assert(decoded(" \t\r\n[] \n") ~= nil, "whitespace around a value is allowed")
 end
 
@@ -1213,15 +1217,14 @@ end
 local function with_holes_refusal(source: string): string
   local list, why = lua_of(source)
   assert(list == nil, "expected a refusal")
-  assert(why is string, "a refusal is a message")
-  return why
+  assert(why ~= nil, "a refusal is a Failure")
+  return tostring(why)
 end
 
 --- The array of `items` marked as one that may have holes, or a failed assertion naming the refusal.
 local function holed<T>(items: {integer: T}): {integer: T}
   local list, err = Json.with_holes(items)
-  assert(list ~= nil, "with_holes failed: " .. err)
-  assert(err == "", "a success carries \"\" in the error slot")
+  assert(list ~= nil, "with_holes failed: " .. tostring(err))
   return list
 end
 
@@ -1260,9 +1263,9 @@ end
 
 local function test_with_holes_refuses_a_key_below_1_naming_it()
   local _, zero = Json.with_holes({ [0] = "x" })
-  assert(zero == "json: an array with holes has keys from 1 up, not 0", zero)
+  assert(tostring(zero) == "json: an array with holes has keys from 1 up, not 0", tostring(zero))
   local _, negative = Json.with_holes({ [1] = "a", [-2] = "x" })
-  assert(negative:find("not -2", 1, true), negative)
+  assert(tostring(negative):find("not -2", 1, true), tostring(negative))
 end
 
 local function test_with_holes_refuses_a_table_that_has_a_metatable_without_raising()

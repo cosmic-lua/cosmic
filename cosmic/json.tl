@@ -495,11 +495,9 @@ Json.null = raw.null
 Json.default_depth = raw.default_depth
 Json.depth_limit = raw.depth_limit
 
---- What a function returns for a failure of this module: nil and `why`
---- under the module's name.
-local function refuse(why: string): nil, string
-  return nil, "json: " .. why
-end
+--- What a function returns for a failure of this module: nil and a
+--- [`Failure`] of `why` under the module's name.
+local refuse <const> = Failure.refuser("json")
 
 --- `v` as a map of values, or nil when it is none.
 local function members_of(v: any): {string: Json.Value}?
@@ -525,6 +523,14 @@ local function value_of(v: any): Json.Value?
   return object
 end
 
+--- What the core decoded as a [`Json.Value`]: a `null` it read as nil is
+--- [`Json.null`], so a value read is never nil.
+local function decoded(v: any): Json.Value
+  local value = value_of(v)
+  if value == nil then return Json.null end
+  return value
+end
+
 --- Why step `i` of a path is none, or nil when it is one: a name that
 --- is UTF-8, or an integer.
 local function bad_step(i: integer, step: string | integer): string?
@@ -540,10 +546,11 @@ end
 
 local type Selection = raw.Selection
 
---- `paths` as the selection [`raw.decode`] takes for `only`, or nil when
+--- `paths` as the selection [`raw.decode`] takes for `only`, or false when
 --- a path is empty, which keeps the whole value. A path that ends where a
---- longer one passes keeps the whole value there.
-local function selection(paths: {Json.Steps}): Selection?, string
+--- longer one passes keeps the whole value there. nil and a [`Failure`] for a
+--- path with a step that is none.
+local function selection(paths: {Json.Steps}): (Selection | false) | (nil, Failure)
   local root: Selection = { whole = false, names = {}, positions = {} }
   for i, steps in ipairs(paths) do
     if #steps == 0 then root.whole = true end
@@ -553,7 +560,7 @@ local function selection(paths: {Json.Steps}): Selection?, string
       if bad == nil and step is integer and step < 0 then
         bad = ("step %d is %d, from the end, which only counts from 1"):format(j, step)
       end
-      if bad ~= nil then return nil, ("only: path %d: %s"):format(i, bad) end
+      if bad ~= nil then return refuse(("only: path %d: %s"):format(i, bad)) end
       local child: Selection?
       if step is string then child = node.names[step] else child = node.positions[step] end
       if child == nil then
@@ -564,38 +571,30 @@ local function selection(paths: {Json.Steps}): Selection?, string
       node = child
     end
   end
-  if root.whole then return nil, "" end
-  return root, ""
+  if root.whole then return false end
+  return root
 end
 
 --- [`raw.decode`] of `text` under `opts`; `record`, when given, is the
 --- JSON Lines line `text` is, which a failure names.
 --- `chosen` is `opts.only` as [`selection`] built it, when the caller
 --- built it once for many texts.
+--- A text that is `null` alone, decoded without `null_value`, is
+--- [`Json.null`], so a value read is never nil.
 local function decode_with(text: string, opts: Json.DecodeOptions, record?: integer,
-                           null_value?: Json.Null, chosen?: Selection): Json.Value?, string
+                           null_value?: Json.Null, chosen?: Selection): (Json.Value) | (nil, Failure)
   if null_value == nil then null_value = opts.null_value end
-  local only = chosen
+  local only: Selection? = chosen
   if only == nil and opts.only ~= nil then
-    local why: string
-    only, why = selection(opts.only)
-    if why ~= "" then return refuse(why) end
+    local made, why = selection(opts.only)
+    if made == nil then return nil, why end
+    if made ~= false then only = made end
   end
   local value, err = raw.decode(text, null_value, opts.max_depth, opts.json5,
     opts.big_numbers_as_strings, opts.lone_surrogates, record, opts.hash_comments,
     opts.duplicate_keys, nil, nil, nil, nil, only)
   if err ~= "" then return refuse(err) end
-  return value_of(value), ""
-end
-
--- Json.decode, its failure in words.
-local function decode_text(text: string, opts?: Json.DecodeOptions): Json.Value?, string
-  if opts == nil then
-    local value, err = raw.decode(text)
-    if err ~= "" then return refuse(err) end
-    return value_of(value), ""
-  end
-  return decode_with(text, opts)
+  return decoded(value)
 end
 
 --- Parses JSON text into the value it holds. nil and a [`Failure`],
@@ -610,10 +609,12 @@ end
 --- later, far from the text. To check only the outermost value, narrow
 --- it with `is`, or use [`decode_object`] or [`decode_array`].
 function Json.decode(text: string, opts?: Json.DecodeOptions): (Json.Value) | (nil, Failure)
-  local got, why = decode_text(text, opts)
-  if got == nil and why == "" then return Json.null end
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  if opts == nil then
+    local value, err = raw.decode(text)
+    if err ~= "" then return refuse(err) end
+    return decoded(value)
+  end
+  return decode_with(text, opts)
 end
 
 --- What JSON calls a decoded value, for a wrong-shape message.
@@ -627,50 +628,32 @@ local function kind(v: any): string
   return type(v)
 end
 
--- Json.decode_object, its failure in words.
-local function decode_object_text(text: string, opts?: Json.DecodeOptions): {string: Json.Value}?, string
-  local value, err = decode_text(text, opts)
-  if err ~= "" then
-    return nil, err
-  end
-  local object = members_of(value)
-  if object ~= nil and not raw.is_array(object) then
-    return object, ""
-  end
-  return refuse("expected a JSON object, got " .. kind(value))
-end
-
 --- The object `text` holds, as a map. nil and a [`Failure`] when
 --- the text is not JSON, or its outermost value is not an object.
 function Json.decode_object(text: string, opts?: Json.DecodeOptions): ({string: Json.Value}) | (nil, Failure)
-  local got, why = decode_object_text(text, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.decode_array, its failure in words.
-local function decode_array_text(text: string, opts?: Json.DecodeOptions): {Json.Value}?, string
-  local value, err = decode_text(text, opts)
-  if err ~= "" then
-    return nil, err
+  local value, why = Json.decode(text, opts)
+  if value == nil then return nil, why end
+  local object = members_of(value)
+  if object ~= nil and not raw.is_array(object) then
+    return object
   end
-  local list = items_of(value)
-  if list ~= nil and raw.is_array(list) then
-    return list, ""
-  end
-  return refuse("expected a JSON array, got " .. kind(value))
+  return refuse("expected a JSON object, got " .. kind(value))
 end
 
 --- The array `text` holds, as a list. nil and a [`Failure`] when
 --- the text is not JSON, or its outermost value is not an array.
 function Json.decode_array(text: string, opts?: Json.DecodeOptions): ({Json.Value}) | (nil, Failure)
-  local got, why = decode_array_text(text, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  local value, why = Json.decode(text, opts)
+  if value == nil then return nil, why end
+  local list = items_of(value)
+  if list ~= nil and raw.is_array(list) then
+    return list
+  end
+  return refuse("expected a JSON array, got " .. kind(value))
 end
 
--- Json.encode_any, its failure in words.
-local function encode_any_text(value: any, opts?: Json.EncodeOptions): string?, string
+--- `value` encoded under `opts`: what [`Json.encode`] and [`Json.encode_any`] return.
+local function encoded(value: any, opts?: Json.EncodeOptions): (string) | (nil, Failure)
   local text: string?
   local err: string
   if opts == nil then
@@ -679,7 +662,7 @@ local function encode_any_text(value: any, opts?: Json.EncodeOptions): string?, 
     text, err = raw.encode(value, opts.layout, opts.max_depth, opts.ascii, opts.width)
   end
   if text == nil then return refuse(err) end
-  return text, ""
+  return text
 end
 
 --- Serializes `value` as [`Json.encode`] does, for a value of any type: a
@@ -689,14 +672,7 @@ end
 --- the value is written. Call [`Json.encode`] for a value the checker can
 --- see.
 function Json.encode_any(value: any, opts?: Json.EncodeOptions): (string) | (nil, Failure)
-  local got, why = encode_any_text(value, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.encode, its failure in words.
-local function encode_text(value: Json.Value, opts?: Json.EncodeOptions): string?, string
-  return encode_any_text(value, opts)
+  return encoded(value, opts)
 end
 
 --- Serializes `value` as JSON text. nil and a [`Failure`] when it
@@ -713,9 +689,7 @@ end
 --- record or a class of your own, a value you decoded and a nil are not
 --- one: encode those with [`Json.encode_any`].
 function Json.encode(value: Json.Value, opts?: Json.EncodeOptions): (string) | (nil, Failure)
-  local got, why = encode_text(value, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  return encoded(value, opts)
 end
 
 --- true when `decode(text, opts)` would read the text; else nil and
@@ -724,22 +698,13 @@ end
 function Json.check(text: string, opts?: Json.DecodeOptions): (true) | (nil, Failure)
   local o: Json.DecodeOptions = opts or {}
   if o.only ~= nil then
-    local _, why = selection(o.only)
-    if why ~= "" then return nil, Failure.new("json: " .. why) end
+    local made, why = selection(o.only)
+    if made == nil then return nil, why end
   end
   local ok, err = raw.check(text, o.max_depth, o.json5, o.lone_surrogates, o.hash_comments,
     o.duplicate_keys, o.big_numbers_as_strings)
-  if not ok then return nil, Failure.new("json: " .. err) end
+  if not ok then return refuse(err) end
   return true
-end
-
--- Json.format, its failure in words.
-local function format_text(text: string, opts?: Json.FormatOptions): string?, string
-  local o: Json.FormatOptions = opts or {}
-  local out, err = raw.format(text, o.max_depth, o.json5, o.lone_surrogates, o.hash_comments,
-    o.duplicate_keys, o.layout, false, o.width)
-  if out == nil then return refuse(err) end
-  return out, ""
 end
 
 --- The JSON value `text` holds, written again as RFC 8259 text:
@@ -754,18 +719,11 @@ end
 --- nil and a [`Failure`], naming where, for NaN or an infinity, which JSON
 --- has no text for.
 function Json.format(text: string, opts?: Json.FormatOptions): (string) | (nil, Failure)
-  local got, why = format_text(text, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.canonical, its failure in words.
-local function canonical_text(text: string, opts?: Json.CanonicalOptions): string?, string
-  local o: Json.CanonicalOptions = opts or {}
+  local o: Json.FormatOptions = opts or {}
   local out, err = raw.format(text, o.max_depth, o.json5, o.lone_surrogates, o.hash_comments,
-    false, nil, true)
+    o.duplicate_keys, o.layout, false, o.width)
   if out == nil then return refuse(err) end
-  return out, ""
+  return out
 end
 
 --- The JSON value `text` holds in the canonical form of RFC 8785 (the
@@ -782,15 +740,17 @@ end
 ---     local text = '{"b": [1.0, 2e2], "a": "\\u00e9"}'
 ---     assert(Json.canonical(text) == '{"a":"\u{e9}","b":[1,200]}')
 function Json.canonical(text: string, opts?: Json.CanonicalOptions): (string) | (nil, Failure)
-  local got, why = canonical_text(text, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  local o: Json.CanonicalOptions = opts or {}
+  local out, err = raw.format(text, o.max_depth, o.json5, o.lone_surrogates, o.hash_comments,
+    false, nil, true)
+  if out == nil then return refuse(err) end
+  return out
 end
 
--- The selection `opts.only` makes, or nil when it is none, and why it
--- is refused, or "".
-local function lines_selection(opts: Json.DecodeOptions): Selection?, string
-  if opts.only == nil then return nil, "" end
+-- The selection `opts.only` makes, or false when it is none or keeps
+-- the whole value; nil and a [`Failure`] when it is refused.
+local function lines_selection(opts: Json.DecodeOptions): (Selection | false) | (nil, Failure)
+  if opts.only == nil then return false end
   return selection(opts.only)
 end
 
@@ -805,7 +765,7 @@ end
 -- The values of `text` from byte `at`, which begins line `line`, `most`
 -- of them at most; nil and why one line does not decode.
 local function lines_from(text: string, opts: Json.DecodeOptions, chosen: Selection?, at: integer,
-                          line: integer, most?: integer): Batch?, string
+                          line: integer, most?: integer): (Batch) | (nil, Failure)
   -- One C call cuts the lines and decodes each, with no Lua call a line.
   -- The record's own number names a failure's line: the decoder would
   -- otherwise count a lone \r (or, in JSON5, U+2028 or U+2029) inside
@@ -816,17 +776,7 @@ local function lines_from(text: string, opts: Json.DecodeOptions, chosen: Select
   -- What [`decode_lines`] built is an array of what `decode` builds.
   local items = items_of(values)
   if items == nil then return refuse(err) end
-  return { values = items, at = next_at, line = next_line }, ""
-end
-
--- Json.decode_lines, its failure in words.
-local function decode_lines_text(text: string, opts?: Json.DecodeOptions): {Json.Value}?, string
-  local line_opts: Json.DecodeOptions = opts or {}
-  local chosen, why = lines_selection(line_opts)
-  if why ~= "" then return refuse(why) end
-  local batch, err = lines_from(text, line_opts, chosen, 1, 1)
-  if batch == nil then return nil, err end
-  return batch.values, ""
+  return { values = items, at = next_at, line = next_line }
 end
 
 --- The values of JSON Lines text (NDJSON): one JSON value to a line,
@@ -835,9 +785,12 @@ end
 --- JSON. `opts` applies to every line; a `null` line leaves a hole
 --- unless `null_value` is given.
 function Json.decode_lines(text: string, opts?: Json.DecodeOptions): ({Json.Value}) | (nil, Failure)
-  local got, why = decode_lines_text(text, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  local line_opts: Json.DecodeOptions = opts or {}
+  local chosen, why = lines_selection(line_opts)
+  if chosen == nil then return nil, why end
+  local batch, err = lines_from(text, line_opts, if chosen ~= false then chosen else nil end, 1, 1)
+  if batch == nil then return nil, err end
+  return batch.values
 end
 
 local class LinesOfText is Json.LineReader
@@ -858,9 +811,8 @@ local class LinesOfText is Json.LineReader
     if at == nil then return false end
     local batch, why = lines_from(self.text, self.opts, self.chosen, at, self.line, most)
     if batch == nil then
-      local failure = Failure.new(why)
-      self.failed = failure
-      return nil, failure
+      self.failed = why
+      return nil, why
     end
     self.at = batch.at
     local next_line = batch.line
@@ -881,9 +833,9 @@ end
 function Json.line_reader(text: string, opts?: Json.DecodeOptions): (Json.LineReader) | (nil, Failure)
   local line_opts: Json.DecodeOptions = opts or {}
   local chosen, why = lines_selection(line_opts)
-  if why ~= "" then return nil, Failure.new("json: " .. why) end
-  local reader: LinesOfText = { text = text, opts = line_opts, chosen = chosen, at = 1, line = 1,
-    failed = nil }
+  if chosen == nil then return nil, why end
+  local reader: LinesOfText = { text = text, opts = line_opts, chosen = if chosen ~= false then chosen else nil end,
+    at = 1, line = 1, failed = nil }
   return reader
 end
 
@@ -920,8 +872,8 @@ end
 --- for any other table. [`Json.decode`] never returns an array that may
 --- have holes.
 ---
---- Returns nil and a message when `items` has a key below 1, naming it,
---- or has a metatable already. Encoding refuses an array with more than
+--- Returns nil and a [`Failure`] when `items` has a key below 1, naming
+--- it, or has a metatable already. Encoding refuses an array with more than
 --- 1048576 holes, since its highest key is no cost to make; use an
 --- object for data that sparse. [`Json.to_value`] and [`Json.to_array`]
 --- refuse an array that has a hole, naming where; fill each with
@@ -929,7 +881,7 @@ end
 ---
 ---     local row = assert(Json.with_holes({ [1] = "a", [3] = "c" }))
 ---     assert(Json.encode_any(row) == '["a",null,"c"]')
-function Json.with_holes<T>(items: {integer: T}): {integer: T}?, string
+function Json.with_holes<T>(items: {integer: T}): ({integer: T}) | (nil, Failure)
   local count, top = 0, 0
   for key in pairs(items) do
     if key < 1 then
@@ -941,7 +893,7 @@ function Json.with_holes<T>(items: {integer: T}): {integer: T}?, string
   if getmetatable(items) ~= nil then
     return refuse("a table that has a metatable already cannot be marked as an array with holes")
   end
-  return raw.with_holes(items, top > count), ""
+  return raw.with_holes(items, top > count)
 end
 
 --- Classifies `t` as [`Json.layout`] says and, when `members` is true,
@@ -1117,7 +1069,7 @@ local function pointer_of(steps: Json.Steps): string
   return table.concat(parts)
 end
 
---- The checks [`Json.to_value`] makes, which call each other.
+--- The checks [`Json.to_value`] makes, and the copy [`Json.set`] and [`Json.remove`] make, which call themselves.
 local record Check
 end
 
@@ -1127,9 +1079,9 @@ local function height_of(v: any, heights: {string: integer}): integer
   return heights[("%p"):format(v)] or 0
 end
 
---- The elements of the array `v`, whose members are `m`, checked, and "".
+--- The elements of the array `v`, whose members are `m`, checked.
 function Check.items(v: any, m: Json.Members, pointer: string, depth: integer, active: mut {string: boolean},
-                     done: mut {string: Json.Value}, heights: mut {string: integer}): {Json.Value}?, string
+                     done: mut {string: Json.Value}, heights: mut {string: integer}): ({Json.Value}) | (nil, Failure)
   local t = table_of(v)
   if t == nil then return refuse("the value at " .. at_pointer(pointer) .. " is not a table") end
   local items: mut {Json.Value} = {}
@@ -1141,12 +1093,12 @@ function Check.items(v: any, m: Json.Members, pointer: string, depth: integer, a
     below = math.max(below, height_of(t[i], heights))
   end
   heights[("%p"):format(t)] = below + 1
-  return Json.array(items), ""
+  return Json.array(items)
 end
 
---- The object `v`, whose members are `m`, checked, and "".
+--- The object `v`, whose members are `m`, checked.
 function Check.members(v: any, m: Json.Members, pointer: string, depth: integer, active: mut {string: boolean},
-                       done: mut {string: Json.Value}, heights: mut {string: integer}): {string: Json.Value}?, string
+                       done: mut {string: Json.Value}, heights: mut {string: integer}): ({string: Json.Value}) | (nil, Failure)
   local t = table_of(v)
   if t == nil then return refuse("the value at " .. at_pointer(pointer) .. " is not a table") end
   local members: mut {string: Json.Value} = {}
@@ -1163,7 +1115,7 @@ function Check.members(v: any, m: Json.Members, pointer: string, depth: integer,
     end
   end
   heights[("%p"):format(t)] = below + 1
-  return members, ""
+  return members
 end
 
 --- Why the table `t`, whose members are `m`, is not an array or an object
@@ -1181,24 +1133,24 @@ local function table_why(m: Json.Members, pointer: string, depth: integer): stri
   return ""
 end
 
---- `v` as a [`Json.Value`] with its parts checked, and "". nil and a
---- message naming the first part that is none, by its JSON Pointer.
+--- `v` as a [`Json.Value`] with its parts checked. nil and a [`Failure`]
+--- naming the first part that is none, by its JSON Pointer.
 function Check.value(v: any, pointer: string, depth: integer, active: mut {string: boolean},
-                     done: mut {string: Json.Value}, heights: mut {string: integer}): Json.Value?, string
+                     done: mut {string: Json.Value}, heights: mut {string: integer}): (Json.Value) | (nil, Failure)
   if v is string then
     if utf8.len(v) == nil then
       return refuse("the string at " .. at_pointer(pointer) .. " is not UTF-8")
     end
-    return v, ""
+    return v
   end
   if v is number then
     if v ~= v or v == math.huge or v == -math.huge then
       return refuse("the number at " .. at_pointer(pointer) .. " is NaN or an infinity")
     end
-    return v, ""
+    return v
   end
-  if v is boolean then return v, "" end
-  if rawequal(v, raw.null) then return Json.null, "" end
+  if v is boolean then return v end
+  if rawequal(v, raw.null) then return Json.null end
   local t = table_of(v)
   if t == nil then
     if v == nil then return refuse("no value at " .. at_pointer(pointer)) end
@@ -1213,7 +1165,7 @@ function Check.value(v: any, pointer: string, depth: integer, active: mut {strin
     if depth + height - 1 > Json.depth_limit then
       return refuse(("nesting at %s is deeper than %d"):format(at_pointer(pointer), Json.depth_limit))
     end
-    return converted, ""
+    return converted
   end
   if active[id] == true then
     return refuse("the table at " .. at_pointer(pointer) .. " contains itself")
@@ -1222,21 +1174,19 @@ function Check.value(v: any, pointer: string, depth: integer, active: mut {strin
   local why = table_why(m, pointer, depth)
   if why ~= "" then return refuse(why) end
   active[id] = true
-  local result: Json.Value?
+  local result: Json.Value
   if m.layout == "array" then
-    result, why = Check.items(v, m, pointer, depth, active, done, heights)
+    local items, trouble = Check.items(v, m, pointer, depth, active, done, heights)
+    if items == nil then return nil, trouble end
+    result = items
   else
-    result, why = Check.members(v, m, pointer, depth, active, done, heights)
+    local members, trouble = Check.members(v, m, pointer, depth, active, done, heights)
+    if members == nil then return nil, trouble end
+    result = members
   end
-  if result == nil then return nil, why end
   active[id] = nil
   done[id] = result
-  return result, ""
-end
-
--- Json.to_value, its failure in words.
-local function to_value_text(value: any): Json.Value?, string
-  return Check.value(value, "", 1, {}, {}, {})
+  return result
 end
 
 --- `value`, a decoded value or any other, as a [`Json.Value`]: the
@@ -1263,21 +1213,7 @@ end
 ---     local decoded = assert(Json.decode('{"tools": ["a", "b"]}'))
 ---     local value = assert(Json.to_value(decoded))
 function Json.to_value(value: any): (Json.Value) | (nil, Failure)
-  local got, why = to_value_text(value)
-  if got == nil and why == "" then return Json.null end
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.to_object, its failure in words.
-local function to_object_text(value: any): {string: Json.Value}?, string
-  local t = table_of(value)
-  if t == nil then return refuse("expected a JSON object, got " .. kind(value)) end
-  local m = Json.members(t, true)
-  local why = table_why(m, "", 1)
-  if why ~= "" then return refuse(why) end
-  if m.layout ~= "object" then return refuse("expected a JSON object, got " .. kind(value)) end
-  return Check.members(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
+  return Check.value(value, "", 1, {}, {}, {})
 end
 
 --- `v` as an object where it is one, nil where it is not: missing, a scalar, [`Json.null`] or an array. It looks at `v`
@@ -1377,20 +1313,13 @@ end
 --- array, a scalar, a nil -- or when a part of it is none, as [`to_value`]
 --- says.
 function Json.to_object(value: any): ({string: Json.Value}) | (nil, Failure)
-  local got, why = to_object_text(value)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.to_array, its failure in words.
-local function to_array_text(value: any): {Json.Value}?, string
   local t = table_of(value)
-  if t == nil then return refuse("expected a JSON array, got " .. kind(value)) end
+  if t == nil then return refuse("expected a JSON object, got " .. kind(value)) end
   local m = Json.members(t, true)
   local why = table_why(m, "", 1)
   if why ~= "" then return refuse(why) end
-  if m.layout ~= "array" then return refuse("expected a JSON array, got " .. kind(value)) end
-  return Check.items(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
+  if m.layout ~= "object" then return refuse("expected a JSON object, got " .. kind(value)) end
+  return Check.members(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
 end
 
 --- `value` as an array, a list of [`Json.Value`]: [`Json.to_value`]
@@ -1399,9 +1328,13 @@ end
 --- says. A table with no keys is an array only where [`Json.is_array`]
 --- marks it, as `decode` does for `[]`.
 function Json.to_array(value: any): ({Json.Value}) | (nil, Failure)
-  local got, why = to_array_text(value)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  local t = table_of(value)
+  if t == nil then return refuse("expected a JSON array, got " .. kind(value)) end
+  local m = Json.members(t, true)
+  local why = table_why(m, "", 1)
+  if why ~= "" then return refuse(why) end
+  if m.layout ~= "array" then return refuse("expected a JSON array, got " .. kind(value)) end
+  return Check.items(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
 end
 
 --- The highest position of the array `t`, holes and all.
@@ -1421,8 +1354,13 @@ local function container(t: {any: any}): string -- declared: key_type
   return layout
 end
 
--- Json.pointer, its failure in words.
-local function pointer_text(steps: Json.Steps): string?, string
+--- `steps` as a JSON Pointer (RFC 6901): `/users/2/name`, each
+--- position counted from 0. nil and a [`Failure`] for a step a pointer
+--- cannot say, one counted from the end, or for one that is no step: 0,
+--- or a name that is not UTF-8.
+---
+---     assert(Json.pointer({ "users", 3, "a/b" }) == "/users/2/a~1b")
+function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
   local parts: mut {string} = {}
   for i, step in ipairs(steps) do
     local bad = bad_step(i, step)
@@ -1435,19 +1373,7 @@ local function pointer_text(steps: Json.Steps): string?, string
       return refuse(("step %d is %d, from the end, which a JSON Pointer cannot say"):format(i, step))
     end
   end
-  return table.concat(parts), ""
-end
-
---- `steps` as a JSON Pointer (RFC 6901): `/users/2/name`, each
---- position counted from 0. nil and a [`Failure`] for a step a pointer
---- cannot say, one counted from the end, or for one that is no step: 0,
---- or a name that is not UTF-8.
----
----     assert(Json.pointer({ "users", 3, "a/b" }) == "/users/2/a~1b")
-function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
-  local got, why = pointer_text(steps)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  return table.concat(parts)
 end
 
 --- Which kind of JSON value `v` is, for [`Json.diff`]: "array" for one
@@ -1594,10 +1520,21 @@ function Json.diff(want: Json.Value, got: Json.Value): {Json.Difference}
   return out
 end
 
--- Json.from_pointer, its failure in words.
-local function from_pointer_text(value: any, text: string): Json.Steps?, string
+--- The steps the JSON Pointer `text` (RFC 6901) takes through `value`.
+--- A pointer does not say whether `/2` is a member named "2" or
+--- an array's third element, so it is read against the value: a
+--- segment into an array is an index, `0` or a number with no leading
+--- zero, and one into an object is a member's name. nil and a [`Failure`]
+--- when the text is no pointer -- not empty and not starting with `/`,
+--- or holding a `~` that is not `~0` or `~1` -- or names no value in
+--- `value`, `-` (past the last element) included.
+---
+---     local doc = assert(Json.decode('{"users": [{"name": "ada"}]}'))
+---     local steps = assert(Json.from_pointer(doc, "/users/0/name"))
+---     assert(steps[1] == "users" and steps[2] == 1 and Json.get(doc, steps) == "ada")
+function Json.from_pointer(value: any, text: string): (Json.Steps) | (nil, Failure)
   local steps: mut {string | integer} = {}
-  if text == "" then return steps, "" end
+  if text == "" then return steps end
   if text:sub(1, 1) ~= "/" then
     return refuse(at_pointer(text) .. ": a JSON Pointer is empty or starts with `/`")
   end
@@ -1637,31 +1574,19 @@ local function from_pointer_text(value: any, text: string): Json.Steps?, string
           format(at_pointer(reached), at_pointer(before)))
     end
     if at == nil then return refuse("no value at " .. at_pointer(reached)) end
-    if stop > #text then return steps, "" end
+    if stop > #text then return steps end
     start = stop + 1
   end
 end
 
---- The steps the JSON Pointer `text` (RFC 6901) takes through `value`.
---- A pointer does not say whether `/2` is a member named "2" or
---- an array's third element, so it is read against the value: a
---- segment into an array is an index, `0` or a number with no leading
---- zero, and one into an object is a member's name. nil and a [`Failure`]
---- when the text is no pointer -- not empty and not starting with `/`,
---- or holding a `~` that is not `~0` or `~1` -- or names no value in
---- `value`, `-` (past the last element) included.
----
----     local doc = assert(Json.decode('{"users": [{"name": "ada"}]}'))
----     local steps = assert(Json.from_pointer(doc, "/users/0/name"))
----     assert(steps[1] == "users" and steps[2] == 1 and Json.get(doc, steps) == "ada")
-function Json.from_pointer(value: any, text: string): (Json.Steps) | (nil, Failure)
-  local got, why = from_pointer_text(value, text)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.get, its failure in words.
-local function get_text(value: any, steps: Json.Steps): Json.Value?, string
+--- The value `steps` reach in `value`. A negative position
+--- counts from the end. nil and a [`Failure`] naming, by its JSON Pointer,
+--- the first step that reaches nothing: a member or element not there,
+--- or a step into a value that is not an array or object, or a name
+--- into an array, or a position into an object. A member read as nil
+--- (a JSON `null` decoded without `null_value`) is not there. The value is
+--- a [`Json.Value`]: a value `steps` reach that is none (a function, or a table with mixed keys) is refused.
+function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
   local at = value
   local reached = ""
   for i, step in ipairs(steps) do
@@ -1698,21 +1623,8 @@ local function get_text(value: any, steps: Json.Steps): Json.Value?, string
   if found == nil and at ~= nil then
     return refuse(("the value at %s is none JSON can hold"):format(at_pointer(reached)))
   end
-  return found, ""
-end
-
---- The value `steps` reach in `value`. A negative position
---- counts from the end. nil and a [`Failure`] naming, by its JSON Pointer,
---- the first step that reaches nothing: a member or element not there,
---- or a step into a value that is not an array or object, or a name
---- into an array, or a position into an object. A member read as nil
---- (a JSON `null` decoded without `null_value`) is not there. The value is
---- a [`Json.Value`]: a value `steps` reach that is none (a function, or a table with mixed keys) is refused.
-function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
-  local got, why = get_text(value, steps)
-  if got == nil and why == "" then return Json.null end
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  if found == nil then return Json.null end
+  return found
 end
 
 --- A new object with the members of the object `t`, and `v` as its member
@@ -1760,10 +1672,11 @@ local function items_with(t: any, position: integer, v?: Json.Value): {Json.Valu
 end
 
 --- A copy of `at`, the value `reached` names, changed where `steps` lead
---- from step `i` on, and "": `v` put there, or what is there removed when
---- `v` is nil. Each table on the way is copied and every other one is the
---- copy's too. nil and a message for a step that leads nowhere.
-local function changed(at: any, steps: Json.Steps, i: integer, reached: string, v?: Json.Value): Json.Value?, string
+--- from step `i` on: `v` put there, or what is there removed when `v` is
+--- nil. Each table on the way is copied and every other one is the copy's
+--- too. nil and a [`Failure`] for a step that leads nowhere.
+function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
+                       v?: Json.Value): (Json.Value) | (nil, Failure)
   local step = Array.at(steps, i)
   local bad = bad_step(i, step)
   if bad ~= nil then return refuse(bad) end
@@ -1784,12 +1697,12 @@ local function changed(at: any, steps: Json.Steps, i: integer, reached: string, 
     local child = t[step]
     if last then
       if v == nil and child == nil then return refuse("no value at " .. at_pointer(here)) end
-      return members_with(t, step, v), ""
+      return members_with(t, step, v)
     end
     if child == nil then return refuse("no value at " .. at_pointer(here) .. make_first) end
-    local below, why = changed(child, steps, i + 1, here, v)
-    if below == nil then return nil, why end
-    return members_with(t, step, below), ""
+    local below, why = Check.changed(child, steps, i + 1, here, v)
+    if why ~= nil then return nil, why end
+    return members_with(t, step, below)
   end
   if shape ~= "array" then
     return refuse(("the value at %s is %s, not an array"):format(at_pointer(reached),
@@ -1809,24 +1722,18 @@ local function changed(at: any, steps: Json.Steps, i: integer, reached: string, 
       return refuse(("no value at %s: the array at %s holds %d, and set appends at position %d, leaving no hole"):format(
         at_pointer(here), at_pointer(reached), count, count + 1))
     end
-    return items_with(t, position, v), ""
+    return items_with(t, position, v)
   end
   if child == nil then return refuse("no value at " .. at_pointer(here) .. make_first) end
-  local below, why = changed(child, steps, i + 1, here, v)
-  if below == nil then return nil, why end
-  return items_with(t, position, below), ""
+  local below, why = Check.changed(child, steps, i + 1, here, v)
+  if why ~= nil then return nil, why end
+  return items_with(t, position, below)
 end
 
---- Why [`Json.set`] and [`Json.remove`] refuse more steps than a value may nest: `changed` calls itself once a step.
+--- Why [`Json.set`] and [`Json.remove`] refuse more steps than a value may nest: [`Check.changed`] calls itself once a
+--- step.
 local function too_long(): string
   return ("the path is longer than a value may nest (depth %d)"):format(Json.depth_limit)
-end
-
--- Json.set, its failure in words.
-local function set_text(value: any, steps: Json.Steps, v: Json.Value): Json.Value?, string
-  if #steps == 0 then return v, "" end
-  if #steps > Json.depth_limit then return refuse(too_long()) end
-  return changed(value, steps, 1, "", v)
 end
 
 --- A new value like `value` with `v` where `steps` lead: the way to
@@ -1856,18 +1763,9 @@ end
 ---     assert(assert(Json.encode(both)) == '{"server":{"port":8080},"tags":["a","b"]}')
 ---     assert(assert(Json.get(config, { "server", "port" })) == 80)
 function Json.set(value: any, steps: Json.Steps, v: Json.Value): (Json.Value) | (nil, Failure)
-  local got, why = set_text(value, steps, v)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.remove, its failure in words.
-local function remove_text(value: any, steps: Json.Steps): Json.Value?, string
-  if #steps == 0 then
-    return refuse("remove takes a step or more: the whole value is in nothing it could be removed from")
-  end
+  if #steps == 0 then return v end
   if #steps > Json.depth_limit then return refuse(too_long()) end
-  return changed(value, steps, 1, "", nil)
+  return Check.changed(value, steps, 1, "", v)
 end
 
 --- A new value like `value` without what `steps` lead to: an
@@ -1883,9 +1781,11 @@ end
 ---     local fewer = assert(Json.remove(quiet, { "tags", 2 }))
 ---     assert(assert(Json.encode(fewer)) == '{"tags":["a","c"]}')
 function Json.remove(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
-  local got, why = remove_text(value, steps)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  if #steps == 0 then
+    return refuse("remove takes a step or more: the whole value is in nothing it could be removed from")
+  end
+  if #steps > Json.depth_limit then return refuse(too_long()) end
+  return Check.changed(value, steps, 1, "", nil)
 end
 
 --- The control characters a normalized path writes by a short escape.
@@ -1907,8 +1807,15 @@ local function normal_name(name: string): string
   end) .. "'"
 end
 
--- Json.path, its failure in words.
-local function path_text(steps: Json.Steps): string?, string
+--- `steps` as a JSONPath query (RFC 9535): the normalized path
+--- `$['users'][2]['name']`, each position counted from 0, a member's
+--- name always in single quotes. A step counted from the end is written
+--- `[-1]`, which a query reads as the same element but no normalized
+--- path holds. nil and a [`Failure`] for a step that is no step: 0,
+--- or a name that is not UTF-8.
+---
+---     assert(Json.path({ "users", 3, "it's" }) == "$['users'][2]['it\\'s']")
+function Json.path(steps: Json.Steps): (string) | (nil, Failure)
   local parts: mut {string} = { "$" }
   for i, step in ipairs(steps) do
     local bad = bad_step(i, step)
@@ -1921,31 +1828,12 @@ local function path_text(steps: Json.Steps): string?, string
       parts[#parts + 1] = "[" .. tostring(step) .. "]"
     end
   end
-  return table.concat(parts), ""
-end
-
---- `steps` as a JSONPath query (RFC 9535): the normalized path
---- `$['users'][2]['name']`, each position counted from 0, a member's
---- name always in single quotes. A step counted from the end is written
---- `[-1]`, which a query reads as the same element but no normalized
---- path holds. nil and a [`Failure`] for a step that is no step: 0,
---- or a name that is not UTF-8.
----
----     assert(Json.path({ "users", 3, "it's" }) == "$['users'][2]['it\\'s']")
-function Json.path(steps: Json.Steps): (string) | (nil, Failure)
-  local got, why = path_text(steps)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
---- Why a JSONPath query cannot be read, at byte `at` of it.
-local function query_why(at: integer, why: string): string
-  return ("json: JSONPath byte %d: %s"):format(at, why)
+  return table.concat(parts)
 end
 
 --- A failure to read a JSONPath query at byte `at` of it.
-local function query_error(at: integer, why: string): nil, string
-  return nil, query_why(at, why)
+local function query_error(at: integer, why: string): nil, Failure
+  return refuse(("JSONPath byte %d: %s"):format(at, why))
 end
 
 --- What a piece of a JSONPath query reads as, and the byte after it.
@@ -1975,8 +1863,8 @@ local function name_first(b: integer?): boolean
 end
 
 --- The string literal at byte `at` of `text`, quoted by the byte there,
---- as a piece's name, and ""; or nil and why.
-local function query_string(text: string, at: integer): Piece?, string
+--- as a piece's name; or nil and a [`Failure`].
+local function query_string(text: string, at: integer): (Piece) | (nil, Failure)
   local quote = text:sub(at, at)
   local out: mut {string} = {}
   local i = at + 1
@@ -1984,7 +1872,7 @@ local function query_string(text: string, at: integer): Piece?, string
     local b = text:byte(i)
     if b == nil then return query_error(at, "a string the query ends inside") end
     local c = text:sub(i, i)
-    if c == quote then return { name = table.concat(out), after = i + 1 }, "" end
+    if c == quote then return { name = table.concat(out), after = i + 1 } end
     if b < 32 then
       return query_error(i, "a control character in a string, which must be escaped")
     elseif c == "\\" then
@@ -2040,8 +1928,8 @@ local function blank(text: string, at: integer): integer
 end
 
 --- The selector of the bracketed selection at byte `at` (`[`), as a
---- piece's segment, and ""; or nil and why.
-local function bracketed(text: string, at: integer, descendant: boolean): Bracket?, string
+--- piece's segment; or nil and a [`Failure`].
+local function bracketed(text: string, at: integer, descendant: boolean): (Bracket) | (nil, Failure)
   local i = blank(text, at + 1)
   local c = text:sub(i, i)
   local seg: Json.Segment = { descendant = descendant }
@@ -2077,7 +1965,7 @@ local function bracketed(text: string, at: integer, descendant: boolean): Bracke
   end
   if c == "," then return query_error(i, "unions (`[a, b]`) are not in the subset cosmic reads") end
   if c ~= "]" then return query_error(i, "expected `]`") end
-  return { segment = seg, after = i + 1 }, ""
+  return { segment = seg, after = i + 1 }
 end
 
 --- The member name written without quotes at byte `at`, and the byte
@@ -2092,8 +1980,19 @@ local function shorthand(text: string, at: integer): string, integer
   return text:sub(at, i - 1), i
 end
 
--- Json.query, its failure in words.
-local function query_text(text: string): Json.Query?, string
+--- Reads the JSONPath query `text` (RFC 9535) in the subset cosmic
+--- reads: the root `$`, then segments, each a member's name (`.name`,
+--- `['name']` or `["name"]`), an element's index (`[2]`, or `[-1]` from
+--- the end), or `*` (`.*` or `[*]`) for every member or element, and
+--- any of them after `..` for the same at every depth below. Each is
+--- read exactly as the RFC's grammar reads it, blank space and string
+--- escapes included. Filters (`?`), slices (`1:3`), unions (`[0, 1]`)
+--- and functions are refused, naming what was meant, rather than read
+--- as anything else. nil and a [`Failure`] naming the byte where it stops being one.
+---
+---     local q = assert(Json.query("$.users[*]['name']"))
+---     assert(#q.segments == 3 and q.segments[2].kind == "wildcard")
+function Json.query(text: string): (Json.Query) | (nil, Failure)
   local _, bad = utf8.len(text)
   if bad ~= nil then return query_error(bad, "a byte that is not UTF-8") end
   if text:sub(1, 1) ~= "$" then return query_error(1, "a query starts with `$`") end
@@ -2132,30 +2031,19 @@ local function query_text(text: string): Json.Query?, string
     segments[#segments + 1] = seg
     at = after
   end
-  return { text = text, segments = segments }, ""
+  return { text = text, segments = segments }
 end
 
---- Reads the JSONPath query `text` (RFC 9535) in the subset cosmic
---- reads: the root `$`, then segments, each a member's name (`.name`,
---- `['name']` or `["name"]`), an element's index (`[2]`, or `[-1]` from
---- the end), or `*` (`.*` or `[*]`) for every member or element, and
---- any of them after `..` for the same at every depth below. Each is
---- read exactly as the RFC's grammar reads it, blank space and string
---- escapes included. Filters (`?`), slices (`1:3`), unions (`[0, 1]`)
---- and functions are refused, naming what was meant, rather than read
---- as anything else. nil and a [`Failure`] naming the byte where it stops being one.
+--- The steps the JSONPath query `text` names: a singular query,
+--- `$` and names and indices alone, as [`Json.query`] reads one, each
+--- index counted from 1 (or from the end, when negative). nil and a
+--- [`Failure`] when it is no query or can select more than one value
+--- (`*`, `..`): [`Json.select`] reads those.
 ---
----     local q = assert(Json.query("$.users[*]['name']"))
----     assert(#q.segments == 3 and q.segments[2].kind == "wildcard")
-function Json.query(text: string): (Json.Query) | (nil, Failure)
-  local got, why = query_text(text)
-  if got == nil then return nil, Failure.new(why) end
-  return got
-end
-
--- Json.from_path, its failure in words.
-local function from_path_text(text: string): Json.Steps?, string
-  local q, err = query_text(text)
+---     local steps = assert(Json.from_path("$.users[0]['a key']"))
+---     assert(steps[1] == "users" and steps[2] == 1 and steps[3] == "a key")
+function Json.from_path(text: string): (Json.Steps) | (nil, Failure)
+  local q, err = Json.query(text)
   if q == nil then return nil, err end
   local steps: mut {string | integer} = {}
   for i, seg in ipairs(q.segments) do
@@ -2174,27 +2062,13 @@ local function from_path_text(text: string): Json.Steps?, string
     end
     steps[i] = step
   end
-  return steps, ""
-end
-
---- The steps the JSONPath query `text` names: a singular query,
---- `$` and names and indices alone, as [`Json.query`] reads one, each
---- index counted from 1 (or from the end, when negative). nil and a
---- [`Failure`] when it is no query or can select more than one value
---- (`*`, `..`): [`Json.select`] reads those.
----
----     local steps = assert(Json.from_path("$.users[0]['a key']"))
----     assert(steps[1] == "users" and steps[2] == 1 and steps[3] == "a key")
-function Json.from_path(text: string): (Json.Steps) | (nil, Failure)
-  local got, why = from_path_text(text)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  return steps
 end
 
 --- The children of the table `t`, in order, each with its step: an
 --- array's elements by position, an object's members by name in byte
---- order; nil and why for a table with mixed keys.
-local function children(t: {any: any}): {Json.Match}?, string -- declared: key_type
+--- order; nil for a table with mixed keys.
+local function children(t: {any: any}): {Json.Match}? -- declared: key_type
   local m = Json.members(t, true)
   local out: mut {Json.Match} = {}
   if m.layout == "array" or m.layout == "hole" then
@@ -2212,9 +2086,9 @@ local function children(t: {any: any}): {Json.Match}?, string -- declared: key_t
       out[#out + 1] = { steps = { k }, value = t[k] }
     end
   else
-    return nil, "a table with mixed keys"
+    return nil
   end
-  return out, ""
+  return out
 end
 
 --- `steps` and one step more, a new list.
@@ -2224,14 +2098,17 @@ local function extended(steps: Json.Steps, step: string | integer): Json.Steps
   return out
 end
 
+--- The failure of a walk that met a table with mixed keys at `steps`.
+local function mixed_at(steps: Json.Steps): nil, Failure
+  return refuse("the value at " .. at_pointer(pointer_of(steps)) .. " is a table with mixed keys")
+end
+
 --- Appends to `out` what `seg`'s selector selects in `node`.
-local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match}): boolean, string
+local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match}): (true) | (nil, Failure)
   local t = table_of(node.value)
-  if t == nil then return true, "" end
+  if t == nil then return true end
   local shape = container(t)
-  if shape == "mixed" then
-    return false, "json: the value at " .. at_pointer(pointer_of(node.steps)) .. " is a table with mixed keys"
-  end
+  if shape == "mixed" then return mixed_at(node.steps) end
   local seg_kind = seg.kind
   if seg_kind == "name" then
     local name = seg.name
@@ -2248,61 +2125,36 @@ local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match})
       end
     end
   else
-    local kids, mixed = children(t)
-    if kids == nil then return false, "json: " .. mixed end
+    local kids = children(t)
+    if kids == nil then return mixed_at(node.steps) end
     for _, kid in ipairs(kids) do
       table.insert(out, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value })
     end
   end
-  return true, ""
+  return true
 end
 
 --- Applies `seg` to `node` and to every value beneath it, the node
 --- before its children and an array's in order, as RFC 9535 visits
 --- them; `depth` counts the levels walked, up to `limit`.
 local function descend(seg: Json.Segment, node: Json.Match, out: mut {Json.Match}, depth: integer,
-                       limit: integer): boolean, string
+                       limit: integer): (true) | (nil, Failure)
   local ok, why = apply(seg, node, out)
-  if not ok then return false, why end
+  if ok == nil then return nil, why end
   local t = table_of(node.value)
-  if t == nil then return true, "" end
+  if t == nil then return true end
   if depth >= limit then
-    return false, "json: a value nests deeper than " .. String.counted(limit, "level") ..
-      " at " .. at_pointer(pointer_of(node.steps)) .. " (does it contain itself?)"
+    return refuse("a value nests deeper than " .. String.counted(limit, "level") ..
+        " at " .. at_pointer(pointer_of(node.steps)) .. " (does it contain itself?)")
   end
-  local kids, mixed = children(t)
-  if kids == nil then
-    return false, "json: the value at " .. at_pointer(pointer_of(node.steps)) .. " is " .. mixed
-  end
+  local kids = children(t)
+  if kids == nil then return mixed_at(node.steps) end
   for _, kid in ipairs(kids) do
-    ok, why = descend(seg, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value }, out,
-      depth + 1, limit)
-    if not ok then return false, why end
+    local walked, trouble = descend(seg, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value },
+      out, depth + 1, limit)
+    if walked == nil then return nil, trouble end
   end
-  return true, ""
-end
-
--- Json.select, its failure in words.
-local function select_text(value: any, query: Json.Query, opts?: Json.SelectOptions): {Json.Match}?, string
-  local limit = (opts or {}).max_depth or Json.depth_limit
-  if math.type(limit) ~= "integer" or limit < 1 or limit > Json.depth_limit then
-    error(("json: max_depth must be an integer from 1 to %d"):format(Json.depth_limit), 2)
-  end
-  local nodes: {Json.Match} = { { steps = {}, value = value } }
-  for _, seg in ipairs(query.segments) do
-    local out: mut {Json.Match} = {}
-    for _, node in ipairs(nodes) do
-      local ok, why: boolean, string
-      if seg.descendant then
-        ok, why = descend(seg, node, out, 0, limit)
-      else
-        ok, why = apply(seg, node, out)
-      end
-      if not ok then return nil, why end
-    end
-    nodes = out
-  end
-  return nodes, ""
+  return true
 end
 
 --- The values `query` selects in `value`, in the order RFC 9535 gives
@@ -2317,9 +2169,25 @@ end
 ---     assert(#found == 2 and found[1].value == 1 and found[2].value == 2)
 ---     assert(Json.pointer(found[2].steps) == "/b/0/id")
 function Json.select(value: any, query: Json.Query, opts?: Json.SelectOptions): ({Json.Match}) | (nil, Failure)
-  local got, why = select_text(value, query, opts)
-  if got == nil then return nil, Failure.new(why) end
-  return got
+  local limit = (opts or {}).max_depth or Json.depth_limit
+  if math.type(limit) ~= "integer" or limit < 1 or limit > Json.depth_limit then
+    error(("json: max_depth must be an integer from 1 to %d"):format(Json.depth_limit), 2)
+  end
+  local nodes: {Json.Match} = { { steps = {}, value = value } }
+  for _, seg in ipairs(query.segments) do
+    local out: mut {Json.Match} = {}
+    for _, node in ipairs(nodes) do
+      if seg.descendant then
+        local ok, why = descend(seg, node, out, 0, limit)
+        if ok == nil then return nil, why end
+      else
+        local ok, why = apply(seg, node, out)
+        if ok == nil then return nil, why end
+      end
+    end
+    nodes = out
+  end
+  return nodes
 end
 
 -- ---- reading a token at a time ------------------------------------
