@@ -591,7 +591,7 @@ local function run_here(argv: {string}, opts: Child.Options): Child.Result?, str
   -- With no terminal to relay and no nest to copy a file for, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
   local nests = false
-  if policy ~= nil then
+  if policy ~= nil and policy ~= false then
     for _, promise in ipairs(Sandbox.calls(policy)) do
       if promise == "nest" then nests = true end
     end
@@ -622,7 +622,7 @@ end
 --- start that would be refused.
 local function explained(argv: {string}, opts: Child.Options): string?, string
   local layers, why = Child.layers(argv, opts)
-  if layers == nil then return nil, why end
+  if layers == nil then return nil, tostring(why) end
   local lines: mut {string} = {}
   if #layers.landlock == 0 then
     lines[#lines + 1] = if layers.root then "landlock: none (the root's binds hold the files)" else

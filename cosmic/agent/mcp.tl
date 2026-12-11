@@ -94,79 +94,83 @@ end
 local KEYS <const>: {string: boolean} = { command = true, url = true, policy = true, sandbox = true, description = true }
 
 --- The server `name` the config's `entry` says, or nil and why it says none.
-local function server_of(name: string, entry: Json.Value): AgentMcp.Server?, string
+local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (nil, Failure)
   local about = "servers." .. name
   if not name:match("^[a-z][a-z0-9_]*$") then
-    return nil, about .. ": a name is lower-case letters, digits and _, from a letter"
+    return nil, Failure.new(about .. ": a name is lower-case letters, digits and _, from a letter")
   end
   local fields, _ = Json.to_object(entry)
-  if fields == nil then return nil, about .. ": want an object" end
+  if fields == nil then return nil, Failure.new(about .. ": want an object") end
   for key in pairs(fields) do
-    if KEYS[key] ~= true then return nil, about .. ": no such key " .. Json.quote(key) end
+    if KEYS[key] ~= true then
+      return nil, Failure.new(about .. ": no such key " .. Json.quote(key))
+    end
   end
   local stated_description = fields["description"]
   local description: string? = nil
   if stated_description ~= nil then
     if not (stated_description is string) then
-      return nil, about .. ".description: want a string"
+      return nil, Failure.new(about .. ".description: want a string")
     end
     description = stated_description
   end
   local command, url = fields["command"], fields["url"]
-  if (command == nil) == (url == nil) then return nil, about .. ": give one of command and url" end
+  if (command == nil) == (url == nil) then
+    return nil, Failure.new(about .. ": give one of command and url")
+  end
   if url ~= nil then
     if not (url is string) or url:sub(1, 8) ~= "https://" and url:sub(1, 7) ~= "http://" then
-      return nil, about .. ".url: want an http:// or https:// URL"
+      return nil, Failure.new(about .. ".url: want an http:// or https:// URL")
     end
     if fields["policy"] ~= nil or fields["sandbox"] ~= nil then
-      return nil, about .. ": a server at a url runs elsewhere, so it takes no policy and no sandbox"
+      return nil, Failure.new(about .. ": a server at a url runs elsewhere, so it takes no policy and no sandbox")
     end
-    return { name = name, url = url, description = description }, ""
+    return { name = name, url = url, description = description }
   end
   local words, _ = Json.to_array(command)
   if words == nil or #words == 0 then
-    return nil, about .. ".command: want a list of strings, the program first"
+    return nil, Failure.new(about .. ".command: want a list of strings, the program first")
   end
   local argv: mut {string} = {}
   for _, word in ipairs(words) do
     if not (word is string) then
-      return nil, about .. ".command: want a list of strings, the program first"
+      return nil, Failure.new(about .. ".command: want a list of strings, the program first")
     end
     argv[#argv + 1] = word
   end
   local program = assert(argv[1])
   if program:sub(1, 1) ~= "/" then
-    return nil, about .. ".command: the program is named by its absolute path (`command -v " .. program ..
-      "` prints it), so that no directory a tool writes chooses what runs"
+    return nil, Failure.new(about .. ".command: the program is named by its absolute path (`command -v " .. program ..
+        "` prints it), so that no directory a tool writes chooses what runs")
   end
   local sandbox = fields["sandbox"]
   if sandbox ~= nil and sandbox ~= "on" and sandbox ~= "off" then
-    return nil, about .. ".sandbox: want \"on\" or \"off\""
+    return nil, Failure.new(about .. ".sandbox: want \"on\" or \"off\"")
   end
   if sandbox == "off" then
     if fields["policy"] ~= nil then
-      return nil, about .. ": a server with the sandbox off takes no policy"
+      return nil, Failure.new(about .. ": a server with the sandbox off takes no policy")
     end
-    return { name = name, command = argv, description = description }, ""
+    return { name = name, command = argv, description = description }
   end
   local given = default_policy()
   local stated = fields["policy"]
   if stated ~= nil then
     local text, encode_why = Json.encode(stated)
-    if text == nil then return nil, about .. ".policy: " .. tostring(encode_why) end
+    if text == nil then return nil, Failure.within(encode_why, about .. ".policy") end
     local decoded, why = PolicyJson.decode(text)
-    if decoded == nil then return nil, about .. ".policy: " .. why end
+    if decoded == nil then return nil, Failure.new(about .. ".policy: " .. why) end
     given = decoded
   end
   local merged, merge_why = Sandbox.union(default_policy(), given)
-  if merged == nil then return nil, about .. ".policy: " .. tostring(merge_why) end
-  return { name = name, command = argv, policy = merged, description = description }, ""
+  if merged == nil then return nil, Failure.within(merge_why, about .. ".policy") end
+  return { name = name, command = argv, policy = merged, description = description }
 end
 
 --- The servers the config `text` names, or why it names none: a key it does not know, a name or a policy it refuses.
 local function decode(text: string): ({AgentMcp.Server}) | (nil, Failure)
   local root, why = Json.decode_object(text, { null_value = Json.null })
-  if root == nil then return nil, Failure.new("mcp config: " .. tostring(why)) end
+  if root == nil then return nil, Failure.within(why, "mcp config") end
   for key in pairs(root) do
     if key ~= "servers" then
       return nil, Failure.new("mcp config: no such key " .. Json.quote(key) .. ": want servers")
@@ -186,7 +190,7 @@ local function decode(text: string): ({AgentMcp.Server}) | (nil, Failure)
     local entry = entries[name]
     assert(entry ~= nil)
     local server, server_why = server_of(name, entry)
-    if server == nil then return nil, Failure.new("mcp config: " .. server_why) end
+    if server == nil then return nil, Failure.within(server_why, "mcp config") end
     servers[#servers + 1] = server
   end
   return servers
@@ -197,7 +201,7 @@ function AgentMcp.load(path: string): ({AgentMcp.Server}) | (nil, Failure)
   local text, why = Fs.read(path)
   if text == nil then return nil, why end
   local servers, decode_why = decode(text)
-  if servers == nil then return nil, Failure.new(path .. ": " .. tostring(decode_why)) end
+  if servers == nil then return nil, Failure.within(decode_why, path) end
   return servers
 end
 
@@ -240,7 +244,7 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
   local handle, why = Child.start(argv, { cwd = set.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     policy = server.policy, timeout_ns = Child.FOREVER, ends_with_parent = true })
   if handle == nil then
-    return nil, Failure.new("starting the MCP server " .. name .. ": " .. tostring(why))
+    return nil, Failure.within(why, "starting the MCP server " .. name)
   end
   local reader, writer = handle.stdout_stream, handle.stdin_stream
   if reader == nil or writer == nil then
