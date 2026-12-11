@@ -8,6 +8,8 @@
 --- stays ignored and is never caught: a non-interactive shell starts a
 --- background job (`cmd &`) with SIGINT ignored, so `kill -INT` of one
 --- does nothing; send SIGTERM, or start it with the signal restored.
+--- [`Signal.watch`] counts a signal that ends nothing -- SIGWINCH,
+--- SIGUSR1, SIGUSR2 -- and wakes a wait when it comes.
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Innermost = require("cosmic.internal.innermost_guard")
@@ -182,6 +184,81 @@ local class Guard is Innermost.Held
   end
 end
 
+--- A watch of one signal that ends nothing; see [`Signal.watch`].
+local class Watch
+  --- The signal it counts.
+  signal: integer
+  --- The count the watch has taken up to.
+  mut _seen: integer
+  --- Whether it has closed.
+  mut _closed: boolean
+
+  --- How many times the signal came since the watch opened or last
+  --- took, and takes them: 0 when none came, or once it is closed. It
+  --- first empties the descriptor `w:fd()` names, so a loop that polls
+  --- it calls only this after each wake; a signal after the emptying
+  --- leaves it readable again.
+  function take(self): integer
+    if self._closed then return 0 end
+    Innermost.drain_wake(raw.watch_signal_fd())
+    local now = raw.watched_signal_count(self.signal)
+    local came = now - self._seen
+    self._seen = now
+    return came
+  end
+
+  --- The descriptor that becomes readable when a watched signal comes,
+  --- for a loop that waits with [`sys.poll`] rather than in a task: it
+  --- is shared by every watch, and its bytes say only that a count may
+  --- have moved, so after it wakes, ask `w:take()`, which empties it.
+  --- -1 once the watch is closed.
+  function fd(self): integer
+    if self._closed then return -1 end
+    return raw.watch_signal_fd()
+  end
+
+  --- In a task of [`Poll.run`], waits for the signal and takes it, as
+  --- `take` does: how many times it came, or nil and a Failure once
+  --- `timeout_ns` passes (kind "timeout"), the task is cancelled (kind
+  --- "cancelled"), or the watch is closed.
+  function wait(self, timeout_ns?: integer): (integer) | (nil, Failure)
+    if not Poll.in_task() then error("signal: w:wait waits in a task of Poll.run", 2) end
+    Poll.checked_ns(timeout_ns, "signal", "timeout_ns", 2)
+    local deadline: integer?
+    if timeout_ns ~= nil then deadline = Clock.monotonic_ns() + timeout_ns end
+    while true do
+      if self._closed then return nil, Failure.new("signal: the watch is closed") end
+      -- Asked before each wait and after each wake, never from the
+      -- pipe's bytes: another task waiting on it may have drained it.
+      local came = self:take()
+      if came > 0 then return came end
+      local left: integer?
+      if deadline ~= nil then left = math.max(deadline - Clock.monotonic_ns(), 0) end
+      local woken, why = Poll.readable(raw.watch_signal_fd(), left)
+      if not woken then return nil, why end
+    end
+  end
+
+  --- Closes the watch, once: the last watch of its signal to close
+  --- restores the disposition the first found. Nil and a Failure when
+  --- it cannot be restored.
+  function close(self): (true) | (nil, Failure)
+    if self._closed then return true end
+    self._closed = true
+    local fd = raw.watch_signal_fd()
+    local count, trouble = raw.unwatch_signal(self.signal)
+    -- A task waiting on the pipe looks again, and finds its watch closed
+    -- or its count unmoved.
+    Poll.closing(fd)
+    if count == nil then return nil, Failure.new("signal: " .. trouble) end
+    return true
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
 --- A guard not yet open: [`opened`] opens it.
 local function make_guard(): Guard
   local g: Guard = { state = Innermost.fresh_state(), _signal = 0, _trouble = "", _opened = 0 }
@@ -207,6 +284,7 @@ end
 
 local record Signal
   type Guard = Guard
+  type Watch = Watch
 end
 
 --- Holds SIGHUP, SIGINT and SIGTERM for this process while it supervises
@@ -270,6 +348,42 @@ function Signal.guard(): (Guard) | (nil, Failure)
   local guard, why = opened()
   if guard == nil then return nil, Failure.new(why) end
   return guard
+end
+
+--- Counts `signal` -- [`sys.SIGWINCH`], [`sys.SIGUSR1`] or
+--- [`sys.SIGUSR2`] -- for this process until the watch closes, ending
+--- nothing: a caught one only moves the count, and the call it lands in
+--- goes on. A terminal program follows its window's size this way, and a
+--- server takes SIGUSR1 to reopen its logs or reload its settings.
+--- `w:take()` returns how many times the signal came since the watch
+--- opened or last took, 0 for none. In a task of [`Poll.run`],
+--- `w:wait(timeout_ns)` waits for it while the other tasks run; a loop
+--- that waits with [`sys.poll`] puts `w:fd()` among its descriptors, and
+--- after it wakes calls `w:take()`.
+---
+--- Watches nest, of one signal or several: each counts from when it
+--- opened. The first watch of a signal catches it whatever its
+--- disposition was, an ignore included, and the last to close restores
+--- that disposition; a signal that comes as it closes, or after, meets
+--- the disposition restored (SIGUSR1's default ends the process). A
+--- child started meanwhile has it at its default, though this process
+--- ignored it. Close a watch -- `w:close()`, or leave the scope of a
+--- `local w <close> = assert(Signal.watch(sys.SIGWINCH))` -- or it holds
+--- the signal for the rest of the process's life, and this process
+--- cannot be copied (the test runner's forks) while it is open. Raises for another
+--- signal: a SIGINT, SIGTERM or SIGHUP ends work, and is a
+--- [`Signal.guard`]'s. Nil and a Failure where the process has no
+--- descriptor left for the watches' pipe.
+function Signal.watch(signal: integer): (Watch) | (nil, Failure)
+  if signal ~= sys.SIGWINCH and signal ~= sys.SIGUSR1 and signal ~= sys.SIGUSR2 then
+    error("signal: a watch counts SIGWINCH, SIGUSR1 or SIGUSR2, not signal " .. tostring(signal) ..
+        "; a signal that ends work is Signal.guard's", 2)
+  end
+  local w: Watch = { signal = signal, _seen = 0, _closed = true }
+  local count, why = raw.watch_signal(signal)
+  if count == nil then return nil, Failure.new("signal: " .. why) end
+  w._seen, w._closed = count, false
+  return w
 end
 
 return Signal

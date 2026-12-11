@@ -1274,7 +1274,8 @@ local function test_the_process_calls_are_off_the_public_table()
       "may_map_ids", "own_proc", "sandbox_platform", "relaunch",
       "ignore_sigpipe", "landlock_abi", "mdwe", "exit_watch",
       "fork",
-      "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd" }) do
+      "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd",
+      "watch_signal", "unwatch_signal", "watched_signal_count", "watch_signal_fd" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
     assert(type(raw[name]) == "function", name .. " is not in the raw process table")
   end

@@ -196,3 +196,64 @@ local function test_a_guard_counts_signals_that_one_take_would_merge()
   assert(later:count() == 0, "a guard opened after the signals counted them")
   assert(later:close())
 end
+
+--- A watch counts its signal and ends nothing: each signal sent moves
+--- the count, a take takes them all, a watch opened later counts from
+--- then, and the last close restores the disposition found.
+local function test_a_watch_counts_a_signal_that_ends_nothing()
+  local before = assert(sys.disposition(sys.SIGUSR1))
+  local outer <close> = assert(Signal.watch(sys.SIGUSR1))
+  assert(sys.disposition(sys.SIGUSR1) == "caught")
+  assert(outer:take() == 0)
+  assert(sys.kill(sys.getpid(), sys.SIGUSR1))
+  assert(sys.kill(sys.getpid(), sys.SIGUSR1))
+  local inner <close> = assert(Signal.watch(sys.SIGUSR1))
+  assert(sys.kill(sys.getpid(), sys.SIGUSR1))
+  assert(outer:take() == 3)
+  assert(outer:take() == 0)
+  assert(inner:take() == 1, "a watch opened later counted signals before it")
+  assert(inner:close())
+  assert(sys.disposition(sys.SIGUSR1) == "caught", "an inner close restored the disposition")
+  assert(sys.kill(sys.getpid(), sys.SIGUSR1))
+  assert(outer:take() == 1)
+  assert(outer:close())
+  assert(outer:close())
+  assert(outer:take() == 0 and outer:fd() == -1)
+  assert(sys.disposition(sys.SIGUSR1) == before, "the last close restored SIGUSR1")
+end
+
+--- A watch's descriptor wakes a raw poll when its signal comes, and a
+--- take empties it.
+local function test_a_watch_s_descriptor_wakes_a_poll()
+  local w <close> = assert(Signal.watch(sys.SIGWINCH))
+  local idle = assert(sys.poll({ w:fd() }, { sys.POLLIN }, 0))
+  assert(idle[1] == 0, "the descriptor was readable before a signal")
+  assert(sys.kill(sys.getpid(), sys.SIGWINCH))
+  local ready = assert(sys.poll({ w:fd() }, { sys.POLLIN }, 1000))
+  assert(ready[1]! & sys.POLLIN ~= 0, "the signal did not wake the poll")
+  assert(w:take() == 1)
+  local drained = assert(sys.poll({ w:fd() }, { sys.POLLIN }, 0))
+  assert(drained[1] == 0, "a take left the descriptor readable")
+end
+
+--- A watch's wait takes the signal in a task while the run goes on, and
+--- times out with none.
+local function test_a_watch_waits_in_a_task()
+  local w <close> = assert(Signal.watch(sys.SIGUSR2))
+  local timed: string = ""
+  local came: integer = 0
+  Poll.run(function()
+    local none, why = w:wait(Clock.ms(20))
+    timed = if none == nil then seen(why) else "took " .. tostring(none) end
+    Poll.spawn(function()
+      assert(sys.kill(sys.getpid(), sys.SIGUSR2))
+    end)
+    came = assert(w:wait(Clock.seconds(5)))
+  end)
+  assert(timed:find("^timeout") ~= nil, timed)
+  assert(came == 1)
+end
+
+local function test_a_watch_refuses_a_signal_that_ends_work()
+  assert(Test.raises(function() local _, _ = Signal.watch(sys.SIGTERM) end):find("Signal.guard", 1, true))
+end
