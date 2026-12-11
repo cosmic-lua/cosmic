@@ -2558,7 +2558,7 @@ local function end_left(run: JobRun)
 end
 
 --- Runs every job, `limits.jobs` at a time, each to its verdict or its
---- deadline. A SIGINT or SIGTERM `guard` catches ends every worker
+--- deadline. A SIGHUP, SIGINT or SIGTERM `guard` catches ends every worker
 --- still running; the signal comes back as the return, for the caller
 --- to be ended by it when the guard closes. Without a guard, a signal
 --- acts as it would, and the return is 0.

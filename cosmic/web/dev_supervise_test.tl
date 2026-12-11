@@ -208,9 +208,10 @@ local function test_a_static_directory_named_by_the_option_is_ignored(tmp: strin
 end
 
 --- Runs the program `chunk` under the supervisor, sends the supervisor
---- (this process) a SIGTERM once `marks/<ready>` exists, and returns the
---- program's pid after [`Dev.supervise`] returns.
-local function sigterm_the_supervisor(tmp: string, chunk: string, ready: string, grace_ns?: integer): integer
+--- (this process) `signal` (SIGTERM by default) once `marks/<ready>`
+--- exists, and returns the program's pid after [`Dev.supervise`] returns.
+local function signal_the_supervisor(tmp: string, chunk: string, ready: string, grace_ns?: integer,
+                                     signal?: integer): integer
   assert(Fs.mkdirs(tmp .. "/src"))
   assert(Fs.mkdirs(tmp .. "/marks"))
   assert(Fs.write(tmp .. "/src/a.tl", "one"))
@@ -225,7 +226,7 @@ local function sigterm_the_supervisor(tmp: string, chunk: string, ready: string,
       give_up()
       if pid ~= 0 and assert(Fs.status(tmp .. "/marks/" .. ready)).exists and not sent then
         sent = true
-        assert(sys.kill(sys.getpid(), sys.SIGTERM))
+        assert(sys.kill(sys.getpid(), signal or sys.SIGTERM))
       end
       return false
     end,
@@ -235,8 +236,18 @@ local function sigterm_the_supervisor(tmp: string, chunk: string, ready: string,
 end
 
 local function test_a_sigterm_to_the_supervisor_stops_it_and_its_program(tmp: string)
-  local pid = sigterm_the_supervisor(tmp, marking(tmp), "1")
+  local pid = signal_the_supervisor(tmp, marking(tmp), "1")
   -- The program is reaped before supervise returns: a zombie would pass for alive.
+  assert(not alive(pid), "the program was ended with the supervisor")
+end
+
+--- A closed terminal (SIGHUP) ends the program with the supervisor,
+--- rather than leaving it running.
+local function test_a_sighup_to_the_supervisor_stops_it_and_its_program(tmp: string)
+  if sys.disposition(sys.SIGHUP) == "ignore" then
+    Test.skip("this process ignores SIGHUP (nohup), so no guard catches it")
+  end
+  local pid = signal_the_supervisor(tmp, marking(tmp), "1", nil, sys.SIGHUP)
   assert(not alive(pid), "the program was ended with the supervisor")
 end
 
@@ -253,15 +264,38 @@ end
 
 local function test_a_sigterm_to_the_supervisor_gives_the_program_its_grace(tmp: string)
   -- Longer than cosmic.child's own 250 ms, well within the supervisor's.
-  local pid = sigterm_the_supervisor(tmp, finishing(tmp, 800), "ready", Clock.seconds(5))
+  local pid = signal_the_supervisor(tmp, finishing(tmp, 800), "ready", Clock.seconds(5))
   assert(not alive(pid), "the program was ended with the supervisor")
   assert(assert(Fs.status(tmp .. "/marks/done")).exists, "the program finished within its grace")
 end
 
 local function test_a_program_that_outlasts_the_grace_is_killed(tmp: string)
-  local pid = sigterm_the_supervisor(tmp, finishing(tmp, 60000), "ready", Clock.ms(300))
+  local pid = signal_the_supervisor(tmp, finishing(tmp, 60000), "ready", Clock.ms(300))
   assert(not alive(pid), "the program was ended with the supervisor")
   assert(not assert(Fs.status(tmp .. "/marks/done")).exists, "the program did not finish")
+end
+
+--- A program that holds SIGTERM and, once it has one, sends the
+--- supervisor (`supervisor`, this process) a second, as a second Ctrl-C
+--- would, then takes a minute to finish.
+local function signalling_back(tmp: string, supervisor: integer): string
+  return 'local Fs = require("cosmic.fs") local Clock = require("cosmic.clock") ' ..
+    'local sys = require("cosmic.sys") ' ..
+    'local guard = assert(require("cosmic.signal").guard()) ' ..
+    'assert(Fs.write("' .. tmp .. '/marks/ready", "x")) ' ..
+    'while guard:cancelled() == 0 do local _, _ = Clock.sleep(Clock.ms(10)) end ' ..
+    'assert(sys.kill(' .. tostring(supervisor) .. ', sys.SIGINT)) ' ..
+    'local _, _ = Clock.sleep(Clock.seconds(60)) ' ..
+    'assert(Fs.write("' .. tmp .. '/marks/done", "x"))'
+end
+
+local function test_a_second_signal_during_the_grace_kills_the_program(tmp: string)
+  local began = Clock.monotonic_ns()
+  local pid = signal_the_supervisor(tmp, signalling_back(tmp, sys.getpid()), "ready", Clock.seconds(60))
+  assert(not alive(pid), "the program was ended with the supervisor")
+  assert(not assert(Fs.status(tmp .. "/marks/done")).exists, "the program did not finish")
+  -- The grace is a minute: only the second signal ends it this soon.
+  assert(Clock.monotonic_ns() - began < DEADLINE_NS, "the second signal cut the grace short")
 end
 
 local function test_options_out_of_range_raise()

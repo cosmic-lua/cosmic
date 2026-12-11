@@ -747,7 +747,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   end
   local run = to.run or run_child
   -- The child ends with this process where this one is ended by SIGKILL,
-  -- which no handler sees (`ends_with_parent`); SIGINT and SIGTERM are
+  -- which no handler sees (`ends_with_parent`); SIGHUP, SIGINT and SIGTERM are
   -- passed on to it ([`HeldRun.run`]), which decides what they mean.
   -- The relay's decision lines go to this process's own standard error, not
   -- through the program's pty, so that a flow it refuses says why, with the

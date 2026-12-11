@@ -698,7 +698,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   --- Downloads the binary to `path`, renamed into place once verified.
   --- Held for the download and closed however it leaves, a guard ends it
-  --- on SIGINT or SIGTERM with no temporary file left, and closing it
+  --- on SIGHUP, SIGINT or SIGTERM with no temporary file left, and closing it
   --- delivers the signal again, so the process still dies of it. A guard
   --- that cannot be had leaves the download uninterruptible. Nil when it
   --- is in place, else a [`Miss`]: [`bare.failed`] for a binary that does

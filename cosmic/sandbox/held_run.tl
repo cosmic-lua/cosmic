@@ -14,7 +14,7 @@
 --- ended, its outputs are copied until every holder of the pipe's other end has closed it: a descendant that left the
 --- program's process group, holding its output, keeps the run from returning. Its input is copied no further.
 ---
---- SIGINT and SIGTERM sent to this process are passed on to the program, which decides what they mean (a session
+--- SIGHUP, SIGINT and SIGTERM sent to this process are passed on to the program, which decides what they mean (a session
 --- stops a tool, and goes on); a second one ends it. The run ends with the program, and returns its [`Child.Result`].
 ---
 ---     local HeldRun = require("cosmic.sandbox.held_run")

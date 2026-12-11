@@ -398,7 +398,7 @@ function Solve.main(argv: {string}): integer
     return 2
   end
   local started = Clock.monotonic_ns()
-  -- The run's own guard holds a SIGINT or SIGTERM until finished_at and
+  -- The run's own guard holds a SIGHUP, SIGINT or SIGTERM until finished_at and
   -- exit_code are written, then delivers it as it closes.
   local guard <close> = assert(Signal.guard())
   local result, trouble = Child.run(command, {

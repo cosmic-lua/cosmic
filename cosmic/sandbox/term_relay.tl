@@ -36,15 +36,14 @@
 --- THE WINDOW SIZE is the terminal's, set on the pty before the program
 --- starts and again whenever it is seen to change.
 ---
---- SIGNALS: SIGINT and SIGTERM sent to this process are caught by a
---- [`Signal.guard`] and passed to the program's process group, and
+--- SIGNALS: SIGHUP, SIGINT and SIGTERM sent to this process are caught by
+--- a [`Signal.guard`] and passed to the program's process group, and
 --- delivered to this process again once the program has ended and the
---- terminal is restored, as [`Child.run`] does; the terminal's own keys
---- are not signals here, since raw mode hands ^C to the program as a byte
---- and the pty's line discipline raises its SIGINT in the program's
---- session. SIGHUP is not caught: when the caller's terminal hangs up,
---- this process dies of it by default, its pty master closes with it, and
---- the kernel hangs up the program's session. The run's end is the
+--- terminal is restored, as [`Child.run`] does: a hangup of the caller's
+--- terminal hangs up the program, and leaves the terminal restored where
+--- it still stands. The terminal's own keys are not signals here, since
+--- raw mode hands ^C to the program as a byte and the pty's line
+--- discipline raises its SIGINT in the program's session. The run's end is the
 --- program's: this returns what [`Child.run`] does, its [`Child.Result`],
 --- and the verb exits with the program's status.
 ---
@@ -335,11 +334,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     restoring.saved = saved
   end
 
-  -- TODO: wake on SIGWINCH and catch SIGHUP, once Signal.guard (or a
-  -- cosmic.sys binding) can hold signals beyond SIGINT and SIGTERM: the
-  -- caller's window is looked at every TICK_MS instead of when it changes,
-  -- and a SIGHUP sent to this process (a hangup of its terminal needs no
-  -- handler) ends it with the terminal still raw.
+  -- TODO: wake on SIGWINCH, once cosmic.signal can wait for a signal that
+  -- ends nothing: the caller's window is looked at every TICK_MS instead
+  -- of when it changes.
   local keys_open = keys
   local signals = 0
   local seen_rows, seen_columns = window(shown)

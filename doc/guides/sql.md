@@ -625,7 +625,7 @@ processors, and [`Vector.load_blocks`] refuses such a block (numbers that
 are not finite, an int8 sum that is not its codes').
 
 A statement scanning blocks ends with the error `interrupted` when a
-[`Signal.guard`] of [`cosmic.signal`] has caught SIGINT or SIGTERM,
+[`Signal.guard`] of [`cosmic.signal`] has caught SIGHUP, SIGINT or SIGTERM,
 within a few hundred vectors of work.
 
 ## SQLite's extensions

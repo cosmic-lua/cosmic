@@ -55,7 +55,7 @@
 --- need up to three times what it holds.
 ---
 --- Interruption: inside a [`Signal.guard`] of [`cosmic.signal`], a pending
---- SIGINT or SIGTERM ends [`Vector.Corpus.search`] and [`Vector.kmeans`]
+--- SIGHUP, SIGINT or SIGTERM ends [`Vector.Corpus.search`] and [`Vector.kmeans`]
 --- with `nil` and a [`Failure`] of kind "cancelled" and message
 --- "interrupted", within a few hundred rows of work
 --- (milliseconds at thousands of dimensions; one centroid pass while

@@ -7,7 +7,7 @@
 --- - `write_args`: writes its arguments, joined by spaces, and a newline
 ---   as the whole of that file; `append_args` adds them at its end;
 --- - `stdout`: writes it to stdout, as it is;
---- - `trap`: holds SIGINT and SIGTERM, and ends with that status once
+--- - `trap`: holds SIGHUP, SIGINT and SIGTERM, and ends with that status once
 ---   one arrives (checked while it waits or sleeps);
 --- - `wait_for`: waits until that file exists;
 --- - `signal` (INT, TERM or KILL): sends it to `pid`, or to its parent

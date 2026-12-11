@@ -256,7 +256,7 @@ local record Http
   --- by curl: 300 KiB in one response, and twenty times that across the
   --- redirects of one request, past which it fails.
   ---
-  --- While the innermost open [`Signal.guard`] has caught SIGINT or SIGTERM, an
+  --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM, an
   --- open still waiting for its response fails with "interrupted", and
   --- so does a body's `read` that has no data to give. The signal stays
   --- the guard's to read.
@@ -328,7 +328,7 @@ local record Http
   --- response is returned as it is. So is the last response when the
   --- attempts run out, as a non-2xx status is not a failure here. A
   --- request that fails (`nil` and why) is not retried. While the
-  --- innermost open [`Signal.guard`] catches SIGINT or SIGTERM during a
+  --- innermost open [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during a
   --- wait, the wait ends and the call fails with "interrupted"; so does
   --- `cancelled` returning true before or during one.
   ---
@@ -347,7 +347,7 @@ local record Http
   --- [pacing guide](../../doc/guides/http-pacing.md#every-redirect-hop)
   --- shows. The same entry points as `retry` pace. The wait ends as a
   --- retry's does: the call fails with "interrupted" when the innermost open
-  --- [`Signal.guard`] catches SIGINT or SIGTERM during it, or `cancelled`
+  --- [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during it, or `cancelled`
   --- returns true before or during it.
   ---
   --- An option of the wrong shape is a bug, and [`Http.open`] raises

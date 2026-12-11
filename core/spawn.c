@@ -2557,31 +2557,49 @@ COSMIC_SYSCALL(fork, 1) {
 static _Atomic long long child_signal_stamp;
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2,
                "a signal handler may move only a lock-free atomic");
-_Static_assert(SIGINT < SIGNAL_STAMP_UNIT && SIGTERM < SIGNAL_STAMP_UNIT,
+_Static_assert(SIGHUP < SIGNAL_STAMP_UNIT && SIGINT < SIGNAL_STAMP_UNIT &&
+                   SIGTERM < SIGNAL_STAMP_UNIT,
                "a stamp holds the last signal's number below its unit");
 /* The wake pipe's write end while a guard is open, and -1 otherwise:
  * the handler writes a byte there for a task of cosmic.poll that
  * waits on the read end. */
 static volatile sig_atomic_t child_signal_wake = -1;
 static int child_signal_read_end = -1;
+/* Whether a SIGHUP has been counted since a guard last opened: a
+ * terminal's one hangup can reach a process twice (from the kernel, and
+ * again from its shell), and a holder that ends work harder at a second
+ * signal must not take the repeat for one. Each open clears it, with the
+ * guarded signals blocked, so a guard opened after a hangup sees the
+ * next. */
+static volatile sig_atomic_t child_hangup_counted;
 /* `child_guard_depth`, above, counts the open guards: the first installs
  * the handler, and the last restores what the first found. */
 /* The stamp the innermost guard last read, which [`cosmic_signal_caught`]
  * asks after. */
 static long long child_signal_read_to;
-static struct sigaction previous_int;
-static struct sigaction previous_term;
-/* Whether the guard caught each signal: one this process ignored stays
-   ignored, as a shell's `&` or `trap '' INT` asked. */
-static int int_caught;
-static int term_caught;
+/* The signals a guard holds, and for each what the first guard found
+ * and whether it caught it: one this process ignored stays ignored, as a
+ * shell's `&`, `nohup` or `trap '' INT` asked. */
+static const int guarded_signals[] = { SIGHUP, SIGINT, SIGTERM };
+#define GUARDED_COUNT ((int)(sizeof guarded_signals / sizeof guarded_signals[0]))
+static struct sigaction previous_guarded[GUARDED_COUNT];
+static bool guarded_caught[GUARDED_COUNT];
 
 /* The last signal delivered wins: a SIGTERM after a Ctrl-C a supervised
    child handled must not be lost to the earlier one. Two pending
    together arrive in the kernel's order, not the sender's. A full pipe
-   is readable already, so the byte it refuses is not missed. */
+   is readable already, so the byte it refuses is not missed. Only the
+   first SIGHUP since the innermost guard opened is counted
+   (`child_hangup_counted`). */
 static void catch_child_cancel (int number) {
   int saved = errno;
+  if (number == SIGHUP) {
+    if (child_hangup_counted) {
+      errno = saved;
+      return;
+    }
+    child_hangup_counted = 1;
+  }
   long long seen = atomic_load(&child_signal_stamp);
   long long next;
   do {
@@ -2639,8 +2657,7 @@ int cosmic_paused (int64_t deadline, int64_t *pause) {
 
 static void child_signal_set (sigset_t *set) {
   sigemptyset(set);
-  sigaddset(set, SIGINT);
-  sigaddset(set, SIGTERM);
+  for (int i = 0; i < GUARDED_COUNT; i++) sigaddset(set, guarded_signals[i]);
 }
 
 /* The wake pipe, both ends close-on-exec and non-blocking, so the
@@ -2662,7 +2679,7 @@ static int open_wake_pipe (int ends[2]) {
   return 0;
 }
 
-/* The first guard's opening, with both signals blocked: the wake pipe,
+/* The first guard's opening, with the guarded signals blocked: the wake pipe,
  * then the handler for each signal this process does not ignore. 0, or
  * the errno that refused it, with nothing left changed. */
 static int install_child_guard (void) {
@@ -2673,19 +2690,22 @@ static int install_child_guard (void) {
   memset(&action, 0, sizeof action);
   action.sa_handler = catch_child_cancel;
   child_signal_set(&action.sa_mask);
-  if (sigaction(SIGINT, NULL, &previous_int) != 0 ||
-      sigaction(SIGTERM, NULL, &previous_term) != 0)
-    failure = errno;
+  for (int i = 0; failure == 0 && i < GUARDED_COUNT; i++) {
+    if (sigaction(guarded_signals[i], NULL, &previous_guarded[i]) != 0) failure = errno;
+    else guarded_caught[i] = previous_guarded[i].sa_handler != SIG_IGN;
+  }
   if (failure == 0) {
-    int_caught = previous_int.sa_handler != SIG_IGN;
-    term_caught = previous_term.sa_handler != SIG_IGN;
     child_signal_wake = ends[1];
-    if (int_caught && sigaction(SIGINT, &action, NULL) != 0) {
-      failure = errno;
-    } else if (term_caught && sigaction(SIGTERM, &action, NULL) != 0) {
-      failure = errno;
-      if (int_caught) sigaction(SIGINT, &previous_int, NULL);
+    int set = 0;
+    for (; set < GUARDED_COUNT; set++) {
+      if (guarded_caught[set] && sigaction(guarded_signals[set], &action, NULL) != 0) {
+        failure = errno;
+        break;
+      }
     }
+    /* Those set before the one refused go back as they were found. */
+    for (int i = 0; failure != 0 && i < set; i++)
+      if (guarded_caught[i]) sigaction(guarded_signals[i], &previous_guarded[i], NULL);
   }
   if (failure != 0) {
     child_signal_wake = -1;
@@ -2697,14 +2717,16 @@ static int install_child_guard (void) {
   return 0;
 }
 
-/* The last guard's closing, with both signals blocked: the dispositions
+/* The last guard's closing, with the guarded signals blocked: the dispositions
  * the first found, and the wake pipe closed. 0, or the errno of the
  * first disposition that could not be restored. */
 static int uninstall_child_guard (void) {
   int first = 0;
-  if (int_caught && sigaction(SIGINT, &previous_int, NULL) != 0) first = errno;
-  if (term_caught && sigaction(SIGTERM, &previous_term, NULL) != 0 && first == 0)
-    first = errno;
+  for (int i = 0; i < GUARDED_COUNT; i++) {
+    if (guarded_caught[i] && sigaction(guarded_signals[i], &previous_guarded[i], NULL) != 0 &&
+        first == 0)
+      first = errno;
+  }
   int wake = child_signal_wake;
   child_signal_wake = -1;
   close(wake);
@@ -2723,6 +2745,7 @@ COSMIC_SYSCALL(guard_child_signals, 0) {
   if (failure == 0) {
     child_guard_depth++;
     child_signal_read_to = atomic_load(&child_signal_stamp);
+    child_hangup_counted = 0;
   }
   if (sigprocmask(SIG_SETMASK, &previous_mask, NULL) != 0 && failure == 0) {
     failure = errno;
@@ -2757,7 +2780,7 @@ COSMIC_SYSCALL(unguard_child_signals, 1) {
 
 /* The signals `disposition` sets: those a program may want to ignore or
  * take back, none of which the core keeps a handler of its own for but
- * through a guard (SIGINT, SIGTERM), which it refuses to change while one
+ * through a guard (SIGHUP, SIGINT, SIGTERM), which it refuses to change while one
  * is open. SIGPIPE is `ignore_sigpipe`'s, which a child's start reads. */
 static bool settable_signal (int number) {
   return number == SIGHUP || number == SIGINT || number == SIGQUIT ||
@@ -2783,7 +2806,7 @@ COSMIC_SYSCALL(disposition, 2) {
   if (to >= 0) {
     /* A handler is the core's (a guard's), whose own close restores what
      * it found: replacing it would leave that close restoring over this. */
-    if ((number == SIGINT || number == SIGTERM) && child_guard_depth > 0)
+    if ((number == SIGHUP || number == SIGINT || number == SIGTERM) && child_guard_depth > 0)
       return cosmic_fail(L, EBUSY);
     if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN)
       return cosmic_fail(L, EBUSY);

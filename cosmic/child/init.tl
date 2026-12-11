@@ -39,8 +39,8 @@
 ---
 --- A child started with [`Child.start`] keeps running if a signal ends this process, which then never closes
 --- its handle -- unless it asks for `ends_with_parent`, or a `sandbox` that unveils holds it, whose pid
---- namespace ends with this process. Only [`Child.run`] holds SIGINT
---- and SIGTERM for you. A supervisor takes a [`Signal.guard`] and asks
+--- namespace ends with this process. Only [`Child.run`] holds SIGHUP,
+--- SIGINT and SIGTERM for you. A supervisor takes a [`Signal.guard`] and asks
 --- `g:cancelled()` after each round of [`Child.wait_any`] or
 --- `h:try_wait`, which do not read the guard. Once one is caught, it
 --- closes its handles, ending their children, and calls `g:release()`
@@ -1894,7 +1894,7 @@ local class Handle
   --- SIGTERM, a grace period, then SIGKILL, its group included -- and
   --- the Result says `timed_out`; [`Child.wait_any`]'s timeout instead
   --- leaves every child running. While a [`Signal.guard`] is open, a
-  --- SIGINT or SIGTERM it catches ends the wait, timed or not, the same
+  --- SIGHUP, SIGINT or SIGTERM it catches ends the wait, timed or not, the same
   --- way: a child that has not exited is ended and the wait returns nil
   --- and a [`Failure`] of kind "cancelled" ("child: cancelled by signal
   --- N"); the guard keeps the signal, and a later wait returns the ended
@@ -4529,8 +4529,8 @@ end
 ---
 --- The child starts with SIGINT and SIGTERM at their default, though this
 --- process ignores them (a shell's `cmd &` ignores SIGINT).
---- While the child runs, SIGINT and SIGTERM are held in a [`Signal.guard`]:
---- either one ends the child and its group, then the caller's
+--- While the child runs, SIGHUP, SIGINT and SIGTERM are held in a
+--- [`Signal.guard`]: any one ends the child and its group, then the caller's
 --- dispositions are restored and the signal delivered again. The run
 --- then returns nil and a [`Failure`] of kind "cancelled", with the message
 --- "child: cancelled by signal N". A run made while the

@@ -325,7 +325,7 @@ local function test_a_cancelled_download_leaves_no_file_and_fails(tmp: string)
 end
 
 --- The guard `-o` holds is closed on every way out, a complaint that
---- raises included: left open, it would hold SIGINT and SIGTERM for the
+--- raises included: left open, it would hold SIGHUP, SIGINT and SIGTERM for the
 --- rest of the process, and a later [`Signal.guard`] would be refused.
 local function test_the_guard_is_closed_when_a_complaint_raises(tmp: string)
   local ok, trouble = pcall(fetch.run, { "fetch", url, "-o", tmp .. "/got" }, {

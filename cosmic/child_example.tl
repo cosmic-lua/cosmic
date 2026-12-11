@@ -24,7 +24,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 local Example = {} -- checked: literal_needs_type
 
 --- Several children at once, and Ctrl-C ends them before it ends this
---- process: the guard holds SIGINT and SIGTERM while they run, each
+--- process: the guard holds SIGHUP, SIGINT and SIGTERM while they run, each
 --- round asks whether one came, and leaving the guard's scope delivers
 --- it again once every child is gone.
 function Example.guard()

@@ -62,14 +62,13 @@
 --- A body that breaks off after some bytes went to standard output
 --- leaves those bytes sent (exit 5), since a pipe cannot take them back.
 ---
---- An interrupt (SIGINT or SIGTERM) during an `-o` download removes the
+--- An interrupt (SIGHUP, SIGINT or SIGTERM) during an `-o` download removes the
 --- temporary file, never creates the target, and exits by that signal:
 --- the verb holds a [`Signal.guard`] for the download, [`Http.download`]
 --- asks it between chunks and a wait for data ends when it catches one,
 --- and closing the guard delivers the signal again. A kill nothing can
---- catch (SIGKILL) or that the verb does not hold (SIGHUP) leaves the
---- `.part` file beside the target: a plain limit of the platform, not a
---- gap.
+--- catch (SIGKILL) leaves the `.part` file beside the target: a plain
+--- limit of the platform, not a gap.
 ---
 --- Certificates are always verified; there is no option that turns that
 --- off, and none will be added. What they are verified against is

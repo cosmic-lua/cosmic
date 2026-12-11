@@ -57,7 +57,7 @@
 --- this says which files moved and exits 1, even when zig succeeded,
 --- since what it wrote may mix the two versions. The child stays in this
 --- terminal's process group, so a Ctrl-C reaches zig itself. This
---- process catches SIGINT and SIGTERM while zig runs, passes on one zig
+--- process catches SIGHUP, SIGINT and SIGTERM while zig runs, passes on one zig
 --- has not acted on, and waits for zig to exit before it ends as zig
 --- did ([`Zig.run`]): dying of the signal that ended zig, or of a SIGTERM
 --- zig never got, and otherwise exiting with zig's status.
@@ -822,14 +822,14 @@ end
 --- Runs `argv` (`argv[1]` an exact path) to its end in this process
 --- group, with the standard streams shared, and returns its status.
 ---
---- SIGINT and SIGTERM are held by a [`Signal.guard`] meanwhile, so this
+--- SIGHUP, SIGINT and SIGTERM are held by a [`Signal.guard`] meanwhile, so this
 --- process outlives the child whatever it is sent. A terminal's Ctrl-C
 --- reaches the child directly, since it shares this group. A signal sent
 --- to this process alone does not, so one the child has not acted on by
 --- exiting within a quarter second is passed on to it; the delay keeps a
 --- child the terminal already interrupted from being interrupted twice.
 ---
---- A child ended by SIGINT or SIGTERM ends this process with the same
+--- A child ended by SIGHUP, SIGINT or SIGTERM ends this process with the same
 --- signal, as a shell expects of an interrupted command, and so does a
 --- SIGTERM the child never got: one it exited before being passed, or
 --- one that came after it ended. A SIGINT the child never got is
@@ -920,7 +920,7 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
     return 1
   end
   local signal = result.signal
-  if signal ~= sys.SIGINT and signal ~= sys.SIGTERM then
+  if signal ~= sys.SIGHUP and signal ~= sys.SIGINT and signal ~= sys.SIGTERM then
     signal = unpassed
   end
   if caught ~= nil and signal ~= nil and signal ~= 0 then
