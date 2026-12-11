@@ -351,6 +351,46 @@ local function test_a_report_says_how_to_keep_the_input(tmp: string)
       "testdata/fuzz/keep-me/6e340b9cffb37a98.input", 1, true), err)
 end
 
+--- Where the directory is under `FUZZ_DIR_GOES`, which goes when the test ends (a worker's own tmpfs), the report says
+--- the kept path went with it and shows up to 4096 bytes of the input: there it is all that is left.
+local function test_a_report_whose_directory_goes_shows_the_input_it_kept(tmp: string)
+  local gone, stays = tmp .. "/gone", tmp .. "/stays"
+  assert(Fs.mkdirs(gone .. "/sub"))
+  assert(Fs.mkdirs(stays))
+  --- The report of a property whose one input is `n` bytes, kept in `dir`, which always fails.
+  local function failing(n: integer, dir: string): string
+    local p: Fuzz.Property = {
+      name = "goes",
+      iters = 1,
+      dir = dir,
+      gen = function(src: Fuzz.Source): string
+        return string.rep("a", n) .. string.char(src:int(0, 0))
+      end,
+      check = function(_input: string): boolean, string return false, "never" end,
+    }
+    local text = ""
+    assert(Env.with("FUZZ_DIR_GOES", gone, function()
+      local ok, raised = pcall(Fuzz.run, p)
+      assert(not ok, "the property held")
+      text = tostring(raised)
+    end))
+    return text
+  end
+  local err = failing(1000, gone)
+  assert(err:find("kept at " .. gone .. "/goes.input, which went when the test ended", 1, true), err)
+  assert(err:find(string.rep("61", 1000) .. "00", 1, true), err)
+  assert(err:find("write the input above to testdata/fuzz/goes/", 1, true), err)
+  assert(not err:find("mkdir -p", 1, true), err)
+  -- Past 4096 bytes the report holds its head, and says how to keep the rest.
+  local long = failing(5000, gone .. "/sub")
+  assert(long:find(string.rep("61", 4096) .. "...", 1, true), long)
+  assert(long:find("COSMIC_TEST_SANDBOX=0", 1, true), long)
+  -- A directory beside it stays: the report names its path to copy.
+  local beside = failing(10, stays)
+  assert(not beside:find("went when", 1, true), beside)
+  assert(beside:find("mkdir -p testdata/fuzz/goes && cp " .. stays .. "/goes.input", 1, true), beside)
+end
+
 -- Labels count what the drawn inputs reached; a required label no input
 -- reached fails the run, and one some input reached lets it pass. The
 -- kept input is removed on that failure, since it is no failing input.

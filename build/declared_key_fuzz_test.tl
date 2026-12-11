@@ -25,9 +25,10 @@ local OPTIONAL <const>: {string:boolean} = { launcher = true, tree = true,
   closure_store = true }
 
 --- The collections a spec's inputs name: its closure's files, the paths
---- of the tree it reads, the host paths it declares, and the
---- environment its worker is given, as names and values in turn.
-local LISTS <const> = { "files", "reads", "hosts", "environment", "requires" }
+--- of the tree it reads, the host paths it declares, the files above the
+--- project it declares (`parent`), and the environment its worker is
+--- given, as names and values in turn.
+local LISTS <const> = { "files", "reads", "hosts", "parent", "environment", "requires" }
 
 --- The lists that are names and values in turn, a map by name.
 local function is_map(name: string): boolean return name == "environment" or name == "requires" end
@@ -77,12 +78,12 @@ local function draw_string(src: Fuzz.Source, alphabet: {string}, least: integer)
   return table.concat(out)
 end
 
---- Each list as a key holds it: files, reads and host paths are sets,
---- the environment a map by name, so a spec that lists one twice, or
---- in another order, is the same spec.
+--- Each list as a key holds it: files, reads, host paths and the files
+--- above the project are sets, the environment a map by name, so a spec
+--- that lists one twice, or in another order, is the same spec.
 local function canonical(d: Drawn): Drawn
   local out: Drawn = { scalars = d.scalars, lists = {} }
-  for _, name in ipairs({ "files", "reads", "hosts" }) do
+  for _, name in ipairs({ "files", "reads", "hosts", "parent" }) do
     local seen: mut {string:boolean} = {}
     local set: mut {string} = {}
     for _, entry in ipairs(list_of(d, name)) do
@@ -254,11 +255,9 @@ end
 --- Every part a preimage holds only as another says is held: its module
 --- runs the tool (`program`), is given the system (`system`), and is
 --- given the store of its closure rather than the projection
---- (`closure_store`).
--- TODO: draw the files above the project (`effective.parent`) too, so the
--- fuzz holds the key's `up` lines distinct from its other parts; the
--- cases of build/declared_key_test.tl hold their contents and relative
--- paths to the key alone.
+--- (`closure_store`). The files above the project are named by their
+--- paths relative to the directory above the tree (`parent`), where none
+--- of them is, so each `up` line holds its path and what a missing file is.
 local function spec_of(d: Drawn, host: string): declared_key.Spec
   local files: mut {string:boolean} = {}
   for _, file in ipairs(list_of(d, "files")) do
@@ -275,12 +274,16 @@ local function spec_of(d: Drawn, host: string): declared_key.Spec
     end
     return out
   end
+  local parent: mut {string} = {}
+  for _, relative in ipairs(list_of(d, "parent")) do
+    if relative ~= "" then parent[#parent + 1] = relative end
+  end
   local environment = named(list_of(d, "environment"))
   local required = named(list_of(d, "requires"))
   local effective: test_inputs.Effective = {
     files = files, reads = list_of(d, "reads"), host = hosts, env = {}, network = {},
     tool = true, store = false, system = true, caches = {},
-    cache_paths = {},
+    cache_paths = {}, parent = parent,
   }
   local s = d.scalars
   local function scalar(name: string): string

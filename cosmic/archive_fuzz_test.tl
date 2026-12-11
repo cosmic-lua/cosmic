@@ -60,13 +60,16 @@ local SAFE_TARGETS <const> = { "a", "b", "link", ".", "link/.." }
 --- hostile entries would rarely make the writes containment is about.
 --- A pair of hostile entries that escapes only together (`a/x ->
 --- link/..` with `a/link -> ..`) is therefore never drawn.
--- TODO: the escape `target_crosses_link` refuses -- a top-level
--- `link -> .` then `x -> link/..`, which leads to dest's parent -- is
--- drawn about once in 6000 inputs ("refused a link through a link");
--- drawing a top-level `link -> .` more often, and requiring the label,
--- would exercise it in every run.
+---
+--- One input in nine is the escape `target_crosses_link` refuses: a
+--- top-level `link -> .`, then `x -> link/..`, which leads to dest's
+--- parent. Drawn from the rest, it came about once in 6000 inputs.
 local function gen_extraction(src: Fuzz.Source): string
   local format = Fuzz.pick(src, { "tar", "tar.gz", "zip" })
+  -- The high end, so shrinking toward the low end draws the rest.
+  if src:int(0, 5) == 5 and format ~= "zip" then
+    return Fuzz.pack({ format, "create", "", "symlink", "link", ".", "symlink", "x", "link/.." })
+  end
   -- Links, what containment is most about, are drawn twice as often.
   local fields: mut {string} = { format, Fuzz.pick(src, { "skip", "create", "create" }), Fuzz.pick(src, { "", "1", "a" }) }
   local hostile_left = true
@@ -176,7 +179,7 @@ local function fuzz_extraction_stays_inside_its_destination(tmp: string): Fuzz.T
     gen = gen_extraction,
     -- "linked": links are what containment is most about, and an
     -- archive of several hostile entries almost never makes one.
-    requires = { "built", "extracted", "linked" },
+    requires = { "built", "extracted", "linked", "refused a link through a link" },
     check = function(input: string): boolean, string
       local _, _ = Fs.remove_tree(case)
       local outside = case .. "/outside"

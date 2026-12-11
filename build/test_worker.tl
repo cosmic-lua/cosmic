@@ -2525,6 +2525,8 @@ function worker.run(argv: {string}): integer
       complain("test --worker: its directory " .. scratch .. ": " .. scratch_trouble)
       return 2
     end
+    -- What a fuzz property keeps there goes with the worker: its report shows the input instead ([`cosmic.fuzz`]).
+    local _, _ = Env.set("FUZZ_DIR_GOES", tmp)
   end
   local db_path = argv[first + 1]
   if argv[first] ~= "--store" or db_path == nil then
