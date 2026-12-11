@@ -30,7 +30,7 @@ end
 --- The layers of a start of `argv` under `policy`.
 local function layers_of(argv: {string}, policy: Sandbox.Policy, cwd?: string): Sandbox.Layers
   local layers, why = Child.layers(argv, { policy = policy, timeout_ns = Child.FOREVER, cwd = cwd })
-  assert(layers ~= nil, why)
+  assert(layers ~= nil, tostring(why))
   return layers
 end
 
@@ -105,9 +105,9 @@ end
 local function test_a_start_that_holds_nothing_or_is_refused_tells_none(tmp: string)
   skip_on_macos()
   local none, why = Child.layers({ assert(Proc.executable()) }, { timeout_ns = Child.FOREVER })
-  assert(none == nil and why:find("no policy", 1, true) ~= nil, why)
+  assert(none == nil and why.message:find("no policy", 1, true) ~= nil, tostring(why))
   local refused, refusal = Child.layers({ tmp .. "/absent" }, { policy = {}, timeout_ns = Child.FOREVER })
-  assert(refused == nil and refusal:find("^child: layers: ") ~= nil, refusal)
+  assert(refused == nil and refusal.message:find("^child: layers: ") ~= nil, tostring(refusal))
 end
 
 --- The directory `tmp` makes is in both rulesets of a cosmic child, which
@@ -143,7 +143,8 @@ local function test_grants_past_the_most_with_the_starts_own_are_refused(tmp: st
   end
   local program = assert(Fake.build(base .. "/fake", Fake.REPLY))
   local refused, why = Child.layers({ program }, { policy = { grants = grants }, timeout_ns = Child.FOREVER })
-  assert(refused == nil and why:find("past the most a start takes, " .. tostring(confine.unveil_max), 1, true) ~= nil, why)
+  assert(refused == nil and why.message:find("past the most a start takes, " .. tostring(confine.unveil_max), 1, true) ~= nil,
+    tostring(why))
   local started, failure = Child.run({ program }, { policy = { grants = grants }, timeout_ns = Child.FOREVER })
   assert(started == nil and tostring(failure):find("past the most", 1, true) ~= nil, tostring(failure))
   -- Under `isolate` file each grant is a bind of the root, beside its
@@ -154,5 +155,5 @@ local function test_grants_past_the_most_with_the_starts_own_are_refused(tmp: st
   end
   local rooted, rooted_why = Child.layers({ assert(Proc.executable()), "-e", "return 0" },
     { policy = { isolate = { "file" }, grants = fewer }, cwd = base, timeout_ns = Child.FOREVER })
-  assert(rooted == nil and rooted_why:find("past the most a start takes", 1, true) ~= nil, rooted_why)
+  assert(rooted == nil and rooted_why.message:find("past the most a start takes", 1, true) ~= nil, tostring(rooted_why))
 end

@@ -782,10 +782,13 @@ local DEFAULT_CAPTURE_LIMIT <const> = 16 * 1024 * 1024
 local type Guard = Signal.Guard
 
 --- What a function returns for a failure of this module's own, no system
---- call's: nil and `why` under the module's name. A system call's
---- message is passed on as it is, or after the step it failed in.
-local function refuse(why: string): nil, string
-  return nil, "child: " .. why
+--- call's: nil and a [`Failure`] of `why` under the module's name.
+local refuse <const> = Failure.refuser("child")
+
+--- The [`Failure`] of a sandbox plan's refusal in `why`, words a check of
+--- the policy gave: `sandbox: why`.
+local function unplanned(why: string): nil, Failure
+  return nil, Failure.new("sandbox: " .. why)
 end
 
 --- The message a wait or a run cancelled by `signal` returns.
@@ -1360,7 +1363,7 @@ local function end_child(self: Handle): Result?, string
       if left ~= nil then
         local _, _ = pump(watching({ self }), left)
       elseif killed then
-        return refuse("the child was not reaped after SIGKILL")
+        return nil, "child: the child was not reaped after SIGKILL"
       else
         -- Only a child that ignored TERM gets here; the group's
         -- stragglers, if the leader honored it, are ended below.
@@ -2600,12 +2603,12 @@ end
 --- The core a policy's program runs as, where it is this program or runs on
 --- a `database`: [`relaunch_of`]'s start, and for a `database`, with this
 --- program's own file out of the child's reach (it holds modules the
---- database leaves out). Nil and "" for any other program, or nil and why.
+--- database leaves out). False for any other program, or nil and why.
 --- `user` is [`relaunch_of`]'s, `base` the directory grants are relative
 --- to, and `reach` the grants that must not reach this program's own file:
 --- the host's own (Landlock's profiles are not Seatbelt's).
 local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user: MappedUser?,
-                       base: string?, reach: {Rules.Path}): Proc.Relaunch?, string
+                       base: string?, reach: {Rules.Path}): (Proc.Relaunch | false) | (nil, Failure)
   local setup = merged.setup or {}
   local named_database = setup.database
   local database: string = named_database and named_database.path -- checked: nil_not_allowed
@@ -2613,17 +2616,17 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
   if database ~= nil then -- checked: compare_disjoint
     program = this_program(argv[1], opts.cwd) -- checked: index_may_be_nil
     if program == nil then
-      return nil, "sandbox: database " .. database .. ": a program runs on a database only " ..
-        "where it is this program's core, and " .. argv[1] .. " is not this program" -- checked: nil_not_allowed
+      return unplanned("database " .. database .. ": a program runs on a database only " ..
+          "where it is this program's core, and " .. argv[1] .. " is not this program") -- checked: nil_not_allowed
     end
   elseif this_program(argv[1], opts.cwd) == nil then -- checked: index_may_be_nil
-    return nil, ""
+    return false
   end
   local found, relaunch_trouble = relaunch_of(user, database, named_database ~= nil and named_database.sha256 ~= nil)
-  if found == nil and relaunch_trouble ~= "" then return nil, "sandbox: " .. relaunch_trouble end
+  if found == nil and relaunch_trouble ~= "" then return unplanned(relaunch_trouble) end
   if found == nil and database ~= nil then -- checked: compare_disjoint
-    return nil, "sandbox: database " .. database .. ": this program is a host program, " ..
-      "which has no core to start on a database"
+    return unplanned("database " .. database .. ": this program is a host program, " ..
+        "which has no core to start on a database")
   end
   if found ~= nil and database ~= nil and program ~= nil then -- checked: compare_disjoint
     -- The core a database program runs is the file it is started by only
@@ -2637,14 +2640,15 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
     local own_core = started_real == program
     local reached = if own_core then "" else reaching(program, reach, base) end
     if reached ~= "" then
-      return nil, "sandbox: grant \"" .. reached .. "\" reaches this program's own file, " ..
-        program .. ", which holds modules the database " .. database .. " leaves out: " ..
-        "a program on a database is given the core and the database alone (a profile's " ..
-        "grant of a directory above it, as \"system\"'s /usr is for a program installed " ..
-        "there, is such a grant: leave the profile out)"
+      return unplanned("grant \"" .. reached .. "\" reaches this program's own file, " ..
+          program .. ", which holds modules the database " .. database .. " leaves out: " ..
+          "a program on a database is given the core and the database alone (a profile's " ..
+          "grant of a directory above it, as \"system\"'s /usr is for a program installed " ..
+          "there, is such a grant: leave the profile out)")
     end
   end
-  return found, ""
+  if found == nil then return false end
+  return found
 end
 
 --- The real path of the core that a policy's start of this program runs ([`Proc.relaunch`]), or nil where this
@@ -2688,22 +2692,25 @@ end
 --- merged policy the checks of its host let start) are resolved, or nil
 --- and why: a policy that names the relay's own port is refused first, so
 --- that the daemon is asked only of a policy that may start.
-local function tailnet_merged(joined: Rules.Policy, opts: Options): Rules.Policy?, string
+local function tailnet_merged(joined: Rules.Policy, opts: Options): (Rules.Policy) | (nil, Failure)
   local reserved = reserved_by_relay(joined)
-  if reserved ~= "" then return nil, reserved end
+  if reserved ~= "" then return nil, Failure.new(reserved) end
   local merged, unresolved = Tailnet.policy(joined, opts.tailscale)
-  if merged == nil then return nil, tostring(unresolved) end
-  return merged, ""
+  if merged == nil then return nil, unresolved end
+  return merged
 end
 
 --- The real path of the program a bare name runs, found on this process's
 --- PATH, so that what is granted is what runs. Nil and why where none is.
-local function found_program(name: string): string?, string
+local function found_program(name: string): (string) | (nil, Failure)
   local on_path, absent = Proc.find(name)
-  if on_path == nil then return nil, tostring(absent) end
-  local real, real_trouble = sys.realpath(on_path)
-  if real == nil then return nil, on_path .. ": " .. real_trouble end
-  return real, ""
+  -- The candidate named in the message, not as the path, so the step a caller adds comes before it.
+  if on_path == nil then
+    return nil, Failure.within(Failure.of_errno(absent.errno, absent.message), absent.path or name)
+  end
+  local real, real_trouble, errno = sys.realpath(on_path)
+  if real == nil then return nil, Failure.within(Failure.of_errno(errno, real_trouble), on_path) end
+  return real
 end
 
 --- The `rx` grants a host program's start adds: each of its start `files`
@@ -2760,15 +2767,15 @@ end
 --- no bind of the host's, so it is no grant of the root's, and a grant of it
 --- may only give its letters: `rwc`, or `rwxc` for a /tmp that may run what
 --- is made there. Whether it may, or nil and why for other letters.
-local function own_tmp(merged: Rules.Policy): boolean?, string
+local function own_tmp(merged: Rules.Policy): (boolean) | (nil, Failure)
   local tmp_exec = false
   local others: mut {Rules.Grant} = {}
   for _, grant in ipairs(merged.grants or {}) do
     if grant is Rules.Path and grant.from == nil and named(grant.path, "/") == "/tmp" then
       if grant.letters ~= "rwc" and grant.letters ~= "rwxc" then
-        return nil, "sandbox: grant \"" .. grant.path .. "\" (" .. grant.letters .. ") is the " ..
-          "sandbox's own /tmp, which tmp makes: it is `rwc`, and `rwxc` where the program is to " ..
-          "run what it makes there"
+        return unplanned("grant \"" .. grant.path .. "\" (" .. grant.letters .. ") is the " ..
+            "sandbox's own /tmp, which tmp makes: it is `rwc`, and `rwxc` where the program is to " ..
+            "run what it makes there")
       end
       tmp_exec = lettered(grant.letters, "x")
     else
@@ -2776,7 +2783,7 @@ local function own_tmp(merged: Rules.Policy): boolean?, string
     end
   end
   merged.grants = others -- checked: field_fixed
-  return tmp_exec, ""
+  return tmp_exec
 end
 
 --- Whether a policy that grants `core_grant`, a cosmic child's core, runs
@@ -2837,7 +2844,7 @@ local record NestRelaunch
   merged: Rules.Policy
 end
 
-local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules.Policy): NestRelaunch?, string
+local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules.Policy): (NestRelaunch) | (nil, Failure)
   local database_bound: integer? = nil
   local found, merged = given, policy
   if found ~= nil and nest and found.argv[2] == "--database" then
@@ -2846,7 +2853,7 @@ local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules
     local bound_at = assert(found.argv[3], "a database start names its database")
     if handed == nil then
       local opened, open_trouble = Hold.database_fd(bound_at)
-      if opened == nil then return nil, "sandbox: database " .. bound_at .. ": " .. open_trouble end
+      if opened == nil then return unplanned("database " .. bound_at .. ": " .. open_trouble) end
       handed = opened
     end
     database_bound = handed
@@ -2857,13 +2864,13 @@ local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules
     -- policy's by its own table.
     local named_artifact = found.argv[3]
     if found.argv[2] ~= "--artifact" or named_artifact == nil then
-      return nil, "sandbox: this program's relaunch names no artifact to open by its path"
+      return unplanned("this program's relaunch names no artifact to open by its path")
     end
     -- The launcher names it as it was run (`$PWD/$0`, which may hold `..`
     -- or a link); the root binds the real path, which is what it opens.
-    local artifact, artifact_trouble = sys.realpath(named_artifact)
+    local artifact, artifact_trouble, errno = sys.realpath(named_artifact)
     if artifact == nil then
-      return nil, "sandbox: " .. named_artifact .. ": " .. artifact_trouble
+      return nil, Failure.within(Failure.of_errno(errno, artifact_trouble), "sandbox: " .. named_artifact)
     end
     local words: mut {string} = {}
     for i, word in ipairs(found.argv) do
@@ -2871,10 +2878,10 @@ local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules
     end
     found = { argv = words, env = found.env, fds = found.fds, cwd = found.cwd }
     local widened, widen_trouble = Rules.union(merged, { grants = { { path = artifact, letters = "r" } } })
-    if widened == nil then return nil, "sandbox: " .. tostring(widen_trouble) end
+    if widened == nil then return nil, Failure.within(widen_trouble, "sandbox") end
     merged = widened
   end
-  return { found = found, bound = database_bound, merged = merged }, ""
+  return { found = found, bound = database_bound, merged = merged }
 end
 
 --- The program [`held_to`] runs for `argv`, or the relaunch's core where
@@ -2894,7 +2901,7 @@ local record Program
   link_real: string
 end
 
-local function program_of(argv: {string}, relaunch: Proc.Relaunch?, file: boolean, base?: string): Program?, string
+local function program_of(argv: {string}, relaunch: Proc.Relaunch?, file: boolean, base?: string): (Program) | (nil, Failure)
   local path = assert(argv[1], "a start names a program")
   local link_name, link_real: string?, string = nil, ""
   if relaunch ~= nil then
@@ -2905,40 +2912,40 @@ local function program_of(argv: {string}, relaunch: Proc.Relaunch?, file: boolea
     path = real
   elseif file then
     local written = named(path, (assert(base, "isolate file starts in a directory")))
-    local real, real_trouble = sys.realpath(written)
-    if real == nil then return nil, path .. ": " .. real_trouble end
+    local real, real_trouble, errno = sys.realpath(written)
+    if real == nil then return nil, Failure.within(Failure.of_errno(errno, real_trouble), path) end
     if real ~= written then link_name, link_real = written, real end
     path = real
   end
-  return { path = path, link_name = link_name, link_real = link_real }, ""
+  return { path = path, link_name = link_name, link_real = link_real }
 end
 
 --- The root [`held_to`] builds under `isolate` file, binding the database
---- from `database_bound` where it is given: nil and "" with no `isolate`
+--- from `database_bound` where it is given: false with no `isolate`
 --- file, nil and why where the root cannot hold what `merged` grants.
 local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: boolean}, nest: boolean,
                          tmp_exec: boolean, file: boolean, database_bound: integer?,
-                         relaunch: Proc.Relaunch?): raw_process.Unveil?, string
+                         relaunch: Proc.Relaunch?): (raw_process.Unveil | false) | (nil, Failure)
   if not file then
     -- [`unmet`] refuses `nest` without `isolate` file, which alone holds a nested child.
     assert(not nest, "nest needs isolate file")
-    return nil, ""
+    return false
   end
   local here = assert(base, "isolate file starts in a directory")
   if isolated_unix(merged) then
     local unheld = unix_unheld(merged, here, nest)
-    if unheld ~= "" then return nil, "sandbox: " .. unheld end
+    if unheld ~= "" then return unplanned(unheld) end
   end
   if nest then
     local unheld = nest_unheld(merged, here)
-    if unheld ~= "" then return nil, "sandbox: " .. unheld end
+    if unheld ~= "" then return unplanned(unheld) end
   end
   local held: {string:integer}? = nil
   if database_bound ~= nil and relaunch ~= nil then
     held = { [assert(relaunch.argv[3])] = database_bound }
   end
   local made, root_trouble = root_of(merged, here, idmap, nest, tmp_exec, held)
-  if made == nil then return nil, "sandbox: " .. root_trouble end
+  if made == nil then return unplanned(root_trouble) end
   -- The hash below is of that descriptor, so the root must bind from it.
   if database_bound ~= nil then
     local from_it = false
@@ -2947,12 +2954,12 @@ local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: b
     end
     if not from_it then
       local named_db = if relaunch ~= nil then relaunch.argv[3] else nil end
-      return nil, "sandbox: the database " .. tostring(named_db) .. " is not bound " ..
-        "from the descriptor it was checked through: grant it at its own real path, with no " ..
-        "`from`, and not idmapped"
+      return unplanned("the database " .. tostring(named_db) .. " is not bound " ..
+          "from the descriptor it was checked through: grant it at its own real path, with no " ..
+          "`from`, and not idmapped")
     end
   end
-  return made, ""
+  return made
 end
 
 --- The grants spawn holds [`held_to`]'s child to, and the layer its core
@@ -3042,6 +3049,17 @@ local function count_refused(merged: Rules.Policy, nest: boolean, file: boolean,
   return ""
 end
 
+--- The real path of the directory a start of `opts` runs in, its `cwd`
+--- or this process's, or nil and why.
+local function real_cwd(opts: Options): (string) | (nil, Failure)
+  local cwd = opts.cwd or "."
+  local here, why, errno = sys.realpath(cwd)
+  if here == nil then
+    return nil, Failure.within(Failure.of_errno(errno, why), "sandbox: cwd " .. cwd)
+  end
+  return here
+end
+
 --- Makes a policy's start: merges it, refuses what is not yet available
 --- and a program its grants do not let start, then builds the
 --- environment, the limits, what isolates it and, for `tmp`, the
@@ -3050,11 +3068,11 @@ end
 --- For a cosmic child of a root caller it copies this program's core into
 --- the shared directory it is run from, where none is there yet
 --- ([`Hold.relaunch_of`]).
-local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, online: boolean): Held?, string
+local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, online: boolean): (Held) | (nil, Failure)
   local joined, why = Rules.union(policy)
-  if joined == nil then return nil, tostring(why) end
+  if joined == nil then return nil, why end
   local trouble = unmet(joined)
-  if trouble ~= "" then return nil, "sandbox: " .. trouble end
+  if trouble ~= "" then return unplanned(trouble) end
   local merged, unresolved = tailnet_merged(joined, opts)
   if merged == nil then return nil, unresolved end
   local relayed = #Rules.connects(merged) > 0
@@ -3072,13 +3090,13 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- is what the grants' names are relative to.
   local base: string = opts.cwd -- checked: nil_not_allowed
   if file then
-    local here, here_trouble = sys.realpath(opts.cwd or ".")
-    if here == nil then return nil, "sandbox: cwd " .. (opts.cwd or ".") .. ": " .. here_trouble end
+    local here, here_why = real_cwd(opts)
+    if here == nil then return nil, here_why end
     base = here
   end
   if #Rules.caps(merged) > 0 then
     local capped, cap_trouble = held_caps(merged, opts.cwd, file)
-    if capped == nil then return nil, "sandbox: " .. cap_trouble end
+    if capped == nil then return unplanned(cap_trouble) end
     merged = capped
   end
   -- Where this process is root its program runs as a user of its own.
@@ -3096,8 +3114,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local relaunch: Proc.Relaunch?
   local named_database = setup_of(merged).database
   local database: string = named_database and named_database.path -- checked: nil_not_allowed
-  local found, relaunch_trouble = core_of(argv, opts, merged, user, base, Rules.paths(merged))
-  if found == nil and relaunch_trouble ~= "" then return nil, relaunch_trouble end
+  local core, relaunch_trouble = core_of(argv, opts, merged, user, base, Rules.paths(merged))
+  if core == nil then return nil, relaunch_trouble end
+  local found: Proc.Relaunch? = if core ~= false then core else nil end
   local nested, nest_trouble = nest_relaunch(found, nest, merged)
   if nested == nil then return nil, nest_trouble end
   found, merged = nested.found, nested.merged
@@ -3111,7 +3130,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if program == nil then return nil, program_trouble end
   local path, link_name, link_real = program.path, program.link_name, program.link_real
   local files, loader_trouble = Rules.loaders(path, base, given_env(merged))
-  if files == nil then return nil, tostring(loader_trouble) end
+  if files == nil then return nil, loader_trouble end
   -- What the program needs to start is the starter's need, not a right
   -- of the program's: the start grants a host program and each
   -- interpreter its start reads (a `#!` line's, the ELF loader, the
@@ -3152,35 +3171,36 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     local start_grants = start_grants_of(files, giving, Rules.paths(merged), base)
     if #start_grants > 0 then
       local widened, widen_trouble = Rules.union(merged, { grants = start_grants })
-      if widened == nil then return nil, tostring(widen_trouble) end
+      if widened == nil then return nil, widen_trouble end
       merged = widened
       local over = unmet(merged)
-      if over ~= "" then return nil, "sandbox: " .. over end
+      if over ~= "" then return unplanned(over) end
     end
   end
   local idmap: {integer: boolean} = {}
   local drop: MappedUser?
   if user ~= nil then
-    local here, here_trouble = sys.realpath(opts.cwd or ".")
-    if here == nil then return nil, "sandbox: cwd " .. (opts.cwd or ".") .. ": " .. here_trouble end
+    local here, here_why = real_cwd(opts)
+    if here == nil then return nil, here_why end
     local reached, reach_trouble = reached_by(merged, here, file, user)
-    if reached == nil then return nil, "sandbox: " .. reach_trouble end
+    if reached == nil then return unplanned(reach_trouble) end
     idmap = reached
     if namespaced then
       proc = true
       -- The namespace is mapped from outside with this process's own group
       -- beside the program's, which may not be one id twice.
       if user.gid == effective_group() then
-        return nil, "sandbox: group " .. tostring(user.gid) .. " is this process's own, which its " ..
-          "program's user namespace maps beside the program's: name another group, or a " ..
-          "policy that makes no namespace"
+        return unplanned("group " .. tostring(user.gid) .. " is this process's own, which its " ..
+            "program's user namespace maps beside the program's: name another group, or a " ..
+            "policy that makes no namespace")
       end
     else
       drop = user
     end
   end
-  local root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch)
-  if root_trouble ~= "" then return nil, root_trouble end
+  local made_root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch)
+  if made_root == nil then return nil, root_trouble end
+  local root: raw_process.Unveil? = if made_root ~= false then made_root else nil end
   -- Under `isolate` file the program runs from where the host has it, so
   -- only a grant at its own name gives it: one with `from` shows another.
   local checked = Rules.paths(merged)
@@ -3191,14 +3211,14 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     end
   end
   local missing = ungranted(files, checked, base)
-  if missing ~= "" then return nil, "sandbox: " .. missing end
+  if missing ~= "" then return unplanned(missing) end
   if root ~= nil and link_name ~= nil and root_shows(root, link_name, link_real) then
     path = link_name
   end
   if file and not holds_place(Rules.paths(merged), base) then
-    return nil, "sandbox: under isolate file the root holds only what is granted, so the " ..
-      "directory the program starts in, " .. string.format("%q", base) .. ", must be at, " ..
-      "beneath or above a grant: grant it, or start in a directory that is"
+    return unplanned("under isolate file the root holds only what is granted, so the " ..
+        "directory the program starts in, " .. string.format("%q", base) .. ", must be at, " ..
+        "beneath or above a grant: grant it, or start in a directory that is")
   end
 
   local reruns = core_grant ~= nil and reruns_core(merged, core_grant, base)
@@ -3212,10 +3232,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
   local rlimits: mut {string:integer} = Rules.rlimits(merged.limits)
   local counted, count_trouble = process_limit(merged, file or isolates(merged, "proc"))
-  if counted == nil and count_trouble ~= "" then return nil, "sandbox: " .. count_trouble end
+  if counted == nil and count_trouble ~= "" then return unplanned(count_trouble) end
   -- A malformed policy is refused for its own rule even where this root
   -- cannot map a child: the static checks above need no mapped user.
-  if user == nil and user_trouble ~= "" then return nil, "sandbox: " .. user_trouble end
+  if user == nil and user_trouble ~= "" then return unplanned(user_trouble) end
   rlimits.nproc = counted -- checked: map_field
   local promises: mut {string} = {}
   for _, promise in ipairs(Rules.calls(merged)) do
@@ -3231,7 +3251,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- network instead: it connects and resolves itself, and holds no
   -- loopback, `connect` or `u` grant of its own.
   if online and (inet or unix) then
-    return nil, "sandbox: the relay's policy holds no network of its own"
+    return unplanned("the relay's policy holds no network of its own")
   end
   local sockets: mut {string} = {}
   if unix then sockets[#sockets + 1] = "unix" end
@@ -3266,18 +3286,18 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     -- descriptor, which the core then reads; a `nest` start, which hands
     -- none, hashes the descriptor its root binds the database from.
     local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch, database_bound)
-    if not holds then return nil, "sandbox: " .. held_why end
+    if not holds then return unplanned(held_why) end
   end
   -- The boot ruleset counts only where it is sent: a cosmic child (a relaunched core, or this
   -- program where it is a host program, its own core), not under `nest`.
   local boots = (relaunch ~= nil or own_program ~= nil) and not nest
   local over_count = count_refused(merged, nest, file, boots, grants, layer, root)
-  if over_count ~= "" then return nil, over_count end
+  if over_count ~= "" then return nil, Failure.new(over_count) end
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp == true and not file,
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
-    relay = if relayed then Rules.connects(merged) else nil end }, ""
+    relay = if relayed then Rules.connects(merged) else nil end }
 end
 
 --- A policy's start on macOS: the profile [`Seatbelt.compile`] makes of
@@ -3291,11 +3311,11 @@ end
 --- the relay's own.
 --- It acquires nothing.
 local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Policy, pty?: Pty,
-                                serves_relay?: integer): Held?, string
+                                serves_relay?: integer): (Held) | (nil, Failure)
   local joined, why = Rules.union(policy)
-  if joined == nil then return nil, tostring(why) end
+  if joined == nil then return nil, why end
   local credentials = seatbelt_credentials(joined)
-  if credentials ~= "" then return nil, "sandbox: " .. credentials end
+  if credentials ~= "" then return unplanned(credentials) end
   local merged, unresolved = tailnet_merged(joined, opts)
   if merged == nil then return nil, unresolved end
   -- The profile holds the addresses the tailnet targets resolved to.
@@ -3306,8 +3326,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- session): a session is a group of its own too, so a start that wants
   -- the caller's group is refused rather than given another.
   if opts.process_group == false then
-    return nil, "sandbox: a policy's child on macOS leads a session, and so a process group, of " ..
-      "its own, so process_group = false is refused"
+    return unplanned("a policy's child on macOS leads a session, and so a process group, of " ..
+        "its own, so process_group = false is refused")
   end
   -- The pty's slave, where stdin is on it, is the child's controlling
   -- terminal, which the profile grants and /dev/tty with it.
@@ -3317,13 +3337,17 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- and unpack a core into a cache the profile does not grant. The profile
   -- grants that core `rx` and, where it runs on a database, the database
   -- `r` alone: the core opens it read-only and immutable.
-  local relaunch, core_trouble = core_of(argv, opts, merged, nil, opts.cwd, Seatbelt.grants(policy))
-  if relaunch == nil and core_trouble ~= "" then return nil, core_trouble end
+  local core_found, core_trouble = core_of(argv, opts, merged, nil, opts.cwd, Seatbelt.grants(policy))
+  if core_found == nil then return nil, core_trouble end
+  local relaunch: Proc.Relaunch? = if core_found ~= false then core_found else nil end
   local core: string?
   local sealed: string?
   if relaunch ~= nil then
-    local real, real_trouble = sys.realpath(relaunch.argv[1]) -- checked: index_may_be_nil
-    if real == nil then return nil, "sandbox: " .. relaunch.argv[1] .. ": " .. real_trouble end -- checked: nil_not_allowed
+    local core_file = assert(relaunch.argv[1], "a relaunch leads with its core")
+    local real, real_trouble, errno = sys.realpath(core_file)
+    if real == nil then
+      return nil, Failure.within(Failure.of_errno(errno, real_trouble), "sandbox: " .. core_file)
+    end
     core = real
     granting_relaunch(merged, real, relaunch)
     if relaunch.argv[2] == "--database" then sealed = relaunch.argv[3] end
@@ -3331,14 +3355,14 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local path = core or argv[1]
   if core == nil and not path:find("/", 1, true) then -- checked: nil_not_allowed
     local real, trouble = found_program(path) -- checked: nil_not_allowed
-    if real == nil then return nil, trouble end
+    if real == nil then return nil, trouble! end
     path = real
   end
   -- The program, and an interpreter its `#!` line names, are the first to
   -- fail a profile that does not grant them, as an EPERM of the exec,
   -- which this says in words.
   local files, loader_trouble = Rules.loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
-  if files == nil then return nil, tostring(loader_trouble) end
+  if files == nil then return nil, loader_trouble! end
   -- As under Landlock, the start grants a host program and the
   -- interpreters its start reads `rx`: the starter's need, not the
   -- program's right. A relaunched core is granted above.
@@ -3346,11 +3370,11 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     local start_grants = start_grants_of(files, Rules.paths(merged), Rules.paths(merged), opts.cwd)
     policy = with_grants(policy, start_grants)
     local widened, widen_trouble = Rules.union(merged, { grants = start_grants })
-    if widened == nil then return nil, tostring(widen_trouble) end
+    if widened == nil then return nil, widen_trouble end
     merged = widened
   end
   local options, resolve_trouble = Seatbelt.resolve(policy, opts.cwd, core, sealed, terminal)
-  if options == nil then return nil, "sandbox: " .. tostring(resolve_trouble) end
+  if options == nil then return nil, Failure.within(resolve_trouble!, "sandbox") end
   options.serves_relay = serves_relay
   -- A cosmic child holds itself to the profile at boot, which grants its
   -- core and this program `r` alone: it runs neither again. The relay is
@@ -3369,9 +3393,9 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- nothing started, and [`relay_held`] compiles it again with the real one.
   if relayed then options.relay_port = 65535 end
   local profile, compile_trouble = Seatbelt.compile(policy, options)
-  if profile == nil then return nil, "sandbox: " .. tostring(compile_trouble) end
+  if profile == nil then return nil, Failure.within(compile_trouble, "sandbox") end
   local missing = ungranted(files, Rules.paths(merged), opts.cwd)
-  if missing ~= "" then return nil, "sandbox: " .. missing end
+  if missing ~= "" then return unplanned(missing) end
   local env = given_env(merged)
   -- The profile lets a program stat its directory but not read it, which getcwd(3) needs where nothing grants it:
   -- a shell (bash as /bin/sh) started there prints "shell-init: error retrieving current directory". A shell takes
@@ -3390,7 +3414,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then
     local holds, held_why = database_holds(database, relaunch)
-    if not holds then return nil, "sandbox: " .. held_why end
+    if not holds then return unplanned(held_why) end
   end
   local sandbox: raw_process.Sandbox = {
     seatbelt = { profile = profile.text, parameters = profile.parameters, boot = booted },
@@ -3399,7 +3423,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp, tmp_parameter = profile.tmp, -- checked: nil_not_allowed*2
     sandbox = sandbox, nests = false, seatbelt = true, seatbelt_boot = booted, argv = run_argv,
     fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then Rules.connects(merged) else nil end,
-    seatbelt_policy = policy, seatbelt_options = options }, ""
+    seatbelt_policy = policy, seatbelt_options = options }
 end
 
 --- How long a relay has to say it serves, from its start.
@@ -3603,53 +3627,59 @@ end
 --- kernel meets, which [`Sandbox.intersect`] meets as written. So a link
 --- in one layer meets the file it names in another, never more than both
 --- give, and a relative grant meets an absolute one.
-local function resolved(layer: Rules.Policy, base: string): Rules.Policy?, string
+local function resolved(layer: Rules.Policy, base: string): (Rules.Policy) | (nil, Failure)
   local merged, why = Rules.union(layer)
-  if merged == nil then return nil, tostring(why) end
+  if merged == nil then return nil, why end
   local grants: mut {Rules.Grant} = {}
   for _, grant in ipairs(merged.grants or {}) do
     if grant is Rules.Path and grant.from == nil then
       local real, real_why = Rules.real(named(grant.path, base))
-      if real == nil then return nil, tostring(real_why) end
+      if real == nil then return nil, real_why end
       grants[#grants + 1] = { path = real, letters = grant.letters }
     else
       grants[#grants + 1] = grant
     end
   end
-  return grants_replaced(merged, grants), ""
+  return grants_replaced(merged, grants)
 end
 
 --- The policy `opts` holds a child to: `policy` met with each of
 --- `layers` ([`Sandbox.intersect`]), each first resolved ([`resolved`]);
---- nil and "" for none, or nil and why where a layer is refused or the
+--- false for none, or nil and why where a layer is refused or the
 --- layers do not meet.
-local function policy_of(opts: Options): Rules.Policy?, string
+local function policy_of(opts: Options): (Rules.Policy | false) | (nil, Failure)
   local layers = opts.layers
-  if layers == nil then return opts.policy, "" end
-  local base, base_why = sys.realpath(opts.cwd or ".")
-  if base == nil then return nil, "sandbox: cwd " .. (opts.cwd or ".") .. ": " .. base_why end
+  if layers == nil then
+    local given = opts.policy
+    if given == nil then return false end
+    return given
+  end
+  local base, base_why = real_cwd(opts)
+  if base == nil then return nil, base_why end
   local all: mut {Rules.Policy} = {}
   local given = opts.policy
   if given ~= nil then
     local held, why = resolved(given, base)
-    if held == nil then return nil, "sandbox: policy: " .. why end
+    if held == nil then return nil, Failure.within(why, "sandbox: policy") end
     all[1] = held
   end
   for i, layer in ipairs(layers) do
     local held, why = resolved(layer, base)
-    if held == nil then return nil, "sandbox: layers[" .. tostring(i) .. "]: " .. why end
+    if held == nil then
+      return nil, Failure.within(why, "sandbox: layers[" .. tostring(i) .. "]")
+    end
     all[#all + 1] = held
   end
   local met, why = Rules.intersect(table.unpack(all))
-  if met == nil then return nil, "sandbox: layers: " .. tostring(why) end
-  return met, ""
+  if met == nil then return nil, Failure.within(why, "sandbox: layers") end
+  return met
 end
 
 --- The policy [`Child.start`] of `opts` holds its child to: `policy`, or
 --- with `layers` their intersection, each grant of a path named by its
---- real path ([`Options.layers`]). Nil and "" for a start with neither,
---- nil and why where the layers are refused or do not meet.
-function Child.policy_of(opts: Options): Rules.Policy?, string
+--- real path ([`Options.layers`]). False for a start with neither, nil
+--- and a [`Failure`] where the layers are refused or do not meet.
+function Child.policy_of(opts: Options): (Rules.Policy | false) | (nil, Failure)
   return policy_of(opts)
 end
 
@@ -3859,11 +3889,12 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
   return extra, ""
 end
 
-local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: integer, relays?: boolean): Handle?, string -- checked: not_assigned
+local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: integer, relays?: boolean): (Handle) | (nil, Failure) -- checked: not_assigned
   -- Refuse an explicit terminal before inspecting any platform policy:
   -- it needs a relay even on a host that cannot apply that policy.
-  local policy, layered_why = policy_of(opts)
-  if policy == nil and layered_why ~= "" then return refuse("start: " .. layered_why) end
+  local layered, layered_why = policy_of(opts)
+  if layered == nil then return nil, Failure.within(layered_why, "child: start") end
+  local policy: Rules.Policy? = if layered ~= false then layered else nil end
   if policy ~= nil then
     local streams: {integer: integer | string} = { [0] = opts.stdin, [1] = opts.stdout, [2] = opts.stderr } -- checked: nil_not_allowed*3
     for number, stream in pairs(streams) do
@@ -3875,13 +3906,13 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local held: Held?
   if policy ~= nil then
     local made: Held?
-    local why: string
+    local why: Failure?
     if holds_by_seatbelt() then
       made, why = held_by_seatbelt(argv, opts, policy, pty, serves_relay)
     else
       made, why = held_to(argv, opts, policy, relays == true)
     end
-    if made == nil then return refuse("start: " .. why) end
+    if made == nil then return nil, Failure.within(why!, "child: start") end
     held = made
   end
   local grouped = opts.process_group ~= false
@@ -4031,7 +4062,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       return refuse("start: sandbox: relay: " .. serve_trouble)
     end
   end
-  return h, ""
+  return h
 end
 
 --- Starts the relay's process of `prep` as a child of its own: this
@@ -4065,7 +4096,7 @@ begin_relay = function(prep: RelayPrep, channel: integer?): RelayLaunch?, string
   local started, trouble = start({ program }, { policy = prep.policy, cwd = "/", stdin = "stream",
     stdout = "stream", stderr = log, fds = fds, capture_limit = 4096, timeout_ns = RELAY_READY_NS },
     nil, prep.port, true)
-  if started == nil then return nil, (trouble:gsub("^child: start: ", "")) end
+  if started == nil then return nil, (tostring(trouble):gsub("^child: start: ", "")) end
   local relay: Handle = started
   relay._handover = prep.handover
   local feed, reader = relay.stdin_stream, relay.stdout_stream
@@ -4095,7 +4126,7 @@ end
 function Child.start(argv: {string}, opts: Options): (Handle) | (nil, Failure)
   validate(argv, opts)
   local started, why = start(argv, opts)
-  if started == nil then return nil, child_failure(why) end
+  if started == nil then return nil, why end
   return started
 end
 
@@ -4135,20 +4166,20 @@ end
 --- descriptors handed over (`fds`, a terminal, `nest`'s rules for them),
 --- the relay's own start, and whether the kernel has Landlock and
 --- namespaces at all. So a start may still fail where this answers. Nil
---- and why for a start refused by the plan, for no policy, and on macOS,
+--- and a [`Failure`] for a start refused by the plan, for no policy, and on macOS,
 --- where a Seatbelt profile holds the child instead.
-function Child.layers(argv: {string}, opts: Options): Rules.Layers?, string
+function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Failure)
   validate(argv, opts)
   local policy, layered_why = policy_of(opts)
-  if policy == nil and layered_why ~= "" then return nil, "child: layers: " .. layered_why end
-  if policy == nil then return nil, "child: layers: a start with no policy is held by no layer" end
+  if policy == nil then return nil, Failure.within(layered_why, "child: layers") end
+  if policy == false then return refuse("layers: a start with no policy is held by no layer") end
   if holds_by_seatbelt() then
-    return nil, "child: layers: on macOS a Seatbelt profile holds the child, not Landlock and seccomp"
+    return refuse("layers: on macOS a Seatbelt profile holds the child, not Landlock and seccomp")
   end
   local held, why = held_to(argv, opts, policy, false)
-  if held == nil then return nil, "child: layers: " .. why end
+  if held == nil then return nil, Failure.within(why, "child: layers") end
   local merged, merge_why = Rules.union(policy)
-  if merged == nil then return nil, "child: layers: " .. tostring(merge_why) end
+  if merged == nil then return nil, Failure.within(merge_why, "child: layers") end
   local sandbox = held.sandbox
   local landlock = paths_of(sandbox.grants)
   local boot = paths_of(held.layer)
@@ -4207,7 +4238,7 @@ function Child.layers(argv: {string}, opts: Options): Rules.Layers?, string
     landlock = landlock, boot = boot, calls = calls, exec_refused = not runs,
     sockets = sockets, namespaces = namespaces, root = sandbox.unveil ~= nil, relay = held.relay or {},
     loopback = Rules.loopback(merged), rlimits = rlimits,
-  }, ""
+  }
 end
 
 --- The two ends of a pty [`Child.start_on_pty`] has opened, closed when
@@ -4340,7 +4371,7 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
     slave_path = found
   end
   local started, trouble = start(argv, opts, { slave = made.slave, streams = streams, name = slave_path })
-  if started == nil then return nil, child_failure(trouble) end
+  if started == nil then return nil, trouble end
   holding.keep = true
   holding.keep_slave = pty.keep_slave == true
   return { child = started, master = made.master, slave = if holding.keep_slave then made.slave else -1 end }
@@ -4495,8 +4526,9 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
   if cancellation ~= 0 then
     -- TODO: test a signal caught after a clean wait, once Child.run lets a test act between its wait and this read of the guard: a child that exits first is seen exited before the guard, so no test reaches this branch with `waited` nil.
     if cleanup_trouble then return nil, Failure.cancelled(cleanup_trouble) end
-    local because = if waited ~= nil then waited.message else start_trouble end
-    return nil, Failure.cancelled(if because ~= "" then because else cancelled_by(cancellation) end)
+    if waited ~= nil then return nil, Failure.cancelled(waited.message) end
+    if start_trouble ~= nil then return nil, Failure.cancelled(start_trouble.message) end
+    return nil, Failure.cancelled(cancelled_by(cancellation))
   end
   if cleanup_trouble then
     -- A cancelled task's run stays "cancelled" though its cleanup failed.
@@ -4507,7 +4539,7 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
   end
   if r then return r end
   if waited ~= nil then return nil, waited end
-  return nil, child_failure(start_trouble)
+  return nil, (assert(start_trouble, "a run with no result did not start"))
 end
 
 --- Runs a program -- one executable path -- to completion and returns its

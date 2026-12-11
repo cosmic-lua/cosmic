@@ -93,7 +93,7 @@ local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Prompt = require("cosmic.agent.prompt")
@@ -570,15 +570,15 @@ local function tell(s: Agent.Session, event: Agent.Event)
   if not ran and s.on_failed == nil then s.on_failed = told(err) end
 end
 
---- What `layers` hold stacked ([`Sandbox.intersect`]), and "": nil for no sandbox where `layers` is nil; nil and why
---- for no layer, or layers that do not join.
-local function joined(layers?: {Sandbox.Policy}): Sandbox.Policy?, string
-  if layers == nil then return nil, "" end
-  if #layers == 0 then return nil, "the sandbox has no layer: give nil for none" end
-  if #layers == 1 then return layers[1], "" end
+--- What `layers` hold stacked ([`Sandbox.intersect`]): false for no sandbox where `layers` is nil; nil and why
+--- for no layer, or layers that do not join, the sandbox's failure kept.
+local function joined(layers?: {Sandbox.Policy}): (Sandbox.Policy | false) | (nil, Failure)
+  if layers == nil then return false end
+  if #layers == 0 then return nil, Failure.new("the sandbox has no layer: give nil for none") end
+  if #layers == 1 then return layers[1] end
   local policy, why = Sandbox.intersect(table.unpack(layers))
-  if policy == nil then return nil, "the sandbox's layers do not join: " .. tostring(why) end
-  return policy, ""
+  if policy == nil then return nil, Failure.within(why, "the sandbox's layers do not join") end
+  return policy
 end
 
 --- [`joined`] of `s.sandbox`, kept while its layers are the same: the worker runs on under the policy it was
@@ -589,7 +589,7 @@ local record Joined
 end
 local JOINED: mut {Agent.Session: Joined} = setmetatable({}, { __mode = "k" })
 
-local function held_policy(s: Agent.Session): Sandbox.Policy?, string
+local function held_policy(s: Agent.Session): (Sandbox.Policy | false) | (nil, Failure)
   local layers = s.sandbox
   local kept = JOINED[s]
   if layers ~= nil and kept ~= nil and #kept.from == #layers then
@@ -597,16 +597,24 @@ local function held_policy(s: Agent.Session): Sandbox.Policy?, string
     for i, layer in ipairs(layers) do
       if kept.from[i] ~= layer then same = false end
     end
-    if same then return kept.policy, "" end
+    if same then
+      local policy = kept.policy
+      if policy == nil then return false end
+      return policy
+    end
   end
   local policy, why = joined(layers)
-  if policy == nil and why ~= "" then return nil, why end
+  if policy == nil then return nil, why end
   local copy: mut {Sandbox.Policy} = {}
   for _, layer in ipairs(layers or {}) do
     copy[#copy + 1] = layer
   end
-  if layers ~= nil then JOINED[s] = { from = copy, policy = policy } else JOINED[s] = nil end
-  return policy, ""
+  if layers ~= nil then
+    JOINED[s] = { from = copy, policy = if policy ~= false then policy else nil end }
+  else
+    JOINED[s] = nil
+  end
+  return policy
 end
 
 --- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call
@@ -1257,8 +1265,9 @@ local function loop(s: Agent.Session): boolean, string
           local asked_call: Agent.Call = { name = called, input = given, caller = "model", cwd = s.cwd, id = s.id,
             paths = touched, stopped = asking }
           local result: Tools.Result
-          local policy, unjoined = held_policy(s)
-          if reason == nil and unjoined ~= "" then reason = unjoined end
+          local held, unjoined = held_policy(s)
+          if reason == nil and held == nil then reason = tostring(unjoined) end
+          local policy: Sandbox.Policy? = if held ~= nil and held ~= false then held else nil end
           if reason == nil and tool ~= nil then reason = blocked(s, asked_call) end
           if reason ~= nil then
             result = { text = "Blocked: " .. reason, is_error = true }

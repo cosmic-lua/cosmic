@@ -276,8 +276,9 @@ function HeldRun.run(argv: {string}, start: Child.Options, opts?: HeldRun.Option
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
-  local policy, policy_why = Child.policy_of(start)
-  if policy_why ~= "" then return nil, Failure.new("held run: start: " .. policy_why) end
+  local layered, policy_why = Child.policy_of(start)
+  if layered == nil then return nil, Failure.within(policy_why, "held run: start") end
+  local policy: Sandbox.Policy? = if layered ~= false then layered else nil end
   local terminal = sys.isatty(0) or sys.isatty(1) or sys.isatty(2)
   -- The relay's decision lines, where they would go to a terminal the relay may not hold.
   local notes: {integer}? = nil
