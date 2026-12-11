@@ -34,7 +34,8 @@
 --- open file is shared with the caller's shell.
 ---
 --- THE WINDOW SIZE is the terminal's, set on the pty before the program
---- starts and again whenever it is seen to change.
+--- starts and again whenever it is seen to change: each round looks,
+--- and a SIGWINCH ([`Signal.watch`]) wakes a round at once.
 ---
 --- SIGNALS: SIGHUP, SIGINT and SIGTERM sent to this process are caught by
 --- a [`Signal.guard`] and passed to the program's process group, and
@@ -56,7 +57,8 @@
 ---
 --- The loop waits in [`sys.poll`] at most `TICK_MS` at a time, which is
 --- what every check that no descriptor announces is made at: the
---- program's exit, a signal the guard caught and the caller's window.
+--- program's exit and a signal the guard caught. A SIGWINCH wakes it at
+--- once.
 --- THE CALLER'S OUTPUT is non-blocking for the run (the open file's mode
 --- is put back as it was found, for it is shared with the caller's shell):
 --- what the program wrote and the notes are queued, at most `MOST_QUEUED`
@@ -334,12 +336,16 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     restoring.saved = saved
   end
 
-  -- TODO: wake on SIGWINCH, once cosmic.signal can wait for a signal that
-  -- ends nothing: the caller's window is looked at every TICK_MS instead
-  -- of when it changes.
+  -- A SIGWINCH wakes the loop at once to look at the caller's window,
+  -- which each round looks at too: the kernel sends it only for this
+  -- process's controlling terminal, which `shown` need not be. A run
+  -- that cannot watch it (no descriptor for the pipe) looks each round
+  -- alone.
+  local winch, _ = Signal.watch(sys.SIGWINCH)
+  local _winch_held <close> = winch
   local keys_open = keys
   local signals = 0
-  local seen_rows, seen_columns = window(shown)
+  local seen_rows, seen_columns = rows, columns
   local result: Child.Result?
   -- Where only stdin is a terminal, a write that fails (a terminal open
   -- for reading alone) loses an echo, and ends nothing.
@@ -482,6 +488,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
         local _, _ = running:close()
       end
     end
+    if winch ~= nil then local _ = winch:take() end
     local now_rows, now_columns = window(shown)
     if now_rows ~= seen_rows or now_columns ~= seen_columns then
       seen_rows, seen_columns = now_rows, now_columns
@@ -514,8 +521,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     local notes_fd = (if relay.notes_open and room then notes else nil end) or -1
     local head = relay.queue[1]
     local out_fd = if head ~= nil then head.fd else -1 end
-    local fds: mut {integer} = { keys_fd, master_fd, notes_fd, out_fd }
-    local wanted: mut {integer} = { sys.POLLIN, master_events, sys.POLLIN, sys.POLLOUT }
+    local winch_fd = if winch ~= nil then winch:fd() else -1 end
+    local fds: mut {integer} = { keys_fd, master_fd, notes_fd, out_fd, winch_fd }
+    local wanted: mut {integer} = { sys.POLLIN, master_events, sys.POLLIN, sys.POLLOUT, sys.POLLIN }
     for _, watch in ipairs(watches) do
       local fd, events = watch.wants()
       fds[#fds + 1] = if events ~= 0 then fd else -1 end
@@ -527,7 +535,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       break
     end
     for number, watch in ipairs(watches) do
-      local answered = ready[4 + number] or 0
+      local answered = ready[5 + number] or 0
       if answered ~= 0 then watch.ready(answered) end
     end
     local master_ready = assert(ready[2], "poll answers a slot for each descriptor given")

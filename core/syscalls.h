@@ -1249,6 +1249,7 @@ COSMIC_SYSCALL(poll, 3);
  * ---@field SIGTERM integer request termination
  * ---@field SIGUSR1 integer the first user-defined signal
  * ---@field SIGUSR2 integer the second user-defined signal
+ * ---@field SIGWINCH integer the terminal's window changed size
  * ---@field POLLIN integer for `poll`: there is data to read, or a connection to accept
  * ---@field POLLOUT integer for `poll`: a write would not wait
  * ---@field POLLERR integer for `poll`: the descriptor is in error
@@ -1312,6 +1313,7 @@ COSMIC_CONSTANT(SIGPIPE)
 COSMIC_CONSTANT(SIGTERM)
 COSMIC_CONSTANT(SIGUSR1)
 COSMIC_CONSTANT(SIGUSR2)
+COSMIC_CONSTANT(SIGWINCH)
 COSMIC_CONSTANT(POLLIN)
 COSMIC_CONSTANT(POLLOUT)
 COSMIC_CONSTANT(POLLERR)

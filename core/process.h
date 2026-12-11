@@ -524,6 +524,37 @@ COSMIC_SYSCALL(child_signal_fd, 0);
 COSMIC_SYSCALL(child_signal_caught, 0);
 
 /*
+ * --- Opens a watch of `signal`, one of SIGWINCH, SIGUSR1 and SIGUSR2: signals that end nothing, which a watch counts. The first watch of a signal catches it, whatever its disposition was (a handler not a watch's is EBUSY); the call a caught one lands in goes on. The first watch of any opens the wake pipe (`watch_signal_fd`). Another signal is EINVAL. Every open must be closed by `unwatch_signal`, and a fork is refused while one is open.
+ * ---@param signal integer the signal
+ * ---@return integer|nil count how many times the signal was caught while any watch of it was open, as this one opens; nil on failure
+ * ---@return string error what went wrong, when count is nil
+ * ---@return integer errno the error number, when count is nil
+ */
+COSMIC_SYSCALL(watch_signal, 1);
+
+/*
+ * --- Closes one open watch of `signal`. The last of the signal restores the disposition its first found, and the last of any closes the wake pipe. EINVAL where no watch of it is open.
+ * ---@param signal integer the signal
+ * ---@return integer|nil count the signal's count as the watch closed, or nil on failure
+ * ---@return string error what went wrong, when count is nil
+ * ---@return integer errno the error number, when count is nil
+ */
+COSMIC_SYSCALL(unwatch_signal, 1);
+
+/*
+ * --- How many times `signal` was caught while a watch of it was open; never reset. Raises for a signal no watch counts.
+ * ---@param signal integer the signal
+ * ---@return integer count the count
+ */
+COSMIC_SYSCALL(watched_signal_count, 1);
+
+/*
+ * --- The read end of the watches' wake pipe, which becomes readable when a watched signal is caught, or -1 while no watch is open. Non-blocking and close-on-exec, shared by every watch: its bytes say only that a count may have moved.
+ * ---@return integer fd the descriptor, or -1
+ */
+COSMIC_SYSCALL(watch_signal_fd, 0);
+
+/*
  * --- How `promise_filter` builds the program.
  * ---@class PromiseOptions
  * ---@field pid integer|nil the process id the program is for, which the calls that ask about a process, and the signal calls unless `scoped`, hold it to (default 1)

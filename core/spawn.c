@@ -2462,6 +2462,10 @@ static int task_thread_count (int *error) {
 /* How many signal guards are open (`guard_child_signals`), which a
  * fork refuses while any is. */
 static int child_guard_depth;
+/* How many signal watches are open (`watch_signal`), of every signal:
+ * the first opens the watches' wake pipe, the last closes it, and a fork
+ * refuses while any is. */
+static int watches_open;
 
 COSMIC_SYSCALL(fork, 1) {
   int scoped = lua_toboolean(L, 1);
@@ -2479,9 +2483,9 @@ COSMIC_SYSCALL(fork, 1) {
 #endif
   if (threads < 0) return cosmic_fail(L, error);
   if (threads != 1) return cosmic_fail(L, EBUSY);
-  /* A copy would share the guard's wake pipe, and take the bytes that
-   * tell this process of its signals. */
-  if (child_guard_depth > 0) return cosmic_fail(L, EBUSY);
+  /* A copy would share a guard's or a watch's wake pipe, and take the
+   * bytes that tell this process of its signals. */
+  if (child_guard_depth > 0 || watches_open > 0) return cosmic_fail(L, EBUSY);
   int ruleset = -1;
 #if defined(__linux__)
   if (scoped) {
@@ -2835,6 +2839,162 @@ COSMIC_SYSCALL(child_signal_fd, 0) {
 
 COSMIC_SYSCALL(child_signal_caught, 0) {
   lua_pushboolean(L, cosmic_signal_caught());
+  return 1;
+}
+
+/* The signals a watch of cosmic.signal counts ([`Signal.watch`]): ones
+ * that end nothing, so a caught one only moves its count and wakes the
+ * watch's pipe, and the call it lands in goes on (SA_RESTART). */
+static const int watched_signals[] = { SIGWINCH, SIGUSR1, SIGUSR2 };
+#define WATCHED_COUNT ((int)(sizeof watched_signals / sizeof watched_signals[0]))
+/* How many of each signal were caught while a watch was open. Never
+ * reset: a watch counts from what it read as it opened. */
+static _Atomic long long watched_caught[WATCHED_COUNT];
+/* The open watches of each signal, the first of which installs its
+ * handler and the last restores what the first found. */
+static int watched_open[WATCHED_COUNT];
+static struct sigaction previous_watched[WATCHED_COUNT];
+static volatile sig_atomic_t watch_wake = -1;
+static int watch_read_end = -1;
+
+/* `number`'s place in `watched_signals`, or -1. */
+static int watched_index (int number) {
+  for (int i = 0; i < WATCHED_COUNT; i++)
+    if (watched_signals[i] == number) return i;
+  return -1;
+}
+
+static void catch_watched (int number) {
+  int saved = errno;
+  int i = watched_index(number);
+  if (i >= 0) atomic_fetch_add(&watched_caught[i], 1);
+  int wake = watch_wake;
+  if (wake >= 0) {
+    ssize_t wrote = write(wake, "", 1);
+    (void)wrote;
+  }
+  errno = saved;
+}
+
+/* `number`, blocked: the mask to restore in `previous`. */
+static int block_one (int number, sigset_t *previous) {
+  sigset_t blocked;
+  sigemptyset(&blocked);
+  sigaddset(&blocked, number);
+  return sigprocmask(SIG_BLOCK, &blocked, previous) != 0 ? errno : 0;
+}
+
+/* The watch's opening with its signal blocked: the pipe for the first
+ * watch of any signal, the handler for the first of this one. 0, or the
+ * errno that refused it, with nothing left changed. */
+static int open_watch (int i) {
+  int ends[2] = { -1, -1 };
+  if (watches_open == 0) {
+    int failure = open_wake_pipe(ends);
+    if (failure != 0) return failure;
+  }
+  int failure = 0;
+  if (watched_open[i] == 0) {
+    struct sigaction found;
+    if (sigaction(watched_signals[i], NULL, &found) != 0) {
+      failure = errno;
+    } else if (found.sa_handler != SIG_DFL && found.sa_handler != SIG_IGN &&
+               found.sa_handler != catch_watched) {
+      /* A handler not a watch's is someone else's, whose restore this
+       * would undo. A watch's own is one a failed restore left: what
+       * that restore did not put back stays the disposition to put. */
+      failure = EBUSY;
+    } else if (found.sa_handler != catch_watched) {
+      /* (Where it is the watch's own, `previous_watched` still holds
+       * what the first watch found, and nothing is installed.) */
+      struct sigaction action;
+      memset(&action, 0, sizeof action);
+      action.sa_handler = catch_watched;
+      action.sa_flags = SA_RESTART;
+      sigemptyset(&action.sa_mask);
+      if (sigaction(watched_signals[i], &action, NULL) != 0) failure = errno;
+      else previous_watched[i] = found;
+    }
+  }
+  if (failure != 0) {
+    if (ends[0] >= 0) {
+      close(ends[0]);
+      close(ends[1]);
+    }
+    return failure;
+  }
+  if (watches_open == 0) {
+    watch_read_end = ends[0];
+    watch_wake = ends[1];
+  }
+  watched_open[i]++;
+  watches_open++;
+  return 0;
+}
+
+/* The watch's closing with its signal blocked: the disposition the first
+ * watch of this signal found, for its last, and the pipe closed after
+ * the last of any. 0, or the errno of a disposition not restored. */
+static int close_watch (int i) {
+  int failure = 0;
+  watched_open[i]--;
+  if (watched_open[i] == 0 && sigaction(watched_signals[i], &previous_watched[i], NULL) != 0)
+    failure = errno;
+  watches_open--;
+  if (watches_open == 0) {
+    int wake = watch_wake;
+    watch_wake = -1;
+    close(wake);
+    close(watch_read_end);
+    watch_read_end = -1;
+  }
+  return failure;
+}
+
+COSMIC_SYSCALL(watch_signal, 1) {
+  lua_Integer value = luaL_checkinteger(L, 1);
+  int i = value >= 1 && value <= INT_MAX ? watched_index((int)value) : -1;
+  if (i < 0) return cosmic_fail(L, EINVAL);
+  sigset_t previous_mask;
+  int failure = block_one(watched_signals[i], &previous_mask);
+  if (failure != 0) return cosmic_fail(L, failure);
+  failure = open_watch(i);
+  long long count = atomic_load(&watched_caught[i]);
+  if (sigprocmask(SIG_SETMASK, &previous_mask, NULL) != 0 && failure == 0) {
+    failure = errno;
+    close_watch(i);
+  }
+  if (failure != 0) return cosmic_fail(L, failure);
+  lua_pushinteger(L, (lua_Integer)count);
+  return 1;
+}
+
+COSMIC_SYSCALL(unwatch_signal, 1) {
+  lua_Integer value = luaL_checkinteger(L, 1);
+  int i = value >= 1 && value <= INT_MAX ? watched_index((int)value) : -1;
+  if (i < 0) return cosmic_fail(L, EINVAL);
+  if (watched_open[i] == 0) return cosmic_fail(L, EINVAL);
+  sigset_t previous_mask;
+  int failure = block_one(watched_signals[i], &previous_mask);
+  if (failure != 0) return cosmic_fail(L, failure);
+  failure = close_watch(i);
+  long long count = atomic_load(&watched_caught[i]);
+  if (sigprocmask(SIG_SETMASK, &previous_mask, NULL) != 0 && failure == 0) failure = errno;
+  if (failure != 0) return cosmic_fail(L, failure);
+  lua_pushinteger(L, (lua_Integer)count);
+  return 1;
+}
+
+COSMIC_SYSCALL(watched_signal_count, 1) {
+  lua_Integer value = luaL_checkinteger(L, 1);
+  int i = value >= 1 && value <= INT_MAX ? watched_index((int)value) : -1;
+  if (i < 0) return luaL_argerror(L, 1, "is not a signal a watch counts");
+  lua_pushinteger(L, (lua_Integer)atomic_load(&watched_caught[i]));
+  return 1;
+}
+
+COSMIC_SYSCALL(watch_signal_fd, 0) {
+  lua_pushinteger(L, watch_read_end);
   return 1;
 }
 
