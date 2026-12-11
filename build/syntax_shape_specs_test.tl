@@ -224,9 +224,20 @@ local function test_an_interface_and_a_class_field_are_refused_by_name()
   refused("local class Box\n  n: integer\nend\nlocal record R\n  box: Box\nend", "R.box", "a class has no shape")
 end
 
-local function test_a_record_implementing_an_interface_is_refused()
-  refused("local interface Named\n  name: string\nend\nlocal record R is Named\n  name: string\n  n: integer\nend", "R",
-    "implements an interface")
+local function test_a_record_implementing_an_interface_checks_the_fields_it_has_from_it()
+  -- a field the record leaves out is read from the interface, as one it declares again is from the record
+  local source, why = of_record("local interface Named\n  name: string\n  tag?: string\nend\n" ..
+      "local record R is Named\n  tag: string\n  n: integer\nend")
+  has(source, why, '"name"')
+  has(source, why, '["tag"] = { kind = "string", optional = false }')
+  has(source, why, '"n"')
+  local inherited = of_record("local interface Named\n  name: string\nend\nlocal record R is Named\n  n: integer\nend")
+  local own = of_record("local record R\n  name: string\n  n: integer\nend")
+  local call = "\n(local S = [^\n]*)"
+  assert(inherited ~= nil and own ~= nil and inherited:match(call) == own:match(call), tostring(inherited) .. "\n" .. tostring(own))
+  -- a field it has from an interface is refused by name, as one of its own is
+  refused("local interface Run\n  run: function()\nend\nlocal record R is Run\n  n: integer\nend", "R.run",
+    "a function has no shape")
 end
 
 local function test_a_generic_field_is_refused_by_name()

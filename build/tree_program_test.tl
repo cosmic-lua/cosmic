@@ -274,3 +274,21 @@ local function test_the_order_follows_a_file_whose_requires_changed_since_the_la
   local changed = order_of("local b = require(\"order.b\")\nreturn b\n")
   assert(changed == "order.b order_top order.a", changed)
 end
+
+local function test_a_module_meant_for_a_name_is_none_that_requires_the_file_directly_or_not()
+  local index = Driver.index({
+    { "app/main.tl", "return 1\n" },
+    { "one/box.tl", "local Main = require(\"app.main\")\nreturn Main\n" },
+    { "two/box.tl", "local Hop = require(\"app.hop\")\nreturn Hop\n" },
+    { "app/hop.tl", "local Main = require(\"app.main\")\nreturn Main\n" },
+    { "three/box.tl", "local Loop = require(\"app.loop\")\nreturn Loop\n" },
+    -- a cycle of requires that never reaches the file ends the walk
+    { "app/loop.tl", "local Back = require(\"app.back\")\nreturn Back\n" },
+    { "app/back.tl", "local Loop = require(\"app.loop\")\nreturn Loop\n" },
+  }, function(_: string): boolean return false end)
+  local found = TreeProgram.meant(index, true)("box", "app/main.tl")
+  assert(#found == 1 and found[1] == "`three.box` (three/box.tl)", table.concat(found, ", "))
+  -- from a file none of them requires, each is a module it may have meant
+  local other = TreeProgram.meant(index, true)("box", "app/other.tl")
+  assert(#other == 3, table.concat(other, ", "))
+end

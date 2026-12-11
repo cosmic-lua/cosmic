@@ -475,12 +475,30 @@ function TreeProgram.meant(index: Driver.Index, own: boolean): function(name: st
           source_hash = "", requires = {}, tests = {}, inputs = nil }
       end
     end
+    --- Whether `from` requires `file`, directly or through modules of the index, by the requires its text names.
+    local function reaches(from: Driver.Source): boolean
+      local seen: mut {string: boolean} = { [from.module] = true }
+      local pending: mut {Driver.Source} = { from }
+      while #pending > 0 do
+        local at = assert(table.remove(pending))
+        for _, required in ipairs(required_by(at)) do
+          local next_source = index.by_module[required]
+          if next_source ~= nil and seen[next_source.module] ~= true then
+            if next_source.filename == file then
+              return true
+            end
+            seen[next_source.module] = true
+            pending[#pending + 1] = next_source
+          end
+        end
+      end
+      return false
+    end
     local found: mut {string} = {}
     for _, source in ipairs(candidates) do
-      -- Not the file's own module: a `require` of it is a cycle.
-      -- TODO: a candidate that requires `file`, directly or not, is a cycle too, and is still named. Leave it out once
-      -- this index carries each source's requires, which it does not: it holds sources alone.
-      if source.filename ~= file and (source.dialect ~= "tl" or positions.permits(modules, file, kind, source.module, { own = own })) then
+      -- Not the file's own module, nor one that requires it, directly or not: a `require` of either is a cycle.
+      if source.filename ~= file and (source.dialect ~= "tl" or positions.permits(modules, file, kind, source.module, { own = own })) and
+          not reaches(source) then
         found[#found + 1] = "`" .. source.module .. "` (" .. source.filename .. ")"
       end
     end
