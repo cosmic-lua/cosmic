@@ -481,6 +481,9 @@ local record Repeat
   pointer: string
   --- Whether it is spelled otherwise than the key it repeats.
   spelled: boolean
+  --- Whether both spellings hold a lone surrogate escape, and differ: one key read two ways under
+  --- `lone_surrogates`.
+  lone_twice?: boolean
   --- The containers open around the object that holds it.
   depth: integer
   --- That object, whose size says which way core/json.c looked.
@@ -497,6 +500,9 @@ local record Built
   --- in a large top object is the first in the text.
   mut quiet?: boolean
   mut first?: Repeat
+  --- Whether the text is read with `lone_surrogates`: its objects' first names then hold U+FFFD, which a lone low surrogate
+  --- escape also spells.
+  mut lone?: boolean
 end
 
 --- FNV-1a as core/json.c's `key_hash` computes it. A change to that hash
@@ -531,6 +537,15 @@ end)()
 local NAMES <const> = { "a", "b", "k", "", "\xc3\xa9", "a b", "x~y", "p/q", "\0", "\n", '"', "\\",
   "\xf0\x9f\x98\x80", "ab", "ac", "a\xc3\xa9", "a\xc3\xa8" }
 
+--- The keys of an object read with `lone_surrogates`: U+FFFD first, alone and after a letter, then [`NAMES`].
+local LONE_NAMES <const>: {string} = (function(): {string}
+  local keys: mut {string} = { "\xef\xbf\xbd", "a\xef\xbf\xbd" }
+  for _, key in ipairs(NAMES) do
+    keys[#keys + 1] = key
+  end
+  return keys
+end)()
+
 --- Gaps between tokens. Strict JSON has whitespace; JSON5 has comments
 --- that hold line ends, and U+2028 and U+2029.
 local OFFICIAL_GAPS <const> = { "", "", "", " ", "\n", "\t", "\r\n", "\r" }
@@ -552,9 +567,19 @@ local function gap(src: Fuzz.Source, b: Built, before_key: boolean)
   end
 end
 
+--- Lone low surrogate escapes, each read as U+FFFD under `lone_surrogates`.
+local LONE_ESCAPES <const> = { "\\udc00", "\\uDFFF", "\\udead" }
+
+--- Whether `written`, a key as a text spells it, holds a lone low surrogate escape.
+local function has_lone(written: string): boolean
+  return written:find("\\u[dD][c-fC-F]%x%x") ~= nil
+end
+
 --- The ways one character of a key may be written in a quoted string,
---- the plainest first.
-local function forms_of(ch: string, json5: boolean): {string}
+--- the plainest first. Read with `lone_surrogates` (`lone`), U+FFFD is
+--- also a lone low surrogate escape; never a high one, which the escape
+--- (`\\uD8xx`), which a `\\uDCxx` after it would pair with.
+local function forms_of(ch: string, json5: boolean, lone: boolean): {string}
   -- `ch` is one character of a key, so `codepoint` reads exactly one.
   local code = assert(utf8.codepoint(ch), "forms_of reads one character")
   local forms: mut {string} = {}
@@ -572,6 +597,11 @@ local function forms_of(ch: string, json5: boolean): {string}
     forms[#forms + 1] = ("\\u%04X"):format(code)
   end
   if json5 and code < 256 then forms[#forms + 1] = ("\\x%02x"):format(code) end
+  if lone and code == 0xfffd then
+    for _, escape in ipairs(LONE_ESCAPES) do
+      forms[#forms + 1] = escape
+    end
+  end
   return forms
 end
 
@@ -579,7 +609,7 @@ end
 --- another way, and in JSON5 also single-quoted, with `\x` escapes, or
 --- bare. A key of a large object is mostly written plain, since the
 --- draws for 70 members would dominate a run.
-local function spell(src: Fuzz.Source, key: string, json5: boolean, large: boolean): string
+local function spell(src: Fuzz.Source, key: string, json5: boolean, large: boolean, lone: boolean): string
   local plain = large and src:int(0, 3) ~= 0
   if json5 and not plain and key:match("^[%a_$][%w_$]*$") ~= nil and src:int(0, 3) == 0 then
     return key
@@ -588,8 +618,14 @@ local function spell(src: Fuzz.Source, key: string, json5: boolean, large: boole
   local varied = not plain
   local body: mut {string} = {}
   for ch in key:gmatch(utf8.charpattern) do
-    local forms = forms_of(ch, json5)
-    body[#body + 1] = varied and src:int(0, 2) == 0 and Fuzz.pick(src, forms) or forms[1] -- checked: and_ternary
+    local forms = forms_of(ch, json5, lone)
+    -- U+FFFD read with `lone_surrogates` is any of its forms, so a key that holds it is mostly spelled otherwise.
+    if lone and ch == "\xef\xbf\xbd" then
+      -- Mostly a lone escape, so two spellings of one key read as one are often two different escapes.
+      body[#body + 1] = if src:int(0, 3) ~= 0 then Fuzz.pick(src, LONE_ESCAPES) else Fuzz.pick(src, forms) end
+    else
+      body[#body + 1] = varied and src:int(0, 2) == 0 and Fuzz.pick(src, forms) or forms[1] -- checked: and_ternary
+    end
   end
   return quote .. table.concat(body) .. quote
 end
@@ -636,17 +672,18 @@ local function gen_object(src: Fuzz.Source, b: Built, depth: integer, path: stri
       local fresh = #names + 1
       if colliding and fresh <= #COLLIDING then
         key = Array.at(COLLIDING, fresh) -- `fresh <= #COLLIDING`
-      elseif fresh <= #NAMES then
-        key = Array.at(NAMES, fresh) -- `fresh <= #NAMES`
+      elseif fresh <= #(if b.lone == true then LONE_NAMES else NAMES end) then
+        key = Array.at(if b.lone == true then LONE_NAMES else NAMES end, fresh) -- `fresh` is within the list
       else
         key = "k" .. tostring(#names)
       end
       names[#names + 1] = key
     end
-    local written = spell(src, key, b.json5, large)
+    local written = spell(src, key, b.json5, large, b.lone == true)
     if b.first == nil and spelling[key] ~= nil then
       b.first = { at = b.length + 1, pointer = path .. segment(key), depth = depth,
-        spelled = written ~= spelling[key], object = shape }
+        spelled = written ~= spelling[key], object = shape,
+        lone_twice = written ~= spelling[key] and has_lone(written) and has_lone(spelling[key] or "") }
     end
     spelling[key] = spelling[key] or written
     emit(b, written)
@@ -739,6 +776,7 @@ local function gen_repeating(src: Fuzz.Source): string
   -- A strict text reads as JSON5 too, which is drawn half the time.
   local as_json5 = b.json5 or src:int(0, 1) == 0
   local null_value = src:int(0, 1) == 0
+  b.lone = src:int(0, 1) == 0
   gap(src, b, false)
   gen_object(src, b, depth, path, size, most, exact, size > 8)
   gap(src, b, false)
@@ -755,33 +793,38 @@ local function gen_repeating(src: Fuzz.Source): string
       "key twice in more than 64" end
     if first.spelled then labels[#labels + 1] = "key twice spelled otherwise" end
     if first.depth > 1 then labels[#labels + 1] = "key twice in a nested object" end
+    if first.lone_twice == true then
+      labels[#labels + 1] = "key twice as a lone surrogate"
+    end
   end
   return Fuzz.pack({ text, if b.json5 then "json5" else "" end, if as_json5 then "json5" else "" end, if null_value then "null" else "" end,
-    expected, table.concat(labels, ";") })
+    expected, table.concat(labels, ";"), if b.lone == true then "lone" else "" end })
 end
 
 local function repeating_holds(input: string): boolean, string
   local fields = Fuzz.unpack(input)
-  -- [`gen_repeating`] packs six fields.
+  -- [`gen_repeating`] packs seven fields; an input kept before `lone` holds six.
   local text, as_json5, null_value = Array.at(fields, 1), fields[3] == "json5", fields[4] == "null"
+  local lone = fields[7] == "lone"
   local expected, labels = Array.at(fields, 5), Array.at(fields, 6)
   for label in (if expected == "" then "no key twice" else labels end):gmatch("[^;]+") do
     Fuzz.label(label)
   end
-  local opts: Json.DecodeOptions = { json5 = as_json5, null_value = if null_value then Json.null else nil end }
-  local where = ("json5=%s null_value=%s"):format(tostring(as_json5), tostring(null_value))
+  local opts: Json.DecodeOptions = { json5 = as_json5, null_value = if null_value then Json.null else nil end,
+    lone_surrogates = lone }
+  local where = ("json5=%s null_value=%s lone_surrogates=%s"):format(tostring(as_json5), tostring(null_value), tostring(lone))
   local value, err = Json.decode(text, opts)
   local said = if err == nil then "" else tostring(err) end
   if said ~= expected then
     return false, where .. ": decode said \"" .. tostring(err) .. "\", expected \"" .. expected .. "\""
   end
   if expected ~= "" and value ~= nil then return false, where .. ": a refusal with a value" end
-  local ok, check_err = Json.check(text, { json5 = as_json5 })
+  local ok, check_err = Json.check(text, { json5 = as_json5, lone_surrogates = lone })
   if (ok == true) ~= (expected == "") or (if check_err == nil then "" else tostring(check_err) end) ~= expected then
     return false, where .. ": check said \"" .. tostring(check_err) .. "\""
   end
   if expected ~= "" then
-    local _, format_err = Json.format(text, { json5 = as_json5 })
+    local _, format_err = Json.format(text, { json5 = as_json5, lone_surrogates = lone })
     if tostring(format_err) ~= expected then
       return false, where .. ": format said \"" .. tostring(format_err) .. "\""
     end
@@ -809,9 +852,8 @@ end
 -- key, the empty one say, in objects of one size is found only once a
 -- draw repeats that key there: a few hundred inputs, not 64. A share
 -- well under what a run reaches fails the run.
--- TODO: a key twice under `lone_surrogates` is not drawn: it reads two
--- different lone surrogates in keys as one key, U+FFFD twice; spell
--- them in keys and expect the repeat.
+-- Under `lone_surrogates` an object's first names hold U+FFFD, which two different
+-- lone surrogate escapes spell too: one key, written two ways.
 local function fuzz_a_refusal_for_a_key_twice_is_exactly_a_key_twice(): Fuzz.Target
   return Fuzz.target({
     name = "json key twice",
@@ -821,10 +863,11 @@ local function fuzz_a_refusal_for_a_key_twice_is_exactly_a_key_twice(): Fuzz.Tar
     -- costs several times a mutated text.
     max_iters = 3000,
     requires = { "no key twice", "key twice in 8 or fewer", "key twice in 9 to 64",
-      "key twice in more than 64", "key twice spelled otherwise", "key twice in a nested object" },
+      "key twice in more than 64", "key twice spelled otherwise", "key twice in a nested object",
+      "key twice as a lone surrogate" },
     shares = { ["no key twice"] = 0.1, ["key twice in 8 or fewer"] = 0.1, ["key twice in 9 to 64"] = 0.05,
       ["key twice in more than 64"] = 0.03, ["key twice spelled otherwise"] = 0.1,
-      ["key twice in a nested object"] = 0.1 },
+      ["key twice in a nested object"] = 0.1, ["key twice as a lone surrogate"] = 0.03 },
   })
 end
 
@@ -930,6 +973,14 @@ local function next_bytes(r: Recipe, n: integer): string
   return s .. string.rep("\0", n - #s)
 end
 
+--- Whether a collection of `have` elements a recipe reads takes one more, at most `max`: a byte of its own before
+--- each element, whose low end stops, as [`Fuzz.more`] draws (near enough: a byte's 256 values are not a multiple
+--- of every range), so shrinking cuts any element, not only the last.
+local function more(r: Recipe, have: integer, max: integer): boolean
+  if have >= max then return false end
+  return next_byte(r) % (math.max(1, (max + 1) // 2) + 1) ~= 0
+end
+
 --- A new table that any key can be put in.
 local function any_table(): mut {any: any} -- declared: key_type
   return {}
@@ -938,11 +989,6 @@ end
 local CHARS <const> = { "a", "Z", "0", " ", '"', "\\", "/", "\n", "\t", "\r", "\b", "\f", "\0", "\31", "\127",
   "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80" }
 
--- TODO: a recipe's strings and tables read their count from one byte
--- first, unlike the generators here, so cutting a recipe's bytes drops
--- a middle element only by reshaping everything after it; a byte before
--- each element whose low values stop, as [`Fuzz.more`] draws, would let
--- shrinking drop any (measure "encoded" and "refused" again).
 local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any -- declared: key_type
   local op = next_byte(r) % 13
   if depth > 6 and op >= 7 then op = op % 7 end
@@ -951,10 +997,16 @@ local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any
   if op == 2 then return next_byte(r) - 128 end -- checked: any_use
   if op == 3 then return (string.unpack("<i8", next_bytes(r, 8))) end -- checked: any_use
   if op == 4 then return (string.unpack("<d", next_bytes(r, 8))) end -- checked: any_use
-  if op == 5 then return next_bytes(r, next_byte(r) % 12) end -- checked: any_use
+  if op == 5 then
+    local bytes: mut {string} = {}
+    while more(r, #bytes, 11) do
+      bytes[#bytes + 1] = string.char(next_byte(r))
+    end
+    return table.concat(bytes) -- checked: any_use
+  end
   if op == 6 then
     local parts: mut {string} = {}
-    for _ = 1, next_byte(r) % 8 do
+    while more(r, #parts, 7) do
       local char = assert(CHARS[next_byte(r) % #CHARS + 1])
       parts[#parts + 1] = char
     end
@@ -962,14 +1014,18 @@ local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any
   end
   if op == 7 then
     local t = any_table()
-    for i = 1, next_byte(r) % 5 do
-      t[i] = recipe_value(r, depth + 1, t)
+    local n = 0
+    while more(r, n, 4) do
+      n = n + 1
+      t[n] = recipe_value(r, depth + 1, t)
     end
     return t
   end
   if op == 8 then
     local t = any_table()
-    for _ = 1, next_byte(r) % 5 do
+    local n = 0
+    while more(r, n, 4) do
+      n = n + 1
       local key = recipe_value(r, 9, t)
       if key is string then t[key] = recipe_value(r, depth + 1, t) end
     end
@@ -979,7 +1035,9 @@ local function recipe_value(r: Recipe, depth: integer, parent?: {any: any}): any
   if op == 10 then
     local t: mut {Json.Value} = {}
     Json.array(t)
-    for _ = 1, next_byte(r) % 4 do
+    local n = 0
+    while more(r, n, 3) do
+      n = n + 1
       local element = recipe_value(r, depth + 1, t)
       t[#t + 1] = element -- checked: any_use
     end
