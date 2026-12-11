@@ -43,15 +43,6 @@ function doctest.entries(source: string): {generate.Entry}?, string
   return generate.entries(blocks)
 end
 
---- The fenced blocks of a doc, in document order, each with the line of its opening fence: what a tool that rewrites a
---- block in place needs, and what `extract` and `entries` read.
---- @param source string the doc's own markdown text
---- @return {markdown.Block} | nil nil on a grammar error, as `extract`
---- @return string why
-function doctest.blocks(source: string): {markdown.Block}?, string
-  return markdown.parse_blocks(source)
-end
-
 --- Where an error at line `at` of the source `extract` made stands in the doc: the doc's own line where the
 --- line is one of an example's statements, the line the example opens at where it is some other line of its
 --- function (a `sh` command, the output check), nil where it is one of the helpers every doc's source starts with.

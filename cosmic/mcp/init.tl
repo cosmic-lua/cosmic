@@ -446,11 +446,13 @@ function Mcp.image(bytes: string, mime_type: string): Mcp.Content
 end
 
 --- A sound, its bytes as they are, of the type `mime_type`: "audio/wav".
+--- @entry an MCP server's tool, which returns this kind of content
 function Mcp.audio(bytes: string, mime_type: string): Mcp.Content
   return { type = "audio", data = Codec.base64(bytes), mimeType = mime_type }
 end
 
 --- A link to the resource `resource`, for the client to read or not.
+--- @entry an MCP server's tool, which returns this kind of content
 function Mcp.link(resource: Mcp.Resource): Mcp.Content
   return { type = "resource_link", uri = resource.uri, name = resource.name, title = resource.title,
     description = resource.description, mimeType = resource.mimeType, size = resource.size,
@@ -458,6 +460,7 @@ function Mcp.link(resource: Mcp.Resource): Mcp.Content
 end
 
 --- A resource's contents, embedded in a result.
+--- @entry an MCP server's tool, which returns this kind of content
 function Mcp.embedded(contents: Mcp.ResourceContents): Mcp.Content
   return { type = "resource", resource = contents }
 end

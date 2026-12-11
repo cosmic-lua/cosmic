@@ -101,6 +101,67 @@ local function test_a_type_the_api_names_but_does_not_export_is_refused(dir: str
   assert(#found == 0, table.concat(found, "\n"))
 end
 
+--- An exported function no code uses is refused, naming it and its line; one another module or a test calls, and one whose doc has a line saying who calls it from outside the typed code (`@entry`), pass. A mention of
+--- the tag mid-sentence names no caller.
+local function test_an_export_used_nowhere_is_refused_unless_its_doc_names_its_caller(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/parts.tl"] = source(
+      "local record parts",
+      "end",
+      "",
+      "--- Called by cosmic/whole.tl.",
+      "function parts.used(): integer return 1 end",
+      "",
+      "--- Called by nobody.",
+      "function parts.dead(): integer return 2 end",
+      "",
+      "--- Called from a snippet.",
+      "--- @entry a snippet calls it by name",
+      "function parts.entry(): integer return 3 end",
+      "",
+      "--- @entry emitted code calls it",
+      "function parts.first(): integer return 4 end",
+      "",
+      "--- Says @entry mid-sentence, which names no caller.",
+      "function parts.mention(): integer return 5 end",
+
+      "",
+      "--- Called by a test.",
+      "function parts.tested(): integer return 7 end",
+      "",
+      "return parts"),
+    ["cosmic/parts_test.tl"] = source(
+      "local parts = require(\"cosmic.parts\")",
+      "",
+      "local function test_tested()",
+      "  assert(parts.tested() == 7)",
+      "end"),
+    ["cosmic/whole.tl"] = source(
+      "local parts = require(\"cosmic.parts\")",
+      "",
+      "local record whole",
+      "end",
+      "",
+      "--- Calls a part.",
+      "function whole.go(): integer return parts.used() end",
+      "",
+      "return whole"),
+  })
+  local found = tree_docs.unused_exports(db)
+  local text = table.concat(found, "\n")
+  local dead, go, mention = false, false, false
+  for _, line in ipairs(found) do
+    dead = dead or line:find("^cosmic/parts%.tl:8: parts%.dead is exported and used nowhere: delete it") ~= nil
+    go = go or line:find("^cosmic/whole%.tl:7: whole%.go ") ~= nil
+    for _, kept in ipairs({ "parts.used", "parts.entry", "parts.first", "parts.tested" }) do
+      assert(line:find(kept, 1, true) == nil, kept .. " is refused:\n" .. text)
+    end
+    mention = mention or line:find("parts.mention is exported", 1, true) ~= nil
+  end
+  -- whole.go is used by nothing either: no `@entry` names who calls it.
+  assert(dead and go and mention and #found == 3, text)
+end
+
 --- A Teal module of `cosmic/internal/` has rows in the projection but is
 --- not in the public documentation set, as no raw table is.
 local function test_an_internal_module_is_absent_from_the_public_docs(dir: string)

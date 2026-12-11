@@ -273,6 +273,7 @@ end
 --- @param render function The template, lowered
 --- @param data T The value the template reads
 --- @return Template.Filled The text
+--- @entry the call a lowered template becomes
 function Template.fill<T>(render: function(d: T): string, data: T): Template.Filled
   return { text = render(data) }
 end

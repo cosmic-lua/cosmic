@@ -3,7 +3,8 @@
 --- module, no two doc anchors sharing a name, every
 --- reader of the compiler's identity named, every familiar command
 --- finding what stands in for it, every docs query a compile advertises
---- resolved, every quieted method one a module declares, every member
+--- resolved, every exported function used somewhere or naming its
+--- caller (`@entry`), every quieted method one a module declares, every member
 --- kept to a few files used by those alone, every
 --- declaration's requires declared, every requirement a test module
 --- declares promised by a CI leg, every verb's spec listed and
@@ -145,6 +146,9 @@ local checks: {Check} = {
   { name = "docs queries", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.queries(on)
   end },
+  { name = "unused exports", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_docs.unused_exports(on)
+  end },
   { name = "declarations", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.declarations(on)
   end },
@@ -158,7 +162,7 @@ local checks: {Check} = {
 
 --- The names of [`checks`] in the order their lines are printed, whichever process ran each.
 local printed <const>: {string} = { "text readers", "image_hash readers", "unnamed types", "doc anchors",
-  "compiler readers", "build directory", "stand-ins", "docs queries", "quieted", "restricted", "declarations",
+  "compiler readers", "build directory", "stand-ins", "docs queries", "unused exports", "quieted", "restricted", "declarations",
   "rendered docs", "doc references", "public docs", "plurals" }
 
 --- What one copy of [`run`]'s fan holds beyond the process it was forked from, as [`fanout.copies`] counts it: its own

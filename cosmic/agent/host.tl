@@ -361,6 +361,7 @@ end
 --- and server, each word of the query matched as a stem or a word's start: a word in none is let go. A server that
 --- cannot list its tools is passed over and named in `skipped`; the search fails where none could, or none is
 --- configured. Each server it searches is started, as [`Host.tools`] starts it. Raises where it fails, as "host: search: ...".
+--- @entry an agent's snippet calls it by name
 function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
   local words: mut {string} = {}
   -- What is no space and no ASCII punctuation is a word's, so a letter beyond ASCII stays one.
@@ -425,6 +426,7 @@ end
 --- The Teal of the one function of `require("mcp." .. server)` that calls the tool `tool`, named as the server lists
 --- it or as the module does, with the records it takes and returns, as [`Host.declaration`] shows the whole module.
 --- A plain string, to print: where there is none, it says why.
+--- @entry an agent's snippet calls it by name
 function Host.describe(server: string, tool: string): string
   local tools, why = tools_of(server)
   if tools == nil then return "host: describe: " .. tostring(why) end
@@ -438,6 +440,7 @@ end
 --- than 0 still gives a result, `ok` false; a call fails for a command that could not start, or for a timeout
 --- outside 1 to [`Poll.MOST_SECONDS`], about 24 days, which raise as "host: bash: ...". A command still running when the snippet ends ends with its
 --- worker. It runs only where the session has commands (--commands).
+--- @entry an agent's snippet calls it by name
 function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local seconds = if options ~= nil then options.timeout else nil end
   local bad = Poll.timeout_why(seconds)
@@ -622,6 +625,7 @@ end
 --- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
 --- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
 --- nothing refers to it; raises where the tree does not build. `uses` builds the tree first where no build has.
+--- @entry an agent's snippet calls it by name
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   if symbol:sub(1, 1) == "-" then
     error("host: uses: " .. symbol .. " is no symbol nor file: name one", 2)
@@ -653,6 +657,7 @@ end
 --- left out, as `cosmic uses --unused` finds them (a `main` left out too): what could be local or dropped, as
 --- `Module.name` (`Text.center`),
 --- in file and line order; raises where the tree does not build.
+--- @entry an agent's snippet calls it by name
 function Host.unused(paths?: {string}): mut {string}
   local ran, found = cosmic_json("uses", "--unused", paths)
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
@@ -668,6 +673,7 @@ end
 --- `Invoice.Line.name`), to `new`, a bare name (`render`), as `cosmic fix --rename old=new` does: at its declaration, at
 --- each place `uses` finds, and at each table key or write the checker refuses by the old name; then it lays out and
 --- builds the tree. A line it could not tell apart is told in `output` and left. `ok` where the tree builds after.
+--- @entry an agent's snippet calls it by name
 function Host.rename(old: string, new: string): Host.Ran
   return cosmic_ran("fix", { "--rename", old .. "=" .. new })
 end
@@ -712,6 +718,7 @@ end
 --- `git add` does; a directory is refused (name its files), and so is a file whose attributes ask for a conversion
 --- cosmic does not run (an LFS pattern, ident, a line-ending conversion of a file with a carriage return).
 --- Raises where it refuses, and then stages nothing.
+--- @entry an agent's snippet calls it by name
 function Host.git_add(paths: {string})
   local _, why = Host.call("git.add", { paths = Json.array(paths) })
   if why ~= nil then raise("git_add", why) end
@@ -720,6 +727,7 @@ end
 --- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, as the identity of the
 --- repository's config (`user.name`, `user.email`); returns the new commit's oid. Raises where nothing is
 --- staged or there is no identity.
+--- @entry an agent's snippet calls it by name
 function Host.git_commit(message: string): string
   local oid, why = Host.call("git.commit", { message = message })
   if not (oid is string) then
@@ -731,6 +739,7 @@ end
 --- Pushes HEAD to the branch `branch` of the origin on GitHub, which starts with the agent's branch prefix
 --- (`agent/`): a new branch, or one this session pushed, moved forward, never forced. Raises where it refuses, or
 --- where no GitHub credential is set.
+--- @entry an agent's snippet calls it by name
 function Host.git_push(branch: string): Host.Pushed
   local got, why = Host.call("git.push", { branch = branch })
   local fields, _ = Json.to_object(got)
@@ -743,6 +752,7 @@ end
 
 --- Opens the pull request `pull` on the origin on GitHub, a draft unless `draft` is false. Raises where it refuses,
 --- or where no GitHub credential is set.
+--- @entry an agent's snippet calls it by name
 function Host.github_pr(pull: Host.NewPull): Host.Pull
   local args: mut {string: Json.Value} = { branch = pull.branch, title = pull.title }
   if pull.body ~= nil then args["body"] = pull.body end
@@ -760,6 +770,7 @@ end
 --- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as
 --- `cosmic test` runs them, in the snippet's sandbox: what it printed, and `ok` where every test passed. It runs
 --- with commands or without, as only cosmic itself may run.
+--- @entry an agent's snippet calls it by name
 function Host.test(paths?: {string}): Host.Ran
   local ran = cosmic_ran("test", paths or {})
   return ran
@@ -787,6 +798,7 @@ end
 
 --- The Teal of `require("mcp." .. server)`: the records and functions a snippet calls the server's tools by
 --- ([`cosmic.agent.mcp_module`]). A plain string, to print: where there is none, it says why.
+--- @entry an agent's snippet calls it by name
 function Host.declaration(server: string): string
   local tools, why = tools_of(server)
   if tools == nil then return "host: declaration: " .. tostring(why) end
@@ -807,6 +819,7 @@ local OUTPUT_PART <const> = 64 * 1024
 --- the tool's call gave, but for a run output past 64KB, of which its first 16KB and last 48KB are kept; bytes that
 --- are not UTF-8 come back replaced. It reads any session's outputs, as Host.history does: a forked session's notes
 --- name the outputs of the session it was copied from. Raises where it fails, as "host: output: ...".
+--- @entry an agent's snippet calls it by name
 function Host.output(id: integer): string
   local function rows_of(query: string): {Host.Row}
     local rows, why = objects("history", { query = query })
@@ -834,6 +847,7 @@ end
 --- What the agent's tool `name` returns for `input`, as the model would call it: its text. Only a tool code may call
 --- is called (`callers` "code" or "both", cosmic.agent.tools), under the agent's `before` and `after` as a call by
 --- code. Raises where the call is refused or the tool's result is an error, as "host: use: ...".
+--- @entry an agent's snippet calls it by name
 function Host.use(name: string, input?: {string: Json.Value}): string
   local none: {string: Json.Value} = {}
   local answer = Host.call("use", { name = name, input = input or none })!
@@ -870,6 +884,7 @@ end
 --- there is no data. Text that is no literal is replied as it is where it has no `{{`, and raises where it has one.
 --- A snippet that raises gives no answer, and the last answer given is the one. Raises where it fails. (The agent's
 --- call for it is named `answer`.)
+--- @entry an agent's snippet calls it by name
 function Host.reply(text: Template.Source, data?: any)
   local _, why = Host.call("answer", { text = Template.text(text, data) })
   if why ~= nil then error(tostring(why), 2) end

@@ -147,8 +147,9 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
 end
 
 --- The exported functions of `db`'s own modules that no code outside their file uses, a test's left out: a module
---- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere, and no `main`,
---- which the launcher calls.
+--- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere, no `main`,
+--- which the launcher calls, and none whose doc has a line `@entry <who calls it>`: a function called from outside the
+--- tree's typed code (by name from an agent's snippet, from code the build emits, or from Lua that loads it).
 function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
   if public then return {}, "" end
   local rows, trouble = db:rows(
@@ -157,6 +158,7 @@ function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
       "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND " ..
       "u.from_module GLOB '*_test') " ..
       "FROM docs d WHERE d.exported = 1 AND d.kind = 'function' AND d.symbol <> 'main' " ..
+      "AND d.text NOT GLOB '@entry ?*' AND d.text NOT GLOB ('*' || char(10) || '@entry ?*') " ..
       "AND d.module NOT GLOB '*_test' AND NOT EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND " ..
       "u.symbol = d.symbol AND u.from_file <> d.file AND u.from_module NOT GLOB '*_test') " ..
       "ORDER BY d.file, d.line", {})
