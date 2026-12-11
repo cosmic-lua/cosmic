@@ -214,11 +214,8 @@ promises lean on come first:
     bytecode) in every executable a program is built into. Revisit if a
     standalone script needs it; `cosmic script.tl`, which builds the tree
     around the script, resolves it as any module.
-  - a record that implements an interface (`record R is Base`) is refused:
-    the checker keeps the inherited fields in the interface, and reading them
-    is a few lines once a record needs it. A record that holds itself is
-    refused too, since a [`Shape.Spec`] is finite; `Shape.lazy` (below) is its
-    other half.
+  - a record that holds itself is refused, since a [`Shape.Spec`] is finite;
+    `Shape.lazy` (below) is its other half.
   - an enum's values are in byte order, not the order they are declared in:
     the checker keeps an enum as a set. A message that lists them reads
     differently from a hand-written `one_of` in another order.

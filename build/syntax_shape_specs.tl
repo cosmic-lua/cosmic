@@ -127,15 +127,18 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
   local body = decl.body
   if body == nil then return nil, path .. ": a declaration the checker did not resolve" end
   if body.array ~= nil then return nil, path .. ": a record that is also an array has no shape" end
-  -- TODO: read the fields a record inherits (`supers`, expanded by the checker) and drop this refusal, once a caller
-  -- gives a record that implements an interface a shape; the tree has none.
-  if #body.supers > 0 then
-    return nil, path .. ": a record that implements an interface has no shape; its inherited fields are not read"
+  -- A record has the fields it declares and the ones it has from the interfaces it lists and leaves out.
+  local fields: mut {Types.Field} = {}
+  for _, field in ipairs(body.fields) do
+    fields[#fields + 1] = field
+  end
+  for _, field in ipairs(Declarations.inherited(g.store, g.judge, decl)) do
+    fields[#fields + 1] = field
   end
   if g.holding[decl] == true then
     return nil, path .. ": a record that holds itself has no finite shape"
   end
-  if #body.fields > MOST_FIELDS then
+  if #fields > MOST_FIELDS then
     return nil, ("%s: a record with more fields than the %d allowed has no check: the function that checks it would name more " ..
       "locals than Lua allows; split the record"):format(path, MOST_FIELDS)
   end
@@ -145,10 +148,6 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
       "in the calling module or in a module it requires at its top level"
   end
   g.holding[decl] = true
-  local fields: mut {Types.Field} = {}
-  for _, field in ipairs(body.fields) do
-    fields[#fields + 1] = field
-  end
   table.sort(fields, function(x: Types.Field, y: Types.Field): boolean return x.name < y.name end)
   local S = g.shape
   local own = "sh_s" .. tostring(fresh(g))
