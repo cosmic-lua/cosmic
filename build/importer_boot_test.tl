@@ -147,7 +147,7 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
       "SELECT count(*) FROM docs WHERE symbol = 'Planted'"))
     work.close(again)
     -- `meta` keys `analyzer` once, and `count(*)` gives one row.
-    return before, after, (Array.at(recorded, 1):as_text(1) or ""), Array.at(planted, 1):integer(1) == 1, parses.parsed
+    return before, after, (assert(Array.at(recorded, 1):as_text(1), "the analyzer row is NULL")), Array.at(planted, 1):integer(1) == 1, parses.parsed
   end
   -- The first boot after the suite's own binary derived: that binary's
   -- rows go, and the boot names its own as the tool does.

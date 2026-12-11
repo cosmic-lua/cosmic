@@ -862,7 +862,12 @@ end
 
 --- The text of the first column of the one row `sql` finds in `db`.
 local function scalar(db: Sqlite.Handle, sql: string): string
-  return support.nth(assert(db:rows(sql)), 1):as_text(1) or ""
+  return (assert(support.nth(assert(db:rows(sql)), 1):as_text(1), sql .. " is NULL"))
+end
+
+--- The integer of the first column of the one row `sql` finds in `db`: a count or a truth.
+local function integer_of(db: Sqlite.Handle, sql: string): integer
+  return support.nth(assert(db:rows(sql)), 1):integer(1)
 end
 
 --- The `column` a projection at `out` ships for `path`.
@@ -892,8 +897,8 @@ local function test_static_files_are_compressed_once_per_content(tmp: string)
   local handle = assert(work.open(tmp .. "/p"))
 
   write_again(handle, tmp .. "/cold.db")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed") == "5", "a cold write keeps every file")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed WHERE gzip IS NULL AND zstd IS NULL") == "3",
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed") == 5, "a cold write keeps every file")
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed WHERE gzip IS NULL AND zstd IS NULL") == 3,
     "a file not worth compressing is kept as NULLs")
 
   assert(handle.db:exec("UPDATE compressed SET gzip = x'6d61726b', zstd = x'7a6d61726b' WHERE gzip IS NOT NULL"))
@@ -907,23 +912,23 @@ local function test_static_files_are_compressed_once_per_content(tmp: string)
   write_again(handle, tmp .. "/edit.db")
   assert(shipped_gzip(tmp .. "/edit.db", "css/app.css") == "mark", "an edit compressed an unchanged file")
   assert(shipped_gzip(tmp .. "/edit.db", "other.css") ~= "mark", "an edited file came from the cache")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed") == "5", "the edited file's old row stayed")
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed") == 5, "the edited file's old row stayed")
 
   assert(handle.db:exec("UPDATE compressed SET rules = 'older rules', gzip = x'6d61726b' WHERE gzip IS NOT NULL"))
   write_again(handle, tmp .. "/rules.db")
   assert(shipped_gzip(tmp .. "/rules.db", "css/app.css") ~= "mark", "rows of other rules were served")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed WHERE rules = 'older rules'") == "0",
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed WHERE rules = 'older rules'") == 0,
     "the old rules' rows stayed")
 
   assert(handle.db:exec("UPDATE compressed SET core = 'another core', gzip = x'6d61726b' WHERE gzip IS NOT NULL"))
   write_again(handle, tmp .. "/core.db")
   assert(shipped_gzip(tmp .. "/core.db", "css/app.css") ~= "mark", "another core's rows were served")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed WHERE core = 'another core'") == "0",
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed WHERE core = 'another core'") == 0,
     "another core's rows stayed")
 
   assert(Fs.remove(tmp .. "/p/static/other.css"))
   write_again(handle, tmp .. "/gone.db")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed WHERE path = 'static/other.css'") == "0",
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed WHERE path = 'static/other.css'") == 0,
     "a row no file uses was kept")
   assert(work.close(handle))
 
@@ -945,14 +950,14 @@ local function test_a_warm_write_keeps_null_variants_null(tmp: string)
   write_projection(tmp .. "/cold", tmp .. "/cold.db")
   local handle = assert(work.open(tmp .. "/warm"))
   write_again(handle, tmp .. "/first.db")
-  assert(scalar(handle.db, "SELECT count(*) FROM compressed WHERE path = 'static/logo.png' AND gzip IS NULL AND zstd IS NULL") == "1",
+  assert(integer_of(handle.db, "SELECT count(*) FROM compressed WHERE path = 'static/logo.png' AND gzip IS NULL AND zstd IS NULL") == 1,
     "the cache holds no NULL row for the image")
   write_again(handle, tmp .. "/warm.db")
   assert(work.close(handle))
   local db = assert(Sqlite.open(tmp .. "/warm.db"))
-  assert(scalar(db, "SELECT gzip IS NULL AND zstd IS NULL FROM payload WHERE path = 'logo.png'") == "1",
+  assert(integer_of(db, "SELECT gzip IS NULL AND zstd IS NULL FROM payload WHERE path = 'logo.png'") == 1,
     "a warm write shipped empty variants")
-  assert(scalar(db, "SELECT count(*) FROM payload WHERE gzip = '' OR zstd = ''") == "0", "a warm write shipped empty variants")
+  assert(integer_of(db, "SELECT count(*) FROM payload WHERE gzip = '' OR zstd = ''") == 0, "a warm write shipped empty variants")
   assert(db:close())
   assert(assert(Fs.read(tmp .. "/warm.db")) == assert(Fs.read(tmp .. "/cold.db")), "a warm write differs from a cold one")
 end

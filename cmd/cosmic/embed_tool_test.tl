@@ -368,7 +368,7 @@ local function test_the_carried_database_holds_the_documentation_of_the_public_m
   local function listed(sql: string): string
     local out: mut {string} = {}
     for _, row in ipairs(rows_of(path, sql)) do
-      out[#out + 1] = (row:as_text(1) or "")
+      out[#out + 1] = assert(row:as_text(1), sql .. ": a cell is NULL")
     end
     return table.concat(out, " ")
   end
@@ -473,7 +473,7 @@ local function test_each_program_carries_only_what_its_main_requires(tmp: string
   local function listed(sql: string): string
     local out: mut {string} = {}
     for _, row in ipairs(rows_of(path, sql)) do
-      out[#out + 1] = (row:as_text(1) or "")
+      out[#out + 1] = assert(row:as_text(1), sql .. ": a cell is NULL")
     end
     return table.concat(out, " ")
   end
