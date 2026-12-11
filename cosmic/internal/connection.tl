@@ -320,13 +320,14 @@ local class SocketConn is Duplex
 
   --- Where the peer is: its numeric TCP address, as the kernel names it
   --- (an IPv4 client of a dual-stack listener may be an IPv4-mapped
-  --- IPv6 one). Nil and why where it has none to give: a unix
-  --- connection (EAFNOSUPPORT), a peer that has reset the connection
-  --- (ENOTCONN on Linux, EINVAL on macOS), or a connection already
-  --- closed.
-  -- TODO: return a unix connection's peer too, once core/socket.c's
-  -- `peer` does (its Address needs a path, which an unbound client
-  -- has none of).
+  --- IPv6 one), or over a unix socket a "unix" address. A client's
+  --- peer there is its listener's socket file; an accepted
+  --- connection's peer is a client bound nowhere, whose `path` is
+  --- empty, which is no address to connect to; a socket file whose
+  --- path is too long to bind whole is named by its own name alone.
+  --- It is no proof of who the peer is. Nil and why where it has none
+  --- to give: a peer that has reset the connection (ENOTCONN on Linux,
+  --- EINVAL on macOS), or a connection already closed.
   function peer(self): raw_socket.Address?, string
     if not self.open then return nil, "net: the connection is closed" end
     local address, why = raw.peer(self.fd)
@@ -392,17 +393,16 @@ local class SocketConn is Duplex
   --- IPv4 address as an IPv4-mapped IPv6 one). A client's is the
   --- address and port it reaches the peer from. An accepted
   --- connection's is the address the connection came to, one of the
-  --- host's own where its listener names the wildcard. Nil and why
-  --- where it has none to give: a unix connection, or a connection
-  --- already closed.
-  -- TODO: return a unix connection's own address too, once an Address
-  -- can say a unix socket bound nowhere, as a client's is: the core
-  -- gives one, with a path that is empty.
+  --- host's own where its listener names the wildcard. Over a unix
+  --- socket it is a "unix" address: an accepted connection's names
+  --- its listener's socket file, and a client's, bound nowhere, has a
+  --- `path` that is empty; a socket file whose path is too long to
+  --- bind whole is named by its own name alone. Nil and why where it has
+  --- none to give: a connection already closed.
   function address(self): raw_socket.Address?, string
     if not self.open then return nil, "net: the connection is closed" end
     local address, why = raw.bound(self.fd)
     if address == nil then return nil, why end
-    if address.kind ~= "tcp" then return nil, "net: a unix connection has no TCP address" end
     return address, ""
   end
 

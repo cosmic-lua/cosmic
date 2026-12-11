@@ -790,9 +790,9 @@ static int tcp_pushed (lua_State *L, const struct sockaddr_storage *address,
 }
 
 /* Pushes the address `length` bytes of `address` hold, as getsockname
- * or getpeername returned them: 1. Any but a TCP one is a unix one: one
- * bound nowhere may have no path, and no family either, and a path's
- * length may count its NUL. */
+ * or getpeername returned them: 1, or 3 for a family that is neither
+ * TCP nor unix. A unix one bound nowhere may have no path, and no
+ * family either, and a path's length may count its NUL. */
 static int address_pushed (lua_State *L, const struct sockaddr_storage *address,
                            socklen_t length) {
   if (address->ss_family == AF_INET || address->ss_family == AF_INET6) {
@@ -800,6 +800,9 @@ static int address_pushed (lua_State *L, const struct sockaddr_storage *address,
   }
   const struct sockaddr_un *unix_address = (const struct sockaddr_un *)address;
   size_t offset = offsetof(struct sockaddr_un, sun_path);
+  if (address->ss_family != AF_UNIX && !(address->ss_family == 0 && length <= offset)) {
+    return cosmic_fail(L, EAFNOSUPPORT);
+  }
   size_t size = 0;
   if (length > offset) {
     size_t most = (size_t)length - offset;
@@ -839,7 +842,7 @@ COSMIC_SYSCALL(peer, 1) {
   socklen_t length = sizeof address;
   memset(&address, 0, sizeof address);
   if (getpeername(fd, (struct sockaddr *)&address, &length) != 0) return cosmic_fail(L, errno);
-  return tcp_pushed(L, &address, "tcp");
+  return address_pushed(L, &address, length);
 }
 
 /* Linux says a peer's end (FIN) as POLLRDHUP, and POLLHUP once both

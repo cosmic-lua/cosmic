@@ -379,17 +379,21 @@ local function test_a_closed_connection_has_no_peer()
   assert(address == nil and why == "net: the connection is closed", why)
 end
 
---- A unix connection has no TCP address to give: it returns nil and
---- why, rather than a made-up address.
-local function test_a_unix_connection_has_no_peer_address(tmp: string)
+--- A unix connection's peer is a "unix" address: a client's is its
+--- listener's socket file, and an accepted connection's is the client,
+--- bound nowhere, with an empty path.
+local function test_a_unix_connection_names_its_peer(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local server <close> = assert(Net.listen(Net.unix(tmp .. "/p.sock")))
   local client <close> = assert(Net.connect(server.address))
   local accepted <close> = assert(server:accept())
-  local address, why = accepted:peer()
-  assert(address == nil and why ~= "" and why ~= nil) -- checked: compare_disjoint
-  local other, other_why = client:peer()
-  assert(other == nil and other_why ~= "")
+  local client_sees = assert(client:peer())
+  local path = assert(client_sees.path)
+  -- A long path is bound from its directory, so the kernel may name the
+  -- file alone.
+  assert(client_sees.kind == "unix" and path:sub(-#"p.sock") == "p.sock", path)
+  local server_sees = assert(accepted:peer())
+  assert(server_sees.kind == "unix" and server_sees.path == "", server_sees.path)
 end
 
 --- Each end of a TCP connection names its own address: a client the
@@ -414,17 +418,19 @@ local function test_a_closed_connection_has_no_own_address()
   assert(address == nil and why == "net: the connection is closed", why)
 end
 
---- A unix connection has no TCP address to give, at either end: it
---- returns nil and why, rather than a made-up address.
-local function test_a_unix_connection_has_no_own_address(tmp: string)
+--- Each end of a unix connection names its own "unix" address: an
+--- accepted connection its listener's socket file, and a client, bound
+--- nowhere, an empty path.
+local function test_a_unix_connection_names_its_own_address(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local server <close> = assert(Net.listen(Net.unix(tmp .. "/b.sock")))
   local client <close> = assert(Net.connect(server.address))
   local accepted <close> = assert(server:accept())
-  for _, conn in ipairs({ client, accepted }) do
-    local address, why = conn:address()
-    assert(address == nil and why == "net: a unix connection has no TCP address", why)
-  end
+  local client_is = assert(client:address())
+  assert(client_is.kind == "unix" and client_is.path == "", client_is.path)
+  local accepted_is = assert(accepted:address())
+  local path = assert(accepted_is.path)
+  assert(accepted_is.kind == "unix" and path:sub(-#"b.sock") == "b.sock", path)
 end
 
 --- A `max_bytes` below 1 and a `how` of none of the three raise, at the line
