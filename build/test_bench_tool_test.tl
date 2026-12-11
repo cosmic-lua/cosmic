@@ -2,10 +2,14 @@
 --- `cosmic test --bench` times it and prints its line, or its JSON object with `--json`. Each run here is
 --- unsandboxed (COSMIC_TEST_SANDBOX=0), so it means the same on every host.
 
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Json = require("cosmic.json")
 local results = require("build.results")
+local sys = require("cosmic.sys")
 local TestSandboxFixture = require("build.test_sandbox_fixture")
 local Test = require("cosmic.test")
 -- Required, so the fake's main is of each test's closure.
@@ -203,4 +207,155 @@ end
     "tally_test.tl" })
   assert(code == 0, out)
   assert(out:find("tally_test.tl:bench_sum ", 1, true), out)
+end
+
+--- The directories of `dir` a compare keeps its copies in.
+local function copies(dir: string): {string}
+  local out: mut {string} = {}
+  for _, name in ipairs(assert(Fs.list(dir))) do
+    if name:sub(1, 15) == "cosmic-against-" then out[#out + 1] = name end
+  end
+  return out
+end
+
+--- A checkout of cosmic at `tmp`/old whose bin/cosmic is the old cosmic of [`old_cosmic`].
+local function old_checkout(tmp: string): string
+  local checkout = tmp .. "/old"
+  assert(Fs.mkdirs(checkout .. "/bin"))
+  assert(Fake.place(assert(Fake.build(tmp .. "/fake", "build.test_against_fake")), checkout .. "/bin/cosmic"))
+  return checkout
+end
+
+-- A checkout is run in its place with its own bin/cosmic, and so is the new side in this one: nothing is copied,
+-- and each bench is named as the checkout names it.
+local function test_against_a_checkout_runs_each_side_in_its_own_checkout(tmp: string)
+  local root = project(tmp)
+  local checkout = old_checkout(tmp)
+  assert(Fs.write(checkout .. "/tally_test.tl", assert(Fs.read(root .. "/tally_test.tl"))))
+  local own_tmp = tmp .. "/t"
+  assert(Fs.mkdirs(own_tmp))
+  local ran = TestSandboxFixture.unsandboxed(root, { TMPDIR = own_tmp, TEST_AGAINST_FAKE_CWD = tmp .. "/cwd" },
+    { "--bench", "--json", "--against", checkout, "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  local out, code = ran.text, ran.code
+  assert(code == 0, out)
+  local cwd = Fs.read(tmp .. "/cwd") or "(none)"
+  assert(cwd:match("/old%s*$") ~= nil, cwd .. "\n" .. out)
+  assert(#copies(own_tmp) == 0, out)
+  local value = assert(Json.decode_object((assert(out:match('({"[^\n]*})'), out))))
+  assert(value["name"] == "tally_test.tl:bench_sum" and value["verdict"] == "faster", out)
+  local binary = Json.string_of(Json.object_of(value["old"])!["binary"])!
+  assert(binary:sub(-15) == "/old/bin/cosmic", out)
+  local old, new = kept(out, "old"), kept(out, "new")
+  assert(#old == 6 and #new == 6 and old[1]!.ns_per_op == 1e9 and new[1]!.bench == "tally_test.tl:bench_sum", out)
+  local empty = tmp .. "/empty"
+  assert(Fs.mkdirs(empty))
+  out, code = run(root, { "--bench", "--against", empty })
+  assert(code == 2, out)
+  assert(out:find("/empty is a directory but no checkout of cosmic: it has no bin/cosmic", 1, true), out)
+  out, code = run(root, { "--bench", "--against", checkout, "plain_test.tl" })
+  assert(code == 2, out)
+  assert(out:find("plain_test.tl is not in the old side", 1, true), out)
+  out, code = run(root, { "--bench", "--against", checkout, "--binary", checkout .. "/bin/cosmic" })
+  assert(code == 2, out)
+  assert(out:find("against a commit or a checkout the new side is this checkout's own tool", 1, true), out)
+end
+
+local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
+
+-- A commit of the checkout's repository is written into the build directory and run there as a checkout; a second
+-- compare against the same commit writes nothing.
+local function test_against_a_commit_runs_it_written_into_the_build_directory(tmp: string)
+  local root = project(tmp)
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  local checkout = old_checkout(tmp)
+  assert(Fs.mkdirs(root .. "/bin"))
+  assert(Fs.write(root .. "/bin/cosmic", assert(Fs.read(checkout .. "/bin/cosmic")), 0x1ed))
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "bin/cosmic", "tally_test.tl" }))
+  local oid = assert(repo:commit({ message = "old", author = WHO, committer = WHO }))
+  -- The new side is this checkout as it is now, without the old cosmic.
+  assert(Fs.remove(root .. "/bin/cosmic"))
+  local out, code = run(root, { "--bench", "--against", "main", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  assert(out:find("writing " .. oid .. " into ", 1, true), out)
+  local line = assert(out:match("\n(tally_test%.tl:bench_sum [^\n]*)"), out)
+  assert(line:sub(-6) == "faster", line)
+  local path = assert(out:match("kept round bench%-%d+ in ([^\n]+)"), out)
+  local dir = Fs.dirname(path)
+  assert(Fs.read(dir .. "/against.commit")! == oid .. "\n", out)
+  assert(Fs.read(dir .. "/against/tally_test.tl")! == Fs.read(root .. "/tally_test.tl")!, out)
+  out, code = run(root, { "--bench", "--against", "main", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  assert(not out:find("writing ", 1, true), out)
+  -- Another commit is written over the first.
+  assert(Fs.write(root .. "/tally_test.tl", assert(Fs.read(root .. "/tally_test.tl")) .. "\n-- changed\n"))
+  assert(repo:add({ "tally_test.tl" }))
+  local second = assert(repo:commit({ message = "second", author = WHO, committer = WHO }))
+  out, code = run(root, { "--bench", "--against", "main", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  assert(out:find("writing " .. second .. " into ", 1, true), out)
+  assert(Fs.read(dir .. "/against.commit")! == second .. "\n", out)
+  assert(Fs.read(dir .. "/against/tally_test.tl")!:find("-- changed", 1, true), out)
+  out, code = run(root, { "--bench", "--against", "nosuch" })
+  assert(code == 2, out)
+  assert(out:find("--against nosuch is not on PATH", 1, true) and out:find("as a commit, it names no commit", 1, true), out)
+  -- A commit with no bin/cosmic is no checkout of cosmic.
+  assert(repo:add({ "plain_test.tl" }))
+  local plain = assert(repo:commit({ message = "plain", author = WHO, committer = WHO }))
+  assert(Fs.mkdirs(root .. "/bin"))
+  assert(Fs.write(root .. "/bin/cosmic", "#!/bin/sh\n", 0x1a4))
+  assert(repo:add({ "bin/cosmic" }))
+  local bare = assert(repo:commit({ message = "not runnable", author = WHO, committer = WHO }))
+  out, code = run(root, { "--bench", "--against", bare })
+  assert(code == 2, out)
+  assert(out:find(bare .. " is no checkout of cosmic: it has no bin/cosmic to run", 1, true), out)
+  out, code = run(root, { "--bench", "--against", plain, "--binary", root .. "/bin/cosmic" })
+  assert(code == 2, out)
+end
+
+--- Starts `--against old` on `root` with the old side held asleep, waits for it, ends the compare by SIGTERM and
+--- checks it ended the held child, removed its copies, and died of the signal.
+local function ended_by_a_signal(tmp: string, root: string, old: string)
+  local own_tmp = tmp .. "/t"
+  assert(Fs.mkdirs(own_tmp))
+  local held = tmp .. "/held"
+  local env = Test.environment()
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  env["COSMIC_SANDBOX"] = nil
+  env["TMPDIR"] = own_tmp
+  env["TEST_AGAINST_FAKE_HOLD"] = held
+  local started = Test.cosmic({ "test", "--bench", "--against", old, "--rounds", "6", "--target-ms", "1",
+    "tally_test.tl" }, { cwd = root, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local h <close> = assert(Child.start(started.argv, started.options))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(50)
+  local pid: integer? = nil
+  while pid == nil do
+    assert(Clock.monotonic_ns() < deadline, "the old side never started")
+    local text, _ = Fs.read(held)
+    pid = math.tointeger(tonumber(text or ""))
+    if pid == nil then assert(Clock.sleep(Clock.ms(10))) end
+  end
+  assert(h:stop(sys.SIGTERM))
+  local result = assert(h:wait())
+  assert(result.signal == sys.SIGTERM, (result.stdout or "") .. (result.stderr or ""))
+  local alive, _ = sys.kill(pid!, 0)
+  assert(not alive, "the held old side, pid " .. tostring(pid) .. ", outlived the compare")
+  local left = copies(own_tmp)
+  assert(#left == 0, table.concat(left, ", "))
+end
+
+-- A SIGTERM while a child runs ends it, removes the copies and ends the compare by the signal.
+local function test_against_ended_by_a_signal_removes_its_copies(tmp: string)
+  ended_by_a_signal(tmp, project(tmp), old_cosmic(tmp))
+end
+
+-- So it does against a checkout, which has no copies.
+local function test_against_a_checkout_ended_by_a_signal_ends_its_child(tmp: string)
+  local root = project(tmp)
+  local checkout = old_checkout(tmp)
+  assert(Fs.write(checkout .. "/tally_test.tl", assert(Fs.read(root .. "/tally_test.tl"))))
+  ended_by_a_signal(tmp, root, checkout)
 end

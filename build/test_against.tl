@@ -1,24 +1,39 @@
---- `cosmic test --bench --against <old>`: times the benches the selectors choose on two binaries and says, of
---- each, whether the new one is faster, slower or the same. Each binary runs its own copy of the chosen test files,
---- copied out of the checkout into a directory of its own with the tree modules they require and the testdata/
---- they name, so each side's `require("cosmic.*")` is its own built-in standard library. A file of cosmic/ is copied
---- to stdlib/, since a tree's cosmic/ is cosmic's own (its names are shown as they are in the checkout).
+--- `cosmic test --bench --against <old>`: times the benches the selectors choose on two sides and says, of each,
+--- whether the new side is faster, slower or the same. `<old>` names the old side in one of three ways:
+---
+--- - a checkout of cosmic (a directory with [`bin/cosmic`]), or a commit of the checkout's repository, which is
+---   written whole into `against/` of the build directory (`against.commit` names the commit there, so a second
+---   compare with the same commit writes nothing, and the old tree's tool, kept by its path, rebuilds only what
+---   changed). Each side runs in its own checkout with its own tool: the new side in this checkout, the old side
+---   in the other. A test file is checked by its own tree's rules there, and each side's `require("cosmic.*")` is
+---   its own tree's standard library. This is how cosmic's own tree compares.
+--- - a binary, a path or a name on PATH, for a project. Each binary runs its own copy of the chosen test files,
+---   copied out of the checkout into a directory of its own with the project modules they require and the testdata/
+---   they name, so each side's `require("cosmic.*")` is its own built-in standard library. In cosmic's own tree a
+---   binary is refused: a copy of a tree test file is checked as a project's file, which the tree's markers do not
+---   excuse.
 ---
 --- Each round runs one `cosmic test --bench --json` child of each side, the two alternating which goes first, and
 --- keeps each bench's fastest batch of the child as the round's sample; [`Bench.compare`] pairs the rounds. Each
---- side sizes its own batches. The old binary must know `--bench`. The rounds are kept in the checkout's results
---- store ([`build.results`]): a round of two arms, "old" and "new", each round's sample a row.
+--- side sizes its own batches. The old side must know `--bench`. The rounds are kept in the checkout's results
+--- store ([`build.results`]): a round of two arms, "old" and "new", each round's sample a row. A SIGHUP, SIGINT or
+--- SIGTERM ends the child that runs, removes the copies (of a binary's side) and then ends this process as the
+--- signal would have; a commit's checkout written in part is written again by the next compare.
 local Bench = require("cosmic.bench")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Git = require("cosmic.git")
 local Proc = require("cosmic.proc")
+local Signal = require("cosmic.signal")
 local logger = require("build.logger")
 local paths = require("build.paths")
 local plural = require("build.plural")
 local results = require("build.results")
+local tree = require("build.tree")
+local sys = require("cosmic.sys")
 local log = logger.log
 
 local record test_against
@@ -33,7 +48,8 @@ local record test_against
     root: string
     --- The selectors, relative to `root`: files, directories, or a file and a bench's name (`file:bench_x`).
     selectors: {string}
-    --- The old side's binary, a path or a name on PATH.
+    --- The old side: a checkout of cosmic, a commit of the root's repository, or a binary (a path or a name on
+    --- PATH).
     old: string
     --- The new side's binary; nil for this program.
     binary?: string
@@ -52,10 +68,18 @@ test_against.MIN_ROUNDS = 6
 --- The batches each child times; the round keeps the fastest.
 local CHILD_BATCHES <const> = 3
 
+--- How long a timed child may run.
+local CHILD_SECONDS <const> = 600
+
+--- How long the first child of a side may run: an old checkout's boots its tool, which builds its C with zig where
+--- no release has it.
+local FIRST_SECONDS <const> = 1800
+
 --- What a side runs and where.
 local record Side
   label: string
-  binary: string
+  --- The binary the side runs, as its arm names it: the file the results store hashes.
+  mut binary: string
   argv: {string}
   env: {string: string}
   fds: {integer: integer | string}
@@ -191,8 +215,15 @@ local function side(label: string, binary: string, argv: {string}, env: {string:
     sizes = {}, bytes = {} }
 end
 
---- Runs `s`'s `cosmic test --bench --json` with `words` after it, and returns its stdout, or raises with what it said.
-local function child(s: Side, words: {string}): string
+--- Runs `s`'s `cosmic test --bench --json` with `words` after it, for at most `seconds`, and returns its stdout, or
+--- raises with what it said. A signal the guard caught ends the child, and this raises.
+--- Raises where `guard` caught a signal: the compare stops, and its copies go.
+local function stop_on_signal(guard: Signal.Guard)
+  local signal = guard:cancelled()
+  if signal ~= 0 then error("test: --against: stopped by signal " .. tostring(signal), 0) end
+end
+
+local function child(s: Side, words: {string}, seconds: integer, guard: Signal.Guard): string
   local argv: mut {string} = {}
   for _, word in ipairs(s.argv) do
     argv[#argv + 1] = word
@@ -204,12 +235,13 @@ local function child(s: Side, words: {string}): string
     argv[#argv + 1] = word
   end
   local result, why = Child.run(argv, { cwd = s.root, env = s.env, fds = s.fds, stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(600) })
+    stderr = "capture", timeout_ns = Clock.seconds(seconds) })
   if result == nil then
+    stop_on_signal(guard)
     error("test: --against: cannot start the " .. s.label .. " cosmic " .. s.binary .. ": " .. tostring(why), 0)
   end
   if not result.ok then
-    local how = if result.timed_out then "ran past 600 s"
+    local how = if result.timed_out then "ran past " .. tostring(seconds) .. " s"
       elseif result.code ~= nil then "exited " .. tostring(result.code)
       else "was ended by signal " .. tostring(result.signal) end
     error(string.format("test: --against: the %s cosmic %s %s in %s; a bench may use what that binary lacks, " ..
@@ -244,14 +276,16 @@ local function shown(copy: Copy, name: string): string
   return (copy.back[path] or path) .. ":" .. bench
 end
 
-local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side)
+local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side, guard: Signal.Guard)
   local words: mut {string} = { "--rounds", tostring(CHILD_BATCHES), "--target-ms", tostring(ask.target_ms) }
   for _, selector in ipairs(copy.selectors) do
     words[#words + 1] = selector
   end
   -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first.
-  child(new, words)
-  child(old, words)
+  stop_on_signal(guard)
+  child(new, words, FIRST_SECONDS, guard)
+  stop_on_signal(guard)
+  child(old, words, FIRST_SECONDS, guard)
   local tty = Proc.is_tty(2)
   for round = 1, ask.rounds do
     if tty then
@@ -259,7 +293,8 @@ local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side)
     end
     local order = if round % 2 == 1 then { new, old } else { old, new } end
     for _, s in ipairs(order) do
-      take(s, child(s, words))
+      stop_on_signal(guard)
+      take(s, child(s, words, CHILD_SECONDS, guard))
     end
   end
   if tty then local _, _ = Fs.put(Fs.stderr, "\r\27[K") end
@@ -320,6 +355,245 @@ local function keep(ask: test_against.Ask, copy: Copy, old: Side, new: Side, sta
   log:say("test: --against: kept round " .. id .. " in " .. path)
 end
 
+--- A side that runs `argv` in the checkout `root` as it is, with this process's environment and `env`. Each
+--- checkout has a build directory of its own ([`build.paths`] names it by the checkout's path), so a
+--- COSMIC_BUILD_HOME set holds both.
+local function in_place(label: string, binary: string, argv: {string}, env: {string: string},
+                        fds: {integer: integer | string}, root: string): Side
+  local whole: mut {string: string} = Env.all()
+  for name, value in pairs(env) do
+    whole[name] = value
+  end
+  return { label = label, binary = binary, argv = argv, env = whole, fds = fds, root = root, samples = {},
+    sizes = {}, bytes = {} }
+end
+
+--- What the old side is: a binary, a checkout of cosmic to run in its place, or a commit to write into one.
+local record Old
+  --- The binary's absolute path, for a binary.
+  binary?: string
+  --- The checkout's absolute path, for a checkout named as a directory.
+  checkout?: string
+  --- The commit, for a commit, "" otherwise.
+  commit: string
+  --- The commit's files by path, for a commit.
+  files?: {string: Git.TreeEntry}
+  --- Why the word names no old side, "" where it names one.
+  why: string
+  --- The exit code to stop with where it names none.
+  code: integer
+end
+
+local function is_file(path: string): boolean
+  local there, _ = Fs.status(path)
+  return there ~= nil and there.exists and not there.is_dir
+end
+
+local LINK <const> = "120000"
+local SUBMODULE <const> = "160000"
+
+--- Why `files` cannot be written under a directory, or "": a path that is empty, absolute, holds an empty, `.`,
+--- `..` or `.git` part, or stands under a link of the commit, would write outside it or through a link.
+local function files_trouble(files: {string: Git.TreeEntry}): string
+  for path in pairs(files) do
+    if path == "" or path:sub(1, 1) == "/" or path:sub(-1) == "/" or path:find("//", 1, true) ~= nil or
+        path:find("%z") ~= nil then
+      return "the path " .. string.format("%q", path) .. " holds an empty part"
+    end
+    local prefix = ""
+    for part in path:gmatch("[^/]+") do
+      local folded = part:lower():gsub("[%. ]+$", "")
+      if part == "." or part == ".." or folded == ".git" or folded == "git~1" then
+        return "the path " .. string.format("%q", path) .. " holds a \"" .. part .. "\" part"
+      end
+      if prefix ~= "" then
+        local above = files[prefix]
+        if above ~= nil then
+          return "the path " .. string.format("%q", path) .. " stands under " .. prefix .. ", which is no directory"
+        end
+        prefix = prefix .. "/" .. part
+      else
+        prefix = part
+      end
+    end
+  end
+  return ""
+end
+
+--- The commit `spec` names in the repository of `root`, with its files, or nil and why it names no commit of a
+--- checkout of cosmic.
+local function commit_of(root: string, spec: string): string?, {string: Git.TreeEntry}, string
+  local repo, open_trouble = Git.open(root)
+  if repo == nil then
+    return nil, {}, root .. " is in no git repository (" .. tostring(open_trouble) .. ")"
+  end
+  local oid, trouble = repo:rev(spec)
+  if oid == nil then return nil, {}, "it names no commit there (" .. tostring(trouble) .. ")" end
+  local files, files_why = repo:files(oid)
+  if files == nil then return nil, {}, "its files: " .. tostring(files_why) end
+  local cosmic = files["bin/cosmic"]
+  if cosmic == nil or cosmic.mode ~= "100755" then
+    return nil, {}, "its commit " .. oid .. " is no checkout of cosmic: it has no bin/cosmic to run"
+  end
+  local bad = files_trouble(files)
+  if bad ~= "" then return nil, {}, "its commit " .. oid .. " cannot be written out: " .. bad end
+  return oid, files, ""
+end
+
+--- Writes `files`, the files of the commit `oid` of `root`'s repository, into `into`, which it makes again unless
+--- `stamp`, written last, already names `oid`. Links are written last, so no write goes through one. Raises
+--- where it cannot, or where `guard` caught a signal.
+local function write_commit(root: string, oid: string, files: {string: Git.TreeEntry}, into: string, stamp: string,
+                            guard: Signal.Guard)
+  local kept, _ = Fs.read(stamp)
+  if kept == oid .. "\n" and is_file(into .. "/bin/cosmic") then return end
+  local repo = assert(Git.open(root))
+  local _, _ = Fs.remove(stamp)
+  local there, _ = Fs.status(into)
+  if there ~= nil and there.exists then
+    local removed, left = Fs.remove_tree(into)
+    if not removed then
+      error("test: --against: cannot remove " .. into .. ": " .. tostring(left), 0)
+    end
+  end
+  log:say("test: --against: writing " .. oid .. " into " .. into)
+  local plain: mut {string} = {}
+  local links: mut {string} = {}
+  for path, entry in pairs(files) do
+    -- A submodule's commit is no file of this repository: the checkout goes without it.
+    if entry.mode == LINK then
+      links[#links + 1] = path
+    elseif entry.mode ~= SUBMODULE then
+      plain[#plain + 1] = path
+    end
+  end
+  table.sort(plain)
+  table.sort(links)
+  for _, list in ipairs({ plain, links }) do
+    for n, path in ipairs(list) do
+      if n % 256 == 0 then stop_on_signal(guard) end
+      local entry = assert(files[path])
+      local to = into .. "/" .. path
+      local made, made_why = Fs.mkdirs(Fs.dirname(to))
+      if not made then error("test: --against: " .. tostring(made_why), 0) end
+      local object, read_why = repo:read(entry.oid)
+      if object == nil then
+        error("test: --against: " .. path .. " of " .. oid .. ": " .. tostring(read_why), 0)
+      end
+      if entry.mode == LINK then
+        local linked, link_why = Fs.symlink(object.data, to)
+        if not linked then error("test: --against: " .. to .. ": " .. tostring(link_why), 0) end
+      else
+        local wrote, write_why = Fs.write(to, object.data, if entry.mode == "100755" then 0x1ed else 0x1a4 end)
+        if not wrote then error("test: --against: " .. to .. ": " .. tostring(write_why), 0) end
+      end
+    end
+  end
+  stop_on_signal(guard)
+  local stamped, stamp_why = Fs.write(stamp, oid .. "\n")
+  if not stamped then error("test: --against: " .. stamp .. ": " .. tostring(stamp_why), 0) end
+end
+
+--- What `ask.old` names, or why it names nothing and the exit code to stop with: a directory is a checkout of
+--- cosmic, a file a binary, and any other word a commit of the root's repository that is a checkout of cosmic,
+--- or else a binary's name on PATH.
+local function old_of(ask: test_against.Ask): Old
+  local there, _ = Fs.status(ask.old)
+  if there ~= nil and there.exists and there.is_dir then
+    local whole, why = Fs.absolute(ask.old)
+    if whole == nil then
+      return { commit = "", why = "--against " .. ask.old .. ": " .. tostring(why), code = 2 }
+    end
+    if not is_file(whole .. "/bin/cosmic") then
+      return { commit = "", why = "--against " .. whole .. " is a directory but no checkout of cosmic: " ..
+          "it has no bin/cosmic", code = 2 }
+    end
+    return { checkout = whole, commit = "", why = "", code = 0 }
+  end
+  local commit_trouble = ""
+  if there == nil or not there.exists then
+    local oid, files, trouble = commit_of(ask.root, ask.old)
+    if oid ~= nil then return { commit = oid, files = files, why = "", code = 0 } end
+    commit_trouble = trouble
+  end
+  local binary, binary_trouble = resolved(ask.old)
+  if binary == nil then
+    local also = if commit_trouble ~= "" then "; as a commit, " .. commit_trouble else "" end
+    return { commit = "", why = "--against " .. binary_trouble .. also, code = 2 }
+  end
+  local standing, standing_trouble = tree.standing(ask.root)
+  if standing == nil then
+    return { commit = "", why = "--against: " .. standing_trouble, code = 1 }
+  end
+  if standing.own then
+    return { commit = "", why = "--against " .. binary .. " is a binary, and in cosmic's own tree a copy of a " ..
+        "test file is checked as a project's file, which the tree's markers do not excuse: name a commit " ..
+        "(--against main) or a checkout of cosmic, and each side runs in its own checkout", code = 2 }
+  end
+  return { binary = binary, commit = "", why = "", code = 0 }
+end
+
+--- The first of `selectors` the old side lacks, or nil: each names a file or directory of the checkout (and
+--- maybe a bench), which the old checkout or commit must hold too, or its first child, maybe after a boot of
+--- minutes, would fail.
+local function lacking(old: Old, selectors: {string}): string?
+  for _, selector in ipairs(selectors) do
+    local path = selector:match("^(.+):bench_[%w_]*$") or selector
+    path = path:gsub("/+$", "")
+    local files, checkout = old.files, old.checkout
+    if files ~= nil then
+      if path ~= "." and files[path] == nil then
+        local inside = false
+        for name in pairs(files) do
+          if name:sub(1, #path + 1) == path .. "/" then
+            inside = true
+            break
+          end
+        end
+        if not inside then return selector end
+      end
+    elseif checkout ~= nil then
+      local held, _ = Fs.status(checkout .. "/" .. path)
+      if held == nil or not held.exists then return selector end
+    end
+  end
+  return nil
+end
+
+--- The tool the old checkout `checkout` runs, as its arm names it: the one in its build directory, or its
+--- [`bin/cosmic`] where there is none yet (a checkout whose bin/cosmic is the tool).
+local function checkout_tool(checkout: string, env: {string: string}): string
+  local dir, _ = paths.directory(checkout, env)
+  if dir ~= nil then
+    local tool = paths.under(dir).tool
+    if is_file(tool) then return tool end
+  end
+  return checkout .. "/bin/cosmic"
+end
+
+--- Takes the lock of the commit checkout `dir`/against, so that two compares do not write it under each other,
+--- waiting for another compare that holds it; returns its descriptor, or raises.
+local function lock_against(dir: string): integer
+  local path = dir .. "/against.lock"
+  local fd, trouble = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x180)
+  if fd == nil then error("test: --against: " .. path .. ": " .. trouble, 0) end
+  local now, _ = sys.flock(fd, "exclusive", 0)
+  if now then return fd end
+  log:say("test: --against: another compare holds " .. path .. "; waiting for it")
+  local held, held_trouble = sys.flock(fd, "exclusive", -1)
+  if not held then
+    local _, _ = sys.close(fd)
+    error("test: --against: " .. path .. ": " .. tostring(held_trouble), 0)
+  end
+  return fd
+end
+
+--- What a compare holds that it lets go of as it ends: the copies' directory and the commit checkout's lock.
+local record Held
+  mut tmp?: string
+  mut lock?: integer
+end
+
 --- Runs the compare `ask` asks for and returns the exit code: 0 when both sides timed every bench, 2 for a
 --- command line it refuses, 1 when a side failed.
 function test_against.run(ask: test_against.Ask): integer
@@ -327,15 +601,37 @@ function test_against.run(ask: test_against.Ask): integer
     log:complain("test: --against needs at least " .. plural.count(test_against.MIN_ROUNDS, "round") .. " for its band")
     return 2
   end
-  local copy, why = chosen(ask)
-  if copy == nil then
-    log:complain("test: " .. why)
-    return 2
+  local old = old_of(ask)
+  if old.why ~= "" then
+    log:complain("test: " .. old.why)
+    return old.code
   end
-  local old_path, old_trouble = resolved(ask.old)
-  if old_path == nil then
-    log:complain("test: --against " .. old_trouble)
-    return 2
+  local copy: Copy
+  local old_binary = old.binary
+  if old_binary ~= nil then
+    local chose, why = chosen(ask)
+    if chose == nil then
+      log:complain("test: " .. why)
+      return 2
+    end
+    copy = chose
+  else
+    if ask.binary ~= nil then
+      log:complain("test: --binary names the new side of a compare with a binary; against a commit or a " ..
+          "checkout the new side is this checkout's own tool")
+      return 2
+    end
+    local missing = lacking(old, ask.selectors)
+    if missing ~= nil then
+      log:complain("test: --against: " .. missing .. " is not in the old side, " ..
+          (if old.commit ~= "" then old.commit else old.checkout or "" end))
+      return 2
+    end
+    -- Both sides run in their checkouts, and name each bench as the checkout does.
+    copy = { files = {}, order = {}, back = {}, selectors = {} }
+    for _, selector in ipairs(ask.selectors) do
+      copy.selectors[#copy.selectors + 1] = selector
+    end
   end
   local new_binary: string
   local new_argv: {string}
@@ -359,26 +655,59 @@ function test_against.run(ask: test_against.Ask): integer
     new_binary = named or assert(launched.argv[1])
     new_argv, new_env, new_fds = launched.argv, launched.env, launched.fds
   end
-  local tmp, failure = Fs.mkdtemp("cosmic-against-")
-  if tmp == nil then
-    log:complain("test: --against: cannot make a temporary directory: " .. tostring(failure))
+  -- Held while the children run: a signal ends the child that runs (Child.run's wait reads the guard), the copies
+  -- go, and closing the guard then ends this process as the signal would have.
+  local guard, guard_trouble = Signal.guard()
+  if guard == nil then
+    log:complain("test: --against: signal guard: " .. tostring(guard_trouble))
     return 1
   end
+  local held: Held = {}
   local ok, err = pcall(function()
-    local new = side("new", new_binary, new_argv, new_env, new_fds, tmp, ask.root, copy)
-    local old = side("old", old_path, { old_path }, {}, {}, tmp, ask.root, copy)
+    local new, older: Side, Side
+    if old_binary ~= nil then
+      local made, failure = Fs.mkdtemp("cosmic-against-")
+      if made == nil then
+        error("test: --against: cannot make a temporary directory: " .. tostring(failure), 0)
+      end
+      held.tmp = made
+      new = side("new", new_binary, new_argv, new_env, new_fds, made, ask.root, copy)
+      older = side("old", old_binary, { old_binary }, {}, {}, made, ask.root, copy)
+    else
+      local checkout = old.checkout
+      if checkout == nil then
+        local dir, dir_trouble = paths.prepare(ask.root)
+        if dir == nil then error("test: --against: " .. dir_trouble, 0) end
+        held.lock = lock_against(dir)
+        checkout = dir .. "/against"
+        write_commit(ask.root, old.commit, assert(old.files), checkout, dir .. "/against.commit", guard)
+      end
+      new = in_place("new", new_binary, new_argv, new_env, new_fds, ask.root)
+      older = in_place("old", checkout .. "/bin/cosmic", { checkout .. "/bin/cosmic" }, {}, {}, checkout)
+      local started_ns = Clock.now_ns()
+      compare(ask, copy, older, new, guard)
+      older.binary = checkout_tool(checkout, older.env)
+      keep(ask, copy, older, new, started_ns)
+      return
+    end
     local started_ns = Clock.now_ns()
-    compare(ask, copy, old, new)
-    keep(ask, copy, old, new, started_ns)
+    compare(ask, copy, older, new, guard)
+    keep(ask, copy, older, new, started_ns)
   end)
-  local removed, left = Fs.remove_tree(tmp)
-  if not removed then
-    log:complain("test: --against: cannot remove " .. tmp .. ": " .. tostring(left))
+  local lock_fd, tmp = held.lock, held.tmp
+  if lock_fd ~= nil then local _, _ = sys.close(lock_fd) end
+  if tmp ~= nil then
+    local removed, left = Fs.remove_tree(tmp)
+    if not removed then
+      log:complain("test: --against: cannot remove " .. tmp .. ": " .. tostring(left))
+    end
   end
   if not ok then
     log:complain(tostring(err))
-    return 1
   end
+  -- Delivers a signal caught meanwhile, which ends this process now that its copies are gone.
+  local _, _ = guard:close()
+  if not ok then return 1 end
   return 0
 end
 

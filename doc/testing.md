@@ -63,13 +63,27 @@ to the bytes one operation reads for a rate in GB/s.
   each bench, or one JSON object per bench with `--json`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
   and so is a `--bench` whose selectors name no bench.
-- `cosmic test --bench --against <old-cosmic> [file or directory...]`
-  compares two binaries. Each runs its own copy of the chosen test files
-  outside the checkout, so each uses its own built-in standard library.
-  They alternate for `--rounds` rounds (20, at least 6). Each bench gets
-  both bests, the paired ratio, its 95% band and a verdict: faster,
-  slower or the same. `--binary` names the new side (this cosmic by
-  default). The old binary must know `--bench`.
+- `cosmic test --bench --against <old> [file or directory...]` compares
+  two sides. They alternate for `--rounds` rounds (20, at least 6). Each
+  bench gets both bests, the paired ratio, its 95% band and a verdict:
+  faster, slower or the same. The old side must know `--bench`. `<old>`
+  is one of these:
+  - A commit of the checkout's repository (`main`, `HEAD~3`) or a checkout
+    of cosmic. A commit is written into `against/` of the build directory,
+    once per commit. Each side runs in its own checkout with its own tool,
+    so a test file is checked by its own tree's rules and uses its own
+    tree's standard library. This is how cosmic's own tree compares. The
+    old checkout's first run boots its tool: a few minutes where its C is
+    new. A commit must hold [`bin/cosmic`], and so must a checkout.
+  - A binary, for a project. Each binary runs its own copy of the chosen
+    test files outside the checkout, so each uses its own built-in
+    standard library. In cosmic's own tree a binary is refused, since a
+    copy of a tree test file is checked as a project's file. `--binary`
+    names the new side's binary (this cosmic by default).
+- A Ctrl-C or SIGTERM during `--against` ends the child that runs,
+  removes a binary compare's copies and ends the run by the signal. A
+  commit's checkout that was written in part is written again by the next
+  compare.
 - A bench that needs a fixture declares it with [`Test.policy`], as a test
   does. Put a costly fixture in the body before `b.reset()`, not at the
   file's top level, where every test of the file would pay for it.
