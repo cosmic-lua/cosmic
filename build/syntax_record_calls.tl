@@ -39,9 +39,6 @@ local record RecordCalls
     spelled: string
   end
 
-  --- The module `call` requires, when it is `require("name")`.
-  required_name: function(call: Ast.Exp?): string?
-
   --- The modules the chunk requires at its top level, each by the name it binds (`local Fs = require("cosmic.fs")`,
   --- or `local type Fs = ...`). A module bound twice gives its first name.
   required: function(chunk: Ast.Chunk): {string: string}
@@ -310,7 +307,6 @@ function RecordCalls.stray_use(chunk: Ast.Chunk, source: string, module: string,
   return found
 end
 
-RecordCalls.required_name = required_name
 RecordCalls.required = required
 RecordCalls.resolve_name = resolve_name
 
