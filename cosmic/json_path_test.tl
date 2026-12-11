@@ -474,6 +474,12 @@ local function test_select_refuses_what_is_not_json()
       "(does it contain itself?)", cycle)
   local _, mixed = Json.select({ a = { 1, b = 2 } }, (assert(Json.query("$.a[0]")))) -- checked: literal_shape
   assert(tostring(mixed) == 'json: the value at pointer "/a" is a table with mixed keys', mixed)
+  -- A marked array given a name later passes the shape test of `[*]` but not the walk of its children: the wildcard
+  -- names the place too, as a descendant segment does.
+  local grown = assert(load("local Json = ...; local t = { a = Json.array({ 1 }) }; t.a.b = 2; return t"))
+  local marked = grown(Json)
+  local _, wild = Json.select(marked, (assert(Json.query("$.a[*]"))))
+  assert(tostring(wild) == 'json: the value at pointer "/a" is a table with mixed keys', tostring(wild))
   local everything = assert(Json.query("$"))
   Test.raises(function() local _, _ = Json.select({}, everything, { max_depth = 0 }) end) -- checked: literal_needs_type
 end
