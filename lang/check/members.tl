@@ -76,19 +76,11 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
       index.by_name[f.name] = { { type = f.type, mut = f.mut == true, method = false, params = f.params } }
     end
   end
-  if value and decl.kind == "integer_enum" then
-    -- The table of an integer enum holds its members, each a value of the enum, and two functions: `of` returns the
-    -- member an integer is, or nil, and `name` the name of a member. No member takes either name
-    -- ([`lang.declarations`]).
-    local store = ctx.store
-    local member = store:named(decl, {}, false)
-    for _, v in ipairs(body.values) do
-      index.by_name[v] = { { type = member, mut = false, method = false } }
+  if value then
+    -- The table of an integer enum holds its members and the functions `of` and `name` ([`lang.declarations`]).
+    for _, f in ipairs(Declarations.integer_enum_table(ctx.store, decl)) do
+      index.by_name[f.name] = { { type = f.type, mut = false, method = false, params = f.params } }
     end
-    local of = store:fn({ params = { { type = store.integer } }, rets = { { items = { store:optional(member) } } } })
-    local name = store:fn({ params = { { type = member } }, rets = { { items = { store.string } } } })
-    index.by_name["of"] = { { type = of, mut = false, method = false } }
-    index.by_name["name"] = { { type = name, mut = false, method = false } }
   end
   if value then
     for name, f in pairs(ctx.program.statics[decl] or {}) do

@@ -378,6 +378,9 @@ local record Declarations
   --- The fields `decl` has from the interfaces it lists and leaves out ([`Declarations.inherited`]).
   inherited: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
 
+  --- The fields the table of an integer enum holds ([`Declarations.integer_enum_table`]).
+  integer_enum_table: function(store: Store, decl: Types.Decl): {Types.Field}
+
   --- The names a value of the record or class `decl` may hold: its fields, those it has from the interfaces it lists,
   --- and its methods.
   names_held: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {string: boolean}
@@ -2901,6 +2904,26 @@ local function field_named(fields: {Types.Field}, name: string): Types.Field?
     end
   end
   return nil
+end
+
+--- The fields the table of `decl`, an integer enum, holds: its members, each a value of the enum, then two functions:
+--- `of` returns the member an integer is, or nil, and `name` the name of a member. No member takes either name. None
+--- for a `decl` of another kind.
+function Declarations.integer_enum_table(store: Store, decl: Types.Decl): {Types.Field}
+  local out: mut {Types.Field} = {}
+  local body = decl.body
+  if decl.kind ~= "integer_enum" or body == nil then
+    return out
+  end
+  local member = store:named(decl, {}, false)
+  for _, v in ipairs(body.values) do
+    out[#out + 1] = { name = v, type = member }
+  end
+  out[#out + 1] = { name = "of", type = store:fn({ params = { { type = store.integer } },
+    rets = { { items = { store:optional(member) } } } }), params = { "n" } }
+  out[#out + 1] = { name = "name", type = store:fn({ params = { { type = member } },
+    rets = { { items = { store.string } } } }), params = { "member" } }
+  return out
 end
 
 --- The fields `decl`, an interface, record or class, has from the interfaces it lists and the ones they list, those

@@ -1174,6 +1174,20 @@ local function test_an_item_resolved_after_its_document_closed_or_changed_answer
   assert(resolved.label == "gone" and resolved.documentation == nil and resolved.detail == nil)
 end
 
+local function test_an_integer_enum_offers_its_members_and_of_and_name()
+  local root = session_fixture.project()
+  local head = 'local enum State: integer\n  IDLE = 0\n  BUSY = 1\nend\n'
+  local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", head .. 'local _ = State\n'),
+    change(root, "main.tl", head .. 'local _ = State.\n'),
+    ask(2, root, "main.tl", 4, 16),
+  })
+  local found = items(ran, 2)
+  assert(has(found, { "IDLE", "BUSY", "of", "name" }) == "IDLE,BUSY,of,name", answer(ran, 2) .. ran.err)
+  assert(assert(found["of"]).textEdit.newText == "of(${1:n})", answer(ran, 2))
+  assert(assert(found["name"]).textEdit.newText == "name(${1:member})", answer(ran, 2))
+  assert(assert(found["IDLE"]).textEdit.newText == "IDLE", answer(ran, 2))
+end
+
 local function test_a_function_is_inserted_as_a_call_where_the_editor_takes_snippets()
   local root = session_fixture.project()
   assert(Fs.mkdirs(root .. "/lib"))
