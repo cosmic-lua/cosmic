@@ -58,6 +58,13 @@ local function answer(replay: Replay, root: string, args: {string}): string?
     assert(#args == 7 and table.concat(args, " ", 1, 4) == "diff --name-only --no-renames --relative" and
         support.nth(args, 6) .. "\n" == head and args[7] == "--", said)
     return (assert(recorded(replay, "diff-" .. support.nth(args, 5)), "no diff recorded: " .. said))
+  elseif verb == "rev-list" then
+    -- Every recorded history is one line from its root, the last ancestor: the only edge, with no parents.
+    assert(#args == 4 and table.concat(args, " ", 1, 3) == "rev-list --no-walk --parents", said)
+    local ancestors = assert(recorded(replay, "ancestors"))
+    local edge = support.nth(args, 4)
+    assert(edge == ancestors:match("(%x+)\n?$"), said)
+    return edge .. "\n"
   elseif verb == "blame" then
     local at = 3
     assert(args[2] == "--line-porcelain", said)
@@ -194,5 +201,72 @@ local function test_a_files_todos_are_blamed_in_one_call_by_line()
   assert(listing.todos[1].summary == "one" and listing.todos[2].summary == "two",
     listing.todos[1].summary .. listing.todos[2].summary)
   assert(listing.todos[1].commit ~= listing.todos[2].commit)
+  assert(Fs.remove_tree(root))
+end
+
+--- What `git blame --line-porcelain -L 1,1` prints for one line written
+--- by `commit`, marked as an edge of history where `edge` says so.
+local function porcelain(commit: string, summary: string, edge: boolean): string
+  return commit .. " 1 1 1\nauthor t\nauthor-time 1767225660\nsummary " .. summary .. "\n" ..
+    (if edge then "boundary\n" else "" end) .. "filename a.tl\n\t-- TODO: deep\n"
+end
+
+--- A line a shallow clone blames on the commit it stops at is blamed
+--- again once that commit has parents (`git fetch --unshallow`), though
+--- `HEAD` stays: the edge's blame is no blame. A root commit's stays.
+local function test_a_line_blamed_on_a_shallow_edge_is_blamed_again_after_unshallow()
+  local root = assert(Fs.mkdtemp("cosmic-todos-test-"))
+  assert(Fs.mkdirs(root .. "/.git"))
+  local head = ("a"):rep(40)
+  local edge = ("e"):rep(40)
+  local writer = ("c"):rep(40)
+  local state: mut {string: string} = { roots = edge, blame = porcelain(edge, "edge", true) }
+  local calls: mut {string} = {}
+  local function run_git(_: string, args: {string}): string?
+    local said = table.concat(args, " ")
+    local verb = support.nth(args, 1)
+    calls[#calls + 1] = verb
+    if said == "rev-parse --verify -q HEAD" then return head .. "\n" end
+    if verb == "rev-list" then
+      if state["fail"] == "yes" then return nil end
+      assert(#args == 4 and table.concat(args, " ", 1, 3) == "rev-list --no-walk --parents", said)
+      local commit = support.nth(args, 4)
+      return commit .. (if commit == state["roots"] then "" else " " .. ("0"):rep(39) .. "1" end) .. "\n"
+    end
+    if args[1] == "blame" then return state["blame"] end
+    error("unexpected git call: " .. said)
+  end
+  assert(Fs.write(root .. "/a.tl", text({ "-- TODO: deep" })))
+  local handle = assert(work.open(root))
+  local function listed(): todos.Listing
+    assert(work.stage(handle, { own = false }))
+    return (assert(todos.list(handle.db, root, run_git)))
+  end
+  local first = listed()
+  assert(first.blamed == 1 and support.nth(first.todos, 1).boundary, "the shallow clone blames the edge")
+  -- Still shallow: the edge is still an edge, so nothing is blamed again.
+  local still = listed()
+  assert(still.blamed == 0 and support.nth(still.todos, 1).boundary, "blamed " .. tostring(still.blamed))
+  -- Where git cannot say, the blame is kept.
+  state["fail"] = "yes"
+  assert(listed().blamed == 0)
+  state["fail"] = "no"
+  -- Unshallowed: the edge has parents now, and the line's writer is found.
+  state["roots"] = ("f"):rep(40)
+  state["blame"] = porcelain(writer, "wrote it", false)
+  local deep = listed()
+  assert(deep.blamed == 1, "blamed " .. tostring(deep.blamed))
+  local row = support.nth(deep.todos, 1)
+  assert(row.commit == writer and not row.boundary and row.summary == "wrote it", row.summary)
+  -- A root commit is an edge for good: its line keeps its blame.
+  state["roots"] = writer
+  state["blame"] = porcelain(writer, "root", true)
+  assert(Fs.write(root .. "/a.tl", text({ "-- TODO: deep", "" })))
+  assert(listed().blamed == 1)
+  local before = #calls
+  local again = listed()
+  assert(again.blamed == 0 and support.nth(again.todos, 1).boundary, "blamed " .. tostring(again.blamed))
+  assert(calls[before + 2] == "rev-list" and calls[before + 3] == nil, table.concat(calls, " "))
+  assert(work.close(handle))
   assert(Fs.remove_tree(root))
 end

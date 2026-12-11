@@ -57,6 +57,8 @@ local function test_items_refuses_a_near_duplicate_and_an_unknown_command()
   assert(Items(with_dir(dir, ADD)) == 0)
   assert(Items(with_dir(dir, ADD)) ~= 0)
   assert(Items({ "nope" }) ~= 0)
+  -- A bare add is refused by the field checks, not one missing flag at a time.
+  assert(Items({ "add", "--overlay", dir }) == Flags.REFUSED)
 end
 
 local function a_tree(): function(): ({Code.Row}) | (nil, string)
@@ -79,6 +81,8 @@ local function test_items_promote_tracks_a_code_todo_and_check_follows_it()
   assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot-again", "--area", "build", key }, tree) ~= 0)
   assert(Items({ "code", "--overlay", dir, "--unlogged" }, tree) == 0)
   assert(Items({ "code", "--overlay", dir, "--pin" }, tree) == 0)
+  assert(Items({ "code", "--overlay", dir, "--logged" }, tree) == 0)
+  assert(Items({ "code", "--overlay", dir, "build/x.tl:5" }, tree) == 0)
   assert(Items({ "show", "--overlay", dir, "build-split-boot" }, tree) == 0)
   assert(Items({ "search", "--overlay", dir, "boot" }, tree) == 0)
   -- Nothing drifted yet.
