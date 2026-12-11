@@ -156,12 +156,8 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
   local zones = rows_of(path, "SELECT count(*), sum(name = 'America/New_York') FROM zoneinfo")
   assert(support.nth(zones, 1):integer(1) == support.nth(carried, 1):integer(1) and support.nth(zones, 1):integer(1) > 500 and support.nth(zones, 1):integer(2) == 1,
     "every zone the binary carries is in")
-  local assets = assert(own:rows(
-    "SELECT group_concat(name || ' ' || version || ' ' || sha256, ',' ORDER BY name) FROM web_assets"))
-  local web = rows_of(path,
-    "SELECT group_concat(name || ' ' || version || ' ' || sha256, ',' ORDER BY name) FROM web_assets")
-  assert(support.nth(web, 1):text(1) ~= nil and support.nth(web, 1):text(1) == support.nth(assets, 1):text(1) and support.nth(web, 1):text(1):find("htmx.min.js", 1, true) ~= nil, -- checked: compare_disjoint
-    "every web asset the binary carries is in")
+  local unserved = rows_of(path, "SELECT count(*) FROM web_assets")
+  assert(support.nth(unserved, 1):integer(1) == 0, "a program that requires no cosmic.web.htmx carries no web asset")
   local materials = rows_of(path,
     "SELECT (SELECT count(*) FROM components WHERE name = 'lua'), " ..
       "(SELECT count(*) FROM notices WHERE component = 'lua' AND text LIKE '%Lua.org%')")
@@ -169,6 +165,33 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
     "the program carries the bill of materials its cores ship under")
   local trusted = rows_of(path, "SELECT count(*) FROM ca_roots")
   assert(support.nth(trusted, 1):integer(1) > 100, "the program carries the CA roots its requests trust")
+end
+
+--- A program whose closure requires [`cosmic.web.htmx`] carries every web
+--- asset the binary carries, as [`Store.seal`] does, whether main requires
+--- it or a module under the program's own `cmd/<name>/` that main does
+--- not require, through a module of the project's and one of the standard
+--- library's; one that requires none carries none (above).
+local function test_a_program_that_serves_htmx_carries_the_web_assets(tmp: string)
+  write_project(tmp)
+  assert(Fs.mkdirs(tmp .. "/cmd/site"))
+  assert(Fs.write(tmp .. "/cmd/site/main.tl", "return function(): integer return 0 end\n"))
+  assert(Fs.write(tmp .. "/cmd/site/routes.tl",
+    'local _pages = require("pages")\nlocal record routes\nend\nreturn routes\n'))
+  assert(Fs.write(tmp .. "/pages.tl", 'local _web = require("cosmic.web")\nlocal record pages\nend\nreturn pages\n'))
+  assert(embed.tree(tmp, true))
+  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.site.main"))
+  local path = tmp .. "/carried.db"
+  assert(Fs.write(path, database))
+  local databases = Store.databases()
+  local own = assert(databases[#databases], "this program has a database")
+  local assets = assert(own:rows(
+    "SELECT group_concat(name || ' ' || version || ' ' || sha256, ',' ORDER BY name) FROM web_assets"))
+  local web = rows_of(path,
+    "SELECT group_concat(name || ' ' || version || ' ' || sha256, ',' ORDER BY name) FROM web_assets")
+  local carried = support.nth(web, 1):as_text(1) or ""
+  assert(carried == (support.nth(assets, 1):as_text(1) or "-") and carried:find("htmx.min.js", 1, true) ~= nil,
+    "every web asset the binary carries is in: " .. carried)
 end
 
 --- A project's tests and examples stay with the project: the program
