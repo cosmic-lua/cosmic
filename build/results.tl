@@ -8,17 +8,60 @@
 ---
 --- `cosmic test --bench` keeps a round of one arm, "this", with every timed batch of each bench a row of
 --- `bench_runs`. `cosmic test --bench --against` keeps a round of two arms, "old" and "new", with each round's best
---- batch of each side a row.
+--- batch of each side a row. A plain `cosmic test` keeps a round of one arm, "this" ("checked" for a checked run),
+--- with the time of each test it ran a row of `test_runs`: [`results.test_times`] lists one test's times across
+--- rounds.
+---
+--- A round's kind is its id's prefix ("bench", "tests"). Each kind keeps its newest rounds ([`results.KEEP`]):
+--- keeping one more drops the oldest ([`results.prune`]), so the store does not grow without end. A test's file
+--- and name are a row of `tests`, which each of its times names. `binaries` keeps each binary's sha256 by its
+--- path, device, inode, size and change time, so a run hashes a binary it ran before no more.
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 
 local record results
   --- The statements of the tables any kind of round shares: `rounds` and `arms`.
   SHARED: string
   --- The statements of `bench_runs`.
   BENCH: string
+  --- The statements of `test_runs`.
+  TESTS: string
+  --- The rounds of each kind the store keeps: a full test round is a row for each test.
+  KEEP: {string: integer}
+
+  --- The time one test took in a run, and how it ended: "pass", "fail" or "skip".
+  record TestTime
+    --- The test file, as the run names it.
+    path: string
+    --- The test's name.
+    test: string
+    ns: integer
+    outcome: string
+  end
+
+  --- A test run to keep: its arm's binary and the time of each test it ran.
+  record TestRound
+    started_ns: integer
+    --- "this", or "checked" for a checked run.
+    arm: string
+    --- The path the binary was run as.
+    path: string
+    times: {TestTime}
+  end
+
+  --- One test's time in a round, as [`results.test_times`] lists it.
+  record Timed
+    round: string
+    started_ns: integer
+    --- The lowercase hex sha256 of the arm's binary.
+    binary: string
+    arm: string
+    ns: integer
+    outcome: string
+  end
 
   --- One timed sample of a bench.
   record Sample
@@ -82,6 +125,35 @@ CREATE TABLE IF NOT EXISTS bench_runs (
 CREATE INDEX IF NOT EXISTS bench_runs_by_bench ON bench_runs (bench, round);
 ]]
 
+results.TESTS = [[
+CREATE TABLE IF NOT EXISTS tests (
+  id INTEGER PRIMARY KEY,
+  path TEXT NOT NULL,
+  test TEXT NOT NULL,
+  UNIQUE (path, test)
+);
+CREATE TABLE IF NOT EXISTS test_runs (
+  test INTEGER NOT NULL REFERENCES tests (id),
+  round TEXT NOT NULL REFERENCES rounds (id),
+  arm TEXT NOT NULL,
+  ns INTEGER NOT NULL,
+  outcome TEXT NOT NULL,
+  PRIMARY KEY (test, round, arm),
+  FOREIGN KEY (round, arm) REFERENCES arms (round, name)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS test_runs_by_round ON test_runs (round);
+CREATE TABLE IF NOT EXISTS binaries (
+  path TEXT PRIMARY KEY,
+  dev INTEGER NOT NULL,
+  ino INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  mtime_ns INTEGER NOT NULL,
+  sha256 TEXT NOT NULL
+);
+]]
+
+results.KEEP = { bench = 100, tests = 30 }
+
 --- The store's path in the build directory `dir`.
 function results.path(dir: string): string
   return dir .. "/results.db"
@@ -91,7 +163,7 @@ end
 function results.open(path: string): (results.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
   if db == nil then return nil, "results " .. path .. ": " .. tostring(why) end
-  local made, made_why = db:exec(results.SHARED .. results.BENCH)
+  local made, made_why = db:exec(results.SHARED .. results.BENCH .. results.TESTS)
   if not made then
     local _, _ = db:close()
     return nil, "results " .. path .. ": " .. tostring(made_why)
@@ -99,15 +171,53 @@ function results.open(path: string): (results.Store) | (nil, string)
   return db
 end
 
+--- The lowercase hex sha256 of the binary at `path`, read from `binaries` where it holds the file as it is (its
+--- device, inode, size and change time), else hashed and kept there; nil and why where it cannot be read.
+local function binary_sha(db: results.Store, path: string): string?, string
+  local st, st_why = sys.stat(path)
+  if st == nil then return nil, path .. ": " .. tostring(st_why) end
+  local mtime_ns = st.mtime * 1000000000 + st.mtime_ns
+  local args: {Sqlite.Value} = { { text = path }, { integer = st.dev }, { integer = st.ino }, { integer = st.size },
+    { integer = mtime_ns } }
+  local rows, _ = db:rows("SELECT sha256 FROM binaries WHERE path = ?1 AND dev = ?2 AND ino = ?3 AND size = ?4 " ..
+      "AND mtime_ns = ?5", args)
+  if rows ~= nil and #rows == 1 then return rows[1]!:text(1), "" end
+  local sha, why = Hash.hex_file("sha256", path)
+  if sha == nil then return nil, path .. ": " .. tostring(why) end
+  local _, _ = db:run("INSERT OR REPLACE INTO binaries (path, dev, ino, size, mtime_ns, sha256) " ..
+      "VALUES (?1, ?2, ?3, ?4, ?5, ?6)", { { text = path }, { integer = st.dev }, { integer = st.ino },
+        { integer = st.size }, { integer = mtime_ns }, { text = sha } })
+  return sha, ""
+end
+
+--- Drops the rounds of the kind `kind` but the newest `keep` by start, with their arms and rows, in the
+--- transaction the caller holds; returns how many it dropped.
+local function drop(db: results.Store, kind: string, keep: integer): (integer) | (nil, Failure)
+  local doomed = "SELECT id FROM rounds WHERE substr(id, 1, ?1) = ?2 ORDER BY started_ns DESC, id DESC " ..
+    "LIMIT -1 OFFSET ?3"
+  local args: {Sqlite.Value} = { { integer = #kind + 1 }, { text = kind .. "-" }, { integer = keep } }
+  local rows, rows_why = db:rows(doomed, args)
+  if rows == nil then return nil, rows_why end
+  if #rows == 0 then return 0 end
+  for _, statement in ipairs({ "DELETE FROM bench_runs WHERE round IN (" .. doomed .. ")",
+      "DELETE FROM test_runs WHERE round IN (" .. doomed .. ")",
+      "DELETE FROM arms WHERE round IN (" .. doomed .. ")",
+      "DELETE FROM rounds WHERE id IN (" .. doomed .. ")" }) do
+    local ran, ran_why = db:run(statement, args)
+    if not ran then return nil, ran_why end
+  end
+  return #rows
+end
+
 --- Keeps `round` in `db`, all or none, and returns its id: "bench-" and its start in nanoseconds. Each arm's binary
---- is named by the sha256 of the file at its path.
+--- is named by the sha256 of the file at its path. The oldest bench rounds past [`results.KEEP`] go.
 function results.keep_bench(db: results.Store, round: results.Round): (string) | (nil, string)
   local id = "bench-" .. tostring(round.started_ns)
   local shas: mut {string} = {}
   for _, arm in ipairs(round.arms) do
-    local sha, why = Hash.hex_file("sha256", arm.path)
+    local sha, why = binary_sha(db, arm.path)
     if sha == nil then
-      return nil, "results: arm " .. arm.name .. ": " .. arm.path .. ": " .. tostring(why)
+      return nil, "results: arm " .. arm.name .. ": " .. why
     end
     shas[#shas + 1] = sha
   end
@@ -135,10 +245,101 @@ function results.keep_bench(db: results.Store, round: results.Round): (string) |
       end
     end
     sample:close()
+    local _, drop_why = drop(db, "bench", results.KEEP["bench"] or 100)
+    if drop_why ~= nil then return nil, drop_why end
     return true
   end)
   if not ok then return nil, "results: " .. tostring(why) end
   return id
+end
+
+--- Drops the rounds of the kind `kind` ("bench", "tests") but the newest `keep` of them by start, with their arms
+--- and rows, all or none; returns how many it dropped. A round of another kind, an eval's among them, stays.
+function results.prune(db: results.Store, kind: string, keep: integer): (integer) | (nil, string)
+  local dropped: integer = 0
+  local ok, why = db:transact(function(): (true) | (nil, Failure)
+    local n, n_why = drop(db, kind, keep)
+    if n == nil then return nil, n_why end
+    dropped = n
+    return true
+  end)
+  if not ok then return nil, "results: " .. tostring(why) end
+  return dropped
+end
+
+--- Keeps the test run `round` in `db`, all or none, and returns its id: "tests-" and its start in nanoseconds. Its
+--- arm's binary is named by its sha256 ([`binary_sha`]). The oldest test rounds past [`results.KEEP`] go with it.
+function results.keep_tests(db: results.Store, round: results.TestRound): (string) | (nil, string)
+  local id = "tests-" .. tostring(round.started_ns)
+  local sha, sha_why = binary_sha(db, round.path)
+  if sha == nil then return nil, "results: arm " .. round.arm .. ": " .. sha_why end
+  local ok, why = db:transact(function(): (true) | (nil, Failure)
+    local noted, noted_why = db:run("INSERT INTO rounds (id, started_ns, finished_ns) VALUES (?1, ?2, ?3)",
+      { { text = id }, { integer = round.started_ns }, { integer = Clock.now_ns() } })
+    if not noted then return nil, noted_why end
+    local put, put_why = db:run("INSERT INTO arms (round, name, binary, path) VALUES (?1, ?2, ?3, ?4)",
+      { { text = id }, { text = round.arm }, { text = sha }, { text = round.path } })
+    if not put then return nil, put_why end
+    -- Each test's id, read once: a whole run names thousands, most of them named before.
+    local ids: mut {string: integer} = {}
+    local known, known_why = db:rows("SELECT id, path, test FROM tests")
+    if known == nil then return nil, known_why end
+    for _, row in ipairs(known) do
+      ids[row:text(2) .. "\0" .. row:text(3)] = row:integer(1)
+    end
+    local named, named_why = db:prepare("INSERT INTO tests (path, test) VALUES (?1, ?2) RETURNING id")
+    if named == nil then return nil, named_why end
+    local timed, timed_why = db:prepare("INSERT OR REPLACE INTO test_runs (test, round, arm, ns, outcome) " ..
+        "VALUES (?1, ?2, ?3, ?4, ?5)")
+    if timed == nil then
+      named:close()
+      return nil, timed_why
+    end
+    for _, t in ipairs(round.times) do
+      local key = t.path .. "\0" .. t.test
+      local test_id = ids[key]
+      if test_id == nil then
+        local rows, rows_why = named:rows({ { text = t.path }, { text = t.test } })
+        local row = if rows ~= nil then rows[1] else nil end
+        if row == nil then
+          named:close()
+          timed:close()
+          return nil, rows_why or Failure.new("no id for " .. t.path .. " " .. t.test)
+        end
+        test_id = row:integer(1)
+        ids[key] = test_id
+      end
+      local kept, kept_why = timed:run({ { integer = test_id }, { text = id }, { text = round.arm },
+        { integer = t.ns }, { text = t.outcome } })
+      if not kept then
+        named:close()
+        timed:close()
+        return nil, kept_why
+      end
+    end
+    named:close()
+    timed:close()
+    local _, drop_why = drop(db, "tests", results.KEEP["tests"] or 30)
+    if drop_why ~= nil then return nil, drop_why end
+    return true
+  end)
+  if not ok then return nil, "results: " .. tostring(why) end
+  return id
+end
+
+--- The times of the test `test` of `path` across the rounds the store keeps, newest first.
+function results.test_times(db: results.Store, path: string, test: string): ({results.Timed}) | (nil, string)
+  local rows, why = db:rows("SELECT t.round, r.started_ns, a.binary, t.arm, t.ns, t.outcome FROM tests n " ..
+      "JOIN test_runs t ON t.test = n.id JOIN rounds r ON r.id = t.round " ..
+      "JOIN arms a ON a.round = t.round AND a.name = t.arm " ..
+      "WHERE n.path = ?1 AND n.test = ?2 ORDER BY r.started_ns DESC, t.arm", { { text = path }, { text = test } })
+  if rows == nil then return nil, "results: " .. tostring(why) end
+  local found: mut {results.Timed} = {}
+  for _, row in ipairs(rows) do
+    found[#found + 1] = { round = row:text(1), started_ns = row:integer(2), binary = row:text(3), arm = row:text(4),
+      ns = row:integer(5), outcome = row:text(6) }
+  end
+  return found
 end
 
 --- The samples of `arm` in the round `round`, in the order of their bench and rep.
