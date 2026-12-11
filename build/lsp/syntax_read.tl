@@ -118,9 +118,17 @@ end
 function syntax_read.plan_of(name: string, text: string, path: string, kind: string, own_tree: boolean,
                              generated: boolean): Planned
   local refusals: mut {Refusal} = {}
-  local chunk, why = Node.parse(text, name)
-  if chunk == nil then
-    refusals[1] = plan.refusal_of(why)
+  local parsed = Node.parsed(text, name)
+  local first = parsed.errors[1]
+  local chunk = parsed.chunk
+  if first ~= nil then
+    -- Placed by the parser's own error, its second place too: the opener an `unclosed` is missing the end of, the
+    -- `return` a statement follows.
+    local said = plan.refusal_of(Node.error_line(name, first))
+    local other = first.other
+    refusals[1] = { line = said.line, column = said.column, message = said.message, code = said.code,
+      offset = first.offset, length = first.length, other = if other ~= nil then other.offset else nil end,
+      other_length = if other ~= nil then other.length else nil end, severity = said.severity }
     return { plan = nil, refusals = refusals, halted = true, parsed = false, requires = {},
       chunk = nil, known = nil }
   end
@@ -221,8 +229,6 @@ end
 --- refusal of the pipeline's own, a line that counts errors) is left as its words placed it.
 -- TODO: take the problems from [`Pipeline.review`] beside its lines, once it returns them, so that a refusal is not joined
 -- to its problem by the place and code read back out of its words ([`plan.refusal_of`]).
--- TODO: carry the opener a syntax error names ([`Parser.Error.other`], the `if` an `end` is missing for) into its problem,
--- once [`Driver.Problem`]'s `other` takes a parser's place as well as a scope's.
 local function placed_by(refusals: {Refusal}, outcome?: Driver.Outcome): {Refusal}
   if outcome == nil then return refusals end
   local found: mut {string: mut {Driver.Problem}} = {}

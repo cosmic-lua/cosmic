@@ -692,6 +692,26 @@ local function test_the_probe_made_for_a_document_goes_when_the_document_is_clos
   check.close(checker)
 end
 
+--- A syntax error that names a second place links it, as a finding about two places does: the `if` an `end` is missing
+--- for, the `return` a statement follows.
+local function test_a_syntax_error_links_the_opener_it_names()
+  local root = project()
+  local cases: {{string}} = {
+    { "print(1)\nif 1 > 0 then\n  print(2)\n", "1:0" },
+    { "local function f(): integer\n  return 1\n  print(2)\nend\nprint(f())\n", "1:2" },
+  }
+  for _, case in ipairs(cases) do
+    local text, want = assert(case[1]), assert(case[2])
+    local told = nth(served(root, { initialize(root), open(root, "main.tl", text) }), 1)
+    assert(#told == 1, messages_of(told))
+    local d = assert(told[1])
+    local related = assert((d.relatedInformation or {})[1], "no related place: " .. messages_of(told))
+    local first = assert(related.location.range["start"])
+    local got = tostring(first.line) .. ":" .. tostring(first.character)
+    assert(related.location.uri:sub(-8) == "/main.tl" and got == want, got .. " " .. messages_of(told))
+  end
+end
+
 --- A diagnostic of the checker spans the place it names, not one word from its column; a finding about two places links the
 --- second; a warning is published as one, though a build refuses it too.
 local function test_a_checker_diagnostic_carries_its_span_its_other_place_and_its_kind()

@@ -404,9 +404,9 @@ local record Entry
 end
 
 local function problem_of(kind: string, stage: string, code: string, msg: string, fix: string, y: integer, x: integer,
-                          offset: integer, length: integer): Driver.Problem
+                          offset: integer, length: integer, other?: Scopes.Place): Driver.Problem
   return { kind = kind, stage = stage, code = code, msg = msg, fix = fix, y = y, x = x, offset = offset, length = length,
-    removed = false }
+    other = other, removed = false }
 end
 
 --- The problem for an error: its fix is the words of [`cosmic.removed`] where it is about a name cosmic withholds
@@ -702,7 +702,11 @@ function Driver.new(options: Driver.Options): Driver.Build
     needs[source.module] = required
     local syntax: mut {Driver.Problem} = {}
     for _, e in ipairs(read.errors) do
-      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, e.y, e.x, e.offset, e.length)
+      -- The second place a syntax error names: the opener an `unclosed` is missing the end of, and the like.
+      local o = e.other
+      local other: Scopes.Place? = if o ~= nil then { y = o.y, x = o.x, offset = o.offset, length = o.length } else nil end
+      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, e.y, e.x, e.offset, e.length,
+        other)
     end
     local result: Driver.Outcome = {
       module = source.module, source = source, text = read.text, splices = read.splices, never_false = Truthiness.never_false, chunk = read.chunk,
