@@ -1381,6 +1381,29 @@ no later run stands on a row that lacks its lines.
 - A timeout is a failure to investigate. Report it apart from an
   assertion failure. Inspect the elapsed time and the slow work first.
   Do not raise the limit silently.
+- Make a failure happen for real rather than stub a library function.
+  A test that replaces a function on a module's table (build/cache_test.tl
+  once replaced `Sqlite.run`) stops reaching the code once the API
+  becomes methods (`db:run`), and the stub needs a `field_fixed` marker,
+  which the ceilings refuse. A
+  real condition holds: a temporary trigger that raises, a reader that
+  holds the WAL, `db:limit("attached", 0)`.
+- The ceilings refuse a new marker even in a new test. A test that
+  needs a table of mixed keys writes one helper that makes it, held by
+  one marker, and passes it to generic functions:
+  `local function f<K is Key, V>(t: {K: V})`. It sorts `string |
+  integer` keys with a typed comparator, not a bare `table.sort`
+  (cosmic/json_fuzz_test.tl's `any_table`, `same_layout` and
+  `sorted_keys`).
+- [`build.confine`]'s `confine` holds a process in a root of its own,
+  which needs a user namespace and a procfs of its own pid namespace
+  ([`confine.userns_available`], [`confine.own_proc_given`]). A host that
+  lacks either runs the process unconfined (COSMIC_SANDBOX_HOST_PROC=1
+  stands in for the procfs; under COSMIC_SANDBOX=must the start is
+  refused), and a test of what it hides skips, sandboxed or not. A test that probes whether the kernel
+  confined a process asks about a directory outside the test's own
+  (`enter`'s `own`): a confined process reads and changes its own, so
+  a probe there sees it on every host and skips everywhere.
 
 ## benchmarking a full run
 
@@ -1509,6 +1532,8 @@ Other rules:
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
 [`ci/README.md`]: ../ci/README.md
+[`confine.own_proc_given`]: ../build/confine.tl
+[`confine.userns_available`]: ../build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
