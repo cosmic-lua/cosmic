@@ -45,6 +45,9 @@ local type Type = Types.Type
 
 local SCHEMA <const> = "cosmic.protobuf.schema"
 
+--- The comment that leaves a use of `message_of` or `enum_of` unresolved on purpose, on the line of the use.
+local UNRESOLVED_ON_PURPOSE <const> = "-- protobuf: unresolved on purpose"
+
 --- The greatest number a field may have.
 local MAX_NUMBER <const> = 536870911
 
@@ -772,12 +775,26 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   if not ProtobufSpecs.mentions(source) then return nothing end
   -- A module that names the calls without requiring the schema module at its top level has nothing to splice: that
   -- is seen in its syntax, before lowering it and all it requires.
-  -- TODO: refuse a use of `message_of` or `enum_of` the build does not complete (through an alias, as a value), as
-  -- build.syntax_shape_specs refuses one of `record_of`, once a module is found to write one; such a use raises
-  -- when it runs.
+  -- A use of `message_of` or `enum_of` the build does not complete (through an alias, as a value) is refused here, as
+  -- build.syntax_shape_specs refuses one of `record_of`: such a use raises when it runs. A guide's examples are
+  -- functions whose `Schema` the splicer does not find, so a guide is not refused.
   local read = build:parsed(module)
-  if read ~= nil and not read.broken and RecordCalls.required(read.chunk)[SCHEMA] == nil then
-    return nothing
+  if read ~= nil and not read.broken then
+    local top = RecordCalls.required(read.chunk)[SCHEMA]
+    if file:sub(-3) ~= ".md" then
+      local stray = RecordCalls.stray_use(read.chunk, source, SCHEMA, top, { message_of = true, enum_of = true },
+        UNRESOLVED_ON_PURPOSE)
+      if stray ~= nil then
+        local member, at = stray.member, stray.line
+        return { splices = none, refusal = ("%s:%d: %s: read other than as a call written Schema.%s(\"Name\", { ... }), " ..
+          "which the build completes; written so, the build writes no codec for it and it raises when it runs. Bind %s at the " ..
+          "module's top level and call Schema.%s(\"Name\", { ... }) there; a use that means to fail at run time ends its first " ..
+          "line in `%s`"):format(file, at, member, member, SCHEMA, member, UNRESOLVED_ON_PURPOSE), line = at }
+      end
+    end
+    if top == nil then
+      return nothing
+    end
   end
   build:lower({ module })
   local outcome = build:result(module, false)

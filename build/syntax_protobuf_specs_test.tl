@@ -315,3 +315,32 @@ local function test_a_module_that_does_not_bind_the_schema_module_has_nothing_to
   local main = 'local record R\nend\nlocal C = Other.message_of("R", {})\nreturn C\n'
   assert(resolved(main) == main)
 end
+
+local function test_a_use_the_build_does_not_complete_is_refused_where_it_stands()
+  local head = 'local Schema = require("cosmic.protobuf.schema")\nlocal record R\nend\n'
+  local record Route
+    text: string
+    line: integer
+  end
+  local routes: {Route} = {
+    { text = head .. "local f = Schema.message_of\nreturn f\n", line = 4 },
+    { text = head .. 'return Schema["enum_of"]\n', line = 4 },
+    { text = head .. "local Other = Schema\nreturn Other.message_of(\"R\", {})\n", line = 5 },
+    { text = head .. 'return Schema:enum_of("R", {})\n', line = 4 },
+    { text = 'local record R\nend\nreturn require("cosmic.protobuf.schema").message_of("R", {})\n', line = 3 },
+  }
+  for _, route in ipairs(routes) do
+    local text, line = route.text, route.line
+    local found = ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = text }, STANDARD), "main", "main.tl", text)
+    assert(#found.splices == 0 and found.line == line, tostring(found.line) .. " for " .. text)
+    assert(found.refusal:find("main.tl:" .. tostring(line) .. ":", 1, true) ~= nil and
+        found.refusal:find("read other than as a call written Schema.", 1, true) ~= nil, found.refusal .. " for " .. text)
+  end
+  -- on purpose, marked on its line; a direct call is the build's to complete, and a guide is not refused
+  local marked = head .. "local f = Schema.message_of -- protobuf: unresolved on purpose\nreturn f\n"
+  local _, why = resolved(marked)
+  assert(why == "", why)
+  local guide = 'local function example()\n  local Schema = require("cosmic.protobuf.schema")\n  return Schema.enum_of\nend\n' ..
+    "return example\n"
+  assert(ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = guide }, STANDARD), "main", "guide.md", guide).refusal == "")
+end
