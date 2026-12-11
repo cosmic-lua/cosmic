@@ -48,6 +48,8 @@ local record Env
     "COSMIC_TEST_ALL"
     --- "1" starts no test after the first failure.
     "COSMIC_TEST_BAIL"
+    --- "0" has a bench run keep no round in the results store: `--against` sets it for the children it times.
+    "COSMIC_TEST_BENCH_KEEP"
     --- Seconds from a run's start after which it starts no test (`--deadline`).
     "COSMIC_TEST_DEADLINE"
     --- "1" shows where the checker's conclusion from a test is false.

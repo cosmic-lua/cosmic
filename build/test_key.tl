@@ -1237,7 +1237,7 @@ local launch_only: {string:boolean} = {
 --- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_FOREIGN_KERNEL and COSMIC_TEST_BAIL;
 --- - COSMIC_TEST_CHECK_TYPES and COSMIC_TEST_TYPES, which ask for a checked
 ---   run and tell its workers to report one;
---- - COSMIC_TEST_BENCH, which tells a bench run's workers to time each bench;
+--- - COSMIC_TEST_BENCH, which tells a bench run's workers to time each bench, and COSMIC_TEST_BENCH_KEEP;
 ---
 --- and with the shared verdict cache off (`COSMIC_VERDICT_CACHE=0`) and
 --- the shared compiles too (`COSMIC_BUILD_CACHE=0`).
@@ -1269,6 +1269,7 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   out.COSMIC_TEST_TYPES = nil -- checked: map_field
   -- Nor what a bench run asks its workers to time: a `cosmic test` a test starts times nothing.
   out["COSMIC_TEST_BENCH"] = nil
+  out["COSMIC_TEST_BENCH_KEEP"] = nil
   out.COSMIC_TEST_NOEXEC = nil -- checked: map_field
   out.COSMIC_TEST_PARENT = nil -- checked: map_field
   -- Nor how this run's own starter keyed the program, which names a file by what `lstat` says of it on this

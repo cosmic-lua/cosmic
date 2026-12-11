@@ -80,6 +80,28 @@ to the bytes one operation reads for a rate in GB/s.
     standard library. In cosmic's own tree a binary is refused, since a
     copy of a tree test file is checked as a project's file. `--binary`
     names the new side's binary (this cosmic by default).
+  - A round the results store keeps, `bench-<ns>` as a bench run says it
+    kept it, or `bench-<ns>:<arm>` for one arm of a compare's round
+    ("this" or else "new" by default). Only this cosmic runs, as the round
+    timed: its batch length (`--target-ms`) and, for a plain bench round,
+    one child of as many batches, or for a compare's round a child a
+    round. The round's binary runs no more, which halves the time. Its
+    samples, not `--rounds`, set how many rounds there are, so a round
+    needs 6 or more: keep it with `cosmic test --bench --rounds 6`.
+    `--rounds`, `--binary` and another `--target-ms` are refused, and so
+    is a round kept before rounds said how they timed. By default each
+    bench of the round is compared; one whose file is gone, or with fewer
+    than 6 samples, is left out and named. A bench only one side timed
+    is named and makes the run exit 1. The band cannot hold what changed
+    between the two runs (load, heat, the machine, and for a compare's
+    round the other side it alternated with), and against a plain bench
+    round each side is one process, so the band is of its batches: read
+    a small difference with care. The run says where the round ran this
+    same binary. It keeps its samples as a round of one arm, "new",
+    timed as the old round was, and the children it starts keep none.
+    A word shaped as a round's id is a round where the store keeps one,
+    before any commit of that name; else it is taken as a commit or a
+    binary.
 - A Ctrl-C or SIGTERM during `--against` ends the child that runs,
   removes a binary compare's copies and ends the run by the signal. A
   commit's checkout that was written in part is written again by the next

@@ -373,3 +373,147 @@ local function test_against_a_checkout_ended_by_a_signal_ends_its_child(tmp: str
   assert(Fs.write(checkout .. "/tally_test.tl", assert(Fs.read(root .. "/tally_test.tl"))))
   ended_by_a_signal(tmp, root, checkout)
 end
+
+--- How the round the output `out` says it kept timed.
+local function timing_of(out: string): results.Timing
+  local id, path = out:match("kept round (bench%-%d+) in ([^\n]+)")
+  assert(id ~= nil and path ~= nil, out)
+  local db = assert(results.open(path))
+  local timing = assert(results.bench_timing(db, id))
+  local _, _ = db:close()
+  return timing
+end
+
+-- A round the results store keeps is the old side: this cosmic runs as that round timed, with its batch length,
+-- and its binary runs no more.
+local function test_against_a_stored_round_runs_only_this_cosmic(tmp: string)
+  local root = project(tmp)
+  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  local id = assert(out:match("kept round (bench%-%d+) in"), out)
+  local plain = timing_of(out)
+  assert(plain.target_ms == 1 and plain.best_of == 0, out)
+  out, code = run(root, { "--bench", "--json", "--against", id })
+  assert(code == 0, out)
+  assert(out:find("compared with " .. id .. " (arm this", 1, true), out)
+  assert(out:find("each side is one child", 1, true), out)
+  local value = assert(Json.decode_object((assert(out:match('({"[^\n]*})'), out))))
+  assert(value["name"] == "tally_test.tl:bench_sum" and value["rounds"] == 6, out)
+  local old_side = assert(Json.object_of(value["old"]), out)
+  assert(old_side["binary"] == id .. ":this", out)
+  assert(out:find("the same binary as this", 1, true), out)
+  local new = kept(out, "new")
+  assert(#new == 6 and new[1]!.bench == "tally_test.tl:bench_sum", out)
+  -- The round this compare kept is timed as its old side was, so a compare with it is like for like too.
+  local again = timing_of(out)
+  assert(again.target_ms == 1 and again.best_of == 0, out)
+  local newer = assert(out:match("kept round (bench%-%d+) in"), out)
+  out, code = run(root, { "--bench", "--against", newer })
+  assert(code == 0 and out:find("(arm new, ", 1, true) ~= nil and out:find("each side is one child", 1, true) ~= nil, out)
+  -- What a round sets is not the command line's to change; the same --target-ms is no change.
+  out, code = run(root, { "--bench", "--against", id, "--target-ms", "1" })
+  assert(code == 0, out)
+  out, code = run(root, { "--bench", "--against", id, "--target-ms", "5" })
+  assert(code == 2 and out:find("timed batches of at least 1 ms", 1, true) ~= nil, out)
+  out, code = run(root, { "--bench", "--against", id, "--rounds", "8" })
+  assert(code == 2 and out:find("the round's samples set the rounds", 1, true) ~= nil, out)
+  out, code = run(root, { "--bench", "--against", id, "--binary", old_cosmic(tmp) })
+  assert(code == 2 and out:find("the new side is this cosmic", 1, true) ~= nil, out)
+  -- A compare's round has two arms: "new" unless one is named, and its samples are a child each.
+  out, code = run(root, { "--bench", "--against", old_cosmic(tmp), "--rounds", "6", "--target-ms", "1",
+    "tally_test.tl" })
+  assert(code == 0, out)
+  local compared = assert(out:match("kept round (bench%-%d+) in"), out)
+  local paired = timing_of(out)
+  assert(paired.target_ms == 1 and paired.best_of == 3, out)
+  out, code = run(root, { "--bench", "--against", compared })
+  assert(code == 0 and out:find("(arm new, ", 1, true) ~= nil, out)
+  assert(not out:find("each side is one child", 1, true), out)
+  out, code = run(root, { "--bench", "--against", compared .. ":nosuch" })
+  assert(code == 2 and out:find("the round has the arms new, old; name one", 1, true) ~= nil, out)
+  out, code = run(root, { "--bench", "--against", compared .. ":old" })
+  assert(code == 0 and not out:find("the same binary as this", 1, true), out)
+  local line = assert(out:match("\n(tally_test%.tl:bench_sum [^\n]*)"), out)
+  assert(line:sub(-6) == "faster", line)
+end
+
+local function test_against_a_stored_round_refuses_what_it_cannot_compare(tmp: string)
+  local root = project(tmp)
+  local out, code = run(root, { "--bench", "--rounds", "2", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  local id = assert(out:match("kept round (bench%-%d+) in"), out)
+  out, code = run(root, { "--bench", "--against", id })
+  assert(code == 2 and out:find("a band needs 6 samples, which these benches of the round lack", 1, true) ~= nil and
+      out:find("has no bench this checkout can compare with", 1, true) ~= nil, out)
+  -- A word shaped as a round's id that the store does not keep is a commit or a binary, as any word is.
+  out, code = run(root, { "--bench", "--against", "bench-1" })
+  assert(code == 2 and out:find("; and the results store keeps no round bench-1", 1, true) ~= nil, out)
+end
+
+--- How many bench rounds the store at `root`'s build directory keeps.
+local function rounds_kept(out: string): integer
+  local path = assert(out:match("kept round bench%-%d+ in ([^\n]+)"), out)
+  local db = assert(results.open(path))
+  local rows = assert(db:rows("SELECT count(*) FROM rounds WHERE id LIKE 'bench-%'"))
+  local _, _ = db:close()
+  return rows[1]!:integer(1)
+end
+
+-- A compare with a round keeps one round, its own: the children it times keep none. A bench only this side
+-- timed is named and the run exits 1, after it compares the rest.
+local function test_against_a_stored_round_keeps_one_round_and_names_a_new_bench(tmp: string)
+  local root = project(tmp)
+  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  local id = assert(out:match("kept round (bench%-%d+) in"), out)
+  local before = rounds_kept(out)
+  out, code = run(root, { "--bench", "--against", id })
+  assert(code == 0, out)
+  assert(rounds_kept(out) == before + 1, out)
+  assert(Fs.write(root .. "/tally_test.tl", assert(Fs.read(root .. "/tally_test.tl")) .. [[
+
+local function bench_more(b: Bench.B)
+  local total = 0
+  for i = 1, b.n do total = total + i end
+end
+]]))
+  out, code = run(root, { "--bench", "--against", id, "tally_test.tl" })
+  assert(code == 1, out)
+  assert(out:find("the round has no samples of: tally_test.tl:bench_more", 1, true), out)
+  assert(out:find("\ntally_test.tl:bench_sum ", 1, true) ~= nil, out)
+end
+
+-- A round kept before rounds said how they timed is refused: what this side would time like is not known.
+local function test_against_a_round_that_does_not_say_how_it_timed_is_refused(tmp: string)
+  local root = project(tmp)
+  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  local id, path = out:match("kept round (bench%-%d+) in ([^\n]+)")
+  assert(id ~= nil and path ~= nil, out)
+  local db = assert(results.open(path))
+  assert(db:run("DELETE FROM bench_rounds WHERE round = ?1", { { text = id } }))
+  local _, _ = db:close()
+  out, code = run(root, { "--bench", "--against", id })
+  assert(code == 2 and out:find("does not say how it timed its benches; keep a new round", 1, true) ~= nil, out)
+end
+
+-- A bench whose file the checkout no longer has is left out, said, and the rest are compared.
+local function test_against_a_stored_round_leaves_out_a_file_gone(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/other_test.tl", [[
+local Bench = require("cosmic.bench")
+
+local function bench_count(b: Bench.B)
+  local total = 0
+  for i = 1, b.n do total = total + i end
+end
+]]))
+  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "tally_test.tl", "other_test.tl" })
+  assert(code == 0, out)
+  local id = assert(out:match("kept round (bench%-%d+) in"), out)
+  assert(Fs.remove(root .. "/tally_test.tl"))
+  out, code = run(root, { "--bench", "--against", id })
+  assert(code == 0, out)
+  assert(out:find("no longer has the files of these benches of the round: tally_test.tl:bench_sum", 1, true), out)
+  assert(out:find("\nother_test.tl:bench_count ", 1, true) ~= nil and not out:find("\ntally_test.tl:bench_sum ", 1, true), out)
+end
