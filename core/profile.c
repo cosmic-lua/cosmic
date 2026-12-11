@@ -31,6 +31,7 @@
 #include "ldebug.h"
 #include "lstate.h"
 #include "memory.h"
+#include "surface.h"
 #include "syscalls.h"
 
 /* The thread a resume runs, NULL while only the main thread runs:
@@ -98,8 +99,10 @@ struct span_total {
   unsigned long count;
   int64_t wall_ns;
   int64_t cpu_ns;
-  /* The most the Lua heap held, in KB, as a span of this path closed;
-   * 0 where none closed with the state at hand. */
+  /* The most the Lua heap held, in KB, as a span of this path closed:
+   * the state's allocator's blocks, buffers and external strings with
+   * its objects (cosmic_surface_allocated); 0 where none closed with the
+   * state at hand. */
   long heap_kb;
 };
 
@@ -498,9 +501,10 @@ bool cosmic_profile_span_close (int64_t token) {
   int at = open_depth - 1;
   while (at >= 0 && open_spans[at].token != token) at--;
   bool closed = span_totals != NULL && token > 0 && at >= 0;
-  /* The heap as the span closes, read on the state that runs it: what
-   * the phase left alive, and garbage not yet collected. */
-  if (closed) close_spans(at, main_state != NULL ? (long)lua_gc(main_state, LUA_GCCOUNT, 0) : 0);
+  /* The heap as the span closes: what the phase left alive, and garbage
+   * not yet collected, with the buffers and external strings the
+   * collector's own count leaves out. */
+  if (closed) close_spans(at, main_state != NULL ? (long)(cosmic_surface_allocated() / 1024) : 0);
   return closed;
 }
 

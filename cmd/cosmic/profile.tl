@@ -32,7 +32,8 @@ local record verb
   end
 
   --- One `span` line: the path of names (`[outer];[inner]`), how many spans of that path closed, their wall
-  --- and CPU nanoseconds, and the most the Lua heap held, in KB, as one closed.
+  --- and CPU nanoseconds, and the most the Lua heap held, in KB, as one closed: its objects and the buffers and
+  --- external strings `collectgarbage("count")` leaves out ([`sys.memory_census`]'s `allocated`).
   record Span
     path: string
     count: integer

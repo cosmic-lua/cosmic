@@ -730,6 +730,24 @@ COSMIC_SYSCALL(cpu_count, 0);
 COSMIC_SYSCALL(memory_available, 0);
 
 /*
+ * --- What this process's memory holds, in bytes, for a census of where it goes.
+ * ---@class MemoryCensus
+ * ---@field lua integer the bytes of the Lua state's objects, as `collectgarbage("count")` counts them
+ * ---@field allocated integer the bytes the state's allocator holds for Lua: its objects and the buffers and external strings the count leaves out (a `table.concat`, a stream's read, a `gsub` result past the buffer's first block)
+ * ---@field in_use integer the bytes of every block malloc has handed out and not had back, C's own with Lua's: mimalloc's main heap on Linux, the malloc zones' bytes in use on macOS
+ * ---@field committed integer the bytes malloc holds from the kernel, used and free: mimalloc's committed memory on Linux, the malloc zones' allocated bytes on macOS; more than in_use by the free space in its pages, and it may count pages committed but not yet touched
+ * ---@field resident integer the process's resident bytes: /proc/self/statm on Linux, the task's resident size on macOS: malloc's touched pages with code, stacks and mapped files
+ */
+
+/*
+ * --- Where this process's memory goes: the Lua objects, the allocator's blocks for Lua, every block malloc holds, malloc's committed memory (each a larger whole than the one before) and the resident set. EIO where the resident set or malloc's pages cannot be read; ENOSYS on a system other than Linux and macOS.
+ * ---@return MemoryCensus|nil census the five counts, or nil on failure
+ * ---@return string error what went wrong, when census is nil
+ * ---@return integer errno the error number, when census is nil
+ */
+COSMIC_SYSCALL(memory_census, 0);
+
+/*
  * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list, "xsave" (cpuid's XSAVE) and "genuine_intel" (cpuid's vendor GenuineIntel, which /proc/cpuinfo writes as its vendor_id); on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
  * ---@return {string} features the features this processor has
  */
