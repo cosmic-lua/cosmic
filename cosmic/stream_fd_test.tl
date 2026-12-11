@@ -8,7 +8,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 
 --- The next chunk of `reader`: raises where it ended or failed.
 local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
@@ -178,13 +178,13 @@ local function test_a_wait_the_caller_gives_replaces_the_poll(tmp: string)
   local calls: integer = 0
   local fail: string? = nil
   local w = Stream.to_fd(writer, { nonblocking = true, wait = function(fd: integer,
-                                                                       events: integer, left: integer?): boolean, string
+                                                                       events: integer, left: integer?): (true) | (nil, Failure)
     calls = calls + 1
     assert(fd == writer and events == sys.POLLOUT and left == nil)
     local failure = fail
-    if failure ~= nil then return false, failure end
+    if failure ~= nil then return nil, Failure.new(failure) end
     table.insert(seen, drained(reader))
-    return true, ""
+    return true
   end })
   assert(w:write(body))
   table.insert(seen, drained(reader))
@@ -212,7 +212,7 @@ local function test_the_options_are_checked()
   Test.raises(function() local _ = Stream.to_fd(1, { timeout_ns = Clock.ms(5) }) end, "nonblocking")
   Test.raises(function()
     local _ = Stream.to_fd(1, { wait = function(_: integer, _: integer, _: integer?):
-        boolean, string return true, "" end })
+        (true) | (nil, Failure) return true end })
   end, "nonblocking")
   Test.raises(function() local _ = Stream.from_fd(0, { nonblocking = true, timeout_ns = -1 }) end,
     "timeout_ns")

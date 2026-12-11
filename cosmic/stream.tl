@@ -89,10 +89,11 @@ local record Stream
     --- ([`sys.POLLIN`] or [`sys.POLLOUT`]) and the time left in
     --- nanoseconds, nil for no limit, and returns true once the
     --- descriptor may be ready (the read or write tries again, and
-    --- waits again if it was not), or false and why: [`Poll.TIMEOUT`]
-    --- or [`Poll.CANCELLED`] end the call and leave the stream usable,
-    --- any other why ends the stream for good.
-    wait?: function(integer, integer, integer?): boolean, string
+    --- waits again if it was not), or nil and a [`Failure`]: one in the
+    --- words [`Poll.TIMEOUT`], [`Poll.CANCELLED`] or [`Poll.INTERRUPTED`] ends the call and
+    --- leaves the stream usable, any other ends the stream for good,
+    --- each returned as it is.
+    wait?: function(integer, integer, integer?): (true) | (nil, Failure)
   end
 
   --- What [`Stream.to_fd`] returns: a Writer that counts what the
@@ -468,21 +469,19 @@ end
 --- Waits for `fd` to have `events` until `deadline` (nil for no limit),
 --- through the caller's `wait` or [`Poll.wait`].
 local function wait_for(fd: integer, events: integer, opts: Stream.FdOptions,
-                        deadline: integer?): boolean, string
+                        deadline: integer?): (true) | (nil, Failure)
   local left: integer? = nil
   if deadline ~= nil then left = math.max(deadline - Clock.monotonic_ns(), 0) end
   local wait = opts.wait
   if wait ~= nil then return wait(fd, events, left) end
-  local ok, why = Poll.wait(fd, events, left)
-  if not ok then return false, why.message end
-  return true, ""
+  return Poll.wait(fd, events, left)
 end
 
 --- Whether a failed wait leaves its stream as it was: a deadline, a
 --- cancelled task or a caught signal took nothing, so the call may be
 --- made again.
-local function resumable(why: string): boolean
-  return why == Poll.TIMEOUT or why == Poll.CANCELLED or why == Poll.INTERRUPTED
+local function resumable(why: Failure): boolean
+  return why.message == Poll.TIMEOUT or why.message == Poll.CANCELLED or why.message == Poll.INTERRUPTED
 end
 
 -- Closes the descriptor the Reader owns, once.
@@ -503,7 +502,7 @@ local class FdReader is Stream.Reader
   -- is an explicit close (reads fail); `failed` is a sticky error.
   mut ended: boolean
   mut closed: boolean
-  mut failed?: string
+  mut failed?: Failure
   -- The file's size, which `skip` checks the new position against; set
   -- with `skip`, only on a regular file.
   mut size?: integer
@@ -512,7 +511,7 @@ local class FdReader is Stream.Reader
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     wanted(max_bytes)
     local failed = self.failed
-    if failed then return nil, Failure.of_words(failed) end
+    if failed then return nil, failed end
     if self.closed then return nil, Failure.of_words(closed_reader) end
     if self.ended then return false end
     local fd, opts = self.fd, self.opts
@@ -529,14 +528,15 @@ local class FdReader is Stream.Reader
       end
       if not (opts.nonblocking == true and (errno == sys.EAGAIN or errno == sys.EINTR)) then
         local why = if trouble ~= "" then trouble else "stream: read failed" end
-        self.failed = why
-        return nil, Failure.of_words(why)
+        local failure = Failure.of_words(why)
+        self.failed = failure
+        return nil, failure
       end
       local ready, why = wait_for(fd, sys.POLLIN, opts, deadline)
-      if not ready then
-        if resumable(why) then return nil, Failure.of_words(why) end
+      if ready == nil then
+        if resumable(why) then return nil, why end
         self.failed = why
-        return nil, Failure.of_words(why)
+        return nil, why
       end
     end
   end
@@ -553,18 +553,20 @@ end
 -- of that Reader, not put on the shared methods.
 local function file_skip(self: FdReader, n: integer): (true) | (nil, Failure)
   local failed = self.failed
-  if failed then return nil, Failure.of_words(failed) end
+  if failed then return nil, failed end
   if self.closed then return nil, Failure.of_words(closed_reader) end
   if n == 0 then return true end
   if self.ended then
     local why = "stream: skip past the end of the file"
-    self.failed = why
-    return nil, Failure.of_words(why)
+    local failure = Failure.of_words(why)
+    self.failed = failure
+    return nil, failure
   end
   local at, trouble = sys.lseek(self.fd, n, sys.SEEK_CUR)
   if at == nil then
-    self.failed = trouble
-    return nil, Failure.of_words(trouble)
+    local failure = Failure.of_words(trouble)
+    self.failed = failure
+    return nil, failure
   end
   -- lseek happily moves past the end; the size says whether that
   -- skipped bytes the file never had. It is asked for again only
@@ -578,8 +580,9 @@ local function file_skip(self: FdReader, n: integer): (true) | (nil, Failure)
     end
     if at > size then
       local why = "stream: skip past the end of the file"
-      self.failed = why
-      return nil, Failure.of_words(why)
+      local failure = Failure.of_words(why)
+      self.failed = failure
+      return nil, failure
     end
   end
   return true
@@ -1161,13 +1164,13 @@ local class ToFdWriter is Stream.FdWriter
   fd: integer
   options: Stream.FdOptions
   mut closed: boolean
-  mut failed?: string
+  mut failed?: Failure
   mut went: integer
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed then return nil, Failure.of_words(closed_writer) end
     local failed = self.failed
-    if failed then return nil, Failure.of_words(failed) end
+    if failed then return nil, failed end
     local fd, options = self.fd, self.options
     local deadline: integer? = nil
     local timeout = options.timeout_ns
@@ -1186,17 +1189,18 @@ local class ToFdWriter is Stream.FdWriter
       if put ~= nil then
         if put == 0 then
           local why = "stream: write made no progress"
-          self.failed = why
-          return nil, Failure.of_words(why)
+          local failure = Failure.of_words(why)
+          self.failed = failure
+          return nil, failure
         end
         at = at + put
         self.went = self.went + put
       elseif options.nonblocking == true and (errno == sys.EAGAIN or errno == sys.EINTR) then
         local ready, why = wait_for(fd, sys.POLLOUT, options, deadline)
-        if not ready then
-          if resumable(why) then return nil, Failure.of_words(why) end
+        if ready == nil then
+          if resumable(why) then return nil, why end
           self.failed = why
-          return nil, Failure.of_words(why)
+          return nil, why
         end
       elseif errno == sys.EINTR then
         -- A blocking write a signal interrupted before it took a byte
@@ -1206,8 +1210,9 @@ local class ToFdWriter is Stream.FdWriter
         -- no room now, which a later write may find.
         return nil, Failure.of_words(trouble)
       else
-        self.failed = trouble
-        return nil, Failure.of_words(trouble)
+        local failure = Failure.of_words(trouble)
+        self.failed = failure
+        return nil, failure
       end
     end
     return true
