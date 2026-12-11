@@ -1932,7 +1932,14 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   -- key trusts its declaration as it trusts the test's own.
   if key == nil and job.unrun ~= true then rec.tally.every = rec.tally.every + 1 end
   local ran_at_ns, recorded_key = Clock.now_ns(), run_key(key or "", key)
-  if job.unrun ~= true then rec.ran_ns[id] = elapsed end
+  if job.unrun ~= true then
+    rec.ran_ns[id] = elapsed
+    -- Only a test its worker reported on ran: one refused or that never started has no time to keep.
+    if reported ~= nil then
+      local outcome = if not passed then "fail" elseif skipped ~= "" then "skip" else "pass" end
+      rec.ran_times[#rec.ran_times + 1] = { path = job.m.file, test = job.name, ns = elapsed, outcome = outcome }
+    end
+  end
   local saved, save_trouble = record_run(rec.records, job.m.path, job.name, kept_pass,
     message, ran_at_ns, recorded_key, rec.run_at_ns, elapsed)
   if not saved then
@@ -3351,7 +3358,7 @@ local function make_recording(ctx: Run)
     checks = ctx.checks == true, files = {}, violations = {}, violation_order = {}, violation_tests = {},
     violations_dropped = 0, fact_wraps = assert(ctx.result).fact_wraps,
     parameter_checks = assert(ctx.result).parameter_checks, violation_met = {}, violators = {}, violator_ns = {},
-    ran_ns = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
+    ran_ns = {}, ran_times = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
     hits = hits, by_test = by_test, packed_by_test = {}, packs = {}, unowned = unowned,
@@ -4103,6 +4110,29 @@ local function say_timings(ctx: Run): string
   return ""
 end
 
+--- Keeps the time of each test a run (not a bench run) ran in the results store ([`build.results`]): a round of
+--- one arm, "this", or "checked" for a checked run, so [`results.test_times`] finds a slow test across runs. A
+--- store that cannot be written is said and is no failure of the run: the tests' verdicts stand without it.
+local function keep_test_times(ctx: Run)
+  local rec, handle = assert(ctx.rec), ctx.handle
+  if ctx.bench ~= nil or handle == nil or #rec.ran_times == 0 then return end
+  local binary, binary_trouble = Proc.executable()
+  if binary == nil then
+    log:complain("test: results: this cosmic's path: " .. tostring(binary_trouble))
+    return
+  end
+  local path = results.path(handle.dir)
+  local db, open_trouble = results.open(path)
+  if db == nil then
+    log:complain("test: " .. open_trouble)
+    return
+  end
+  local _, keep_trouble = results.keep_tests(db, { started_ns = ctx.run_at_ns,
+    arm = if ctx.checks == true then "checked" else "this" end, path = binary, times = rec.ran_times })
+  local _, _ = db:close()
+  if keep_trouble ~= nil then log:complain("test: " .. keep_trouble) end
+end
+
 --- The run's summary said, last on stdout, with the skips, failures and
 --- errors that bear on it, and its exit code: 0 when every test passed.
 local function report(ctx: Run): integer
@@ -4112,6 +4142,7 @@ local function report(ctx: Run): integer
   local refused = assert(ctx.refusals)
   local unkept = say_timings(ctx)
   if unkept ~= "" then errors[#errors + 1] = unkept end
+  keep_test_times(ctx)
   if #failures == 0 and #errors == 0 and #refused == 0 then
     if total == 0 then
       log:say("test: nothing to run: a test is a top-level `local function " ..

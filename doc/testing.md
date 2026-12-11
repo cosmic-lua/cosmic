@@ -97,9 +97,18 @@ to the bytes one operation reads for a rate in GB/s.
 - Each bench run keeps its timings in `results.db` in the build
   directory ([`build.results`]): a round, its arms (each binary, by the
   sha256 of its bytes) and a row of `bench_runs` for each timed batch.
-  `--against` keeps a round of two arms, "old" and "new". The store is
-  history, kept apart from `build.db`, which a schema change makes
-  again. The agent evals keep their rounds in tables of the same shape.
+  `--against` keeps a round of two arms, "old" and "new". A plain
+  `cosmic test` keeps the time and outcome of each test it ran
+  (`test_runs`, each test named once in `tests`), so a slow test can be
+  followed across runs ([`results.test_times`]): `cosmic sql --db
+  <build directory>/results.db "select t.round, t.ns, t.outcome from
+  test_runs t join tests n on n.id = t.test where n.path =
+  'build/results_test.tl' and n.test = 'test_a_prune_keeps_the_newest_rounds_of_one_kind'
+  order by t.round desc"`. Bench rounds keep their newest 100 and test
+  rounds their newest 30; keeping one more drops the oldest. The
+  store is history, kept apart from `build.db`, which a schema change
+  makes again. The agent evals keep their rounds in tables of the same
+  shape.
 
 doc/decisions/0002-one-companion-one-runner.md says why a bench is a
 function of a test file.
@@ -1588,6 +1597,7 @@ Other rules:
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
+[`results.test_times`]: ../build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl
 [`sys.cpu_features`]: ../core/syscalls.h
 [`Test.cosmic`]: ../cosmic/test.tl
