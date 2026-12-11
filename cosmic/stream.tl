@@ -241,12 +241,6 @@ local record Stream
     "other"
   end
 
-  -- TODO: once `cosmic docs` lists the fields a record gets from an `is`
-  -- parent, the pages of Tar.Entry, Zip.Entry, Archive.Entry and
-  -- Archive.Reader should show path, kind, mode, size, mtime, linkpath and
-  -- open (this interface's, with their docs) beside each record's own
-  -- fields; today those two aliases list none and the records list only
-  -- what they redeclare.
   --- One entry of a tar or a zip, as [`cosmic.archive`] walks both. The
   --- interface lives here, not there, because Teal's interface
   --- conformance is nominal: [`cosmic.tar`] and [`cosmic.zip`] each
