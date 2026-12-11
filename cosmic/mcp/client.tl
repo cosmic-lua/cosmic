@@ -22,7 +22,10 @@
 --- `code` holds the JSON-RPC code where the server refused the request
 --- ([`Mcp.METHOD_NOT_FOUND`], [`Mcp.UNSUPPORTED_VERSION`]), and nil where
 --- the request never got a response (a pipe closed, a connection
---- refused, a timeout).
+--- refused, a timeout). Such a failure keeps the transport's kind and
+--- errno: "timeout" for a request past `timeout_ns`, "cancelled" for one
+--- whose task was cancelled, "system" with the errno for a pipe or a
+--- socket that failed.
 ---
 --- A tool's result, a resource's text and a prompt are what the server
 --- says, and a model reads them: treat them as untrusted input, as the
@@ -135,9 +138,6 @@ local record McpClient
   --- one per page), its response read before it returns. Tasks of one run
   --- may call a session at once: over stdio each request waits for its
   --- own response, and over HTTP each is a POST of its own.
-  -- TODO: once Failure has a kind (the API audit's finding 2), give a
-  -- request that timed out or whose pipe closed its kind, so a caller
-  -- tells it from a refusal without reading the words.
   interface Session
     --- What the server is: the versions it speaks, what it can do,
     --- how it names itself.
@@ -797,8 +797,10 @@ local function write_line(link: Link, text: string): (true) | (nil, Failure)
   for _, turn in ipairs(link.writers) do
     turn:notify_one()
   end
-  if trouble ~= nil then
-    return nil, Failure.new("mcp: writing to the server: " .. tostring(trouble))
+  -- A local of its own: `trouble` is written in a closure, which no test narrows.
+  local failed = trouble
+  if failed ~= nil then
+    return nil, Failure.within(failed, "mcp: writing to the server")
   end
   return true
 end
@@ -848,8 +850,10 @@ end
 local function read_one(link: Link): boolean
   local line, trouble = link.lines:read()
   if line == nil then
+    -- Lines read on only after these two words ([`Stream.lines`]); a failure of the same kind in other words
+    -- (a guard's signal) has failed them for good, and breaks the link with its kind kept.
     if trouble.message == Poll.CANCELLED or trouble.message == Poll.TIMEOUT then return false end
-    break_link(link, Failure.new("mcp: reading from the server: " .. tostring(trouble)))
+    break_link(link, Failure.within(trouble, "mcp: reading from the server"))
     return false
   end
   if line == false then
@@ -992,7 +996,7 @@ function McpClient.stdio(reader: Stream.Reader, writer: Stream.Writer, opts?: Mc
   return session(stdio_send(lines, writer), opts, false,
     function(): (true) | (nil, Failure)
       local ok, why = writer:close()
-      if not ok then return nil, Failure.new("mcp: " .. tostring(why)) end
+      if not ok then return nil, Failure.within(why, "mcp") end
       return true
     end)
 end
@@ -1014,7 +1018,7 @@ function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpC
   }
   local handle, why = Child.start(argv, given)
   if handle == nil then
-    return nil, Failure.new("mcp: starting " .. (argv[1] or "") .. ": " .. tostring(why))
+    return nil, Failure.within(why, "mcp: starting " .. (argv[1] or ""))
   end
   local reader, writer = handle.stdout_stream, handle.stdin_stream
   if reader == nil or writer == nil then return nil, Failure.new("mcp: the server has no pipes") end
@@ -1026,7 +1030,7 @@ function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpC
       if result == nil then
         local closed, trouble = handle:close()
         if not closed then
-          return nil, Failure.new("mcp: ending the server: " .. tostring(trouble))
+          return nil, Failure.within(trouble, "mcp: ending the server")
         end
       end
       return true
@@ -1057,12 +1061,10 @@ local function response_in(messages: {string}, id: string, lenient: boolean): (w
   return false
 end
 
---- The failure of `req` that `trouble`, the words of a transport, says: of kind "cancelled" where its task was
---- cancelled.
-local function trouble_of(req: Request, trouble: string): Failure
-  local message = "mcp: " .. req.method .. ": " .. trouble
-  if trouble == Poll.CANCELLED then return Failure.cancelled(message) end
-  return Failure.new(message)
+--- The failure of `req` that `trouble`, a transport's, says, its kind and errno kept: "cancelled" where its task was
+--- cancelled, "timeout" where it ran past its time.
+local function trouble_of(req: Request, trouble: Failure): Failure
+  return Failure.within(trouble, "mcp: " .. req.method)
 end
 
 --- The response to `req` read from `response`, an event stream, giving `req`'s `on_progress` each notice of its
@@ -1089,7 +1091,8 @@ local function streamed_response(response: Http.Response, req: Request): (wire.M
     return true
   end, { max_bytes = Mcp.MAX_MESSAGE_BYTES })
   if ok == nil then
-    if trouble ~= nil then return nil, trouble_of(req, tostring(trouble)) end
+    local failed = trouble
+    if failed ~= nil then return nil, trouble_of(req, failed) end
     return nil, Failure.new("mcp: " .. req.method .. ": an event is longer than a message may be")
   end
   return found
@@ -1169,7 +1172,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
     local timeout_ns = if req.forever then Http.FOREVER else opts.timeout_ns end
     local opened, owhy = Http.open(url, { method = "POST", timeout_ns = timeout_ns, headers = headers,
       body = body, follow = false })
-    if opened == nil then return nil, trouble_of(req, tostring(owhy)) end
+    if opened == nil then return nil, trouble_of(req, owhy) end
     local response <close> = opened
     if auth ~= nil and (response.status == 401 or response.status == 403) then
       refusal[response.status] = response.headers["www-authenticate"] or ""
@@ -1188,7 +1191,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
     else
       local text, rwhy = Stream.read_up_to(response, Mcp.MAX_MESSAGE_BYTES + 1)
       if text == nil then
-        return nil, Failure.new("mcp: " .. req.method .. ": " .. tostring(rwhy))
+        return nil, Failure.within(rwhy, "mcp: " .. req.method)
       end
       if #text > Mcp.MAX_MESSAGE_BYTES then
         return nil, Failure.new("mcp: " .. req.method .. ": the answer is longer than a message may be")
