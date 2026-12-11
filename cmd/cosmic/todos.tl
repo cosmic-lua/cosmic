@@ -14,6 +14,7 @@ local narrow = require("build.narrow")
 local plural = require("build.plural")
 local reboot = require("build.reboot")
 local todos = require("build.todos")
+local todo_scan = require("build.todo_scan")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
@@ -32,14 +33,15 @@ end
 --- how many open with it, where the first is, and the spelling it is
 --- indexed under. None where there are none.
 local function misses_said(misses: {todos.Miss}, paths: {string}): {string}
-  local kinds: {string} = { "tag", "bare", "fixme" }
+  local kinds: {string} = { "tag", "bare", "fixme", "after" }
   local counted: mut {string:integer} = {}
   local first: mut {string:todos.Miss} = {}
   local alike: mut {string:boolean} = {}
   for _, miss in ipairs(misses) do
     if narrow.holds(paths, miss.file) and shown_miss(miss) then
       local kind = if miss.spelling:sub(1, 5) == "TODO(" then "tag"
-        elseif miss.spelling == "TODO" then "bare" else "fixme" end
+        elseif miss.spelling == "TODO" then "bare"
+        elseif miss.spelling == todo_scan.AFTER_CODE then "after" else "fixme" end
       counted[kind] = (counted[kind] or 0) + 1
       local earlier = first[kind]
       if earlier == nil then
@@ -63,6 +65,9 @@ local function misses_said(misses: {todos.Miss}, paths: {string}): {string}
         spelled = "`TODO: " .. (if tag ~= "" then tag .. ": " else "" end) .. "...`"
       elseif kind == "bare" then
         shown = "`TODO` with no colon"
+      elseif kind == "after" then
+        shown = "`TODO:` after code"
+        spelled = "the TODO on a line of its own"
       end
       local opening = if count == 1 then plural.count(count, "comment") .. " opens with " .. shown .. " and is not indexed (" ..
           where .. ")"

@@ -99,6 +99,7 @@
       # them for a baseline CPU is pinned. Once bin/zig.pin names a zig that builds them for
       # the baseline CPU, or the writes name another cause, replace
       # this TODO.
+      #
       # The newest of this leg's entries main saved for this vendor part:
       # of this core part (whole, a boot's, then one a failed assemble
       # left), else any. Only the platform job saves them. The weekly

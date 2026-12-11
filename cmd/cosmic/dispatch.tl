@@ -180,6 +180,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- TODO: attach this run's published projection before its writer releases
   -- the publication lock, once writer exposes a stable-consumption callback:
   -- another successful build can replace the path before this attach.
+  --
   -- The projection is the tool's own output of this run, not a file it was handed.
   local attached, attach_trouble = Store.attach(database, { unchecked_bytecode = true })
   if not attached then

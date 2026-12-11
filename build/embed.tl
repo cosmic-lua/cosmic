@@ -584,6 +584,7 @@ function embed.database(project: string, main: string, roots?: string): string?,
     -- cosmic.web, as Store.seal does for the zones: the closure of main
     -- below follows the project's edges, and would follow the binary's
     -- `imports` too. Nothing blocks it.
+    --
     -- A binary written before `web_assets` existed has no such table:
     -- the program then carries none, and cosmic.web.htmx says to rebuild.
     local has_web, web_trouble = binary:rows(

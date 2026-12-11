@@ -526,6 +526,7 @@ static int drop_capabilities (void) {
  * Landlock rule on /proc files, or a seccomp filter able to tell the
  * path -- or on setting it from here to the parent's own, which the
  * kernel only lets a process holding CAP_AUDIT_CONTROL do.
+ *
  * A child given the host's /proc (opted in) cannot confine one of its
  * own (EROFS writing its uid_map there), and sees the host's processes
  * and state, whose pids are not the ones it is in (it is pid 2 of its
@@ -587,6 +588,7 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * would take the child's mounts from under it, so this waits on the
  * process table's `waitpid` removing a directory its `spawn` handed the
  * reaped child's pid.
+ *
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
