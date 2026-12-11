@@ -305,7 +305,12 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     local x = Lexer.x(tokens, at)
     -- The end of the file has no code to line up with: its column is where the last line ended.
     if item.x == x and Lexer.kind(tokens, at) ~= "$EOF$" then
-      return token_column(at, prev_token)
+      -- A `;` is deleted ([`without_semicolons`]), so the comment lines up with the token after it.
+      local lined = at
+      while Lexer.text(tokens, lined) == ";" do
+        lined = lined + 1
+      end
+      return token_column(lined, prev_token)
     end
     local levels = cursor.levels
     local anchor = levels.anchors[at]

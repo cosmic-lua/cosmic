@@ -177,12 +177,24 @@ local function flags_of(source: string): {Flag}, {Flag}
   while items[lead] ~= nil and items[lead].kind == "token" and items[lead].text == ";" do
     lead = lead + 1
   end
+  -- Whether a `;` the layout deletes had a break before it, and a blank line, which move to the token or comment
+  -- after it on its line ([`build.fix.layout`]'s `without_semicolons`).
+  local semicolon_owes, owed_blank = false, false
   for i, item in ipairs(items) do
+    local carried = false
+    if item.kind == "token" and item.text == ";" then
+      if item.newlines > 0 and not semicolon_owes then
+        semicolon_owes, owed_blank = true, item.blank
+      end
+    elseif item.kind ~= "eof" then
+      carried = semicolon_owes and item.newlines == 0
+      semicolon_owes = false
+    end
     -- The end of the file is left out: whether a final break precedes it is the file's last newline. So are the
     -- breaks before the first item kept, which are dropped unless a `#!` line comes first.
     if item.kind ~= "eof" and (i > lead or stream.shebang ~= nil) then
-      local breaks = (item.newlines > 0 and moved[i] ~= true) or (owed and item.kind == "token")
-      local flag = (if breaks then "n" else "-" end) .. (if item.blank then "b" else "-" end)
+      local breaks = (item.newlines > 0 and moved[i] ~= true) or (owed and item.kind == "token") or carried
+      local flag = (if breaks then "n" else "-" end) .. (if item.blank or (carried and owed_blank) then "b" else "-" end)
       if item.kind == "comment" then
         comments[#comments + 1] = { token = 0, flag = flag }
       elseif not table_comma(items, i) and item.text ~= ";" then
