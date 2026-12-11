@@ -3,10 +3,11 @@
 local Analyzer = require("build.syntax_analyzer")
 local Node = require("build.syntax_node")
 local SyntaxLinkText = require("build.syntax_link_text")
+local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local support = require("build.test_support_fixture")
 
-Test.policy{}
+Test.policy{ grants = { { path = "cosmic/csv.tl", letters = "r" } } }
 
 --- Joins lines the way a real source file would read.
 local function lines(...: string): string
@@ -356,6 +357,21 @@ local function test_a_catalog_message_is_read_through_a_failure_constructor()
   assert(#found.catalog == 2, tostring(#found.catalog))
   assert(support.nth(found.catalog, 1).message == "store: the key is ", support.nth(found.catalog, 1).message)
   assert(support.nth(found.catalog, 2).message == "sessions: store", support.nth(found.catalog, 2).message)
+end
+
+--- csv's parse refusals, each a [`Failure.at`] at a line and column, are cataloged under the module's prefix: the words an
+--- agent searches for when a CSV text is refused.
+local function test_csv_parse_refusals_are_cataloged()
+  local found = analyzed((assert(Fs.read("cosmic/csv.tl"))), "cosmic/csv.tl")
+  local symbols: mut {string: string} = {}
+  for _, entry in ipairs(found.catalog) do
+    symbols[entry.message] = entry.symbol
+  end
+  for _, want in ipairs({ "csv: unclosed quote opened", "csv: a quote inside an unquoted field",
+      "csv: after a closing quote, expected the delimiter or the end of the line" }) do
+    assert(symbols[want] == "read", want)
+  end
+  assert(symbols["csv: the record has , the header "] == "Csv.table", "the record count refusal")
 end
 
 --- A refusal through the chunk's [`Failure.refuser`] is cataloged with the prefix the refuser gives it, as a program

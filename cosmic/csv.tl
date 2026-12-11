@@ -174,12 +174,6 @@ local Sqlite = require("cosmic.sqlite")
 --- [`Failure`] under the module's name, about `path` when one is given.
 local refuse <const> = Failure.refuser("csv")
 
---- What a reader returns for text it refuses: nil and a [`Failure`]
---- under the module's name at `line` and `column` of the text.
-local function refuse_at(why: string, line: integer, column: integer): nil, Failure
-  return nil, Failure.at("csv: " .. why, line, column)
-end
-
 --- The delimiter an option names, `,` for nil. Raises, naming the caller of
 --- the function that calls this, when it is not one byte or is a quote or a
 --- line break.
@@ -230,7 +224,7 @@ local function read(text: string, delimiter: string): (Scan) | (nil, Failure)
           while true do
             local quote = text:find('"', from, true)
             if quote == nil then
-              return refuse_at("unclosed quote opened", line, opened - line_start + 1)
+              return nil, Failure.at("csv: unclosed quote opened", line, opened - line_start + 1)
             end
             parts[#parts + 1] = text:sub(from, quote - 1)
             if text:byte(quote + 1) == 34 then
@@ -262,7 +256,7 @@ local function read(text: string, delimiter: string): (Scan) | (nil, Failure)
             pos = pos + 2
             ended, broke = true, true
           else
-            return refuse_at("after a closing quote, expected the delimiter or the end of the line",
+            return nil, Failure.at("csv: after a closing quote, expected the delimiter or the end of the line",
               line, pos - line_start + 1)
           end
         else
@@ -274,7 +268,7 @@ local function read(text: string, delimiter: string): (Scan) | (nil, Failure)
           else
             local found = text:byte(stop)
             if found == 34 then
-              return refuse_at("a quote inside an unquoted field", line, stop - line_start + 1)
+              return nil, Failure.at("csv: a quote inside an unquoted field", line, stop - line_start + 1)
             end
             local value = text:sub(pos, stop - 1)
             if found == 10 then
@@ -499,7 +493,7 @@ function Csv.table(text: string, opts?: Csv.Options): (Csv.Table) | (nil, Failur
         record = { "" }
       end
     elseif #record ~= #names then
-      return refuse_at("the record has " .. tostring(#record) ..
+      return nil, Failure.at("csv: the record has " .. tostring(#record) ..
           (if #record == 1 then " field" else " fields" end) .. ", the header " .. tostring(#names), began_at, 1)
     end
     if #record > 0 then
