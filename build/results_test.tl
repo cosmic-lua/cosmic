@@ -4,12 +4,14 @@ local Hash = require("cosmic.hash")
 local results = require("build.results")
 local Sqlite = require("cosmic.sqlite")
 
+local TIMING <const>: results.Timing = { target_ms = 50, best_of = 3 }
+
 local function test_a_bench_round_keeps_each_arm_by_its_binary(tmp: string)
   local old, new = tmp .. "/old", tmp .. "/new"
   assert(Fs.write(old, "old bytes"))
   assert(Fs.write(new, "new bytes"))
   local db = assert(results.open(results.path(tmp)))
-  local id = assert(results.keep_bench(db, { started_ns = 42, arms = {
+  local id = assert(results.keep_bench(db, { started_ns = 42, timing = TIMING, arms = {
     { name = "old", path = old, samples = {
       { bench = "a_test.tl:bench_x", rep = 2, ns_per_op = 20.5, n = 8, bytes = 0 },
       { bench = "a_test.tl:bench_x", rep = 1, ns_per_op = 10.0, n = 8, bytes = 0 } } },
@@ -24,6 +26,10 @@ local function test_a_bench_round_keeps_each_arm_by_its_binary(tmp: string)
   assert(arms[2]!:text(1) == "old" and arms[2]!:text(2) == Hash.hex_sha256("old bytes"))
   local round = assert(db:rows("SELECT started_ns, finished_ns FROM rounds WHERE id = ?1", { { text = id } }))
   assert(round[1]!:integer(1) == 42 and round[1]!:integer(2) >= 42)
+  local timing = assert(results.bench_timing(db, id))
+  assert(timing.target_ms == 50 and timing.best_of == 3)
+  local untimed, untimed_why = results.bench_timing(db, "bench-1")
+  assert(untimed == nil and untimed_why:find("does not say how it timed", 1, true) ~= nil, untimed_why)
   local _, _ = db:close()
 end
 
@@ -32,14 +38,14 @@ local function test_a_round_that_cannot_be_kept_keeps_nothing(tmp: string)
   local binary = tmp .. "/cosmic"
   assert(Fs.write(binary, "bytes"))
   local db = assert(results.open(results.path(tmp)))
-  local round: results.Round = { started_ns = 7, arms = { { name = "this", path = binary, samples = {
+  local round: results.Round = { started_ns = 7, timing = TIMING, arms = { { name = "this", path = binary, samples = {
     { bench = "a_test.tl:bench_x", rep = 1, ns_per_op = 1.0, n = 1, bytes = 0 } } } } }
   assert(results.keep_bench(db, round))
   local id, why = results.keep_bench(db, round)
   assert(id == nil and tostring(why):find("UNIQUE", 1, true) ~= nil, tostring(why))
   local count = assert(db:rows("SELECT count(*) FROM bench_runs"))
   assert(count[1]!:integer(1) == 1)
-  local missing, missing_why = results.keep_bench(db, { started_ns = 8, arms = {
+  local missing, missing_why = results.keep_bench(db, { started_ns = 8, timing = TIMING, arms = {
     { name = "this", path = tmp .. "/absent", samples = {} } } })
   assert(missing == nil and tostring(missing_why):find("/absent", 1, true) ~= nil, tostring(missing_why))
   local _, _ = db:close()
@@ -81,7 +87,7 @@ local function test_a_prune_keeps_the_newest_rounds_of_one_kind(tmp: string)
   for i = 1, 5 do
     assert(results.keep_tests(db, { started_ns = i, arm = "this", path = binary, times = {
       { path = "a_test.tl", test = "test_x", ns = i, outcome = "pass" } } }))
-    assert(results.keep_bench(db, { started_ns = i, arms = { { name = "this", path = binary, samples = {
+    assert(results.keep_bench(db, { started_ns = i, timing = TIMING, arms = { { name = "this", path = binary, samples = {
       { bench = "a_test.tl:bench_x", rep = 1, ns_per_op = 1.0, n = 1, bytes = 0 } } } } }))
   end
   assert(db:run("INSERT INTO rounds (id, started_ns) VALUES ('eval-0', 0)"))
@@ -96,6 +102,7 @@ local function test_a_prune_keeps_the_newest_rounds_of_one_kind(tmp: string)
   assert(results.prune(db, "tests", 2)! == 0)
   assert(results.prune(db, "bench", 1)! == 4)
   assert(count("SELECT count(*) FROM bench_runs") == 1)
+  assert(count("SELECT count(*) FROM bench_rounds") == 1)
   local _, _ = db:close()
 end
 

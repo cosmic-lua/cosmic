@@ -281,8 +281,8 @@ local function options_of(argv: {string}): Read
     local old = parsed.values["--against"]
     if old ~= nil then
       return { code = test_against.run({ root = root, selectors = selectors, old = old, binary = parsed.values["--binary"],
-        rounds = parsed.integers["--rounds"] or test_against.DEFAULT_ROUNDS,
-        target_ms = target_ms, json = parsed.set["--json"] == true }) }
+        rounds = parsed.integers["--rounds"], target_ms = target_ms,
+        target_given = parsed.all["--target-ms"] ~= nil, json = parsed.set["--json"] == true }) }
     end
     if parsed.values["--binary"] ~= nil then
       log:complain("test: --binary names the new side of --against")

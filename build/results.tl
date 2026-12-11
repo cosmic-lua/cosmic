@@ -8,9 +8,10 @@
 ---
 --- `cosmic test --bench` keeps a round of one arm, "this", with every timed batch of each bench a row of
 --- `bench_runs`. `cosmic test --bench --against` keeps a round of two arms, "old" and "new", with each round's best
---- batch of each side a row. A plain `cosmic test` keeps a round of one arm, "this" ("checked" for a checked run),
---- with the time of each test it ran a row of `test_runs`: [`results.test_times`] lists one test's times across
---- rounds.
+--- batch of each side a row. `bench_rounds` says how a bench round timed: the least length of a batch, and whether
+--- each sample was a batch of one child that timed them all, or the fastest of a child's batches, a child a sample.
+--- A plain `cosmic test` keeps a round of one arm, "this" ("checked" for a checked run), with the time of each test
+--- it ran a row of `test_runs`: [`results.test_times`] lists one test's times across rounds.
 ---
 --- A round's kind is its id's prefix ("bench", "tests"). Each kind keeps its newest rounds ([`results.KEEP`]):
 --- keeping one more drops the oldest ([`results.prune`]), so the store does not grow without end. A test's file
@@ -84,9 +85,19 @@ local record results
     samples: {Sample}
   end
 
+  --- How a bench round timed its samples: a row of `bench_rounds`.
+  record Timing
+    --- The least length of a batch, `--target-ms`.
+    target_ms: integer
+    --- 0 where every sample of a bench is one batch of one child, which timed them all (`cosmic test --bench`);
+    --- else each sample is the fastest of as many batches of a child of its own (`--against`).
+    best_of: integer
+  end
+
   --- A bench round to keep.
   record Round
     started_ns: integer
+    timing: Timing
     arms: {Arm}
   end
 
@@ -123,6 +134,11 @@ CREATE TABLE IF NOT EXISTS bench_runs (
   FOREIGN KEY (round, arm) REFERENCES arms (round, name)
 );
 CREATE INDEX IF NOT EXISTS bench_runs_by_bench ON bench_runs (bench, round);
+CREATE TABLE IF NOT EXISTS bench_rounds (
+  round TEXT PRIMARY KEY REFERENCES rounds (id),
+  target_ms INTEGER NOT NULL,
+  best_of INTEGER NOT NULL
+);
 ]]
 
 results.TESTS = [[
@@ -200,6 +216,7 @@ local function drop(db: results.Store, kind: string, keep: integer): (integer) |
   if rows == nil then return nil, rows_why end
   if #rows == 0 then return 0 end
   for _, statement in ipairs({ "DELETE FROM bench_runs WHERE round IN (" .. doomed .. ")",
+      "DELETE FROM bench_rounds WHERE round IN (" .. doomed .. ")",
       "DELETE FROM test_runs WHERE round IN (" .. doomed .. ")",
       "DELETE FROM arms WHERE round IN (" .. doomed .. ")",
       "DELETE FROM rounds WHERE id IN (" .. doomed .. ")" }) do
@@ -225,6 +242,9 @@ function results.keep_bench(db: results.Store, round: results.Round): (string) |
     local noted, noted_why = db:run("INSERT INTO rounds (id, started_ns, finished_ns) VALUES (?1, ?2, ?3)",
       { { text = id }, { integer = round.started_ns }, { integer = Clock.now_ns() } })
     if not noted then return nil, noted_why end
+    local timed, timed_why = db:run("INSERT INTO bench_rounds (round, target_ms, best_of) VALUES (?1, ?2, ?3)",
+      { { text = id }, { integer = round.timing.target_ms }, { integer = round.timing.best_of } })
+    if not timed then return nil, timed_why end
     local sample, sample_why = db:prepare("INSERT INTO bench_runs (round, arm, bench, rep, ns_per_op, n, bytes) " ..
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
     if sample == nil then return nil, sample_why end
@@ -340,6 +360,18 @@ function results.test_times(db: results.Store, path: string, test: string): ({re
       ns = row:integer(5), outcome = row:text(6) }
   end
   return found
+end
+
+--- How the bench round `round` timed its samples, or why that is not known: a round kept before rounds said has
+--- no row.
+function results.bench_timing(db: results.Store, round: string): (results.Timing) | (nil, string)
+  local rows, why = db:rows("SELECT target_ms, best_of FROM bench_rounds WHERE round = ?1", { { text = round } })
+  if rows == nil then return nil, "results: " .. tostring(why) end
+  local row = rows[1]
+  if row == nil then
+    return nil, "results: round " .. round .. " does not say how it timed its benches"
+  end
+  return { target_ms = row:integer(1), best_of = row:integer(2) }
 end
 
 --- The samples of `arm` in the round `round`, in the order of their bench and rep.
