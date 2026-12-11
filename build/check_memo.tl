@@ -50,8 +50,8 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local shared_sqlite = require("build.shared_sqlite")
-local store_lookups = require("build.store_lookups")
 local Store = require("cosmic.store")
+local type Failure = require("cosmic.failure")
 local _ = require("build.reads.all")
 local sys = require("cosmic.sys")
 
@@ -83,10 +83,10 @@ local record check_memo
   --- How [`check_memo.code_of`] and [`check_memo.salt`] read a tool: `requires`, `bytecode`, `holds` and `source` as [`cosmic.store`]'s functions of
   --- those names return, and `core`, what names every byte of the tool that is no module.
   record Reads
-    requires: function(name: string): {string}?, string
-    bytecode: function(name: string): string?, string
-    holds: function(name: string): boolean?, string
-    source: function(name: string): string?, string
+    requires: function(name: string): ({string}) | (nil, Failure)
+    bytecode: function(name: string): (string) | (nil, Failure)
+    holds: function(name: string): (boolean) | (nil, Failure)
+    source: function(name: string): (string) | (nil, Failure)
     core: string
   end
   --- Shares rows through the file at `path` from here on, made when missing, in place of the default; with nil, shares
@@ -219,7 +219,7 @@ local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}
       seen[name] = true
       names[#names + 1] = name
       local needs, trouble = reads.requires(name)
-      if needs == nil then return nil, name .. ": " .. trouble end
+      if needs == nil then return nil, name .. ": " .. tostring(trouble) end
       for _, need in ipairs(needs) do
         stack[#stack + 1] = need
       end
@@ -237,10 +237,10 @@ local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}
       -- One it holds with no bytecode is a declaration, of a binding of the core, and goes in by its text; one with
       -- no text to read either (a module that does not inflate) names no code.
       local held, held_trouble = reads.holds(name)
-      if held == nil then return nil, name .. ": " .. held_trouble end
+      if held == nil then return nil, name .. ": " .. tostring(held_trouble) end
       if held then
         local text, _ = reads.source(name)
-        if text == nil then return nil, name .. ": " .. code_trouble end
+        if text == nil then return nil, name .. ": " .. tostring(code_trouble) end
         part = "declared " .. Hash.hex_sha256(text)
       end
     end
@@ -494,16 +494,9 @@ local function module_of(file: string): string?
   return (path:gsub("/", "."))
 end
 
---- [`Store.source`], its failure in words: the text of a declaration the tool holds, which names it in a salt.
-local function store_source(name: string): string?, string
-  local text, why = Store.source(name)
-  if text == nil then return nil, tostring(why) end
-  return text, ""
-end
-
 --- How the running tool is read for a salt: its own lookups. Its `core` is read apart, by [`tool_core`].
-local TOOL <const>: check_memo.Reads = { requires = store_lookups.requires, bytecode = store_lookups.bytecode,
-  holds = store_lookups.holds, source = store_source, core = "" }
+local TOOL <const>: check_memo.Reads = { requires = Store.requires, bytecode = Store.bytecode, holds = Store.holds,
+  source = Store.source, core = "" }
 
 --- The digest of the running core's exact bytes, which its bindings are, read once; nil where the tool cannot say.
 local core_read = false

@@ -11,6 +11,7 @@ local bind = require("build.bind")
 local CodeHash = require("build.code_hash")
 local CodeWalk = require("build.code_walk")
 local tree = require("build.tree")
+local type Failure = require("cosmic.failure")
 local type work_schema = require("build.work_schema")
 local type Database = work_schema.Database
 
@@ -548,18 +549,18 @@ local pins <const> =
 --- What a module of the tree in the working database requires, as
 --- `requires` holds of its source: the walk [`identity.compiler_modules`] and
 --- [`identity.writer_modules`] take over it.
-local function requires_in(db: Database): function(string): {string}?, string
+local function requires_in(db: Database): CodeWalk.Requires
   -- Every module's names are read at the first walk's first step: a query
   -- for each of the some three hundred modules a walk reaches took a tenth
   -- of a second a build.
   local held: mut {{string:{string}}} = {}
-  return function(name: string): {string}?, string
+  return function(name: string): ({string}) | (nil, Failure)
     local all = held[1]
     if all == nil then
       local rows, rows_trouble = db:rows(
         "SELECT DISTINCT i.path, r.name FROM inputs i " ..
           "JOIN requires r ON r.source_hash = i.source_hash ORDER BY i.path, r.name")
-      if rows == nil then return nil, tostring(rows_trouble) end
+      if rows == nil then return nil, rows_trouble end
       local read: mut {string:mut {string}} = {}
       for _, row in ipairs(rows) do
         local list = read[row:text(1)] or {}
@@ -577,7 +578,7 @@ local function requires_in(db: Database): function(string): {string}?, string
         required[i] = item
       end
     end
-    return required, ""
+    return required
   end
 end
 
@@ -694,8 +695,6 @@ local compiler_roots: {string} = {
   -- What reads the identities a compile and a parse are keyed by from the binary's stamps: a stamp it
   -- read wrongly would store a row under another code's key.
   "build.stamp",
-  -- The Store lookups the analyzer's walk and the tree checks' memo are handed in the text shape.
-  "build.store_lookups",
 }
 
 --- The modules the compiler's identity holds, sorted, as `requires`
@@ -705,7 +704,7 @@ local compiler_roots: {string} = {
 --- submodules), whose output [`build.derivation`] stores. Every root is
 --- followed without exceptions; the importer coordinates these
 --- operations from outside their closure.
-function identity.compiler_modules(requires: function(string): {string}?, string): {string}?, string
+function identity.compiler_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   local reached, trouble = reach(compiler_roots, requires)
   if reached == nil then return nil, trouble end
   local names: mut {string} = {}
@@ -715,7 +714,7 @@ function identity.compiler_modules(requires: function(string): {string}?, string
       names[#names + 1] = name
     end
   end
-  return names, ""
+  return names
 end
 
 --- The compiler's identity ([`Identities.compiler`]) over what the
@@ -767,7 +766,7 @@ end
 function identity.compiler_identity(db: Database): string?, string
   local names, trouble = identity.compiler_modules(requires_in(db))
   if names == nil then
-    return nil, trouble
+    return nil, tostring(trouble)
   end
   return hash_of(db, names, pins)
 end
@@ -804,7 +803,7 @@ local writer_left_out <const>: {string:string} = {
 --- that `writer_left_out` names. build/importer_test.tl's
 --- `test_the_writer_modules_are_closed_under_require` holds that list
 --- to the roots' requires.
-function identity.writer_modules(requires: function(string): {string}?, string): {string}?, string
+function identity.writer_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   local roots: mut {string:boolean} = {}
   for _, name in ipairs(writer_roots) do
     roots[name] = true
@@ -816,13 +815,13 @@ end
 
 --- The modules the stamping code's identity holds ([`Identities.stamper`]), sorted: build.stamps, which works out the
 --- stamps a tool's database carries, and every module it requires, directly or not.
-function identity.stamper_modules(requires: function(string): {string}?, string): {string}?, string
+function identity.stamper_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   return reach({ "build.stamps" }, requires)
 end
 
 --- The modules the links' code identity holds ([`Identities.linker`]), sorted: build.link_index, which resolves the links
 --- of the docs a projection carries, and every module it requires, directly or not.
-function identity.linker_modules(requires: function(string): {string}?, string): {string}?, string
+function identity.linker_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   return reach({ "build.link_index" }, requires)
 end
 
@@ -847,7 +846,7 @@ end
 local function writer_identity(db: Database): string?, string
   local names, trouble = identity.writer_modules(requires_in(db))
   if names == nil then
-    return nil, trouble
+    return nil, tostring(trouble)
   end
   return hash_of(db, names,
     "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
@@ -868,7 +867,7 @@ end
 local function stamper_identity(db: Database): string?, string
   local names, trouble = identity.stamper_modules(requires_in(db))
   if names == nil then
-    return nil, trouble
+    return nil, tostring(trouble)
   end
   return hash_of(db, names,
     "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
@@ -880,7 +879,7 @@ end
 local function linker_identity(db: Database): string?, string
   local names, trouble = identity.linker_modules(requires_in(db))
   if names == nil then
-    return nil, trouble
+    return nil, tostring(trouble)
   end
   return hash_of(db, names,
     "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")

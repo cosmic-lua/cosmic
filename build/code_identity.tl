@@ -43,10 +43,8 @@ end
 --- comment or to layout moves no compile's key. What the walk leaves out of this module's own
 --- requires, and why, is [`CodeWalk.type_only`].
 local function identity(reader: Reader): string
-  local names, trouble = CodeWalk.reach(CodeWalk.pipeline, function(name: string): {string}?, string
-    return reader.requires(name), ""
-  end)
-  assert(names, trouble)
+  local names, trouble = CodeWalk.reach(CodeWalk.pipeline, reader.requires)
+  assert(names, tostring(trouble))
   local hash, refused = CodeHash.identity({ names = names, source = function(name: string): string?, string
     return reader.source(name), ""
   end })

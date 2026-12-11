@@ -8,6 +8,7 @@ local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
 local analysis_schema = require("build.analysis_schema")
 local identity = require("build.identity")
@@ -84,26 +85,26 @@ local function test_a_boot_names_its_analyzer_as_the_tool_it_writes()
     "SELECT value FROM meta WHERE key = 'runtime_basis'"))
   local binary: importer.Code = {
     basis = Array.at(based_on, 1):text(1), -- the boot wrote one `runtime_basis` row
-    requires = function(name: string): {string}?, string
+    requires = function(name: string): ({string}) | (nil, Failure)
       local rows, trouble = out:rows(
         "SELECT requires FROM imports WHERE path = ?1 ORDER BY requires",
         { { text = name } })
-      if rows == nil then return nil, tostring(trouble) end
+      if rows == nil then return nil, trouble end
       local names: mut {string} = {}
       for _, row in ipairs(rows) do
         names[#names + 1] = row:text(1)
       end
-      return names, ""
+      return names
     end,
-    source = function(name: string): string?, string
+    source = function(name: string): (string) | (nil, Failure)
       for _, table_name in ipairs({ "decls", "modules" }) do
         local rows, trouble = out:rows(
           "SELECT CAST(inflate(source) AS TEXT) FROM " .. table_name ..
             " WHERE path = ?1", { { text = name } })
-        if rows == nil then return nil, tostring(trouble) end
-        if #rows > 0 then return rows[1]:text(1), "" end
+        if rows == nil then return nil, trouble end
+        if #rows > 0 then return rows[1]:text(1) end
       end
-      return nil, "no module '" .. name .. "' in the binary"
+      return nil, Failure.new("no module '" .. name .. "' in the binary")
     end,
   }
   local modules = assert(importer.analyzer_modules(binary))

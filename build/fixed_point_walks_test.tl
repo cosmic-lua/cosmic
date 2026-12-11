@@ -7,7 +7,6 @@
 local CodeWalk = require("build.code_walk")
 local Store = require("cosmic.store")
 local identity = require("build.identity")
-local store_lookups = require("build.store_lookups")
 -- Required so that a test's store holds them and what they reach: a walk reads [`Store.requires`], which knows only
 -- the modules of the test's closure.
 local _ = require("build.pipeline")
@@ -61,9 +60,9 @@ local cases: {Case} = {
 }
 
 local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
-  local compiler = set_of((assert(identity.compiler_modules(store_lookups.requires))))
-  local writer = set_of((assert(identity.writer_modules(store_lookups.requires))))
-  local coded = set_of((assert(CodeWalk.reach(CodeWalk.pipeline, store_lookups.requires))))
+  local compiler = set_of((assert(identity.compiler_modules(Store.requires))))
+  local writer = set_of((assert(identity.writer_modules(Store.requires))))
+  local coded = set_of((assert(CodeWalk.reach(CodeWalk.pipeline, Store.requires))))
   local stamps = stamping_code()
   local wrong: mut {string} = {}
   local function check(c: Case, walk: string, want: boolean, set: {string:boolean})
@@ -86,8 +85,8 @@ end
 --- and the rest of the writer is not in it, so an edit to build.writer, build.bom or the JSON codec the bill of materials
 --- reaches resolves no link again.
 local function test_the_link_code_is_a_part_of_the_writer_and_leaves_the_rest_out()
-  local writer = set_of((assert(identity.writer_modules(store_lookups.requires))))
-  local linker = assert(identity.linker_modules(store_lookups.requires))
+  local writer = set_of((assert(identity.writer_modules(Store.requires))))
+  local linker = assert(identity.linker_modules(Store.requires))
   assert(#linker > 0, "the links' code holds no module")
   local found = set_of(linker)
   assert(found["build.link_index"] == true, "build.link_index is not in the links' code")

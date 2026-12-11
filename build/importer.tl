@@ -24,7 +24,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local store_lookups = require("build.store_lookups")
+local Failure = require("cosmic.failure")
 local CodeHash = require("build.code_hash")
 local CodeWalk = require("build.code_walk")
 local Stamp = require("build.stamp")
@@ -72,8 +72,8 @@ local record importer
   --- ([`build.identity`]'s [`Identities.runtime_basis`]).
   record Code
     basis: string
-    requires: function(string): {string}?, string
-    source: function(string): string?, string
+    requires: function(string): ({string}) | (nil, Failure)
+    source: function(string): (string) | (nil, Failure)
   end
 
   record Result
@@ -273,20 +273,15 @@ local record Walk
   withheld: boolean
 end
 
---- [`Store.source`] in the shape of an [`importer.Code`]'s `source`.
-local function store_source(name: string): string?, string
-  local source, why = Store.source(name)
-  if source == nil then return nil, tostring(why) end
-  return source, ""
-end
-
 local function walk_analyzer(code?: importer.Code): Walk
   -- A name at a time ([`Store.requires`]), not a query of a handle on
   -- the binary's database, which would read every module's rows.
-  local requires = if code ~= nil then code.requires else store_lookups.requires end
-  local source_of = if code ~= nil then code.source else store_source end
+  local requires = if code ~= nil then code.requires else Store.requires end
+  local source_of = if code ~= nil then code.source else Store.source end
   local reached, reach_trouble = CodeWalk.reach(CodeWalk.analyzer, requires)
-  if reached == nil then return { names = nil, trouble = reach_trouble, withheld = false } end
+  if reached == nil then
+    return { names = nil, trouble = tostring(reach_trouble), withheld = false }
+  end
   local names: mut {string} = {}
   for _, name in ipairs(reached) do
     -- What the binary holds a module or a declaration of: what
@@ -346,7 +341,7 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
   -- of each module it reaches, and a query a module costs the walk as
   -- many reads of `inputs` as it reaches modules.
   local edges: {string: {string}}? = nil
-  local function requires(name: string): {string}?, string
+  local function requires(name: string): ({string}) | (nil, Failure)
     if edges == nil then
       local planned = "SELECT path FROM inputs WHERE " .. analysis_schema.not_declaration("kind")
       local rows, rows_trouble = db:rows(
@@ -355,7 +350,7 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
           "WHERE i.path IN (" .. planned .. ") AND r.name IN (" .. planned .. ") " ..
           "ORDER BY i.path, r.name", {})
       if rows == nil then
-        return nil, tostring(rows_trouble)
+        return nil, rows_trouble
       end
       local read: mut {string: mut {string}} = {}
       for _, row in ipairs(rows) do
@@ -372,25 +367,25 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
     end
     local names: mut {string} = {}
     local read = edges
-    if read == nil then return names, "" end
+    if read == nil then return names end
     for _, required in ipairs(read[name] or names) do
       names[#names + 1] = required
     end
-    return names, ""
+    return names
   end
   -- What [`Store.source`] returns: a declaration's source ahead of a
   -- module's.
-  local function source(name: string): string?, string
+  local function source(name: string): (string) | (nil, Failure)
     local rows, rows_trouble = db:rows(
       "SELECT source FROM inputs WHERE path = ?1 " ..
         "ORDER BY " .. analysis_schema.declaration("kind") .. " DESC LIMIT 1", { text(name) })
     if rows == nil then
-      return nil, tostring(rows_trouble)
+      return nil, rows_trouble
     end
     if #rows == 0 then
-      return nil, "no module '" .. name .. "' in the tree"
+      return nil, Failure.new("no module '" .. name .. "' in the tree")
     end
-    return rows[1]:text(1), ""
+    return rows[1]:text(1)
   end
   return { basis = basis, requires = requires, source = source }, ""
 end
@@ -423,7 +418,7 @@ local function analyzer_named(code?: importer.Code): string?, string
     if walk.withheld then return nil, walk.trouble end
     return CodeHash.whole(), ""
   end
-  local source_of = if code ~= nil then code.source else store_source end
+  local source_of = if code ~= nil then code.source else Store.source end
   -- Its code text ([`build.code_text`]): an edit to a comment of the analyzer parses only the source it edits.
   return CodeHash.identity({
     names = modules, whole = true,

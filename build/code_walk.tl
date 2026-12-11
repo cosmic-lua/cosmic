@@ -9,7 +9,12 @@
 --- Each identity hashes the modules of its walk one way, [`build.code_hash`]'s `identity`: by name and code text, so
 --- that a comment or layout in any of them moves no key.
 
+local type Failure = require("cosmic.failure")
+
 local record Walks
+  --- What a module requires, by name, as [`Store.requires`] returns it: the names, sorted, or nil and why.
+  type Requires = function(string): ({string}) | (nil, Failure)
+
   --- The walk of the checker's readers, from [`build.pipeline`].
   pipeline: string
   --- The walk of the analyzer ([`build.importer`]'s `analyzer_modules`).
@@ -51,14 +56,14 @@ local record Walks
   --- The modules the walk `which` ([`pipeline`], [`analyzer`], [`receivers`] or [`links`]) reaches over `requires`,
   --- sorted: a module of the walk of the checker's readers is one of `lang.` or `build.` only, and the walk of the
   --- receivers' readers is its two modules, followed no further. Nil and why where `requires` failed.
-  reach: function(which: string, requires: function(string): {string}?, string): {string}?, string
+  reach: function(which: string, requires: Walks.Requires): ({string}) | (nil, Failure)
 
   --- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module
   --- requires; `skip`, where given, says of an edge from `name` to `next_name` that the walk does not follow it. The
   --- one walk over `require`: [`reach`]'s and the identities' ([`build.identity`]'s `compiler_modules`,
-  --- `writer_modules` and `stamper_modules`). Nil and why where `requires` fails.
-  walk: function(roots: {string}, requires: function(string): {string}?, string,
-                 skip?: function(name: string, next_name: string): boolean): {string}?, string
+  --- `writer_modules`, `stamper_modules` and `linker_modules`). Nil and why where `requires` fails.
+  walk: function(roots: {string}, requires: Walks.Requires,
+                 skip?: function(name: string, next_name: string): boolean): ({string}) | (nil, Failure)
 
   --- The modules that start the walk `which`: the identity is named only where one of them is in the store.
   roots_of: function(which: string): {string}
@@ -93,8 +98,8 @@ local function roots_of(which: string): {string}
   return receivers_modules
 end
 
-local function walk(roots: {string}, requires: function(string): {string}?, string,
-                    skip?: function(name: string, next_name: string): boolean): {string}?, string
+local function walk(roots: {string}, requires: Walks.Requires,
+                    skip?: function(name: string, next_name: string): boolean): ({string}) | (nil, Failure)
   local reached: mut {string:boolean} = {}
   local stack: mut {string} = {}
   for _, name in ipairs(roots) do
@@ -118,7 +123,7 @@ local function walk(roots: {string}, requires: function(string): {string}?, stri
     names[#names + 1] = name
   end
   table.sort(names)
-  return names, ""
+  return names
 end
 
 --- Whether `name` is a module of the checker's readers' walk ([`pipeline`]): one of `lang.` or `build.`.
@@ -126,14 +131,14 @@ local function of_checker(name: string): boolean
   return name:sub(1, 5) == "lang." or name:sub(1, 6) == "build."
 end
 
-local function reach(which: string, requires: function(string): {string}?, string): {string}?, string
+local function reach(which: string, requires: Walks.Requires): ({string}) | (nil, Failure)
   if which == receivers then
     local names: mut {string} = {}
     for _, name in ipairs(receivers_modules) do
       names[#names + 1] = name
     end
     table.sort(names)
-    return names, ""
+    return names
   end
   if which ~= pipeline then return walk(roots_of(which), requires) end
   return walk(roots_of(which), requires, function(name: string, next_name: string): boolean

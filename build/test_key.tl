@@ -1835,15 +1835,15 @@ end)()
 --- the walk.
 local function walk_alike(sealed: Sqlite.Handle, program: Sqlite.Handle, which: string): {string}?
   local function walk(db: Sqlite.Handle): {string}?
-    local names, _ = CodeWalk.reach(which, function(name: string): {string}?, string
+    local names, _ = CodeWalk.reach(which, function(name: string): ({string}) | (nil, Failure)
       local rows, trouble = db:rows("SELECT requires FROM imports WHERE path = ?1 ORDER BY requires",
         { { text = name } })
-      if rows == nil then return nil, tostring(trouble) end
+      if rows == nil then return nil, trouble end
       local out: mut {string} = {}
       for _, row in ipairs(rows) do
         out[#out + 1] = row:text(1)
       end
-      return out, ""
+      return out
     end)
     return names
   end
