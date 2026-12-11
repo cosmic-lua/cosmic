@@ -25,28 +25,13 @@ local RECORD_BYTES <const> = 16 * 1024
 local GONE_SLICE_NS <const> = Clock.ms(250)
 
 --- Waits for `fd` to be readable, or writable, at most `timeout_ns`, which
---- the caller has held to what a wait can last: in a
---- task of a run, through it; anywhere else, in the raw wait, which
---- also ends at a signal the innermost [`Signal.guard`] caught.
+--- the caller has held to what a wait can last, through [`Poll.wait`]: in a
+--- task of a run, through it; anywhere else, holding the thread, until a
+--- signal the innermost [`Signal.guard`] caught ends it ("interrupted").
 local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-  -- TODO: wait through Poll.wait alone, and in `connection` too, once
-  -- cosmic.poll has what the raw wait outside a task has: a core binding
-  -- that gives it the core's cosmic_signal_caught (only core/socket.c's
-  -- waits and sys.flock read it today), a fourth shared result word for
-  -- a wait a signal interrupted, and a loop in Poll.wait outside a task
-  -- that polls in slices to look for one. A Conn's read and write are
-  -- then Stream.from_fd and Stream.to_fd (see the TODO at SocketConn:read
-  -- in this file).
-  if Poll.in_task() then
-    local ready, why = Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
-    if not ready then return false, why.message end
-    return true, ""
-  end
-  local ok, trouble, errno = raw.wait(fd, writable, Poll.milliseconds(timeout_ns))
-  if ok then return true, "" end
-  if errno == raw.ETIMEDOUT then return false, Poll.TIMEOUT end
-  if errno == raw.EINTR then return false, "interrupted" end
-  return false, trouble
+  local ready, why = Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
+  if not ready then return false, why.message end
+  return true, ""
 end
 
 --- When a call that waits `limit` (nil for no limit) from now must end.
@@ -118,13 +103,11 @@ local class SocketConn is Duplex
 
   -- TODO: make a Conn's `read` and `write` the Reader and Writer
   -- Stream.from_fd and Stream.to_fd return over the socket
-  -- ({ nonblocking = true, timeout_ns }), collapsing the write loop here into
-  -- theirs, once the TODO in `waited` is done: a wait outside a task here
-  -- ends at a signal a Signal.guard caught ("interrupted", which net_test's
-  -- cases hold), which Poll.wait cannot see. Their `wait` option could
-  -- carry `waited`, but `write` also sends through raw.send, which never
-  -- raises SIGPIPE where sys.write may, and reads the timeout [`set_timeout`]
-  -- changes on every call, which an option fixes when the object is made.
+  -- ({ nonblocking = true, timeout_ns }), collapsing the write loop here
+  -- into theirs, once Stream.to_fd can send through raw.send, which never
+  -- raises SIGPIPE where sys.write may, and read a timeout that
+  -- [`set_timeout`] changes on every call, which an option fixes when the
+  -- object is made.
   --- What has arrived, at most `max_bytes` bytes (64 KiB by default), once
   --- something has; `false` once the peer has ended what it sends. Nil
   --- and a [`Failure`] of kind "timeout" or "cancelled" (a caught signal,

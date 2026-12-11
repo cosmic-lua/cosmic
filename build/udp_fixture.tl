@@ -3,9 +3,9 @@
 --- server or receive a resolver's query.
 
 -- TODO: build these on [`Net.datagram`], which they predate, and leave the
--- raw socket module to cosmic.net, once each test that waits here outside
--- a task of a run is checked against Net's wait there, which a signal the
--- innermost guard caught ends and Poll's does not.
+-- raw socket module to cosmic.net: Net's waits and Poll's now end
+-- alike at a signal the innermost guard caught, so nothing is left to
+-- check first.
 
 local Poll = require("cosmic.poll")
 local type raw_socket = require("cosmic.internal.socket")

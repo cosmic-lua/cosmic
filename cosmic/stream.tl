@@ -484,10 +484,11 @@ local function wait_for(fd: integer, events: integer, opts: Stream.FdOptions,
   return true, ""
 end
 
---- Whether a failed wait leaves its stream as it was: a deadline or a
---- cancelled task took nothing, so the call may be made again.
+--- Whether a failed wait leaves its stream as it was: a deadline, a
+--- cancelled task or a caught signal took nothing, so the call may be
+--- made again.
 local function resumable(why: string): boolean
-  return why == Poll.TIMEOUT or why == Poll.CANCELLED
+  return why == Poll.TIMEOUT or why == Poll.CANCELLED or why == Poll.INTERRUPTED
 end
 
 -- Closes the descriptor the Reader owns, once.

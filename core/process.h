@@ -518,6 +518,12 @@ COSMIC_SYSCALL(child_signal_read, 1);
 COSMIC_SYSCALL(child_signal_fd, 0);
 
 /*
+ * --- Whether the innermost open guard has yet to read a signal caught since it opened or last read (`child_signal_read`), as the core's own waits ask: false while no guard is open. It reads the signal without taking it.
+ * ---@return boolean caught whether one is caught and unread
+ */
+COSMIC_SYSCALL(child_signal_caught, 0);
+
+/*
  * --- How `promise_filter` builds the program.
  * ---@class PromiseOptions
  * ---@field pid integer|nil the process id the program is for, which the calls that ask about a process, and the signal calls unless `scoped`, hold it to (default 1)
