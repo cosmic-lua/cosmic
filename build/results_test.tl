@@ -1,3 +1,4 @@
+local Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local results = require("build.results")
@@ -52,5 +53,82 @@ local function test_the_shared_tables_hold_a_round_of_any_kind(tmp: string)
   assert(db:run("INSERT INTO arms (round, name, binary, path) VALUES ('eval-1', 'cosmic', 'ab', '/bin/cosmic')"))
   local tables = assert(db:rows("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"))
   assert(#tables == 2 and tables[1]!:text(1) == "arms" and tables[2]!:text(1) == "rounds")
+  local _, _ = db:close()
+end
+
+-- A test run keeps each test's time under its binary, and one test's times read back across rounds, newest first.
+local function test_a_test_round_keeps_each_tests_time(tmp: string)
+  local binary = tmp .. "/cosmic"
+  assert(Fs.write(binary, "bytes"))
+  local db = assert(results.open(results.path(tmp)))
+  local first = assert(results.keep_tests(db, { started_ns = 10, arm = "this", path = binary, times = {
+    { path = "a_test.tl", test = "test_x", ns = 500, outcome = "pass" }, { path = "a_test.tl", test = "test_y", ns = 7, outcome = "pass" } } }))
+  assert(first == "tests-10", first)
+  assert(results.keep_tests(db, { started_ns = 20, arm = "checked", path = binary, times = {
+    { path = "a_test.tl", test = "test_x", ns = 900, outcome = "pass" } } }))
+  local times = assert(results.test_times(db, "a_test.tl", "test_x"))
+  assert(#times == 2 and times[1]!.round == "tests-20" and times[1]!.arm == "checked" and times[1]!.ns == 900)
+  assert(times[1]!.outcome == "pass")
+  assert(times[2]!.ns == 500 and times[2]!.binary == Hash.hex_sha256("bytes") and times[2]!.started_ns == 10)
+  local _, _ = db:close()
+end
+
+-- Each kind keeps its newest rounds: a prune drops the oldest of one kind, with their rows, and no other kind's.
+local function test_a_prune_keeps_the_newest_rounds_of_one_kind(tmp: string)
+  local binary = tmp .. "/cosmic"
+  assert(Fs.write(binary, "bytes"))
+  local db = assert(results.open(results.path(tmp)))
+  for i = 1, 5 do
+    assert(results.keep_tests(db, { started_ns = i, arm = "this", path = binary, times = {
+      { path = "a_test.tl", test = "test_x", ns = i, outcome = "pass" } } }))
+    assert(results.keep_bench(db, { started_ns = i, arms = { { name = "this", path = binary, samples = {
+      { bench = "a_test.tl:bench_x", rep = 1, ns_per_op = 1.0, n = 1, bytes = 0 } } } } }))
+  end
+  assert(db:run("INSERT INTO rounds (id, started_ns) VALUES ('eval-0', 0)"))
+  assert(results.prune(db, "tests", 2)! == 3)
+  local times = assert(results.test_times(db, "a_test.tl", "test_x"))
+  assert(#times == 2 and times[1]!.ns == 5 and times[2]!.ns == 4)
+  local count = function(sql: string): integer return assert(db:rows(sql))[1]!:integer(1) end
+  assert(count("SELECT count(*) FROM rounds WHERE id LIKE 'bench-%'") == 5)
+  assert(count("SELECT count(*) FROM rounds WHERE id = 'eval-0'") == 1)
+  assert(count("SELECT count(*) FROM arms WHERE round LIKE 'tests-%'") == 2)
+  assert(count("SELECT count(*) FROM tests") == 1 and count("SELECT count(*) FROM test_runs") == 2)
+  assert(results.prune(db, "tests", 2)! == 0)
+  assert(results.prune(db, "bench", 1)! == 4)
+  assert(count("SELECT count(*) FROM bench_runs") == 1)
+  local _, _ = db:close()
+end
+
+-- Keeping a round prunes its kind to its newest results.KEEP, and a binary is hashed once while it stays as it is.
+local function test_keeping_a_round_drops_the_oldest_past_the_limit(tmp: string)
+  local binary = tmp .. "/cosmic"
+  assert(Fs.write(binary, "bytes"))
+  local db = assert(results.open(results.path(tmp)))
+  local keep = assert(results.KEEP["tests"])
+  for i = 1, keep + 3 do
+    assert(results.keep_tests(db, { started_ns = i, arm = "this", path = binary, times = {} }))
+  end
+  local oldest = assert(db:rows("SELECT count(*), min(started_ns) FROM rounds"))
+  local hashed = assert(db:rows("SELECT count(*), min(sha256) FROM binaries"))
+  assert(hashed[1]!:integer(1) == 1 and hashed[1]!:text(2) == Hash.hex_sha256("bytes"))
+  assert(oldest[1]!:integer(1) == keep and oldest[1]!:integer(2) == 4)
+  local _, _ = db:close()
+end
+
+--- Keeping the times of a whole run of the tree, 12000 tests, in a store that already holds rounds.
+local function bench_keep_a_whole_runs_test_times(b: Bench.B)
+  local binary = b.dir .. "/cosmic"
+  assert(Fs.write(binary, "bytes"))
+  local db = assert(results.open(results.path(b.dir)))
+  local times: mut {results.TestTime} = {}
+  for i = 1, 12000 do
+    times[i] = { path = "dir/m" .. tostring(i // 10) .. "_test.tl", test = "test_" .. tostring(i), ns = i,
+      outcome = "pass" }
+  end
+  assert(results.keep_tests(db, { started_ns = 1, arm = "this", path = binary, times = times }))
+  b.reset()
+  for i = 1, b.n do
+    assert(results.keep_tests(db, { started_ns = 1 + i, arm = "this", path = binary, times = times }))
+  end
   local _, _ = db:close()
 end

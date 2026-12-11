@@ -18,6 +18,7 @@ local type closure_store = require("build.closure_store")
 local type declared_key = require("build.declared_key")
 local type host_requires = require("build.host_requires")
 local type importer = require("build.importer")
+local type results = require("build.results")
 local type shared_verdicts = require("build.shared_verdicts")
 local type test_inputs = require("build.test_inputs")
 local type test_sandbox = require("build.test_sandbox")
@@ -304,6 +305,8 @@ local record test_state
     --- The time each test this run ran took, by its id: what a run cut
     --- short by its deadline names its slowest of.
     ran_ns: mut {string:integer}
+    --- The same times by test file and name, in the order the tests ended: what the results store keeps.
+    ran_times: mut {results.TestTime}
     --- How many jobs `--bail` left unstarted after the first failure, or
     --- the deadline after it passed (`run_jobs`). Such a test made no
     --- verdict, pass or fail, and is in no figure of the tally.

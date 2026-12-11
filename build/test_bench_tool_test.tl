@@ -66,6 +66,20 @@ local function test_a_plain_run_calls_a_bench_once_as_a_test(tmp: string)
   assert(not out:find("NO ASSERT", 1, true), out)
   assert(not out:find("ns/op", 1, true), out)
   assert(out:find("3 tests", 1, true), out)
+  -- The run kept each test's time: a bench run, which keeps none, names the store.
+  local timed, _ = run(root, { "--bench", "--rounds", "1", "--target-ms", "1" })
+  local path = assert(timed:match("kept round bench%-%d+ in ([^\n]+)"), timed)
+  local db: results.Store = assert(results.open(path))
+  local times = assert(results.test_times(db, "tally_test.tl", "test_adds"))
+  local _, _ = db:close()
+  assert(#times == 1 and times[1]!.arm == "this" and times[1]!.ns > 0 and times[1]!.outcome == "pass", timed)
+  -- A run in which every verdict stands keeps no round.
+  local again, again_code = run(root)
+  assert(again_code == 0 and again:find("3 stood", 1, true) ~= nil, again)
+  db = assert(results.open(path))
+  local rounds = assert(db:rows("SELECT count(*) FROM rounds WHERE id LIKE 'tests-%'"))
+  local _, _ = db:close()
+  assert(rounds[1]!:integer(1) == 1, again)
 end
 
 local function test_a_bench_run_prints_each_bench_line_and_no_test(tmp: string)
