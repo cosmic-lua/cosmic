@@ -46,7 +46,7 @@ end
 --- @param output the file the run's output is written to
 --- @param env the run's environment
 function test_sandbox_fixture.run(root: string, output: string, env: {string:string}): test_sandbox_fixture.Run
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test", "--all" }, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
   })
@@ -162,7 +162,7 @@ end
 --- @param words the program's arguments
 function test_sandbox_fixture.invoke(root: string, tmp: string, words: {string}): test_sandbox_fixture.Invoked
   local output = tmp .. "/out." .. tostring(Clock.monotonic_ns())
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["TMPDIR"] = tmp

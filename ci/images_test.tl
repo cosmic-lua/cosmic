@@ -1,5 +1,6 @@
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Images = require("ci.images")
 local Maps = require("ci.maps")
 local Seams = require("ci.seams")
@@ -161,7 +162,7 @@ end
 local function test_publish_joins_and_reports_the_digest(tmp: string)
   local env = publish_env(tmp)
   assert(Fs.write(assert(env["GITHUB_STEP_SUMMARY"]), "earlier\n"))
-  local out = assert(Fs.open_write(tmp .. "/out"))
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
   assert(Fs.close(out))
@@ -182,7 +183,7 @@ end
 
 local function test_publish_refuses_an_index_without_a_digest(tmp: string)
   local env = Maps.with(publish_env(tmp), { FAKE_INSPECT = "Name: x\nDigest: md5:0\n" })
-  local out = assert(Fs.open_write(tmp .. "/out"))
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
   assert(Fs.close(out))
@@ -198,7 +199,7 @@ local function test_publish_stops_at_a_docker_failure(tmp: string)
   for calls, command in ipairs(commands) do
     local dir = tmp .. "/" .. tostring(calls)
     local env = Maps.with(publish_env(dir), { FAKE_FAIL = command, FAKE_STATUS = "5" })
-    local out = assert(Fs.open_write(dir .. "/out"))
+    local out = assert(Descriptor.open_write(dir .. "/out"))
     local outcome = Images.publish(env, out)
     local code, trouble = outcome.code, outcome.trouble
     assert(Fs.close(out))
@@ -273,7 +274,7 @@ local function test_publish_appends_to_the_summary_link_in_place(tmp: string)
   assert(Fs.write(target, "earlier\n", 0x180))
   assert(Fs.symlink(target, assert(env["GITHUB_STEP_SUMMARY"])))
   local before = assert(Fs.stat(target))
-  local out = assert(Fs.open_write(tmp .. "/out"))
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
   assert(Fs.close(out))
@@ -289,7 +290,7 @@ local function test_publish_reports_output_before_one_failed_summary_append(tmp:
   local path = env["GITHUB_STEP_SUMMARY"]
   assert(Fs.write(assert(path), "earlier\n"))
   local output = tmp .. "/out"
-  local out = assert(Fs.open_write(output))
+  local out = assert(Descriptor.open_write(output))
   local seams = Seams.calls()
   local append = seams.fs_append
   local calls: Count = { value = 0 }
@@ -309,7 +310,7 @@ end
 
 local function test_failed_image_output_does_not_append_the_summary(tmp: string)
   local env = publish_env(tmp)
-  local output = assert(Fs.open_write(tmp .. "/out"))
+  local output = assert(Descriptor.open_write(tmp .. "/out"))
   local seams = Seams.calls()
   local put, append = seams.fs_put, seams.fs_append
   local calls: Count = { value = 0 }
@@ -375,7 +376,7 @@ end
 
 local function test_a_variant_publish_joins_its_own_tags(tmp: string)
   local env = Maps.with(publish_env(tmp), { VARIANT = "fresh-42" })
-  local out = assert(Fs.open_write(tmp .. "/out"))
+  local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   assert(Fs.close(out))
   assert(outcome.code == 0, outcome.trouble)

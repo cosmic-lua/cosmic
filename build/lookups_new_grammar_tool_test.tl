@@ -159,7 +159,7 @@ end
 local function ran(root: string, tmp: string, args: {string}): Child.Result, string, string
   local stamp = tostring(Clock.monotonic_ns())
   local out_path, err_path = tmp .. "/out." .. stamp, tmp .. "/err." .. stamp
-  local out_fd, err_fd = assert(Fs.open_write(out_path)), assert(Fs.open_write(err_path))
+  local out_fd, err_fd = assert(Fs.open_write(out_path)):release(), assert(Fs.open_write(err_path)):release()
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_BUILD_CACHE"] = "0"

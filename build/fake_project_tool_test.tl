@@ -50,7 +50,7 @@ local suite = table.concat({
 --- and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
   local output = tmp .. "/out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["TMPDIR"] = tmp

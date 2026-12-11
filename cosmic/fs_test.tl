@@ -251,7 +251,7 @@ end
 
 local function test_put_rejects_zero_progress(tmp: string)
   local path = tmp .. "/stream"
-  local fd = assert(Fs.open_write(path))
+  local fd = assert(Fs.open_write(path)):release()
   local real_write = sys.write
   sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
     return 0, "", 0
@@ -422,7 +422,7 @@ local function test_open_and_take_answer_a_failure_with_the_errno(tmp: string)
   assert(fd == nil and why.errno == sys.ENOENT and why.path == missing, tostring(why))
   local wfd, wwhy = Fs.open_write(tmp .. "/none/file")
   assert(wfd == nil and wwhy.errno == sys.ENOENT and wwhy.path == tmp .. "/none/file", tostring(wwhy))
-  local closed = assert(Fs.open_write(tmp .. "/file"))
+  local closed = assert(Fs.open_write(tmp .. "/file")):release()
   assert(Fs.close(closed))
   local data, twhy = Fs.take(closed, 1)
   assert(data == nil and twhy.errno == sys.EBADF and twhy.path == nil, tostring(twhy))
@@ -489,7 +489,7 @@ end
 
 local function test_fsync_reports_bad_descriptor(tmp: string)
   local path = tmp .. "/file"
-  local fd = assert(Fs.open_write(path))
+  local fd = assert(Fs.open_write(path)):release()
   assert(Fs.fsync(fd))
   assert(Fs.close(fd))
 
@@ -1191,4 +1191,45 @@ local function test_a_scratch_sweep_removes_a_link_not_its_target(tmp: string)
   assert(assert(Fs.status(target .. "/kept")).exists and assert(Fs.status(target .. "/owner")).exists,
     "the sweep followed the link")
   assert(table.concat(assert(Fs.list(tmp .. "/parent")), " ") == ".scratch-gate")
+end
+
+--- A file Fs.open_read or Fs.open_write opens is closed at the end of a
+--- `<close>` variable's block, and closes once: a second close, or the
+--- block's end after an explicit close, closes no descriptor that
+--- reused its number.
+local function test_an_opened_file_closes_once_at_the_end_of_its_block(tmp: string)
+  local path = tmp .. "/file"
+  local seen: integer
+  do
+    local f <close> = assert(Fs.open_write(path))
+    seen = f.fd
+    assert(Fs.put(f.fd, "abc"))
+  end
+  local _, why = Fs.take(seen, 1)
+  assert(why ~= nil and why.errno == sys.EBADF, "the block's end left the descriptor open")
+  local r = assert(Fs.open_read(path))
+  assert(Fs.take(r.fd, 3) == "abc")
+  assert(r:close())
+  assert(r.fd == -1)
+  -- The number is free again: another open may take it, and a second
+  -- close must not close that.
+  local other <close> = assert(Fs.open_read(path))
+  assert(r:close())
+  assert(Fs.take(other.fd, 3) == "abc", "a second close closed another file's descriptor")
+  -- Nor does a block's end after an explicit close.
+  local kept: Fs.File
+  do
+    local g <close> = assert(Fs.open_read(path))
+    assert(g:close())
+    kept = assert(Fs.open_read(path))
+  end
+  assert(Fs.take(kept.fd, 3) == "abc", "the block's end closed another file's descriptor")
+  assert(kept:close())
+  -- A released descriptor is the caller's: closing the File closes nothing.
+  local handed = assert(Fs.open_read(path))
+  local fd = handed:release()
+  assert(handed.fd == -1)
+  assert(handed:close())
+  assert(Fs.take(fd, 3) == "abc", "closing a released File closed its descriptor")
+  assert(Fs.close(fd))
 end

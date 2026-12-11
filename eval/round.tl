@@ -19,6 +19,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
+local sys = require("cosmic.sys")
 
 local record Round
   --- What the command line asked for.
@@ -358,7 +359,10 @@ local function real_system(): Round.System
       return { code = Child.shell_status(result), text = result.stdout or "" }
     end,
     start = function(argv: {string}, log: string): integer?
-      local fd, _ = Fs.open_write(log)
+      -- TODO: open through Fs.open_write once ci/cosmic-driver.pin names
+      -- a release whose Fs.open_write returns an Fs.File: this file runs
+      -- on the pinned release, whose Fs.open_write returns an integer.
+      local fd, _ = sys.open(log, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
       if fd == nil then return nil end
       local handle, _ = Child.start(argv, { stdout = fd, stderr = fd, stdin = "null", timeout_ns = Child.FOREVER })
       if handle == nil then

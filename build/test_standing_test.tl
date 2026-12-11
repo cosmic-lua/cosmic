@@ -17,7 +17,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- names every test there, unless others are given.
 local function run(root: string, output: string, env: {string:string}, fails?: boolean,
                    words?: {string}): string
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local args: mut {string} = { "test" }
   for _, word in ipairs(words or { "suite" }) do
     args[#args + 1] = word

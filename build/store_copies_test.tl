@@ -58,7 +58,7 @@ end
 
 --- Runs `cosmic test` on `root` under `env`, returning what it printed, which must say it passed.
 local function run(root: string, output: string, env: {string:string}): string
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test" }, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(90),
   })

@@ -8,6 +8,7 @@ local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -114,7 +115,7 @@ local current: Seams.Calls = {
   end,
   fs_status = Fs.status,
   fs_open_write = function(path: string, mode?: integer): integer?, string
-    local fd, why = Fs.open_write(path, mode)
+    local fd, why = Descriptor.open_write(path, mode)
     if fd == nil then return nil, tostring(why) end
     return fd, ""
   end,

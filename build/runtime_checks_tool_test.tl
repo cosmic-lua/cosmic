@@ -84,7 +84,7 @@ end
 local function invoke(root: string, tmp: string, words: {string}, extra?: {string:string}):
     Child.Result, string
   local output = tmp .. "/out." .. tostring(Clock.monotonic_ns())
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.TMPDIR = tmp -- checked: map_field

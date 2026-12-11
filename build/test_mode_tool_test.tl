@@ -27,7 +27,7 @@ local function test_the_mode_is_plain()
 end
 ]]))
   local output = tmp .. "/" .. name .. ".out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_VERDICT_CACHE"] = "0"

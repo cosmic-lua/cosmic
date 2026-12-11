@@ -122,19 +122,16 @@ local function file_text(algorithm: Hash.Algorithm, path: string): string?, stri
   if made == nil then return nil, trouble end
   -- Abandoned on every way out that does not finish it.
   local hasher <close> = made
-  local fd, open_trouble = Fs.open_read(path)
-  if fd == nil then return nil, tostring(open_trouble) end
+  local opened, open_trouble = Fs.open_read(path)
+  if opened == nil then return nil, tostring(open_trouble) end
+  -- Nothing is written through it, so a close that fails loses nothing.
+  local file <close> = opened
   while true do
-    local piece, read_trouble = Fs.take(fd, chunk_size)
-    if piece == nil then
-      local _, _ = Fs.close(fd)
-      return nil, path .. ": " .. tostring(read_trouble)
-    end
+    local piece, read_trouble = Fs.take(file.fd, chunk_size)
+    if piece == nil then return nil, path .. ": " .. tostring(read_trouble) end
     if piece == "" then break end
     hasher:update(piece)
   end
-  -- Nothing was written through the descriptor, so a close that fails loses nothing.
-  local _, _ = Fs.close(fd)
   local digest, digest_trouble = hasher:digest()
   if digest == nil then return nil, path .. ": " .. digest_trouble end
   return digest, ""

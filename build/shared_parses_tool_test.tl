@@ -102,7 +102,7 @@ end
 --- run), returning what it printed.
 local function build(root: string, env: {string:string}): string
   local output = root .. ".out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test" }, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(60),

@@ -321,9 +321,13 @@ function Solve.main(argv: {string}): integer
     complain(tostring(rtrouble))
     return 2
   end
-  local fd, otrouble = Fs.open_read(resolved)
+  -- TODO: open through Fs.open_read and Fs.open_write once
+  -- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
+  -- Fs.File: this file runs on the pinned release, whose Fs.open_read
+  -- returns an integer.
+  local fd, otrouble = sys.open(resolved, sys.O_RDONLY)
   if fd == nil then
-    complain(tostring(otrouble))
+    complain(resolved .. ": " .. otrouble)
     return 2
   end
   local head, htrouble = Fs.take(fd, 256)
@@ -381,9 +385,9 @@ function Solve.main(argv: {string}): integer
   end
   local outputs: mut {integer} = {}
   for _, name in ipairs({ "transcript.jsonl", "stderr" }) do
-    local out, wtrouble = Fs.open_write(arena .. "/" .. name, 0x1a4)
+    local out, wtrouble = sys.open(arena .. "/" .. name, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
     if out == nil then
-      complain(tostring(wtrouble))
+      complain(arena .. "/" .. name .. ": " .. wtrouble)
       return 2
     end
     outputs[#outputs + 1] = out

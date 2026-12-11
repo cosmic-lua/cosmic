@@ -34,7 +34,7 @@ function fixture.invoke(root: string, output: string, args: {string},
   for _, value in ipairs(args) do
     words[#words + 1] = value
   end
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local environment = env or fixture.environment()
   local started = Test.cosmic(words, {
     cwd = root, env = environment, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(60),

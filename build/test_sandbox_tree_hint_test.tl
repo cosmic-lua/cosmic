@@ -72,7 +72,7 @@ end
   env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   local output = tmp .. "/out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test", "--all" }, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
     timeout_ns = Clock.seconds(100),

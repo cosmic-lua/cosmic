@@ -225,7 +225,7 @@ local function test_local_header_offsets_past_4_gib_go_in_zip64_extra_fields(tmp
   -- and a file holding the zip past 5 GiB of (sparse) leading bytes
   -- reads back through them
   local path = tmp .. "/far.zip"
-  local fd = assert(Fs.open_write(path))
+  local fd = assert(Fs.open_write(path)):release()
   assert(sys.lseek(fd, base, sys.SEEK_SET) == base)
   assert(Fs.put(fd, raw))
   assert(Fs.close(fd))

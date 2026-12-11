@@ -34,7 +34,7 @@ Test.policy{
 --- it printed.
 local function run(root: string, output: string, env: {string:string},
                    words?: {string}, fails?: boolean): string
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local args: mut {string} = { "test" }
   for _, word in ipairs(words or {}) do
     args[#args + 1] = word

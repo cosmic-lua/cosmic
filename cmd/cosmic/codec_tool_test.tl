@@ -43,7 +43,7 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
     Test.skip("this worker has no /dev/full")
     return
   end
-  local full = assert(Fs.open_write("/dev/full"))
+  local full = assert(Fs.open_write("/dev/full")):release()
   local started = Test.cosmic({ "codec", "hex" }, {
     cwd = tmp, stdout = full, stderr = "capture", input = "abc", timeout_ns = Clock.seconds(30),
   })

@@ -17,11 +17,11 @@
 --- `(true) | (nil, Failure)`. A call on a descriptor ([`Fs.take`],
 --- [`Fs.put`], [`Fs.fsync`], [`Fs.close`]) names no path.
 ---
---- A descriptor from [`Fs.open_read`] or [`Fs.open_write`] is a plain
---- integer, closed with [`Fs.close`], so a `<close>` variable cannot hold
---- it. One holds a value whose type has a [`__close`] metamethod, written
---- `local h <close> = assert(Child.start(argv, { timeout_ns = Child.FOREVER }))`: `assert` narrows the
---- `T | nil` an opener returns, which `<close>` refuses, to `T`.
+--- [`Fs.open_read`] and [`Fs.open_write`] return an [`Fs.File`], whose
+--- `fd` the calls on a descriptor take, and which a `<close>` variable
+--- closes: `local f <close> = assert(Fs.open_read(path))`. `assert`
+--- narrows the `T | nil` an opener returns, which `<close>` refuses, to
+--- `T`.
 ---
 --- `basename`, `dirname`, `within` and `relative` work on a path's
 --- text alone and read nothing. The first three cannot fail, so each
@@ -78,6 +78,52 @@ local class Scratch
     local _, _ = sys.close(self.owner)
     self.owner = -1
   end
+end
+
+--- A file opened by [`Fs.open_read`] or [`Fs.open_write`]: its
+--- descriptor, which [`Fs.take`], [`Fs.put`] and the rest take as
+--- `f.fd`, closed by `f:close()` or at the end of a `<close>` variable's
+--- block -- `local f <close> = assert(Fs.open_read(path))` -- so a file
+--- read or written in pieces is closed on every way out of it. A caller
+--- that hands the descriptor on (a reader that closes it later, a
+--- child's `stdout`) takes it with `f:release()`, after which closing the
+--- File closes nothing.
+local class File
+  --- The descriptor, -1 once closed or released. Leave the closing to
+  --- `close`, or take it with `release`.
+  mut fd: integer
+
+  --- The descriptor, handed to the caller, who closes it from here: the
+  --- File no longer holds it, so neither `close` nor a `<close>`
+  --- variable's end closes it. -1 once closed or released.
+  function release(self): integer
+    local fd = self.fd
+    self.fd = -1
+    return fd
+  end
+
+  --- Closes the descriptor, once: true, or nil and a Failure when the
+  --- close fails (a write the system held back that it could not make).
+  --- A later close does nothing and returns true.
+  function close(self): (true) | (nil, Failure)
+    -- A second close would close whatever descriptor reused `fd`.
+    if self.fd < 0 then return true end
+    local fd = self.fd
+    self.fd = -1
+    local ok, why, errno = sys.close(fd)
+    if not ok then return nil, Failure.of_errno(errno, why) end
+    return true
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+--- A File over `fd`, which it owns.
+local function opened_file(fd: integer): File
+  local f: File = { fd = fd }
+  return f
 end
 
 --- What [`Fs.status`] finds at a path: whether anything is there,
@@ -364,6 +410,9 @@ local record Fs
   end
 
   type Scratch = Scratch
+
+  --- A file [`Fs.open_read`] or [`Fs.open_write`] opened.
+  type File = File
 
   --- The descriptor of standard input, 0: what [`Fs.take`] reads from.
   stdin: integer
@@ -1320,34 +1369,31 @@ function Fs.chmod(path: string, mode: integer): (true) | (nil, Failure)
 end
 
 --- The Lua io module and io.open handles are unavailable. This opens a file
---- for reading and returns an integer descriptor instead. Most callers want
---- [`Fs.read`]; use Fs.take and Fs.close when a file must be read in pieces.
-function Fs.open_read(path: string): (integer) | (nil, Failure)
-  -- TODO: a descriptor a `<close>` variable can hold (a record with
-  -- [`__close`] over the fd), here and in open_write, so a file read or
-  -- written in pieces is closed on every way out of its block: callers
-  -- write `local f <close> = assert(Fs.open_read(path))` and meet an
-  -- integer, which `<close>` refuses.
+--- for reading and returns it as an [`Fs.File`], whose `fd` [`Fs.take`]
+--- reads: `local f <close> = assert(Fs.open_read(path))` closes it on
+--- every way out of the block. Most callers want [`Fs.read`].
+function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
     return nil, Failure.of_errno(errno, why, path)
   end
-  return fd
+  return opened_file(fd)
 end
 
---- Opens a file for writing, creating it and emptying it, and returns an
---- integer descriptor rather than an io.open file handle. Use Fs.put and
---- Fs.close; Fs.write is safer when the whole replacement is available.
+--- Opens a file for writing, creating it and emptying it, and returns it
+--- as an [`Fs.File`] rather than an io.open file handle: [`Fs.put`]
+--- writes to its `fd`, and `f:close()` or a `<close>` variable closes it.
+--- Fs.write is safer when the whole replacement is available.
 --- `mode` is the permission bits of a file this call creates, as an
 --- integer (0x1a4 for 0644, the default), less the process's umask; an
 --- existing file keeps its own.
-function Fs.open_write(path: string, mode?: integer): (integer) | (nil, Failure)
+function Fs.open_write(path: string, mode?: integer): (Fs.File) | (nil, Failure)
   local flags = sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC
   local fd, why, errno = sys.open(path, flags, mode or 0x1a4)
   if fd == nil then
     return nil, Failure.of_errno(errno, why, path)
   end
-  return fd
+  return opened_file(fd)
 end
 
 --- Reads up to `count` bytes from a descriptor. This is the streaming byte
@@ -1360,8 +1406,9 @@ function Fs.take(fd: integer, count: integer): (string) | (nil, Failure)
   return data
 end
 
---- Closes a descriptor returned by Fs.open_read or Fs.open_write; it does not
---- accept a Lua io.close file handle.
+--- Closes a descriptor; a file [`Fs.open_read`] or [`Fs.open_write`]
+--- opened closes with `f:close()` instead. It does not accept a Lua
+--- io.close file handle.
 function Fs.close(fd: integer): (true) | (nil, Failure)
   local ok, why, errno = sys.close(fd)
   if not ok then

@@ -11,6 +11,16 @@ local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
+--- `path` opened for reading: its descriptor, or nil and why.
+-- TODO: open through Fs.open_read once ci/cosmic-driver.pin names a
+-- release whose Fs.open_read returns an Fs.File: this file runs on the
+-- pinned library, whose Fs.open_read returns an integer.
+local function open_read(path: string): integer?, string
+  local fd, why = sys.open(path, sys.O_RDONLY)
+  if fd == nil then return nil, path .. ": " .. why end
+  return fd, ""
+end
+
 local record Local
   --- The calls into the host that a test stands another in for: the new checker holds a library's functions
   --- fixed, so [`Local.calls`] hands out this record, which the run reads each call from. This file runs
@@ -341,7 +351,7 @@ local function execute(argv: {string}, program: string): integer
       from = assert(relaunch.fds[core_slot], "relaunch names no core descriptor")
     else
       local core_path = assert(relaunch.argv[1], "relaunch names no program")
-      source.fd = assert(Fs.open_read(core_path))
+      source.fd = assert(open_read(core_path))
       from = source.fd
     end
     local native = runtime.path .. "/core"
@@ -356,7 +366,7 @@ local function execute(argv: {string}, program: string): integer
     assert(Fs.chmod(native, 0x16d))
     assert(output:close())
     local _, _ = source:close()
-    runtime.fd = assert(Fs.open_read(native))
+    runtime.fd = assert(open_read(native))
     -- Nor can it reach root's build directory, its user's alone (0700):
     -- it runs a copy of the tool beside the core.
     local tool = runtime.path .. "/cosmic"
@@ -627,7 +637,7 @@ local function execute(argv: {string}, program: string): integer
     if status ~= 0 then
       -- Diagnostics must not replace the phase status, or retain an entire
       -- build/fuzzer log in memory. Stop at an overlong line as well.
-      local opened, read_why = Fs.open_read(path)
+      local opened, read_why = open_read(path)
       if opened then
         local reading <close>: Opened = { fd = opened }
         local reader = Stream.lines(Stream.from_fd(opened), 65536)

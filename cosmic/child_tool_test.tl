@@ -32,7 +32,7 @@ end
 
 local function output(dir: string, name: string): integer, string
   local path = dir .. "/" .. name
-  return assert(Fs.open_write(path)), path
+  return assert(Fs.open_write(path)):release(), path
 end
 
 --- This program again, past its launcher ([`Test.cosmic`]),
@@ -77,7 +77,7 @@ return function(argv: {string}): integer
   -- A file of its own, not /dev/null: a child whose fd 0 exec closed
   -- starts with /dev/null there, and would read nothing.
   assert(Fs.close(0))
-  local fd = assert(Fs.open_read((argv[1] or "")))
+  local fd = assert(Fs.open_read((argv[1] or ""))):release()
   assert(fd == 0)
   local started = this("local Fs = require('cosmic.fs') " ..
     "local expected = ... local got, _ = Fs.take(0, 64) if got == expected then return 0 end return 1",

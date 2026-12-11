@@ -2,6 +2,7 @@ local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local CiWorkflow = require("ci.ci_workflow")
 local Proc = require("cosmic.proc")
@@ -2062,7 +2063,7 @@ local function test_a_fixtures_figures_are_said_with_its_name(tmp: string)
   assert(Fs.write(directory .. "/b.figure", "second: 2 ms\n"))
   assert(Fs.write(directory .. "/a.figure", "first: 1 ms\nfirst again: 3 ms\n"))
   assert(Fs.write(directory .. "/notes.txt", "not a figure\n"))
-  local sink = assert(Fs.open_write(tmp .. "/sink"))
+  local sink = assert(Descriptor.open_write(tmp .. "/sink"))
   local said = Orchestration.say_figures("some-regression", directory, sink)
   assert(Fs.close(sink))
   assert(said == 3, "said " .. tostring(said))
@@ -2140,7 +2141,7 @@ local function lane_rig(tmp: string): LaneRig
   local c: Runner.Context = { database = state .. "/operations.db", worker = "worker",
     run = "run", attempt = "1", candidate = candidate }
   local events: mut {string} = {}
-  local sink = assert(Fs.open_write(tmp .. "/sink"))
+  local sink = assert(Descriptor.open_write(tmp .. "/sink"))
   local function group(name: string, script: string, timeout_ns?: integer): Orch.Group
     local out, err = tmp .. "/logs/" .. name .. ".out", tmp .. "/logs/" .. name .. ".err"
     return {

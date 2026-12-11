@@ -41,7 +41,7 @@ end
 function Example.from_fd()
   local dir = assert(Fs.mkdtemp("cosmic-stream-example-"))
   assert(Fs.write(dir .. "/notes.txt", "one\ntwo\n"))
-  local fd = assert(Fs.open_read(dir .. "/notes.txt"))
+  local fd = assert(Fs.open_read(dir .. "/notes.txt")):release()
   local r = Stream.from_fd(fd)
   local text = assert(Stream.read_all(r))
   assert(r:close())

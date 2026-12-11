@@ -28,7 +28,7 @@ end
 --- refused where the host nests only two deep), and returns what it said.
 local function tested(root: string, tmp: string): Child.Result, string
   local output = tmp .. "/out." .. tostring(Clock.monotonic_ns())
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = environment(tmp)
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_BUILD_CACHE"] = "0"

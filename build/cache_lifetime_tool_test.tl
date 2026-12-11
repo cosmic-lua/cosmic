@@ -33,7 +33,7 @@ local function test_a_test_run_prunes_a_stale_build_directory(tmp: string)
   end
   local stale, recent = sibling("stale", 40), sibling("recent", 2)
   local output = tmp .. "/run.out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.COSMIC_VERDICT_CACHE = "0" -- checked: map_field
