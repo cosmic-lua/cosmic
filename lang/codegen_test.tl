@@ -203,6 +203,38 @@ until a;
 (a).x = a]])
 end
 
+--- `until` stays on its own line, so a condition written over lines (a function literal) keeps the lines after it.
+local function test_a_repeat_until_condition_over_lines_keeps_the_lines_after_it()
+  emits(program(
+    "repeat",
+    "until function()",
+    "  return true",
+    "end",
+    "local b = 1"), [[
+repeat
+until function()
+      return true
+   end
+local b = 1]])
+  emits(program(
+    "local n = 0",
+    "repeat",
+    "  n = n + 1",
+    "  if n < 2 then continue end",
+    "until function()",
+    "  return n",
+    "end",
+    "local b = 1"), [[
+local n = 0
+repeat
+   n = n + 1
+   if n < 2 then goto continue end
+::continue:: until function()
+      return n
+   end
+local b = 1]])
+end
+
 local function test_a_required_module_ends_in_an_expression_that_a_parenthesis_would_continue()
   emits(program(
     "local a: any = {}",

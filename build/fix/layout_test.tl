@@ -193,6 +193,13 @@ local function test_a_statements_semicolon_is_deleted()
   lays("x = 1;\n", "x = 1\n")
   lays("x = 1; y = 2;; -- c\nif x then f(); end;\n", "x = 1\ny = 2 -- c\nif x then f() end\n")
   lays("local f = g;\n(f)(1)\n", "local f = g\n(f)(1)\n")
+  -- The break before a deleted `;` moves to the token after it, and a comment before it lines up with that token.
+  lays("-- c\n;return\n", "-- c\nreturn\n")
+  lays("do\n  x = 1\n  -- c\n  ;y = 2\nend\n", "do\n  x = 1\n  -- c\n  y = 2\nend\n")
+  lays("x = 1\n\n;y = 2\n", "x = 1\n\ny = 2\n")
+  lays("-- c\n;\nreturn\n", "-- c\nreturn\n")
+  -- A comment after a deleted `;` keeps its column, on the line the `;` began.
+  lays("x = 1\n; -- c\ny = 2\n", "x = 1\n  -- c\ny = 2\n")
 end
 
 --- The previous formatter wrote a record, interface or enum body as the author did, and authors align the columns of

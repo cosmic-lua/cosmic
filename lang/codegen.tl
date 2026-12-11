@@ -1688,7 +1688,8 @@ local function repeat_statement(s: Ast.Repeat): Output
   add_child(out, body, " ")
   local cond = exp(s.cond)
   indent_out(y, body_y)
-  add_child(out, close_text("until ", line_of(s.last), labelled), " ", G.indent)
+  -- `until` goes on its own line, not the condition's last: a condition written over lines (a function literal) follows it.
+  add_child(out, close_text("until ", line_of(s.body.close), labelled), " ", G.indent)
   add_child(out, cond)
   return out
 end

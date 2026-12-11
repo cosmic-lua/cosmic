@@ -385,13 +385,6 @@ local function writes_lua(input: string): boolean, string
     end
     return false, "the generator wrote Lua that does not load: " .. reason .. "\n" .. ours.text .. "\nfrom\n" .. input
   end
-  -- TODO: write the condition of a `repeat` that is a function literal on the lines of its source (the Lua of `until function()
-  -- ... end` has two blank lines in it that the source has not, so the lines after it are two late), then hold the programs with
-  -- a `repeat` to the line count too.
-  if input:find("repeat", 1, true) ~= nil then
-    Fuzz.label("repeat, not held to its lines")
-    return true, ""
-  end
   if line_count(ours.text) > line_count(input) then
     return false, "the generator wrote " .. tostring(line_count(ours.text)) .. " lines for " .. tostring(line_count(input)) ..
       "\n" .. ours.text .. "\nfrom\n" .. input
