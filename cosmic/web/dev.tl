@@ -111,8 +111,8 @@ local record Dev
     interval_ns?: integer
     --- How long a program has to stop after SIGTERM before SIGKILL (3
     --- seconds by default). It holds when the supervisor itself is
-    --- signalled too; a second SIGINT or SIGTERM during it does not cut it
-    --- short.
+    --- signalled too; a second SIGHUP, SIGINT or SIGTERM during it cuts it
+    --- short with SIGKILL, as a second Ctrl-C.
     grace_ns?: integer
     --- Where the supervisor's lines go (standard error by default).
     log?: function(text: string)
@@ -132,6 +132,8 @@ local DEFAULT_GRACE_NS <const> = Clock.seconds(3)
 -- is sent: more than cosmic.child's own second, for a host slow to tear a
 -- process down (macOS under load).
 local KILLED_NS <const> = Clock.seconds(10)
+-- How often a grace looks for a second signal, which cuts it short.
+local GRACE_SLICE_NS <const> = Clock.ms(50)
 local RECONNECT_MS <const> = 300
 local LISTED <const> = 20
 
@@ -574,8 +576,9 @@ local record Program
   mut boot: integer
 end
 
---- Runs the program and restarts it on a change until a SIGINT or SIGTERM
---- arrives or `stop` says so. The program inherits the supervisor's
+--- Runs the program and restarts it on a change until a SIGHUP, SIGINT or
+--- SIGTERM arrives or `stop` says so: a closed terminal ends the program
+--- with the supervisor. The program inherits the supervisor's
 --- standard streams and gets `COSMIC_WEB_DEV=1` and `COSMIC_WEB_BOOT=<n>`
 --- (1 for the first start) beside the supervisor's environment. A
 --- program that exits (a compile error exits at once) is left be until
@@ -629,8 +632,6 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
   local first, why = scan(roots, ignored)
   if first == nil then return false, why end
   local seen: {string:string} = first
-  -- TODO: hold SIGHUP as well once cosmic.signal's guard can: a closed
-  -- terminal ends the supervisor at once and leaves the program running.
   local made, held = Signal.guard()
   if made == nil then return false, "web: dev: " .. tostring(held) end
   local guard: Signal.Guard = made
@@ -660,15 +661,30 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
     local _, _ = h:stop()
     -- Not `h:wait(grace_ns)`: it stops at the guard's pending signal, the
     -- one that is ending this supervisor, and skips the grace. `wait_any`
-    -- is not ended by the guard and returns the program reaped.
-    local done, trouble = Child.wait_any({ h }, grace_ns)
-    if done == nil and trouble.kind == "timeout" then
+    -- is not ended by the guard and returns the program reaped. It waits
+    -- in slices, so that a second signal -- counting the one that is
+    -- ending this supervisor, whenever it came -- cuts the grace short.
+    local deadline = Clock.monotonic_ns() + grace_ns
+    local gone = false
+    while true do
+      if guard:count() >= 2 then
+        log("web dev: a second signal; killing the program")
+        break
+      end
+      local left = deadline - Clock.monotonic_ns()
+      if left <= 0 then break end
+      local done, trouble = Child.wait_any({ h }, math.min(left, GRACE_SLICE_NS))
+      -- A failure other than the slice's timeout is a program that cannot
+      -- be waited for, which SIGKILL would not change.
+      if done ~= nil or trouble.kind ~= "timeout" then
+        gone = true
+        break
+      end
+    end
+    if not gone then
       local _, _ = h:stop(sys.SIGKILL)
       local _, _ = Child.wait_any({ h }, KILLED_NS)
     end
-    -- TODO: end the program at once on a second SIGINT or SIGTERM during
-    -- the grace, once someone needs a second Ctrl-C to cut a slow program
-    -- short: the guard keeps the signal and this wait goes on.
     local _, _ = h:close()
   end
 
@@ -703,6 +719,9 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): boolean, string
         local first_moved = assert(moved[1], "web dev: a restart is pending only for a change")
         log(("web dev: %s changed; restarting"):format(first_moved .. (if #moved > 1 then (" and %d more"):format(#moved - 1) else "" end)))
         halt()
+        -- A signal during the restart's grace ends the supervisor: no
+        -- program is started for it to end at once.
+        if guard:cancelled() ~= 0 then break end
         launch()
       end
     end

@@ -150,3 +150,49 @@ local function test_guard_release_with_nothing_caught_answers_zero()
   local again = assert(Signal.guard())
   assert(again:close())
 end
+
+--- A guard holds SIGHUP as it holds SIGINT and SIGTERM, so a closed
+--- terminal ends a supervisor's work rather than the supervisor alone;
+--- while one is open, SIGHUP's disposition is the guard's to restore.
+local function test_a_guard_catches_sighup()
+  local before = assert(sys.disposition(sys.SIGHUP))
+  if before == "ignore" then
+    Test.skip("this process ignores SIGHUP (nohup), so no guard catches it")
+  end
+  local guard = assert(Signal.guard())
+  assert(sys.disposition(sys.SIGHUP) == "caught")
+  local replaced, _ = sys.disposition(sys.SIGHUP, "ignore")
+  assert(replaced == nil, "a guard's SIGHUP handler was replaced")
+  assert(sys.kill(sys.getpid(), sys.SIGHUP))
+  assert(guard:take() == sys.SIGHUP)
+  -- A terminal's hangup can come twice, from the kernel and its shell:
+  -- the repeat is the same hangup, and counts once.
+  assert(sys.kill(sys.getpid(), sys.SIGHUP))
+  assert(guard:take() == 0 and guard:count() == 1, "a repeated SIGHUP counted again")
+  do
+    local released, _ = guard:release()
+    assert(released == sys.SIGHUP)
+  end
+  assert(sys.disposition(sys.SIGHUP) == before, "the guard's release restored SIGHUP")
+end
+
+--- A guard counts every signal it caught, where a take keeps only the
+--- last of several: a holder that ends work harder at a second signal
+--- sees two however close they came.
+local function test_a_guard_counts_signals_that_one_take_would_merge()
+  local guard = assert(Signal.guard())
+  assert(guard:count() == 0)
+  assert(sys.kill(sys.getpid(), sys.SIGTERM))
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  assert(guard:count() == 2)
+  assert(guard:take() == sys.SIGINT)
+  assert(guard:count() == 2, "a take changed the count")
+  do
+    local released, _ = guard:release()
+    assert(released == sys.SIGINT)
+  end
+  assert(guard:count() == 2, "the count is kept after the guard closes")
+  local later = assert(Signal.guard())
+  assert(later:count() == 0, "a guard opened after the signals counted them")
+  assert(later:close())
+end

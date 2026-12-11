@@ -904,8 +904,9 @@ static struct corpus *check_corpus (lua_State *L, int arg) {
   return luaL_checkudata(L, arg, CORPUS_TYPE);
 }
 
-/* Whether a guard of cosmic.signal has caught SIGINT or SIGTERM. It does
- * not take the signal: the guard's holder still sees it. The long calls
+/* Whether a guard of cosmic.signal has caught SIGHUP, SIGINT or
+ * SIGTERM. It does not take the signal: the guard's holder still sees
+ * it. The long calls
  * below ask every few hundred rows and, when it is so, stop and return
  * `nil, "interrupted"` ([`interrupted`]) as http and socket do. What they
  * hold is Lua's own, so stopping leaves nothing to release, and the

@@ -162,7 +162,7 @@
 ---   alternate screen). A title, clipboard or other control sequence does
 ---   not reach it.
 --- - `cosmic sandbox` replies to its terminal queries itself.
---- - The window's size, SIGINT and SIGTERM are passed on.
+--- - The window's size, SIGHUP, SIGINT and SIGTERM are passed on.
 --- - This terminal is put back as it was when the program ends.
 --- @public
 

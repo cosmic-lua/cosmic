@@ -11,7 +11,7 @@
 --- `cosmic fix` does. It serves one editor over standard input and
 --- output, or, with `--listen` (a numeric IPv4 host or a bracketed
 --- IPv6 one, the loopback when only a port is given) or `--socket`,
---- each editor that connects until SIGINT or SIGTERM. Whoever reaches
+--- each editor that connects until SIGHUP, SIGINT or SIGTERM. Whoever reaches
 --- a listener reads the files below the root it names, unasked who it
 --- is: it warns on standard error when it listens beyond the loopback.
 --- `--stdio` takes neither of the others. Over standard input and

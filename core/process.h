@@ -85,8 +85,8 @@ int cosmic_open_process (lua_State *L);
  * `relaunch`'s `cwd`. */
 void cosmic_process_entered (void);
 
-/* Whether the innermost open [`Signal.guard`] has yet to read a SIGINT
- * or SIGTERM caught since it opened or last read (`child_signal_read`):
+/* Whether the innermost open [`Signal.guard`] has yet to read a
+ * SIGHUP, SIGINT or SIGTERM caught since it opened or last read (`child_signal_read`):
  * a wait of core/http.c's asks it each round, so a signal ends a read
  * or an open that no data would. It reads the signal without taking
  * it, so the guard's holder still sees it. */
@@ -488,7 +488,7 @@ COSMIC_SYSCALL(ignore_sigpipe, 0);
 COSMIC_SYSCALL(unix_socket, 0);
 
 /*
- * --- Opens a guard over SIGINT and SIGTERM for bounded child supervision, the innermost of those open. The first open catches each signal this process does not ignore, and opens the wake pipe (`child_signal_fd`); an ignored signal stays ignored. Each caught signal moves the stamp, `SIGNAL_STAMP_UNIT` times the count of signals caught plus the last one's number, which is never reset. Every open must be closed by `unguard_child_signals`.
+ * --- Opens a guard over SIGHUP, SIGINT and SIGTERM for bounded child supervision, the innermost of those open. The first open catches each signal this process does not ignore, and opens the wake pipe (`child_signal_fd`); an ignored signal stays ignored. Each caught signal moves the stamp, `SIGNAL_STAMP_UNIT` times the count of signals caught plus the last one's number, which is never reset. Every open must be closed by `unguard_child_signals`.
  * ---@return integer|nil stamp the stamp as this guard opens, which it has read, or nil on failure
  * ---@return string error what went wrong, when stamp is nil
  * ---@return integer errno the error number, when stamp is nil

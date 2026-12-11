@@ -34,7 +34,7 @@ verb.spec = {
   exits = "`lsp` speaks the Language Server Protocol on its standard output and " ..
     "exits 0 after `shutdown`, at `exit` or the stream's end, 1 at an `exit` or an end " ..
     "with no `shutdown` before it or a stream that breaks; listening, it exits 0 when " ..
-    "SIGINT or SIGTERM stops it and 1 when it cannot listen, as at a socket file already there; " ..
+    "SIGHUP, SIGINT or SIGTERM stops it and 1 when it cannot listen, as at a socket file already there; " ..
     "2 for a command line it refuses",
   passthrough = "it serves until its editor exits, which a case of the verb list cannot be",
   guide = "none: an editor starts it, not a person",

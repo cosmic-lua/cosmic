@@ -150,7 +150,7 @@ local record verb
     --- The next whole line typed while the model works, without
     --- waiting: nil where none is whole yet.
     typed: function(): string?
-    --- Holds SIGINT and SIGTERM while a turn runs ([`Signal.guard`]).
+    --- Holds SIGHUP, SIGINT and SIGTERM while a turn runs ([`Signal.guard`]).
     hold: function(): verb.Hold
     --- Whether a person types into standard input.
     tty: function(): boolean
@@ -1378,7 +1378,7 @@ end
 --- session's own policy: its exit code, or nil where the session runs
 --- here (held already, or on macOS, which has no nest). Its standard
 --- streams are relayed where a child that nests may not hold them (a
---- terminal, a file open for writing alone), and SIGINT and SIGTERM are
+--- terminal, a file open for writing alone), and SIGHUP, SIGINT and SIGTERM are
 --- passed on ([`cosmic.sandbox.held_run`]). Where the session cannot be held it runs
 --- unheld for --sandbox off and an MCP server that runs unsandboxed
 --- (saying why for the server), and is refused otherwise.

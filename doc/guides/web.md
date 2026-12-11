@@ -604,7 +604,7 @@ return Tasks
 ```
 
 The program reads its secrets from the environment and serves on the
-loopback. [`Web.serve`] runs the lifespan, listens and, on SIGINT or SIGTERM,
+loopback. [`Web.serve`] runs the lifespan, listens and, on SIGHUP, SIGINT or SIGTERM,
 stops gracefully: open requests have `grace_ns` (10 seconds) to finish.
 
 ```teal file=app.tl

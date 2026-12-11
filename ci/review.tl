@@ -25,7 +25,7 @@
 --- same for the CI legs). And it has git push as whilpbot, through gh's
 --- credential helper and GH_TOKEN.
 ---
---- A SIGINT or SIGTERM (the job cancelled) ends the agent, and this exits as a
+--- A SIGHUP, SIGINT or SIGTERM (the job cancelled) ends the agent, and this exits as a
 --- shell does for a command the signal ended.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -66,7 +66,7 @@ local record Review
     now: function(): integer
     --- Waits `ns`.
     sleep: function(ns: integer)
-    --- The SIGINT or SIGTERM caught since the review began, 0 for none.
+    --- The SIGHUP, SIGINT or SIGTERM caught since the review began, 0 for none.
     cancelled: function(): integer
     --- Writes `line` and a newline to standard output.
     say: function(line: string)

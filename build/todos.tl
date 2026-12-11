@@ -385,7 +385,7 @@ local function blame_all(root: string, lines: {string:{integer}}, order: {string
   return out
 end
 
---- [`blame_all`] under a [`Signal.guard`]: SIGINT or SIGTERM ends every git
+--- [`blame_all`] under a [`Signal.guard`]: SIGHUP, SIGINT or SIGTERM ends every git
 --- still running, then this process when the guard closes, as
 --- [`build.test`] does for its workers. Under a guard of its caller's
 --- (todos's `run` called in-process under one), the signal is left to

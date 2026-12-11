@@ -196,7 +196,7 @@ return Hello
 
 ## serving
 
-[`Web.serve`] runs the lifespan, listens and, on SIGINT or SIGTERM, stops
+[`Web.serve`] runs the lifespan, listens and, on SIGHUP, SIGINT or SIGTERM, stops
 gracefully: open requests have `grace_ns` (10 seconds) to finish and the
 app's hubs close their streams. It listens where `listeners` says, so the
 address is a setting and not code: `HELLO_LISTEN=0.0.0.0:8080` serves on

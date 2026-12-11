@@ -28,7 +28,7 @@
 --- peer taking a byte a wait cannot hold one for ever. Each fails with
 --- [`Poll.TIMEOUT`], and ends with
 --- "interrupted", within a tenth of a second, when the innermost open
---- [`Signal.guard`] catches SIGINT or SIGTERM, as [`cosmic.http`]'s do
+--- [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM, as [`cosmic.http`]'s do
 --- outside a task. A listener's and a UDP socket's methods, and a
 --- connection's `read`, `write` and `close`, return these as a [`Failure`] with the same
 --- message: of kind "timeout" for a timeout, "cancelled" for
@@ -569,7 +569,7 @@ local record Net
     --- end once the server stops (see `on_stop`).
     on_start?: function(): (true) | (nil, Failure)
     --- Called once, as the server begins to stop -- at [`Server.stop`],
-    --- or at a SIGINT or SIGTERM its guard caught -- in a task of the
+    --- or at a SIGHUP, SIGINT or SIGTERM its guard caught -- in a task of the
     --- server's run, with the server, once every listener is closed;
     --- never where the server fails or raises before it stops. It is
     --- where a protocol ends what need not finish, closing the idle
@@ -1192,7 +1192,7 @@ local class Serving
   conns: mut {Poll.Task: Net.Conn}
   --- Waits for `stop` to cancel it.
   mut waiter?: Poll.Task
-  --- Holds SIGINT and SIGTERM for the run.
+  --- Holds SIGHUP, SIGINT and SIGTERM for the run.
   mut guard?: Signal.Guard
   --- Waits on `guard`: its first signal stops the server, and the next
   --- ends the grace.
@@ -1578,7 +1578,7 @@ end
 --- without end -- cannot be killed: it holds the thread, and so every
 --- task of the run and Net.serve's return, until it waits.
 ---
---- SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
+--- SIGHUP, SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
 --- a [`Signal.guard`] for its run, and the first signal of either kind
 --- stops it. One more while it drains ends `grace_ns` at once, the
 --- connections still open killed and closed. Where a signal stopped

@@ -677,7 +677,7 @@ COSMIC_SYSCALL(execve, 3);
 COSMIC_SYSCALL(kill, 2);
 
 /*
- * --- How this process takes a signal, and, given `to`, sets it: "default" (the system's action, which for these ends the process) or "ignore". Answers the disposition it found, "caught" where a handler takes it. Only SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1 and SIGUSR2 are asked of; another signal is EINVAL. A signal a handler takes cannot be set, EBUSY, nor SIGINT or SIGTERM while a signal guard is open ([`Signal.guard`]), whose close restores what its open found. A child is started with SIGINT and SIGTERM at their default, whatever this process does with them; it inherits an ignored SIGHUP, SIGQUIT, SIGUSR1 or SIGUSR2, as exec keeps an ignore.
+ * --- How this process takes a signal, and, given `to`, sets it: "default" (the system's action, which for these ends the process) or "ignore". Answers the disposition it found, "caught" where a handler takes it. Only SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1 and SIGUSR2 are asked of; another signal is EINVAL. A signal a handler takes cannot be set, EBUSY, nor SIGHUP, SIGINT or SIGTERM while a signal guard is open ([`Signal.guard`]), whose close restores what its open found. A child is started with SIGINT and SIGTERM at their default, whatever this process does with them; it inherits an ignored SIGHUP, SIGQUIT, SIGUSR1 or SIGUSR2, as exec keeps an ignore.
  * ---@param signal integer the signal number
  * ---@param to? string "default" or "ignore", or nil to ask only
  * ---@return string|nil disposition what it was before this call: "default", "ignore" or "caught"; nil on failure
@@ -1060,7 +1060,7 @@ COSMIC_SYSCALL(chmodat, 3);
  * --- every other lock, "shared" only with an exclusive one, and
  * --- "unlock" releases what this open holds. A conflicting lock is
  * --- waited for until `timeout_ms` has passed, "Operation timed out",
- * --- or the innermost open `Signal.guard` catches SIGINT or SIGTERM, "Interrupted system
+ * --- or the innermost open `Signal.guard` catches SIGHUP, SIGINT or SIGTERM, "Interrupted system
  * --- call", each seen within a tenth of a second. Over NFS or SMB, an
  * --- exclusive lock needs a descriptor open for writing.
  * ---@param fd integer the descriptor, open on the file to lock

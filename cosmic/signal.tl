@@ -1,8 +1,8 @@
---- SIGINT and SIGTERM held for this process while it supervises
+--- SIGHUP, SIGINT and SIGTERM held for this process while it supervises
 --- children or serves connections, so it can end that work before it is
---- ended itself: [`Signal.guard`] opens a guard, which catches either
---- signal rather than acting on it until it closes, and then delivers it
---- again. [`Child.run`] holds one of its own, as [`Net.serve`] does; the
+--- ended itself: [`Signal.guard`] opens a guard, which catches each of
+--- these signals rather than acting on it until it closes, and then
+--- delivers it again. [`Child.run`] holds one of its own, as [`Net.serve`] does; the
 --- waits of [`cosmic.child`], [`cosmic.net`] and [`cosmic.http`] end once
 --- the innermost open guard catches one. A signal the process ignores
 --- stays ignored and is never caught: a non-interactive shell starts a
@@ -74,7 +74,7 @@ local function restore_guard(self: Guard): string, boolean, integer
   return "", last, owing
 end
 
---- SIGINT and SIGTERM held for this process until it closes; see
+--- SIGHUP, SIGINT and SIGTERM held for this process until it closes; see
 --- [`Signal.guard`].
 local class Guard is Innermost.Held
   --- What the guard has read of the signals: the stamp it last read, which a signal moves, whether it has closed, and
@@ -84,12 +84,24 @@ local class Guard is Innermost.Held
   mut _signal: integer
   --- Why the dispositions could not be restored, "" when they were.
   mut _trouble: string
+  --- The stamp as the guard opened, which [`count`] counts from.
+  mut _opened: integer
 
-  --- The last SIGINT or SIGTERM caught, or 0 until one is. It is kept
+  --- The last SIGHUP, SIGINT or SIGTERM caught, or 0 until one is. It is kept
   --- after the guard closes.
   function cancelled(self): integer
     read_guard(self)
     return self._signal
+  end
+
+  --- How many signals the guard has caught since it opened, however
+  --- many takes there were: a holder that ends its work harder at a
+  --- second signal counts here, where `take` keeps only the last of
+  --- several. A terminal's hangup counts once, though it can deliver
+  --- SIGHUP twice. It is kept after the guard closes.
+  function count(self): integer
+    read_guard(self)
+    return self.state.read // raw.SIGNAL_STAMP_UNIT - self._opened // raw.SIGNAL_STAMP_UNIT
   end
 
   --- The last signal caught since the previous take, or 0, and clears
@@ -172,7 +184,7 @@ end
 
 --- A guard not yet open: [`opened`] opens it.
 local function make_guard(): Guard
-  local g: Guard = { state = Innermost.fresh_state(), _signal = 0, _trouble = "" }
+  local g: Guard = { state = Innermost.fresh_state(), _signal = 0, _trouble = "", _opened = 0 }
   return g
 end
 
@@ -188,6 +200,7 @@ local function opened(): Guard?, string
     return nil, trouble
   end
   Innermost.set_read(g.state, stamp)
+  g._opened = stamp
   Innermost.set(g)
   return g, ""
 end
@@ -196,12 +209,15 @@ local record Signal
   type Guard = Guard
 end
 
---- Holds SIGINT and SIGTERM for this process while it supervises
---- children, so it can end them before it is ended itself. Until the
---- guard closes, either signal is caught rather than acted on:
+--- Holds SIGHUP, SIGINT and SIGTERM for this process while it supervises
+--- children, so it can end them before it is ended itself: a closed
+--- terminal (SIGHUP) ends the work as a Ctrl-C (SIGINT) or a `kill`
+--- (SIGTERM) does. Until the guard closes, each is caught rather than
+--- acted on:
 --- `g:cancelled()` returns the last one delivered, 0 until one is. A signal
 --- the process ignores stays ignored (a shell's `cmd &` starts with SIGINT
---- ignored), and a child it starts has both at their default all the same.
+--- ignored, and `nohup` SIGHUP), and a child it starts has SIGINT and
+--- SIGTERM at their default all the same.
 --- Of [`cosmic.child`]'s calls, three read the guard. `h:wait`
 --- ends its child and fails with "child: cancelled by signal N" once a
 --- signal is caught. A stream's read or write fails with the same

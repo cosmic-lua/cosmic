@@ -324,7 +324,7 @@ print(#fetched, finished == "")
 
 ## stopping on ctrl-c
 
-[`Signal.guard`] catches SIGINT and SIGTERM until it closes, so that the
+[`Signal.guard`] catches SIGHUP, SIGINT and SIGTERM until it closes, so that the
 program can end its work before the signal ends it. A program opens one
 for the length of its work. The best way to close it is a `<close>`
 variable, `local g <close> = assert(Signal.guard())`, which closes on

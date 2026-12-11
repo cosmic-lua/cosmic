@@ -3,7 +3,7 @@
 ---
 --- It serves one editor over standard input and output, or, with `--listen
 --- [host:]port` or `--socket <path>`, each editor that connects (a session of
---- its own per connection, [`build.lsp.session`]) until SIGINT or SIGTERM.
+--- its own per connection, [`build.lsp.session`]) until SIGHUP, SIGINT or SIGTERM.
 --- Messages are JSON-RPC 2.0 framed by a `Content-Length` header, as the
 --- protocol's base layer says ([`build.lsp.protocol`]). A session checks a
 --- document as a build checks it ([`build.lsp.check`]), its project's modules
@@ -11,7 +11,7 @@
 ---
 --- Over standard input and output it exits 0 after `shutdown`, at `exit` or the
 --- stream's end, and 1 at an `exit` or an end that comes without `shutdown`, or
---- a stream that breaks. A listener exits 0 when SIGINT or SIGTERM stops it,
+--- a stream that breaks. A listener exits 0 when SIGHUP, SIGINT or SIGTERM stops it,
 --- closing every connection still open, and 1 when it cannot listen, a socket
 --- file already at its path among the reasons: one a listener that crashed left
 --- looks the same as one a live listener whose backlog is full holds, so it is
@@ -119,7 +119,7 @@ end
 local GRACE_NS <const> = Clock.seconds(5)
 
 --- Serves each editor that connects at `listeners`, a session of its own
---- below `root` each, until SIGINT or SIGTERM. Returns the exit code.
+--- below `root` each, until SIGHUP, SIGINT or SIGTERM. Returns the exit code.
 local function listen(root: string, listeners: {Net.Address}): integer
   local open: Open = { conns = {}, stopping = false }
   local ok, trouble = Net.serve({
