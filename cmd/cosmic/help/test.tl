@@ -105,6 +105,7 @@ local command: Flags.Command = {
     { line = "--bench tally_test.tl", about = "time one file's benches" },
     { line = "--fuzz-deep tally_test.tl", about = "check one file's fuzz properties at many inputs" },
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
+    { line = "--bench --against main cosmic/json_test.tl", about = "in cosmic's tree, compare with the commit main" },
   },
   spec = {
     ["--all"] = { about = "run every test, whatever verdict stands for it (COSMIC_TEST_ALL=1); " ..
@@ -124,9 +125,12 @@ local command: Flags.Command = {
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
         "the least length of one batch; its n doubles until a batch takes it" },
     ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table" },
-    ["--against"] = { value = "binary", about = "with --bench: time each bench on this old cosmic and on this " ..
-        "one, alternating, each running its own copy of the chosen test files outside the checkout, and say of " ..
-        "each whether the new is faster, slower or the same (20 rounds unless --rounds says, at least 6)" },
+    ["--against"] = { value = "old", about = "with --bench: time each bench on an old side and on this one, " ..
+        "alternating, and say of each whether the new is faster, slower or the same (20 rounds unless --rounds " ..
+        "says, at least 6). The old side is a checkout of cosmic or a commit of this checkout's repository " ..
+        "(written into the build directory's against/), which runs in its own checkout with its own tool as this " ..
+        "one runs here; or, for a project, a binary, each binary running its own copy of the chosen test files " ..
+        "outside the checkout" },
     ["--binary"] = { value = "binary", about = "with --against: the new side's cosmic (default: this one)" },
     ["--show-output"] = { about = "also list what a passing test printed, beneath it; a test " ..
         "that stands is not run and prints nothing (--all runs it)" },
