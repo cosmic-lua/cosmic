@@ -79,6 +79,10 @@ local record refresh
     count: integer
     --- What the file holds that it leaves out, and why, one line each.
     left_out: {string}
+    --- The sha256 a release read from a directory goes by, as hex: of
+    --- its rows, as [`refresh.zones_sha256`] takes them. nil for a
+    --- release in one file, which goes by that file's.
+    sha256?: string
     --- Replaces the dataset's rows in the database `db` with these.
     write: function(db: Sqlite.Handle): boolean, string
   end
@@ -90,8 +94,9 @@ local record refresh
     name: string
     --- The newest release upstream, fetched into the directory given.
     fetch: function(scratch: string): refresh.Source?, string
-    --- The release in the file at `path`, read and checked; `scratch`
-    --- is a directory it may unpack into.
+    --- The release in the file (or for tzdata, the directory) at
+    --- `path`, read and checked; `scratch` is a directory it may unpack
+    --- into.
     read: function(path: string, scratch: string): refresh.Release?, string
   end
 
@@ -102,6 +107,11 @@ local record refresh
     keep: {string}
     drop: {string}
   end
+
+  --- The sha256 of `zones`, a zone's data by its name, as hex: of each
+  --- zone in name order, its name, a NUL, its length in decimal, a NUL
+  --- and its data. A release read from a directory goes by it.
+  zones_sha256: function(zones: {string:string}): string
 
   --- What [`vendor/tzdata/PIN`] keeps of the sdist.
   mut tzdata_rules: Rules
@@ -417,6 +427,177 @@ local revocations: refresh.Dataset = {
   end,
 }
 
+--- The sha256 of `zones`: see [`refresh.zones_sha256`].
+function refresh.zones_sha256(zones: {string:string}): string
+  local names: mut {string} = {}
+  for name in pairs(zones) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  local parts: mut {string} = {}
+  for _, name in ipairs(names) do
+    local data = zones[name] or ""
+    parts[#parts + 1] = name .. "\0" .. tostring(#data) .. "\0" .. data
+  end
+  return Hash.hex_sha256(table.concat(parts))
+end
+
+--- The files of a zoneinfo directory that are no zone, which a system's
+--- tzdata ships beside its zones: left out with no word.
+local zoneinfo_extras <const>: {string:boolean} = {
+  ["tzdata.zi"] = true, ["leapseconds"] = true, ["leap-seconds.list"] = true, ["SECURITY"] = true,
+  ["+VERSION"] = true,
+}
+
+--- The most bytes a file of a zoneinfo directory may hold to be read as a
+--- zone: the largest TZif file of a release is a few KiB.
+local ZONE_MOST_BYTES <const> = 1024 * 1024
+
+--- Whether the link `link`, a path under a directory, leads to `target`
+--- inside that directory: a relative target that climbs no higher than
+--- the directory. An absolute target is outside.
+local function link_inside(link: string, target: string): boolean
+  if target:sub(1, 1) == "/" then
+    return false
+  end
+  local parts: mut {string} = {}
+  for part in link:gmatch("[^/]+") do
+    parts[#parts + 1] = part
+  end
+  parts[#parts] = nil
+  for part in target:gmatch("[^/]+") do
+    if part == ".." then
+      if #parts == 0 then
+        return false
+      end
+      parts[#parts] = nil
+    elseif part ~= "." then
+      parts[#parts + 1] = part
+    end
+  end
+  return true
+end
+
+--- The zones `db` carries that `zones` lacks, as one line, or nil when
+--- it lacks none: a release can hold fewer aliases than the binary's
+--- (Debian puts `US/*` and others in tzdata-legacy), and a program
+--- that names one would find it gone.
+local function zones_lacking(db: Sqlite.Handle, zones: {string:string}): string?, string
+  local carried, trouble = work.zoneinfo_of(db)
+  if carried == nil then
+    return nil, trouble
+  end
+  local lacking: mut {string} = {}
+  for name in pairs(carried) do
+    if zones[name] == nil then
+      lacking[#lacking + 1] = name
+    end
+  end
+  if #lacking == 0 then
+    return nil, ""
+  end
+  table.sort(lacking)
+  local shown: mut {string} = {}
+  for i = 1, math.min(#lacking, 10) do
+    shown[i] = lacking[i]
+  end
+  local more = if #lacking > #shown then (" and %d more"):format(#lacking - #shown) else "" end
+  return ("%s the binary carried, which this release lacks: %s%s"):format(
+    plural.count(#lacking, "zone"), table.concat(shown, ", "), more), ""
+end
+
+--- Writes `zones` as the `zoneinfo` table of `db`, adding to `left_out`
+--- the zones the binary carried that `zones` lacks.
+local function write_zones(db: Sqlite.Handle, zones: {string:string}, left_out: mut {string}): boolean, string
+  local lacking, trouble = zones_lacking(db, zones)
+  if trouble ~= "" then
+    return false, trouble
+  end
+  if lacking ~= nil then
+    left_out[#left_out + 1] = lacking
+  end
+  return work.write_zones(db, zones)
+end
+
+--- The zones of the directory at `dir`, an unpacked tzdata as a system
+--- keeps one (/usr/share/zoneinfo): each TZif file under it by its path
+--- there, an alias a link holds as the zone it leads to ([`Fs.walk`]
+--- with `follow`, as [`work.read_zoneinfo`] walks; a `posix -> .` loop
+--- ends there; a link that leads out of `dir` is left out and named).
+--- Its version is the `# version` line of its `tzdata.zi`, else its
+--- `+VERSION` file's (macOS), or none. The `posix` and `right` trees, `localtime` (the host's own
+--- zone) and `posixrules` are no zones of the database, and neither is
+--- a `.tab` file or a file named in `zoneinfo_extras`; another file
+--- that is no TZif one is left out and named. A TZif file
+--- [`cosmic.time`] cannot read refuses the release.
+local function zoneinfo_release(dir: string): refresh.Release?, string
+  local left_out: mut {string} = {}
+  local names, trouble = Fs.walk(dir, {
+    follow = true,
+    skip = function(relative: string, _name: string, kind: Fs.Kind): boolean
+      if relative == "posix" or relative == "right" or relative == "localtime" or relative == "posixrules" then
+        return true
+      end
+      if kind == "link" then
+        local target, _ = Fs.readlink(dir .. "/" .. relative)
+        if target == nil or not link_inside(relative, target) then
+          left_out[#left_out + 1] = relative .. ": a link out of the directory"
+          return true
+        end
+      end
+      return false
+    end,
+  })
+  if names == nil then
+    return nil, dir .. ": " .. tostring(trouble)
+  end
+  local zones: mut {string:string} = {}
+  local count = 0
+  for _, name in ipairs(names) do
+    local stat, _ = Fs.stat(dir .. "/" .. name)
+    local extra = zoneinfo_extras[name] ~= nil or name:match("%.tab$") ~= nil
+    if not extra and stat ~= nil and stat.size > ZONE_MOST_BYTES then
+      local why = ("%s: %s, too many for a zone"):format(name, plural.count(stat.size, "byte"))
+      left_out[#left_out + 1] = why
+    elseif not extra then
+      local data, read_trouble = Fs.read(dir .. "/" .. name)
+      if data == nil then
+        return nil, tostring(read_trouble)
+      end
+      if data:sub(1, 4) ~= "TZif" then
+        left_out[#left_out + 1] = name .. ": no TZif file"
+      else
+        local _, why = Time.zone_from_tzif(data, name)
+        if why ~= nil then
+          return nil, ("%s: zone %s: %s"):format(dir, name, why)
+        end
+        zones[name] = data
+        count = count + 1
+      end
+    end
+  end
+  if count == 0 then
+    return nil, dir .. ": no zone: not a zoneinfo directory"
+  end
+  local version = ""
+  local zi, _ = Fs.read(dir .. "/tzdata.zi")
+  local named, _ = Fs.read(dir .. "/+VERSION")
+  if zi ~= nil then
+    version = zi:match("^# version (%S+)") or ""
+  elseif named ~= nil then
+    version = named:match("^%s*(%S+)") or ""
+  end
+  return {
+    version = version,
+    count = count,
+    left_out = left_out,
+    sha256 = refresh.zones_sha256(zones),
+    write = function(db: Sqlite.Handle): boolean, string
+      return write_zones(db, zones, left_out)
+    end,
+  }, ""
+end
+
 local tzdata: refresh.Dataset = {
   name = "tzdata",
   fetch = function(scratch: string): refresh.Source?, string
@@ -436,13 +617,16 @@ local tzdata: refresh.Dataset = {
     end
     return source, ""
   end,
-  -- TODO: take a zoneinfo directory too (/usr/share/zoneinfo, an
-  -- unpacked tzdata), naming its version by the `# version` line of the
-  -- `tzdata.zi` beside it; today only the sdist PyPI publishes is read.
-  -- A system zoneinfo holds its aliases as links (and some a `posix ->
-  -- .` loop), so reading one wants [`Fs.walk`] with `follow`, as
-  -- work.read_zoneinfo walks; without it, no link is listed.
+  -- A path that is a directory is a zoneinfo tree ([`zoneinfo_release`]);
+  -- any other, the sdist PyPI publishes.
   read = function(path: string, scratch: string): refresh.Release?, string
+    local status, status_trouble = Fs.status(path)
+    if status == nil then
+      return nil, path .. ": " .. tostring(status_trouble)
+    end
+    if status.is_dir then
+      return zoneinfo_release(path)
+    end
     local entries, trouble = Archive.list(path)
     if entries == nil then
       return nil, path .. ": " .. tostring(trouble)
@@ -477,6 +661,7 @@ local tzdata: refresh.Dataset = {
     if extracted == nil then
       return nil, path .. ": " .. tostring(extract_trouble)
     end
+    local left_out: mut {string} = {}
     local zones: mut {string:string} = {}
     local count = 0
     for entry, under in pairs(files) do
@@ -498,9 +683,9 @@ local tzdata: refresh.Dataset = {
     return {
       version = version,
       count = count,
-      left_out = {},
+      left_out = left_out,
       write = function(db: Sqlite.Handle): boolean, string
-        return work.write_zones(db, zones)
+        return write_zones(db, zones, left_out)
       end,
     }, ""
   end,
@@ -539,11 +724,6 @@ end
 --- records it. Returns one line saying what changed.
 local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refresh.Source,
                      scratch: string): string?, string
-  local bytes, trouble = Fs.read(source.path)
-  if bytes == nil then
-    return nil, tostring(trouble)
-  end
-  local sha256 = Hash.hex_sha256(bytes)
   local unpack_into = scratch .. "/" .. dataset.name
   local made_dir, dir_trouble = Fs.mkdirs(unpack_into)
   if not made_dir then
@@ -552,6 +732,14 @@ local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refres
   local release, read_trouble = dataset.read(source.path, unpack_into)
   if release == nil then
     return nil, read_trouble
+  end
+  local sha256 = release.sha256
+  if sha256 == nil then
+    local bytes, trouble = Fs.read(source.path)
+    if bytes == nil then
+      return nil, tostring(trouble)
+    end
+    sha256 = Hash.hex_sha256(bytes)
   end
   local was, was_trouble = recorded(db, dataset.name)
   if was == nil then

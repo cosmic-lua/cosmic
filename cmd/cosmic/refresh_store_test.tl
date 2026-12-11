@@ -201,6 +201,71 @@ local function test_a_tzdata_sdist_replaces_the_zones(tmp: string)
   assert(after:close())
 end
 
+--- A zoneinfo directory as a system keeps one makes the zones the
+--- vendored ones make: an alias held as a link is the zone it leads to,
+--- a `posix -> .` loop, a `right` tree, `localtime`, `posixrules`, `.tab`
+--- files and `tzdata.zi` are no zones, and its version is `tzdata.zi`'s.
+--- A file that is no TZif one, a link out of the directory and a zone
+--- the binary carried that the directory lacks are named, and the
+--- release goes by the sha256 of its zones.
+local function test_a_zoneinfo_directory_replaces_the_zones(tmp: string)
+  local tzdata = assert(datasets["tzdata"])
+  local path = program(tmp)
+  local dir = tmp .. "/zoneinfo"
+  assert(Fs.copy_tree(zones, dir))
+  assert(Fs.remove(dir .. "/UTC"))
+  assert(Fs.symlink("Etc/UTC", dir .. "/UTC"))
+  assert(Fs.symlink(".", dir .. "/posix"))
+  assert(Fs.symlink("/nowhere/localtime", dir .. "/localtime"))
+  assert(Fs.write(dir .. "/tzdata.zi", "# version 2099b\n# dataform main\n"))
+  assert(Fs.write(dir .. "/zone1970.tab", "# tab\n"))
+  assert(Fs.write(dir .. "/README", "notes\n"))
+  assert(Fs.mkdirs(dir .. "/right/Etc"))
+  assert(Fs.write(dir .. "/right/Etc/UTC", "TZif not read"))
+  assert(Fs.write(dir .. "/posixrules", "TZif not read"))
+  assert(Fs.symlink("../outside", dir .. "/Outside"))
+  assert(Fs.write(tmp .. "/outside", "TZif not read"))
+  assert(Fs.remove(dir .. "/Factory"))
+
+  local out = tmp .. "/refreshed"
+  local lines = assert(refresh.binary(path, out, { tzdata }, { ["tzdata"] = dir }))
+  assert(support.nth(lines, 1):find("-> 2099b", 1, true), lines[1])
+  assert(support.nth(lines, 1):find("left out README: no TZif file", 1, true), lines[1])
+  assert(support.nth(lines, 1):find("left out Outside: a link out of the directory", 1, true), lines[1])
+  assert(support.nth(lines, 1):find("left out 1 zone the binary carried, which this release lacks: Factory", 1, true),
+    lines[1])
+  local before = carried(path)
+  local after = carried(out)
+  local query = "SELECT name, hex(sha256(data)) FROM zoneinfo WHERE name <> 'Factory' ORDER BY name"
+  local was, now = rows(before, query), rows(after, query)
+  assert(#now == #was, tostring(#now) .. " zones, not " .. tostring(#was))
+  for i, row in ipairs(was) do
+    assert(support.nth(now, i):as_text(1) == row:as_text(1) and support.nth(now, i):as_text(2) == row:as_text(2), row:as_text(1))
+  end
+  local vendored: mut {string:string} = {}
+  for name, data in pairs(vendored_zones()) do
+    vendored[(name:gsub("^zoneinfo/", ""))] = data
+  end
+  vendored["Factory"] = nil
+  local component = first_row(after, "SELECT version, url, sha256 FROM components WHERE name = 'tzdata'")
+  assert(component:text(1) == "2099b", component:text(1))
+  assert(component:text(2) == "file:zoneinfo", component:text(2))
+  assert(component:text(3) == refresh.zones_sha256(vendored), component:text(3))
+  assert(before:close())
+  assert(after:close())
+
+  -- A directory with no zone is refused.
+  local empty = tmp .. "/empty"
+  assert(Fs.mkdirs(empty))
+  local refused, trouble = refresh.binary(path, tmp .. "/none", { tzdata }, { ["tzdata"] = empty })
+  assert(refused == nil and trouble:find("not a zoneinfo directory", 1, true) ~= nil, trouble)
+
+  -- A TZif file cosmic.time cannot read refuses the release, as in an sdist.
+  assert(Fs.write(empty .. "/Bad", "TZif not really"))
+  refused, trouble = refresh.binary(path, tmp .. "/none", { tzdata }, { ["tzdata"] = empty })
+  assert(refused == nil and trouble:find("zone Bad", 1, true) ~= nil, trouble)
+end
+
 --- A release with one row that does not check out writes nothing.
 local function test_a_bad_release_writes_nothing(tmp: string)
   local path = program(tmp)
