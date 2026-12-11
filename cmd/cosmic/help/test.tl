@@ -129,8 +129,10 @@ local command: Flags.Command = {
         "alternating, and say of each whether the new is faster, slower or the same (20 rounds unless --rounds " ..
         "says, at least 6). The old side is a checkout of cosmic or a commit of this checkout's repository " ..
         "(written into the build directory's against/), which runs in its own checkout with its own tool as this " ..
-        "one runs here; or, for a project, a binary, each binary running its own copy of the chosen test files " ..
-        "outside the checkout" },
+        "one runs here; a round the results store keeps (bench-<ns>, or bench-<ns>:<arm>), against which only " ..
+        "this cosmic runs, timed as the round was, its samples setting the rounds; or, for a project, a " ..
+        "binary, each binary running its own copy of the chosen test " ..
+        "files outside the checkout" },
     ["--binary"] = { value = "binary", about = "with --against: the new side's cosmic (default: this one)" },
     ["--show-output"] = { about = "also list what a passing test printed, beneath it; a test " ..
         "that stands is not run and prints nothing (--all runs it)" },

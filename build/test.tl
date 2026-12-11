@@ -4066,8 +4066,8 @@ end
 
 --- A bench run's result, on stdout, in the order of the benches' names: a line of each bench's fastest and median
 --- ns per operation ([`Bench.line`]), or with `--json` a JSON object of each on a line of its own ([`Bench.record`]).
---- Each timed batch is kept in the results store ([`build.results`]) as a round of one arm, "this": what failed
---- to keep it, or "".
+--- Each timed batch is kept in the results store ([`build.results`]) as a round of one arm, "this", unless
+--- COSMIC_TEST_BENCH_KEEP is "0": what failed to keep it, or "".
 local function say_timings(ctx: Run): string
   local ask, timings = ctx.bench, assert(ctx.rec).timings
   if ask == nil or timings == nil then return "" end
@@ -4096,13 +4096,15 @@ local function say_timings(ctx: Run): string
     local _, _ = Fs.put(Fs.stdout, table.concat(lines, "\n") .. "\n")
   end
   local handle = ctx.handle
-  if #kept == 0 or handle == nil then return "" end
+  -- A child `--against` times keeps no round: the compare keeps its own.
+  if #kept == 0 or handle == nil or Env.read("COSMIC_TEST_BENCH_KEEP") == "0" then return "" end
   local binary, binary_trouble = Proc.executable()
   if binary == nil then return "results: this cosmic's path: " .. tostring(binary_trouble) end
   local path = results.path(handle.dir)
   local db, open_trouble = results.open(path)
   if db == nil then return open_trouble end
   local id, keep_trouble = results.keep_bench(db, { started_ns = ctx.run_at_ns,
+    timing = { target_ms = ask.target_ns // 1000000, best_of = 0 },
     arms = { { name = "this", path = binary, samples = kept } } })
   local _, _ = db:close()
   if id == nil then return keep_trouble end
