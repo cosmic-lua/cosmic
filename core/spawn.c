@@ -2801,14 +2801,16 @@ COSMIC_SYSCALL(disposition, 2) {
   int number = (int)signal_value;
   struct sigaction previous;
   if (sigaction(number, NULL, &previous) != 0) return cosmic_fail(L, errno);
-  const char *was = previous.sa_handler == SIG_DFL ? "default"
+  /* The profiler's SIGTERM handler stands in for the default. */
+  bool profiler = number == SIGTERM && cosmic_profile_holds_term(previous.sa_handler);
+  const char *was = previous.sa_handler == SIG_DFL || profiler ? "default"
                   : previous.sa_handler == SIG_IGN ? "ignore" : "caught";
   if (to >= 0) {
     /* A handler is the core's (a guard's), whose own close restores what
      * it found: replacing it would leave that close restoring over this. */
     if ((number == SIGHUP || number == SIGINT || number == SIGTERM) && child_guard_depth > 0)
       return cosmic_fail(L, EBUSY);
-    if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN)
+    if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN && !profiler)
       return cosmic_fail(L, EBUSY);
     struct sigaction action;
     memset(&action, 0, sizeof action);

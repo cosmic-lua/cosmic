@@ -133,7 +133,13 @@ bool cosmic_profile_holds_descriptor (int fd);
 
 /* Writes the profile, once, in the process that took it; nothing where
  * none is taken. atexit calls it; a path that leaves by _exit or exec
- * (core/syscalls.c) calls it first. It stops the timer. */
+ * (core/syscalls.c) calls it first. It stops the timer. A SIGTERM the
+ * profiler caught and left to it ends the process once it is written. */
 void cosmic_profile_report (void);
+
+/* Whether `handler` is the profiler's own SIGTERM handler, which stands in
+ * for the default while the timer runs: [`sys.disposition`] answers
+ * "default" for it, and replaces it. */
+bool cosmic_profile_holds_term (void (*handler) (int));
 
 #endif

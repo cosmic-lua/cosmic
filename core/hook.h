@@ -11,6 +11,7 @@
 #ifndef COSMIC_HOOK_H
 #define COSMIC_HOOK_H
 
+#include <stdbool.h>
 #include "lua.h"
 
 /* Sets what coverage and the budget want of the calling thread `L`, and
@@ -22,15 +23,17 @@ void cosmic_hook_set (lua_State *L, int lines, int budget);
 /* Arms a count event at `L`'s next instruction, for the profiler, and
  * keeps what `L` had to give back after it. Safe in a signal handler: it
  * does nothing while the hook runs, or while [`cosmic_hook_set`] changes
- * it, and the caller's ticks wait for the next arm. */
-void cosmic_hook_arm (lua_State *L);
+ * it, and the caller's ticks wait for the next arm. True where a sample
+ * is armed, by this call or an earlier one; false where it did nothing. */
+bool cosmic_hook_arm (lua_State *L);
 
 /* What each part does with its events, defined where the part is. */
 void cosmic_coverage_line (lua_State *L, lua_Debug *ar);
 void cosmic_coverage_count (lua_State *L);
 void cosmic_profile_sample (lua_State *L);
-/* The signal the profiler's timer sends, or 0 while none runs: blocked
- * while [`cosmic_hook_set`] changes a thread's hook. */
+/* The signal the profiler's timer sends, or 0 while none runs: blocked,
+ * with SIGTERM, which the profiler catches while its timer runs, while
+ * [`cosmic_hook_set`] changes a thread's hook. */
 int cosmic_profile_signal (void);
 
 #endif
