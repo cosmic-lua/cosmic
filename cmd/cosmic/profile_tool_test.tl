@@ -5,6 +5,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local tool_fixture = require("build.tool_fixture")
 
@@ -93,4 +94,67 @@ local function test_a_relay_takes_the_profile_in_chunks(tmp: string)
   assert(Fs.list(tmp .. "/dir") == nil, "the relay is the profile's only place")
   assert(relayed("5:1:2") == "", "a relay named by another file's device and inode is not written to")
   assert(#assert(Fs.list(tmp .. "/dir")) == 1, "the directory takes the profile instead")
+end
+
+--- Runs `chunk` under COSMIC_PROFILE=`tmp`/prof until it writes `tmp`/ready, ends it by SIGTERM and returns
+--- how it ended and the profiles it wrote.
+local function terminated(tmp: string, chunk: string): (Child.Result, {string})
+  local dir = tmp .. "/prof"
+  local ready = tmp .. "/ready"
+  local vars = Test.environment()
+  vars["COSMIC_PROFILE"] = dir
+  local started = Test.cosmic({ "-e", "local READY <const> = '" .. ready .. "' " .. chunk },
+    { env = vars, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local h <close> = assert(Child.start(started.argv, started.options))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(50)
+  while not Fs.status(ready)!.exists do
+    assert(Clock.monotonic_ns() < deadline, "the chunk never started")
+    assert(Clock.sleep(Clock.ms(10)))
+  end
+  assert(sys.kill(h.pid, sys.SIGTERM))
+  local result = assert(h:wait())
+  local names = assert(Fs.list(dir))
+  local profiles: mut {string} = {}
+  for _, name in ipairs(names) do
+    profiles[#profiles + 1] = assert(Fs.read(dir .. "/" .. name))
+  end
+  return result, profiles
+end
+
+--- A process ended by SIGTERM in Lua code, as a supervisor ends a timed-out child, still writes its profile, and
+--- dies of the signal as it would have without one. The chunk spins a while before it says it is ready, so the
+--- profile has samples of it.
+local function test_a_process_ended_by_sigterm_writes_its_profile(tmp: string)
+  local result, profiles = terminated(tmp, "local Fs = require('cosmic.fs') " ..
+      "local function spin(n: integer) local s = 0 while s < n do s = s + 1 end end " ..
+      "spin(20000000) assert(Fs.write(READY, 'x')) spin(math.maxinteger)")
+  assert(result.signal == sys.SIGTERM, "code " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+  assert(#profiles == 1, tostring(#profiles))
+  local profile = assert(profiles[1])
+  assert(profile:find("^cosmic%-profile 1\n") ~= nil and profile:find("\ntotal wall_ns ", 1, true) ~= nil, profile)
+  assert(profile:find("spin@-e:1", 1, true) ~= nil, profile)
+end
+
+--- One blocked in a system call dies of the first SIGTERM at once, as without a profile: its handler does not wait
+--- for Lua code that may not run again for long.
+local function test_a_process_blocked_in_a_call_dies_of_one_sigterm(tmp: string)
+  local started_ns = Clock.monotonic_ns()
+  local result, _ = terminated(tmp, "local Fs = require('cosmic.fs') local Clock = require('cosmic.clock') " ..
+      "assert(Fs.write(READY, 'x')) assert(Clock.sleep(Clock.seconds(40)))")
+  assert(result.signal == sys.SIGTERM, "code " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+  assert(Clock.monotonic_ns() - started_ns < Clock.seconds(30), "the sleep outlived SIGTERM")
+end
+
+--- Under a profile, SIGTERM is at its default as [`sys.disposition`] sees it, and a program may still ignore it.
+local function test_a_profile_leaves_sigterm_to_the_program(tmp: string)
+  local vars = Test.environment()
+  vars["COSMIC_PROFILE"] = tmp .. "/prof"
+  local started = Test.cosmic({ "-e", "local sys = require('cosmic.sys') local Clock = require('cosmic.clock') " ..
+      "local s = 0 for i = 1, 5000000 do s = s + i end " ..
+      "print(sys.disposition(sys.SIGTERM, 'ignore')) print(sys.disposition(sys.SIGTERM)) " ..
+      "assert(sys.kill(sys.getpid(), sys.SIGTERM)) print('alive', s > 0)" },
+    { env = vars, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.ok and result.stdout == "default\nignore\nalive\ttrue\n", tostring(result.stdout) ..
+      tostring(result.stderr))
 end

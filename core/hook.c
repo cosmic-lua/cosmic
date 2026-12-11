@@ -80,8 +80,11 @@ void cosmic_hook_set (lua_State *L, int lines, int budget) {
   int signal_number = cosmic_profile_signal();
   sigset_t held, was;
   if (signal_number) {
+    /* The profiler's tick and its SIGTERM (core/profile.c) each
+     * arm the hook. */
     sigemptyset(&held);
     sigaddset(&held, signal_number);
+    sigaddset(&held, SIGTERM);
     pthread_sigmask(SIG_BLOCK, &held, &was);
   }
   want_lines = lines;
@@ -100,12 +103,14 @@ void cosmic_hook_set (lua_State *L, int lines, int budget) {
   if (signal_number) pthread_sigmask(SIG_SETMASK, &was, NULL);
 }
 
-void cosmic_hook_arm (lua_State *L) {
-  if (running || armed == L) return;
+bool cosmic_hook_arm (lua_State *L) {
+  if (armed == L) return true;
+  if (running) return false;
   armed_mask = L->hookmask;
   armed_base = L->basehookcount;
   armed_left = L->hookcount;
   armed_generation = generation;
   armed = L;
   lua_sethook(L, dispatch, armed_mask | LUA_MASKCOUNT, 1);
+  return true;
 }

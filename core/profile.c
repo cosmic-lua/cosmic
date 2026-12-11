@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "coverage.h"
 #include "hook.h"
 #include "lauxlib.h"
 #include "ldebug.h"
@@ -160,6 +161,9 @@ static pthread_t owner;
 static lua_State *volatile main_state;
 static int64_t started_wall_ns;
 static int64_t started_cpu_ns;
+/* Set by a SIGTERM [`on_term`] caught: the next sample writes the profile
+ * and ends the process by the signal. */
+static volatile sig_atomic_t term_pending;
 
 /* The microseconds the timer's ticks measured since the last sample: in
  * Lua, in a C function (`ticked_c`, the last such function), and on a
@@ -426,7 +430,10 @@ static void record (lua_State *L, unsigned long us, const void *c) {
 void cosmic_profile_sample (lua_State *L) {
   /* A tick may have armed the hook before the state was released:
    * nothing that runs while it closes is sampled. */
-  if (stacks == NULL || main_state == NULL) return;
+  if (stacks == NULL || main_state == NULL) {
+    if (term_pending) cosmic_profile_report();
+    return;
+  }
   long c = take(&ticks_c);
   const void *in_c = ticked_c;
   ticked_c = NULL;
@@ -435,6 +442,10 @@ void cosmic_profile_sample (lua_State *L) {
   sampled++;
   if (c > 0) record(L, (unsigned long)c, in_c);
   if (lua > 0) record(L, (unsigned long)lua, NULL);
+  /* Out of the signal handler, where writing is safe: the profile, with
+   * the time up to here, and then the death SIGTERM would have been
+   * ([`cosmic_profile_report`] raises it). */
+  if (term_pending) cosmic_profile_report();
 }
 
 /* Adds the span at the top of `open_spans` to its path's total. */
@@ -586,9 +597,64 @@ static void on_tick (int signal_number) {
   errno = saved;
 }
 
+/* SIGTERM, caught where the process held it at its default, while the
+ * timer runs: a timed-out child its supervisor ends still writes its
+ * profile. The handler writes nothing itself (the report allocates and
+ * formats, which a handler may not), and puts SIGTERM back at its default
+ * at once. Where the signal lands in Lua code on the Lua thread, it arms
+ * the hook, whose sample at the next instruction writes the profile and
+ * raises SIGTERM again ([`cosmic_profile_report`]). Anywhere else -- in a
+ * C function or a system call, which may not return for long, or on
+ * another thread -- it raises it at once, and the process dies as it would
+ * have without a profile, writing none. */
+static void on_term (int signal_number) {
+  (void)signal_number;
+  int saved = errno;
+  signal(SIGTERM, SIG_DFL);
+  lua_State *L = main_state;
+  if (L != NULL && getpid() == profiled && pthread_equal(pthread_self(), owner)) {
+    lua_State *running = luaD_running != NULL ? luaD_running : L;
+    if (running_c(running) == NULL) {
+      term_pending = 1;
+      if (cosmic_hook_arm(running)) {
+        errno = saved;
+        return;
+      }
+      term_pending = 0;
+    }
+  }
+  raise(SIGTERM);
+  errno = saved;
+}
+
+/* Catches SIGTERM ([`on_term`]) where the process holds it at its default:
+ * one ignored stays ignored, and a handler of the program's own is its. */
+static void catch_term (void) {
+  struct sigaction was;
+  if (sigaction(SIGTERM, NULL, &was) != 0 || was.sa_handler != SIG_DFL) return;
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_handler = on_term;
+  action.sa_flags = SA_RESTART;
+  sigemptyset(&action.sa_mask);
+  if (timer_signal != 0) sigaddset(&action.sa_mask, timer_signal);
+  sigaction(SIGTERM, &action, NULL);
+}
+
+/* Puts SIGTERM back at its default where [`on_term`] holds it. */
+static void release_term (void) {
+  struct sigaction was;
+  if (sigaction(SIGTERM, NULL, &was) == 0 && was.sa_handler == on_term) signal(SIGTERM, SIG_DFL);
+}
+
+bool cosmic_profile_holds_term (void (*handler) (int)) {
+  return handler == on_term;
+}
+
 /* Stops the timer, and the signal it sends with it. */
 static void stop_timer (void) {
   if (timer_signal == 0) return;
+  release_term();
   struct itimerval off = {{0, 0}, {0, 0}};
   setitimer(timer_which, &off, NULL);
   /* Ignored first, which drops a tick still pending, then the default
@@ -795,8 +861,23 @@ void cosmic_profile_prepare (int argc, char **argv) {
   started_cpu_ns = now_ns(CLOCK_PROCESS_CPUTIME_ID);
 }
 
+/* Raises a SIGTERM [`on_term`] caught and left to the report: at its
+ * default again, it ends the process now that the profile is written, on
+ * whichever path wrote it (a sample, exit, exec). The C coverage a test's
+ * process ran is written first, as an exit writes it. */
+static void term_raise (void) {
+  if (!term_pending) return;
+  term_pending = 0;
+  cosmic_coverage_report();
+  signal(SIGTERM, SIG_DFL);
+  raise(SIGTERM);
+}
+
 void cosmic_profile_report (void) {
-  if (out_fd < 0 || getpid() != profiled) return;
+  if (out_fd < 0 || getpid() != profiled) {
+    term_raise();
+    return;
+  }
   stop_timer();
   int fd = out_fd;
   /* Written once: the atexit call after an earlier one finds nothing. */
@@ -807,6 +888,7 @@ void cosmic_profile_report (void) {
   FILE *f = relaying ? open_memstream(&relayed, &relayed_size) : fdopen(fd, "w");
   if (f == NULL) {
     if (!relaying) close(fd);
+    term_raise();
     return;
   }
   int64_t wall = now_ns(CLOCK_MONOTONIC) - started_wall_ns;
@@ -852,6 +934,7 @@ void cosmic_profile_report (void) {
     relay_chunks(fd, relayed, relayed_size);
     free(relayed);
   }
+  term_raise();
 }
 
 /* Starts the timer `timer_which`, which sends `timer_signal`. */
@@ -894,10 +977,13 @@ void cosmic_profile_install (lua_State *L) {
   action.sa_handler = on_tick;
   action.sa_flags = SA_RESTART;
   sigemptyset(&action.sa_mask);
+  /* A tick and a SIGTERM each arm the hook: neither lands in the other. */
+  sigaddset(&action.sa_mask, SIGTERM);
   if (sigaction(signal_number, &action, NULL) != 0) return;
   timer_which = which;
   timer_signal = signal_number;
   start_timer();
+  if (timer_signal != 0) catch_term();
 }
 
 void cosmic_profile_release (lua_State *L) {
