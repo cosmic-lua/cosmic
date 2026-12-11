@@ -1,6 +1,7 @@
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
 local Sqlite = require("cosmic.sqlite")
 local plural = require("build.plural")
@@ -295,6 +296,192 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
   log:complain(plural.count(drift, "item") .. " drifted from the tree; " .. plural.count(#loose, "TODO") .. " with no item")
   if drift > 0 then return Flags.UNDONE end
   return 0
+end
+
+--- Runs one command line of these commands, as the entry point does (`line`, set once they are made): what a
+--- `promote --file` row asks for.
+local again: mut {string: function(argv: {string}): integer} = {}
+
+local function run_line(argv: {string}): integer
+  local run = again["line"]
+  if run == nil then error("todos: the commands are not made yet") end
+  return run(argv)
+end
+
+--- One row of a `promote --file` file: a TODO's key, the item's title, and how to triage it, or the item to merge it
+--- into.
+local record Row
+  key: string
+  title: string
+  group: string
+  impact: string
+  effort: string
+  cluster: string
+  into: string
+end
+
+--- Whether `name` is one of the areas.
+local function an_area(name: string): boolean
+  for _, each in ipairs(Todos.AREAS) do
+    if each.name == name then return true end
+  end
+  return false
+end
+
+--- What is wrong with a row, or "": a title that starts with no area, a triage of only some of group, impact and
+--- effort, an impact or effort out of range, a cluster without a triage, or a merge that also triages or merges into
+--- itself.
+local function row_problem(row: Row): string
+  local area = row.title:match("^([^-]+)%-") or ""
+  if not an_area(area) then
+    local names: mut {string} = {}
+    for _, each in ipairs(Todos.AREAS) do
+      names[#names + 1] = each.name
+    end
+    return "its title " .. row.title .. " starts with no area and a dash; use one of: " .. table.concat(names, ", ")
+  end
+  local triaged = row.group ~= "" or row.impact ~= "" or row.effort ~= "" or row.cluster ~= ""
+  if row.into ~= "" then
+    if triaged then
+      return "a row that merges (into) triages nothing: leave group, impact, effort and cluster empty"
+    end
+    if row.into == row.title then return "it merges into itself" end
+    return ""
+  end
+  if not triaged then return "" end
+  if row.group == "" or row.impact == "" or row.effort == "" then
+    return "a triage needs group, impact and effort together"
+  end
+  local impact = math.tointeger(tonumber(row.impact))
+  if impact == nil or impact < 1 or impact > 5 then
+    return "impact " .. row.impact .. " is not 1 to 5"
+  end
+  if row.effort ~= "S" and row.effort ~= "M" and row.effort ~= "L" then
+    return "effort " .. row.effort .. " is not S, M or L"
+  end
+  return ""
+end
+
+--- The rows of a `promote --file` file's text, one a line of tab-separated fields (key, title, group, impact,
+--- effort, cluster, into; the last five may be empty), blank lines, `#` lines and a first line starting `key` left
+--- out, each checked ([`row_problem`]) and each `into` an item already logged (`exists`) or an earlier row's title;
+--- or nil and the first line that is no row.
+local function rows_of(text: string, exists: function(string): boolean): {Row}?, string
+  local out: mut {Row} = {}
+  local titles: mut {string: boolean} = {}
+  local number = 0
+  for each in (text .. "\n"):gmatch("([^\n]*)\n") do
+    number = number + 1
+    local line = each:gsub("\r$", "")
+    if line:match("^%s*$") == nil and line:match("^%s*#") == nil then
+      local fields: mut {string} = {}
+      for field in (line .. "\t"):gmatch("([^\t]*)\t") do
+        fields[#fields + 1] = (field:gsub("^%s+", ""):gsub("%s+$", ""))
+      end
+      local key, title = fields[1] or "", fields[2] or ""
+      if not (number == 1 and key == "key") then
+        local at = "line " .. tostring(number) .. ": "
+        if key == "" or title == "" or #fields > 7 then
+          return nil, at .. "want key, title, then group, impact, effort, cluster and into, tab-separated (the last " ..
+            "five may be empty): " .. line
+        end
+        local row: Row = { key = key, title = title, group = fields[3] or "", impact = fields[4] or "",
+          effort = fields[5] or "", cluster = fields[6] or "", into = fields[7] or "" }
+        local problem = row_problem(row)
+        if problem ~= "" then return nil, at .. problem end
+        if row.into ~= "" and titles[row.into] ~= true and not exists(row.into) then
+          return nil, at .. "it merges into " .. row.into .. ", which is no item and no earlier row's title"
+        end
+        titles[title] = true
+        out[#out + 1] = row
+      end
+    end
+  end
+  return out, ""
+end
+
+--- Promotes, then triages or merges, each row of `text` into the overlay of `got`, going on past a row that fails:
+--- 0 when every row did, else the first failing row's exit. A row whose title already tracks its TODO (a run that
+--- stopped after the promote) goes on to its triage, or to its merge unless that is done. The tree is read once for every row.
+local function promote_rows(got: Flags.Parsed, text: string): integer
+  local overlay = dir_of(got)
+  local db = open(got)
+  if db == nil then return Flags.FAILED end
+  local logged, lwhy = logged_by_key(db)
+  local items, iwhy = db:rows("SELECT title, coalesce(code_ref, ''), state FROM todo_state", {})
+  local _, _ = db:close()
+  if logged == nil then
+    log:complain(tostring(lwhy))
+    return Flags.FAILED
+  end
+  if items == nil then
+    log:complain(tostring(iwhy))
+    return Flags.FAILED
+  end
+  local titled: mut {string: boolean} = {}
+  -- The key each item tracks, and whether it was dropped (merged), by title: what an earlier run did.
+  local tracks: mut {string: string} = {}
+  local dropped: mut {string: boolean} = {}
+  for _, item in ipairs(items) do
+    titled[item:text(1)] = true
+    tracks[item:text(1)] = item:text(2)
+    dropped[item:text(1)] = item:text(3) == "dropped"
+  end
+  local rows, why = rows_of(text, function(title: string): boolean return titled[title] == true end)
+  if rows == nil then
+    log:complain(why)
+    return Flags.REFUSED
+  end
+  local reader = held["read"]
+  if reader ~= nil then
+    local read, read_why = reader()
+    held["read"] = function(): ({Code.Row}) | (nil, string)
+      if read == nil then return nil, read_why end
+      return read
+    end
+  end
+  local worst = 0
+  local done = 0
+  for _, row in ipairs(rows) do
+    local code = 0
+    if logged[row.key] ~= row.title and tracks[row.title] ~= row.key then
+      local promote: mut {string} = { "promote", "--overlay=" .. overlay, "--title=" .. row.title,
+        "--area=" .. (row.title:match("^([^-]+)%-") or "") }
+      for _, flag in ipairs({ "--kind", "--source", "--why" }) do
+        local value = got.values[flag]
+        if value ~= nil then promote[#promote + 1] = flag .. "=" .. value end
+      end
+      local distinct = got.values["--distinct"]
+      if row.into ~= "" then
+        promote[#promote + 1] = "--distinct=a duplicate of " .. row.into .. ", merged into it"
+      elseif distinct ~= nil then
+        promote[#promote + 1] = "--distinct=" .. distinct
+      end
+      promote[#promote + 1] = "--"
+      promote[#promote + 1] = row.key
+      code = run_line(promote)
+    end
+    if code == 0 and row.into ~= "" and dropped[row.title] ~= true then
+      code = run_line({ "merge", "--overlay=" .. overlay, "--into=" .. row.into, "--", row.title })
+    elseif code == 0 and row.group ~= "" then
+      local triage: mut {string} = { "triage", "--overlay=" .. overlay, "--group=" .. row.group,
+        "--impact=" .. row.impact, "--effort=" .. row.effort }
+      if row.cluster ~= "" then triage[#triage + 1] = "--part-of=" .. row.cluster end
+      triage[#triage + 1] = "--"
+      triage[#triage + 1] = row.title
+      code = run_line(triage)
+    end
+    if code == 0 then
+      done = done + 1
+    else
+      if worst == 0 then worst = code end
+      log:complain("row " .. row.title .. " (" .. row.key .. ") failed; run the file again once it is fixed: " ..
+          "a promoted row goes on to its triage or merge")
+    end
+  end
+  if reader ~= nil then held["read"] = reader end
+  log:complain(plural.count(done, "row") .. " of " .. tostring(#rows) .. " done")
+  return worst
 end
 
 local commands: {string:Flags.Command} = {
@@ -871,20 +1058,43 @@ local commands: {string:Flags.Command} = {
   },
   promote = {
     about = "Log an item that tracks a code TODO (the item keeps its key, so `code --check` can follow it).",
-    usage = "--title T --area A [--kind K] [--why W] <key>",
+    usage = "--title T --area A [--kind K] [--why W] <key> | --file F [--kind K] [--source S] [--why W] [--distinct D]",
     spec = {
       ["--overlay"] = DIR,
       ["--kind"] = { value = "kind", choices = KINDS, default = "idea", about = "idea, friction or flake" },
-      ["--title"] = { value = "area-words", required = true, about = "kebab words, starting with the area" },
-      ["--area"] = { value = "area", required = true, about = "see `areas`" },
+      ["--title"] = { value = "area-words", about = "kebab words, starting with the area (required without --file)" },
+      ["--area"] = { value = "area", about = "see `areas` (required without --file)" },
+      ["--file"] = { value = "file", about = "rows to promote, one a line, tab-separated: key, title, then group, " ..
+          "impact, effort and cluster to triage it, or the title of an item or earlier row to merge it into (`-` " ..
+          "for standard input); `#` lines and a first line starting `key` are skipped, and the area is the " ..
+          "title's first word. Every row is checked before any is logged, and a rerun finishes a row whose " ..
+          "promote went through" },
       ["--source"] = { value = "thread", default = "code TODO", about = "the thread title (default: code TODO)" },
       ["--why"] = { value = "text", about = "why it matters (default: the author left the TODO in the code)" },
       ["--distinct"] = { value = "text", about = "how this differs from the similar items shown, to log it anyway" },
     },
     examples = {
       { line = "--title build-pin-todo --area build 'build/x.tl#0123456789'", about = "track the TODO whose key `code` printed in braces" },
+      { line = "--file rows.tsv", about = "promote many, triaging or merging each as its row says" },
     },
     run = function(got: Flags.Parsed): integer
+      local file = got.values["--file"]
+      if file ~= nil then
+        if got.words[1] ~= nil or got.values["--title"] ~= nil or got.values["--area"] ~= nil then
+          log:complain("--file gives each row's key, title and area; give no key, --title or --area with it")
+          return Flags.REFUSED
+        end
+        local text, why = Fs.read(if file == "-" then "/dev/stdin" else file end)
+        if text == nil then
+          log:complain("--file " .. file .. ": " .. tostring(why))
+          return Flags.FAILED
+        end
+        return promote_rows(got, text)
+      end
+      if got.values["--title"] == nil or got.values["--area"] == nil then
+        log:complain("give --title and --area, or --file with a row for each TODO")
+        return Flags.REFUSED
+      end
       local key = got.words[1]
       if key == nil or got.words[2] ~= nil then
         log:complain("give one key, as `cosmic todos code` prints it in braces")
@@ -1047,12 +1257,7 @@ local commands: {string:Flags.Command} = {
   },
 }
 
---- Runs `cosmic todos <command>`; `argv` starts at the command.
---- @param argv the command and its words
---- @param reader how to read the tree's TODOs; nil where there is no tree
-return function(argv: {string}, reader?: Reader): integer
-  held["read"] = nil
-  if reader ~= nil then held["read"] = reader end
+again["line"] = function(argv: {string}): integer
   local ran, why = Flags.dispatch(argv, 1, commands, "cosmic todos", { topics = TOPICS })
   if ran == nil then
     log:complain(why)
@@ -1060,4 +1265,13 @@ return function(argv: {string}, reader?: Reader): integer
   end
   if ran.help ~= "" then print(ran.help) end
   return ran.code
+end
+
+--- Runs `cosmic todos <command>`; `argv` starts at the command.
+--- @param argv the command and its words
+--- @param reader how to read the tree's TODOs; nil where there is no tree
+return function(argv: {string}, reader?: Reader): integer
+  held["read"] = nil
+  if reader ~= nil then held["read"] = reader end
+  return run_line(argv)
 end

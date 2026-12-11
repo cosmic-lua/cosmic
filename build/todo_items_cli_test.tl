@@ -160,3 +160,57 @@ local function test_items_code_needs_a_tree()
   local dir = assert(Fs.mkdtemp("items-cli-"))
   assert(Items({ "code", "--overlay", dir }) ~= 0)
 end
+
+--- `promote --file` promotes each row's TODO, triages a row that names a group, merges one that names an item, and
+--- refuses a file with a row that is not one before it logs anything; a rerun finishes a row whose promote went
+--- through.
+local function test_promote_file_promotes_triages_and_merges_rows()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  local rows = a_tree()()
+  assert(rows ~= nil and rows[1] ~= nil and rows[2] ~= nil)
+  local tree = a_tree()
+  local function file(name: string, lines: {string}): string
+    local path = dir .. "/" .. name
+    assert(Fs.write(path, table.concat(lines, "\n") .. "\n"))
+    return path
+  end
+  local boot = rows[1]!.key .. "\tbuild-split-boot\t"
+  local other = rows[2]!.key .. "\tbuild-tidy-other\t\t\t\t\tbuild-split-boot"
+  -- Any bad row refuses the whole file, and nothing is logged.
+  for _, bad in ipairs({
+      rows[1]!.key,
+      rows[1]!.key .. "\tsplit-boot",
+      boot .. "tooling-meta\t2",
+      boot .. "tooling-meta\t9\tS",
+      boot .. "tooling-meta\t2\tXL",
+      boot .. "\t\t\tboot-split",
+      rows[2]!.key .. "\tbuild-tidy-other\t\t\t\t\tbuild-no-such-item",
+      rows[2]!.key .. "\tbuild-tidy-other\ttooling-meta\t2\tS\t\tbuild-split-boot",
+  }) do
+    local path = file("bad.tsv", { boot .. "tooling-meta\t2\tS\tboot-split\t", bad })
+    assert(Items({ "promote", "--overlay", dir, "--file", path }, tree) == Flags.REFUSED, bad)
+    assert(Fs.read(dir .. "/items/build-split-boot.json") == nil, bad)
+  end
+  -- A group the log does not know fails the triage after the promote went through.
+  local wrong = file("wrong.tsv", {
+    "key\ttitle\tgroup\timpact\teffort\tcluster\tinto",
+    "  # the boot one is triaged; the other folds into it",
+    boot .. "no-such-group\t2\tS\tboot-split\t",
+    "",
+    other,
+  })
+  assert(Items({ "promote", "--overlay", dir, "--file", wrong }, tree) ~= 0)
+  local first = assert(Fs.read(dir .. "/items/build-split-boot.json"))
+  assert(first:find("\"group_name\": *\"tooling%-meta\"") == nil, first)
+  -- Fixed, the file runs again: the promoted row goes on to its triage.
+  local right = file("right.tsv", { boot .. "tooling-meta\t2\tS\tboot-split\t", other })
+  assert(Items({ "promote", "--overlay", dir, "--file", right }, tree) == 0)
+  local kept = assert(Fs.read(dir .. "/items/build-split-boot.json"))
+  assert(kept:find("\"group_name\": *\"tooling%-meta\"") ~= nil and kept:find("\"part_of\": *\"boot%-split\"") ~= nil and
+      kept:find("\"effort\": *\"S\"") ~= nil, kept)
+  local folded = assert(Fs.read(dir .. "/items/build-tidy-other.json"))
+  assert(folded:find("dropped_at", 1, true) ~= nil, folded)
+  -- --file goes alone: no key, --title or --area with it; without it, a key needs both.
+  assert(Items({ "promote", "--overlay", dir, "--file", right, rows[1]!.key }, tree) == Flags.REFUSED)
+  assert(Items({ "promote", "--overlay", dir, rows[1]!.key }, tree) == Flags.REFUSED)
+end
