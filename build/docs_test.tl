@@ -1564,6 +1564,58 @@ local function test_renders_a_symbols_example(dir: string)
     module_lines[6])
 end
 
+--- A worked example is named exactly by its own name, which the
+--- compiler's see-also hints print (`cosmic docs missing_file`): the
+--- lookup is exact and finds the example itself, though a module's prose
+--- matches the words better.
+local function test_a_worked_example_is_found_by_its_own_name(dir: string)
+  local db = built(dir, fs_tree({
+    ["cosmic/fs_example.tl"] = source(
+      "local Fs = require(\"cosmic.fs\")",
+      "",
+      "local record Example",
+      "end",
+      "",
+      "--- Reads a file that is not there.",
+      "function Example.missing_file()",
+      "  local ok = Fs.read(\"none\")",
+      "end",
+      "",
+      "return Example"),
+    ["cosmic/files.tl"] = source(
+      "--- A missing file, a missing_file, and what to do about a missing file.",
+      "local record files",
+      "end",
+      "return files"),
+  }))
+  local found = assert(Doc.lookup(view({ db }), "missing_file"))
+  assert(found.exact and #found >= 1, tostring(#found))
+  local first = support.nth(found, 1)
+  assert(first.kind == "example" and first.symbol == "Example.missing_file" and first.module == "cosmic.fs",
+    first.kind .. " " .. first.module .. " " .. first.symbol)
+  -- An uppercase or dotted query names no example.
+  local dotted = assert(Doc.lookup(view({ db }), "Fs.missing_file"))
+  assert(not dotted.exact, tostring(#dotted))
+  -- A symbol of the name wins: the example named for it is on its page.
+  assert(Fs.mkdirs(dir .. "/named"))
+  local named = built(dir .. "/named", fs_tree({
+    ["cosmic/fs_example.tl"] = source(
+      "local Fs = require(\"cosmic.fs\")",
+      "",
+      "local record Example",
+      "end",
+      "",
+      "--- Reads a file.",
+      "function Example.read()",
+      "  print(Fs.read(\"notes.txt\"))",
+      "end",
+      "",
+      "return Example"),
+  }))
+  local read = assert(Doc.exact(view({ named }), "read"))
+  assert(#read == 1 and support.nth(read, 1).kind == "function", tostring(#read))
+end
+
 --- Many examples can be for one symbol: each is matched independently
 --- by its own code, so nothing caps how many turn up, and each keeps
 --- its own name in the rendering to tell them apart.
