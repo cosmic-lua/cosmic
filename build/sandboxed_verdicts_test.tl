@@ -251,36 +251,18 @@ local function tool_checkout(root: string)
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
   assert(Fs.write(support.build_dir(root) .. "/bin/stand-in", "one\n"))
-  -- Each starts this program past its launcher by hand, as
-  -- [`Test.cosmic`] would, from when another project could not reach it.
-  -- TODO: start it through [`Test.cosmic`], now in [`cosmic.test`].
   local started = [[
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 
 local function started(args: {string}): Child.Result?, string
-  local relaunch, _ = Proc.relaunch()
-  local argv: mut {string} = {}
-  local env: mut {string: string} = {}
-  for name, value in pairs(Env.all()) do env[name] = value end
-  local fds: mut {integer: integer} = {}
-  if relaunch ~= nil then
-    for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-    for name, value in pairs(relaunch.env) do env[name] = value end
-    for target, source in pairs(relaunch.fds) do fds[target] = source end
-  else
-    argv[#argv + 1] = assert(Proc.executable())
-  end
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
-  local result, why = Child.run(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds })
+  local start = Test.cosmic(args, { timeout_ns = Child.FOREVER })
+  local result, why = Child.run(start.argv, start.options)
   if result == nil then return nil, tostring(why) end
   return result, ""
 end
 ]]
   assert(Fs.write(root .. "/suite/tool_test.tl", started .. [[
-local Test = require("cosmic.test")
-
 Test.policy { profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local function test_runs_the_tool()
@@ -289,18 +271,19 @@ local function test_runs_the_tool()
 end
 ]]))
   local refused = [[
+local Proc = require("cosmic.proc")
 
 local function test_is_refused_the_tool()
   -- The program is not given it at all, and its core is refused it,
   -- the artifact's descriptor with it.
-  local relaunch = assert(Proc.relaunch())
+  local relaunch = Test.relaunch()
   local result, trouble = Child.run({ assert(Proc.executable()), "-e", "" }, { timeout_ns = Child.FOREVER })
   assert(result == nil, "the program ran undeclared")
   -- Not there at all, or, for a worker on a sealed database, whose
   -- program's name is its core's, not run.
-  local wanted = if relaunch.argv[2] == "--database" then "ermission denied" else "o such file" end
+  local wanted = if relaunch.database ~= nil then "ermission denied" else "o such file" end
   assert(tostring(trouble):find(wanted, 1, true), tostring(trouble))
-  if relaunch.argv[2] == "--database" then
+  if relaunch.database ~= nil then
     -- A worker on a sealed database has no descriptor of the program to
     -- be refused, and its core, which it is not granted to run, is.
     local sealed, sealed_trouble = started({ "-e", "" })
@@ -321,8 +304,6 @@ end
 ]]
   assert(Fs.write(root .. "/suite/undeclared_test.tl", started .. refused))
   assert(Fs.write(root .. "/suite/bootstrap_test.tl", started .. [[
-local Test = require("cosmic.test")
-
 Test.policy { grants = { { path = "/cache/bootstrap", letters = "rwxc" } } }
 ]] .. refused))
 end
@@ -1317,8 +1298,7 @@ end
 --- `nests` runs the core on the sealed database of its closure too, where
 --- the program is a portable artifact.
 local function test_an_unsandboxed_worker_runs_on_a_sealed_database(tmp: string)
-  local launched, _ = Proc.relaunch()
-  if launched == nil or launched.argv[2] ~= "--artifact" then
+  if Test.relaunch().artifact == nil then
     Test.skip("this program is no portable artifact")
     return
   end
@@ -1329,7 +1309,7 @@ local Proc = require("cosmic.proc")
 
 local function test_the_core_runs_on_a_database()
   local relaunch = assert(Proc.relaunch())
-  assert(relaunch.argv[2] == "--database", tostring(relaunch.argv[2]))
+  assert(relaunch.database ~= nil, tostring(relaunch.argv[2]))
 end
 ]]))
   local env = environment(tmp .. "/cache/verdicts.db")

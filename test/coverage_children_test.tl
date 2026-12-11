@@ -8,7 +8,6 @@ local sys = require("cosmic.sys")
 local Child = require("cosmic.child")
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local confine = require("build.confine")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
@@ -37,38 +36,21 @@ return function(): integer
   return 0
 end
 ]]))
-  -- TODO: start this program through [`Test.cosmic`], in this
-  -- parent and in test_processes_confined_apart_report_apart's, now
-  -- that it is in [`cosmic.test`], which a file run reaches; each still
-  -- relaunches by hand, as it did while the call lived in build/.
   assert(Fs.write(tmp .. "/parent/parent.tl", [[
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Coverage = require("cosmic.coverage")
 local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 return function(argv: {string}): integer
   Coverage.children((argv[1] or ""))
-  -- This program again, past its launcher, as `Test.cosmic`
-  -- starts it (a file run cannot reach build/), in an empty environment
-  -- but for how to start the core and where to build its file: only the
+  -- This program again, past its launcher, in an empty environment but
+  -- for how to start the core and where to build its file: only the
   -- core can carry the directory.
-  local relaunch, _ = Proc.relaunch()
-  local words: mut {string} = {}
-  local env: mut {string:string} = {}
-  local fds: mut {integer:integer} = {}
-  if relaunch ~= nil then
-    for _, word in ipairs(relaunch.argv) do words[#words + 1] = word end
-    for name, value in pairs(relaunch.env) do env[name] = value end
-    for target, source in pairs(relaunch.fds) do fds[target] = source end
-  else
-    words[#words + 1] = assert(Proc.executable())
-  end
-  words[#words + 1] = (argv[2] or "")
-  env["COSMIC_BUILD_HOME"] = assert(Env.get("COSMIC_BUILD_HOME"))
-  local r = assert(Child.run(words, { env = env,
-    fds = fds, cwd = (argv[3] or ""), stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  local started = Test.cosmic({ (argv[2] or "") }, {
+    env = { COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }, cwd = (argv[3] or ""),
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local r = assert(Child.run(started.argv, started.options))
   assert(r.ok, tostring(r.stderr))
   print(assert(r.stdout):match("^(%a+)"))
   return 0
@@ -100,11 +82,7 @@ local function test_processes_confined_apart_report_apart(tmp: string)
     Test.skip("this core reports no native coverage")
     return
   end
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("a native start has nothing to relaunch")
-    return
-  end
+  local _ = Test.relaunch()
   local reports = tmp .. "/reports"
   assert(Fs.mkdirs(reports))
   assert(Fs.mkdirs(tmp .. "/parent"))
@@ -121,23 +99,17 @@ local function test_processes_confined_apart_report_apart(tmp: string)
   assert(Fs.write(tmp .. "/parent/parent.tl", [[
 local Child = require("cosmic.child")
 local Coverage = require("cosmic.coverage")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
 return function(argv: {string}): integer
   local reports, reads: string, mut {string} = (argv[1] or ""), {}
   for path in (argv[2] or ""):gmatch("[^\n]+") do reads[#reads + 1] = path end
   Coverage.children(reports)
-  local relaunch = assert(Proc.relaunch())
-  local words: mut {string} = {}
-  for _, word in ipairs(relaunch.argv) do words[#words + 1] = word end
-  words[#words + 1] = "-e"
-  words[#words + 1] = "return 0"
-  local fds: mut {integer:integer} = {}
-  for target, source in pairs(relaunch.fds) do fds[target] = source end
   local proc_sys, _ = sys.stat("/proc/sys")
   local own = proc_sys == nil
-  local r, trouble = Child.run(words, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = fds, cwd = "/", process_group = false,
-    sandbox = { unveil = { reads = reads, writes = { reports } }, offline = true } })
+  local started = Test.cosmic({ "-e", "return 0" }, { timeout_ns = Child.FOREVER, env = {}, cwd = "/",
+    process_group = false, sandbox = { unveil = { reads = reads, writes = { reports } }, offline = true } })
+  local r, trouble = Child.run(started.argv, started.options)
   if r == nil then
     print("refused " .. (if own then "own" else "host" end) .. " " .. tostring(trouble))
     return 0

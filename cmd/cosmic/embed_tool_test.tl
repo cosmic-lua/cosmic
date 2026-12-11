@@ -14,7 +14,6 @@ local Errors = require("cosmic.errors")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("build.artifact")
@@ -1301,11 +1300,7 @@ end
 --- artifact holds only its compressed frame: the cached raw core the start
 --- runs from, checked against the manifest's digest.
 local function test_trusted_core_is_the_cached_raw_core_of_a_compressed_start()
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then
-    Test.skip("a native start has no cached core to read")
-    return
-  end
+  local relaunch = Test.relaunch()
   local core = assert(artifact.trusted_core())
   assert(Hash.sha256(core.bytes) == core.digest, "the bytes are the ones the digest names")
   assert(core.bytes == assert(Fs.read(assert(relaunch.argv[1]))), "and the core this start runs")

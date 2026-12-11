@@ -109,8 +109,8 @@ end
 --- hand on, which its relaunch says, so the test skips there.
 local function test_a_portable_artifacts_relaunch_runs_under_a_policy()
   SeatbeltFixture.macos_only()
-  local launched = assert(Proc.relaunch())
-  if launched.argv[2] ~= "--artifact" then
+  local launched = Test.relaunch()
+  if launched.artifact == nil then
     Test.skip("this worker's program is not a portable artifact (it relaunches as " ..
         tostring(launched.argv[2]) .. "): no descriptors to hand on")
   end

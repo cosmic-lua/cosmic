@@ -429,7 +429,9 @@ refuses a module of the tree outside the closure.
 - A test that starts cosmic's core past the launcher uses
   [`Test.cosmic`] and needs no `"system"` profile. Build a child's
   environment from [`Test.environment`] only where the test means to
-  choose it. A project's own tests start the program the same way.
+  choose it. A project's own tests start the program the same way. A
+  test about the start itself (its core, artifact or database) reads
+  [`Test.relaunch`], not [`Proc.relaunch`] with a skip of its own.
 - `Store.source(name)` ([`cosmic.store`]) serves only the running
   binary's own database. Under `cosmic test` that is the test's sealed
   database. The source of a module the test requires is there. For a
@@ -1546,6 +1548,7 @@ Other rules:
 [`lang/check_assigned_fuzz_test.tl`]: ../lang/check_assigned_fuzz_test.tl
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
+[`Proc.relaunch`]: ../cosmic/proc.tl
 [`Store.withheld`]: ../cosmic/store.tl
 [`sys.cpu_features`]: ../core/syscalls.h
 [`Test.cosmic`]: ../cosmic/test.tl
@@ -1553,5 +1556,6 @@ Other rules:
 [`Test.mode`]: ../cosmic/test.tl
 [`Test.passed_unchecked`]: ../cosmic/test.tl
 [`Test.policy`]: ../cosmic/test.tl
+[`Test.relaunch`]: ../cosmic/test.tl
 [`Test.skip`]: ../cosmic/test.tl
 [`test_key.sealed_stamps`]: ../build/test_key.tl

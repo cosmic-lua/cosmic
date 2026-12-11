@@ -5,7 +5,6 @@
 --- ([`build.lsp.source`]'s `carried_places`), and none of a module beyond
 --- the closure (build/sealed_worker_test.tl).
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
@@ -13,8 +12,7 @@ local Test = require("cosmic.test")
 Test.policy{ store_text = true }
 
 local function test_a_sealed_database_holds_the_places_of_the_closure_s_modules()
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil or relaunch.argv[2] ~= "--database" then
+  if Test.relaunch().database == nil then
     Test.skip("this worker does not run on a sealed database")
   end
   -- A module of the closure, by value: this file's own require.

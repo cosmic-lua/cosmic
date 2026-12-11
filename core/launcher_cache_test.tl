@@ -153,16 +153,12 @@ local function test_a_direct_start_of_an_entry_of_another_mode_removes_it(tmp: s
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 return function(): integer
-  local again = assert(Proc.relaunch())
-  assert(Fs.chmod(assert(again.argv[1]), 0x16d))
-  local argv: mut {string} = {}
-  for _, word in ipairs(again.argv) do argv[#argv + 1] = word end
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = "print('ran')"
-  local r = assert(Child.run(argv, { env = again.env, fds = again.fds, stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(30) }))
+  assert(Fs.chmod(assert(Test.relaunch().argv[1]), 0x16d))
+  local started = Test.cosmic({ "-e", "print('ran')" }, { env = {}, stdout = "capture", stderr = "capture",
+    timeout_ns = Clock.seconds(30) })
+  local r = assert(Child.run(started.argv, started.options))
   local _, _ = Fs.put(Fs.stdout, tostring(r.code) .. "\n" .. (r.stdout or "") .. (r.stderr or ""))
   return 0
 end

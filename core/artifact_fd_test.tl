@@ -201,7 +201,7 @@ end
 --- starts.
 local function test_spawn_hands_the_artifact_descriptor_on_only_to_a_relaunch()
   local fd = artifact_fd_or_skip()
-  local relaunch = assert(Proc.relaunch())
+  local relaunch = Test.relaunch()
   local core = assert(relaunch.argv[1])
   local env: mut {string: string} = {}
   for name, value in pairs(relaunch.env) do env[name] = value end

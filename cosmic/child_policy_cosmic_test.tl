@@ -78,7 +78,7 @@ end
 
 local function test_a_descriptor_the_relaunch_hands_on_is_refused(tmp: string)
   local work = scripted(tmp, 'print("ran")\n')
-  local relaunch = assert(Proc.relaunch())
+  local relaunch = Test.relaunch()
   local taken: integer?
   for number in pairs(relaunch.fds) do
     taken = number

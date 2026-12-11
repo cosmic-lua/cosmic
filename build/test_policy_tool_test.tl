@@ -308,12 +308,11 @@ local function test_a_worker_that_is_not_a_tool_cannot_run_the_core_again(tmp: s
   assert(Fs.mkdirs(root .. "/suite"))
   local body = [[
 local Child = require("cosmic.child")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 %s
 
 local function test_runs_the_core()
-  local launched, _ = Proc.relaunch()
-  if launched == nil then return end
+  local launched = Test.relaunch()
   local result, why = Child.run({ assert(launched.argv[1]), "-e", "" }, { timeout_ns = Child.FOREVER, process_group = false,
     stdout = "capture", stderr = "stdout" })
   assert(result ~= nil, tostring(why))
@@ -321,7 +320,7 @@ end
 ]]
   assert(Fs.write(root .. "/suite/plain_exec_test.tl", string.format(body, "")))
   assert(Fs.write(root .. "/suite/tool_exec_test.tl", string.format(body,
-    'local Test = require("cosmic.test")\n\nTest.policy { profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }\n')))
+    '\nTest.policy { profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }\n')))
   local env = environment()
   local text, ok = run(root, tmp .. "/exec", env, { "--all" })
   skip_if_unsandboxed(text)

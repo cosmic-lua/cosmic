@@ -5,7 +5,6 @@
 --- the limit it started with back.
 
 local Child = require("cosmic.child")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 --- What the chunk the program runs requires besides.
@@ -29,24 +28,17 @@ local LOW <const> = 256
 --- again once it set its own.
 local CHUNK <const> = [[
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
 local function shell_limit(): string
   local r = assert(Child.run({ "/bin/sh", "-c", "ulimit -Sn" }, { timeout_ns = Child.FOREVER, stdout = "capture" }))
   return (assert(r.stdout):gsub("%s+$", ""))
 end
 local limits = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
 print(limits.soft)
-local relaunch = assert(Proc.relaunch())
-local argv: mut {string} = {}
-for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-argv[#argv + 1] = "-e"
-argv[#argv + 1] = "print('relaunched')"
-local env: mut {string:string} = Env.all()
-for name, value in pairs(relaunch.env) do env[name] = value end
-local r, why = Child.run(argv, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds, stdout = "capture",
+local started = Test.cosmic({ "-e", "print('relaunched')" }, { timeout_ns = Child.FOREVER, stdout = "capture",
   stderr = "capture" })
+local r, why = Child.run(started.argv, started.options)
 if r ~= nil then print((assert(r.stdout):gsub("%s+$", ""))) else print(why) end
 print(shell_limit())
 print(assert(sys.getrlimit(sys.RLIMIT_NOFILE)).soft)
@@ -58,8 +50,7 @@ print(shell_limit())
 --- of LOW; the test is skipped where this host's hard limit leaves no room
 --- to raise it, or where there is no artifact to relaunch.
 local function started_low(tmp: string, chunk: string): {string}
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then Test.skip("a native start has nothing to relaunch") end
+  local _ = Test.relaunch()
   local limits = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
   if limits.hard < 2 * LOW then
     Test.skip("this host's hard descriptor limit leaves no room above " .. tostring(LOW))

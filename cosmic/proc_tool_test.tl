@@ -34,11 +34,7 @@ end
 --- runtime identity, the same logical artifact, reached without the
 --- launcher, and its startup accepts the contract it is handed.
 local function test_relaunch_starts_this_same_program(tmp: string)
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then
-    Test.skip("a native start has nothing to relaunch")
-    return
-  end
+  local relaunch = Test.relaunch()
   local again, _ = Proc.relaunch()
   assert(again == relaunch, "the relaunch description is kept")
   local chunk = 'local Proc = require("cosmic.proc") local Store = require("cosmic.store") ' ..
@@ -56,11 +52,7 @@ end
 --- child it spawns does, even when this one ignored it: exec hands on
 --- an ignored signal, and a pipeline downstream of it would never end.
 local function test_exec_hands_on_sigpipe_at_its_default(tmp: string)
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("a native start has nothing to relaunch")
-    return
-  end
+  local _ = Test.relaunch()
   if not assert(Fs.status("/proc/self/status")).exists then
     Test.skip("this host has no /proc/self/status to ask")
     return
@@ -121,11 +113,7 @@ end
 --- process replaced: argv[1] the program, `env` its whole environment
 --- and, left out, this process's own.
 local function test_exec_takes_argv_and_the_whole_environment(tmp: string)
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("a native start has nothing to relaunch")
-    return
-  end
+  local _ = Test.relaunch()
   local probe = assert(Fake.build(tmp .. "/fake", "build.proc_tool_fake"))
   local given = becomes(tmp, probe, 'Proc.exec({ probe, "env-of", "FOO" }, { env = { FOO = "given" } })')
   assert(given == "FOO=given\n", given)
@@ -142,11 +130,7 @@ end
 --- A relaunched child's relaunch names the directory it was started in,
 --- though it moved since.
 local function test_the_relaunch_cwd_is_where_the_program_started(tmp: string)
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("a native start has nothing to relaunch")
-    return
-  end
+  local _ = Test.relaunch()
   local chunk = "local Proc = require('cosmic.proc') require('cosmic.sys').chdir('/') " ..
     "print(assert(Proc.relaunch()).cwd)"
   local started = Test.cosmic({ "-e", chunk },

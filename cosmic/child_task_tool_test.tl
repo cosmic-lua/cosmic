@@ -568,12 +568,11 @@ local function test_a_signal_ends_a_run_in_a_task(tmp: string)
   local started = Test.cosmic({ "-e", [[
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
-local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
 local record Held
   mut answer: string
   mut ticks: integer
@@ -585,14 +584,9 @@ local outer = assert(Signal.guard())
 local held: Held = { answer = "", ticks = 0, took = 0 }
 Poll.run(function()
   local runner = Poll.spawn(function()
-    local relaunch = assert(Proc.relaunch())
-    local argv: mut {string} = {}
-    for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-    argv[#argv + 1] = "-e"
-    argv[#argv + 1] = 'local _, _ = require("cosmic.clock").sleep(require("cosmic.clock").seconds(100000))'
-    local env: mut {string:string} = Env.all()
-    for name, value in pairs(relaunch.env) do env[name] = value end
-    local r, why = Child.run(argv, { timeout_ns = Child.FOREVER, env = env, fds = relaunch.fds })
+    local started = Test.cosmic({ "-e", 'local _, _ = require("cosmic.clock").sleep(require("cosmic.clock").seconds(100000))' },
+      { timeout_ns = Child.FOREVER })
+    local r, why = Child.run(started.argv, started.options)
     held.answer = tostring(r) .. " " .. tostring(why)
   end)
   local ticker = Poll.spawn(function()

@@ -5,7 +5,6 @@
 local TestSandboxFixture = require("build.test_sandbox_fixture")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local confine = require("build.confine")
@@ -76,11 +75,7 @@ end)
 --- test where there is no portable artifact to start again or no sandbox
 --- to be had.
 local function sandboxed_worker(tmp: string): {string}
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("this program is no portable artifact to start again")
-    return {}
-  end
+  local _ = Test.relaunch()
   local probe = probe_in(tmp)
   local given, hidden = tmp .. "/given", tmp .. "/hidden"
   for _, dir in ipairs({ given, hidden }) do
@@ -144,9 +139,8 @@ local function test_a_worker_sandboxed_to_what_it_needs_starts_and_confines_its_
   local said = table.concat(lines, "\n")
   -- Whether the cache holds a stamp for the core, which the worker
   -- then has to find.
-  local relaunch = assert(Proc.relaunch())
-  local launched = relaunch.argv[1]
-  assert(launched ~= nil, "Proc.relaunch answered an empty argv")
+  local launched = Test.relaunch().argv[1]
+  assert(launched ~= nil, "the relaunch has an empty argv")
   local directory, name = launched:match("^(.*)/(core%-[^/]*)$")
   local stamped = directory ~= nil and name ~= nil and sys.lstat(directory .. "/.verified-" .. name) ~= nil
   assert(not stamped or lines[2] == "stamped", said)
