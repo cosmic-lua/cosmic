@@ -9,6 +9,7 @@
 #define COSMIC_SURFACE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "lua.h"
 
@@ -25,6 +26,11 @@ lua_State *cosmic_surface_open (const char *logical_executable);
  * (patch/lua/26-finalizers-at-c-calls-inert-gc.txt). A value that is no
  * C function is left as it is. False only when the VM's list is full. */
 bool cosmic_surface_set_inert (lua_State *L, int idx);
+
+/* The bytes the state's allocator holds for Lua: its objects, which
+ * LUA_GCCOUNT counts, and the buffers and external strings it does not
+ * (a luaL_Buffer's box, luaL_pushresult's string). */
+size_t cosmic_surface_allocated (void);
 
 /* Closes a state cosmic_surface_open made, and frees the big blocks its
  * allocator kept for reuse. */

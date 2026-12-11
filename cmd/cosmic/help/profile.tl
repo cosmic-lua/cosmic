@@ -11,7 +11,7 @@
 ---
 --- - With no `--by`, it prints the processes' totals (the largest peak resident set among them), the spans (each
 ---   under the span it stood in, with its count, wall time, CPU time, and the most the Lua heap held as one
----   closed), then the functions with the most time of their own, and those with the most time in their stack.
+---   closed, its buffers and external strings counted), then the functions with the most time of their own, and those with the most time in their stack.
 ---   A module a process loads is a span `[require:<module>]` too, left out here.
 --- - `--by function` prints the functions by their own time: the innermost frame of each sample, a C function
 ---   included. `--by stack` counts a function once in each sample whose stack holds it, so a recursive one is not

@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -396,16 +397,11 @@ static void *cache_take (int i) {
   return cache.blocks[i][cache.count[i]];
 }
 
-static void *cached_alloc (void *unused, void *block, size_t osize,
-                           size_t nsize) {
-  (void)unused;
-  if (nsize == 0) {
-    cache_release(block);
-    return NULL;
-  }
+/* Lua's resize of `block` (osize bytes; with block NULL, osize names the
+ * kind of object, not a size) to `nsize` bytes, nsize not 0. */
+static void *cached_resize (void *block, size_t osize, size_t nsize) {
   int fit = cache_fit(nsize);
   if (fit < 0) return realloc(block, nsize);
-  /* With block NULL, osize names the kind of object, not a size. */
   if (block == NULL) return cache_take(fit);
   if (cache_floor(COSMIC_USABLE_SIZE(block)) == fit) return block;
   void *moved = cache_take(fit);
@@ -413,6 +409,35 @@ static void *cached_alloc (void *unused, void *block, size_t osize,
   memcpy(moved, block, osize < nsize ? osize : nsize);
   cache_release(block);
   return moved;
+}
+
+/* The bytes the state's blocks hold, as Lua asked for them: its objects,
+ * which LUA_GCCOUNT counts, and the blocks it counts not -- a buffer's
+ * box as luaL_Buffer grows it, and the external string luaL_pushresult
+ * makes of it (table.concat, a stream's read, gsub). Lua hands every
+ * block back with the size it asked for it (osize), so the sum is exact.
+ * One state runs in a process, on one thread. The blocks
+ * luaL_newstate's own allocator made are counted as the state's objects
+ * were when this allocator replaced it (cosmic_surface_open), exactly,
+ * so the sum stays at or above 0; it is signed, and read clamped at 0,
+ * as a guard only. */
+static int64_t allocated;
+
+static void *cached_alloc (void *unused, void *block, size_t osize,
+                           size_t nsize) {
+  (void)unused;
+  if (nsize == 0) {
+    cache_release(block);
+    if (block != NULL) allocated -= (int64_t)osize;
+    return NULL;
+  }
+  void *held = cached_resize(block, osize, nsize);
+  if (held != NULL) allocated += (int64_t)nsize - (block == NULL ? 0 : (int64_t)osize);
+  return held;
+}
+
+size_t cosmic_surface_allocated (void) {
+  return allocated > 0 ? (size_t)allocated : 0;
 }
 
 void cosmic_surface_close (lua_State *L) {
@@ -779,6 +804,9 @@ lua_State *cosmic_surface_open (const char *logical_executable) {
   /* lauxlib's own state keeps its panic and warning handlers; only the
    * allocator changes, before anything but the state itself is made. */
   lua_setallocf(L, cached_alloc, NULL);
+  /* What the state holds already came from luaL_newstate's allocator, and
+   * is all objects, which the collector counts. */
+  allocated = (int64_t)lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
 
   if (logical_executable != NULL) {
     lua_pushstring(L, logical_executable);

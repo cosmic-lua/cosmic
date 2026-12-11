@@ -31,8 +31,10 @@
  * [`Clock.phase`]; the `profile_span_open` call): its line totals the
  * spans of one path, the names of the spans it stood in and its own, each
  * `[name]`, joined by `;`. Its CPU time is the thread's, and `heap_kb`
- * the most the Lua heap held as one of them closed (no collection runs
- * first, so it counts garbage too; 0 for one that closed only as the
+ * the most the Lua heap held as one of them closed: its objects and the
+ * buffers and external strings the collector's count leaves out
+ * (cosmic_surface_allocated; no collection runs first, so it counts
+ * garbage too; 0 for one that closed only as the
  * process exited). A module the process loads from the store is a span
  * `[require:<module>]` while its chunk runs (a load that raises closes
  * its span too), so the modules it requires stand in it. `peak_rss_kb` is the

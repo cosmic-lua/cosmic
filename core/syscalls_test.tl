@@ -838,6 +838,32 @@ local function test_memory_available_is_a_plausible_count_of_bytes_on_macos()
   assert(math.type(bytes) == "integer" and bytes >= 1 << 20 and bytes < 1 << 50, tostring(bytes))
 end
 
+local function test_memory_census_counts_external_strings_the_lua_count_leaves_out()
+  collectgarbage("collect")
+  local before = assert(sys.memory_census())
+  assert(before.lua <= before.allocated, "the objects are part of the allocator's blocks")
+  assert(before.allocated <= before.in_use, "malloc's blocks hold the allocator's")
+  assert(before.in_use <= before.committed, "malloc's committed memory holds its blocks")
+  assert(before.resident > 0)
+  -- table.concat past a buffer's first block makes an external string:
+  -- the collector's count leaves it out, the allocator's does not.
+  local parts: mut {string} = {}
+  local piece = string.rep("x", 8192)
+  for _ = 1, 1024 do parts[#parts + 1] = piece end
+  local text = table.concat(parts)
+  parts = {}
+  collectgarbage("collect")
+  local after = assert(sys.memory_census())
+  assert(#text == 8 << 20)
+  assert(after.allocated - before.allocated >= 8 << 20, tostring(after.allocated - before.allocated))
+  assert(after.lua - before.lua < 1 << 20, tostring(after.lua - before.lua))
+  assert(after.lua <= after.allocated and after.allocated <= after.in_use, "the order holds with the string alive")
+  text = ""
+  collectgarbage("collect")
+  local freed = assert(sys.memory_census())
+  assert(after.allocated - freed.allocated >= 8 << 20, "the string's bytes went back as it was collected")
+end
+
 local function test_uname_reports_nonempty_sysname_and_machine()
   local names = assert(sys.uname())
   assert(select("#", sys.uname()) == 1, "uname answers with one record")

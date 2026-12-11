@@ -54,7 +54,11 @@
 extern long syscall (long, ...);
 extern int clone (int (*)(void *), void *, int, void *, ...);
 #endif
+#if defined(__linux__)
+#include <mimalloc.h>
+#endif
 #if defined(__APPLE__)
+#include <malloc/malloc.h>
 #include <spawn.h>
 #include <dlfcn.h>
 #include <libproc.h>
@@ -82,6 +86,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "lauxlib.h"
 #include "executable.h"
 #include "memory.h"
+#include "surface.h"
 #include "crypto.h"
 #include "environment.h"
 #include "syscalls.h"
@@ -983,6 +988,79 @@ COSMIC_SYSCALL(cpu_count, 0) {
   }
 #endif
   lua_pushinteger(L, count < 1 ? 1 : (lua_Integer)count);
+  return 1;
+}
+
+/* The resident bytes of this process: /proc/self/statm's second field
+ * on Linux, the task's resident size on macOS; -1 where neither reads. */
+static int64_t resident_bytes (void) {
+#if defined(__APPLE__)
+  mach_task_basic_info_data_t info;
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+  if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
+  return (int64_t)info.resident_size;
+#elif defined(__linux__)
+  int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  char text[128];
+  ssize_t got = read(fd, text, sizeof text - 1);
+  close(fd);
+  if (got <= 0) return -1;
+  text[got] = '\0';
+  unsigned long long size = 0, resident = 0;
+  if (sscanf(text, "%llu %llu", &size, &resident) != 2) return -1;
+  return (int64_t)resident * (int64_t)sysconf(_SC_PAGESIZE);
+#else
+  return -1;
+#endif
+}
+
+#if defined(__linux__)
+/* Adds the bytes of an area's blocks in use to the size_t at `arg`. */
+static bool count_in_use (const mi_heap_t *heap, const mi_heap_area_t *area, void *block, size_t block_size, void *arg) {
+  (void)heap;
+  (void)block;
+  (void)block_size;
+  *(size_t *)arg += area->used * area->full_block_size;
+  return true;
+}
+#endif
+
+COSMIC_SYSCALL(memory_census, 0) {
+  int64_t resident = resident_bytes();
+  if (resident < 0) return cosmic_fail(L, EIO);
+  size_t committed = 0, in_use = 0;
+#if defined(__APPLE__)
+  malloc_statistics_t zones;
+  malloc_zone_statistics(NULL, &zones);
+  committed = zones.size_allocated;
+  in_use = zones.size_in_use;
+#elif defined(__linux__)
+  mi_process_info(NULL, NULL, NULL, NULL, NULL, &committed, NULL, NULL);
+  /* Page by page, not block by block: a page's count of blocks in use
+   * and their size. (mimalloc's own statistics count a page's blocks
+   * lazily, and fell below the state's allocator's count.) The visit
+   * holds while no other thread allocates or frees: no thread of the
+   * core but the one running Lua does. */
+  if (!mi_heap_visit_blocks(mi_heap_main(), false, count_in_use, &in_use)) return cosmic_fail(L, EIO);
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
+  /* Read together, before the table is made: making it may run a step
+   * of the collector, which would free between the two reads. */
+  lua_Integer lua = (lua_Integer)lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
+  lua_Integer allocated = (lua_Integer)cosmic_surface_allocated();
+  lua_createtable(L, 0, 5);
+  lua_pushinteger(L, lua);
+  lua_setfield(L, -2, "lua");
+  lua_pushinteger(L, allocated);
+  lua_setfield(L, -2, "allocated");
+  lua_pushinteger(L, (lua_Integer)in_use);
+  lua_setfield(L, -2, "in_use");
+  lua_pushinteger(L, (lua_Integer)committed);
+  lua_setfield(L, -2, "committed");
+  lua_pushinteger(L, (lua_Integer)resident);
+  lua_setfield(L, -2, "resident");
   return 1;
 }
 
