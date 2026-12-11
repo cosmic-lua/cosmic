@@ -257,7 +257,7 @@ local function test_a_pure_store_keeps_the_stubs_of_the_modules_its_test_names(t
   local _, path = texted_store(tmp .. "/a", tmp, "kept", none, true)
   local db = assert(Sqlite.open(path))
   local function count(query: string): string
-    return support.nth(assert(db:rows(query)), 1):as_text(1) or ""
+    return (assert(support.nth(assert(db:rows(query)), 1):as_text(1), query .. " is NULL"))
   end
   assert(count("SELECT group_concat(path, ' ') FROM (SELECT path FROM stubs ORDER BY path)") == "greet leaf",
     "the stubs kept were not the named module's and the one it requires")

@@ -175,7 +175,7 @@ local function test_uncompress_bounds_a_claimed_length_by_deflates_ratio()
     local rows = assert(handle:rows(
       "SELECT ifnull(length(uncompress(?1)), 'NULL')",
       { { blob = length_prefix(claim) .. stream } }))
-    return first_row(rows):as_text(1) or ""
+    return (assert(first_row(rows):as_text(1)))
   end
   assert(read(size) == tostring(size), "a stream at deflate's ratio must read back")
   assert(read(#stream * 1032) == tostring(size), "a claim at the bound must be read")

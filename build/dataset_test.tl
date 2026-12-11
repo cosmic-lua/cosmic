@@ -79,7 +79,7 @@ local function test_keys_are_quoted_and_collisions_renamed()
   -- Each key's value is in the column named for it, or the renamed one.
   local function value(column: string): string
     local rows = assert(db:rows('SELECT ' .. Sqlite.identifier(column) .. ' FROM t'))
-    return support.nth(rows, 1):as_text(1) or ""
+    return (assert(support.nth(rows, 1):as_text(1), column .. " is NULL"))
   end
   assert(value("a b") == "1" and value('x"y') == "2" and value("select") == "3")
   assert(value("A") == "4" and value("_") == "6")

@@ -1226,7 +1226,7 @@ local function test_a_pure_store_run_credits_an_imports_lines_where_a_comment_mo
     assert(db:close())
     local out: mut {string} = {}
     for _, row in ipairs(rows) do
-      out[#out + 1] = (row:as_text(1) or "")
+      out[#out + 1] = assert(row:as_text(1), "a line is NULL")
     end
     assert(#out > 0 and #out == support.nth(all, 1):integer(1),
       "the import's lines the test ran are not all credited: " .. table.concat(out, ",") .. " of " ..

@@ -676,7 +676,7 @@ local function meta_of(path: string, key: string): string
   local db = assert(Sqlite.open(path))
   local rows = assert(db:rows("SELECT coalesce((SELECT value FROM meta WHERE key = ?1), '')", { bind.text(key) }))
   assert(db:close())
-  return assert(rows[1]):as_text(1) or ""
+  return assert(rows[1]):text(1)
 end
 
 --- Writes the staged and compiled `result` by the tree's own writer to `out`, and then to `whole`, where nothing stands.

@@ -32,13 +32,15 @@ local function first_row(rows: Sqlite.Rows): Sqlite.Row
   return found
 end
 
---- The one value `sql` yields over `values`, as SQLite's text, or nil
---- and the statement's error.
+--- The one value `sql` yields over `values`, as SQLite's text ("NULL"
+--- for NULL, which no text here equals), or nil and the statement's error.
 local function value(sql: string, values: {Sqlite.Value}): string?, string
   local rows, trouble = handle:rows(sql, values)
   if rows == nil then return nil, tostring(trouble) end
   assert(#rows == 1, sql .. ": " .. tostring(#rows) .. " rows")
-  return (first_row(rows):as_text(1) or ""), ""
+  local row = first_row(rows)
+  if row:is_null(1) then return "NULL", "" end
+  return (assert(row:as_text(1))), ""
 end
 
 --- A varint length as compress.c writes one: seven bits a byte, most
@@ -143,7 +145,7 @@ local function fuzz_decimal_is_total_and_canonical(): Fuzz.Target
       local read = value("SELECT decimal(?1)", one)
       if read == nil then
         Fuzz.label("failed its statement")
-      elseif read == "" then
+      elseif read == "NULL" then
         Fuzz.label("not a number")
       else
         Fuzz.label("read")
