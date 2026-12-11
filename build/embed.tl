@@ -591,27 +591,6 @@ function embed.database(project: string, main: string, roots?: string): string?,
     if not copied then
       return nil, Failure.new(copy_trouble)
     end
-    -- The browser-side files [`cosmic.web`] serves under /_web/.
-    -- TODO: carry them only for a program whose closure requires
-    -- cosmic.web, as Store.seal does for the zones: the closure of main
-    -- below follows the project's edges, and would follow the binary's
-    -- `imports` too. Nothing blocks it.
-    --
-    -- A binary written before `web_assets` existed has no such table:
-    -- the program then carries none, and cosmic.web.htmx says to rebuild.
-    local has_web, web_trouble = binary:rows(
-      "SELECT 1 FROM sqlite_master WHERE name = 'web_assets'")
-    if has_web == nil then
-      return nil, web_trouble
-    end
-    if #has_web > 0 then
-      copied, copy_trouble = copy_rows(binary, out, "web_assets",
-        { "name", "data", "sha256", "sha384", "version" },
-        "SELECT name, data, sha256, sha384, version FROM web_assets ORDER BY name")
-      if not copied then
-        return nil, Failure.new(copy_trouble)
-      end
-    end
     -- The guidance a program's own errors can match: the standard
     -- library's own extracted rows. It never runs the build, so a row
     -- about the build could only ever match by accident. A row's text
@@ -809,6 +788,32 @@ function embed.database(project: string, main: string, roots?: string): string?,
       local ok, failure = out:exec(statement)
       if not ok then
         return nil, Failure.new(tostring(failure))
+      end
+    end
+    -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program whose closure requires
+    -- [`cosmic.web.htmx`], as [`Store.seal`] carries them: the edges, the project's and the standard library's,
+    -- every one now in `imports`, from each project module it carries (main, those under its own `cmd/<name>/`
+    -- and the pages it names).
+    -- A binary written before `web_assets` existed has no such table:
+    -- the program then carries none, and cosmic.web.htmx says to rebuild.
+    local wants_web, wants_trouble = out:rows(
+      "WITH RECURSIVE reached(path) AS (SELECT path FROM main.modules WHERE path NOT LIKE 'cosmic.%' " ..
+        "UNION SELECT i.requires FROM main.imports i JOIN reached r ON i.path = r.path) " ..
+        "SELECT 1 FROM reached WHERE path = 'cosmic.web.htmx' LIMIT 1")
+    if wants_web == nil then
+      return nil, wants_trouble
+    end
+    local has_web, web_trouble = binary:rows(
+      "SELECT 1 FROM sqlite_master WHERE name = 'web_assets'")
+    if has_web == nil then
+      return nil, web_trouble
+    end
+    if #wants_web > 0 and #has_web > 0 then
+      copied, copy_trouble = copy_rows(binary, out, "web_assets",
+        { "name", "data", "sha256", "sha384", "version" },
+        "SELECT name, data, sha256, sha384, version FROM web_assets ORDER BY name")
+      if not copied then
+        return nil, Failure.new(copy_trouble)
       end
     end
     local meta: {MetaRow} = {
