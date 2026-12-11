@@ -64,6 +64,7 @@ local function line_of(file: string, p: Driver.Problem): string
   return file .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": syntax error: " .. p.msg
 end
 
+--- @entry core/bridge.lua's first stage
 function Seed.compile(sources: {CompileGrammar.Source}): {CompileGrammar.Compiled}
   return CompileGrammar.compile(sources)
 end

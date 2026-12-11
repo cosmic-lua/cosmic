@@ -104,6 +104,7 @@ function test_child.loaded(): string
   return table.concat(names, " ")
 end
 
+--- @entry the chunk [`test_child.words`] hands a child's `cosmic -e`
 function test_child.run(name: string, ...: string?): integer
   local body = bodies[name]
   if body == nil then

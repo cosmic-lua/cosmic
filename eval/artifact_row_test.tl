@@ -1,0 +1,34 @@
+--- [`artifact_row.tl`] over an artifact made here: a database of `meta` rows between a head and the trailer.
+local Fs = require("cosmic.fs")
+local Sqlite = require("cosmic.sqlite")
+local Test = require("cosmic.test")
+local ArtifactRow = require("eval.artifact_row")
+
+Test.policy{}
+
+--- An artifact whose database holds `boot_hash` and, where given, `built_from`.
+local function artifact(scratch: string, built_from: string?): string
+  local db = assert(Sqlite.open(scratch, { writable = true }))
+  assert(db:run("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID"))
+  assert(db:run("INSERT INTO meta (key, value) VALUES ('boot_hash', 'kept')"))
+  if built_from ~= nil then
+    assert(db:run("INSERT INTO meta (key, value) VALUES ('built_from', ?1)", { { text = built_from } }))
+  end
+  assert(db:close())
+  local database = assert(Fs.read(scratch))
+  assert(Fs.remove(scratch))
+  local head = "the launcher and the manifest"
+  return head .. database .. "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 2, 48, 3, 4, #head, #database)
+end
+
+--- A rewrite sets `built_from` or removes it, keeps the other rows, and keeps the head and the trailer's version.
+local function test_a_rewrite_sets_or_removes_built_from(tmp: string)
+  local bytes = artifact(tmp .. "/a.db", "/here")
+  assert(ArtifactRow.meta(bytes, tmp .. "/m.db")["built_from"] == "/here")
+  local moved = ArtifactRow.with(bytes, tmp .. "/b.db", "/elsewhere")
+  local rows = ArtifactRow.meta(moved, tmp .. "/m.db")
+  assert(rows["built_from"] == "/elsewhere" and rows["boot_hash"] == "kept")
+  assert(ArtifactRow.apart(moved).version == 2 and ArtifactRow.apart(moved).head == ArtifactRow.apart(bytes).head)
+  local none = ArtifactRow.with(bytes, tmp .. "/c.db", nil)
+  assert(ArtifactRow.meta(none, tmp .. "/m.db")["built_from"] == nil)
+end

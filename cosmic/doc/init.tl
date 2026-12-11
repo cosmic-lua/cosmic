@@ -548,8 +548,9 @@ function Doc.uses(view: Doc.View, query: string): ({Doc.Use}) | (nil, Failure)
 end
 
 --- The exported functions of the tree's own modules that no code outside their own file uses, tests and any `main`
---- (the launcher's) left out, each marked with whether its own file or a test uses it: what could be local, or
---- dropped. A link to one is no use.
+--- (the launcher's) left out, and any whose doc has a line `@entry <who calls it>` (called from outside the tree's
+--- typed code), each marked with whether its own file or a test uses it: what could be local, or dropped. A link to
+--- one is no use.
 function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
   local found, trouble = across(view, Usage.unused_of, function(u: Doc.Unused): string
     return u.module
