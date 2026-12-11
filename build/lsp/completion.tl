@@ -365,10 +365,10 @@ local function members_of(program: Declarations.Program, decl: Types.Decl, value
   if body == nil then return out end
   local seen: mut {string: boolean} = {}
   local params = program.params[decl] or {}
-  local function add(name: string, t: Types.Type?, method: boolean)
+  local function add(name: string, t: Types.Type?, method: boolean, names?: {string})
     if seen[name] == true then return end
     seen[name] = true
-    out[#out + 1] = { name = name, type = t, method = method, row = nil, params = params[name] }
+    out[#out + 1] = { name = name, type = t, method = method, row = nil, params = names or params[name] }
   end
   local absent = program.absent[decl] or {}
   for _, field in ipairs(body.fields) do
@@ -390,8 +390,9 @@ local function members_of(program: Declarations.Program, decl: Types.Decl, value
         add(name, nil, false)
       end
     end
-    -- TODO: complete an integer enum's members and its `of` and `name` after `E.`; today a `decl.kind ==
-    -- "integer_enum"` table offers nothing here.
+    for _, field in ipairs(Declarations.integer_enum_table(program.store, decl)) do
+      add(field.name, field.type, false, field.params)
+    end
   else
     for _, field in ipairs(Declarations.inherited(program.store, program.judge, decl)) do
       add(field.name, field.type, false)
