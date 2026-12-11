@@ -14,8 +14,9 @@
 --- builds the tree first, as `docs` does, and its summary says where it
 --- reads the last build instead. With `--unused` it lists each exported
 --- function no code outside its own file uses, tests left out, a
---- `main` too, each marked with where it is used: `(used nowhere)` is
---- dead code, or a function reached by name. With `--json` each line it
+--- `main` too, and any whose doc has a line `@entry <who calls it>`
+--- (called from outside the tree's typed code), each marked with where it
+--- is used: `(used nowhere)` is dead code, which `fix --check` refuses. With `--json` each line it
 --- prints on standard output is one JSON object (`path`, `line`, and
 --- the place's fields) rather than text; the summary stays on standard
 --- error, and where nothing refers to the symbol it prints no line and

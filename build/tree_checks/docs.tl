@@ -1,6 +1,7 @@
 --- The checks of the tree over its docs: every type an API names a member of its module, no two doc anchors sharing
---- a name, every docs query a compile advertises answered, every verb's spec listed and readable, no public doc citing
---- the build or carrying a TODO, and no literal plural after a number.
+--- a name, every docs query a compile advertises answered, every exported function used somewhere or naming its caller
+--- (`@entry`), every verb's spec listed and readable, no public doc citing the build or carrying a TODO, and no literal
+--- plural after a number.
 
 local Sqlite = require("cosmic.sqlite")
 local docs = require("build.docs")
@@ -321,6 +322,29 @@ local function queries_expected(): {string}
   out[#out + 1] = ErrorRender.queries.record_key
   out[#out + 1] = "enums_arrays_maps_tuples"
   table.sort(out)
+  return out
+end
+
+--- Each exported function of `db`'s own modules that no code uses, not its own file's and not a test's
+--- ([`Doc.unused`]): dead code, or a call from outside the tree's typed code its doc should name with a line
+--- `@entry <who calls it>`.
+function tree_docs.unused_exports(db: Build): {string}
+  local view, trouble = docs.view({ db }, { false })
+  if view == nil then
+    return { "reading the docs: " .. trouble }
+  end
+  local found, why = Doc.unused(view)
+  if found == nil then
+    return { "reading the uses: " .. tostring(why) }
+  end
+  local out: mut {string} = {}
+  for _, unused in ipairs(found) do
+    if not unused.own_file and not unused.tests then
+      out[#out + 1] = unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol ..
+        " is exported and used nowhere: delete it, or, where code outside the tree's typed code calls it (a snippet, " ..
+        "emitted code, a user of public API), give its doc a line `@entry <who calls it>`"
+    end
+  end
   return out
 end
 

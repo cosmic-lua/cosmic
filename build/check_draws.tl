@@ -1329,25 +1329,7 @@ local function gen_any(src: Fuzz.Source): string
   return text
 end
 
---- The header and the prologue of a program that draws shapes, with
---- nothing drawn after them. A draw is `choice` above its least, or its
---- greatest where that is less.
-local function bare_shapes(choice: integer): string
-  local src: Fuzz.Source = {
-    int = function(_self: Fuzz.Source, min: integer, max: integer): integer
-      return math.min(max, min + choice)
-    end,
-  }
-  local g: Gen = { src = src, lines = {}, id = 0, fuel = 0, depth = 0, calm = false, want_goto = false,
-    jumped = {}, fn = 0, captures = false, shapes = true, budget = 0, drawn = 0 }
-  prologue(g)
-  return header(0) .. table.concat(g.lines, "\n") .. "\nreturn st.sink\n"
-end
-
 local record programs
-  --- The header and the prologue of a program that draws shapes and
-  --- nothing else, every draw `choice` above its least or its greatest.
-  mut bare_shapes: function(choice: integer): string
   --- The line that ends a program holding a function that assigns a local
   --- declared outside it, which the checker must refuse as such.
   mut captures_mark: string
@@ -1359,7 +1341,6 @@ local record programs
 end
 
 programs.captures_mark = CAPTURES_MARK
-programs.bare_shapes = bare_shapes
 programs.well_formed = gen_program
 programs.any = gen_any
 

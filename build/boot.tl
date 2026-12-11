@@ -323,6 +323,7 @@ end
 --- one CI verifies, byte for byte as it has been.
 --- Slots 7 through 9 optionally set the checked raw core, four-entry record
 --- file and checked output directory
+--- @entry the module's value, which `bin/zig build boot` runs
 local function boot(root: string, argv: {string}): integer
   local started = Clock.monotonic_ns()
   local first = 4
