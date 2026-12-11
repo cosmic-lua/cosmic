@@ -129,7 +129,7 @@ local NUMBERS <const> = { "0", "-0", "1.5", "-2", "1e10", "1E-400", "12345678901
 --- What `decimal` makes of a text, which it reads leniently, never as
 --- NULL: a decimal reads back as itself and compares equal to itself,
 --- and adding or multiplying two returns a value or fails its statement.
---- A NULL is `""` here, and a statement's failure is nil.
+--- A NULL is `"NULL"` here, and a statement's failure is nil.
 local function fuzz_decimal_is_total_and_canonical(): Fuzz.Target
   return Fuzz.target({
     name = "sqlite decimal total",
