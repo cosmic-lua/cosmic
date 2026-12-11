@@ -3,8 +3,8 @@
 --- the top-level names, the candidates and the plurals; and a text that is no memo of a read is a miss.
 local Node = require("build.syntax_node")
 local ReadMemo = require("build.fix.read_memo")
-local store_lookups = require("build.store_lookups")
 local SyntaxLinks = require("build.syntax_links")
+local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -88,7 +88,7 @@ local function test_the_code_a_read_runs_holds_no_other_part_of_fix_or_the_tree_
     local name = assert(table.remove(stack))
     if not (seen[name] == true) then
       seen[name] = true
-      local needs = assert(store_lookups.requires(name))
+      local needs = assert(Store.requires(name))
       for _, need in ipairs(needs) do
         stack[#stack + 1] = need
       end

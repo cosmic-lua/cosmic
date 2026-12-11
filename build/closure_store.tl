@@ -832,8 +832,8 @@ local function source_kept(basis: closure_store.Basis, names: {string}): {string
   local out: mut {string} = {}
   for _, word in ipairs(CodeWalk.walks) do
     if declares(names, word) then
-      local reached, _ = CodeWalk.reach(word, function(name: string): {string}?, string
-        return basis.edges[name] or {}, ""
+      local reached, _ = CodeWalk.reach(word, function(name: string): ({string}) | (nil, Failure)
+        return basis.edges[name] or {}
       end)
       for _, name in ipairs(reached or {}) do
         if seen[name] ~= true and (basis.sources[name] ~= nil or basis.decls[name] ~= nil) then

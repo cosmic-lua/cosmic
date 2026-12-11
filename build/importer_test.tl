@@ -7,7 +7,6 @@ local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local store_lookups = require("build.store_lookups")
 local String = require("cosmic.string")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
@@ -2162,7 +2161,7 @@ end
 --- identity has a declaration of its own but build.compiler, which
 --- requires nothing.
 local function test_the_compiler_modules_are_closed_under_require()
-  local modules = assert(identity.compiler_modules(store_lookups.requires))
+  local modules = assert(identity.compiler_modules(Store.requires))
   local covered: mut {string:boolean} = {}
   for _, name in ipairs(modules) do
     covered[name] = true
@@ -2170,7 +2169,7 @@ local function test_the_compiler_modules_are_closed_under_require()
   -- The parse's own modules ([`build.parse_derive`] and what it reaches) are the checker's readers' too, which every
   -- compile's key holds ([`code_identity.coded`]).
   local readers: mut {string:boolean} = {}
-  for _, name in ipairs((assert(CodeWalk.reach(CodeWalk.pipeline, store_lookups.requires)))) do
+  for _, name in ipairs((assert(CodeWalk.reach(CodeWalk.pipeline, Store.requires)))) do
     readers[name] = true
   end
   for _, name in ipairs((assert(importer.analyzer_modules()))) do
@@ -2263,7 +2262,7 @@ end
 --- that runs on a standard-library module the writer does not, fails
 --- here until it is one or the other.
 local function test_the_writer_modules_are_closed_under_require()
-  local modules = assert(identity.writer_modules(store_lookups.requires))
+  local modules = assert(identity.writer_modules(Store.requires))
   local covered: mut {string:boolean} = {}
   for _, name in ipairs(modules) do
     covered[name] = true
@@ -2287,7 +2286,7 @@ local function test_the_writer_modules_are_closed_under_require()
     assert(covered[name] ~= true, name .. " is left out of the writer's identity, but is in it")
   end
   local compiler: mut {string:boolean} = {}
-  for _, name in ipairs((assert(identity.compiler_modules(store_lookups.requires)))) do
+  for _, name in ipairs((assert(identity.compiler_modules(Store.requires)))) do
     compiler[name] = true
   end
   --- What build.writer's closure reaches that neither identity holds,

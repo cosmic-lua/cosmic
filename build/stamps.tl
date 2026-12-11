@@ -25,6 +25,7 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local Failure = require("cosmic.failure")
 local code_identity = require("build.code_identity")
 local Stamp = require("build.stamp")
 local importer = require("build.importer")
@@ -141,8 +142,12 @@ local function worked(db: Sqlite.Handle): mut {string:string}
   -- Given the code, it raises for nothing: a source held without its text is marked in `reading`.
   local analyzer = importer.analyzer_identity({
     basis = if basis_row ~= nil then basis_row:as_text(1) or "" else "" end,
-    requires = function(name: string): {string}?, string return requires(name), "" end,
-    source = function(name: string): string?, string return source(name), "" end,
+    requires = requires,
+    source = function(name: string): (string) | (nil, Failure)
+      local text = source(name)
+      if text == nil then return nil, Failure.new("no source of " .. name) end
+      return text
+    end,
   })
   -- A binary that carries no source of an analyzer module names its
   -- analyzer by its whole boot hash, which is no function of these rows.

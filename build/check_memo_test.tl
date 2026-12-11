@@ -2,6 +2,7 @@
 --- moves with the salt, the dialect and the bytes, and a run keeps the rows it
 --- used.
 local Array = require("cosmic.array")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -285,14 +286,18 @@ local function test_the_code_a_shared_row_is_held_under_is_the_closure_of_fix_an
       ["build.tree_checks"] = { "lang.check" }, ["lang.check"] = { "lang.generics" }, ["lang.generics"] = {},
       ["build.test"] = { "lang.check" } }
     return check_memo.code_of({
-      requires = function(name: string): {string}?, string return graph[name] or {}, "" end,
-      bytecode = function(name: string): string?, string
-        if graph[name] == nil then return nil, "no module '" .. name .. "' in the binary" end
-        if name == unread then return nil, "its bytecode does not inflate" end
-        return "the bytecode of " .. name .. (if name == edited then ", edited" else "" end), ""
+      requires = function(name: string): ({string}) | (nil, Failure) return graph[name] or {} end,
+      bytecode = function(name: string): (string) | (nil, Failure)
+        if graph[name] == nil then
+          return nil, Failure.new("no module '" .. name .. "' in the binary")
+        end
+        if name == unread then return nil, Failure.new("its bytecode does not inflate") end
+        return "the bytecode of " .. name .. (if name == edited then ", edited" else "" end)
       end,
-      holds = function(name: string): boolean?, string return graph[name] ~= nil, "" end,
-      source = function(_: string): string?, string return nil, "no source" end,
+      holds = function(name: string): (boolean) | (nil, Failure) return graph[name] ~= nil end,
+      source = function(_: string): (string) | (nil, Failure)
+        return nil, Failure.new("no source")
+      end,
       core = image,
     })
   end
@@ -318,18 +323,18 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
     ["cosmic.fs"] = {}, ["cosmic.sys"] = {} }
   local edited, unread, declared_text = "", "", "the declaration of cosmic.sys"
   local reads: check_memo.Reads = {
-    requires = function(name: string): {string}?, string return graph[name] or {}, "" end,
-    bytecode = function(name: string): string?, string
+    requires = function(name: string): ({string}) | (nil, Failure) return graph[name] or {} end,
+    bytecode = function(name: string): (string) | (nil, Failure)
       if graph[name] == nil or name == "cosmic.sys" then
-        return nil, "no module '" .. name .. "' in the binary"
+        return nil, Failure.new("no module '" .. name .. "' in the binary")
       end
-      if name == unread then return nil, "its bytecode does not inflate" end
-      return "the bytecode of " .. name .. (if name == edited then ", edited" else "" end), ""
+      if name == unread then return nil, Failure.new("its bytecode does not inflate") end
+      return "the bytecode of " .. name .. (if name == edited then ", edited" else "" end)
     end,
-    holds = function(name: string): boolean?, string return graph[name] ~= nil, "" end,
-    source = function(name: string): string?, string
-      if name == "cosmic.sys" then return declared_text, "" end
-      return nil, "no source"
+    holds = function(name: string): (boolean) | (nil, Failure) return graph[name] ~= nil end,
+    source = function(name: string): (string) | (nil, Failure)
+      if name == "cosmic.sys" then return declared_text end
+      return nil, Failure.new("no source")
     end,
     core = "",
   }
