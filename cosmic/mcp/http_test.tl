@@ -14,6 +14,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -464,4 +465,36 @@ local function test_an_origin_that_is_no_origin_raises_when_the_handler_is_made(
     server():handler{ authorize = Server.anyone, origins = { "ok.example" } }
   end)
   assert(not ok and tostring(why):find("is not an http or https origin", 1, true) ~= nil, tostring(why))
+end
+
+--- A request past its `timeout_ns` fails with the transport's kind, "timeout", so a caller tells it from a refusal
+--- (which carries the server's `code`) without reading the words.
+local function test_a_request_past_its_time_fails_with_kind_timeout()
+  serving(function(_: HttpServer.Request): HttpServer.Reply
+    local _, _ = Clock.sleep(Clock.seconds(1))
+    return { status = 200, headers = {}, body = "" }
+  end, function(url: string)
+    local session = Client.http(url, { timeout_ns = Clock.ms(200) })
+    local none, why = session:tools()
+    assert(none == nil and why.kind == "timeout", tostring(why))
+    assert(why.code == nil, "no server refused it")
+    assert(tostring(why):find("^mcp: tools/list: ") ~= nil, tostring(why))
+  end)
+end
+
+--- A stdio server whose input pipe has closed: the write's failure keeps its kind and errno.
+local class ClosedPipe is Stream.Writer
+  function write(self, _data: string): (true) | (nil, Failure)
+    return nil, Failure.system(sys.EPIPE)
+  end
+  function close(self): (true) | (nil, Failure) return true end
+  function abort(self): (true) | (nil, Failure) return true end
+end
+
+local function test_a_closed_pipe_keeps_its_kind_and_errno()
+  local pipe: ClosedPipe = {}
+  local session = Client.stdio(Stream.from_string(""), pipe)
+  local none, why = session:tools()
+  assert(none == nil and why.kind == "system" and why.errno == sys.EPIPE, tostring(why))
+  assert(tostring(why):find("^mcp: writing to the server: ") ~= nil, tostring(why))
 end
