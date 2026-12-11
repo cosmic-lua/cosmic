@@ -81,7 +81,7 @@ end
 local function run_capturing(mode: string, records_path: string,
                              build_directory: string, extra?: {string}): integer, string
   local path = build_directory .. ".stderr"
-  local fd = assert(Fs.open_write(path))
+  local fd = assert(Fs.open_write(path)):release()
   local real = Fs.stderr
   Fs.stderr = fd -- checked: field_fixed
   local ok, code = pcall(run, mode, records_path, build_directory, extra)

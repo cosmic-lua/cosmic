@@ -19,7 +19,7 @@ Test.policy{
 
 --- Runs every test of `root` (`--all`, so none stands), which must pass, and returns what it printed.
 local function run_all(root: string, output: string, env: {string:string}): string
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test", "--all" }, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
   })

@@ -622,9 +622,10 @@ end
 --- `skip`. A file it cannot open gives [`Fs.open_read`]'s Failure, its
 --- errno and path kept.
 function Stream.open(path: string): (Stream.Reader) | (nil, Failure)
-  local fd, trouble = Fs.open_read(path)
-  if fd == nil then return nil, trouble end
-  return make_fd_reader(fd, true, {})
+  local file, trouble = Fs.open_read(path)
+  if file == nil then return nil, trouble end
+  -- The Reader owns the descriptor from here, and closes it.
+  return make_fd_reader(file:release(), true, {})
 end
 
 -- One step of the codec: its next batch of output (possibly ""), or

@@ -84,13 +84,13 @@ local replacements: {string:string} = {
   ["io.read"] = "use Fs.take(Fs.stdin, count) for standard input, or " ..
     "Fs.read(path) for a whole file (" .. fs .. ")",
   ["io.open"] = "use Fs.read(path) or Fs.write(path, data) for a whole file, " ..
-    "or Fs.open_read(path) or Fs.open_write(path) for a descriptor (" .. fs ..
+    "or Fs.open_read(path) or Fs.open_write(path) for an Fs.File (" .. fs ..
     "); Stream.open(path) and Stream.create(path) work in chunks (" .. stream .. ")",
   ["io.lines"] = "use Fs.read(path) and String.lines(text), which keeps blank lines (" .. fs .. "; " ..
     string_ .. "), or Stream.open(path) to read in chunks (" .. stream .. ")",
-  ["io.close"] = "use Fs.close(fd) (" .. fs .. ")",
-  ["io.output"] = "use Fs.put(Fs.stdout, text), or Fs.put(fd, text) for a " ..
-    "descriptor from Fs.open_write(path) (" .. fs .. ")",
+  ["io.close"] = "use f:close() on an Fs.File, or hold it in a <close> variable (" .. fs .. ")",
+  ["io.output"] = "use Fs.put(Fs.stdout, text), or Fs.put(f.fd, text) for a " ..
+    "file from Fs.open_write(path) (" .. fs .. ")",
   ["io.input"] = "use Fs.take(Fs.stdin, count), or Fs.read(path) for a " ..
     "whole file (" .. fs .. ")",
   ["io.flush"] = "Fs.put writes straight to its descriptor, so there is " ..
@@ -99,10 +99,9 @@ local replacements: {string:string} = {
     "Fs.open_write(dir .. \"/name\") (" .. fs .. ")",
   ["io.popen"] = "use Child.run(argv, { timeout_ns = limit, stdout = \"capture\" }); argv is a " ..
     "list, run without a shell or a PATH search (" .. child .. ")",
-  ["io.type"] = "a descriptor is a plain integer, and nothing tells an open one " ..
-    "from a closed one or from any other integer: the number Fs.close frees " ..
-    "may name the next file opened, so keep track of what was closed (" ..
-    fs .. ")",
+  ["io.type"] = "an Fs.File's fd is -1 once it is closed; a bare descriptor is a " ..
+    "plain integer, and the number Fs.close frees may name the next file " ..
+    "opened, so keep track of what was closed (" .. fs .. ")",
   ["os.getenv"] = "use Env.get(name) (" .. env .. ")",
   ["os.exit"] = "use Proc.exit(status) (" .. proc .. ")",
   ["os.time"] = "use Clock.now_ns(), the wall clock in nanoseconds since " ..

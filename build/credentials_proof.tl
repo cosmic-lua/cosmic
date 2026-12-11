@@ -62,7 +62,7 @@ function Proof.main(argv: {string}): integer
     print("credentials: PASS (" .. mode .. ")")
     return 0
   end
-  local grant = assert(Fs.open_read(secret))
+  local grant = assert(Fs.open_read(secret)):release()
   for _, dumpable in ipairs({ 0, 1 }) do
     assert(assert(sys.dumpable(dumpable)) == dumpable)
     for _, binary in ipairs({ helper, directory .. "/setuid-probe" }) do

@@ -183,7 +183,7 @@ print(tostring(held) .. " " .. trouble)
 --- A process asking for the lock by `hold` as `role`, with the lock of
 --- `root` handed to it, its stdout and stderr to `output`.
 local function start_handed(root: string, role: string, output: string): Child.Handle
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env.COSMIC_REBUILD_LOCK_HANDED = support.build_dir(root) .. "/./rebuild.lock" -- checked: map_field
   local started = Test.cosmic({ "-e", holding:format(root, role) },

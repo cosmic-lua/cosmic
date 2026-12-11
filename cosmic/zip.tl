@@ -808,8 +808,10 @@ end
 --- A reader over the zip file at `path`, walked with positional reads
 --- rather than loaded whole into memory.
 function Zip.open(path: string): (Zip.Reader) | (nil, Failure)
-  local fd, trouble = Fs.open_read(path)
-  if fd == nil then return nil, trouble end
+  local file, trouble = Fs.open_read(path)
+  if file == nil then return nil, trouble end
+  -- The reader owns the descriptor from here, and closes it.
+  local fd = file:release()
   -- The length of the file `fd` opened, so it is the same file every
   -- read goes to.
   local st, _, serrno = sys.fstat(fd)

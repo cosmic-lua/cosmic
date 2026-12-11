@@ -540,7 +540,7 @@ local function test_snapshot_names_a_same_size_rewrite_with_preserved_mtime(tmp:
   local ok, trouble = pcall(function()
     local was = assert(Fs.stat(path))
     local before = assert(Zig.snapshot(root))
-    local fd = assert(Fs.open_write(path))
+    local fd = assert(Fs.open_write(path)):release()
     assert(Fs.put(fd, "next"))
     assert(Fs.close(fd))
     assert(Fs.set_mtime(path, 0, 0))

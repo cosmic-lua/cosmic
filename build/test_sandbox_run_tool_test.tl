@@ -60,7 +60,7 @@ end
 --- Runs `cosmic test` on `root`, with no `--all`, returning what it
 --- printed and whether it passed.
 local function run_again(root: string, output: string, env: {string:string}): string, boolean
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test" }, {
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
   })
@@ -319,7 +319,7 @@ local function test_second(tmp: string) hold(tmp) end
     return count
   end
   local output = tmp .. "/interrupted.out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local interrupted = Test.cosmic(
     { "test", "--jobs", "2", "--timeout", "60", "suite/held_test.tl" },
     { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd, process_group = true })

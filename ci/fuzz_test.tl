@@ -3,6 +3,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local DriverFixture = require("ci.driver_fixture")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Fuzz = require("ci.fuzz")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
@@ -253,7 +254,7 @@ local function test_execute_runs_the_checked_core_on_every_property(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "3")
   assert(Fs.mkdirs(temp))
-  local log_fd = assert(Fs.open_write(tmp .. "/log"))
+  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local summary: mut {string} = {}
   local status = Fuzz.execute({ root = root, temp = temp,
     env = { FUZZ_SEED = "9", FUZZ_ITERS = "5", PATH = "/usr/bin:/bin" },
@@ -278,7 +279,7 @@ local function test_execute_leaves_the_seconds_a_job_names_alone(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "0")
   assert(Fs.mkdirs(temp))
-  local log_fd = assert(Fs.open_write(tmp .. "/log"))
+  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local status = Fuzz.execute({ root = root, temp = temp, env = { FUZZ_SECONDS = "7" }, log = log_fd,
     summarize = function(_text: string) end })
   assert(Fs.close(log_fd))
@@ -290,7 +291,7 @@ local function test_execute_passes_and_says_so_briefly(tmp: string)
   local root, temp = tmp .. "/checkout", tmp .. "/runner-temp"
   fake_checkout(root, "0")
   assert(Fs.mkdirs(temp))
-  local log_fd = assert(Fs.open_write(tmp .. "/log"))
+  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local summary: mut {string} = {}
   local status = Fuzz.execute({ root = root, temp = temp, env = {},
     log = log_fd,
@@ -308,7 +309,7 @@ local function test_execute_lists_the_tests_that_ran_long_whatever_the_status(tm
       "echo 'test: FAIL b'",
       "exit " .. exit })
     assert(Fs.mkdirs(temp))
-    local log_fd = assert(Fs.open_write(tmp .. "/log" .. exit))
+    local log_fd = assert(Descriptor.open_write(tmp .. "/log" .. exit))
     local summary: mut {string} = {}
     local status = Fuzz.execute({ root = root, temp = temp, env = {}, log = log_fd,
       summarize = function(text: string) summary[#summary + 1] = text end })
@@ -325,7 +326,7 @@ local function test_execute_reports_a_core_that_cannot_start(tmp: string)
   write(root .. "/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n")
   write(root .. "/AGENTS.md", "fixture\n")
   assert(Fs.mkdirs(temp))
-  local log_fd = assert(Fs.open_write(tmp .. "/log"))
+  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local status = Fuzz.execute({ root = root, temp = temp, env = {},
     log = log_fd, summarize = function(_text: string) end })
   assert(Fs.close(log_fd))
@@ -338,7 +339,7 @@ local function test_execute_reports_a_core_it_cannot_execute(tmp: string)
   fake_checkout(root, "0")
   assert(Fs.chmod(root .. "/o/sanitized/bin/cosmic", 0x1a4))
   assert(Fs.mkdirs(temp))
-  local log_fd = assert(Fs.open_write(tmp .. "/log"))
+  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local status = Fuzz.execute({ root = root, temp = temp, env = {},
     log = log_fd, summarize = function(_text: string) end })
   assert(Fs.close(log_fd))
@@ -406,7 +407,7 @@ local function start_fuzz(tmp: string, body: {string},
   assert(Fs.mkdirs(temp))
   local env = Maps.with(Maps.with(Env.all(), { GITHUB_WORKSPACE = root, RUNNER_TEMP = temp,
     GITHUB_STEP_SUMMARY = tmp .. "/summary.md" }), extra or {})
-  local log_fd = assert(Fs.open_write(tmp .. "/log"))
+  local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local handle, trouble = Child.start({ driver, "fuzz" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = log_fd, stderr = "null" })
   assert(Fs.close(log_fd))
@@ -577,7 +578,7 @@ local function test_a_failed_drain_preserves_the_status_it_observed(tmp: string)
     })
     return fake, ""
   end
-  local log = assert(Fs.open_write(tmp .. "/log"))
+  local log = assert(Descriptor.open_write(tmp .. "/log"))
   local ok, why = pcall(Fuzz.execute, { root = root, temp = temp, env = {}, log = log,
     summarize = function(_text: string) end })
   seams.child_start = original

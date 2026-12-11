@@ -45,7 +45,7 @@ end
 --- order of the tests is the order they start in.
 local function invoke(root: string, output: string, words: {string},
                       jobs?: string): Child.Result
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.TMPDIR = Fs.dirname(output) -- checked: map_field

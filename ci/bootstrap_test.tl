@@ -4,6 +4,7 @@ local DriverFixture = require("ci.driver_fixture")
 local Env = require("cosmic.env")
 local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local Maps = require("ci.maps")
 local Proc = require("cosmic.proc")
@@ -59,7 +60,7 @@ local trivial_timeout = tostring(Clock.seconds(10))
 
 local function call(argv: {string}, cwd: string, output: string,
                     extra?: {string:string}, timeout?: integer): Child.Result
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Descriptor.open_write(output))
   local result, trouble = Child.run(argv, {
     cwd = cwd, env = environment(extra), stdout = fd, stderr = fd,
     process_group = true, timeout_ns = timeout or child_timeout,
@@ -693,7 +694,7 @@ local function test_driver_records_success_failures_timeout_and_interruption(tmp
   local ready = tmp .. "/ready"
   local command = { runner, driver, "run", "interrupted", tostring(Clock.seconds(30)), "--", "/bin/sh", "-c",
     "printf ready > \"$1\"; sleep 30", "sh", ready }
-  local fd = assert(Fs.open_write(tmp .. "/interrupted.out"))
+  local fd = assert(Descriptor.open_write(tmp .. "/interrupted.out"))
   local child = assert(Child.start(command, { timeout_ns = Child.FOREVER, cwd = project, env = environment(ctx_env),
     stdout = fd, stderr = fd, process_group = true }))
   assert(Fixture.appears(ready, driver_timeout // 2), "interrupted operation never started")

@@ -42,7 +42,7 @@ end
 
 local function output(dir: string, name: string): integer, string
   local path = dir .. "/" .. name
-  return assert(Fs.open_write(path)), path
+  return assert(Fs.open_write(path)):release(), path
 end
 
 --- Chunk prefixes: cosmic.fs as `Fs`, cosmic.sys as `sys`.
@@ -92,7 +92,7 @@ local function test_large_redirect_does_not_depend_on_pipe_capacity(tmp: string)
 end
 
 local function test_redirect_source_descriptor_does_not_leak(tmp: string)
-  local fd = assert(Fs.open_write(tmp .. "/out"))
+  local fd = assert(Fs.open_write(tmp .. "/out")):release()
   local r = assert(Child.run(lua(SYS ..
       'local source = assert(math.tointeger(tonumber(sys.getenv("SOURCE")))) ' ..
       'if sys.fstat(source) == nil then return 0 end return 1',

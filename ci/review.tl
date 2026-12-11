@@ -31,6 +31,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
@@ -273,7 +274,7 @@ local function live(guard: Signal.Guard): Review.Host
     start = function(argv: {string}, env: {string:string}, cwd: string, log: string): Started?, string
       local whole, missing = found(argv)
       if whole == nil then return nil, missing end
-      local fd, unopened = Fs.open_write(log, 0x180)
+      local fd, unopened = Descriptor.open_write(log, 0x180)
       if fd == nil then return nil, tostring(unopened) end
       local handle, trouble = Child.start(whole, { env = env, cwd = cwd, timeout_ns = AGENT_NS, stderr = fd })
       local _, _ = Fs.close(fd)

@@ -631,7 +631,7 @@ local function test_a_write_whose_stream_closes_meanwhile_writes_nothing_else(tm
     end)
     assert(Clock.sleep(Clock.ms(50)))
     assert(stream:close())
-    local fd = assert(Fs.open_write(victim))
+    local fd = assert(Fs.open_write(victim)):release()
     assert(writer:join(Clock.seconds(5)))
     assert(Fs.close(fd))
   end)

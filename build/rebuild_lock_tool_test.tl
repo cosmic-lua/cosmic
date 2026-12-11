@@ -47,7 +47,7 @@ end
 --- the run's, not its workers', and a sandbox nested in this test's own
 --- is one a host may refuse, so the run means the same everywhere.
 local function start_test(root: string, output: string): Child.Handle
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.COSMIC_VERDICT_CACHE = "0" -- checked: map_field
@@ -165,7 +165,7 @@ local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string
       -- Each run's stderr goes to a file, where its "waiting for it" shows once it has found the lock held.
       local file = tmp .. "/run" .. tostring(i) .. ".err"
       errors[#errors + 1] = file
-      local fd = assert(Fs.open_write(file))
+      local fd = assert(Fs.open_write(file)):release()
       local started = Test.cosmic({ "-e", script }, { timeout_ns = Clock.seconds(30), cwd = tmp,
         env = Test.environment(), stdout = "capture", stderr = fd })
       local child = assert(Child.start(started.argv, started.options))
@@ -244,7 +244,7 @@ local function test_a_write_of_the_projection_waits_for_the_lock(tmp: string)
   assert(Fs.write(root .. "/hello.tl", 'print("hello")\n'))
   assert(rebuild_lock.take(root, 0, "test") == "held")
   local output = tmp .. "/run.out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "hello.tl" }, { timeout_ns = Child.FOREVER,
     cwd = root, env = tree_run_environment(), stdout = fd, stderr = fd,
     process_group = true,
@@ -302,7 +302,7 @@ local function test_a_build_commits_its_row_before_it_waits_to_publish(tmp: stri
   local working = build_paths.resolve(root).working
   assert(rebuild_lock.take(root, 0, "test") == "held")
   local output = tmp .. "/run.out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "hello.tl" }, { timeout_ns = Child.FOREVER,
     cwd = root, env = tree_run_environment(), stdout = fd, stderr = fd,
     process_group = true,
@@ -342,7 +342,7 @@ local function test_a_waiting_projection_keeps_its_compiled_snapshot(tmp: string
     assert(Fs.write(root .. "/main.tl", original))
     assert(rebuild_lock.take(root, 0, "test") == "held")
     local output = root .. "/a.out"
-    local fd = assert(Fs.open_write(output))
+    local fd = assert(Fs.open_write(output)):release()
     local started = Test.cosmic({ "main.tl" }, { timeout_ns = Child.FOREVER,
       cwd = root, env = tree_run_environment(), stdout = fd, stderr = fd,
       process_group = true,

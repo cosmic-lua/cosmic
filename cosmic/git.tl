@@ -2140,11 +2140,14 @@ local class Repository is Git.Repo
     local stop, strouble = pack_entry_end(p, offset)
     if stop == nil then return nil, strouble end
     if stop <= offset then return refuse("pack entry has no end", p.path) end
-    local fd, otrouble = Fs.open_read(p.path)
-    if fd == nil then return nil, otrouble end
-    local raw, rtrouble = pread_all(fd, stop - offset, offset, p.path)
-    local _, _ = Fs.close(fd)
-    if raw == nil then return nil, rtrouble end
+    local opened, otrouble = Fs.open_read(p.path)
+    if opened == nil then return nil, otrouble end
+    local raw, rtrouble: string?, Failure?
+    do
+      local file <close> = opened
+      raw, rtrouble = pread_all(file.fd, stop - offset, offset, p.path)
+    end
+    if raw == nil then return nil, rtrouble! end
     local c = raw:byte(1)!
     local kind_number = (c >> 4) & 7
     local size = c & 0x0F
@@ -2246,8 +2249,10 @@ local class Repository is Git.Repo
       if p == nil or offset == nil then
         return refuse("object " .. current .. " is not in the store")
       end
-      local fd, otrouble = Fs.open_read(p.path)
-      if fd == nil then return nil, otrouble end
+      local opened, otrouble = Fs.open_read(p.path)
+      if opened == nil then return nil, otrouble end
+      local file <close> = opened
+      local fd = file.fd
       -- Follows offset bases within the pack: the oid of a REF_DELTA's
       -- base, or false at a whole object.
       local function walk(pack: Pack, at_offset: integer): (string | false) | (nil, Failure)
@@ -2284,7 +2289,7 @@ local class Repository is Git.Repo
         end
       end
       local next_oid, wtrouble = walk(p, offset)
-      local _, _ = Fs.close(fd)
+      local _, _ = file:close()
       if next_oid == nil then return nil, wtrouble end
       if next_oid == false then return done(depth) end
       current = next_oid

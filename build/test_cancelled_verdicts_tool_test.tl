@@ -59,7 +59,7 @@ local function test_d_unstarted() assert(true) end
   env["COSMIC_VERDICT_CACHE"] = cache
   local function run(name: string, words: {string}, passes: boolean): string
     local output = tmp .. "/" .. name .. ".out"
-    local fd = assert(Fs.open_write(output))
+    local fd = assert(Fs.open_write(output)):release()
     local args: mut {string} = { "test", "--jobs", "1" }
     for _, word in ipairs(words) do
       args[#args + 1] = word
@@ -84,7 +84,7 @@ local function test_d_unstarted() assert(true) end
   local shared_others = snapshot(cache, "SELECT * FROM " .. declared .. " WHERE key <> '" .. key .. "' ORDER BY key")
   assert(Fs.set_mtime(flag, 1600000000))
   local output = tmp .. "/cancelled.out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local start = Test.cosmic({ "test", "--all", "--jobs", "1" },
     { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
   local handle <close> = assert(Child.start(start.argv, start.options))

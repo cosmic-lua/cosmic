@@ -4,6 +4,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local sys = require("cosmic.sys")
 local Fixture = require("ci.fixture")
 local StackSample = require("ci.stack_sample")
@@ -59,15 +60,15 @@ function Process.start(label: string, argv: {string}, cwd: string,
                        input?: string): Process.Running
   local out = diagnostics .. "/" .. label .. ".out"
   local err = diagnostics .. "/" .. label .. ".err"
-  local out_fd = assert(Fs.open_write(out))
-  local err_fd, err_trouble = Fs.open_write(err)
+  local out_fd = assert(Descriptor.open_write(out))
+  local err_fd, err_trouble = Descriptor.open_write(err)
   if err_fd == nil then
     local _, _ = Fs.close(out_fd)
     error(label .. ": " .. tostring(err_trouble))
   end
   local input_fd: integer? = nil
   if input then
-    local opened, input_trouble = Fs.open_read(input)
+    local opened, input_trouble = Descriptor.open_read(input)
     if opened == nil then
       local _, _ = Fs.close(out_fd)
       local _, _ = Fs.close(err_fd)

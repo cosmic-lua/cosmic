@@ -192,7 +192,7 @@ local function test_a_failed_pump_does_not_close_a_reused_descriptor()
       sys.poll = function(fds: {integer}, events: {integer}, ms: integer): {integer}?, string, integer -- checked: field_fixed
         if replacement ~= nil then return poll(fds, events, ms) end
         assert(reader:close())
-        replacement = assert(Fs.open_read("/dev/null"))
+        replacement = assert(Fs.open_read("/dev/null")):release()
         assert(replacement == fd, "the closed output's descriptor must be reused")
         return nil, "poll: output closed during the wait", sys.EBADF
       end

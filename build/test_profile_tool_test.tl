@@ -37,7 +37,7 @@ end
 --- Runs `cosmic <words>` in `root`, unsandboxed whatever this run's switch, and returns its exit code and what it
 --- said.
 local function invoke(root: string, output: string, words: {string}): (integer, string)
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_VERDICT_CACHE"] = "0"

@@ -141,7 +141,7 @@ end
 local function test_from_fd_does_not_close_the_descriptor(tmp: string)
   local path = tmp .. "/data"
   assert(Fs.write(path, "xyz"))
-  local fd = assert(Fs.open_read(path))
+  local fd = assert(Fs.open_read(path)):release()
   local r = Stream.from_fd(fd)
   assert(drain(r) == "xyz")
   -- the descriptor is still open: reading again from the start works
@@ -190,7 +190,7 @@ end
 
 local function test_to_fd_writes_without_closing(tmp: string)
   local path = tmp .. "/out"
-  local fd = assert(Fs.open_write(path))
+  local fd = assert(Fs.open_write(path)):release()
   local w = Stream.to_fd(fd)
   assert(w:write("hello "))
   assert(w:write("world"))
@@ -202,7 +202,7 @@ end
 --- A write after a close says the writer is closed, whichever writer it is,
 --- and a read of a closed reader says the reader is.
 local function test_a_closed_writer_and_a_closed_reader_say_which_they_are(tmp: string)
-  local fd = assert(Fs.open_write(tmp .. "/closed"))
+  local fd = assert(Fs.open_write(tmp .. "/closed")):release()
   local collected = Stream.collect()
   local codec: Fake = {
     pending = function(_self: Fake): boolean return false end,
@@ -439,7 +439,7 @@ end
 local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
   local path = tmp .. "/data"
   assert(Fs.write(path, "xyz"))
-  local fd = assert(Fs.open_read(path))
+  local fd = assert(Fs.open_read(path)):release()
   local codec: Fake = {
     pending = function(_self: Fake): boolean return false end,
     update = function(_self: Fake, chunk: string, _max_bytes?: integer): (string) | (nil, Failure)
@@ -536,7 +536,7 @@ local function test_writers_refuse_writes_after_close(tmp: string)
     local ok, _ = c:write("late")
     assert(not ok)
   end
-  local fd = assert(Fs.open_write(tmp .. "/g"))
+  local fd = assert(Fs.open_write(tmp .. "/g")):release()
   local f = Stream.to_fd(fd)
   assert(f:close())
   do

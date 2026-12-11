@@ -3,6 +3,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
 local Project = require("cosmic.project")
 local ArtifactRow = require("ci.artifact_row")
@@ -445,7 +446,7 @@ local record Taken
 end
 
 local function preview(path: string): string
-  local fd = assert(Fs.open_read(path))
+  local fd = assert(Descriptor.open_read(path))
   local taken: Taken = {}
   local called, raised = pcall(function()
     local text, trouble = Fs.take(fd, 8192)
@@ -496,7 +497,7 @@ function Fixture.call_with_descriptors(label: string, argv: {string},
   local done: Done = {}
   local called, raised = pcall(function()
     for number, path in pairs(paths) do
-      fds[number] = assert(Fs.open_read(path))
+      fds[number] = assert(Descriptor.open_read(path))
     end
     done.outcome = Fixture.call_with_environment(label, argv, directory, diagnostics,
       environment, nil, nil, fds)

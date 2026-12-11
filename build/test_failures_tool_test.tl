@@ -47,7 +47,7 @@ end
   env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
   local function run(name: string, passes: boolean)
     local output = tmp .. "/" .. name .. ".out"
-    local fd = assert(Fs.open_write(output))
+    local fd = assert(Fs.open_write(output)):release()
     local start = Test.cosmic({ "test", "--jobs", "1" },
       { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
     local result = assert(Child.run(start.argv, start.options))

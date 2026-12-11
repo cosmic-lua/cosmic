@@ -2,6 +2,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Runner = require("ci.runner")
 local Seams = require("ci.seams")
 local Sqlite = require("cosmic.sqlite")
@@ -61,7 +62,7 @@ local function test_runner_owns_input_and_retained_output(tmp: string)
   })
   assert(outcome.code == 0 and assert(Fs.read(tmp .. "/out")) == "input bytes")
   assert(assert(Fs.read(tmp .. "/err")) == "error-bytes")
-  local reopened = assert(Fs.open_write(tmp .. "/out"))
+  local reopened = assert(Descriptor.open_write(tmp .. "/out"))
   local closed, _ = Fs.close(reopened)
   assert(closed, "retained output descriptor remained open")
   local unopenable: Runner.Request = {
@@ -163,7 +164,7 @@ end
 
 local function test_execute_passes_more_descriptors(tmp: string)
   assert(Fs.write(tmp .. "/eight", "on eight"))
-  local fd = assert(Fs.open_read(tmp .. "/eight"))
+  local fd = assert(Descriptor.open_read(tmp .. "/eight"))
   local outcome = Runner.execute({
     argv = { "/bin/sh", "-c", "cat <&8" }, cwd = tmp,
     output = tmp .. "/out", fds = { [8] = fd }, timeout_ns = hang_guard,
@@ -334,7 +335,7 @@ local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_the
   assert(#rows == 2 and assert(rows[1]):text(1) == "quick" and assert(rows[1]):text(2) == "success" and
       assert(rows[2]):text(1) == "slow" and assert(rows[2]):text(2) == "exit" and assert(rows[2]):integer(3) == 5,
     "spawned commands were not recorded once each, as they ended")
-  local reopened = assert(Fs.open_write(tmp .. "/quick.out"))
+  local reopened = assert(Descriptor.open_write(tmp .. "/quick.out"))
   local closed, _ = Fs.close(reopened)
   assert(closed, "a spawned command's descriptor stayed open")
 end

@@ -8,6 +8,7 @@ local Clock = require("cosmic.clock")
 local Context = require("ci.context")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 local State = require("ci.state")
 local Signal = require("cosmic.signal")
@@ -151,7 +152,7 @@ end
 local type Next = function(): string
 local type Close = function()
 local function chunks(path: string): Next, Close
-  local fd = assert(Fs.open_read(path))
+  local fd = assert(Descriptor.open_read(path))
   return function(): string
     return (assert(Fs.take(fd, chunk)))
   end, function()
@@ -175,7 +176,7 @@ end
 --- file backwards from its end only as far as those lines begin, and
 --- then only each one's first `cut` bytes.
 function Fuzz.tail(path: string): {string}?
-  local opened, _ = Fs.open_read(path)
+  local opened, _ = Descriptor.open_read(path)
   if opened == nil then return nil end
   local fd: integer = opened
   local tailed: Tailed = { lines = {} }

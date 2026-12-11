@@ -19,7 +19,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- run its workers as a user of their own), so the run means the same
 --- everywhere.
 local function run(root: string, output: string): boolean, string
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   local started = Test.cosmic({ "test" }, {

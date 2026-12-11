@@ -13,7 +13,7 @@ local support = require("build.test_support_fixture")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local function invoke(root: string, output: string, selector: string): Child.Result
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   -- Unsandboxed, whatever this run's switch: what is chosen, and what
   -- a choice runs and reports, is the same either way, and a sandbox
   -- nested in this test's own is one a host may refuse (root nests one
@@ -34,7 +34,7 @@ end
 
 --- A run of `cosmic test` with `words` in `root`, as `invoke`'s.
 local function invoke_words(root: string, output: string, words: {string}): Child.Result
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["TMPDIR"] = Fs.dirname(output)
@@ -593,7 +593,7 @@ local function test_a_test_without_a_directory_fails_alone(tmp: string)
   -- Unsandboxed, as `invoke` runs one: the directory is made before a
   -- worker starts, sandboxed or not.
   environment["COSMIC_TEST_SANDBOX"] = "0"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test", "suite/selected_test.tl" }, {
     cwd = root, env = environment, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(30),
   })

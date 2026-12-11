@@ -180,7 +180,7 @@ return function(argv: {string}): integer
 end
 ]]))
 local output = dir .. "/child-output"
-local fd = assert(Fs.open_write(output))
+local file <close> = assert(Fs.open_write(output))
 -- This very cosmic, started past its launcher as `cosmic test` starts
 -- a worker: the core it runs on, with what the launcher would hand it.
 -- `{ Proc.executable(), ... }` starts it through the launcher instead,
@@ -192,8 +192,8 @@ argv[#argv + 1] = "cosmic"
 local env = Env.all()
 for name, value in pairs(relaunch.env) do env[name] = value end
 local result, trouble = Child.run(argv,
-  { env = env, fds = relaunch.fds, stdout = fd, timeout_ns = Clock.seconds(5) })
-assert(Fs.close(fd))
+  { env = env, fds = relaunch.fds, stdout = file.fd, timeout_ns = Clock.seconds(5) })
+assert(file:close())
 if result == nil then error(tostring(trouble)) end
 local finished = assert(result)
 assert(finished.ok and finished.code == 0)

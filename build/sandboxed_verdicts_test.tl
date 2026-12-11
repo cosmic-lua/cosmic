@@ -117,7 +117,7 @@ end
 --- nothing ([`skip_if_unsandboxed`]).
 local function run(root: string, output: string, env: {string:string}, words?: {string},
                    unchecked?: boolean): string
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local args: mut {string} = { "test" }
   for _, word in ipairs(words or {}) do
     args[#args + 1] = word
@@ -384,7 +384,7 @@ local function tool_project(tmp: string): function(string), function(string): st
   local step = 0
   local function ran(wanted: string, unchecked?: boolean): string
     step = step + 1
-    local fd = assert(Fs.open_write(tmp .. "/" .. tostring(step) .. ".out"))
+    local fd = assert(Fs.open_write(tmp .. "/" .. tostring(step) .. ".out")):release()
     local result, trouble = Child.run({ tool, "test" }, {
       cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
     })
@@ -418,7 +418,7 @@ local function test_a_host_program_drops_its_own_file_at_boot(tmp: string)
   assert(Fs.mkdirs(tmp .. "/host"))
   rebuilt(tmp, program, "SELECT 1")
   local said = tmp .. "/layers.out"
-  local fd = assert(Fs.open_write(said))
+  local fd = assert(Fs.open_write(said)):release()
   local result, trouble = Child.run({ program, "-e", [[
 local Child = require("cosmic.child")
 local Proc = require("cosmic.proc")
@@ -495,7 +495,7 @@ end
 --- `then_do` is given that directory, to move the test's input or stop it. What the run said, and whether it passed.
 local function run_then(tmp: string, root: string, env: {string:string}, out: string, words: {string},
                         then_do: function(string)): string, boolean
-  local fd = assert(Fs.open_write(out))
+  local fd = assert(Fs.open_write(out)):release()
   local args: mut {string} = { "test" }
   for _, word in ipairs(words) do
     args[#args + 1] = word

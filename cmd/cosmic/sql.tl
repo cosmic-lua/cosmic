@@ -725,9 +725,9 @@ local function read_inputs(parsed: Flags.Parsed): {sql.Input}?, string
         -- A file that cannot be read (missing, or not readable) keeps no
         -- format: its read fails first and names why, as a missing
         -- `.json`'s does, rather than its extension.
-        local fd, _ = Fs.open_read(input_path)
-        if fd ~= nil then
-          local _, _ = Fs.close(fd)
+        local readable, _ = Fs.open_read(input_path)
+        if readable ~= nil then
+          local _, _ = readable:close()
           -- A name that says database, on a file that is not one.
           local extension = (input_path:match("%.([^./]+)$") or ""):lower()
           local not_one = if DATABASE_EXTENSIONS[extension] == true then
@@ -832,10 +832,10 @@ local SQLITE_HEADER <const> = "SQLite format 3\0"
 local function is_database(path: string): boolean
   local st, _ = Fs.stat(path)
   if st == nil or st.kind ~= "file" or st.size < #SQLITE_HEADER then return false end
-  local fd, _ = Fs.open_read(path)
-  if fd == nil then return false end
-  local head, _ = Fs.take(fd, #SQLITE_HEADER)
-  local _, _ = Fs.close(fd)
+  local opened, _ = Fs.open_read(path)
+  if opened == nil then return false end
+  local file <close> = opened
+  local head, _ = Fs.take(file.fd, #SQLITE_HEADER)
   return head == SQLITE_HEADER
 end
 

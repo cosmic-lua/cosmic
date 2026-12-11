@@ -54,7 +54,7 @@ end
 --- printed and whether it passed.
 local function run(root: string, output: string, env: {string:string},
                    words: {string}): string, boolean
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local argv: mut {string} = { "test" }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word

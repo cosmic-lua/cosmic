@@ -1,6 +1,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 local StackSample = require("ci.stack_sample")
 local State = require("ci.state")
@@ -74,11 +75,11 @@ local function prepare(request: Runner.Request): Child.Options, {integer}
   local fds_opened: Opened = {}
   local opened, open_failure = pcall(function(): boolean
     local input = request.input
-    if input then fds_opened.input = assert(Fs.open_read(input)) end
+    if input then fds_opened.input = assert(Descriptor.open_read(input)) end
     local output = request.output
-    if output then fds_opened.output = assert(Fs.open_write(output)) end
+    if output then fds_opened.output = assert(Descriptor.open_write(output)) end
     local request_error = request.error
-    if request_error then fds_opened.error = assert(Fs.open_write(request_error)) end
+    if request_error then fds_opened.error = assert(Descriptor.open_write(request_error)) end
     return true
   end)
   local input_fd, output_fd, error_fd = fds_opened.input, fds_opened.output, fds_opened.error

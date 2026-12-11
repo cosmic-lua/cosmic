@@ -95,7 +95,7 @@ end
 --- run), returning what it printed; it must pass unless `fails`.
 local function build(root: string, env: {string:string}, fails?: boolean): string
   local output = root .. ".out"
-  local fd = assert(Fs.open_write(output))
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic({ "test" }, {
     cwd = root, env = env, stdout = fd, stderr = fd,
     process_group = true, timeout_ns = Clock.seconds(60),
@@ -331,7 +331,7 @@ local function test_two_builds_writing_at_once_keep_both(tmp: string)
   local handles: mut {Child.Handle} = {}
   local outputs: mut {integer} = {}
   for index, name in ipairs({ "one", "two" }) do
-    local fd = assert(Fs.open_write(tmp .. "/" .. name .. ".out"))
+    local fd = assert(Fs.open_write(tmp .. "/" .. name .. ".out")):release()
     outputs[index] = fd
     local started = Test.cosmic({ "test" }, { timeout_ns = Child.FOREVER,
       cwd = tmp .. "/" .. name, env = env, stdout = fd, stderr = fd, process_group = true,
