@@ -47,6 +47,7 @@ local schema = require("build.schema")
 local tree = require("build.tree")
 local work = require("build.work")
 local writer = require("build.writer")
+local symbols = require("cosmic.internal.symbols")
 
 local bind = require("build.bind")
 -- Declares what text this module reads ([`build.code_walk`]'s `markers`): all.
@@ -431,13 +432,12 @@ end
 --- link to a symbol whose two ends are documented, so where a module the
 --- program keeps to itself, or does not carry, calls a function is not told; and the names a
 --- documented module binds its requires to, which say what a type it aliases
---- is.
---
--- TODO: carry the rows of a type a public module aliases from a module
--- the project keeps to itself, as [`build.writer`]'s
--- `carried_internal_types` does for `cosmic.internal.*`, so that the
--- alias lists its members in the program's `docs` ([`Flags.dispatch`]);
--- nothing blocks it.
+--- is. And the rows of a type a documented module aliases from a module
+--- the project keeps to itself, and of its members
+--- ([`symbols.reached_by_alias`]), as [`build.writer`] carries those of
+--- `cosmic.internal.*`: the alias's page in the program's `docs`
+--- ([`Flags.dispatch`]) lists them, though no query finds them on their
+--- own ([`symbols.shown_docs`]).
 local function copy_documentation(out: Sqlite.Handle, readable: Readable): boolean, string
   local public: Sqlite.Value = { texts = readable.public }
   local guides: Sqlite.Value = { texts = readable.guides }
@@ -451,6 +451,18 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
       "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, line FROM project.docs d " ..
       "WHERE d.module IN carray(?1) OR (d.symbol = '' AND d.module IN carray(?2)) ORDER BY id",
     { public, guides })
+  if not ok then
+    return false, tostring(trouble)
+  end
+  ok, trouble = out:run(
+    "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, text, file, line) " ..
+      "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, line FROM project.docs d " ..
+      "WHERE d.id IN (SELECT d.id FROM project.docs d JOIN (SELECT b.requires, b.name, p.signature " ..
+      "FROM project.docs p JOIN project.bound b ON b.path = p.module WHERE p.module IN carray(?1) AND " ..
+      symbols.alias_signature("p.signature") .. ") a ON a.requires = d.module " ..
+      "WHERE d.module NOT IN carray(?1) AND d.symbol <> '' AND " .. symbols.reached_by_alias("d", "a") .. ") " ..
+      "ORDER BY id",
+    { public })
   if not ok then
     return false, tostring(trouble)
   end

@@ -1833,6 +1833,87 @@ local function test_a_built_program_answers_help_and_docs_from_the_documentation
   end
 end
 
+--- A type a public module aliases from a module the project keeps to
+--- itself is carried with its members, and the rest of that module is not:
+--- the alias's page lists them, built or run from its source, though no
+--- query finds them on their own.
+local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names(tmp: string)
+  write_till(tmp)
+  assert(Fs.write(tmp .. "/cmd/till/main.tl", 'local _shop = require("shop")\n' .. till_main))
+  assert(Fs.mkdirs(tmp .. "/shop"))
+  assert(Fs.write(tmp .. "/shop/items.tl", table.concat({
+    "--- Items, which only the shop reads, sequestered.",
+    "local record items",
+    "  --- An item on a shelf.",
+    "  record Item",
+    "    --- Its label, as the shelf shows it.",
+    "    label: string",
+    "  end",
+    "  --- A shelf, which no alias names.",
+    "  record Shelf",
+    "    --- Its width.",
+    "    width: integer",
+    "  end",
+    "end",
+    "",
+    "--- The first shelf.",
+    "function items.shelf(): items.Shelf",
+    "  return { width = 1 }",
+    "end",
+    "",
+    "return items",
+    "",
+  }, "\n")))
+  assert(Fs.write(tmp .. "/shop/init.tl", table.concat({
+    "--- The shop, a closed directory's entry.",
+    'local items = require("shop.items")',
+    "local record shop",
+    "  --- An item the shop sells.",
+    "  type Item = items.Item",
+    "end",
+    "",
+    "--- The first item.",
+    "function shop.first(): shop.Item",
+    '  return { label = "tea" .. tostring(items.shelf().width) }',
+    "end",
+    "",
+    "return shop",
+    "",
+  }, "\n")))
+  local names, trouble = embed.tree(tmp, true)
+  assert(names ~= nil, trouble)
+  local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.till.main"))
+  local path = tmp .. "/carried.db"
+  assert(Fs.write(path, database))
+  local out: mut {string} = {}
+  for _, row in ipairs(rows_of(path, "SELECT module || ' ' || symbol FROM docs WHERE module = 'shop.items' ORDER BY id")) do
+    out[#out + 1] = row:text(1)
+  end
+  local rows = table.concat(out, ", ")
+  assert(rows == "shop.items Item, shop.items Item.label", "the aliased type and its member alone: " .. rows)
+  -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own.
+  local function answer(words: {string}, sourced: boolean): integer, string, string
+    if not sourced then
+      local r = till(tmp, words)
+      return r.code or -1, r.stdout or "", r.stderr or ""
+    end
+    local argv: mut {string} = { "cmd/till/main.tl" }
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+    local r = verbs_fixture.run(tmp, argv)
+    return r.code, r.stdout, r.stderr
+  end
+  for _, sourced in ipairs({ false, true }) do
+    local code, stdout, stderr = answer({ "docs", "shop.Item" }, sourced)
+    assert(code == 0 and stdout:find("as the shelf shows it", 1, true) ~= nil, stdout .. stderr)
+    for _, query in ipairs({ "Item.label", "sequestered", "shelf" }) do
+      local missed, said, _ = answer({ "docs", query }, sourced)
+      assert(missed == 2, query .. ": " .. said)
+    end
+  end
+end
+
 --- Run from its source by the tool, the program serves from the project's own build and from none of the
 --- tool's documentation, which the same store holds: a command's help ends with its page, and the tool's guides
 --- and the standard library are not the program's to show.
