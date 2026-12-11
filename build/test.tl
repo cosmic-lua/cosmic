@@ -1961,8 +1961,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       message = message .. "\n  its directory is kept: " .. scratch .. "/real"
     elseif job.own_scratch == true then
       message = message .. "\n  its directory was a tmpfs of its worker's own, gone with it " ..
-        "(" .. test_sandbox.switch .. "=0 keeps one on the host; a fuzz failure's \"kept\" path " ..
-        "above is in it too: rerun with the FUZZ_CASE it names)"
+        "(" .. test_sandbox.switch .. "=0 keeps one on the host)"
     end
     local failure = id .. ": " .. message
     rec.failures[#rec.failures + 1] = failure

@@ -143,6 +143,10 @@ local SHRINK_TRIES <const> = 2000
 --- file it is kept in holds all of it.
 local SHOWN_BYTES <const> = 512
 
+--- The most bytes of a failing input a report shows where its kept copy goes when the test ends: there the report
+--- is all that is left of it.
+local WHOLE_BYTES <const> = 4096
+
 --- Where a property's corpus is, by default: one directory per
 --- property, named for it, under this one at the tree's root.
 local CORPUS_ROOT <const> = "testdata/fuzz"
@@ -176,10 +180,6 @@ local record Fuzz
     --- True when the property holds for `input`, or false and what
     --- failed. A raise fails it the same way.
     check: function(input: string): boolean, string
-    -- TODO: say, for a worker whose directory is a tmpfs of its own
-    -- (build/test_sandbox.tl's `own_scratch`), that the kept input went with
-    -- it, and keep it in the report instead (FUZZ_CASE names the case): the
-    -- "kept at" paths below are gone once such a worker ends.
     --- The directory the input under test is kept in: a test's own
     --- temporary directory. Nothing is kept without one.
     dir?: string
@@ -514,10 +514,11 @@ local function corpus_name(input: string): string
   return Hash.hex_sha256(input):sub(1, 16) .. ".input"
 end
 
---- The input in hex, as a report shows it: at most SHOWN_BYTES of it.
-local function shown(input: string): string
-  local hex = Codec.hex(input:sub(1, SHOWN_BYTES))
-  if #input > SHOWN_BYTES then hex = hex .. "..." end
+--- The input in hex, as a report shows it: at most `most` bytes of it, SHOWN_BYTES by default.
+local function shown(input: string, most?: integer): string
+  local cap = most or SHOWN_BYTES
+  local hex = Codec.hex(input:sub(1, cap))
+  if #input > cap then hex = hex .. "..." end
   return hex
 end
 
@@ -703,10 +704,36 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   local asked = iters
   local kept: string?
   local dir = p.dir or given_dir
+  -- A directory under `FUZZ_DIR_GOES` goes when the test ends: the test worker names its own tmpfs there.
+  local gone = Env.read("FUZZ_DIR_GOES") or ""
+  local goes = dir ~= nil and gone ~= "" and (dir == gone or dir:sub(1, #gone + 1) == gone .. "/")
   if dir ~= nil then
     kept = dir .. "/" .. slug(p.name) .. ".input"
-    print(("fuzz %s: seed=%d iters=%d; the input under test is kept at %s"):
-        format(p.name, seed, iters, kept))
+    print(("fuzz %s: seed=%d iters=%d; the input under test is kept at %s%s"):
+        format(p.name, seed, iters, kept, if goes then ", which goes when the test ends" else "" end))
+  end
+  -- Where the kept input is, for a report: nowhere once a directory that goes with its test is gone, where the
+  -- report shows up to WHOLE_BYTES of it instead.
+  local shown_most: integer? = if goes then WHOLE_BYTES else nil end
+  local function where_kept(): string
+    if kept == nil then return "not kept: the property names no dir" end
+    if goes then
+      return "kept at " .. kept .. ", which went when the test ended: the report holds the input, or FUZZ_CASE " ..
+        "draws it again"
+    end
+    return "kept at " .. kept
+  end
+  --- How to keep `input`, which fails, as a regression case named `keep`.
+  local function keep_hint(input: string, keep: string): string
+    if kept ~= nil and not goes then
+      return ("mkdir -p %s && cp %s %s"):format(corpus_of(p), kept, keep)
+    end
+    if #input <= (shown_most or SHOWN_BYTES) then return "write the input above to " .. keep end
+    if kept == nil then
+      return "write the input (the whole of it, not the report's head) to " .. keep
+    end
+    return "rerun its FUZZ_CASE where the test's directory stays (cosmic test with COSMIC_TEST_SANDBOX=0), and " ..
+      "copy the kept input to " .. keep
   end
   local replayed = 0
   starving.runs, starving.refused, starving.raised = 0, 0, 0
@@ -759,8 +786,7 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
         error(("fuzz %s: %s: flaky: failed (%s), then held when the same input was " ..
           "checked again; it depends on something beside its input\n" ..
           "  input (%s, hex): %s\n  %s\n  reproduce: %s"):
-            format(p.name, where, reason, String.counted(#input, "byte"), shown(input),
-              if kept ~= nil then ("kept at " .. kept) else "not kept: the property names no dir" end,
+            format(p.name, where, reason, String.counted(#input, "byte"), shown(input, shown_most), where_kept(),
               reproduce), 0)
       end
       local function fails(values: {integer}): boolean, {Draw}
@@ -797,11 +823,8 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
         "  %s\n  reproduce: %s\n" ..
         "  once fixed, keep it as a regression case: %s"):
           format(p.name, where, reason, String.counted(tries, "try", "tries"), String.counted(#draws, "draw"),
-            String.counted(#input, "byte"), String.counted(#smallest, "draw"), String.counted(#small, "byte"), shown(small), flaky,
-            if kept ~= nil then ("kept at " .. kept) else "not kept: the property names no dir" end,
-            reproduce,
-            if kept ~= nil then ("mkdir -p %s && cp %s %s"):format(corpus_of(p), kept, keep) else
-              ("write the input above to " .. keep) end), 0)
+            String.counted(#input, "byte"), String.counted(#smallest, "draw"), String.counted(#small, "byte"),
+            shown(small, shown_most), flaky, where_kept(), reproduce, keep_hint(small, keep)), 0)
       return false -- checked: unreachable
     end
     assert(held or failure())
@@ -862,6 +885,8 @@ end
 --- outside (0, 1]. Returns how many drawn inputs were checked.
 --- @param p Property The property to fuzz
 --- @param dir string The directory the input under test is kept in where `p.dir` names none
+--- Where that directory is under `FUZZ_DIR_GOES`, which goes when the test ends (the test worker names its own
+--- tmpfs there), a report shows more of a failing input, as it is all that is left of it.
 --- @return integer How many inputs held
 function Fuzz.run(p: Fuzz.Property, dir?: string): integer
   -- A check may run a property of its own: its labels are its own, and
@@ -885,8 +910,8 @@ function Fuzz.target(p: Fuzz.Property): Fuzz.Target
 end
 
 --- Checks the property `value` holds, a [`Fuzz.Target`] that a `fuzz_*` function returned, as [`Fuzz.run`] does,
---- keeping the input under test in `dir` where the property names no directory of its own. Raises when `value`
---- is no target. The test runner's call of a `fuzz_*` function.
+--- keeping the input under test in `dir` where the property names no directory of its own.
+--- Raises when `value` is no target. The test runner's call of a `fuzz_*` function.
 function Fuzz.run_target(value: any, dir: string): integer
   if not (value is Target) then
     error("a fuzz_* function returns a Fuzz.Target, made by Fuzz.target(property), and this returned a " ..

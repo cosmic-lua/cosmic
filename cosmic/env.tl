@@ -102,6 +102,9 @@ local record Env
     "FUZZ_ITERS"
     --- The seconds a fuzz property may draw inputs for.
     "FUZZ_SECONDS"
+    --- A directory that goes when the test ends (a test worker's own tmpfs): a fuzz report of an input kept under it
+    --- shows the input instead.
+    "FUZZ_DIR_GOES"
     --- "1" makes an unheld sandbox a failure.
     "COSMIC_CI_REQUIRE_SANDBOX"
     --- The user's home directory.
