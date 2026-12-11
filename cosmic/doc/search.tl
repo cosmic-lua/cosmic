@@ -113,13 +113,36 @@ function Search.module_symbol(db: Sqlite.Handle, public: boolean,
   return entries_of(rows), ""
 end
 
+--- `entries` less the definitions a field stands for. A function a
+--- record declares as a field and its file defines (`function
+--- RunDb.years`) has the field's row, exported, and the definition's,
+--- private (kind "function"), which lent the field its signature and doc
+--- ([`build.syntax_analyzer`]): one declaration, so the private row goes,
+--- as a link to it resolves once ([`build.symbol_index`]). Other rows of
+--- one source symbol stay: the overloads of a field are a row each.
+local function one_per_declaration(entries: {Entry}): {Entry}
+  local exported: mut {string: boolean} = {}
+  for _, entry in ipairs(entries) do
+    if entry.exported and entry.source_symbol ~= "" then
+      exported[entry.module .. "\n" .. entry.source_symbol] = true
+    end
+  end
+  local out: mut {Entry} = {}
+  for _, entry in ipairs(entries) do
+    local stood_for = not entry.exported and entry.kind == "function" and
+      exported[entry.module .. "\n" .. entry.source_symbol] == true
+    if not stood_for then
+      out[#out + 1] = entry
+    end
+  end
+  return out
+end
+
 --- The rows named `query` exactly: a symbol as declared ([`Fs.read`]), a
 --- symbol's last name alone (`read`, matching every `X.read` and
---- `X:read`), or a module's own row ([`cosmic.fs`]).
+--- `X:read`), or a module's own row ([`cosmic.fs`]), less a definition
+--- its field stands for ([`one_per_declaration`]).
 function Search.named(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
-  -- TODO: a function a record declares as a field and its file defines has two rows of one source symbol (`years` and
-  -- `RunDb.years`), so `cosmic docs` shows it twice. Fix: the build writes one row for it, and this
-  -- returns it once, as a link to it resolves once; nothing blocks it.
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.named_where("d") ..
       " AND " .. symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id",
@@ -127,7 +150,7 @@ function Search.named(db: Sqlite.Handle, public: boolean, query: string): {Entry
   if rows == nil then
     return nil, tostring(trouble)
   end
-  return entries_of(rows), ""
+  return one_per_declaration(entries_of(rows)), ""
 end
 
 --- The rows named exactly by one of `names` (`d.symbol IN (...)`), and

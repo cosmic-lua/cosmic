@@ -517,6 +517,48 @@ local function test_a_short_module_name_finds_the_public_module(dir: string)
   assert(#read == 1 and support.nth(read, 1).source_symbol == "Fs.read", tostring(#read))
 end
 
+--- A function a record declares as a field and its file defines is one
+--- declaration, though docs holds a row of the field and one of the
+--- definition: a lookup finds it once, the field's row. Each overload of
+--- a field is a row of its own still.
+local function test_a_field_function_its_file_defines_is_found_once(dir: string)
+  local db = built(dir, {
+    ["lib/rundb.tl"] = source(
+      "--- Runs.",
+      "local record RunDb",
+      "  --- The years.",
+      "  years: function(): integer",
+      "end",
+      "",
+      "function RunDb.years(): integer",
+      "  return 1",
+      "end",
+      "",
+      "return RunDb"),
+    ["lib/loads.d.tl"] = source(
+      "--- Loads.",
+      "--- @kind binding",
+      "local record Loads",
+      "  --- Loads text.",
+      "  load: function(string): integer",
+      "  --- Loads text with a name.",
+      "  load: function(string, string): integer",
+      "end",
+      "",
+      "return Loads"),
+  })
+  for _, query in ipairs({ "years", "RunDb.years" }) do
+    local found = assert(Doc.lookup(view({ db }), query))
+    local said: mut {string} = {}
+    for _, entry in ipairs(found) do
+      said[#said + 1] = entry.module .. " " .. entry.symbol
+    end
+    assert(#found == 1 and support.nth(found, 1).exported, query .. ": " .. table.concat(said, ", "))
+  end
+  local loads = assert(Doc.lookup(view({ db }), "Loads.load"))
+  assert(#loads == 2, tostring(#loads))
+end
+
 --- A module's member written in full is found exactly, a field of
 --- the record its value is typed as among them, and so is a member of a
 --- type an alias stands for, spelled from its module. `cosmic docs`
