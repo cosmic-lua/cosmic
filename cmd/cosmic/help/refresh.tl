@@ -9,7 +9,8 @@
 --- certdata.txt, with the dates after which it trusts a root for no
 --- server certificate issued; a file may be that or a PEM bundle, which
 --- names no dates) and the time zones
---- it carries (tzdata, as PyPI's tzdata sdist holds them), and the
+--- it carries (tzdata, as PyPI's tzdata sdist holds them, or a zoneinfo
+--- directory such as /usr/share/zoneinfo), and the
 --- certificates it refuses as revoked (onecrl, Mozilla's OneCRL, as its
 --- remote settings feed serves it; one fetched has its content signature
 --- checked under Mozilla's content-signing root, as Firefox checks it).
@@ -36,7 +37,7 @@ local command: Flags.Command = {
     ["--binary"] = { value = "path", about = "refresh this binary rather than the running one", dash = "input" },
     ["--cacert"] = { value = "file", about = "read the CA roots from this certdata.txt (NSS's) or PEM bundle", dash = "input" },
     ["--onecrl"] = { value = "file", about = "read the revoked certificates from this OneCRL changeset", dash = "input" },
-    ["--tzdata"] = { value = "file", about = "read the time zones from this tzdata sdist", dash = "input" },
+    ["--tzdata"] = { value = "path", about = "read the time zones from this tzdata sdist or zoneinfo directory", dash = "input" },
   },
 }
 
