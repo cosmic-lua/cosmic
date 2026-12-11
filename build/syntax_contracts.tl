@@ -12,9 +12,9 @@
 --- id of each type node), and a function that returns one of several lists of values ([`Ast.Rets`]) is none of the fork's
 --- fallible functions. A trailing `T...` is the last result with the list marked variadic.
 ---
---- **A name** is the fork's by position: the reason a statement binds is followed by the name's text from where its
---- statement ends to the end of its block (rule 6 below says what it does not follow), where the scope
---- builder could say exactly which binding a name reads; the port does not, so that the two read alike.
+--- **A name** is the binding the scope builder resolved it to ([`Scopes.Scoped.resolved`]), where the fork followed its
+--- text by position: a reason a statement stores is followed by the binding it stores into (rule 6 below says what it
+--- does not follow), and the raw module a chunk is handed by the binding that holds it (rule 7).
 ---
 --- **Bindings of C.** [`cosmic.sys`] and the raw process and socket tables are typed from the declarations the build derives
 --- from their headers ([`build.gen_syscalls`], whose `targets` are the tables the contract holds), so their
@@ -41,9 +41,6 @@
 -- TODO: say what the discipline is for a function that returns one of several lists of values (`(true, R) | (false, E)`), which
 -- no rule reads here, once the new grammar's convention for a failure is settled
 -- (doc/design.md, third principle): until then the usual `T?, string` pair is the only function the rules hold.
---
--- TODO: follow a reason by the binding the scope builder resolves a name to ([`Scopes.Scoped.resolved`]) in place of the
--- name's text and position, which closes the gaps of rule 6 noted below (a reason stored in a field, in an inner block).
 local AnalysisSchema = require("build.analysis_schema")
 local Ast = require("lang.ast")
 local type Driver = require("build.driver")
@@ -876,9 +873,8 @@ end
 
 -- TODO: a reason read any other way is not seen: stored in a field (`t.e = err`, then `t.e:find`), a string function kept
 -- in a local (`local sf = string.find`), the reason as another call's argument (`name():find(err)`, a pattern), a table
--- keyed by it (`m[err]`), its length (`#err`), a `gsub`'s count, or a name that an assignment in an inner block rebinds to
--- something else before a later read. Each wants data flow over values and fields rather than names, which waits on the
--- variable resolution of the scope builder being followed (carried over from build/contracts.tl).
+-- keyed by it (`m[err]`), its length (`#err`) or a `gsub`'s count. Each wants data flow over values and fields rather
+-- than the bindings of names (carried over from build/contracts.tl).
 
 --- The names `n` reads a reason's content through: `err` in `err:find(...)`, `string.match(err, ...)`, `err == "timeout"`,
 --- and the same through `(err)`, `tostring(err)` and `err:lower()`. Which of them hold a reason is the caller's to decide.
@@ -916,28 +912,21 @@ local function inspected(n: Ast.Node): {Ast.Name}
   return out
 end
 
--- TODO: a reason assigned in an inner block (`local ok, err` then `ok, err = f()` inside an `if`) is followed past the block by
--- `holds_reason` guessing which local it stored into from where the declarations before it end; resolve it exactly with the
--- scope builder's binding of the name (carried over from build/contracts.tl).
-
 --- A name an inspection of a failure's reason reads, and the call or index that inspects it.
 local record Reading
-  read: Ast.Node
+  read: Ast.Name
   via: Ast.Node
 end
 
---- One place a name is bound, in source order: rule 6 follows a reason from where a fallible call binds it to where
---- another binding of the name takes over.
-local record Binding
+--- One store into a binding, in source order: rule 6 follows a reason from where a fallible call stores it to where
+--- another store into the same binding takes over.
+local record Store
   at: integer
-  --- Where the name's scope ends: its block's end for a `local`, a loop variable, or a parameter; an assignment's own
-  --- block's end, after which rule 6 no longer follows the name.
+  --- The end of the block the store stands in: after it, the store may not have run.
   ends: integer
-  --- Whether the name is declared here (it shadows until `ends`) rather than assigned (it replaces whatever was there).
-  declared: boolean
-  --- Whether a fallible call's reason is what the name is bound to.
+  --- Whether a fallible call's reason is what the binding is given.
   reason: boolean
-  --- The name this one was bound to alone (`local a = err`), whose binding at that point says whether this one holds a
+  --- The name the binding was given alone (`local a = err`), whose binding at that point says whether this one holds a
   --- reason.
   alias: Ast.Name?
 end
@@ -964,24 +953,31 @@ local function reason_slot(run: Run, values: {Ast.Exp}, count: integer): integer
   return #values + 1
 end
 
+--- The binding a name reads, as the scope builder resolved it: the id of its local, or `global <name>` for a global.
+local function binding_of(subject: Subject, name: Ast.Name): string
+  local var = subject.scoped.resolved[name.id]
+  if var == nil then
+    return "global " .. name.text
+  end
+  return tostring(var)
+end
+
 --- Rule 6: a reason bound to a name is passed on, compared with `""`, or made part of a new message, never read for what it
---- says. Every binding of every name is kept with the scope it holds in, and an inspection is flagged when the binding it
---- reads is a reason's. A name bound to another name alone (`local a = err`) holds whatever that one does.
+--- says. Every store into every binding the scope builder resolved is kept with the block it stands in, and an inspection
+--- is flagged when the store it reads is a reason's. A name given another name alone (`local a = err`) holds whatever that
+--- one does.
 local function check_inspections(run: Run)
   local subject = run.subject
   local index = run.index
   local tokens = subject.chunk.tokens
-  local bindings: mut {string: mut {Binding}} = {}
+  local stores: mut {string: mut {Store}} = {}
   local reads: mut {Reading} = {}
-  --- Binds the name `name` from `at` on. A `local` or an assignment binds after its own right-hand side, which reads the
-  --- binding before it.
-  local function bind(name: string, at: integer, ends: integer, declared: boolean, reason: boolean, alias?: Ast.Name)
-    if name == "_" then
-      return
-    end
-    local list = bindings[name] or {}
-    bindings[name] = list
-    list[#list + 1] = { at = at, ends = ends, declared = declared, reason = reason, alias = alias }
+  --- Stores into `binding` from `at` on. A `local` or an assignment stores after its own right-hand side, which reads the
+  --- store before it.
+  local function store(binding: string, at: integer, ends: integer, reason: boolean, alias?: Ast.Name)
+    local list = stores[binding] or {}
+    stores[binding] = list
+    list[#list + 1] = { at = at, ends = ends, reason = reason, alias = alias }
   end
   local ending: mut {integer: integer} = {}
   for _, n in ipairs(index.order) do
@@ -993,36 +989,24 @@ local function check_inspections(run: Run)
     end
     if (n.kind == "Block") then
       ends = block_end(subject, n)
+      -- A `repeat` body's locals are in scope in its `until`, and a store of the body has run by then.
+      if above ~= nil and (above.kind == "Repeat") then
+        ends = Lexer.offset(tokens, above.last)
+      end
     end
     ending[id] = ends
     if (n.kind == "Local") then
       local slot = reason_slot(run, n.values, #n.bindings)
       local after = known(index.last_start, id) + 1
       for i, b in ipairs(n.bindings) do
-        bind(b.name, after, ends, true, i == slot, unwrapped(n.values[i]))
+        store(tostring(b.id), after, ends, i == slot, unwrapped(n.values[i]))
       end
     elseif (n.kind == "Assign") then
       local slot = reason_slot(run, n.values, #n.targets)
       local after = known(index.last_start, id) + 1
       for i, target in ipairs(n.targets) do
         if (target.kind == "Name") then
-          bind(target.text, after, ends, false, i == slot, unwrapped(n.values[i]))
-        end
-      end
-    elseif (n.kind == "ForIn") then
-      for _, v in ipairs(n.vars) do
-        bind(v.name, Lexer.offset(tokens, Node.base(v).first), block_end(subject, n.body), true, false)
-      end
-    elseif (n.kind == "ForNum") then
-      bind(n.var.name, Lexer.offset(tokens, Node.base(n.var).first), block_end(subject, n.body), true, false)
-    else
-      local parts = parts_of(n)
-      if parts ~= nil then
-        for _, param in ipairs(parts.params) do
-          local pname = param.name
-          if pname ~= nil then
-            bind(pname.name, Lexer.offset(tokens, Node.base(pname).first), block_end(subject, parts.body), true, false)
-          end
+          store(binding_of(subject, target), after, ends, i == slot, unwrapped(n.values[i]))
         end
       end
     end
@@ -1039,57 +1023,50 @@ local function check_inspections(run: Run)
       end
     end
   end
-  for _, list in pairs(bindings) do
-    table.sort(list, function(a: Binding, b: Binding): boolean
+  for _, list in pairs(stores) do
+    table.sort(list, function(a: Store, b: Store): boolean
       return a.at < b.at
     end)
   end
-  --- Whether the assignment `list[i]` stored into a local whose scope has closed before `at`: a declaration before it whose
-  --- scope holds the assignment's block and ends before `at`. Such a store is not what `at` reads.
-  local function into_closed(list: {Binding}, i: integer, at: integer): boolean
-    local b = nth(list, i)
-    for j = i - 1, 1, -1 do
-      local d = nth(list, j)
-      if d.declared and d.ends >= b.ends and d.ends < at then
-        return true
-      end
+  --- Whether `name`, read at `at`, holds a reason. A parameter, a loop variable and a local declared with no value hold
+  --- none until a store gives them one. An alias is always stored after the name it copies is read, so this only looks
+  --- back.
+  local answers: mut {string: boolean} = {}
+  local function holds_reason(name: Ast.Name, at: integer): boolean
+    local binding = binding_of(subject, name)
+    -- Every store in a closed block that copies a name asks again, so a run of them would ask twice as often each:
+    -- one answer for each binding and place keeps it linear.
+    local key = binding .. "@" .. tostring(at)
+    local known_answer = answers[key]
+    if known_answer ~= nil then
+      return known_answer
     end
-    return false
-  end
-  --- Whether `name`, read at `at`, holds a reason. An alias is always bound after the name it copies is read, so this only
-  --- looks back.
-  local function holds_reason(name: string, at: integer): boolean
-    local list = bindings[name] or {}
+    local answer = false
+    local list = stores[binding] or {}
     for i = #list, 1, -1 do
-      local b = nth(list, i)
-      -- A declaration whose scope has closed stood in an inner block: the one before it is what this reads.
-      if b.at <= at and (not b.declared or b.ends >= at) then
-        -- An assignment in an inner block that has closed may not have run: what it stored is read only when it stored a
-        -- reason into a name still in scope, and what came before may be read too.
-        if b.ends < at then
-          if b.reason and not into_closed(list, i, at) then
-            return true
-          end
-        else
-          if b.reason then
-            return true
-          end
-          local alias = b.alias
-          if alias == nil then
-            return false
-          end
+      local s = nth(list, i)
+      if s.at <= at then
+        local alias = s.alias
+        if s.reason then
+          answer = true
+        elseif alias ~= nil then
           local from = nth(tokens.offset, Node.base(alias).first)
-          return from < b.at and holds_reason(alias.text, from)
+          answer = from < s.at and holds_reason(alias, from)
+        end
+        -- A store in an inner block that has closed may not have run: what came before it may be read too.
+        if answer or s.ends >= at then
+          break
         end
       end
     end
-    return false
+    answers[key] = answer
+    return answer
   end
   local flagged: mut {integer: boolean} = {}
   for _, pair in ipairs(reads) do
     local read, via = pair.read, pair.via
     judged(run, "readings")
-    if (read.kind == "Name") and flagged[Node.base(via).id] ~= true and holds_reason(read.text, Lexer.offset(tokens, Node.base(read).first)) then
+    if flagged[Node.base(via).id] ~= true and holds_reason(read, Lexer.offset(tokens, Node.base(read).first)) then
       flagged[Node.base(via).id] = true
       report(run, line_of(subject, via), string.format("%s: a failure's reason is read for what it says; a failure with " ..
           "meaning answers it in a shape of its own (a value, a field, a record), not a message to parse", read.text))
@@ -1099,23 +1076,21 @@ end
 
 -- Rule 7 -----------------------------------------------------------------------------------------------------------
 
--- TODO: stop trusting a name a later top-level statement assigns something else (`extra = other`), which this does not
--- follow; it wants the same binding-by-position tracking rule 6 does, shared rather than written again (carried over from
--- build/contracts.tl).
-
---- Every name a top-level `local` binds to the raw module the core hands this chunk, `select(2, ...)`.
-local function handed_names(subject: Subject): {string: boolean}
-  local out: mut {string: boolean} = {}
+--- Every binding a top-level `local` gives the raw module the core hands this chunk, `select(2, ...)`, and that nothing
+--- assigns after, by the id of its binding.
+local function handed_bindings(subject: Subject): {integer: boolean}
+  local out: mut {integer: boolean} = {}
   for _, statement in ipairs(subject.chunk.body.stats) do
     if (statement.kind == "Local") then
       for i, b in ipairs(statement.bindings) do
         local e = statement.values[i]
-        if e ~= nil and (e.kind == "Call") then
+        local var = subject.scoped.vars[b.id]
+        if e ~= nil and (e.kind == "Call") and var ~= nil and not var.assigned then
           local callee = e.callee
           local first, second = e.args[1], e.args[2]
           if (callee.kind == "Name") and callee.text == "select" and #e.args == 2 and first ~= nil and (first.kind == "Integer") and
               first.value == 2 and second ~= nil and (second.kind == "Vararg") then
-            out[b.name] = true
+            out[b.id] = true
           end
         end
       end
@@ -1125,9 +1100,10 @@ local function handed_names(subject: Subject): {string: boolean}
 end
 
 --- Rule 7: every cast in a function `casts` does not name, but for the top level's cast of the raw module the core hands the
---- chunk (`local extra: any = select(2, ...)`, then `extra as raw_hash`): a chunk's arguments have no type Teal can give them.
+--- chunk (`local extra: any = select(2, ...)`, then `extra as raw_hash`, where nothing assigns `extra`): a
+--- chunk's arguments have no type Teal can give them.
 local function check_casts(run: Run)
-  local handed = handed_names(run.subject)
+  local handed = handed_bindings(run.subject)
   for _, n in ipairs(run.index.order) do
     if (n.kind == "Cast") then
       judged(run, "casts")
@@ -1137,7 +1113,7 @@ local function check_casts(run: Run)
         operand = operand.inner
       end
       local key = run.subject.file .. ":" .. scope
-      if scope == "" and (operand.kind == "Name") and handed[operand.text] == true then
+      if scope == "" and (operand.kind == "Name") and handed[run.subject.scoped.resolved[operand.id] or 0] == true then
         -- the raw module, handed to the chunk
         local _ = operand
       elseif run.exemptions.casts[key] ~= nil then

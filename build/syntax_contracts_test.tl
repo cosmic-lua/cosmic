@@ -180,6 +180,9 @@ local function test_a_reason_is_never_read_for_what_it_says()
     "local v, err = get()\nif v == nil then\n  v, err = get()\nend\nuse(v, err:find('x'))",
     "local v: integer?\nlocal err = ''\nif name() == 'a' then\n  v, err = get()\nend\nuse(v, err:match('x'))",
     "local v, err = get()\nif v == nil then\n  err = name()\nend\nuse(v, err:find('x'))",
+    -- an inner block's store is followed by the binding it stores into, and so is a copy it makes of a reason
+    "local why = name()\nif name() == 'a' then\n  local v, err = get()\n  use(v)\n  why = err\nend\nuse(why:find('x'))",
+    "repeat\n  local v, err = get()\n  use(v)\nuntil err:find('x')",
   })
   keeps({
     bound .. "use(v, err == '', err ~= '', '' == err)", bound .. "if err then use(v) end",
@@ -196,6 +199,10 @@ local function test_a_reason_is_never_read_for_what_it_says()
       "  use(v)\nend\nuse(err:find('x'))",
     "local err = name()\nif name() == 'a' then\n  err = name()\nend\nuse(err:find('x'))",
     "local err = name()\ndo local v, err = get() use(v, err) end\nlocal e = err:find('x')\nuse(e)",
+    "local err = name()\nif name() == 'a' then\n  local v: integer?\n  local err: string\n  v, err = get()\n  use(v, err)\nend\n" ..
+      "use(err:find('x'))",
+    "repeat\n  local v, err = get()\n  use(v)\n  err = name()\nuntil err:find('x')",
+    "local s = name()\n" .. string.rep("if name() == 'a' then s = s:lower() end\n", 40) .. "use(s:find('x'))",
     "local Poll = { TIMEOUT = 'timed out', CANCELLED = 'cancelled', OTHER = 'x' }\n" .. bound ..
       "use(v, err == Poll.TIMEOUT, Poll.CANCELLED ~= err)",
   })
@@ -225,6 +232,9 @@ local function test_a_cast_is_flagged_where_no_function_may_cast()
     "local extra: any = select(2, ...)\nuse(extra as {string})",
     "local extra: any = select(2, ...)\nif extra is {string} then use(1) else use((extra) as {string}) end",
   })
+  -- the raw module is told by its binding: one assigned anything else, or a local that only shares its name, is no longer it
+  breaches("the top level: " .. cast, { "local extra: any = select(2, ...)\nextra = name()\nuse(extra as {string})",
+    "local extra: any = select(2, ...)\nuse(extra)\ndo\n  local extra: any = name()\n  use(extra as {string})\nend" })
   breaches("f: " .. cast, { "local extra: any = select(2, ...)\nlocal function f(): {string} return extra as {string} end\nuse(f)" })
   local source = "local function f(v: any): integer return v as integer end\nlocal g = function(v: any): string return v as string end\nuse(f, g)"
   local one = problems_of(source, exempting("casts", { "x.tl:f" }))
