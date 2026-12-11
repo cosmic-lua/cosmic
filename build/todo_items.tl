@@ -512,13 +512,16 @@ function Todos.problems(todo: Todos.Todo): {string}
   for _, area in ipairs(Todos.AREAS) do
     if area.name == todo.area then known = true end
   end
-  if not known then
+  if todo.area == "" then
+    bad("--area is required; use one of: " .. area_names())
+  elseif not known then
     bad("--area " .. todo.area .. " is not an area; use one of: " .. area_names())
   end
+  local start = (if known then todo.area else "<area>" end) .. "-"
   if not kebab(todo.title) then
-    bad("--title must be lowercase kebab words, like agent-sort-lines")
-  elseif known and todo.title:sub(1, #todo.area + 1) ~= todo.area .. "-" then
-    bad("--title must start with its area and a dash: " .. todo.area .. "-...")
+    bad("--title must be lowercase kebab words that start with its area and a dash, like " .. start .. "sort-lines")
+  elseif known and todo.title:sub(1, #start) ~= start then
+    bad("--title must start with its area and a dash: " .. start .. "...")
   end
   if #todo.title > 80 then
     bad("--title is " .. plural.count(#todo.title, "byte") .. "; the limit is 80")

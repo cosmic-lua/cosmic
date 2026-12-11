@@ -41,6 +41,29 @@ local function test_problems_teach()
   assert(text:find("put it in --cost", 1, true) ~= nil, text)
 end
 
+local function test_an_empty_add_says_every_problem_in_one_run()
+  local entry: Todos.Draft = { kind = "friction", title = "", area = "", source_thread = "", what = "",
+    why = "", cost = "", evidence = "", fix = "", check_how = "", notes = "" }
+  local todo = todo_of(entry)
+  local lines: mut {string} = {}
+  for _, line in ipairs(Todos.problems(todo)) do
+    table.insert(lines, line)
+  end
+  for _, line in ipairs(Todos.new_problems(todo)) do
+    table.insert(lines, line)
+  end
+  local text = table.concat(lines, "\n")
+  for _, flag in ipairs({ "--area is required; use one of: agent", "--title", "<area>-", "--source", "--what",
+      "--evidence", "--cost", "--fix", "--check" }) do
+    assert(text:find(flag, 1, true) ~= nil, flag .. " missing from:\n" .. text)
+  end
+  -- With the area known, the title rule names it.
+  local known = todo_of({ kind = "idea", title = "Sort", area = "json", source_thread = "t", what = "",
+    why = "", cost = "", evidence = "", fix = "", check_how = "", notes = "" })
+  local said = table.concat(Todos.problems(known), "\n")
+  assert(said:find("like json-sort-lines", 1, true) ~= nil, said)
+end
+
 local function test_add_refuses_a_repeat_unless_distinct()
   local db, dir = a_db()
   local first = assert(Todos.add(db, dir, an_entry("agent-sort-lines", "Add a Host function that sorts lines of text."), nil))

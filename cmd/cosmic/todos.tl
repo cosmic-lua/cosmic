@@ -123,7 +123,7 @@ local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
       if not each.boundary then date = todos.date(each.author_time) end
       commit = (if each.boundary then "^" else "" end) .. each.commit:sub(1, 8)
     end
-    found[#found + 1] = { path = each.file, line = each.line, text = each.text, date = date, commit = commit,
+    found[#found + 1] = { path = each.file, line = each.line, last = each.last, text = each.text, date = date, commit = commit,
       after = after_of[each.file .. ":" .. tostring(each.line)] }
   end
   return found

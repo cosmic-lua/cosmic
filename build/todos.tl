@@ -503,6 +503,57 @@ local function carry_forward(db: Database, root: string, head: string,
   return true, ""
 end
 
+--- Drops the blame of every line blamed on an edge of history that is
+--- no edge now: after `git fetch --unshallow` (or `--deepen`) the commit a
+--- shallow clone stopped at has parents again, and blame names the
+--- commit that really wrote the line. A root commit stays an edge, so a
+--- line blamed on it keeps its blame. One git call that reads only the
+--- edge commits (`rev-list --no-walk --parents`: a shallow clone's edge
+--- shows no parents), and only when some line is blamed on an edge; where
+--- git fails, the blame is kept.
+local function drop_stale_edges(db: Database, root: string, head: string,
+                                run_git: GitRunner?): boolean, string
+  if head == "" then
+    return true, ""
+  end
+  local edges, trouble = db:rows(
+    "SELECT DISTINCT commit_id FROM blames WHERE head = ?1 AND boundary != 0",
+    { { text = head } })
+  if edges == nil then
+    return false, tostring(trouble)
+  end
+  if edges[1] == nil then
+    return true, ""
+  end
+  local args: mut {string} = { "rev-list", "--no-walk", "--parents" }
+  for _, edge in ipairs(edges) do
+    args[#args + 1] = edge:text(1)
+  end
+  local said = git(root, args, run_git)
+  if said == nil then
+    return true, ""
+  end
+  local grown: mut {string:boolean} = {}
+  for line in said:gmatch("([^\n]+)") do
+    local commit, parents = line:match("^(%x+)(.*)$")
+    if commit ~= nil and parents ~= nil and parents:find("%x") ~= nil then
+      grown[commit] = true
+    end
+  end
+  for _, edge in ipairs(edges) do
+    local commit = edge:text(1)
+    if grown[commit] == true then
+      local ok, drop_trouble = db:run(
+        "DELETE FROM blames WHERE head = ?1 AND boundary != 0 AND commit_id = ?2",
+        { { text = head }, { text = commit } })
+      if not ok then
+        return false, tostring(drop_trouble)
+      end
+    end
+  end
+  return true, ""
+end
+
 --- Blames every row not yet blamed for `head`, one git call per file,
 --- keeping what it says in `blames`, and drops the rows there no TODO
 --- stands on any more. Returns how many files it blamed.
@@ -585,6 +636,10 @@ function todos.list(db: Database, root: string,
   local carried, carry_trouble = carry_forward(db, root, head, run_git)
   if not carried then
     return nil, carry_trouble
+  end
+  local kept, edge_trouble = drop_stale_edges(db, root, head, run_git)
+  if not kept then
+    return nil, edge_trouble
   end
   local rows, trouble = rows_of(db, head)
   if rows == nil then

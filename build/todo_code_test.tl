@@ -97,6 +97,53 @@ local function test_pinned_and_oldest_and_match()
   assert(#Code.match(rows, {}, "c.tl") == 1)
 end
 
+local function test_a_path_and_line_names_the_todo_that_holds_the_line()
+  local function spanning(path: string, line: integer, last: integer?, text: string): Code.Source
+    return { path = path, line = line, last = last, text = text, date = "2026-01-02", commit = "abc1234" }
+  end
+  local rows = Code.rows({
+    spanning("d/x.tl", 10, 10, "first thing"),
+    spanning("d/x.tl", 30, 32, "second thing over three lines"),
+    spanning("d/y.tl", 30, nil, "second thing elsewhere"),
+  })
+  local at = Code.match(rows, { "d/x.tl:30" }, nil)
+  assert(#at == 1 and at[1]!.line == 30 and at[1]!.path == "d/x.tl", tostring(#at))
+  -- A later line of the TODO names it; a line past its end, or above every TODO, names none.
+  assert(#Code.match(rows, { "d/x.tl:32" }, nil) == 1)
+  assert(#Code.match(rows, { "d/x.tl:33" }, nil) == 0)
+  assert(#Code.match(rows, { "d/x.tl:5" }, nil) == 0)
+  -- Where the last line is not known, the nearest TODO at or above the line.
+  assert(#Code.match(rows, { "d/y.tl:90" }, nil) == 1)
+  -- A compiler's path:line:column, and a leading ./, name it too.
+  assert(#Code.match(rows, { "./d/x.tl:31:7:" }, nil) == 1)
+  -- A word with a colon whose path is no TODO's file is searched as text.
+  assert(#Code.match(rows, { "d/nope.tl:5" }, nil) == 0)
+  local texted = Code.rows({ spanning("e.tl", 1, 1, "serve on localhost:8080 too") })
+  assert(#Code.match(texted, { "localhost:8080" }, nil) == 1)
+  -- It goes with words; two lines of one file, or of two files, keep each one's TODO.
+  assert(#Code.match(rows, { "d/x.tl:10", "first" }, nil) == 1)
+  assert(#Code.match(rows, { "d/x.tl:10", "second" }, nil) == 0)
+  assert(#Code.match(rows, { "d/x.tl:10", "d/x.tl:31" }, nil) == 2)
+  assert(#Code.match(rows, { "d/x.tl:10", "d/y.tl:40" }, nil) == 2)
+  assert(Code.line(at[1]!, nil, 140):find("{" .. at[1]!.key .. "}", 1, true) ~= nil)
+end
+
+local function test_only_keeps_logged_unlogged_or_pinned_rows()
+  local rows = Code.rows({
+    source("a.tl", 1, "once the pin moves"),
+    source("b.tl", 1, "tidy up"),
+    source("c.tl", 1, "tidy more"),
+  })
+  local tracked = { [rows[2]!.key] = "build-tidy-up", [rows[1]!.key] = "build-pin" }
+  local logged = Code.only(rows, tracked, { logged = true })
+  assert(#logged == 2 and logged[1]!.path == "a.tl" and logged[2]!.path == "b.tl", tostring(#logged))
+  local loose = Code.only(rows, tracked, { unlogged = true })
+  assert(#loose == 1 and loose[1]!.path == "c.tl", tostring(#loose))
+  assert(#Code.only(rows, tracked, { logged = true, pin = true }) == 1)
+  assert(#Code.only(rows, {}, { logged = true }) == 0)
+  assert(#Code.only(rows, tracked, {}) == 3)
+end
+
 local function test_what_is_long_enough_and_never_cuts_a_character()
   local short = Code.rows({ source("a.tl", 1, "tidy up") })[1]!
   assert(#Code.what(short) >= 20, Code.what(short))

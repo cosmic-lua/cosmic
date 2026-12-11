@@ -165,7 +165,7 @@ a pick: a thread that ends without finishing an item runs `unpick`. To change wh
   cosmic todos items [--kind K] [--state S] [--area A] [--full]   open items, oldest first
   cosmic todos search <words>      full-text search over title, what, why, evidence, fix, notes
   cosmic todos show <title>        one item in full, with the state of its code TODO
-  cosmic todos code [words]        TODO comments of the tree, read live (--unlogged, --oldest, --pin, --check)
+  cosmic todos code [words]        TODO comments of the tree, read live (path:line, --unlogged, --oldest, --pin, --check)
   cosmic todos promote <key>       log an item that tracks a code TODO
   cosmic todos relink <title>      follow a TODO that moved or changed (or: code --check --relink)
   cosmic todos index <file>        write the index as SQLite; then
@@ -304,10 +304,10 @@ local commands: {string:Flags.Command} = {
     spec = {
       ["--overlay"] = DIR,
       ["--kind"] = { value = "kind", choices = KINDS, default = "idea", about = "idea, friction or flake" },
-      ["--title"] = { value = "area-words", required = true, about = "kebab words, starting with the area: agent-sort-lines" },
-      ["--area"] = { value = "area", required = true, about = "see `cosmic todos areas`" },
-      ["--source"] = { value = "thread", required = true, about = "the thread title, or \"project chat\"" },
-      ["--what"] = { value = "text", required = true, about = "idea: what to do (20-400). friction: what wasted time (20-600). flake: the failure and its error text (20-1000)" },
+      ["--title"] = { value = "area-words", about = "kebab words, starting with the area: agent-sort-lines (required)" },
+      ["--area"] = { value = "area", about = "see `cosmic todos areas` (required)" },
+      ["--source"] = { value = "thread", about = "the thread title, or \"project chat\" (required)" },
+      ["--what"] = { value = "text", about = "idea: what to do (20-400). friction: what wasted time (20-600). flake: the failure and its error text (20-1000) (required)" },
       ["--why"] = { value = "text", about = "idea: why it matters (10-400, required). flake: a guess at the cause" },
       ["--cost"] = { value = "text", about = "idea: cost or risk. friction: clock time or tokens wasted (required)" },
       ["--evidence"] = { value = "text", about = "friction and flake: when and where, as a thread, PR, branch or run link (required)" },
@@ -823,6 +823,7 @@ local commands: {string:Flags.Command} = {
       { line = "--unlogged --oldest --top 20", about = "the oldest TODOs nobody tracks" },
       { line = "--pin", about = "TODOs that wait on a pin move or a release" },
       { line = "--check --relink", about = "follow TODOs that moved to another file or changed" },
+      { line = "cmd/cosmic/dispatch.tl:1347", about = "the TODO whose lines hold a file's line, with its key" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
@@ -848,14 +849,9 @@ local commands: {string:Flags.Command} = {
         log:complain(tostring(lwhy))
         return Flags.FAILED
       end
-      local kept: mut {Code.Row} = {}
-      for _, row in ipairs(Code.match(all, got.words, got.values["--path"])) do
-        local tracked = logged[row.key] ~= nil
-        if (got.set["--pin"] ~= true or Code.pinned(row)) and not (got.set["--unlogged"] == true and tracked) and
-            not (got.set["--logged"] == true and not tracked) then
-          kept[#kept + 1] = row
-        end
-      end
+      local kept = Code.only(Code.match(all, got.words, got.values["--path"]), logged, {
+        logged = got.set["--logged"] == true, unlogged = got.set["--unlogged"] == true, pin = got.set["--pin"] == true,
+      })
       local ordered: {Code.Row} = kept
       if got.set["--oldest"] == true then ordered = Code.oldest(kept) end
       local top = math.tointeger(tonumber(got.values["--top"] or "40") or 40) or 40

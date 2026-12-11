@@ -18,6 +18,8 @@ local record Code
     key: string
     path: string
     line: integer
+    --- The TODO's last line, or nil where it is not known.
+    last?: integer
     --- The date of the last commit that touched the line, or "".
     date: string
     --- The abbreviated commit, with a leading `^` for a boundary commit; or "".
@@ -29,6 +31,8 @@ local record Code
   record Source
     path: string
     line: integer
+    --- The TODO's last line, or nil where it is not known.
+    last?: integer
     text: string
     --- The date of the last commit on the line, or "".
     date: string
@@ -45,6 +49,13 @@ local record Code
     --- TODO reads alike under another key) or "gone".
     state: string
     row: Row?
+  end
+
+  --- Which rows [`Code.only`] keeps.
+  record Only
+    logged?: boolean
+    unlogged?: boolean
+    pin?: boolean
   end
 
   --- What a TODO of the tree needs of an item's text to be logged.
@@ -90,26 +101,80 @@ function Code.rows(found: {Code.Source}): {Code.Row}
     end
     rows[#rows + 1] = {
       key = key, path = each.path,
-      line = each.line, date = each.date, commit = each.commit, text = each.text,
+      line = each.line, last = each.last, date = each.date, commit = each.commit, text = each.text,
     }
   end
   return rows
 end
 
---- The TODOs whose path or text has every one of `words`, case aside.
+--- The path and line a word names as `path:line` (or `path:line:column`,
+--- as a compiler prints it, with a leading `./` dropped), where the path
+--- is one of `paths`; "" for any other word, which is searched as text.
+local function at_line(word: string, paths: {string: boolean}): (string, integer)
+  local path, line = word:match("^(.-):(%d+):%d+:?$")
+  if path == nil then path, line = word:match("^(.-):(%d+):?$") end
+  if path == nil or line == nil then return "", 0 end
+  path = path:gsub("^%./", "")
+  if paths[path] ~= true then return "", 0 end
+  return path, math.tointeger(tonumber(line)) or 0
+end
+
+--- The TODOs `path:line` words name, by file and first line: the TODO
+--- whose lines hold the line, or, where a row's last line is not known, the
+--- last TODO of the file that starts at or above it. The other words are
+--- returned to search as text.
+local function at_lines(rows: {Code.Row}, words: {string}): ({string: {integer: boolean}}, {string}, boolean)
+  local paths: mut {string: boolean} = {}
+  for _, row in ipairs(rows) do
+    paths[row.path] = true
+  end
+  local wanted: mut {string: mut {integer}} = {}
+  local rest: mut {string} = {}
+  local named = false
+  for _, word in ipairs(words) do
+    local path, line = at_line(word, paths)
+    if path ~= "" then
+      named = true
+      local lines = wanted[path] or {}
+      lines[#lines + 1] = line
+      wanted[path] = lines
+    else
+      rest[#rest + 1] = word
+    end
+  end
+  local starts: mut {string: {integer: boolean}} = {}
+  for path, lines in pairs(wanted) do
+    local held: mut {integer: boolean} = {}
+    for _, line in ipairs(lines) do
+      local best = 0
+      for _, row in ipairs(rows) do
+        if row.path == path and row.line <= line and row.line > best and (row.last == nil or line <= row.last) then
+          best = row.line
+        end
+      end
+      if best > 0 then held[best] = true end
+    end
+    starts[path] = held
+  end
+  return starts, rest, named
+end
+
+--- The TODOs whose path or text has every one of `words`, case aside. A
+--- word `path:line`, whose path is a TODO's file, keeps only the TODO
+--- that holds the line ([`at_lines`]); several such words keep each one's.
 --- @param rows the TODOs
 --- @param words the words; none keeps every row
 --- @param pattern a Lua pattern the path must match, or nil
 function Code.match(rows: {Code.Row}, words: {string}, pattern: string?): {Code.Row}
+  local starts, rest, named = at_lines(rows, words)
   local out: mut {Code.Row} = {}
   for _, row in ipairs(rows) do
     local hay = (row.path .. " " .. row.text):lower()
-    local all = true
-    for _, word in ipairs(words) do
-      if hay:find(word:lower(), 1, true) == nil then
-        all = false
-        break
-      end
+    local held = starts[row.path]
+    local all = not named or (held ~= nil and held[row.line] == true)
+    for _, word in ipairs(rest) do
+      if not all then break end
+      if hay:find(word:lower(), 1, true) == nil then all = false end
     end
     if all and (pattern == nil or row.path:find(pattern, 1, true) ~= nil) then
       out[#out + 1] = row
@@ -124,6 +189,23 @@ function Code.pinned(row: Code.Row): boolean
   local text = row.text:lower()
   return text:find("%f[%a]pin%f[%A]") ~= nil or text:find("prerelease", 1, true) ~= nil or
     text:find("%f[%a]release%f[%A]") ~= nil
+end
+
+--- The rows a listing keeps: with `logged`, those an item tracks; with
+--- `unlogged`, those none tracks; with `pin`, those that wait on the pin.
+--- @param rows the TODOs
+--- @param tracked the title of the item that tracks each key
+--- @param only which rows to keep
+function Code.only(rows: {Code.Row}, tracked: {string: string}, only: Code.Only): {Code.Row}
+  local out: mut {Code.Row} = {}
+  for _, row in ipairs(rows) do
+    local held = tracked[row.key] ~= nil
+    if (only.pin ~= true or Code.pinned(row)) and not (only.unlogged == true and held) and
+        not (only.logged == true and not held) then
+      out[#out + 1] = row
+    end
+  end
+  return out
 end
 
 --- The rows oldest first, by date; rows with no date come last.
