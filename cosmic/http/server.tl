@@ -75,8 +75,10 @@ local record Server
     length?: integer
     --- Where the request came from: the numeric TCP address of the
     --- connection's far end, as the kernel names it, and the proxy's
-    --- where one sits between (no header is read). Nil where the
-    --- connection has none ([`Net.Conn`]'s `peer` says when).
+    --- where one sits between (no header is read); over a unix socket a
+    --- "unix" address, whose `path` is empty for a client bound nowhere.
+    --- Nil where the connection has none ([`Net.Conn`]'s `peer` says
+    --- when).
     peer?: Net.Address
     --- The listener that accepted the connection, as
     --- [`cosmic.http.server.ServeSpec.listeners`] names it: how a handler tells a request
@@ -1025,7 +1027,7 @@ local function serve_conn(s: Serving, conn: Net.Conn)
   s.wanted = false
   local timed: Timed = { conn = conn, each = s.timeout_ns, deadline = nil, skip = nil }
   local input = wire.input(timed)
-  -- Nil where the connection has none (a unix one); the request then has no peer.
+  -- Nil where the connection has none (its peer reset it); the request then has no peer.
   local peer, _ = conn:peer()
   while true do
     if not wire.buffered(input) then
