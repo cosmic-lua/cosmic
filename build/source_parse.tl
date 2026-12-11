@@ -65,7 +65,8 @@ local record SourceParse
     offset: integer
     --- How many bytes from `offset` the place at fault spans: 0 where the error names a point.
     length: integer
-    --- The second place the error involves (where a name was first given, where a field is declared), where it has one.
+    --- The second place the error involves (where a name was first given, where a field is declared, the opener a syntax
+    --- error is missing the end of), where it has one.
     other?: Scopes.Place
     --- Whether the fix is what to write instead of a name cosmic removed ([`build.removed_fix`]), in place of the checker's own.
     removed: boolean
@@ -283,8 +284,14 @@ function SourceParse.read(source: SourceParse.Source, written?: string, takes?: 
   local errors: mut {Parser.Error} = {}
   for _, e in ipairs(again.errors) do
     local at = SourceParse.placed(lowered.splices, text, e.offset, e.length)
+    local o = e.other
+    local other: Parser.Place? = nil
+    if o ~= nil then
+      local moved = SourceParse.placed(lowered.splices, text, o.offset, o.length)
+      other = { y = moved.y, x = moved.x, offset = moved.offset, length = moved.length }
+    end
     errors[#errors + 1] = { filename = e.filename, code = e.code, msg = e.msg, fix = e.fix, y = at.y, x = at.x,
-      offset = at.offset, length = at.length }
+      offset = at.offset, length = at.length, other = other }
   end
   for _, r in ipairs(lowered.refused) do
     errors[#errors + 1] = { filename = source.filename, code = "template_refused", msg = r.message,
@@ -346,9 +353,11 @@ function SourceParse.parse(source: SourceParse.Source): SourceParse.Parsed
   local read = SourceParse.read(source)
   local syntax: mut {SourceParse.Problem} = {}
   for _, e in ipairs(read.errors) do
+    local o = e.other
     syntax[#syntax + 1] = {
       kind = "error", stage = "syntax", code = tostring(e.code), msg = e.msg, fix = e.fix, y = e.y, x = e.x, offset = e.offset,
       length = e.length, removed = false,
+      other = if o ~= nil then { y = o.y, x = o.x, offset = o.offset, length = o.length } else nil end,
     }
   end
   return { text = read.text, chunk = read.chunk, syntax = syntax }

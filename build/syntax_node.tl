@@ -27,6 +27,12 @@ local record Node
   --- reader works on a tree that is whole.
   parse: function(source: string, name: string, dialect?: Ast.Dialect): Ast.Chunk?, string
 
+  --- What `parse` reads of `source`: the tree, and its errors with their places ([`Parser.Error`]).
+  parsed: function(source: string, name: string, dialect?: Ast.Dialect): Parser.Parsed
+
+  --- The words `parse` gives for the error `e` of the file `name`: `file:line:column: message (code): fix`.
+  error_line: function(name: string, e: Parser.Error): string
+
   --- The names of `chunk` resolved against the globals `declared`, none by default: it sets `binding` on each
   --- [`Ast.Name`] that refers to a binding and returns the facts. The chunk must come from [`Node.parse`].
   scope: function(chunk: Ast.Chunk, name: string, declared?: {string: Scopes.Global}): Scopes.Scoped
@@ -102,18 +108,25 @@ function Node.declared(node: Ast.Node): Node.Declared?
   return nil
 end
 
-function Node.parse(source: string, name: string, dialect?: Ast.Dialect): Ast.Chunk?, string
+function Node.parsed(source: string, name: string, dialect?: Ast.Dialect): Parser.Parsed
   local kind: Ast.Dialect = "tl"
   if dialect ~= nil then
     kind = dialect
   elseif name:find("%.d%.tl$") ~= nil then
     kind = "decl"
   end
-  local parsed = Parser.parse(Lexer.lex(source, name), name, kind)
+  return Parser.parse(Lexer.lex(source, name), name, kind)
+end
+
+function Node.error_line(name: string, e: Parser.Error): string
+  return name .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. tostring(e.code) .. "): " .. e.fix
+end
+
+function Node.parse(source: string, name: string, dialect?: Ast.Dialect): Ast.Chunk?, string
+  local parsed = Node.parsed(source, name, dialect)
   local first = parsed.errors[1]
   if first ~= nil then
-    return nil, name .. ":" .. tostring(first.y) .. ":" .. tostring(first.x) .. ": " .. first.msg .. " (" ..
-      tostring(first.code) .. "): " .. first.fix
+    return nil, Node.error_line(name, first)
   end
   return parsed.chunk, ""
 end
