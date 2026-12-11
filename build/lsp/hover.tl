@@ -160,7 +160,10 @@ function hover.at(d: Docs, text: string, where: protocol.Position, encoding: str
   for _, query in ipairs(queries) do
     local found, _ = Doc.exact(view, query)
     local entry: Doc.Entry? = nil
-    if found ~= nil then entry = found[1] end
+    -- A worked example ([`Search.named`]) is no declaration of the name.
+    if found ~= nil and found[1] ~= nil and assert(found[1]).kind ~= "example" then
+      entry = found[1]
+    end
     if entry ~= nil then
       local title = entry.module
       if entry.symbol ~= "" then title = title .. "." .. entry.symbol end

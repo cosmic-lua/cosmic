@@ -514,11 +514,9 @@ function docs_checks.references(db: Build, help?: {string: string},
   -- gone: `cosmic docs` finds such a name, but a page that names it is
   -- stale.
   local gone: mut {string: string} = {}
-  -- TODO: take a query that names a worked example by its own name
-  -- (`cosmic docs records_interfaces_methods`, which the compiler's
-  -- see-also hints print), so a guide can point a reader at the one
-  -- place an interface is shown; only an exact symbol or a query of
-  -- several words passes here.
+  -- An exact symbol, a worked example by its own name
+  -- (`cosmic docs records_interfaces_methods`, [`Search.named`]) or a
+  -- query of several words passes here.
   local function resolves(query: string): boolean
     local words: mut {string} = {}
     for word in query:gmatch("%S+") do

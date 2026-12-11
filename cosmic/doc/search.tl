@@ -138,10 +138,33 @@ local function one_per_declaration(entries: {Entry}): {Entry}
   return out
 end
 
+--- The columns of `examples` (alias `e`) that [`example_entries`] reads, in its order.
+local example_columns <const> = "e.module, e.name, e.text, e.file, e.line, e.source"
+
+--- `rows` of [`example_columns`], each an entry of kind "example" that
+--- stands for the worked example itself.
+local function example_entries(rows: Sqlite.Rows): {Entry}
+  local out: mut {Entry} = {}
+  for _, row in ipairs(rows) do
+    out[#out + 1] = { module = row:text(1), symbol = "Example." .. row:text(2),
+      source_symbol = "Example." .. row:text(2), exported = true, kind = "example",
+      signature = "", text = row:text(3),
+      file = row:text(4), line = row:integer(5),
+      uses = 0, links = 0, examples = 0,
+      related = { { name = row:text(2), text = row:text(3), file = row:text(4),
+        line = row:integer(5), source = row:text(6) } },
+    }
+  end
+  return out
+end
+
 --- The rows named `query` exactly: a symbol as declared ([`Fs.read`]), a
 --- symbol's last name alone (`read`, matching every `X.read` and
 --- `X:read`), or a module's own row ([`cosmic.fs`]), less a definition
---- its field stands for ([`one_per_declaration`]).
+--- its field stands for ([`one_per_declaration`]); where none is, each
+--- worked example a lowercase name names by its own
+--- (`records_interfaces_methods`, which the compiler's see-also hints
+--- print), as itself.
 function Search.named(db: Sqlite.Handle, public: boolean, query: string): {Entry}?, string
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.named_where("d") ..
@@ -150,7 +173,19 @@ function Search.named(db: Sqlite.Handle, public: boolean, query: string): {Entry
   if rows == nil then
     return nil, tostring(trouble)
   end
-  return one_per_declaration(entries_of(rows)), ""
+  local out = one_per_declaration(entries_of(rows))
+  -- A symbol of the name wins: an example named for the function it shows is on that function's page already.
+  if #out > 0 or query:match("^%l[%w_]*$") == nil then
+    return out, ""
+  end
+  local examples, examples_trouble = db:rows(
+    "SELECT " .. example_columns .. " FROM examples e WHERE e.name = ?1 AND " ..
+      symbols.public_only("e.module", public) .. " ORDER BY e.module, e.file, e.line",
+    { text(query) })
+  if examples == nil then
+    return nil, tostring(examples_trouble)
+  end
+  return example_entries(examples), ""
 end
 
 --- The rows named exactly by one of `names` (`d.symbol IN (...)`), and
@@ -559,7 +594,7 @@ end
 --- its subject.
 local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string): {Entry}?, string
   local rows, trouble = db:rows(
-    "SELECT e.module, e.name, e.text, e.file, e.line, e.source FROM examples_fts " ..
+    "SELECT " .. example_columns .. " FROM examples_fts " ..
       "JOIN examples e ON e.id = examples_fts.rowid " ..
       "WHERE examples_fts MATCH ?1 AND " .. symbols.public_only("e.module", public) ..
       -- Names and prose describe intent; source often mentions incidental APIs.
@@ -568,18 +603,7 @@ local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string
   if rows == nil then
     return nil, tostring(trouble)
   end
-  local out: mut {Entry} = {}
-  for _, row in ipairs(rows) do
-    out[#out + 1] = { module = row:text(1), symbol = "Example." .. row:text(2),
-      source_symbol = "Example." .. row:text(2), exported = true, kind = "example",
-      signature = "", text = row:text(3),
-      file = row:text(4), line = row:integer(5),
-      uses = 0, links = 0, examples = 0,
-      related = { { name = row:text(2), text = row:text(3), file = row:text(4),
-        line = row:integer(5), source = row:text(6) } },
-    }
-  end
-  return out, ""
+  return example_entries(rows), ""
 end
 
 --- Raises where `db` is a test's pure store, which leaves the documentation out: every query would find
