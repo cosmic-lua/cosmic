@@ -85,6 +85,32 @@ local function test_a_lookup_answers_where_the_build_home_is_beneath_the_directo
   assert(result.stdout:find("Fs.read", 1, true), result.stdout)
 end
 
+--- The archive entries' pages list every field of [`Stream.ArchiveEntry`]:
+--- Archive.Entry, an alias, the interface's own, each with its doc, and
+--- Tar.Entry and Zip.Entry their own, which redeclare each. Archive.Reader
+--- lists the reader's methods.
+local function test_the_archive_entry_pages_list_the_interfaces_fields(tmp: string)
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  local function page(query: string): string
+    local result = invoke.run({ "docs", query }, { cwd = work,
+      env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = work .. "/build" } })
+    assert(result.code == 0, query .. ": " .. result.stdout .. result.stderr)
+    return result.stdout
+  end
+  for _, query in ipairs({ "Archive.Entry", "Tar.Entry", "Zip.Entry" }) do
+    local said = page(query)
+    for _, field in ipairs({ "\n    path: string", "\n    kind: ", "\n    mode: integer", "\n    size: integer",
+        "\n    mtime: integer", "\n    linkpath: string", "\n    open" }) do
+      assert(said:find(field, 1, true) ~= nil, query .. " lists no" .. field .. ":\n" .. said)
+    end
+  end
+  local alias = page("Archive.Entry")
+  assert(alias:find("path: string -- The entry's path as the archive stores it.", 1, true) ~= nil, alias)
+  local reader = page("Archive.Reader")
+  assert(reader:find("\n    next()", 1, true) ~= nil and reader:find("\n    close()", 1, true) ~= nil, reader)
+end
+
 --- Every module `cosmic docs` lists is found by `cosmic docs <module>`,
 --- one that returns a function (a command's `main`) with no record to
 --- hold its comment among them.
