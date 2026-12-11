@@ -2810,6 +2810,11 @@ COSMIC_SYSCALL(child_signal_fd, 0) {
   return 1;
 }
 
+COSMIC_SYSCALL(child_signal_caught, 0) {
+  lua_pushboolean(L, cosmic_signal_caught());
+  return 1;
+}
+
 /* The thread [`with_thread`] starts: it waits on the read end of a pipe
  * until its write end is closed, every signal blocked, so each still
  * reaches the Lua thread. */

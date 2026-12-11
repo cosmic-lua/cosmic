@@ -690,7 +690,8 @@ end
 
 --- What [`connection`] made: the socket, or, where there is none, what
 --- went wrong and its errno, which `said` words. `errno` is 0 for a
---- wait's own [`Poll.TIMEOUT`] or "cancelled" in a task.
+--- wait's own [`Poll.TIMEOUT`], "cancelled" in a task, or
+--- [`Poll.INTERRUPTED`] outside one.
 local record Attempt
   socket?: raw_socket.Socket
   trouble?: string
@@ -842,19 +843,12 @@ function Net.nameservers(): ({Net.Endpoint}) | (nil, Failure)
   return value
 end
 
---- A socket connected to `address`, waiting at most `timeout_ns`: in a
---- task of [`Poll.run`], through the run; anywhere else, holding the
---- thread.
+--- A socket connected to `address`, waiting at most `timeout_ns` through
+--- [`Poll.writable`]: in a task of [`Poll.run`], through the run; anywhere
+--- else, holding the thread until a signal the innermost
+--- [`Signal.guard`] caught ends it.
 local function connection(address: Net.Address, timeout_ns: integer?): Attempt
-  -- TODO: connect through raw.start, Poll.wait and raw.connected alone
-  -- outside a task too, as the TODO in cosmic/internal/connection.tl's `waited` says: raw.connect, which
-  -- waits in the core and ends at a caught signal, is what that
-  -- replaces.
   Poll.checked_ns(timeout_ns, "net", "timeout_ns", 3)
-  if not Poll.in_task() then
-    local socket, trouble, errno = raw.connect(address, Poll.milliseconds(timeout_ns))
-    return { socket = socket, trouble = trouble, errno = errno }
-  end
   local socket, trouble, errno = raw.start(address)
   if socket == nil then return { trouble = trouble, errno = errno } end
   local held <close>: Connecting = { socket = socket }

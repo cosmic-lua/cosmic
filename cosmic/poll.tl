@@ -44,6 +44,10 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Waits = require("cosmic.internal.waits")
 
+--- The raw process table, for the signal guards' wake pipe and whether
+--- the innermost guard has caught a signal it has not read.
+local process = require("cosmic.internal.process")
+
 local record Poll
   --- A function running under [`Poll.run`] beside the others, returned by
   --- [`Poll.spawn`].
@@ -125,6 +129,10 @@ local record Poll
   TIMEOUT: string
   --- The words of a wait whose task was cancelled, as `TIMEOUT` is.
   CANCELLED: string
+  --- The words of a wait outside a task that a signal the innermost
+  --- [`Signal.guard`] caught ended, as `TIMEOUT` is: a Failure of kind
+  --- "cancelled" carries them.
+  INTERRUPTED: string
   --- The longest wait [`sys.poll`] takes, in nanoseconds, and so the
   --- longest timeout any wait here, in [`cosmic.child`] and in
   --- [`cosmic.net`] takes: 2^31-1 milliseconds, about 24 days.
@@ -135,6 +143,11 @@ end
 
 Poll.TIMEOUT = "timed out"
 Poll.CANCELLED = "cancelled"
+Poll.INTERRUPTED = "interrupted"
+
+--- How long a wait outside a task polls at a time where the guards' wake
+--- pipe cannot tell it of a signal, as the core's own waits do.
+local SIGNAL_SLICE_MS <const> = 100
 
 --- `ok` and `why` from a wait in words, as a wait returns them.
 local function answered(ok: boolean, why: string): (true) | (nil, Failure)
@@ -730,9 +743,10 @@ function Poll.milliseconds(timeout_ns: integer?): integer
 end
 
 --- Waits for `fd` to have `events` through the run's task, or, for a
---- caller that is none, by holding the thread in [`sys.poll`]. The
---- wait goes on past a signal, which ends [`sys.poll`] early with
---- nothing ready.
+--- caller that is none, by holding the thread in [`sys.poll`] until a
+--- signal the innermost guard caught and has not read ends it. A signal
+--- that ends [`sys.poll`] early with nothing ready and is not the
+--- guard's leaves it waiting.
 local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
                        what: string): boolean, string
   Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 3)
@@ -743,11 +757,40 @@ local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
     return park(task, { task = task, fd = fd, events = events }, timeout_ns)
   end
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  -- Outside a task, the wait also ends at a signal the innermost guard
+  -- caught, as the core's own waits do: the guards' wake pipe wakes it.
+  -- While a run is going -- a task that cannot yield, a coroutine of its
+  -- own inside one, a run closing its tasks -- this must not drain that
+  -- pipe: a task waiting on it (`g:wait`) would lose its wake. Where
+  -- bytes are left in it that tell of no new signal, it then polls the
+  -- descriptor alone in slices and asks between them.
+  local drains = ongoing.loop == nil
+  local sliced = false
   while true do
+    if process.child_signal_caught() then return false, Poll.INTERRUPTED end
+    local wake_fd = if sliced then -1 else process.child_signal_fd() end
     local left = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
-    local revents, trouble = sys.poll({ fd }, { events }, Poll.milliseconds(left))
+    local ms = Poll.milliseconds(left)
+    if sliced and process.child_signal_fd() >= 0 and (ms < 0 or ms > SIGNAL_SLICE_MS) then
+      ms = SIGNAL_SLICE_MS
+    end
+    local fds, masks: {integer}, {integer} = { fd }, { events }
+    if wake_fd >= 0 then fds, masks = { fd, wake_fd }, { events, sys.POLLIN } end
+    local revents, trouble = sys.poll(fds, masks, ms)
     if revents == nil then return false, trouble end
     if revents[1] ~= 0 then return true, "" end
+    if wake_fd >= 0 and (revents[2] or 0) ~= 0 and not process.child_signal_caught() then
+      -- Bytes of a signal already read: emptied where no task can be
+      -- waiting on them, and otherwise left, waiting in slices.
+      if drains then
+        while true do
+          local bytes, _ = sys.read(wake_fd, 512)
+          if bytes == nil or #bytes < 512 then break end
+        end
+      else
+        sliced = true
+      end
+    end
     if deadline ~= nil and Clock.monotonic_ns() >= deadline then return false, Poll.TIMEOUT end
   end
 end
@@ -757,12 +800,12 @@ end
 --- true once it has, nil and a Failure of kind "timeout" once `timeout_ns`
 --- passes first, nil and a Failure of kind "cancelled" once the task is cancelled,
 --- or nil and why the descriptor could not be waited on. In a task
---- the other tasks run meanwhile. A caller that is none holds the thread:
---- one [`sys.poll`] for the whole time left, called again only where it
---- returns early with nothing ready (a signal). With no `timeout_ns`,
---- then, nothing ends the wait but the descriptor, a signal a
---- [`Signal.guard`] caught included; a caller that needs one to break it
---- waits as [`cosmic.net`] does outside a task, in the core's own wait.
+--- the other tasks run meanwhile. A caller that is none holds the thread,
+--- and the wait also ends once the innermost open [`Signal.guard`] has
+--- caught a signal it has not read: nil and a Failure of kind "cancelled"
+--- whose message is [`Poll.INTERRUPTED`], as the waits of
+--- [`cosmic.net`], [`cosmic.http`] and [`cosmic.child`] end. The signal
+--- is left for the guard to read.
 --- In a `<close>` handler of a task the run is ending -- killed, or
 --- closed as the run fails -- it raises, as every wait but a finalizer's
 --- does: such a handler must not hold the thread. In a task, true is no
