@@ -6,13 +6,11 @@
 --- more. A worker the runner marks as held (build.confine's
 --- `held_variable`) and that runs on no database fails the test; an
 --- unmarked worker on none is skipped.
-local Array = require("cosmic.array")
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local confine = require("build.confine")
+local sealed_fixture = require("build.sealed_fixture")
 
 -- The profile "cosmic" (`lua`) for what `cosmic -e` loads, which the child runs.
 -- A worker that nests is held by a root of its own, which only Linux builds
@@ -20,22 +18,8 @@ local confine = require("build.confine")
 -- where the host gives no nest.
 Test.policy{ profiles = { "cosmic" }, grants = { { calls = "nest" } }, requires = { "nest" } }
 
---- This worker's relaunch, the test skipped where it runs on no sealed
---- database (`skip_unless_sealed` of build/sealed_worker_test.tl, for a
---- worker that nests).
-local function sealed_or_skip(): Proc.Relaunch
-  local relaunch, _ = Proc.relaunch()
-  local on_database = relaunch ~= nil and relaunch.argv[2] == "--database"
-  if Env.get(confine.held_variable) ~= nil then
-    assert(on_database, "a sandboxed worker that nests was not given a sealed database")
-  end
-  if not on_database then Test.skip("this worker does not run on a sealed database") end
-  local held = assert(relaunch, "Test.skip ends the test where there is no relaunch")
-  return held
-end
-
 local function test_a_worker_that_nests_runs_on_a_sealed_database()
-  sealed_or_skip()
+  local _ = sealed_fixture.relaunch()
   local outside, _ = Store.source("cosmic.zip")
   assert(outside == nil, "a module outside the closure is in the program")
   local writer, _ = Store.bytecode("build.writer")
@@ -45,13 +29,8 @@ local function test_a_worker_that_nests_runs_on_a_sealed_database()
 end
 
 local function test_a_worker_that_nests_confines_a_child_on_the_same_database()
-  local relaunch = sealed_or_skip()
-  local argv: mut {string} = {}
-  for i, word in ipairs(relaunch.argv) do
-    argv[i] = word
-  end
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = [[
+  local relaunch = sealed_fixture.relaunch()
+  local chunk = [[
 local Store = require("cosmic.store")
 local outside, _ = Store.source("cosmic.zip")
 assert(outside == nil, "a child reads a module outside the closure")
@@ -61,12 +40,12 @@ print("confined")
 ]]
   -- The child runs the core on the worker's own database, which it reads.
   local reads = confine.itself()
-  -- A portable artifact's relaunch is `<core> --artifact <path>`.
-  local artifact = Array.at(relaunch.argv, 3)
-  reads[#reads + 1] = artifact
+  local database = assert(relaunch.database)
+  reads[#reads + 1] = database
   confine.must_confine({ reads = reads })
-  local result, trouble = Child.run(argv, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = relaunch.fds,
+  local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, env = {},
     stdout = "capture", stderr = "capture" })
+  local result, trouble = Child.run(started.argv, started.options)
   confine.confine(nil)
   assert(result ~= nil, tostring(trouble))
   assert(result.code == 0, tostring(result.stderr) .. tostring(result.stdout))

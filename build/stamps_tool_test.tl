@@ -63,7 +63,7 @@ test_child.register("stamped again", function(args: {string}): integer
     assert(Stamp.read(key) == carried[key], key .. " is not answered, though the database holds it")
   end
   local launched, _ = Proc.relaunch()
-  local file = if launched ~= nil and launched.argv[2] == "--artifact" then launched.argv[3] else nil end
+  local file = if launched ~= nil then launched.artifact else nil end
   if file == nil then return no_artifact end
   local bytes = assert(Fs.read(file))
   local parts = assert(artifact.split(bytes))

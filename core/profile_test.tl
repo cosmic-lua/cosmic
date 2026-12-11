@@ -129,13 +129,12 @@ end
 --- variables back.
 local function test_a_child_given_its_own_environment_is_profiled_too()
   local chunk = "local Child = require('cosmic.child') local Env = require('cosmic.env') " ..
-    "local Proc = require('cosmic.proc') local again = assert(Proc.relaunch()) " ..
+    "local Test = require('cosmic.test') " ..
     "local env: mut {string: string} = {} for k, v in pairs(Env.all()) do " ..
     "if k:sub(1, 14) ~= 'COSMIC_PROFILE' then env[k] = v end end " ..
-    "for k, v in pairs(again.env) do env[k] = v end " ..
-    "local argv: mut {string} = {} for _, w in ipairs(again.argv) do argv[#argv + 1] = w end " ..
-    "argv[#argv + 1] = '-e' argv[#argv + 1] = 'local x = 0 for i = 1, 30000000 do x = x + i end' " ..
-    "local r = assert(Child.run(argv, { env = env, fds = again.fds, timeout_ns = 60000000000 })) " ..
+    "local started = Test.cosmic({ '-e', 'local x = 0 for i = 1, 30000000 do x = x + i end' }, " ..
+    "{ env = env, timeout_ns = 60000000000 }) " ..
+    "local r = assert(Child.run(started.argv, started.options)) " ..
     "assert(r.ok, tostring(r.code))"
   local r = run("run", chunk)
   assert(#r.names == 2, table.concat(r.names, ", "))

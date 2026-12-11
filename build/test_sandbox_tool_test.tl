@@ -81,7 +81,7 @@ local function test_the_tree_s_own_program_is_named_in_the_tree(tmp: string)
   inputs.tool = true
   local relaunch, _ = Proc.relaunch()
   local executable, _ = Proc.executable()
-  if relaunch == nil or relaunch.argv[2] ~= "--artifact" or executable == nil then
+  if relaunch == nil or relaunch.artifact == nil or executable == nil then
     assert(test_sandbox.plan(other, scratch, inputs, {}).program == nil)
     return -- no portable artifact to name
   end

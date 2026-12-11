@@ -10,7 +10,6 @@
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local Proc = require("cosmic.proc")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
 local confine = require("build.confine")
@@ -61,18 +60,16 @@ local function test_spawn_validates_fds_and_preserves_cloexec_stdio(tmp: string)
   assert(Fs.write(fixture, [[
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
-local relaunch = assert(Proc.relaunch())
-local function this(chunk: string, word?: string): {string}
-  local argv: mut {string} = { table.unpack(relaunch.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = chunk
-  if word ~= nil then argv[#argv + 1] = word end
-  return argv
+local Test = require("cosmic.test")
+local function this(chunk: string, opts: Child.Options, word?: string): Test.Start
+  local words: mut {string} = { "-e", chunk }
+  if word ~= nil then words[#words + 1] = word end
+  return Test.cosmic(words, opts)
 end
 return function(argv: {string}): integer
   local _, _ = Fs.close(11)
-  local invalid, _ = Child.start(this(""), { timeout_ns = Child.FOREVER, stdout = 11, env = relaunch.env, fds = relaunch.fds })
+  local invalid_start = this("", { timeout_ns = Child.FOREVER, stdout = 11, env = {} })
+  local invalid, _ = Child.start(invalid_start.argv, invalid_start.options)
   if invalid ~= nil then
     local _, _ = invalid:close()
     return 20
@@ -82,9 +79,10 @@ return function(argv: {string}): integer
   assert(Fs.close(0))
   local fd = assert(Fs.open_read((argv[1] or "")))
   assert(fd == 0)
-  local result = assert(Child.run(this("local Fs = require('cosmic.fs') " ..
-    "local expected = ... local got, _ = Fs.take(0, 64) if got == expected then return 0 end return 1", "stdin's own"),
-    { timeout_ns = Child.FOREVER, stdin = fd, process_group = false, env = relaunch.env, fds = relaunch.fds }))
+  local started = this("local Fs = require('cosmic.fs') " ..
+    "local expected = ... local got, _ = Fs.take(0, 64) if got == expected then return 0 end return 1",
+    { timeout_ns = Child.FOREVER, stdin = fd, process_group = false, env = {} }, "stdin's own")
+  local result = assert(Child.run(started.argv, started.options))
   return if result.ok then 0 else 21 end
 end
 ]]))
@@ -101,20 +99,19 @@ local function test_run_forwards_parent_cancellation_after_group_cleanup(tmp: st
   local fixture = tmp .. "/driver.tl"
   assert(Fs.write(fixture, [[
 local Child = require("cosmic.child")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 local AGAIN <const> = ]] .. string.format("%q", AGAIN) .. [[
 
 return function(argv: {string}): integer
-  local relaunch = assert(Proc.relaunch())
-  local words = { table.unpack(relaunch.argv) }
-  words[#words + 1] = "-e"
+  local words: mut {string} = { "-e" }
   words[#words + 1] = AGAIN .. "local h = again('" .. ]] .. string.format("%q", sleeping(30000)) .. [[ ..
     "', { timeout_ns = -1, process_group = false }) local Fs = require('cosmic.fs') local pid, ready = ... " ..
     "if pid == nil or ready == nil then return 2 end " ..
     "assert(Fs.write(pid, tostring(h.pid))) assert(Fs.write(ready, 'ready')) local _, _ = h:wait()"
   words[#words + 1] = (argv[1] or "")
   words[#words + 1] = (argv[2] or "")
-  local result, trouble = Child.run(words, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = relaunch.fds })
+  local started = Test.cosmic(words, { timeout_ns = Child.FOREVER, env = {} })
+  local result, trouble = Child.run(started.argv, started.options)
   if not result then error(trouble) end
   local finished = assert(result)
   return finished.code or 1
@@ -164,20 +161,19 @@ local function start_a_driver(tmp: string, ends: boolean): Child.Handle, integer
   local fixture = tmp .. "/driver.tl"
   assert(Fs.write(fixture, [[
 local Child = require("cosmic.child")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 local AGAIN <const> = ]] .. string.format("%q", AGAIN) .. [[
 
 return function(argv: {string}): integer
-  local relaunch = assert(Proc.relaunch())
-  local words = { table.unpack(relaunch.argv) }
-  words[#words + 1] = "-e"
+  local words: mut {string} = { "-e" }
   words[#words + 1] = "local Fs = require('cosmic.fs') local pid, ready = ... " ..
     "assert(Fs.write(pid!, tostring(require('cosmic.sys').getpid()))) assert(Fs.write(ready!, 'ready')) " ..
     "local _, _ = require('cosmic.clock').sleep(30000000000)"
   words[#words + 1] = (argv[1] or "")
   words[#words + 1] = (argv[2] or "")
-  local h = assert(Child.start(words, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = relaunch.fds,
-    process_group = false, ends_with_parent = ]] .. tostring(ends) .. [[ }))
+  local started = Test.cosmic(words, { timeout_ns = Child.FOREVER, env = {},
+    process_group = false, ends_with_parent = ]] .. tostring(ends) .. [[ })
+  local h = assert(Child.start(started.argv, started.options))
   local _, _ = h:wait()
   return 0
 end
@@ -244,23 +240,17 @@ end
 --- in a relaunched process, since one that already ignores SIGPIPE (a
 --- test runner that fed some child `input`) has no case to show.
 local function test_writing_to_a_gone_stdin_stream_fails_instead_of_ending(tmp: string)
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("a native start has nothing to relaunch")
-    return
-  end
+  local _ = Test.relaunch()
   local script = tmp .. "/writes.tl"
   assert(Fs.write(script, [[
 local Child = require("cosmic.child")
-local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 return function(): integer
   -- The child closes its end of the pipe and lingers; writing a chunk
   -- past what the pipe holds meets the closed end whenever it closes.
-  local relaunch = assert(Proc.relaunch())
-  local argv = { table.unpack(relaunch.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = "require('cosmic.sys').close(0) local _, _ = require('cosmic.clock').sleep(5000000000)"
-  local h = assert(Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", env = relaunch.env, fds = relaunch.fds }))
+  local started = Test.cosmic({ "-e", "require('cosmic.sys').close(0) local _, _ = require('cosmic.clock').sleep(5000000000)" },
+    { timeout_ns = Child.FOREVER, stdin = "stream", env = {} })
+  local h = assert(Child.start(started.argv, started.options))
   local stdin = assert(h.stdin_stream)
   local chunk = string.rep("x", 1 << 20)
   local ok, trouble = true, ""
@@ -287,11 +277,8 @@ end
 --- A handle that has settled has no process left to signal, and the
 --- refusal, which is no system call's, names the module.
 local function test_stopping_a_reaped_child_names_the_module()
-  local relaunch = assert(Proc.relaunch())
-  local argv = { table.unpack(relaunch.argv) }
-  argv[#argv + 1] = "-e"
-  argv[#argv + 1] = "local _ = 1"
-  local h = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = relaunch.fds }))
+  local started = Test.cosmic({ "-e", "local _ = 1" }, { timeout_ns = Child.FOREVER })
+  local h = assert(Child.start(started.argv, started.options))
   assert(h:wait())
   local stopped, why = h:stop()
   assert(stopped == nil and why.message == "child: process already reaped", tostring(why))
@@ -335,13 +322,10 @@ local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
-local Proc = require("cosmic.proc")
-local relaunch = assert(Proc.relaunch())
+local Test = require("cosmic.test")
 local function this(chunk: string): Child.Handle
-  local words: mut {string} = { table.unpack(relaunch.argv) }
-  words[#words + 1] = "-e"
-  words[#words + 1] = chunk
-  return (assert(Child.start(words, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = relaunch.fds })))
+  local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, env = {} })
+  return (assert(Child.start(started.argv, started.options)))
 end
 return function(argv: {string}): integer
   do
@@ -413,27 +397,24 @@ local function test_a_run_inside_a_guard_is_cancelled_and_leaves_the_signal_to_i
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
-local relaunch = assert(Proc.relaunch())
-local function this(chunk: string): {string}
-  local words: mut {string} = { table.unpack(relaunch.argv) }
-  words[#words + 1] = "-e"
-  words[#words + 1] = chunk
-  return words
+local type Failure = require("cosmic.failure")
+local Test = require("cosmic.test")
+local function run(chunk: string): (Child.Result) | (nil, Failure)
+  local started = Test.cosmic({ "-e", chunk }, { env = {}, timeout_ns = Clock.seconds(30) })
+  return Child.run(started.argv, started.options)
 end
 return function(argv: {string}): integer
   local answers: mut {string} = {}
   local guard = assert(Signal.guard())
-  local options: Child.Options = { env = relaunch.env, fds = relaunch.fds, timeout_ns = Clock.seconds(30) }
-  local r, why = Child.run(this("local sys = require('cosmic.sys') " ..
+  local r, why = run("local sys = require('cosmic.sys') " ..
     "assert(sys.kill(" .. tostring(sys.getpid()) .. ", sys.SIGTERM)) " ..
-    "local _, _ = require('cosmic.clock').sleep(30000000000)"), options)
+    "local _, _ = require('cosmic.clock').sleep(30000000000)")
   answers[#answers + 1] = tostring(r == nil) .. " " .. tostring(why)
   answers[#answers + 1] = if why ~= nil then why.kind else "" end
   answers[#answers + 1] = tostring(guard:cancelled())
-  local after = assert(Child.run(this("return 4"), options))
+  local after = assert(run("return 4"))
   answers[#answers + 1] = tostring(after.code)
   local released, _ = guard:release()
   answers[#answers + 1] = tostring(released)

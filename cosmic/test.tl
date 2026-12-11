@@ -766,6 +766,31 @@ function Test.environment(): mut {string:string}
   return out
 end
 
+--- This process's own [`Proc.relaunch`], for a test about how this very
+--- program starts again (its core, artifact or database). Where there
+--- is none -- a native start, with no artifact to start again
+--- ([`Proc.NO_ARTIFACT`]) -- the test is skipped for the requirement
+--- `relaunch` ([`Test.skip`]'s `need`), which a module that always needs
+--- one declares in its `requires` instead; outside a runner, where a
+--- skip does nothing, it raises. Any other failure, an executable or
+--- core that cannot be reopened, is a defect and raises. A test that
+--- only starts this program uses [`Test.cosmic`], which starts it
+--- either way.
+---
+---     local relaunch = Test.relaunch()
+---     if relaunch.artifact == nil then Test.skip("this program is no portable artifact") return end
+--- @return how to start this very program again
+function Test.relaunch(): Proc.Relaunch
+  local found, trouble = Proc.relaunch()
+  if found ~= nil then return found end
+  if trouble.message ~= Proc.NO_ARTIFACT then
+    error("test: relaunch: " .. tostring(trouble), 2)
+  end
+  local reason = "this process has nothing to relaunch: " .. tostring(trouble)
+  Test.skip(reason, "relaunch")
+  error("test: " .. reason, 2)
+end
+
 --- The variables of this process's own start that no process it starts
 --- may inherit: the portable startup test's handshake
 --- (core/startup_test.tl's launches), which a child would wait on for
@@ -787,7 +812,7 @@ local handshake: {string} = {
 --- and nothing can be added to an inherited environment), with the
 --- relaunch's added and the startup test's handshake removed. `fds` is
 --- the caller's with the relaunch's descriptors beside them; `opts.fds`
---- naming a number the relaunch hands the child its artifact or core as
+--- naming a number the relaunch hands the child its artifact, core or database as
 --- raises.
 ---
 --- Under `opts.policy` the command line is the one a policy start
@@ -852,7 +877,7 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     for number, fd in pairs(relaunch.fds) do
       if fds[number] ~= nil then
         error("test: cosmic: descriptor " .. tostring(number) ..
-            " is the one the relaunch hands the program its artifact or core as", 2)
+            " is the one the relaunch hands the program its artifact, core or database as", 2)
       end
       fds[number] = fd
     end
@@ -867,8 +892,9 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   return { argv = argv, options = {
     env = env, fds = fds, cwd = given.cwd, stdin = given.stdin, input = given.input,
     stdout = given.stdout, stderr = given.stderr, capture_limit = given.capture_limit,
-    process_group = given.process_group, timeout_ns = given.timeout_ns, sandbox = given.sandbox,
-    credentials = given.credentials, policy = given.policy, layers = given.layers, relay_log = given.relay_log,
+    process_group = given.process_group, ends_with_parent = given.ends_with_parent, timeout_ns = given.timeout_ns,
+    sandbox = given.sandbox, credentials = given.credentials, policy = given.policy, layers = given.layers,
+    relay_log = given.relay_log, tailscale = given.tailscale,
   } }
 end
 

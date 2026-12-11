@@ -11,28 +11,13 @@
 --- program is no portable artifact, which the run's summary says; an
 --- unmarked worker on none is skipped.
 local Array = require("cosmic.array")
-local Env = require("cosmic.env")
 local Globals = require("cosmic.internal.globals")
-local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local confine = require("build.confine")
+local sealed_fixture = require("build.sealed_fixture")
 
 --- Modules of the tree this module's closure does not hold.
 local outside <const>: {string} = { "cosmic.zip", "build.writer", "build.sealed_worker_store_test" }
-
---- Ends the running test as skipped ([`Test.skip`]) where this worker runs
---- on no sealed database, which a sandboxed one must (the runner marks every
---- held worker: build.confine's `held_variable`); an unmarked worker is
---- skipped where it is not.
-local function skip_unless_sealed()
-  local relaunch, _ = Proc.relaunch()
-  local on_database = relaunch ~= nil and relaunch.argv[2] == "--database"
-  if Env.get(confine.held_variable) ~= nil then
-    assert(on_database, "a sandboxed worker was not given a sealed database")
-  end
-  if not on_database then Test.skip("this worker does not run on a sealed database") end
-end
 
 --- Every way a worker reads the program for `name`, which finds it in none.
 local function absent(name: string)
@@ -57,7 +42,7 @@ local function absent(name: string)
 end
 
 local function test_a_module_outside_the_closure_is_not_in_the_program()
-  skip_unless_sealed()
+  local _ = sealed_fixture.relaunch()
   for _, name in ipairs(outside) do
     absent(name)
   end
@@ -93,7 +78,7 @@ end
 --- The same from a finalizer, which a collection runs where the program calls,
 --- once the test is over included.
 local function test_a_finalizer_finds_no_module_outside_the_closure()
-  skip_unless_sealed()
+  local _ = sealed_fixture.relaunch()
   local failure: Outcome = { value = "not run" }
   do
     local _: Seeker = { failure = failure }

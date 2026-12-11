@@ -59,7 +59,7 @@ local function test_a_sealed_database_runs_its_main_and_requires_its_modules(tmp
   assert(out.databases == "1", tostring(out.databases)) -- checked: map_field*2
   assert(out.outside == "false", "a module outside the sealed set loaded") -- checked: map_field
   assert(out.own_file == "false", "this program's own file was read") -- checked: map_field
-  local core = assert(sys.realpath(Array.at(assert(Proc.relaunch()).argv, 1)))
+  local core = assert(sys.realpath(Array.at(Test.relaunch().argv, 1)))
   assert(out.relaunch == core .. "|--database|" .. assert(sys.realpath(path)), tostring(out.relaunch)) -- checked: map_field*2
 end
 

@@ -8,7 +8,6 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local HttpServer = require("cosmic.http.server")
 local Net = require("cosmic.net")
-local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" }, profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -29,22 +28,16 @@ end
 local function got_with(proxy: string, url: string, variable?: string): string
   local tmp = assert(Fs.mkdtemp("proxy-"))
   assert(Fs.write(tmp .. "/get.tl", GET))
-  local relaunch = assert(Proc.relaunch())
   local env = Env.all()
-  for name, value in pairs(relaunch.env) do
-    env[name] = value
-  end
   for _, name in ipairs({ "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy" }) do
     env[name] = nil
   end
   env["http_proxy"] = nil
   env[variable or "http_proxy"] = proxy
   env["COSMIC_TEST_SANDBOX"] = "0"
-  local argv: mut {string} = { table.unpack(relaunch.argv) }
-  argv[#argv + 1] = tmp .. "/get.tl"
-  argv[#argv + 1] = url
-  local ran = assert(Child.run(argv, { env = env, fds = relaunch.fds, cwd = tmp, stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(120) }))
+  local started = Test.cosmic({ tmp .. "/get.tl", url }, { env = env, cwd = tmp, stdout = "capture",
+    stderr = "capture", timeout_ns = Clock.seconds(120) })
+  local ran = assert(Child.run(started.argv, started.options))
   assert(ran.code == 0, tostring(ran.stderr))
   return ((ran.stdout or ""):gsub("\n$", ""))
 end

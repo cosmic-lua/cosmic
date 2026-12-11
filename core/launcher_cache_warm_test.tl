@@ -240,11 +240,11 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local again = assert(Proc.relaunch())
 local function start(env: {string:string}, fds: {integer:integer}, word: string): string
   local copy: mut {string:string} = {}
   for key, value in pairs(env) do copy[key] = value end
   copy["COSMIC_PORTABLE_CORE_HASHED"] = word
-  local again = assert(Proc.relaunch())
   local argv: mut {string} = {}
   for _, part in ipairs(again.argv) do argv[#argv + 1] = part end
   argv[#argv + 1] = "-e"
@@ -254,7 +254,6 @@ local function start(env: {string:string}, fds: {integer:integer}, word: string)
   return tostring(r.code) .. ":" .. (r.stdout or "") .. (r.stderr or "")
 end
 return function(): integer
-  local again = assert(Proc.relaunch())
   local by_path: mut {string:string} = {}
   for key, value in pairs(again.env) do by_path[key] = value end
   by_path["COSMIC_PORTABLE_ARTIFACT_FD"] = nil

@@ -50,6 +50,12 @@ local record Proc
     --- words runs a verb of cosmic's; one given `argv`, then `script`, then
     --- its words and `cwd` runs this program again (see [`Proc.relaunch`]).
     script?: string
+    --- The artifact this process runs (`argv` is its core, `--artifact`
+    --- and this path); nil for any other start.
+    artifact?: string
+    --- The database this core runs against (`argv` is the core,
+    --- `--database` and this path); nil for any other start.
+    database?: string
   end
 end
 
@@ -145,21 +151,23 @@ local function started(): (Proc.Relaunch) | (nil, Failure)
     -- checked: the child reads that file and never opens the path again.
     local held = found.database_fd
     if held == nil then
-      return { argv = { found.path, "--database", database }, env = {}, fds = {}, cwd = found.cwd }
+      return { argv = { found.path, "--database", database }, env = {}, fds = {}, cwd = found.cwd, database = database }
     end
     return { argv = { found.path, "--database", database }, env = { [DATABASE_FD_NAME] = tostring(DATABASE_FD) },
-      fds = { [DATABASE_FD] = held }, cwd = found.cwd }
+      fds = { [DATABASE_FD] = held }, cwd = found.cwd, database = database }
   end
   if found.host == true then
     return { argv = { found.path }, env = {}, fds = {}, cwd = found.cwd }
   end
   -- One core descriptor serves every relaunch; it is closed on exec, so
   -- nothing but a child it is handed to ever inherits it.
+  local artifact = assert(found.artifact)
   return {
-    argv = { found.path, "--artifact", assert(found.artifact) },
+    argv = { found.path, "--artifact", artifact },
     env = assert(found.environment),
     fds = { [ARTIFACT_FD] = assert(found.artifact_fd), [CORE_FD] = assert(found.core_fd) },
     cwd = found.cwd,
+    artifact = artifact,
   }
 end
 
@@ -201,7 +209,8 @@ function Proc.relaunch(): (Proc.Relaunch) | (nil, Failure)
   -- no script yet.
   local script = source_run.script
   if relaunch.script ~= script then
-    relaunch = { argv = relaunch.argv, env = relaunch.env, fds = relaunch.fds, cwd = relaunch.cwd, script = script }
+    relaunch = { argv = relaunch.argv, env = relaunch.env, fds = relaunch.fds, cwd = relaunch.cwd, script = script,
+      artifact = relaunch.artifact, database = relaunch.database }
   end
   cached.relaunch = relaunch
   return relaunch

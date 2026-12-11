@@ -515,7 +515,7 @@ local function test_the_relay_is_held_by_a_profile_of_its_own(tmp: string)
       end
     end
     assert(replaced, "no parameter names the relay's database")
-    local core = assert(sys.realpath(Array.at(assert(Proc.relaunch()).argv, 1)))
+    local core = assert(sys.realpath(Array.at(Test.relaunch().argv, 1)))
     local probe = run_under(swapped, { core, "--database", real_client, "probe", secret }, tmp)
     holds(probe.refused == "" and probe.code == 0, "the probe did not run under the relay's profile: " ..
         probe.refused .. " " .. probe.output)

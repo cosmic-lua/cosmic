@@ -198,7 +198,7 @@ local function test_descriptor_receive_refuses_and_closes_an_artifact_alias(tmp:
   local sender <close> = assert(socket.connect(address, 5000))
   local receiver <close> = assert(socket.accept(listener:fd()))
   local file = assert(sys.open((assert(Proc.executable())), sys.O_RDONLY))
-  local relaunch = assert(Proc.relaunch())
+  local relaunch = Test.relaunch()
   local copy = tmp .. "/sender-artifact"
   assert(Fs.write(copy, (assert(Fs.read((assert(Proc.executable())))))))
   assert(sys.chmod(copy, 493))

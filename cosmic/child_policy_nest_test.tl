@@ -14,7 +14,6 @@
 --- requires it.
 
 local Child = require("cosmic.child")
-local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
@@ -106,10 +105,10 @@ end
 --- a relaunch hands on -- is refused to a `nest` child as a half-open file
 --- is, naming it, where stat-ing it raised.
 local function test_nest_refuses_the_runtimes_own_descriptors_rather_than_raising(tmp: string)
-  local launched, _ = Proc.relaunch()
+  local launched = Test.relaunch()
   -- A core on a database hands on its database's descriptor alone, which
   -- a nest start binds instead of handing (cosmic/child_policy_database_test.tl).
-  if launched == nil or next(launched.fds) == nil or launched.argv[2] == "--database" then
+  if next(launched.fds) == nil or launched.database ~= nil then
     Test.skip("this start retains no artifact or core descriptor of the runtime's own to refuse")
     return
   end

@@ -79,10 +79,10 @@ local function test_cosmic_adds_the_relaunch_to_a_copy_of_the_options()
       COSMIC_PORTABLE_STARTUP_TEST_READY = "r", COSMIC_PORTABLE_STARTUP_TEST_GO = "g" }
     local fds: {integer:integer | string} = { [3] = 1, [4] = "capture" }
     local sandbox: Child.Sandbox = { offline = true }
-    -- Every field of [`Child.Options`], so one the copy drops fails.
+    -- The fields of [`Child.Options`] a plain start takes, so one the copy drops fails.
     local given: Child.Options = { env = env, cwd = "/somewhere", stdin = "stream", input = "bytes",
       stdout = "capture", stderr = "stdout", fds = fds, capture_limit = 9,
-      process_group = true, timeout_ns = Clock.ms(5), sandbox = sandbox }
+      process_group = true, ends_with_parent = true, timeout_ns = Clock.ms(5), sandbox = sandbox, relay_log = 5 }
     local opts = Test.cosmic({}, given).options
     assert(opts.env ~= env and opts.fds ~= fds, "the caller's tables are copied")
     assert(assert(opts.env)["HOME"] == "/home" and assert(opts.env)["COSMIC_PORTABLE_ARTIFACT"] == "/a" and
@@ -93,7 +93,8 @@ local function test_cosmic_adds_the_relaunch_to_a_copy_of_the_options()
         assert(opts.fds)[255] == 8)
     assert(opts.cwd == "/somewhere" and opts.stdin == "stream" and opts.stdout == "capture" and
         opts.input == "bytes" and opts.stderr == "stdout" and opts.capture_limit == 9 and opts.process_group == true and
-        opts.timeout_ns == Clock.ms(5) and opts.sandbox == sandbox)
+        opts.ends_with_parent == true and opts.timeout_ns == Clock.ms(5) and opts.sandbox == sandbox and
+        opts.relay_log == 5)
     assert(given.env == env and given.fds == fds)
     assert(env["SHARED"] == "caller" and env["COSMIC_PORTABLE_ARTIFACT"] == nil and
         env["COSMIC_PORTABLE_STARTUP_TEST_READY"] == "r" and env["COSMIC_PORTABLE_STARTUP_TEST_GO"] == "g")
@@ -136,11 +137,7 @@ if cmdline ~= nil then print(cmdline:match("^[^%z]*")) else print("") end
 ]] }, { env = {}, cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local r = assert(Child.run(started.argv, started.options))
   assert(r.ok, tostring(r.stdout) .. tostring(r.stderr))
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then
-    Test.skip("a native start has no relaunch to compare")
-    return
-  end
+  local relaunch = Test.relaunch()
   if not assert(Fs.status("/proc/self/cmdline")).exists then
     Test.skip("this host has no /proc/self/cmdline")
   end

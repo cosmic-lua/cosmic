@@ -6,7 +6,6 @@
 --- walk returns at once.
 
 local AllocationFixture = require("build.allocation_fixture")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type raw_process = require("cosmic.internal.process")
 local Test = require("cosmic.test")
@@ -22,7 +21,7 @@ local process = require("cosmic.internal.process")
 --- starts it, handed the chunk `chunk`. A test's worker
 --- always runs from a portable artifact.
 local function spawn_again(chunk: string): integer
-  local relaunch = assert(Proc.relaunch())
+  local relaunch = Test.relaunch()
   local program = assert(relaunch.argv[1], "the relaunch names a program")
   local argv: mut {string} = { table.unpack(relaunch.argv) }
   argv[#argv + 1] = "-e"

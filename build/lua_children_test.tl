@@ -108,14 +108,10 @@ local function test_a_grandchild_runs_the_same_artifact()
   local chunk = [[
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
-local relaunch = assert(Proc.relaunch())
-local argv: mut {string} = {}
-for _, word in ipairs(relaunch.argv) do argv[#argv + 1] = word end
-argv[#argv + 1] = "-e"
-argv[#argv + 1] = "local Zip = require('cosmic.zip') print(Zip)"
-local result = assert(Child.run(argv, { timeout_ns = Child.FOREVER, env = relaunch.env, fds = relaunch.fds,
-  stdout = "capture", stderr = "capture" }))
+local Test = require("cosmic.test")
+local started = Test.cosmic({ "-e", "local Zip = require('cosmic.zip') print(Zip)" },
+  { timeout_ns = Child.FOREVER, env = {}, stdout = "capture", stderr = "capture" })
+local result = assert(Child.run(started.argv, started.options))
 local _, _ = Fs.put(Fs.stdout, tostring(result.ok) .. " " .. (result.stderr or ""))
 ]]
   local ok, out, err = run({ "-e", chunk })

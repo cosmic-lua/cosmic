@@ -14,10 +14,8 @@
 
 local type Sandbox = require("cosmic.sandbox")
 local TestInputsFixture = require("build.test_inputs_fixture")
-local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
 local test_inputs = require("build.test_inputs")
@@ -189,18 +187,18 @@ for _, case in ipairs(cases) do
   print("ok")
 end
 ]]
-  local launched, _ = Proc.relaunch()
-  if launched == nil or launched.argv[2] ~= "--artifact" then
+  local artifact = Test.relaunch().artifact
+  if artifact == nil then
     Test.skip("this program is no portable artifact")
     return
   end
   assert(Fs.mkdirs(tmp .. "/beside/ci"))
-  assert(Fs.symlink(Array.at(launched.argv, 3), tmp .. "/beside/cosmic"))
+  assert(Fs.symlink(artifact, tmp .. "/beside/cosmic"))
   local started = Test.cosmic({ "-e", script })
   local root, scratch = tmp .. "/beside/ci", scratch_in(tmp)
   local env = started.options.env or {}
   env.ROOT, env.SCRATCH, env.PATH = root, scratch, "/usr/bin:/bin" -- checked: map_field*3
-  env.ARTIFACT = launched.argv[3] -- checked: map_field
+  env.ARTIFACT = artifact -- checked: map_field
   local options = { ...started.options, env = env, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(60), cwd = tmp .. "/beside/ci", fds = nil }
   -- The launcher names the artifact by where it was started from: $PWD/$0.
@@ -218,13 +216,11 @@ end
 --- o/bin anyway, and any other runs on a sealed database
 --- ([`build.test_key`]'s `sealed_for`) and is given no artifact at all.
 local function test_a_plan_for_a_nesting_worker_grants_the_artifact_only_with_store(tmp: string)
-  local launched, _ = Proc.relaunch()
-  if launched == nil or launched.argv[2] ~= "--artifact" then
+  local artifact = Test.relaunch().artifact
+  if artifact == nil then
     Test.skip("this program is no portable artifact")
     return
   end
-  -- A portable artifact's relaunch is `<core> --artifact <path>`, checked above.
-  local artifact = Array.at(launched.argv, 3)
   local root, scratch = tmp .. "/root", scratch_in(tmp)
   assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
   assert(Fs.write(support.build_dir(root) .. "/cosmic.db", "x"))
