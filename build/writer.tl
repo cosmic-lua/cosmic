@@ -1496,16 +1496,6 @@ local apart_required <const> = dropped_modules ..
   "SELECT file FROM whole.modules WHERE path IN carried AND " .. identity.apart_from_tool_sql("file") .. " AND " ..
   tool_tree .. " ORDER BY file"
 
---- The type a doc row `d` of a library module that is not public (a
---- `cosmic.internal.*` one, or a closed directory's own) is or is
---- under, as a public declaration spells it after the name its module
---- binds the internal one to: `Handle` of [`sqlite.Handle`] and of
---- [`Handle.exec`].
-local nested_type <const> =
-  "(CASE WHEN d.kind IN ('record', 'interface', 'enum') " ..
-  "THEN substr(d.source_symbol, instr(d.source_symbol, '.') + 1) " ..
-  "ELSE substr(d.symbol, 1, instr(d.symbol, '.') - 1) END)"
-
 --- The public declarations that can name an internal type through a
 --- module binding: the `signature` of each public alias (`type Handle =
 --- raw_sqlite.Handle`) or declaration with bases (`record Options is
@@ -1518,14 +1508,13 @@ local carried_alias_signatures <const> =
   ", alias_signatures AS MATERIALIZED (" ..
   "SELECT b.requires, b.name, p.signature FROM whole.docs p " ..
   "JOIN whole.bound b ON b.path = p.module WHERE " ..
-  symbols.public_only("p.module", true) .. " AND " ..
-  "(p.signature GLOB 'type * = *' OR p.signature GLOB '*record * is *' OR " ..
-  "p.signature GLOB '*interface * is *')) "
+  symbols.public_only("p.module", true) .. " AND " .. symbols.alias_signature("p.signature") .. ") "
 
 --- The condition under which a doc row `d` of a library module that is
 --- not public (`cosmic.internal.*`, or a closed directory's own) is a
 --- nested type -- [`sqlite.Handle`] -- or a member of one
---- ([`Handle.exec`]) that a public declaration reaches: an alias
+--- ([`Handle.exec`]) that a public declaration reaches
+--- ([`symbols.reached_by_alias`]): an alias
 --- (`type Handle = raw_sqlite.Handle`) or a base (`record Options is
 --- raw_http.Options`), whose page lists them, through the name its
 --- module binds `d`'s to ([`build.syntax_analyzer`]'s `Bound`). [`symbols.shown_docs`]
@@ -1538,10 +1527,7 @@ local carried_internal_types =
   "d.id IN (SELECT d.id FROM whole.docs d " ..
   "JOIN alias_signatures a ON a.requires = d.module WHERE " ..
   "d.module LIKE 'cosmic.%' AND d.module NOT IN (SELECT path FROM main.public_modules) AND d.symbol <> '' AND " ..
-  "((d.kind IN ('record', 'interface', 'enum') AND instr(d.source_symbol, '.') > 0) OR " ..
-  "(d.kind IN ('field', 'value', 'metamethod') AND instr(d.symbol, '.') > 0)) AND " ..
-  "(a.signature GLOB '*[ ,]' || a.name || '.' || " .. nested_type .. " OR " ..
-  "a.signature GLOB '*[ ,]' || a.name || '.' || " .. nested_type .. " || ',*'))"
+  symbols.reached_by_alias("d", "a") .. ")"
 
 --- Copies a projection's rows into a fresh schema of the same shape,
 --- leaving out each row `dropped_modules` names. Both schemas come from

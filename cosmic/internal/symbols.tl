@@ -43,6 +43,30 @@ function symbols.library_modules(column: string): string
     " NOT LIKE 'cosmic.internal.%' AND substr(" .. column .. ", -5) <> '_test')"
 end
 
+--- The condition under which the SQL `signature`, a doc row's, is one
+--- that can name a type of another module through the name its module
+--- binds that one to: an alias (`type Handle = raw_sqlite.Handle`) or a
+--- declaration with bases (`record Options is raw_http.Options`).
+function symbols.alias_signature(signature: string): string
+  return "(" .. signature .. " GLOB 'type * = *' OR " .. signature .. " GLOB '*record * is *' OR " ..
+    signature .. " GLOB '*interface * is *')"
+end
+
+--- The condition under which the doc row `d` (an alias of `docs`) is a
+--- nested type of its module ([`sqlite.Handle`]), or a member of one
+--- ([`Handle.exec`]), that the signature `a.signature` names after
+--- `a.name`, the name the declaring module binds `d`'s module to: the
+--- rows a page of the alias lists. `d.symbol` is not ''.
+function symbols.reached_by_alias(d: string, a: string): string
+  local nested = "(CASE WHEN " .. d .. ".kind IN ('record', 'interface', 'enum') " ..
+    "THEN substr(" .. d .. ".source_symbol, instr(" .. d .. ".source_symbol, '.') + 1) " ..
+    "ELSE substr(" .. d .. ".symbol, 1, instr(" .. d .. ".symbol, '.') - 1) END)"
+  return "((" .. d .. ".kind IN ('record', 'interface', 'enum') AND instr(" .. d .. ".source_symbol, '.') > 0) OR " ..
+    "(" .. d .. ".kind IN ('field', 'value', 'metamethod') AND instr(" .. d .. ".symbol, '.') > 0)) AND " ..
+    "(" .. a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. nested .. " OR " ..
+    a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. nested .. " || ',*')"
+end
+
 --- Whether a module is a page of one of the `cosmic` tool's verbs
 --- (cmd/cosmic/help/<verb>.tl): no module of the standard library, yet
 --- what `cosmic help <verb>` and `cosmic docs` show of the verb wherever
