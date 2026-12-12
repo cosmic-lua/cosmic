@@ -526,6 +526,37 @@ local function test_hostile_inputs_are_refused(tmp: string)
   assert(repo:head()! == THIRD)
 end
 
+--- Each part rule of a path, alone, on files that are there: `.git`
+--- in another case (as a case-folding file system reads it) or with a
+--- trailing dot or space (as Windows reads it), its 8.3 name, a `.` or
+--- `..` part through a real directory, an empty part, and a NUL. Nothing
+--- reaches the index. Each name is apart from the repository's own
+--- `.git` on a file system that folds case.
+local function test_add_refuses_each_hostile_part_of_a_path_that_exists(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  local before = assert(Fs.read(root .. "/.git/index"))
+  for _, case in ipairs({
+      { "dir/.GIT/x", '".GIT" part' }, { "dir/.Git/hooks/x", '".Git" part' }, { "GIT~1/config", '"GIT~1" part' },
+      { "dir/.git./x", '".git." part' }, { "dir/.git /x", '".git " part' }, { "dir/.GIT. ./x", '".GIT. ." part' },
+  }) do
+    local path, want = case[1]!, case[2]!
+    put(root, path, "hostile\n")
+    local got, why = repo:add({ path })
+    assert(got == nil and tostring(why):find(want, 1, true) ~= nil, path .. ": " .. tostring(why))
+  end
+  -- dir/b.txt is the scratch repository's, so each of these names a file that is there.
+  for _, case in ipairs({
+      { "dir/../a.txt", '".." part' }, { "dir/./b.txt", '"." part' }, { "dir//b.txt", "empty part" },
+      { "a.txt\0x", "NUL" },
+  }) do
+    local path, want = case[1]!, case[2]!
+    local got, why = repo:add({ path })
+    assert(got == nil and tostring(why):find(want, 1, true) ~= nil, path .. ": " .. tostring(why))
+  end
+  assert(assert(Fs.read(root .. "/.git/index")) == before)
+end
+
 --- Untracked files as `git status -uall` lists them: ignore rules from
 --- `.gitignore` at each level, `info/exclude`, negation, anchors,
 --- directory-only rules and `**`, a nested repository, and a tracked

@@ -1008,10 +1008,12 @@ local loose = GitFixture.loose
 local loose_commit = GitFixture.loose_commit
 
 --- A fast-forward to a hostile tree is refused before anything is
---- written: a `..` part, a `.git` HFS+ reads past an ignorable code
---- point, a link named .gitmodules, a blob the store
---- lacks, and an untracked link where a directory goes, whose target is
---- left alone.
+--- written: a `.` or `..` part; `.git` in another case, with a trailing
+--- dot or space, as GIT~1, or past a code point HFS+ ignores; an empty
+--- name wherever it falls; a link named .gitmodules; a blob the store
+--- lacks; and an untracked link where a directory goes, whose target is
+--- left alone. Each path names the rule of path_trouble that refuses it,
+--- so another layer's refusal does not pass for it.
 local function test_fast_forward_refuses_hostile_trees(tmp: string)
   local root = tmp .. "/r"
   empty(root)
@@ -1024,7 +1026,20 @@ local function test_fast_forward_refuses_hostile_trees(tmp: string)
     assert(not assert(Fs.status(root .. "/a.txt")).exists)
   end
   local up = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
-  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "..", up } }), "..")
+  for _, name in ipairs({ "..", ".", ".GIT", ".Git", "GIT~1", "git~1", ".git.", ".git ", ".GIT . " }) do
+    refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", name, up } }),
+      'path holds a "' .. name .. '" part')
+  end
+  -- An empty name: at the top it is the path "" itself; as a directory, a leading "/"; beneath one, a
+  -- trailing "/"; between two, "//".
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", "", text } }), "an empty path names no file")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "", up } }), "/x: path holds an empty part")
+  local blank_name = loose(root, "tree", "100644 \0" .. Codec.unhex(text)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d", blank_name } }),
+    "d/: path holds an empty part")
+  local blank_dir = loose(root, "tree", "40000 \0" .. Codec.unhex(up)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d", blank_dir } }),
+    "d//x: path holds an empty part")
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules", text } }),
     ".gitmodules may not be a symbolic link")
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules\u{feff}", text } }),
