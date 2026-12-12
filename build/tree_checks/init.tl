@@ -74,6 +74,9 @@ local record tree_checks
     plurals?: {string: Plurals}
     --- Whether the run leaves the stale markers for the caller to remove, rather than naming them as findings.
     mends: boolean
+    --- When the caller's run began ([`Clock.monotonic_ns`]), which the lines that say how long it has run count from:
+    --- the start of the tree checks where not given.
+    started?: integer
   end
 
   --- The lines of checks of the projection already known ([`tree_checks.run`]): those run skips, and what it tells of
@@ -449,7 +452,8 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local sink: Ceilings.Sink = { unmarked = {}, stale = {}, mend = given.mends }
   local _whole <close> = Clock.phase("tree checks")
   local step <close> = Clock.phase("tree checks")
-  local timing: TreeTiming = { began = Clock.monotonic_ns(), run_began = Clock.monotonic_ns(), step = step }
+  local timing: TreeTiming = { began = Clock.monotonic_ns(), run_began = given.started or Clock.monotonic_ns(),
+    step = step }
   tree_begin(timing, "making the projection")
   local db, projection_trouble = tree_build.projection(root, given.standing)
   if db == nil then

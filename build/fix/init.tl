@@ -92,6 +92,7 @@ local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
 
 local logger = require("build.logger")
+local progress = require("build.progress")
 local log = logger.log
 local plural = require("build.plural")
 
@@ -2010,7 +2011,7 @@ local function run_tree_checks(ctx: Fix)
   if picked.whole then
     local mends = ctx.checking ~= true
     local found = tree_checks.whole({ root = root, standing = assert(ctx.standing), plurals = ctx.plurals,
-      mends = mends })
+      mends = mends, started = ctx.started })
     for _, line in ipairs(found.lines) do
       findings[#findings + 1] = line
     end
@@ -2409,6 +2410,31 @@ local function verdicts_path(root: string): string
   return build_paths.resolve(root).directory .. "/fix-verdicts"
 end
 
+--- What says on stderr which stage of a run over the whole tree begins, and how long the last took where that was 3 s
+--- or more, so that a cold run, whose first stages take minutes, is not silent (the tree checks say their own,
+--- [`build.tree_checks`]). Given nil, it ends the stage that runs and begins none. A run of named paths says nothing;
+--- one of `--changed` speaks, since it can read and lay out every file and resolves every file's links.
+local function stages(ctx: Fix): function(name: string?)
+  local whole = assert(ctx.picked).whole
+  local record Running
+    mut name: string?
+    mut began: integer
+  end
+  local running: Running = { name = nil, began = ctx.started }
+  return function(name: string?)
+    if not whole then return end
+    local now = Clock.monotonic_ns()
+    local ran = running.name
+    if ran ~= nil and now - running.began >= 3000000000 then
+      local _, _ = logger.summary("fix", ran .. ": " .. tostring((now - running.began) // 1000000000) .. " s")
+    end
+    running.name, running.began = name, now
+    if name ~= nil then
+      local _, _ = logger.summary("fix", name .. ", " .. progress.elapsed(now - ctx.started) .. " in")
+    end
+  end
+end
+
 --- `cosmic fix [--check] [path...]`. Each phase above does one part, in
 --- order, and the first to return an exit code ends the run.
 --- @param argv {string} The command line, the verb at slot 1
@@ -2475,18 +2501,24 @@ local function fix_verb(argv: {string}): integer
   -- makes one wait: its rows are written at the end of each kind, or dropped where the memo is busy.
   check_memo.buffer_writes(not (assert(ctx.picked).whole and assert(ctx.picked).every == nil))
   start_tally(ctx)
+  local stage = stages(ctx)
   local phase <close> = Clock.phase("fix: C")
+  stage("laying out the C files and templates")
   lay_out_c(ctx)
   check_templates(ctx)
   phase:next("fix: Teal read")
+  stage("reading and laying out the Teal files")
   lay_out_teal(ctx)
   phase:next("fix: Teal built")
+  stage(nil)
   check_alone(ctx)
   find_unbuilt(ctx)
   make_rewrites(ctx)
   run_tree_checks(ctx)
   phase:next("fix: links")
+  stage("resolving the links")
   check_links(ctx)
+  stage(nil)
   phase:next("fix: report")
   say_notes(ctx)
   code = report(ctx)
