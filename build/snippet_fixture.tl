@@ -1,5 +1,7 @@
 --- A snippet of Teal for a test whose subject is a module's types, not the checker: the new checker reads it as a file
 --- alone ([`Pipeline.checked_alone`]), whichever grammar the run asks for, so the verdict and its words are one in both.
+--- One checker lives as long as the module ([`Pipeline.kept_alone`]), so what a snippet lowers of the standard library
+--- is lowered once for the test's snippets, not once for each.
 ---
 --- The module that uses it declares `profiles = { "cosmic" }` and the grant `{ path = "o/bin", letters = "rx" }`, which put
 --- the declarations of the standard library the tool carries in its store, and requires the `cosmic.*` modules the snippets
@@ -14,23 +16,23 @@ local record SnippetFixture
 end
 
 local record Held
-  mut options: Pipeline.Options?
+  mut kept: Pipeline.Kept?
 end
 
-local held: Held = { options = nil }
+local held: Held = { kept = nil }
 
---- The options of a file alone, made once for the module.
-local function options(): Pipeline.Options
-  local made = held.options
+--- The checker of a file alone, made once for the module.
+local function kept(): Pipeline.Kept
+  local made = held.kept
   if made == nil then
-    made = assert(Pipeline.alone())
-    held.options = made
+    made = Pipeline.kept_alone("snippet.tl", (assert(Pipeline.alone())))
+    held.kept = made
   end
   return made
 end
 
 local function lua(text: string): string?, string
-  local made = Pipeline.checked_alone("snippet.tl", text, options())
+  local made = kept():check(text)
   if made.code == nil then
     return nil, table.concat(made.lines, "\n")
   end

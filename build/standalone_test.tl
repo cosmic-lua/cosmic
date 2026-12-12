@@ -192,3 +192,56 @@ local function test_a_file_returns_what_takes_the_command_line(tmp: string)
     { XDG_CACHE_HOME = tmp .. "/cache" }, true)
   assert(chunk ~= nil)
 end
+
+--- Each check of one name after the first is made by a checker that lives on ([`Pipeline.kept_alone`]): its answer to
+--- each text is the one a first check gives, whatever it checked before, and the entry point is held to its declaration
+--- as before.
+local function test_a_name_checked_again_is_answered_as_it_was_first(tmp: string)
+  local variables = { XDG_CACHE_HOME = tmp .. "/cache" }
+  local texts: {string} = {
+    "return function(argv: {string}): integer\n  return #argv\nend\n",
+    "local n: integer = \"no\"\nreturn n\n",
+    "return function(n: integer): integer\n  return n\nend\n",
+    "local Json = require(\"cosmic.json\")\nreturn function(argv: {string}): integer\n  return #Json.encode(argv)\nend\n",
+    "local unused = 1\nreturn function(argv: {string}): integer\n  return #argv\nend\n",
+    -- A name of the library the file does not require is bound for it ([`Pipeline.implied`]).
+    "return function(argv: {string}): integer\n  return #Json.encode(argv)\nend\n",
+  }
+  local first: mut {string} = {}
+  for i, text in ipairs(texts) do
+    -- A name of its own is checked as a first check.
+    local code, trouble = standalone.code("first" .. tostring(i) .. ".tl", text, variables)
+    first[i] = (code or "nil") .. "|" .. (trouble:gsub("first%d+%.tl", "again.tl"))
+  end
+  for round = 1, 2 do
+    for i, text in ipairs(texts) do
+      local code, trouble = standalone.code("again.tl", text .. "-- " .. tostring(round) .. "\n", variables)
+      local made = (code or "nil") .. "|" .. trouble
+      assert(made == first[i]!, tostring(round) .. "." .. tostring(i) .. ": " .. made .. "\nfirst:\n" .. first[i]!)
+    end
+  end
+end
+
+--- A chunk of `cosmic -e` checked again (`own`) and a `--check` (`strict`) are answered as their first checks are too.
+local function test_a_chunk_and_a_strict_check_checked_again_are_answered_as_at_first(tmp: string)
+  local variables = { XDG_CACHE_HOME = tmp .. "/cache" }
+  local texts: {string} = { "return 3\n", "local unused = 1\nreturn 2\n", "local n: integer = \"no\"\nreturn n\n",
+    "return #Json.encode({ 1 })\n" }
+  for _, own in ipairs({ true, false }) do
+    local strict = not own
+    local first: mut {string} = {}
+    for i, text in ipairs(texts) do
+      local code, trouble = standalone.code("one" .. tostring(i) .. ".tl", text, variables, own, nil, strict)
+      first[i] = (code or "nil") .. "|" .. (trouble:gsub("one%d+%.tl", "again.tl"))
+    end
+    for round = 1, 2 do
+      for i, text in ipairs(texts) do
+        local code, trouble = standalone.code("again.tl", text .. "-- " .. tostring(round) .. "\n", variables, own, nil,
+          strict)
+        local made = (code or "nil") .. "|" .. trouble
+        assert(made == first[i]!, tostring(own) .. "." .. tostring(round) .. "." .. tostring(i) .. ": " .. made ..
+            "\nfirst:\n" .. first[i]!)
+      end
+    end
+  end
+end
