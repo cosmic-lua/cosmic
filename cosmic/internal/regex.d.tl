@@ -18,6 +18,10 @@ local record regex
     -- that took no part. An empty match at the 0-based offset `after` is
     -- passed over (-1, the default, passes over none).
     exec: function(Program, text: string, init?: integer, after?: integer): integer?, integer, {integer}?
+    -- A function that returns the next match at or after byte `init` at
+    -- each call, as `exec` returns it, none overlapping, and nil after the
+    -- last; an empty match where the one before it ended is passed over.
+    each: function(Program, text: string, init?: integer): function(): integer?, integer, {integer}?
   end
 
   -- The program of `pattern` under `flags` (any of i, m, s, x), its

@@ -276,6 +276,28 @@ local function test_find_all_passes_over_an_empty_match_after_a_match()
   assert(#words == 2 and words[1] == "two" and words[2] == "three")
 end
 
+local function test_spans_are_where_find_all_finds()
+  local pattern = re("a*|(b)")
+  local text = "baaab"
+  local seen: mut {string} = {}
+  for start, stop, groups in pattern:spans(text) do
+    local group = if groups ~= nil and groups[1] ~= 0 then text:sub(groups[1]!, groups[2]!) else "-" end
+    seen[#seen + 1] = string.format("%d:%d:%s", start, stop, group)
+  end
+  local want: mut {string} = {}
+  for m in pattern:find_all(text) do
+    want[#want + 1] = string.format("%d:%d:%s", m.start, m.stop, m:group(1) or "-")
+  end
+  assert(table.concat(seen, " ") == table.concat(want, " "), table.concat(seen, " "))
+  assert(table.concat(seen, " ") == "1:0:- 2:4:- 6:5:-", table.concat(seen, " "))
+  local after: mut {integer} = {}
+  for start in re("\\d"):spans("1a2b3", 2) do
+    after[#after + 1] = start
+  end
+  assert(table.concat(after, ",") == "3,5")
+  assert(re("x"):spans("abc", 9)() == nil)
+end
+
 local function test_replace_fills_in_groups()
   local email = re("(\\w+)@(?<domain>\\w+)")
   local out, count = email:replace("a@b, c@d", "$2:${1}/${domain}$$")
@@ -388,6 +410,57 @@ local function test_a_search_passes_over_text_that_cannot_start_a_match()
   assert(not re(none):test(pad) and re(none .. "|a"):find(pad .. "a")!.start == 101)
 end
 
+local function test_a_literal_every_match_holds_is_looked_for_first()
+  -- The literal is inside, after a class: present, absent, and present
+  -- only before where the search starts.
+  assert(re("\\d+-foo-\\d+"):find("x 12-foo-3")!.text == "12-foo-3")
+  assert(re("\\d+-foo-\\d+"):find("12-fo-3 12-oof-3") == nil)
+  assert(re("\\d+-foo-\\d+"):find("1-foo-2 x", 2) == nil)
+  assert(re("\\d+-foo-\\d+"):find("1-foo-2 3-foo-4", 2)!.text == "3-foo-4")
+  -- Only a literal in every match is required: not one in an
+  -- alternative, an optional group or a repeat that may run no turns.
+  assert(re("\\w(?:foo|bar)"):find("xbar")!.text == "xbar")
+  assert(re("\\w(?:foo)?z"):find("xz")!.text == "xz")
+  assert(re("\\w(?:foo)*z"):find("xz")!.text == "xz")
+  assert(re("\\w(?:foo){0,2}z"):find("xz")!.text == "xz")
+  assert(re("\\w(?:foo)+z"):find("xz xfoofooz")!.text == "xfoofooz")
+  -- Under i a letter is no literal; a character past ASCII is its bytes.
+  assert(re("\\dFOO", "i"):find("1foo")!.text == "1foo")
+  assert(re("\\d(?i)FOO"):find("1foo")!.text == "1foo")
+  assert(re("\\d\u{e9}t\u{e9}"):find("x1\u{e9}t\u{e9}")!.start == 2)
+  assert(re("\\d\u{e9}t\u{e9}"):find("1\u{e9}t\u{e8}") == nil)
+  -- U+FFFD also matches a byte that begins no character.
+  assert(re("\\d\u{fffd}x"):find("1\xffx")!.start == 1)
+  -- Assertions between characters leave the literal whole; a literal
+  -- longer than the most looked for is still matched whole.
+  assert(re("\\d\\bab\\Bcd"):find("1 9abcd") == nil)
+  assert(re("\\w\\b-ab"):find("x-ab")!.text == "x-ab")
+  local long = string.rep("abcdefghij", 5)
+  assert(re("\\d" .. long .. "\\d"):find("x1" .. long .. "2")!.start == 2)
+  assert(re("\\d" .. long .. "\\d"):find("1" .. long:sub(1, 49) .. "2") == nil)
+  -- In a group, and in a repeat that runs at least once.
+  assert(re("\\d(ab(cd))\\d"):find("1abcd2")!:group(2) == "cd")
+  assert(re("\\s(?:x\\dyz){2}"):find(" x1yzx2yz")!.start == 1)
+  assert(not re("\\s(?:x\\dyz){2}"):test(" x1yxx2yx"))
+  -- A long text is tested 32 offsets a step for the literal's two rarest
+  -- bytes: where they stand but the rest differs, at every place in and
+  -- after the steps, and at the last offset the literal fits.
+  local pad = string.rep(".", 100)
+  local need = re("\\d-QxZ-\\d")
+  for at = 1, 101 do
+    local before = pad:sub(1, at - 1)
+    assert(need:find(before .. "1-QxZ-2" .. pad)!.start == at, at)
+    assert(need:find(pad .. before .. "1-QxZ-2")!.start == 101 + at - 1, at)
+    assert(not need:test(before .. "1-QyZ-2" .. pad), at)
+    assert(not need:test(before .. "1-QxZ" .. pad), at)
+    assert(not need:test(pad .. before .. "1-QxZ-"), at)
+  end
+  -- An anchored pattern looks for no literal: it fails or matches at once.
+  local anchored = re("\\A\\d+-foo-")
+  assert(anchored:find("12-foo-" .. pad)!.text == "12-foo-" and not anchored:test("12-foo-", 2))
+  assert(re("^\\d+-foo-", "m"):find(pad .. "\n3-foo-")!.start == 102)
+end
+
 local function test_patterns_that_backtrack_badly_run_in_linear_time()
   -- Each of these takes a backtracking engine time exponential in the
   -- text's length: at 20,000 bytes it would never finish.
@@ -440,6 +513,16 @@ local function bench_test_a_class_repeat_absent_from_a_long_text(b: Bench.B)
   end
 end
 
+local function bench_test_a_class_start_and_an_absent_inner_literal(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("\\d+-foo-\\d+")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(not pattern:test(text))
+  end
+end
+
 local function bench_find_all_words(b: Bench.B)
   local text = sample_log()
   local pattern = re("\\w+")
@@ -448,6 +531,20 @@ local function bench_find_all_words(b: Bench.B)
   for _ = 1, b.n do
     local count = 0
     for _ in pattern:find_all(text) do
+      count = count + 1
+    end
+    assert(count > 0)
+  end
+end
+
+local function bench_spans_of_words(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("\\w+")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local count = 0
+    for _ in pattern:spans(text) do
       count = count + 1
     end
     assert(count > 0)
