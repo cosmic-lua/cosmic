@@ -3,6 +3,7 @@
 --- is also run as the Lua [`lang.codegen`] writes ([`Programs.execute`]) and prints what it computes; a program that
 --- would fail at run time if a rule had a hole is held refused beside the one that stands.
 local Array = require("cosmic.array")
+local Codes = require("lang.check_codes")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 
@@ -1029,4 +1030,26 @@ local function test_a_generic_function_whose_result_nothing_solves_is_no_functio
       "  local ok, s = f(42)\n  if ok then return s:upper() end\n  return s\nend\nprint(use(trust))\n", "cast_refused not_assignable")
   Programs.refused("local function pair<T>(v: any): (integer, T)\n  return 1, v as T -- checked: cast_refused\nend\n" ..
       "local f: function(any): string = pair\nprint(f(1))\n", "cast_refused not_assignable")
+end
+
+--- Where arguments that have no type between them are both below the type the call is expected to have, that type is
+--- the bound ([`Generics.expect`]); a conflict with it names the expected type as its source, not an argument.
+local function test_a_conflict_with_the_expected_type_names_it_as_the_source()
+  local function only(body: string): Codes.Error
+    local r = Programs.run(body)
+    assert(#r.errors == 1 and r.errors[1].code == "infer_conflict", Programs.codes(r))
+    return Array.at(r.errors, 1)
+  end
+  local args = "local i: integer = 1\nlocal s: string = \"s\"\n"
+  -- An exact bound from a `mut` collection.
+  local exact = only("local function f<T>(a: T, _b: T, c: mut {T}): T\n  return c[1] or a\nend\n" ..
+      "local xs: mut {integer} = { 1 }\n" .. args .. "local x: integer | string = f(i, s, xs)\nprint(x)\n")
+  assert(exact.msg:find("`T` of `f` is `integer` from argument 3 and `integer | string` from the type the call is " ..
+      "expected to have", 1, true) ~= nil, exact.msg)
+  assert(exact.fix:find("declare what takes its result `integer`", 1, true) ~= nil, exact.fix)
+  -- An upper bound from a function that takes it.
+  local upper = only("local function g<T>(a: T, b: T, h: function(T)): T\n  h(a)\n  return b\nend\n" ..
+      "local function hi(n: integer)\n  print(n)\nend\n" .. args .. "local x: integer | string = g(i, s, hi)\nprint(x)\n")
+  assert(upper.msg:find("`T` of `g` is `integer | string` from the type the call is expected to have and `integer` " ..
+      "from argument 3", 1, true) ~= nil, upper.msg)
 end
