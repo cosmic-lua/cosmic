@@ -475,7 +475,7 @@ COSMIC_SYSCALL(core_path, 0);
 COSMIC_SYSCALL(getenv, 1);
 
 /*
- * --- Sets one variable of this process's environment, or unsets it where `value` is nil. A child started after with no environment of its own is handed it, and `getenv` and `environ` read it; one started before keeps what it had. A name that is empty or holds "=", or a name or value that holds a NUL, is EINVAL. Not safe beside another thread that reads the environment: cosmic runs Lua on one.
+ * --- Sets one variable of this process's environment, or unsets it where `value` is nil. A child started after with no environment of its own is handed it, and `getenv` and `environ` read it; one started before keeps what it had. The old value's bytes are written over in place first, so a reader of this process's memory (/proc/<pid>/environ, KERN_PROCARGS2) no longer finds it. A name that is empty or holds "=", or a name or value that holds a NUL, is EINVAL. Not safe beside another thread that reads the environment: cosmic runs Lua on one.
  * ---@param name string the variable to set
  * ---@param value? string its value, or nil to unset it
  * ---@return boolean ok false on failure

@@ -34,6 +34,7 @@
 --- the server.
 
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -46,7 +47,13 @@ local record Auth
   type Sign = function(): {string: string}?, string
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
+  --- The variables that hold a secret of the agent's: the API's
+  --- credentials, OpenRouter's key and GitHub's token.
+  SECRETS: {string}
 end
+
+Auth.SECRETS = { "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_IDENTITY_TOKEN", "OPENROUTER_API_KEY",
+  "GITHUB_TOKEN" }
 
 Auth.now_ns = Clock.now_ns
 
@@ -132,6 +139,17 @@ function Auth.from(env: function(string): string?, base: string, send?: Auth.Sen
     end
     return { authorization = "Bearer " .. now.token }, ""
   end, ""
+end
+
+--- Moves each of [`Auth.SECRETS`] that is set out of the memory this
+--- process started with ([`Env.hide`]): on macOS a Seatbelt-held program
+--- reads that memory of any process of its user (KERN_PROCARGS2). The
+--- agent and the children it hands them to still read them; a tool's
+--- policy hands none.
+function Auth.hide_secrets()
+  for _, name in ipairs(Auth.SECRETS) do
+    local _ = Env.hide(name)
+  end
 end
 
 return Auth

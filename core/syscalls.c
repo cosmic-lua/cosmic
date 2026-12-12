@@ -209,21 +209,41 @@ COSMIC_SYSCALL(getenv, 1) {
   return 1;
 }
 
+/* Overwrites in place the value of each entry of the environment that
+ * names `name`. Linux's /proc/<pid>/environ and macOS's KERN_PROCARGS2
+ * read the environment a process started with from its memory, which
+ * unsetenv and setenv leave as it was: a secret unset or replaced is
+ * read there until its bytes are written over (D077: a Seatbelt-held
+ * program reads any same-user process's KERN_PROCARGS2). */
+static void scrub_env (const char *name, size_t length) {
+  for (char **at = COSMIC_ENVIRON; at != NULL && *at != NULL; at++) {
+    if (strncmp(*at, name, length) == 0 && (*at)[length] == '=') {
+      volatile char *value = *at + length + 1;
+      while (*value != '\0') *value++ = '\0';
+    }
+  }
+}
+
 /* setenv and unsetenv copy what they are given, so the value Lua owns
  * may be collected after. A name that is empty, or holds "=" or a NUL,
- * names no variable: EINVAL, before anything is changed. */
+ * names no variable: EINVAL, before anything is changed. The old value's
+ * bytes are written over first ([`scrub_env`]): after, libc may have
+ * freed a string it made. A setenv that then fails (ENOMEM) leaves the
+ * variable set to "". A getenv pointer held across the call reads "". */
 COSMIC_SYSCALL(setenv, 2) {
   size_t length;
   const char *name = luaL_checklstring(L, 1, &length);
   if (length == 0 || memchr(name, '=', length) != NULL || strlen(name) != length)
     return cosmic_fail_effect(L, EINVAL);
   if (lua_isnoneornil(L, 2)) {
+    scrub_env(name, length);
     if (unsetenv(name) != 0) return cosmic_fail_effect(L, errno);
     return cosmic_ok(L);
   }
   size_t value_length;
   const char *value = luaL_checklstring(L, 2, &value_length);
   if (strlen(value) != value_length) return cosmic_fail_effect(L, EINVAL);
+  scrub_env(name, length);
   if (setenv(name, value, 1) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }
