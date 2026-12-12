@@ -151,38 +151,51 @@ function Attachment.block(item: Attachment.Item): Json.Value
   return { type = "image", source = { type = "base64", media_type = item.media_type, data = Codec.base64(item.data) } }
 end
 
---- Whether any of the conversation's `messages` (the Messages API's form) holds an `input_audio` block: a sound.
-function Attachment.holds_audio(messages: {Json.Value}): boolean
+--- Calls `each` with each content block of the conversation's `messages` (the Messages API's form), and with each
+--- block inside a `tool_result`'s content, until `each` returns true: true where it did. A tool result holds text
+--- alone today, but one that holds an image (an MCP server's, say) is counted as it comes.
+local function blocks(messages: {Json.Value}, each: function(block: {string: Json.Value}): boolean): boolean
+  local function walk(content?: Json.Value): boolean
+    for _, b in ipairs(Json.array_of(content) or {}) do
+      local block, _ = Json.to_object(b)
+      if block ~= nil then
+        if each(block) then return true end
+        if block["type"] == "tool_result" and walk(block["content"]) then return true end
+      end
+    end
+    return false
+  end
   for _, entry in ipairs(messages) do
     local message, _ = Json.to_object(entry)
-    local blocks = Json.array_of(message and message["content"])
-    for _, b in ipairs(blocks or {}) do
-      local block, _ = Json.to_object(b)
-      if block ~= nil and block["type"] == "input_audio" then return true end
-    end
+    if walk(message and message["content"]) then return true end
   end
   return false
 end
 
---- The bytes of base64 the images and sounds of the conversation's `messages` (the Messages API's form) hold.
+--- Whether any of the conversation's `messages` (the Messages API's form) holds an `input_audio` block: a sound.
+function Attachment.holds_audio(messages: {Json.Value}): boolean
+  return blocks(messages, function(block: {string: Json.Value}): boolean
+    return block["type"] == "input_audio"
+  end)
+end
+
+--- The bytes of base64 the images and sounds of the conversation's `messages` (the Messages API's form) hold, those
+--- of a tool's result included.
 function Attachment.carried(messages: {Json.Value}): integer
   local total = 0
-  for _, entry in ipairs(messages) do
-    local message, _ = Json.to_object(entry)
-    for _, b in ipairs(Json.array_of(message and message["content"]) or {}) do
-      local block, _ = Json.to_object(b)
-      local kind = block and block["type"]
-      local held: Json.Value? = nil
-      if block ~= nil and kind == "image" then
-        local source = Json.object_of(block["source"])
-        held = source and source["data"]
-      elseif block ~= nil and kind == "input_audio" then
-        local heard = Json.object_of(block["input_audio"])
-        held = heard and heard["data"]
-      end
-      if held is string then total = total + #held end
+  local _ = blocks(messages, function(block: {string: Json.Value}): boolean
+    local kind = block["type"]
+    local held: Json.Value? = nil
+    if kind == "image" then
+      local source = Json.object_of(block["source"])
+      held = source and source["data"]
+    elseif kind == "input_audio" then
+      local heard = Json.object_of(block["input_audio"])
+      held = heard and heard["data"]
     end
-  end
+    if held is string then total = total + #held end
+    return false
+  end)
   return total
 end
 
