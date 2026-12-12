@@ -11,6 +11,7 @@ local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Pipeline = require("build.pipeline")
+local Rewrite = require("lang.rewrite")
 local code_identity = require("build.code_identity")
 local Programs = require("lang.check_programs")
 local Scopes = require("lang.scopes")
@@ -1027,4 +1028,77 @@ local function test_a_kept_checker_lowers_the_library_once()
   assert(second.code ~= nil and second.code == Pipeline.checked_alone("snippet.tl", text, boxed()).code,
     table.concat(second.lines, "\n"))
   assert(kept:lowerings() == lowered + 1, "the text alone, not cosmic.box: " .. tostring(kept:lowerings() - lowered))
+end
+
+--- [`Pipeline.implied`] checks the text again with the requires it adds before the first line, after a `#!` line where
+--- there is one, and tells the second check's edits and messages at the text's own places. The check here is a stand-in
+--- that refuses the word `bad`, as the checker would with a rewrite, wherever it stands in the text it is given. Each
+--- message names, twice as `shadows` does, the first `bad` past the first line: a place on another line than its own.
+local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places()
+  local function check(text: string): Pipeline.Alone
+    local places: mut {{integer}} = {}
+    local at = 1
+    while true do
+      local offset = text:find("bad", at, true)
+      if offset == nil then
+        break
+      end
+      local before = text:sub(1, offset - 1)
+      local _, newlines = before:gsub("\n", "")
+      places[#places + 1] = { offset, newlines + 1, offset - (before:match(".*\n()") or 1) + 1 }
+      at = offset + 3
+    end
+    local named = "?"
+    for _, p in ipairs(places) do
+      if named == "?" and p[2]! > 1 then
+        named = tostring(p[2]) .. ":" .. tostring(p[3])
+      end
+    end
+    local lines: mut {string} = {}
+    local edits: mut {Rewrite.Edit} = {}
+    for _, p in ipairs(places) do
+      local offset, y, x = p[1]!, p[2]!, p[3]!
+      lines[#lines + 1] = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": `bad` is refused, declared at " .. named ..
+        "; rename it (declared at " .. named .. ")"
+      edits[#edits + 1] = { code = "c", y = y, x = x, offset = offset, length = 3, before = "", after = "" }
+    end
+    return { code = nil, lines = lines, stages = {}, edits = edits }
+  end
+  local function implied(text: string): Pipeline.Alone
+    local made: Pipeline.Alone = { code = nil, lines = { "f.tl:1:1: `Json` is not declared" }, stages = {},
+      implicit = { { "Json", "cosmic.json" } } }
+    return Pipeline.implied(made, "f.tl", text, check)
+  end
+  -- The second check's edits and messages, told at the text's places, are what a check of the text alone gives.
+  local function same(text: string)
+    local by_itself = check(text)
+    local got = implied(text)
+    local edits = assert(got.edits)
+    local want = assert(by_itself.edits)
+    assert(#edits == #want, tostring(#edits))
+    for i, e in ipairs(edits) do
+      local w = want[i]!
+      assert(e.offset == w.offset and e.y == w.y and e.x == w.x, text .. ": " .. tostring(e.offset) .. " " ..
+          tostring(e.y) .. ":" .. tostring(e.x) .. ", where " .. tostring(w.offset) .. " " .. tostring(w.y) .. ":" .. tostring(w.x))
+    end
+    assert(#got.lines == #by_itself.lines, tostring(#got.lines))
+    for i, line in ipairs(got.lines) do
+      assert(line == by_itself.lines[i], line .. ", where " .. tostring(by_itself.lines[i]))
+    end
+  end
+  -- A rewrite after a `#!` line, on the line the requires go on, and one on the next line past the width of the
+  -- requires, whose message names the place on the line before.
+  same("#!/usr/bin/env cosmic\nprint(Json.quote(bad))\nprint(\"a text long enough to pass the requires\", bad)\n")
+  -- A `#!` line that ends with CRLF is kept whole.
+  same("#!/usr/bin/env cosmic\r\nprint(Json.quote(bad))\r\n")
+  -- A rewrite within the `#!` line stays where it is.
+  same("#!/usr/bin/bad cosmic\nprint(Json.quote(bad))\n")
+  -- Without a `#!` line, the requires go on line 1.
+  same("print(Json.quote(bad))\nprint(\"a text long enough to pass the requires\", bad)\n")
+  -- A text of only a `#!` line: with no line after it, nothing is added and the refusal stands; with an empty one, the
+  -- requires go on it and the text is taken.
+  local only = implied("#!/usr/bin/env cosmic")
+  assert(only.lines[1] == "f.tl:1:1: `Json` is not declared" and only.edits == nil, only.lines[1])
+  local empty = implied("#!/usr/bin/env cosmic\n")
+  assert(#empty.lines == 0 and #assert(empty.edits) == 0, empty.lines[1])
 end
