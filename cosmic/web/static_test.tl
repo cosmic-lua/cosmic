@@ -568,3 +568,37 @@ local function test_blanks_in_accept_encoding_cost_time_linear_in_their_run()
   local spaced = client:get("/static/css/app.css", { headers = { ["Accept-Encoding"] = "br , gzip ; q=0.5 " } })
   assert(spaced.headers["content-encoding"] == "gzip")
 end
+
+--- A source that is not Assets.directory holds a name for every path
+--- it is asked, so only the mount's own rule keeps a dotfile or a
+--- backslash from it: each is a 404 and the source is never asked, while
+--- a plain name is served. A `..` part or a NUL is the router's to
+--- refuse (400) before the mount; the mount's rules for a NUL, a "/" and
+--- an empty segment stand behind the router's and no request reaches
+--- them.
+local function test_the_mount_refuses_a_hidden_or_strange_segment_before_any_source()
+  local held = assert(Assets.memory({ ["x"] = "secret" }):get("x"))
+  local asked: mut {string} = {}
+  local source: Assets.Source = {
+    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+      asked[#asked + 1] = path
+      return held, ""
+    end,
+    paths = function(_self: Assets.Source): {string} return { "x" } end,
+    dynamic = function(_self: Assets.Source): boolean return false end,
+  }
+  local client = client_of({ source = source })
+  local refused: {integer:{string}} = {
+    [404] = { "/static/.env", "/static/css/.git/config", "/static/a%5Cb", "/static/..%5Cx" },
+    [400] = { "/static/%2E%2E/x", "/static/a/%2e%2e", "/static/a%00b" },
+  }
+  for want, paths in pairs(refused) do
+    for _, path in ipairs(paths) do
+      local res = client:get(path)
+      assert(res.status == want and res.body ~= "secret", path .. " " .. tostring(res.status))
+    end
+  end
+  assert(#asked == 0, "the source was asked for " .. table.concat(asked, ", "))
+  local plain = client:get("/static/plain.txt")
+  assert(plain.status == 200 and plain.body == "secret" and asked[1] == "plain.txt", tostring(plain.status))
+end
