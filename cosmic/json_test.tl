@@ -588,18 +588,28 @@ local function test_sorted_is_byte_order()
   assert(encoded({ ["b"] = 1, ["a"] = 2, ["ab"] = 3, ["B"] = 4, ["\xc3\xa9"] = 5 }) ==
       '{"B":4,"a":2,"ab":3,"b":1,"\xc3\xa9":5}', "keys in byte order")
   -- An object of a few members and one of many are written by two paths, in the same order.
-  for _, size in ipairs({ 32, 33 }) do
+  for _, size in ipairs({ 28, 29 }) do
     local object: mut {string: integer} = {}
     local names: mut {string} = {}
     for i = 1, size do
-      local name = string.rep("k", i % 3) .. tostring(size - i)
+      -- Some names share their first eight bytes, or hold NUL bytes,
+      -- which a compare by those bytes alone cannot order.
+      local name = if i % 4 == 0 then "a_shared_head_" .. tostring(size - i)
+        elseif i % 4 == 1 then "a" .. string.rep("\0", i % 5) .. tostring(i)
+        else string.rep("k", i % 3) .. tostring(size - i) end
       object[name] = i
+      names[#names + 1] = name
+    end
+    -- Names that differ only by trailing NUL bytes, and ones whose first
+    -- eight bytes include a byte past 0x7f.
+    for _, name in ipairs({ "z", "z\0", "z\0\0", "\xc3\xa9x" }) do
+      object[name] = #names + 1
       names[#names + 1] = name
     end
     table.sort(names)
     local members: mut {string} = {}
     for _, name in ipairs(names) do
-      members[#members + 1] = '"' .. name .. '":' .. tostring(object[name])
+      members[#members + 1] = Json.quote(name) .. ':' .. tostring(object[name])
     end
     assert(encoded(object) == "{" .. table.concat(members, ",") .. "}", tostring(size) .. " keys in byte order")
   end
@@ -1620,6 +1630,27 @@ local function bench_get_2_steps_41_keys(b: Bench.B)
   for _ = 1, b.n do
     local got, why = Json.get(value, { "user", "screen_name" })
     if got ~= "cosmic" then error(tostring(why)) end
+  end
+end
+
+--- An object of more than 32 members, which the encoder sorts off the stack.
+local function bench_encode_41_keys(b: Bench.B)
+  local user = tweet_user()
+  b.reset()
+  for _ = 1, b.n do
+    assert(Json.encode(user))
+  end
+end
+
+--- The same with keys of 48 bytes, which Lua does not intern.
+local function bench_encode_41_long_keys(b: Bench.B)
+  local user: mut {string: Json.Value} = {}
+  for i = 1, 41 do
+    user[("member_with_a_long_name_%024d"):format(i)] = i
+  end
+  b.reset()
+  for _ = 1, b.n do
+    assert(Json.encode(user))
   end
 end
 
