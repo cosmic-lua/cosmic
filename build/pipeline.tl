@@ -225,9 +225,9 @@ local record Pipeline
     --- one lowered adds one, its own.
     lowerings: function(Kept): integer
   end
-  --- A [`Pipeline.Kept`] whose texts are each the file `file`, with `options`, `tests` and `declared_return` as
+  --- A [`Pipeline.Kept`] whose texts are each the file `file`, with `options`, `tests`, `declared_return` and `entry` as
   --- [`Pipeline.checked_alone`] takes them.
-  kept_alone: function(file: string, options: Options, tests?: boolean, declared_return?: boolean): Kept
+  kept_alone: function(file: string, options: Options, tests?: boolean, declared_return?: boolean, entry?: boolean): Kept
 
   --- The `cosmic.*` modules of the running binary, each its stub or its source ([`build.standard_text`]), a declaration
   --- ([`cosmic.sys`]) as one.
@@ -1268,13 +1268,13 @@ function Pipeline.checked_alone(file: string, text: string, options: Pipeline.Op
   return assert(Pipeline.checked_alone_each({ { file, text } }, options, tests, declared_return, entry)[1])
 end
 
-function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: boolean, declared_return?: boolean):
-    Pipeline.Kept
-  local kind = if tests == true then "test" else "main" end
+function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: boolean, declared_return?: boolean,
+                             entry?: boolean): Pipeline.Kept
+  local kind = if tests == true then "test" elseif entry == true then "entry" else "main" end
   local built: Pipeline.Built? = nil
   local function check(text: string): Pipeline.Alone
     if RecordSplices.mentions(text) then
-      return Pipeline.checked_alone(file, text, options, tests, declared_return)
+      return Pipeline.checked_alone(file, text, options, tests, declared_return, entry)
     end
     local b = built
     if b == nil then
@@ -1301,6 +1301,8 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       -- that has not met the module: the build's scratch is kept, and holds the text before.
       if plain == true then return check(text) end
       if options.lax ~= true then return check(text) end
+      -- A text with calls to splice is checked alone, which binds what it implies already.
+      if RecordSplices.mentions(text) then return check(text) end
       return Pipeline.implied(check(text), file, text, check)
     end,
   }

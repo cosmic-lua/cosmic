@@ -55,6 +55,7 @@ local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Compiled = require("cosmic.internal.compiled")
 local type Driver = require("build.driver")
+local type Checker = require("build.pipeline")
 local Globals = require("cosmic.internal.globals")
 local exit_status = require("build.exit_status")
 local type importer = require("build.importer")
@@ -198,12 +199,70 @@ function standalone.loaded_with<M>(file: string, code: string, modules: {string:
   return loaded_in(file, code, own)
 end
 
+--- What [`checked`] holds: the keys checked once, and one checker that lives on, for the key last checked again.
+local record Held
+  mut seen: mut {string: boolean}
+  mut count: integer
+  mut key: string?
+  mut kept: Checker.Kept?
+end
+local held: Held = { seen = {}, count = 0, key = nil, kept = nil }
+--- How many keys [`held`] remembers as seen; past this they are forgotten, so a process that checks many names keeps
+--- a small table. Only one checker is ever kept.
+local HELD_MOST <const> = 64
+
+--- What the checker makes of `source`, the file `file`, alone ([`Pipeline.checked_alone`]) as [`standalone.code`] asks:
+--- with the tool's own modules where `own`, and an unused name refused where `strict`. nil and why where the options of a
+--- file alone cannot be had.
+local function checked(file: string, source: string, own: boolean, strict: boolean): Checker.Alone?, string
+  local Pipeline = require("build.pipeline")
+  local key = file .. "\0" .. tostring(own) .. tostring(strict)
+  local kept = held.kept
+  if kept ~= nil and held.key == key then
+    -- Taken while it checks, so a check that raises leaves no half-made build to answer the next.
+    held.kept, held.key = nil, nil
+    local made = kept:check(source)
+    held.kept, held.key = kept, key
+    return made, ""
+  end
+  local options, trouble = Pipeline.alone()
+  if options == nil then
+    return nil, file .. ": " .. trouble
+  end
+  if own then
+    options = { globals = options.globals, types = options.types,
+      standard = Pipeline.carried_own(), project = options.project }
+  end
+  -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `--check`, `cosmic fix`
+  -- and a tree's tests still refuse it.
+  options.lax = not strict
+  -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
+  local entry = not own
+  if held.seen[key] == nil then
+    if held.count >= HELD_MOST then
+      held.seen, held.count = {}, 0
+    end
+    held.seen[key] = true
+    held.count = held.count + 1
+    return Pipeline.checked_alone(file, source, options, nil, entry, entry), ""
+  end
+  -- The checker kept before is dropped first, so two are never held at once.
+  held.kept, held.key = nil, nil
+  local made = Pipeline.kept_alone(file, options, nil, entry, entry)
+  local answer = made:check(source)
+  held.kept, held.key = made, key
+  return answer, ""
+end
+
 --- `file`'s Teal, checked and compiled to Lua -- from the cache when this
 --- binary compiled these exact bytes cleanly before, and kept there when
 --- not. The cache is found through `variables` when given (as
 --- [`Fs.cache_dir`] finds it), and this process's own otherwise. nil and
---- every complaint of the checker when the file is not clean. Every check
---- creates its own program; previous declarations are not shared. The new
+--- every complaint of the checker when the file is not clean. The first
+--- check of a file name in a process builds a program of its own and drops it, so a run that checks one file holds no
+--- checker while the file runs; a later check of that name, as the same `own` and `strict` ask, keeps a checker that
+--- lives on ([`Pipeline.kept_alone`]), so what the earlier texts lowered of the standard library is not lowered again.
+--- One such checker is kept at a time: that of the name last checked again. The new
 --- checker ([`build.pipeline`]) holds the file to no ceiling and takes `cosmic.*` from this binary. With `own`, as `cosmic -e` asks, the file
 --- may also require the tool's own modules, which the checker types from their sources ([`build.standard_text`]'s `own`):
 --- the binary's database holds those as it holds the standard library's, so its Lua is kept as a file's is, under a
@@ -223,25 +282,15 @@ function standalone.code(file: string, source: string, variables?: {string:strin
     -- What the checker reads besides the file is the declarations of the standard library (and for `own` the tool's
     -- modules), which the tool carries, read only for a file the cache does not hold. So is the checker itself: a
     -- cached run loads none of its hundred modules (build/standalone_test.tl holds it to that).
-    local Pipeline = require("build.pipeline")
-    local options, trouble = Pipeline.alone()
-    if options == nil then
-      return nil, file .. ": " .. trouble
+    local made, trouble = checked(file, source, own == true, strict == true)
+    if made == nil then
+      return nil, trouble
     end
-    if own == true then
-      options = { globals = options.globals, types = options.types,
-        standard = Pipeline.carried_own(), project = options.project }
-    end
-    -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `--check`, `cosmic fix`
-    -- and a tree's tests still refuse it.
-    options.lax = strict ~= true
-    -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
-    local generated, generate_trouble = Pipeline.lone(file, source, options, nil, own ~= true)
-    if generated == nil then
+    if made.code == nil then
       if outcome ~= nil then outcome.refused = true end
-      return nil, generate_trouble
+      return nil, table.concat(made.lines, "\n")
     end
-    code = generated
+    code = made.code
     if cached ~= nil then
       local _, _ = Fs.write(cached, code, 0x180)
       sweep((assert(cached:match("^(.*)/[^/]+$"))))
