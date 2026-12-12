@@ -145,11 +145,43 @@ local record Build
   mut steps: integer
 end
 
+--- Whether the RFC 8259 number `text` names a whole number: its digits,
+--- with trailing zeros dropped, end at or left of where its exponent
+--- puts the point.
+local function names_an_integer(text: string): boolean
+  local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)[eE]?([+-]?%d*)$")
+  if whole == nil or fraction == nil or exponent == nil then return false end
+  local digits = (whole .. fraction):gsub("^0+", "")
+  local trimmed = digits:gsub("0+$", "")
+  if trimmed == "" then return true end
+  -- An exponent past 2^53 is far past any count of digits, and held
+  -- there so the sum below cannot wrap.
+  local shift = math.tointeger(tonumber(if exponent ~= "" then exponent else "0" end))
+  if shift == nil or shift > 2 ^ 53 or shift < -2 ^ 53 then
+    shift = if exponent:sub(1, 1) == "-" then -(1 << 53) else 1 << 53 end
+  end
+  return shift - #fraction + (#digits - #trimmed) >= 0
+end
+
+--- `v` as a Lua number when it is a number: a [`Json.Number`] as the
+--- double nearest it; else nil.
+local function numeric(v: Json.Value): number?
+  if v is number then return v end
+  local big = Json.as_number(v)
+  if big ~= nil then return tonumber(tostring(big)) end
+  return nil
+end
+
 --- The kind of JSON value `v` is: "null", "boolean", "number" (or "integer" for a whole one), "string", "array" or
---- "object".
+--- "object". A [`Json.Number`] is an integer when its text names one, whatever its point or exponent:
+--- `1.0` and `1e400` are integers, `1.5` is not.
 local function kind_of(v: Json.Value): string
   if v is string then return "string" end
   if v is boolean then return "boolean" end
+  local big = Json.as_number(v)
+  if big ~= nil then
+    return if names_an_integer(tostring(big)) then "integer" else "number" end
+  end
   if v is number then
     if math.type(v) == "integer" or (v == math.floor(v) and v > -2 ^ 63 and v < 2 ^ 63) then
       return "integer"
@@ -179,8 +211,11 @@ function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): bo
   build.steps = build.steps + 1
   if depth > MAX_DEPTH then return false end
   local ka, kb = kind_of(a), kind_of(b)
-  local numeric = (ka == "integer" or ka == "number") and (kb == "integer" or kb == "number")
-  if numeric then return a == b end
+  -- Numbers compare as doubles, a [`Json.Number`] as the one nearest
+  -- it, as [`Json.diff`] compares them.
+  if (ka == "integer" or ka == "number") and (kb == "integer" or kb == "number") then
+    return numeric(a) == numeric(b)
+  end
   if ka ~= kb then return false end
   if ka == "array" then
     local xs, ys = assert(Json.array_of(a)), assert(Json.array_of(b))
@@ -711,22 +746,23 @@ function S.check(build: Build, node: Node, v: Json.Value, path: string, depth: i
     if pattern ~= nil and not pattern:test(v) then
       return fail(path, shown(v) .. " does not match " .. Json.quote(node.pattern_text or "") .. " (pattern)")
     end
-  elseif v is number then
+  elseif numeric(v) ~= nil then
+    local n = numeric(v)!
     local lo, hi, xlo, xhi, m = node.minimum, node.maximum, node.exclusive_minimum, node.exclusive_maximum,
       node.multiple_of
-    if lo ~= nil and v < lo then
+    if lo ~= nil and n < lo then
       return fail(path, shown(v) .. " is less than the minimum, " .. shown(lo))
     end
-    if hi ~= nil and v > hi then
+    if hi ~= nil and n > hi then
       return fail(path, shown(v) .. " is more than the maximum, " .. shown(hi))
     end
-    if xlo ~= nil and v <= xlo then
+    if xlo ~= nil and n <= xlo then
       return fail(path, shown(v) .. " is not above " .. shown(xlo) .. " (exclusiveMinimum)")
     end
-    if xhi ~= nil and v >= xhi then
+    if xhi ~= nil and n >= xhi then
       return fail(path, shown(v) .. " is not below " .. shown(xhi) .. " (exclusiveMaximum)")
     end
-    if m ~= nil and not multiple(v, m) then
+    if m ~= nil and not multiple(n, m) then
       return fail(path, shown(v) .. " is not a multiple of " .. shown(m))
     end
   elseif kind == "array" then

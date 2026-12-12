@@ -267,16 +267,16 @@ local function test_json_null_is_a_missing_value()
 end
 
 -- A whole number another encoder wrote as a float reads as an integer,
--- and a number too big for one, kept as its digits, is refused by name.
+-- and a number too big for one, kept as a Json.Number, is refused by name.
 local function test_json_numbers_meet_integer()
   local got11, why11 = Json.decode("8080.0")
   assert(got11 ~= nil, tostring(why11))
   local port = present_or(Shape.into(present_or(got11, tostring(why11)), Shape.integer))
   assert(math.type(port) == "integer" and port == 8080)
-  local got12, why12 = Json.decode("18446744073709551615", { big_numbers_as_strings = true })
+  local got12, why12 = Json.decode("18446744073709551615", { big_numbers = true })
   assert(got12 ~= nil, tostring(why12))
   local big = present_or(got12, tostring(why12))
-  fails(big, Shape.integer, "$: want integer, got string")
+  fails(big, Shape.integer, "$: want integer, got big number")
 end
 
 -- Decode, check, re-encode: the result holds only what the spec names,

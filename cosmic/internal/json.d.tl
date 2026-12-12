@@ -10,9 +10,17 @@ local record json
     userdata
   end
 
+  -- The type of a number JSON holds past what a Lua number keeps
+  -- exactly: a userdata holding the number's text, which `encode`
+  -- writes as it is. `tostring` gives the text, and two are `==` when
+  -- their texts are.
+  record Number
+    userdata
+  end
+
   -- What JSON can say as a Lua value, as [`decode_lines`] builds it:
   -- cosmic/json.tl's [`Json.Value`], which is this type.
-  type Value = string | number | boolean | Null | {Value} | {string: Value}
+  type Value = string | number | boolean | Null | Number | {Value} | {string: Value}
 
   -- What `decode` builds of a value, for `only`: all of it when
   -- `whole`, else, in an object, the members `names` holds and, in an
@@ -28,8 +36,8 @@ local record json
   -- text is not one RFC 8259 JSON value (JSON5 when `json5`; either
   -- with `#` line comments when `hash_comments`) or nests
   -- past `max_depth` (`default_depth` when absent). With
-  -- `big_as_string`, an integer past 64 bits, or a number past a
-  -- double's range, decodes as its text. With `lone_surrogates`, a lone
+  -- `big_numbers`, an integer past 64 bits, or a number past a
+  -- double's range, decodes as a [`Number`] holding its text. With `lone_surrogates`, a lone
   -- surrogate escape decodes as U+FFFD. An object with a key twice is
   -- refused, naming where, unless `duplicate_keys`: then the last of its
   -- members stands. Raises when `max_depth` is
@@ -49,7 +57,7 @@ local record json
   -- keeps its elements' positions, marked as one with holes. A text that
   -- is no array or object is the value whole.
   decode: function(text: string, null?: any, max_depth?: integer,
-                   json5?: boolean, big_as_string?: boolean,
+                   json5?: boolean, big_numbers?: boolean,
                    lone_surrogates?: boolean, record?: integer,
                    hash_comments?: boolean,
                    duplicate_keys?: boolean, line?: integer, column?: integer,
@@ -65,7 +73,7 @@ local record json
   -- line's message when one does not decode. Raises when `at` is past
   -- the byte after the text, `line` is below 1 or `most` below 1.
   decode_lines: function(text: string, null?: any, max_depth?: integer,
-                         json5?: boolean, big_as_string?: boolean,
+                         json5?: boolean, big_numbers?: boolean,
                          lone_surrogates?: boolean, hash_comments?: boolean,
                          duplicate_keys?: boolean, only?: Selection, at?: integer,
                          line?: integer, most?: integer): any?, string, integer?, integer?
@@ -74,7 +82,7 @@ local record json
   -- no value.
   check: function(text: string, max_depth?: integer, json5?: boolean,
                   lone_surrogates?: boolean, hash_comments?: boolean,
-                  duplicate_keys?: boolean, big_as_string?: boolean): boolean, string
+                  duplicate_keys?: boolean, big_numbers?: boolean): boolean, string
   -- The value `text` holds, read as `check` reads it, written again as
   -- RFC 8259 text: its members in the text's order and its numbers as
   -- written (a JSON5 form as RFC 8259 writes the number), laid out as
@@ -124,6 +132,11 @@ local record json
   -- nesting past [`depth_limit`], counting `level` tables around them
   -- (default 0). It reads keys raw.
   same: function(a: any, b: any, level?: integer): boolean?
+  -- A [`Number`] holding `text`, and "". nil and a message when `text`
+  -- is not an RFC 8259 number.
+  number: function(text: string): Number?, string
+  -- `v` when it is a [`Number`], else nil.
+  as_number: function(v: any): Number?
   -- How a table encodes: see cosmic/json.tl's [`Json.layout`].
   enum TableLayout
     "array"

@@ -165,7 +165,9 @@ end
 local function canonical(value: any, where: string): string?, string
   local text, err = Json.encode_any(finite(value), CANONICAL)
   if text == nil then return nil, where .. ": decoded, but did not encode: " .. tostring(err) end
-  local back, berr = Json.decode(text, { null_value = Json.null, max_depth = 1000 })
+  -- A big number encodes as its text, which only `big_numbers` reads
+  -- back; what any other value encodes as reads the same either way.
+  local back, berr = Json.decode(text, { null_value = Json.null, max_depth = 1000, big_numbers = true })
   if berr ~= nil then
     return nil, where .. ": encode wrote what decode refuses: " .. tostring(berr)
   end
@@ -246,7 +248,7 @@ local function decode_starved(input: string): string
   local lines: mut {string} = {}
   for _, json5 in ipairs({ false, true }) do
     for _, big in ipairs({ false, true }) do
-      local value, why = Json.decode(input, { null_value = Json.null, json5 = json5, big_numbers_as_strings = big })
+      local value, why = Json.decode(input, { null_value = Json.null, json5 = json5, big_numbers = big })
       local line = "decode: " .. flat(tostring(why))
       if value ~= nil then
         local encoded, ewhy = Json.encode(value)
@@ -263,25 +265,25 @@ end
 local function decode_holds(input: string): boolean, string
   local strict_text: string? = nil
   for _, json5 in ipairs({ false, true }) do
-    -- What decode without big_numbers_as_strings said of the text, which
+    -- What decode without big_numbers said of the text, which
     -- format reads as it does ("" when it read).
     local small_err = ""
     for _, big in ipairs({ false, true }) do
       local where = ("json5=%s big=%s"):format(tostring(json5), tostring(big))
       local ok, value, err = decode_once(input, { null_value = Json.null, json5 = json5,
-        big_numbers_as_strings = big, duplicate_keys = true }, where)
+        big_numbers = big, duplicate_keys = true }, where)
       if not ok then return false, err end
       if not big then small_err = err end
       -- Without duplicate_keys, a text reads as it did with it, or is
       -- refused for a key twice, naming where; and only such a text.
       local once_ok, once_value, once_err = decode_once(input, { null_value = Json.null, json5 = json5,
-        big_numbers_as_strings = big }, where .. " refusing duplicate keys")
+        big_numbers = big }, where .. " refusing duplicate keys")
       if not once_ok then return false, once_err end
       -- Whether a text that reads holds a key twice is decided from
       -- the members `format` writes, not by decode's own check.
       -- `format` reads a text as `decode` reads it without
-      -- big_numbers_as_strings, so a number past a double's range
-      -- (`1e400`) that only big_numbers_as_strings reads is refused there;
+      -- big_numbers, so a number past a double's range
+      -- (`1e400`) that only big_numbers reads is refused there;
       -- and it refuses JSON5's NaN and infinities, which JSON has no text for.
       local formatted, format_err = Json.format(input, { json5 = json5, duplicate_keys = true })
       if err == "" and formatted == nil then
@@ -338,7 +340,7 @@ local function decode_holds(input: string): boolean, string
       if not plain_ok then return false, plain_err end
       -- lone_surrogates is total too, and changes only what failed.
       local lone_ok, lone_value, lone_err = decode_once(input, { null_value = Json.null, json5 = json5,
-        big_numbers_as_strings = big, lone_surrogates = true, duplicate_keys = true }, where .. " lone_surrogates")
+        big_numbers = big, lone_surrogates = true, duplicate_keys = true }, where .. " lone_surrogates")
       if not lone_ok then return false, lone_err end
       if err == "" then
         if lone_err ~= "" then
@@ -353,7 +355,7 @@ local function decode_holds(input: string): boolean, string
       -- hash_comments is total too, and only widens what reads: a text
       -- that read without it holds `#` only inside strings.
       local hash_ok, hash_value, hash_err = decode_once(input, { null_value = Json.null, json5 = json5,
-        big_numbers_as_strings = big, hash_comments = true, duplicate_keys = true }, where .. " hash_comments")
+        big_numbers = big, hash_comments = true, duplicate_keys = true }, where .. " hash_comments")
       if not hash_ok then return false, hash_err end
       if err == "" then
         if hash_err ~= "" then
@@ -1097,7 +1099,9 @@ local function encode_holds(input: string): boolean, string
   if expected == nil then
     return false, "encoded laid out, but not compactly: " .. tostring(eerr)
   end
-  local back, berr = Json.decode(text, { null_value = Json.null, max_depth = 1000 })
+  -- A big number encodes as its text, which only `big_numbers` reads
+  -- back; what any other value encodes as reads the same either way.
+  local back, berr = Json.decode(text, { null_value = Json.null, max_depth = 1000, big_numbers = true })
   if berr ~= nil then
     return false, "wrote what decode refuses: " .. tostring(berr) .. ": " .. text
   end

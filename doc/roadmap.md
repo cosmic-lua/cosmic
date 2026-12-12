@@ -301,7 +301,7 @@ promises lean on come first:
   modules and what a program gets from each.
 - `shape` specs a caller may come to need, each added once one does: a
   `nullable` that tells `null` from a missing key (a PATCH body's two
-  meanings); `big_integer`, taking the digits `big_numbers_as_strings`
+  meanings); `big_integer`, taking the [`Json.Number`] `big_numbers`
   decodes an integer past 64 bits to; checks past a value's type (a
   range, a pattern, a length) as `Shape.check(spec, fn)` or a few named
   ones; and `Shape.lazy(function(): Spec)`, so a spec can name itself for
@@ -581,6 +581,7 @@ four-producer provenance join.
 [`Html.url_part`]: ../cosmic/html.tl
 [`Input.Invalid`]: ../cosmic/web/input.tl
 [`Json.decode`]: ../cosmic/json.tl
+[`Json.Number`]: ../cosmic/json.tl
 [`lang/flow.tl`]: ../lang/flow.tl
 [`lang/stdlib.d.tl`]: ../lang/stdlib.d.tl
 [`Mdns.responder`]: ../cosmic/mdns.tl

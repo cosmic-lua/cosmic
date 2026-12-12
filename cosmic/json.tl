@@ -250,11 +250,11 @@ local record Json
     --- ends where a `//` comment would.
     hash_comments?: boolean
     --- Decode an integer that does not fit in 64 bits, or a number
-    --- past a double's range, as its digits in a string rather than
-    --- the nearest float (default false): `18446744073709551615` stays
-    --- exact as `"18446744073709551615"`. For large unsigned IDs. It
-    --- encodes back as a string, not a number.
-    big_numbers_as_strings?: boolean
+    --- past a double's range, as a [`Json.Number`] holding its text
+    --- rather than the nearest float (default false):
+    --- `18446744073709551615` stays exact, and encodes back as that
+    --- number. For large unsigned IDs.
+    big_numbers?: boolean
     --- Read a lone surrogate escape -- `\ud83d` with no low half after
     --- it, or a low half alone -- as U+FFFD rather than failing
     --- (default false), for text a writer cut in the middle of a
@@ -319,9 +319,9 @@ local record Json
   record Token
     --- What the token is.
     kind: Json.TokenKind
-    --- A key's or a string's text, a number, a boolean; nil for the
-    --- rest.
-    value?: string | number | boolean
+    --- A key's or a string's text, a number (a [`Json.Number`] for a
+    --- big one read under `big_numbers`), a boolean; nil for the rest.
+    value?: string | number | boolean | Json.Number
   end
 
   --- What [`Json.reader`] may be told. Every field is optional, and each
@@ -333,8 +333,8 @@ local record Json
     max_depth?: integer
     --- Read an object that holds a key twice rather than refusing it.
     duplicate_keys?: boolean
-    --- Read a number past 64 bits or a double's range as its digits.
-    big_numbers_as_strings?: boolean
+    --- Read a number past 64 bits or a double's range as a [`Json.Number`].
+    big_numbers?: boolean
     --- Read a lone surrogate escape as U+FFFD.
     lone_surrogates?: boolean
     --- Read JSON5, as `decode` does: comments, single-quoted strings,
@@ -399,14 +399,21 @@ local record Json
   --- The type of [`Json.null`], the one value of it.
   type Null = raw_json.Null
 
-  --- What JSON can say, as a Lua value: a string, a number, a boolean, [`Json.null`], an array of these
+  --- A number JSON holds past what a Lua number keeps exactly, as
+  --- [`Json.decode`] reads one under `big_numbers` and [`Json.number`]
+  --- makes one: a userdata holding the number's text, which `encode`
+  --- writes as it is. `tostring` gives the text, two are `==` when their
+  --- texts are, and [`Json.diff`] compares one as the double nearest it.
+  type Number = raw_json.Number
+
+  --- What JSON can say, as a Lua value: a string, a number, a boolean, [`Json.null`], a [`Json.Number`], an array of these
   --- or an object of these, nested as deep as [`Json.depth_limit`] allows. [`Json.encode`] and `Web.json`
   --- take it, so `Json.encode({ name = "x", n = 1, tags = { "a", "b" } })` is checked as it is written.
   --- A record, a class or a nil is none of its arms: see [`Json.encode_any`]. What [`Json.decode`] returns is a [`Json.Value`].
   ---
   --- The fork reads this declaration, and every parameter that takes it, as `any`; the new checker reads `string | number | boolean |
-  --- Json.Null | {Json.Value} | {string: Json.Value}`.
-  type Value = string | number | boolean | Json.Null | {Json.Value} | {string: Json.Value}
+  --- Json.Null | Json.Number | {Json.Value} | {string: Json.Value}`.
+  type Value = string | number | boolean | Json.Null | Json.Number | {Json.Value} | {string: Json.Value}
 
   --- A path to one value inside another, as Lua steps: each a member's
   --- name (a string) or an array's position (an integer), counted from
@@ -518,6 +525,8 @@ local function value_of(v: any): Json.Value?
   if v is number then return v end
   if v is boolean then return v end
   if rawequal(v, Json.null) then return Json.null end
+  local big = raw.as_number(v)
+  if big ~= nil then return big end
   local object = members_of(v)
   if object == nil or Json.layout(object) == "mixed" then return nil end
   return object
@@ -591,7 +600,7 @@ local function decode_with(text: string, opts: Json.DecodeOptions, record?: inte
     if made ~= false then only = made end
   end
   local value, err = raw.decode(text, null_value, opts.max_depth, opts.json5,
-    opts.big_numbers_as_strings, opts.lone_surrogates, record, opts.hash_comments,
+    opts.big_numbers, opts.lone_surrogates, record, opts.hash_comments,
     opts.duplicate_keys, nil, nil, nil, nil, only)
   if err ~= "" then return refuse(err) end
   return decoded(value)
@@ -622,6 +631,7 @@ local function kind(v: any): string
   if v == nil or rawequal(v, raw.null) then
     return "null"
   end
+  if raw.as_number(v) ~= nil then return "number" end
   if type(v) == "table" then
     return if raw.is_array(v) then "array" else "object" end
   end
@@ -702,7 +712,7 @@ function Json.check(text: string, opts?: Json.DecodeOptions): (true) | (nil, Fai
     if made == nil then return nil, why end
   end
   local ok, err = raw.check(text, o.max_depth, o.json5, o.lone_surrogates, o.hash_comments,
-    o.duplicate_keys, o.big_numbers_as_strings)
+    o.duplicate_keys, o.big_numbers)
   if not ok then return refuse(err) end
   return true
 end
@@ -771,7 +781,7 @@ local function lines_from(text: string, opts: Json.DecodeOptions, chosen: Select
   -- otherwise count a lone \r (or, in JSON5, U+2028 or U+2029) inside
   -- it as a line end, which no record boundary is.
   local values, err, next_at, next_line = raw.decode_lines(text, opts.null_value, opts.max_depth,
-    opts.json5, opts.big_numbers_as_strings, opts.lone_surrogates, opts.hash_comments,
+    opts.json5, opts.big_numbers, opts.lone_surrogates, opts.hash_comments,
     opts.duplicate_keys, chosen, at, line, most)
   -- What [`decode_lines`] built is an array of what `decode` builds.
   local items = items_of(values)
@@ -859,6 +869,25 @@ end
 --- or one [`Json.array`] marked.
 function Json.is_array(v: any): boolean
   return raw.is_array(v)
+end
+
+--- A [`Json.Number`] holding `text`, which `encode` writes as it is: a
+--- number past what a Lua number keeps exactly, such as a 128-bit ID or
+--- a decimal of a fixed scale. nil and a [`Failure`] when `text` is not
+--- an RFC 8259 number (no `+`, no leading zero, digits on both sides
+--- of a point).
+---
+---     local id = assert(Json.number("340282366920938463463374607431768211455"))
+---     assert(assert(Json.encode({ id = id })) == '{"id":340282366920938463463374607431768211455}')
+function Json.number(text: string): (Json.Number) | (nil, Failure)
+  local n, why = raw.number(text)
+  if n == nil then return refuse(("%s is %s"):format(Json.quote(text), why)) end
+  return n
+end
+
+--- `v` when it is a [`Json.Number`], else nil.
+function Json.as_number(v: any): Json.Number?
+  return raw.as_number(v)
 end
 
 --- Marks `items` itself, not a copy, as an array, and returns it. When
@@ -1093,6 +1122,8 @@ function Check.value(v: any, pointer: string, depth: integer, active: mut {strin
   end
   if v is boolean then return v end
   if rawequal(v, raw.null) then return Json.null end
+  local big = raw.as_number(v)
+  if big ~= nil then return big end
   local t = table_of(v)
   if t == nil then
     if v == nil then return refuse("no value at " .. at_pointer(pointer)) end
@@ -1183,17 +1214,21 @@ function Json.string_of(v?: Json.Value): string?
   return nil
 end
 
---- The number `v` holds, an integer or a float; nil for a value of any other kind, so the string `"1"` is none here.
+--- The number `v` holds, an integer or a float, a [`Json.Number`] as the double nearest it; nil for a value of any
+--- other kind, so the string `"1"` is none here.
 function Json.number_of(v?: Json.Value): number?
   if v is number then return v end
-  return nil
+  local big = raw.as_number(v)
+  if big == nil then return nil end
+  return tonumber(tostring(big))
 end
 
 --- The whole number `v` holds, an integer even where the text wrote `3.0`; nil for a fraction or for a value
 --- that is no number.
 function Json.integer_of(v?: Json.Value): integer?
-  if v is number then return math.tointeger(v) end
-  return nil
+  local n = Json.number_of(v)
+  if n == nil then return nil end
+  return math.tointeger(n)
 end
 
 --- `true` or `false` where `v` is a JSON boolean, nil for anything else, [`Json.null`] among them: it keeps a `false`
@@ -1332,6 +1367,7 @@ local function diff_shape(v: any): string, Json.Members?
   if v is number then return "number", nil end
   if v is boolean then return "boolean", nil end
   if rawequal(v, raw.null) then return "null", nil end
+  if raw.as_number(v) ~= nil then return "number", nil end
   local t = table_of(v)
   if t == nil then error("json: diff: a " .. type(v) .. " is not a JSON value", 0) end
   local m = Json.members(t, true)
@@ -1339,6 +1375,15 @@ local function diff_shape(v: any): string, Json.Members?
     error("json: diff: a table with mixed keys is not a JSON value", 0)
   end
   return if m.layout == "object" then "object" else "array" end, m
+end
+
+--- `v` as the double [`Json.diff`] compares, when it is a number or a
+--- [`Json.Number`]; nil for any other value.
+local function diff_double(v: any): number?
+  if v is number then return v + 0.0 end
+  local big = raw.as_number(v)
+  if big == nil then return nil end
+  return tonumber(tostring(big))
 end
 
 --- Raises for a table at `level` (the tables from the root down to it,
@@ -1361,6 +1406,8 @@ local function diff_value(v: any, steps: mut {string | integer}, level: integer)
   if v is number then return v end
   if v is boolean then return v end
   if rawequal(v, raw.null) then return Json.null end
+  local big = raw.as_number(v)
+  if big ~= nil then return big end
   local t = table_of(v)
   local shape, m = diff_shape(v)
   if t == nil or m == nil then return nil end
@@ -1458,11 +1505,11 @@ local function diff_walk(want: any, got: any, steps: mut {string | integer}, lev
     end
     return
   end
-  if want is number and got is number then
+  local x, y = diff_double(want), diff_double(got)
+  if x ~= nil and y ~= nil then
     -- RFC 8785 reads every number as a double, so 1 and 1.0 are one value,
     -- and so are two integers past 2^53 that share a double. NaN equals
     -- NaN, so a value never differs from itself.
-    local x, y = want + 0.0, got + 0.0
     same = x == y or (x ~= x and y ~= y)
   else
     same = rawequal(want, got)
@@ -1478,8 +1525,8 @@ end
 --- (an object and an array, a string and a number) are one difference at their
 --- place, without a walk into them. An object is its members whatever their
 --- order. Numbers are compared as the doubles [`Json.canonical`] reads them
---- as: `1`, `1.0` and `1e0` are one number, and an integer past 2^53 is the
---- double nearest it. NaN equals NaN and each infinity equals itself, so a
+--- as: `1`, `1.0` and `1e0` are one number, and an integer past 2^53, or a
+--- [`Json.Number`], is the double nearest it. NaN equals NaN and each infinity equals itself, so a
 --- value never differs from itself. A table is an object or an array as
 --- [`Json.layout`] says, so an empty table is an object unless
 --- [`Json.array`] marks it.
@@ -2638,12 +2685,13 @@ local function key_value(self: TokenReader, text: string, column: integer): Json
   return key, ""
 end
 
---- `v` as a token's value: a string, a number or a boolean, or nil.
-local function leaf(v: any): (string | number | boolean)?
+--- `v` as a token's value: a string, a number, a boolean or a
+--- [`Json.Number`], or nil.
+local function leaf(v: any): (string | number | boolean | Json.Number)?
   if v is string then return v end
   if v is number then return v end
   if v is boolean then return v end
-  return nil
+  return raw.as_number(v)
 end
 
 --- Opens an array or object, refusing one past the depth limit.
@@ -3011,7 +3059,7 @@ function Json.reader(source: Stream.Reader, opts?: Json.ReaderOptions): Json.Rea
     error(("json: max_depth must be an integer from 1 to %d"):format(Json.depth_limit), 2)
   end
   local r: TokenReader = { source = source, max_depth = depth,
-    duplicate_keys = o.duplicate_keys == true, big = o.big_numbers_as_strings == true,
+    duplicate_keys = o.duplicate_keys == true, big = o.big_numbers == true,
     lone = o.lone_surrogates == true, json5 = o.json5 == true, hash = o.hash_comments == true,
     null_value = o.null_value, buf = "", at = 1, before = 0, ended = false, failed = "", source_failure = nil, failure = nil,
     line = 1, line_start = 0, cr = false, lsep = 0, frames = {} }

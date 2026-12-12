@@ -742,17 +742,73 @@ local function test_an_encode_failure_says_where()
     "a pointer too long keeps its innermost segments, whole: " .. where)
 end
 
-local function test_big_numbers_as_strings()
-  local v = assert(Json.decode_object('{"id": 18446744073709551615, "big": 123456789012345678901234567890,' ..
-      ' "fits": 9223372036854775807, "neg": -9223372036854775809, "huge": 1e400, "f": 0.5}', { big_numbers_as_strings = true }))
-  assert(v["id"] == "18446744073709551615", "past a Lua integer, below 2^64")
-  assert(v["big"] == "123456789012345678901234567890", "past 64 bits")
-  assert(v["neg"] == "-9223372036854775809", "below the smallest integer")
-  assert(v["huge"] == "1e400", "past a double")
+--- `big_numbers` reads a number past what a Lua number keeps exactly as
+--- a [`Json.Number`] holding its text, which encodes back as that number.
+local function test_big_numbers()
+  local text = '{"id": 18446744073709551615, "big": 123456789012345678901234567890,' ..
+    ' "fits": 9223372036854775807, "neg": -9223372036854775809, "huge": 1e400, "f": 0.5}'
+  local v = assert(Json.decode_object(text, { big_numbers = true }))
+  local function text_of(value?: Json.Value): string
+    local n = Json.as_number(value)
+    assert(n ~= nil, "a Json.Number")
+    return tostring(n)
+  end
+  assert(text_of(v["id"]) == "18446744073709551615", "past a Lua integer, below 2^64")
+  assert(text_of(v["big"]) == "123456789012345678901234567890", "past 64 bits")
+  assert(text_of(v["neg"]) == "-9223372036854775809", "below the smallest integer")
+  assert(text_of(v["huge"]) == "1e400", "past a double")
   assert(v["fits"] == math.maxinteger and math.type(v["fits"]) == "integer", "what fits is a number")
   assert(v["f"] == 0.5, "and so is an ordinary float")
   assert(math.type(decoded("18446744073709551615")) == "float", "the default is unchanged")
-  assert(encoded(v["id"]) == '"18446744073709551615"', "it encodes back as a string")
+  assert(encoded(v) == '{"big":123456789012345678901234567890,"f":0.5,"fits":9223372036854775807,' ..
+      '"huge":1e400,"id":18446744073709551615,"neg":-9223372036854775809}', "it encodes back as a number")
+  local again = assert(Json.decode_object(encoded(v), { big_numbers = true }))
+  assert(again["id"] == v["id"], "two are equal when their texts are")
+  assert(again["id"] ~= v["big"])
+  local value, why = Json.to_value(v)
+  assert(value ~= nil, why)
+end
+
+--- [`Json.number`] makes a [`Json.Number`] of an RFC 8259 number's text
+--- and refuses any other.
+local function test_number_holds_the_text_of_a_json_number()
+  local id = assert(Json.number("340282366920938463463374607431768211455"))
+  assert(encoded({ id = id }) == '{"id":340282366920938463463374607431768211455}')
+  assert(encoded(assert(Json.number("-0.10"))) == "-0.10", "the text as it is")
+  for _, bad in ipairs({ "", "+1", "01", "1.", ".5", "0x10", "NaN", "Infinity", "1e", " 1", "1 " }) do
+    local n, why = Json.number(bad)
+    assert(n == nil and tostring(why):find("not a JSON number", 1, true) ~= nil, bad)
+  end
+  assert(Json.as_number(1) == nil and Json.as_number("1") == nil, "a Lua number or a string is not one")
+end
+
+--- A big number JSON5 spells as RFC 8259 does not -- in hex, with a `+`,
+--- with no digit on one side of a point -- holds its RFC 8259 text.
+local function test_a_json5_big_number_holds_its_rfc_text()
+  local text = "[0xFFFFFFFFFFFFFFFFFF, -0x10000000000000000, +123456789012345678901234567890, .5e400, 5.e400]"
+  local v = assert(Json.decode_array(text, { json5 = true, big_numbers = true }))
+  assert(encoded(v) == "[4722366482869645213695,-18446744073709551616,123456789012345678901234567890,0.5e400,5e400]",
+    encoded(v))
+  assert(Json.number_of(v[1]) == 4722366482869645213695.0 and Json.number_of(v[2]) == -2.0 ^ 64)
+  assert(Json.integer_of(v[2]) == nil, "past an integer's range")
+  assert(#Json.diff(v[2]!, -2.0 ^ 64) == 0)
+  local zeros = assert(Json.decode_array("[0x" .. string.rep("0", 1100) .. "1]", { json5 = true, big_numbers = true }))
+  assert(encoded(zeros) == "[1]", "leading zeros are not counted")
+  local long = assert(Json.decode_array("[0x1" .. string.rep("0", 1100) .. "]", { json5 = true, big_numbers = true }))
+  assert(long[1] == math.huge, "past what is written out, a double")
+end
+
+--- [`Json.diff`] reads a [`Json.Number`] as the double it is nearest, as
+--- it reads any number, inside tables the core compares and outside them.
+local function test_diff_reads_a_json_number_as_a_number()
+  local text = "123456789012345678901234567890"
+  local big, again = assert(Json.number(text)), assert(Json.number(text))
+  assert(#Json.diff(big, again) == 0 and #Json.diff(big, 1.2345678901234568e29) == 0)
+  assert(#Json.diff({ n = big, a = Json.array({ big, 1 }) }, { n = again, a = Json.array({ again, 1.0 }) }) == 0)
+  local found = Json.diff({ n = big, s = "x" }, { n = assert(Json.number("1e400")), s = "x" })
+  assert(#found == 1 and found[1].path == "/n" and found[1].want == big, "a different number differs")
+  local kinds = Json.diff(Json.array({ big }), Json.array({ text }))
+  assert(#kinds == 1 and kinds[1].path == "/0" and kinds[1].got == text, "a string is not a number")
 end
 
 -- The next values `lines` reads, raising where it reads none.
@@ -1012,7 +1068,7 @@ local function test_check_answers_as_decode_would()
   assert(tostring(deep) == "json: JSON nests deeper than 1 level at line 1, column 2 (pointer \"/0\")", deep)
   local _, big = Json.check("1e400")
   assert(tostring(big):match("infinity"), big)
-  assert(assert(Json.check("1e400", { big_numbers_as_strings = true })), "the options are decode's")
+  assert(assert(Json.check("1e400", { big_numbers = true })), "the options are decode's")
   local strict, _ = Json.check("{a: 1}")
   assert(assert(Json.check("{a: 1}", { json5 = true })) and not strict)
   local _, bad = Json.check("[1,]")
