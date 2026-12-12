@@ -1,0 +1,16 @@
+name: pidinfo probe
+on:
+  push:
+    branches: [claude/macos-pidinfo-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; sh probe/run.sh
