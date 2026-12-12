@@ -896,78 +896,20 @@ function Json.with_holes<T>(items: {integer: T}): ({integer: T}) | (nil, Failure
   return raw.with_holes(items, top > count)
 end
 
---- Classifies `t` as [`Json.layout`] says and, when `members` is true,
---- lists them as [`Json.members`] says, by the walk `pairs` makes of it,
---- for a table with a `__pairs` that the core's raw scan leaves to it;
---- else the keys are empty and the extent 0, and a marked array is
---- classified with no scan of it. `gaps` asks for a marked array's
---- integer keys when it has a gap.
-local function classify_by_pairs(t: {any:any}, members: boolean, gaps: boolean): Json.TableLayout, {string | integer}, integer -- declared: key_type
-  if raw.is_array(t) then
-    local extent = 0
-    local keys: mut {string | integer} = {}
-    if members and gaps then
-      local count = 0
-      for key in pairs(t) do
-        local k: any = key
-        if not (k is integer and k >= 1) then return "mixed", {}, 0 end
-        count = count + 1
-        if k > extent then extent = k end
-      end
-      if count ~= extent then
-        for key in pairs(t) do
-          local k: any = key
-          if k is integer then keys[#keys + 1] = k end
-        end
-        table.sort(keys) -- checked: overload_none -- untyped: call
-      end
-    elseif members then
-      for key in pairs(t) do
-        local k: any = key
-        if not (k is integer and k >= 1) then return "mixed", {}, 0 end
-        if k > extent then extent = k end
-      end
-    end
-    return "array", keys, extent
-  end
-  local keys: mut {string | integer} = {}
-  local strings, numbers, top = 0, 0, 0
-  for key in pairs(t) do
-    local k: any = key
-    if k is string then
-      strings = strings + 1
-      if members then keys[#keys + 1] = k end
-    elseif k is integer and k >= 1 then
-      numbers = numbers + 1
-      if k > top then top = k end
-      if members then keys[#keys + 1] = k end
-    else
-      return "mixed", {}, 0
-    end
-  end
-  if strings > 0 and numbers > 0 then return "mixed", {}, 0 end
-  -- `rawlen` is only some border, so as many keys as it says are the
-  -- integers 1 to it only when none lies past it.
-  if numbers > 0 and numbers == rawlen(t) and top == numbers then return "array", {}, numbers end
-  if members then table.sort(keys) end -- checked: overload_none -- untyped: call
-  return if numbers > 0 then "hole" else "object" end, keys, 0
-end
-
 --- How the table `t` encodes, by the rules `encode` applies: "array"
 --- for a marked array ([`Json.is_array`]) and for one whose keys are
 --- exactly the integers 1 to its length, "object" for string keys alone
 --- (an empty table too), "hole" for integer keys from 1 up with a gap,
 --- and "mixed" for anything else. A marked array is classified with no
---- scan of it.
+--- scan of it. Like `encode`, it reads the keys raw: a `__pairs`
+--- metamethod is not walked.
 ---
 ---     assert(Json.layout({ 1, 2 }) == "array")
 ---     assert(Json.layout({ a = 1 }) == "object")
 ---     assert(Json.layout({ [1] = 1, [3] = 3 }) == "hole")
 ---     assert(Json.layout({ 1, a = 2 }) == "mixed")
 function Json.layout(t: {any:any}): Json.TableLayout -- declared: key_type
-  local layout = raw.classify(t)
-  if layout == nil then layout = classify_by_pairs(t, false, false) end
-  return layout
+  return raw.classify(t)
 end
 
 --- `t`'s [`Json.layout`] with what a walk over it visits. The keys are
@@ -982,7 +924,6 @@ end
 --- other than a positive integer.
 function Json.members(t: {any:any}, gaps?: boolean): Json.Members -- declared: key_type
   local layout, keys, extent = raw.classify(t, true, gaps == true)
-  if layout == nil then layout, keys, extent = classify_by_pairs(t, true, gaps == true) end
   return { layout = layout, keys = keys, extent = extent }
 end
 

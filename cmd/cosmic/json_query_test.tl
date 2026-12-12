@@ -193,44 +193,37 @@ local function test_every_flat_path_reads_back_to_its_leaf()
   end
 end
 
---- What `counted` tallies.
-local record Counter
-  mut walked: integer
-end
-
---- `value` with every table replaced by an empty one that stands in for it,
---- and counts in `counter.walked` each time it is walked by `pairs`: one for
---- every container a walk lays out, so a test can bound the work a walk
---- does by what it counted, not by how long it took.
-local function counted(value: any, counter: Counter): any
-  if not (value is {any:any}) then return value end -- declared: key_type
-  local copy: mut {any:any} = {} -- declared: key_type
-  for key, member in pairs(value) do -- checked: any_use
-    copy[key] = counted(member, counter)
-  end
-  local walk_copy = function(): function(): (any, any)
-    counter.walked = counter.walked + 1
-    local at = { value = nil as any } -- checked: cast_refused
-    return function(): any, any
-      local key, member = next(copy, at.value)
-      at.value = key
-      return key, member
-    end
-  end
-  return setmetatable({}, { __index = copy, __pairs = walk_copy }) -- checked: setmetatable_call
-end
-
-local function test_flatten_of_a_large_document_lays_out_each_container_once()
+--- `flatten` lays out a container by the raw scan [`Json.members`] makes,
+--- with no walk by `pairs`: a large document flattens whole.
+local function test_flatten_of_a_large_document_lists_every_leaf()
   local rows: mut {any} = {}
   for i = 1, 25000 do
     rows[#rows + 1] = { id = i, tags = { "a", "b" }, ["in"] = { id = -i } } -- checked: literal_shape
   end
-  local counter: Counter = { walked = 0 }
-  local leaves = assert(json_query.flatten(counted({ rows = Json.array(rows) }, counter))) -- checked: not_assignable
+  local leaves = assert(json_query.flatten({ rows = Json.array(rows) })) -- checked: not_assignable
   assert(#leaves == 100000, #leaves)
   assert(json_query.flat_line(Array.at(leaves, 1).steps, 1) == "$.rows[0].id = 1" and
       json_query.flat_line(Array.at(leaves, 4).steps, 1) == "$.rows[0].tags[1] = 1")
-  assert(counter.walked == 75002, "laid out " .. tostring(counter.walked) .. " containers")
+end
+
+--- A `__pairs` metamethod is not walked: [`Json.layout`] and
+--- [`Json.members`] read the keys raw, as `encode` does, so the three
+--- agree on a proxy table, and `flatten` lays it out by them.
+local function test_layout_reads_keys_raw_as_encode_does()
+  local walked = 0
+  local empty: {string: integer} = {}
+  local proxy = setmetatable({ a = 1 }, { __pairs = function(): function(): (string?, integer?) -- checked: setmetatable_call
+    walked = walked + 1
+    return function(): (string?, integer?) return next(empty) end
+  end })
+  assert(Json.layout(proxy) == "object")
+  local members = Json.members(proxy)
+  assert(members.layout == "object" and #members.keys == 1 and members.keys[1] == "a")
+  assert(Json.encode_any(proxy) == '{"a":1}')
+  local leaves = assert(json_query.flatten(proxy))
+  assert(#leaves == 1 and json_query.flat_line(Array.at(leaves, 1).steps, 1) == "$.a = 1")
+  assert(json_query.describe(proxy) == "{a: number}", json_query.describe(proxy))
+  assert(walked == 0, "walked by __pairs " .. tostring(walked) .. " times")
 end
 
 --- A depth outside what a walk takes raises, naming the caller, for
