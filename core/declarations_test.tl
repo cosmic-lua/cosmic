@@ -294,7 +294,7 @@ local makers: {string: function(raw: {string: any}): Made} = {
       release = function() call(members(handle)["close"], handle) end }
   end,
   json = function(raw: {string: any}): Made
-    return { instances = { Null = raw["null"] }, release = nothing }
+    return { instances = { Null = raw["null"], Number = call(raw["number"], "1") }, release = nothing }
   end,
   protobuf = function(raw: {string: any}): Made
     return { instances = { Decoded = call(raw["decode"], "\x08\x01", 100, 65536), Building = call(raw["writer"]) }, release = nothing }

@@ -344,7 +344,8 @@ local quoted = FieldPath.quote
 local field_path, index_path = FieldPath.field, FieldPath.index
 
 --- What a value is, for a message: the Lua type, with integer and float
---- told apart, and arrays by their JSON name.
+--- told apart, and arrays and big numbers ([`Json.Number`]) by their JSON
+--- names.
 local function kind_of(v: any): string
   -- A number is an integer or a float, so `math.type` returns which one.
   if v is number then
@@ -352,6 +353,7 @@ local function kind_of(v: any): string
     return kind
   end
   if Json.is_array(v) then return "array" end
+  if Json.as_number(v) ~= nil then return "big number" end
   return type(v)
 end
 

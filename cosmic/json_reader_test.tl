@@ -145,7 +145,7 @@ local function test_options_mean_what_they_mean_to_decode()
   assert(deep == "json: JSON nests deeper than 2 levels at line 1, column 3 (pointer \"/0/0\")", deep)
   local ok = tokens("[[1]]", nil, { max_depth = 2 })
   assert(#ok == 5, "two levels read under a limit of two")
-  local big = tokens("18446744073709551616", nil, { big_numbers_as_strings = true })
+  local big = tokens("18446744073709551616", nil, { big_numbers = true })
   assert(big[1] == "number=18446744073709551616@", big[1])
   local lone = tokens('"\\ud800"', nil, { lone_surrogates = true })
   assert(lone[1] == "string=\u{fffd}@", lone[1])
@@ -478,9 +478,11 @@ local function test_json5_numbers_and_strings_are_what_decode_reads()
   local nan = assert(next_text(Json.reader(Stream.from_string("NaN"), JSON5))).value
   assert(nan ~= nan, "NaN is not a number equal to itself")
   local big = assert(Json.reader(Stream.from_string("[0xFFFFFFFFFFFFFFFFFF]"),
-    { json5 = true, big_numbers_as_strings = true }))
+    { json5 = true, big_numbers = true }))
   assert(assert(next_text(big)).kind == "array")
-  assert(assert(next_text(big)).value == "0xFFFFFFFFFFFFFFFFFF", "a hex number past 64 bits is its text")
+  local hex = assert(next_text(big)).value
+  assert(tostring(hex) == "4722366482869645213695" and Json.as_number(hex) ~= nil,
+    "a hex number past 64 bits is a Json.Number of its decimal digits")
   local _, overflow = tokens("[0xFFFFFFFFFFFFFFFFFF]", nil, JSON5)
   assert(overflow:match("hex number overflow"), overflow)
 end

@@ -202,7 +202,7 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
     node.scalars["null"] = true
     return
   end
-  if type(v) == "number" then
+  if type(v) == "number" or Json.as_number(v) ~= nil then
     node.scalars["number"] = true
     return
   end

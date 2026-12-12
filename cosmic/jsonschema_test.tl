@@ -40,6 +40,40 @@ local function test_types_and_values()
   holds("false", {}, { "1", "null" })
 end
 
+--- The [`Json.Number`] `text` names, as a [`Json.Value`].
+local function number(text: string): Json.Value
+  local n = assert(Json.number(text))
+  return n
+end
+
+--- A [`Json.Number`], as `big_numbers` reads a number past 64 bits, is a
+--- number to a schema: an integer when its text is whole.
+local function test_a_big_number_is_a_number()
+  local big, big_why = Json.decode("18446744073709551616", { big_numbers = true })
+  assert(big ~= nil, big_why)
+  local huge, huge_why = Json.decode("1e400", { big_numbers = true })
+  assert(huge ~= nil, huge_why)
+  for _, case in ipairs({
+      { schema = '{"type":"integer"}', value = big, ok = true },
+      { schema = '{"type":"integer"}', value = huge, ok = true },
+      { schema = '{"type":"integer"}', value = number("1500e-3"), ok = false },
+      { schema = '{"type":"integer"}', value = number("2500e-3"), ok = false },
+      { schema = '{"type":"integer"}', value = number("25000e-3"), ok = true },
+      { schema = '{"type":"integer"}', value = number("1.0"), ok = true },
+      { schema = '{"type":"integer"}', value = number("10e9223372036854775807"), ok = true },
+      { schema = '{"type":"integer"}', value = number("1.5e-9223372036854775808"), ok = false },
+      { schema = '{"type":"number"}', value = huge, ok = true },
+      { schema = '{"type":"string"}', value = big, ok = false },
+      { schema = '{"minimum":1e19}', value = big, ok = true },
+      { schema = '{"maximum":1e19}', value = big, ok = false },
+      { schema = '{"const":18446744073709551616}', value = big, ok = true },
+      { schema = '{"uniqueItems":true}', value = Json.array({ big, number("18446744073709551616.0") }), ok = false },
+  }) do
+    local ok = schema_of(case.schema):check(case.value)
+    assert((ok == true) == case.ok, case.schema .. " " .. tostring(case.value))
+  end
+end
+
 local function test_strings_numbers_and_arrays()
   holds('{"minLength":2,"maxLength":3}', { '"ab"', '"héé"', "5" }, { '"a"', '"abcd"' })
   holds('{"minimum":0,"exclusiveMaximum":10,"multipleOf":2}', { "0", "8", '"x"' }, { "-2", "10", "3" })

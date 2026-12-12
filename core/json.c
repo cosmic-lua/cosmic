@@ -34,6 +34,12 @@
 #define NULL_KEY "cosmic.json.null.value"
 #define NULL_TYPE "cosmic.json.null"
 
+/* The metatable of a number JSON holds past what a Lua number keeps
+ * exactly: a userdata whose one user value is the number's text, which
+ * encode writes as it is. decode builds one for a big number when
+ * asked; `number` builds one from a text. */
+#define NUMBER_TYPE "cosmic.json.number"
+
 /* How many arrays and objects may nest when the caller names no limit,
  * and the most any caller may name: both walks below recurse once per
  * level, on the C stack. */
@@ -201,7 +207,7 @@ struct decoding {
   int max_depth;
   /* Whether a number no Lua number holds exactly as an integer, or at
    * all, decodes as its text rather than the nearest float. */
-  int big_as_string;
+  int big_numbers;
   /* Whether an object may hold a key twice, the last member standing. */
   bool duplicate_keys;
   /* Where the value decode refuses is, once it refuses one, and, for a
@@ -289,6 +295,89 @@ static size_t repeated_member (yyjson_val *obj) {
   return count;
 }
 
+/* Pushes a big number whose text is the `n` bytes at `s`. */
+static void push_big_number (lua_State *L, const char *s, size_t n) {
+  lua_newuserdatauv(L, 0, 1);
+  lua_pushlstring(L, s, n);
+  lua_setiuservalue(L, -2, 1);
+  luaL_setmetatable(L, NUMBER_TYPE);
+}
+
+static bool is_json_number (const char *s, size_t n);
+
+/* The most hex digits, after leading zeros, of a JSON5 number past 64
+ * bits that are written out as decimal digits, at a cost that grows as
+ * their square. A longer one, far past a double's range (256 digits),
+ * reads as an infinity, as a double. */
+#define HEX_DIGITS_KEPT 1024
+
+/* Pushes a big number that JSON5 read as the `n` bytes at `s`, which
+ * may be spelled as RFC 8259 does not: a `+`, a hex `0x`, a point with no
+ * digit on one side. The text it holds is the RFC 8259 one, so that
+ * encode writes it and tonumber reads it as the same number: hex in
+ * decimal digits, `+` dropped, `.5` as `0.5` and `5.` as `5`. */
+static void push_raw_number (lua_State *L, const char *s, size_t n) {
+  if (is_json_number(s, n)) {
+    push_big_number(L, s, n);
+    return;
+  }
+  luaL_checkstack(L, 4, "JSON number");
+  size_t i = 0;
+  bool negative = false;
+  if (i < n && (s[i] == '+' || s[i] == '-')) negative = s[i++] == '-';
+  luaL_Buffer b;
+  luaL_buffinit(L, &b);
+  if (n - i > 2 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+    i += 2;
+    while (i < n && s[i] == '0') i++;
+    if (n - i > HEX_DIGITS_KEPT) {
+      luaL_pushresult(&b);
+      lua_pop(L, 1);
+      lua_pushnumber(L, negative ? -HUGE_VAL : HUGE_VAL);
+      return;
+    }
+    /* The digits in base 10^9, lowest first: 4 bits a hex digit. */
+    uint32_t limbs[HEX_DIGITS_KEPT * 4 / 29 + 2];
+    size_t used = 0;
+    for (; i < n; i++) {
+      unsigned char c = (unsigned char)s[i];
+      uint64_t carry = c <= '9' ? (uint64_t)(c - '0') : (uint64_t)((c | 0x20) - 'a' + 10);
+      for (size_t k = 0; k < used; k++) {
+        uint64_t v = (uint64_t)limbs[k] * 16 + carry;
+        limbs[k] = (uint32_t)(v % 1000000000u);
+        carry = v / 1000000000u;
+      }
+      if (carry != 0) limbs[used++] = (uint32_t)carry;
+    }
+    char part[16];
+    if (used == 0) {
+      luaL_addchar(&b, '0');
+    } else {
+      if (negative) luaL_addchar(&b, '-');
+      luaL_addlstring(&b, part, (size_t)snprintf(part, sizeof part, "%u", (unsigned)limbs[used - 1]));
+      for (size_t k = used - 1; k-- > 0;) {
+        luaL_addlstring(&b, part, (size_t)snprintf(part, sizeof part, "%09u", (unsigned)limbs[k]));
+      }
+    }
+  } else {
+    if (negative) luaL_addchar(&b, '-');
+    if (i < n && s[i] == '.') luaL_addchar(&b, '0');
+    for (; i < n; i++) {
+      if (s[i] == '.' && (i + 1 >= n || s[i + 1] < '0' || s[i + 1] > '9')) continue;
+      luaL_addchar(&b, s[i]);
+    }
+  }
+  luaL_pushresult(&b);
+  size_t m;
+  const char *t = lua_tolstring(L, -1, &m);
+  if (is_json_number(t, m)) {
+    push_big_number(L, t, m);
+  } else {
+    lua_pushnumber(L, strtod(t, NULL));
+  }
+  lua_remove(L, -2);
+}
+
 /* Pushes `val` as a Lua value, or returns what decode refuses in it --
  * an array or object nested `max_depth` deep, a key twice unless
  * `duplicate_keys` -- having pushed nothing, with the path to it in
@@ -321,10 +410,10 @@ static enum problem push_value (struct decoding *d, yyjson_val *val,
         uint64_t u = yyjson_get_uint(val);
         if (u <= (uint64_t)LUA_MAXINTEGER) {
           lua_pushinteger(L, (lua_Integer)u);
-        } else if (d->big_as_string) {
+        } else if (d->big_numbers) {
           char digits[24];
-          snprintf(digits, sizeof digits, "%llu", (unsigned long long)u);
-          lua_pushstring(L, digits);
+          int n = snprintf(digits, sizeof digits, "%llu", (unsigned long long)u);
+          push_big_number(L, digits, (size_t)n);
         } else {
           lua_pushnumber(L, (lua_Number)u);
         }
@@ -335,11 +424,8 @@ static enum problem push_value (struct decoding *d, yyjson_val *val,
       break;
     }
     return NO_PROBLEM;
-    /* TODO: a big number read this way encodes back as a JSON string.
-     * A marker the encoder writes verbatim (Json.number(text), checked
-     * to be a JSON number) would let it round-trip as a number. */
     case YYJSON_TYPE_RAW: /* only a big number, and only when asked */
-    lua_pushlstring(L, yyjson_get_raw(val), yyjson_get_len(val));
+    push_raw_number(L, yyjson_get_raw(val), yyjson_get_len(val));
     return NO_PROBLEM;
     case YYJSON_TYPE_STR:
     lua_pushlstring(L, yyjson_get_str(val), yyjson_get_len(val));
@@ -974,7 +1060,7 @@ static bool push_decoded (struct decoding *d, struct reading *r,
   }
 }
 
-/* decode(text, null?, max_depth?, json5?, big_as_string?,
+/* decode(text, null?, max_depth?, json5?, big_numbers?,
  * lone_surrogates?, record?, hash_comments?, duplicate_keys?, line?,
  * column?, prefix?, opened?, only?): the value
  * `text` holds, and "". nil and a message when it is not one JSON
@@ -982,8 +1068,8 @@ static bool push_decoded (struct decoding *d, struct reading *r,
  * line comments when `hash_comments` is -- holds an object with a key
  * twice unless `duplicate_keys`, or nests past
  * `max_depth` (64 by default). JSON `null` is `null` when given, and
- * nil when not. With `big_as_string`, an integer past 64 bits, or a
- * number past a double's range, is its own text. With `record`, the
+ * nil when not. With `big_numbers`, an integer past 64 bits, or a
+ * number past a double's range, is a big number holding its text. With `record`, the
  * text is that line of a JSON Lines text, and a failure names it. With
  * `line` and `column`, the text starts there in a larger one, and a
  * failure counts from there; with `prefix`, the JSON Pointer of the
@@ -1016,8 +1102,8 @@ static int json_decode (lua_State *L) {
   d.L = L;
   d.null_index = lua_isnoneornil(L, 2) ? 0 : 2;
   d.max_depth = r.max_depth;
-  d.big_as_string = lua_toboolean(L, 5);
-  if (d.big_as_string) r.flags |= YYJSON_READ_BIGNUM_AS_RAW;
+  d.big_numbers = lua_toboolean(L, 5);
+  if (d.big_numbers) r.flags |= YYJSON_READ_BIGNUM_AS_RAW;
   r.lone_surrogates = lua_toboolean(L, 6);
   if (lua_toboolean(L, 8)) r.flags |= READ_ALLOW_HASH_COMMENTS;
   r.duplicate_keys = lua_toboolean(L, 9);
@@ -1098,7 +1184,7 @@ static bool blank (const char *s, size_t n) {
   return true;
 }
 
-/* decode_lines(text, null?, max_depth?, json5?, big_as_string?,
+/* decode_lines(text, null?, max_depth?, json5?, big_numbers?,
  * lone_surrogates?, hash_comments?, duplicate_keys?, only?, at?, line?,
  * most?): the values of the JSON Lines text `text`, from byte `at` (1
  * when absent), which begins line `line` (1 when absent): one to each
@@ -1123,8 +1209,8 @@ static int json_decode_lines (lua_State *L) {
   d.L = L;
   d.null_index = lua_isnoneornil(L, 2) ? 0 : 2;
   d.max_depth = r.max_depth;
-  d.big_as_string = lua_toboolean(L, 5);
-  if (d.big_as_string) r.flags |= YYJSON_READ_BIGNUM_AS_RAW;
+  d.big_numbers = lua_toboolean(L, 5);
+  if (d.big_numbers) r.flags |= YYJSON_READ_BIGNUM_AS_RAW;
   r.lone_surrogates = lua_toboolean(L, 6);
   if (lua_toboolean(L, 7)) r.flags |= READ_ALLOW_HASH_COMMENTS;
   r.duplicate_keys = lua_toboolean(L, 8);
@@ -1184,7 +1270,7 @@ static int json_decode_lines (lua_State *L) {
 }
 
 /* check(text, max_depth?, json5?, lone_surrogates?, hash_comments?,
- * duplicate_keys?, big_as_string?): true and "" when `decode` would read
+ * duplicate_keys?, big_numbers?): true and "" when `decode` would read
  * `text` under the same options; else false and the message it would
  * fail with. It builds no value. */
 static int json_check (lua_State *L) {
@@ -1426,6 +1512,8 @@ static int put_number (struct encoding *e, int idx) {
 }
 
 static int put_value (struct encoding *e, int idx, int depth);
+static int put_raw_number (struct encoding *e, const char *s, size_t n);
+static bool is_json_number (const char *s, size_t n);
 
 /* The array at `idx`, `top` elements long, none of them missing. */
 static int put_array (struct encoding *e, int idx, lua_Integer top,
@@ -1748,6 +1836,14 @@ static int put_value (struct encoding *e, int idx, int depth) {
     return put_table(e, idx, depth);
     default:
     if (lua_rawequal(L, idx, e->null_index)) return PUT_LITERAL(e, "null");
+    if (luaL_testudata(L, idx, NUMBER_TYPE) != NULL) {
+      lua_getiuservalue(L, idx, 1);
+      size_t n;
+      const char *s = lua_tolstring(L, -1, &n);
+      int status = put_raw_number(e, s, n);
+      lua_pop(L, 1);
+      return status;
+    }
     snprintf(e->failure, sizeof e->failure, "cannot encode a %s",
              luaL_typename(L, idx));
     return -1;
@@ -3287,6 +3383,7 @@ static enum same_kind same_kind_of (lua_State *L, int idx, lua_Integer *count,
     case LUA_TNUMBER: return SAME_NUMBER;
     case LUA_TSTRING: case LUA_TBOOLEAN: return SAME_SCALAR;
     case LUA_TUSERDATA: {
+      if (luaL_testudata(L, idx, NUMBER_TYPE) != NULL) return SAME_NUMBER;
       lua_getfield(L, LUA_REGISTRYINDEX, NULL_KEY);
       int null = lua_rawequal(L, idx, -1);
       lua_pop(L, 1);
@@ -3322,6 +3419,19 @@ static enum same_kind same_kind_of (lua_State *L, int idx, lua_Integer *count,
   return marked || numbers > 0 ? SAME_ARRAY : SAME_OBJECT;
 }
 
+/* The value of the number at `idx`, a Lua number or a big number, as a
+ * double: Json.diff compares numbers so, as tonumber reads a big one. */
+static lua_Number same_number (lua_State *L, int idx) {
+  if (lua_type(L, idx) == LUA_TNUMBER) return lua_tonumber(L, idx);
+  lua_Number x = 0;
+  if (lua_getiuservalue(L, idx, 1) == LUA_TSTRING && lua_stringtonumber(L, lua_tostring(L, -1)) != 0) {
+    x = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+  return x;
+}
+
 /* Whether the values at `a` and `b`, `level` tables deep, are one JSON
  * value as Json.diff compares them: 1 when they are, 0 when they differ,
  * -1 when it cannot tell (a value that is not JSON, a table of mixed
@@ -3336,7 +3446,7 @@ static int same_values (lua_State *L, int a, int b, int level) {
   if (ka == SAME_OTHER || kb == SAME_OTHER) return -1;
   if (ka != kb) return 0;
   if (ka == SAME_NUMBER) {
-    lua_Number x = lua_tonumber(L, a), y = lua_tonumber(L, b);
+    lua_Number x = same_number(L, a), y = same_number(L, b);
     return x == y || (x != x && y != y);
   }
   if (ka == SAME_SCALAR) return lua_rawequal(L, a, b);
@@ -3400,6 +3510,52 @@ static int json_holey (lua_State *L) {
   return 1;
 }
 
+/* number(text): a big number whose text is `text`, which encode writes
+ * as it is; nil and a message when `text` is not a JSON number
+ * (RFC 8259: no `+`, no leading zero, digits around a point). */
+static int json_number (lua_State *L) {
+  size_t n;
+  const char *s = luaL_checklstring(L, 1, &n);
+  if (!is_json_number(s, n)) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "not a JSON number");
+    return 2;
+  }
+  push_big_number(L, s, n);
+  lua_pushliteral(L, "");
+  return 2;
+}
+
+/* as_number(v): `v` when it is a big number, else nil. */
+static int json_as_number (lua_State *L) {
+  if (luaL_testudata(L, 1, NUMBER_TYPE) == NULL) {
+    lua_pushnil(L);
+  } else {
+    lua_settop(L, 1);
+  }
+  return 1;
+}
+
+/* The text of the big number at `idx`, on the stack. */
+static int number_tostring (lua_State *L) {
+  luaL_checkudata(L, 1, NUMBER_TYPE);
+  lua_getiuservalue(L, 1, 1);
+  return 1;
+}
+
+/* Two big numbers are equal when their texts are. */
+static int number_eq (lua_State *L) {
+  if (luaL_testudata(L, 1, NUMBER_TYPE) == NULL ||
+      luaL_testudata(L, 2, NUMBER_TYPE) == NULL) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_getiuservalue(L, 1, 1);
+  lua_getiuservalue(L, 2, 1);
+  lua_pushboolean(L, lua_rawequal(L, -1, -2));
+  return 1;
+}
+
 static int null_tostring (lua_State *L) {
   lua_pushliteral(L, "null");
   return 1;
@@ -3414,6 +3570,7 @@ static const luaL_Reg module[] = {
   {"holey", json_holey},
   {"with_holes", json_with_holes}, {"classify", json_classify},
   {"same", json_same},
+  {"number", json_number},     {"as_number", json_as_number},
   {NULL, NULL},
 };
 
@@ -3422,6 +3579,15 @@ int cosmic_open_json (lua_State *L) {
   lua_pop(L, 1);
 
   luaL_newmetatable(L, HOLES_TYPE);
+  lua_pop(L, 1);
+
+  luaL_newmetatable(L, NUMBER_TYPE);
+  lua_pushcfunction(L, number_tostring);
+  lua_setfield(L, -2, "__tostring");
+  lua_pushcfunction(L, number_eq);
+  lua_setfield(L, -2, "__eq");
+  lua_pushboolean(L, 0);
+  lua_setfield(L, -2, "__metatable");
   lua_pop(L, 1);
 
   lua_newuserdatauv(L, 0, 0);
