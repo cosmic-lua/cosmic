@@ -44,7 +44,8 @@ local _, fix_why = Host.call("cosmic", { verb = "fix", args = Json.array({ "." }
 local _, late_why = Host.call("cosmic", { verb = "uses", args = Json.array({ "x", "--json" }) })
 local _, test_json_why = Host.call("cosmic", { verb = "test", args = Json.array({ "--json" }) })
 local _, rename_json_why = Host.call("cosmic", { verb = "fix", args = Json.array({ "--rename", "--json" }) })
-print(run_why, flag_why, out_why, fix_why, late_why, test_json_why, rename_json_why)
+local _, build_why = Host.call("cosmic", { verb = "build", args = Json.array({ "x" }) })
+print(run_why, flag_why, out_why, fix_why, late_why, test_json_why, rename_json_why, build_why)
 local _, flag_symbol_why = pcall(Host.uses, "--unused")
 print(flag_symbol_why)
 ]] }, context)
@@ -66,6 +67,8 @@ print(flag_symbol_why)
   assert(ran.text:find("cosmic uses: --json is no name or path in the tree", 1, true) ~= nil, ran.text)
   assert(ran.text:find("cosmic test: --json is no name or path in the tree", 1, true) ~= nil, ran.text)
   assert(ran.text:find("cosmic fix: --json is no name or path in the tree", 1, true) ~= nil, ran.text)
+  -- build takes no words at all: it builds the tree.
+  assert(ran.text:find("cosmic build takes no arguments here", 1, true) ~= nil, ran.text)
   assert(ran.text:find("--unused is no symbol nor file", 1, true) ~= nil, ran.text)
   -- fix runs only as a rename.
   assert(ran.text:find("cosmic fix runs here only as fix --rename", 1, true) ~= nil, ran.text)
