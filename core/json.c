@@ -1031,6 +1031,59 @@ static int json_decode (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* decode_key(text, lone_surrogates, line, column, cut): the one key
+ * of a JSON5 object that `text` is, read as `decode` reads an object's
+ * key, and "": `text` starts at `line` and `column` of a larger text, and
+ * a failure is placed there. With `cut`, the text ends after the key,
+ * as a text cut short by its end does, and is refused as one. nil and a
+ * message when it is no key. */
+static int json_decode_key (lua_State *L) {
+  size_t n;
+  const char *key = luaL_checklstring(L, 1, &n);
+  int lone = lua_toboolean(L, 2);
+  lua_Integer line = luaL_checkinteger(L, 3);
+  luaL_argcheck(L, line >= 1, 3, "a line is counted from 1");
+  lua_Integer column = luaL_checkinteger(L, 4);
+  luaL_argcheck(L, column >= 1, 4, "a column is counted from 1");
+  int cut = lua_toboolean(L, 5);
+  lua_settop(L, 5);
+  /* The key, as the one key of an object: its `{` stands one column
+   * before it, so a failure inside the key is placed in the text. */
+  luaL_Buffer b;
+  luaL_buffinit(L, &b);
+  luaL_addchar(&b, '{');
+  luaL_addlstring(&b, key, n);
+  if (!cut) luaL_addstring(&b, ":0}");
+  luaL_pushresult(&b);
+  struct reading r;
+  r.text = lua_tolstring(L, -1, &r.len);
+  r.max_depth = DEFAULT_DEPTH;
+  r.layout.json5 = true;
+  r.layout.record = 0;
+  r.layout.line = line;
+  r.layout.column = column - 1;
+  r.layout.prefix = NULL;
+  r.flags = YYJSON_READ_JSON5;
+  r.lone_surrogates = lone;
+  r.duplicate_keys = false;
+  r.opened = 0;
+  struct cosmic_guard *guard = cosmic_guard_push(L, release_doc);
+  yyjson_doc *doc = read_text(L, &r, guard, false);
+  if (doc == NULL) return refused(L);
+  yyjson_val *root = yyjson_doc_get_root(doc);
+  yyjson_obj_iter it = yyjson_obj_iter_with(root);
+  yyjson_val *k = yyjson_is_obj(root) ? yyjson_obj_iter_next(&it) : NULL;
+  if (k == NULL) {
+    cosmic_guard_release(guard);
+    lua_pushnil(L);
+    lua_pushliteral(L, "an object with no key");
+    return 2;
+  }
+  lua_pushlstring(L, yyjson_get_str(k), yyjson_get_len(k));
+  cosmic_guard_release(guard);
+  return cosmic_succeeded(L);
+}
+
 /* Whether s[0..n) is blank as a JSON Lines reader skips a line: only
  * the bytes Lua's `%s` matches (space, \t, \n, \v, \f, \r). */
 static bool blank (const char *s, size_t n) {
@@ -3241,6 +3294,7 @@ static int null_tostring (lua_State *L) {
 
 static const luaL_Reg module[] = {
   {"decode", json_decode},     {"decode_lines", json_decode_lines},
+  {"decode_key", json_decode_key},
   {"encode", json_encode},
   {"check", json_check},       {"format", json_format},
   {"array", json_array},       {"is_array", json_is_array},
