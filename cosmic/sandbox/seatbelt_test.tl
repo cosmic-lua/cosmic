@@ -107,6 +107,24 @@ local function test_a_cap_denies_by_name_each_operation_a_grant_allows()
   end
 end
 
+--- A cap holds a path by name, so no directory between it and a grant of
+--- `c` above it is renamed or removed, nor one made at its name: the
+--- program cannot move the cap's path aside and back.
+local function test_a_cap_pins_the_directories_on_its_way()
+  local paths: {string:Seatbelt.Path} = { w = { path = "/w", directory = true },
+    ["w/ci/deeper/pin"] = { path = "/w/ci/deeper/pin", directory = false } }
+  local out = compile({ grants = { { path = "w", letters = "rwxc" }, { at_most = "w/ci/deeper/pin", letters = "r" } } }, paths)
+  local denies: mut {string} = {}
+  for name in out.text:gmatch('%(deny file%-write%-unlink file%-write%-create %(literal %(param "([%w_]+)"%)%)%)') do
+    denies[#denies + 1] = out.parameters[name]!
+  end
+  table.sort(denies)
+  assert(table.concat(denies, " ") == "/w/ci /w/ci/deeper", out.text)
+  -- Where no grant above gives `c`, nothing there is renamed: none is pinned.
+  local read = compile({ grants = { { path = "w", letters = "rw" }, { at_most = "w/ci/deeper/pin", letters = "r" } } }, paths)
+  assert(read.text:find("CAP_DIR_", 1, true) == nil, read.text)
+end
+
 --- ROOT, `tmp`, the terminal and each grant are a parameter; a start takes at most
 --- SEATBELT_PARAMETER_MAX.
 local function test_more_parameters_than_a_start_takes_are_refused()

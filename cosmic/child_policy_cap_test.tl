@@ -68,6 +68,57 @@ local function test_a_cap_holds_its_path_read_only(tmp: string)
   assert(not Fs.status(at.work .. "/.git/hooks/pre-commit")!.exists)
 end
 
+--- A cap's path is held by name: a program granted `c` above it cannot
+--- move a directory on its way aside and make a new one in its place,
+--- which would leave the name the cap holds writable.
+local function test_a_cap_holds_against_moving_its_directory(tmp: string)
+  local at = placed(tmp)
+  assert(Fs.mkdirs(at.work .. "/ci/deeper"))
+  assert(Fs.write(at.work .. "/ci/deeper/pin", "kept\n"))
+  for _, path in ipairs({ at.work .. "/ci", at.work .. "/ci/deeper" }) do
+    assert(sys.chmod(path, 0x1ff))
+  end
+  local grants: mut {Sandbox.Grant} = { { at_most = at.work .. "/ci/deeper/pin", letters = "r" } }
+  for _, grant in ipairs(at.grants) do
+    grants[#grants + 1] = grant
+  end
+  local policy: Sandbox.Policy = { isolate = { "file" }, grants = grants }
+  for _, case in ipairs({ { "move-aside", "ci", "x", "deeper", "evil" },
+      { "move-aside", "ci/deeper", "ci/y", "pin", "evil" } }) do
+    local moved = ChildPolicy.under(at.probe, policy, at.work, case)
+    -- Each directory on the way is a mount point, which no rename takes.
+    assert(moved.code ~= 0 and moved.said:find("busy", 1, true) ~= nil, table.concat(case, " ") .. ": " .. moved.said)
+    assert(Fs.read(at.work .. "/ci/deeper/pin")! == "kept\n", table.concat(case, " "))
+  end
+  -- A directory above a grant within another grant of `c` is held too: the
+  -- inner grant's mount moves with it, as the cap's does.
+  local inner: mut {Sandbox.Grant} = { { path = at.work .. "/ci/deeper", letters = "rwc" } }
+  for _, grant in ipairs(grants) do
+    inner[#inner + 1] = grant
+  end
+  local above = ChildPolicy.under(at.probe, { isolate = { "file" }, grants = inner }, at.work,
+    { "move-aside", "ci", "x", "deeper", "evil" })
+  assert(above.code ~= 0 and above.said:find("busy", 1, true) ~= nil, tostring(above.code) .. ": " .. above.said)
+  assert(Fs.read(at.work .. "/ci/deeper/pin")! == "kept\n")
+  -- A sandbox the program starts of its own, granted `.` to write, binds
+  -- what is mounted beneath it, so it cannot move the directory either.
+  local scratch = assert(sys.realpath(tmp)) .. "/scratch"
+  local nesting: mut {Sandbox.Grant} = { { path = scratch, letters = "rwc" }, { calls = "fork" } }
+  for _, grant in ipairs(grants) do
+    nesting[#nesting + 1] = grant
+  end
+  local nested = ChildPolicy.under(at.probe,
+    { isolate = { "file" }, setup = { set_env = { TMPDIR = scratch } }, grants = nesting }, at.work,
+    { "run-writing", at.probe, "move-aside", "ci", "x", "deeper", "evil" })
+  assert(nested.code == 0 and nested.said:find("^exit 1\n") ~= nil and nested.said:find("busy", 1, true) ~= nil,
+    tostring(nested.code) .. ": " .. nested.said)
+  assert(Fs.read(at.work .. "/ci/deeper/pin")! == "kept\n")
+  -- A directory beside the cap's path moves as before.
+  assert(Fs.mkdirs(at.work .. "/other"))
+  local beside = ChildPolicy.under(at.probe, policy, at.work, { "move-aside", "other", "o2", "f", "x" })
+  assert(beside.code == 0, tostring(beside.code) .. ": " .. beside.said)
+end
+
 local function test_a_cap_holds_a_sandbox_the_program_starts(tmp: string)
   local at = placed(tmp)
   local scratch = assert(sys.realpath(tmp)) .. "/scratch"

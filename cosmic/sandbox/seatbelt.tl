@@ -93,6 +93,18 @@ local TMP_PARAMETER <const> = "TMP"
 
 local refuse <const> = Failure.refuser("seatbelt")
 
+--- Whether the absolute `path` is `dir` or lies beneath it.
+local function within(path: string, dir: string): boolean
+  return dir == "/" or path == dir or path:sub(1, #dir + 1) == dir .. "/"
+end
+
+--- The directory holding the absolute `path`, or nil for "/".
+local function parent_of(path: string): string?
+  if path == "/" then return nil end
+  local parent = path:match("^(.*)/[^/]*$") or ""
+  return if parent == "" then "/" else parent end
+end
+
 --- An absolute, normalized path, not SBPL text. Quotes, parentheses and
 --- newlines are safe in parameters; a NUL cannot cross the C API.
 local function absolute(path: string): boolean
@@ -363,6 +375,33 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     text[#text + 1] = "(deny network-outbound " .. at .. ")"
     if not cap.letters:find("x", 1, true) then
       text[#text + 1] = "(deny process-exec " .. at .. ")"
+    end
+  end
+  -- A cap holds a path by its name. A grant of `c` above it lets a
+  -- program move a directory on the way aside, write the capped file at
+  -- its new name and move it back, or make a new directory where it was:
+  -- so no directory between a cap and a grant of `c` above it is removed
+  -- or renamed, nor one made at its name. A rename is a file-write-unlink
+  -- of its source and a file-write-create of its target. Each is named,
+  -- since an allow that names an operation beats a deny that does not.
+  local pinned: mut {string:boolean} = {}
+  local pins = 0
+  for _, cap in ipairs(rules.caps(merged)) do
+    local at = parent_of(cap.at_most)
+    while at ~= nil and pinned[at] == nil do
+      pinned[at] = true
+      local created_in = false
+      for _, grant in ipairs(rules.paths(merged)) do
+        if grant.path ~= at and within(at, grant.path) and grant.letters:find("c", 1, true) ~= nil then
+          created_in = true
+        end
+      end
+      if not created_in then break end
+      pins = pins + 1
+      local name = "CAP_DIR_" .. tostring(pins)
+      parameters[name] = at
+      text[#text + 1] = '(deny file-write-unlink file-write-create (literal (param "' .. name .. '")))'
+      at = parent_of(at)
     end
   end
   if relay_port ~= nil then
