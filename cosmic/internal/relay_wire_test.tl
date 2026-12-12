@@ -483,8 +483,9 @@ local function test_socks_greeting_picks_the_method()
   assert(Wire.socks_method_reply(0) == "\5\0")
   assert(Wire.socks_method_reply(2) == "\5\2")
   assert(Wire.socks_method_reply(255) == "\5\255")
-  Test.raises(function() Wire.socks_method_reply(256) end)
-  Test.raises(function() Wire.socks_method_reply(-1) end)
+  for _, bad in ipairs({ 256, -1 }) do
+    Test.raises(function() Wire.socks_method_reply(bad) end, "method must be an integer from 0 to 255")
+  end
 end
 
 local function test_socks_username_password()
@@ -784,6 +785,17 @@ local function test_client_hello_refuses_broken_lengths()
     assert(assert(r.reason):find(case.says, 1, true), ("%q: reason %q lacks %q"):format(case.input, r.reason, case.says))
     assert(r.consumed == 0)
     hello_splits_agree(case.input, "malformed")
+  end
+end
+
+--- A hello that ends at its session id, or one byte past it, has no
+--- room for the cipher suites' length: refused as such, not read past
+--- its end.
+local function test_client_hello_cut_before_its_cipher_suites_is_refused()
+  for _, tail in ipairs({ "", "\0" }) do
+    local body = "\3\3" .. ("r"):rep(32) .. "\0" .. tail
+    local r = client_hello(Fixture.records("\1" .. Fixture.be(#body, 3) .. body))
+    assert(r.status == "malformed" and r.reason == "ClientHello cipher suites past its end", tostring(r.reason))
   end
 end
 

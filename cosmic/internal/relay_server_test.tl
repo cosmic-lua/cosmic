@@ -1136,7 +1136,7 @@ local record Proxy
   server: Origin
 end
 
-local function proxy(status: string): Proxy
+local function proxy(status: string, answer?: string): Proxy
   local state: Proxy?
   local server = origin(function(conn: Net.Conn, seen: Origin)
     local text = ""
@@ -1148,6 +1148,12 @@ local function proxy(status: string): Proxy
       text = text .. data
     end
     assert(state, "the proxy is made before it is dialled").head = text
+    if answer ~= nil then
+      -- The answer as given, and the connection held open after it.
+      local _, _ = conn:write(answer)
+      local _, _ = conn:read()
+      return
+    end
     if status ~= "200" then
       local _, _ = conn:write("HTTP/1.1 " .. status .. "\r\nContent-Length: 0\r\n\r\n")
       return
@@ -1359,6 +1365,22 @@ local function test_an_upstream_that_refuses_is_told_to_the_program(tmp: string)
       local _, _ = socks:close()
       finish(rig, through.server)
     end
+  end)
+end
+
+--- An upstream proxy whose answer goes on past 16384 bytes with no end
+--- of its head is refused once it passes them, not read on until its
+--- deadline or without bound.
+local function test_an_upstream_answer_past_its_cap_is_refused(tmp: string)
+  Poll.run(function()
+    local through = proxy("200", "HTTP/1.1 200 OK\r\nX: " .. ("a"):rep(20000))
+    local up: Relay.Upstream = { host = "127.0.0.1", port = through.server.port, no_proxy = {}, addresses = { "127.0.0.1" } }
+    local rig = start(tmp, { grants = { "api.test:443", "127.0.0.1:" .. tostring(through.server.port) }, upstream = up })
+    local conn, head = connect_to(rig, "api.test:443")
+    local line = status_line(head)
+    assert(line:find("^HTTP/1.1 502 ") and line:find("the upstream proxy's answer is longer than 16384 bytes", 1, true), line)
+    local _, _ = conn:close()
+    finish(rig, through.server)
   end)
 end
 
