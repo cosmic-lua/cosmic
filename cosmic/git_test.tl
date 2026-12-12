@@ -489,7 +489,8 @@ local function test_an_empty_dot_git_is_no_repository(tmp: string)
 end
 
 --- The refusals a hostile worktree or repository meets: a path through
---- a link, `.git` in another spelling, a linked `.gitmodules`, a HEAD
+--- a link, `.git` in another spelling (HFS+ ignorable code points
+--- included), a linked `.gitmodules`, a HEAD
 --- that names a file outside refs/, and an identity that would forge a
 --- header line.
 local function test_hostile_inputs_are_refused(tmp: string)
@@ -500,14 +501,21 @@ local function test_hostile_inputs_are_refused(tmp: string)
   local repo = assert(Git.open(root))
   local through, through_why = repo:add({ "linked/secret" })
   assert(through == nil and tostring(through_why):find("symbolic link", 1, true) ~= nil, tostring(through_why))
-  for _, path in ipairs({ ".GIT/config", "dir/.Git./x", "GIT~1/config", "dir/../a.txt", "./" }) do
+  for _, path in ipairs({ ".GIT/config", "dir/.Git./x", "GIT~1/config", "dir/../a.txt", "./",
+      ".g\u{200c}it/config", "\u{feff}.Git/hooks/pre-commit", "dir/.gi\u{206f}t\u{202e}/x",
+      ".git::$INDEX_ALLOCATION/config", "git~1:stream/config" }) do
     local got, why = repo:add({ path })
-    assert(got == nil, path .. ": " .. tostring(why))
+    local said = tostring(why)
+    assert(got == nil and (said:find("path holds", 1, true) ~= nil or said:find("empty path", 1, true) ~= nil),
+      path .. ": " .. said)
   end
-  assert(Fs.symlink("a.txt", root .. "/.gitmodules"))
-  local modules, modules_why = repo:add({ ".gitmodules" })
-  assert(modules == nil, tostring(modules_why))
-  assert(Fs.remove(root .. "/.gitmodules"))
+  for _, name in ipairs({ ".gitmodules", ".git\u{200d}modules", "GITMOD~2", "gi7eba~1", ".gitmodules:x" }) do
+    assert(Fs.symlink("a.txt", root .. "/" .. name))
+    local modules, modules_why = repo:add({ name })
+    assert(modules == nil and tostring(modules_why):find(".gitmodules may not be a symbolic link", 1, true) ~= nil,
+      name .. ": " .. tostring(modules_why))
+    assert(Fs.remove(root .. "/" .. name))
+  end
   local forged, forged_why = repo:commit({ message = "forged", allow_empty = true,
     author = { name = "Test", email = "t@example.com>\ncommitter Evil <e@example.com", time = 1, tz = "+0000" } })
   assert(forged == nil and tostring(forged_why):find("identity", 1, true) ~= nil, tostring(forged_why))

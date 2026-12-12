@@ -492,9 +492,38 @@ local function valid_ref(name: string): boolean
   return true
 end
 
+--- The UTF-8 of each code point HFS+ ignores in a name, as git's
+--- next_hfs_char lists them: U+200C-200F, U+202A-202E, U+206A-206F
+--- and U+FEFF. HFS+ reads ".g\u{200c}it" as ".git".
+local HFS_IGNORED = "\xe2\x80[\x8c-\x8f\xaa-\xae]"
+local HFS_IGNORED_2 = "\xe2\x81[\xaa-\xaf]"
+local HFS_IGNORED_3 = "\xef\xbb\xbf"
+
+--- `part` as a case-folding file system reads it: without the code
+--- points HFS+ ignores, ASCII letters lowered, and, as NTFS reads it,
+--- cut at a `:` (an alternate data stream, ".git::$INDEX_ALLOCATION")
+--- and without the trailing dots and spaces.
+local function folded_part(part: string): string
+  local bare = part:gsub(HFS_IGNORED, ""):gsub(HFS_IGNORED_2, ""):gsub(HFS_IGNORED_3, "")
+  return (bare:lower():gsub(":.*$", ""):gsub("[%. ]+$", ""))
+end
+
+--- Whether the last part of `path` is `.gitmodules` in a spelling a
+--- case-folding, HFS+ or NTFS file system reads as it: NTFS short names
+--- included, "gitmod~1" to "gitmod~4" and the hashed "gi7eba~N" form
+--- git's is_ntfs_dotgitmodules names.
+local function is_gitmodules(path: string): boolean
+  local name = folded_part((path:gsub("^.*/", "")))
+  if name == ".gitmodules" or name:find("^gitmod~[1-4]$") ~= nil then return true end
+  if #name > 8 then return false end
+  local stem, number = name:match("^([^~]+)~([1-9]%d*)$")
+  if stem == nil or number == nil or #stem > 6 then return false end
+  return ("gi7eba"):sub(1, #stem) == stem
+end
+
 --- Why git would refuse `path` as an index path (verify_path), or nil:
---- empty parts, `.` or `..`, `.git` in any spelling a case-folding
---- or NTFS file system reads as it, or a NUL.
+--- empty parts, `.` or `..`, `.git` in any spelling a case-folding,
+--- HFS+ or NTFS file system reads as it, or a NUL.
 local function path_trouble(path: string): string?
   if path == "" then return "an empty path names no file" end
   if path:find("%z") ~= nil then return "path holds a NUL" end
@@ -502,7 +531,7 @@ local function path_trouble(path: string): string?
     return "path holds an empty part"
   end
   for part in path:gmatch("[^/]+") do
-    local folded = part:lower():gsub("[%. ]+$", "")
+    local folded = folded_part(part)
     if part == "." or part == ".." or folded == ".git" or folded == "git~1" then
       return "path holds a \"" .. part .. "\" part"
     end
@@ -3462,7 +3491,7 @@ local class Repository is Git.Repo
       if seen == nil then return nil, strouble end
       drop[path] = true
       local now, st, blob = seen.recorded, seen.st, seen.blob
-      if now ~= nil and now.mode == 0xA000 and path:lower():match("[^/]*$") == ".gitmodules" then
+      if now ~= nil and now.mode == 0xA000 and is_gitmodules(path) then
         return nil, Failure.new("git: .gitmodules may not be a symbolic link", path)
       end
       if now ~= nil and st ~= nil and blob ~= nil then
@@ -5145,7 +5174,7 @@ local class Repository is Git.Repo
       if blob == nil then return nil, btrouble end
       blobs[path] = blob.data
       if e.mode == "120000" then
-        if path:lower():match("[^/]*$") == ".gitmodules" then
+        if is_gitmodules(path) then
           return refuse(path .. ": .gitmodules may not be a symbolic link")
         end
       else
