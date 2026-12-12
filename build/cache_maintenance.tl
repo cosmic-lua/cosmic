@@ -128,7 +128,7 @@ local function shapes(): {string:Shape}
   end
   assert(memory:exec(formats.legacy_verdicts))
   local out: mut {string:Shape} = {}
-  for _, name in ipairs({ formats.compiled, formats.parsed, formats.bridge, formats.declared,
+  for _, name in ipairs({ formats.compiled, formats.parsed, formats.compressed, formats.bridge, formats.declared,
       formats.stores, "verdicts_v4" }) do
     local declared = assert(memory:rows(
       "SELECT sql FROM sqlite_schema WHERE name = ?1", { { text = name } }))
@@ -156,7 +156,7 @@ end
 local function belongs(name: string, family: maintenance.Family): boolean
   if family == "compiles" then
     return name:match("^compiled_v%d+$") ~= nil or name:match("^parsed_v%d+$") ~= nil or
-      name:match("^bridge_v%d+$") ~= nil
+      name:match("^compressed_v%d+$") ~= nil or name:match("^bridge_v%d+$") ~= nil
   end
   return name:match("^declared_v%d+$") ~= nil or name:match("^stores_v%d+$") ~= nil or
     name:match("^verdicts_v%d+$") ~= nil

@@ -15,6 +15,8 @@ local record cache_formats
   mut compiled: string
   --- Current parsed-source table.
   mut parsed: string
+  --- Current table of static files' gzip and zstd ([`build.writer`]'s `compressed`).
+  mut compressed: string
   --- Current declared-input verdict table.
   mut declared: string
   --- Current closure-store digest table.
@@ -37,13 +39,15 @@ end
 
 local compiled <const> = "compiled_v2"
 local parsed <const> = "parsed_v1"
+local compressed <const> = "compressed_v1"
 local bridge <const> = "bridge_v2"
 local declared <const> = "declared_v1"
 local stores <const> = "stores_v1"
-cache_formats.compiled, cache_formats.parsed = compiled, parsed
+cache_formats.compiled, cache_formats.parsed, cache_formats.compressed = compiled, parsed, compressed
 cache_formats.declared, cache_formats.stores = declared, stores
 cache_formats.bridge = bridge
-cache_formats.compile_versions = { { prefix = "compiled_v", number = 2 }, { prefix = "parsed_v", number = 1 } }
+cache_formats.compile_versions = { { prefix = "compiled_v", number = 2 }, { prefix = "parsed_v", number = 1 },
+  { prefix = "compressed_v", number = 1 } }
 
 cache_formats.compiles = {
   "CREATE TABLE IF NOT EXISTS " .. compiled .. [[ (key TEXT PRIMARY KEY,
@@ -68,6 +72,19 @@ cache_formats.compiles = {
                                                 PRIMARY KEY (analyzer, source_hash, mapped))]],
   "CREATE INDEX IF NOT EXISTS " .. parsed .. "_by_use ON " .. parsed .. " (used_ns)",
   "CREATE INDEX IF NOT EXISTS " .. parsed .. "_by_source ON " .. parsed .. " (source_hash)",
+  -- A static file's gzip and zstd as [`build.writer`] keeps them in a working database's `compressed`, by the same
+  -- key; NULL where one is not worth keeping. `digest` is of the key and both, so a damaged row is a miss.
+  "CREATE TABLE IF NOT EXISTS " .. compressed .. [[ (path TEXT NOT NULL,
+                                                    sha256 TEXT NOT NULL,
+                                                    rules TEXT NOT NULL,
+                                                    core TEXT NOT NULL,
+                                                    gzip BLOB,
+                                                    zstd BLOB,
+                                                    digest TEXT NOT NULL,
+                                                    size INTEGER NOT NULL,
+                                                    used_ns INTEGER NOT NULL,
+                                                    PRIMARY KEY (path, sha256, rules, core))]],
+  "CREATE INDEX IF NOT EXISTS " .. compressed .. "_by_use ON " .. compressed .. " (used_ns)",
 }
 
 -- Not in `compiles`: [`build.shared_compiles`] makes and drops only its

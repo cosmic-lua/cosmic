@@ -5,6 +5,7 @@
 --- paths, and a snapshot of `o/build.db` restored after `o/cosmic.db`
 --- moved on both leave a row that no longer describes the file.
 
+local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -17,6 +18,8 @@ local schema = require("build.schema")
 local symbols = require("cosmic.internal.symbols")
 local work = require("build.work")
 local writer = require("build.writer")
+local shared_compiles = require("build.shared_compiles")
+local cache_formats = require("build.cache_formats")
 local fixture = require("build.docs_fixture")
 local support = require("build.test_support_fixture")
 
@@ -960,6 +963,54 @@ local function test_a_warm_write_keeps_null_variants_null(tmp: string)
   assert(integer_of(db, "SELECT count(*) FROM payload WHERE gzip = '' OR zstd = ''") == 0, "a warm write shipped empty variants")
   assert(db:close())
   assert(assert(Fs.read(tmp .. "/warm.db")) == assert(Fs.read(tmp .. "/cold.db")), "a warm write differs from a cold one")
+end
+
+--- A checkout that has not compressed a static file takes the pair another checkout kept in the cache they share
+--- ([`build.shared_compiles`]), and one it compresses itself is kept there for the next: a fresh worktree compresses
+--- only what no sibling has. A shared row that does not hold what its digest says is a miss, and is dropped.
+local function test_static_files_compressed_in_one_checkout_serve_another(tmp: string)
+  local environment = { COSMIC_BUILD_CACHE = tmp .. "/cache/cache.db" }
+  local function write_shared(root: string, out: string)
+    support.write_project(root, "world")
+    write_static(root, ("a { color: red }\n"):rep(200))
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    local result = assert(importer.compile(handle, "writer-test", false, shared_compiles.for_build(environment)))
+    assert(writer.write_result(handle, out, result))
+    assert(work.close(handle))
+  end
+  local table_name = cache_formats.compressed
+  write_shared(tmp .. "/a", tmp .. "/a.db")
+  local cache = assert(shared_compiles.open(tmp .. "/cache/cache.db"))
+  local kept = integer_of(cache.db, "SELECT count(*) FROM " .. table_name)
+  assert(kept == 4, "the cold write kept each static file in the shared cache: " .. tostring(kept))
+  -- The pair of app.css is marked, as only a row taken from the cache would ship it.
+  local key = assert(support.nth(assert(cache.db:rows("SELECT path, sha256, rules, core FROM " .. table_name ..
+      " WHERE gzip IS NOT NULL")), 1))
+  local marked: importer.Shared.Compressed = { path = key:text(1), sha256 = key:text(2), rules = key:text(3),
+    core = key:text(4), gzip = "mark", zstd = "zmark" }
+  assert(cache.db:exec("DELETE FROM " .. table_name .. " WHERE gzip IS NOT NULL"))
+  -- Kept now: a row unused for thirty days goes when the next build settles.
+  assert(shared_compiles.keep_compressed(cache, { marked }, {}, Clock.now_ns()))
+  shared_compiles.close(cache)
+  write_shared(tmp .. "/b", tmp .. "/b.db")
+  assert(shipped_gzip(tmp .. "/b.db", "css/app.css") == "mark", "a fresh checkout compressed what the cache held")
+  assert(shipped_column(tmp .. "/b.db", "zstd", "css/app.css") == "zmark", "a fresh checkout zstd-compressed again")
+  -- A row whose bytes moved under its digest is compressed afresh, and the row the write made stands in its place.
+  cache = assert(shared_compiles.open(tmp .. "/cache/cache.db"))
+  assert(cache.db:exec("UPDATE " .. table_name .. " SET gzip = x'6261646d61726b' WHERE gzip IS NOT NULL"))
+  shared_compiles.close(cache)
+  write_shared(tmp .. "/c", tmp .. "/c.db")
+  assert(shipped_gzip(tmp .. "/c.db", "css/app.css") == shipped_gzip(tmp .. "/a.db", "css/app.css"),
+    "a damaged shared row was served")
+  assert(shipped_column(tmp .. "/c.db", "zstd", "css/app.css") == shipped_column(tmp .. "/a.db", "zstd", "css/app.css"),
+    "a damaged shared row was served")
+  cache = assert(shared_compiles.open(tmp .. "/cache/cache.db"))
+  assert(integer_of(cache.db, "SELECT count(*) FROM " .. table_name .. " WHERE gzip = x'6261646d61726b'") == 0,
+    "the damaged row stayed")
+  assert(integer_of(cache.db, "SELECT count(*) FROM " .. table_name .. " WHERE gzip IS NOT NULL") == 1,
+    "the write did not keep its own pair")
+  shared_compiles.close(cache)
 end
 
 --- A tree with no `static/` has an empty payload.
