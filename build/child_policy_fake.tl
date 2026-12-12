@@ -129,6 +129,7 @@ local cases: {string:function({string}): integer} = {
   create = function(words: {string}): integer
     return Steps.create(words[1]!, words[2]!) or 0
   end,
+  mkdirs = function(words: {string}): integer return Steps.mkdirs(words[1]!) or 0 end,
   chmod = function(words: {string}): integer
     return Steps.chmod(words[1]!, words[2]!) or 0
   end,

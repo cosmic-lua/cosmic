@@ -71,6 +71,24 @@ local function test_nest_holds_files_by_the_root_alone(tmp: string)
   assert(held.said:find("Seccomp:\t2", 1, true), held.said)
 end
 
+--- The root a start builds is read-only once built (core/sandbox_root.c):
+--- with no Landlock ruleset, as under `nest`, that alone keeps a file or
+--- a directory from being made at / itself, where it would fill the
+--- root's tmpfs or, for a root that is a directory of the host's, land on
+--- the host's disk and outlive the child.
+local function test_nest_makes_nothing_at_the_root_itself(tmp: string)
+  local at = ChildPolicy.nest_placed(tmp)
+  local policy: Sandbox.Policy = { isolate = { "file" }, grants = ChildPolicy.with(at.grants, { calls = "nest" }) }
+  for _, args in ipairs({ { "create", "/planted", "x" }, { "mkdirs", "/planted-dir" } }) do
+    local made = ChildPolicy.under(at.probe, policy, at.work, args)
+    assert(made.code == 1 and made.said:find("Read-only file system", 1, true) ~= nil, args[1]! .. ": " .. made.said)
+  end
+  local mounts = ChildPolicy.under(at.probe, policy, at.work, { "cat", "/proc/self/mountinfo" })
+  assert(mounts.code == 0, mounts.said)
+  local root = options_at(mounts.said, "/")
+  assert(root ~= nil and root:match("^ro,") ~= nil, tostring(root))
+end
+
 local function test_nest_hands_no_directory_nor_half_open_file(tmp: string)
   local at = ChildPolicy.nest_placed(tmp)
   local policy: Sandbox.Policy = { isolate = { "file" }, grants = ChildPolicy.with(at.grants, { calls = "nest" }) }
