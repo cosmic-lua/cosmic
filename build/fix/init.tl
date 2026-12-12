@@ -2042,7 +2042,8 @@ end
 --- salt of its keys: the import closure of the code that resolves links ([`check_memo.closure_salt`]) in the tree's
 --- projection, this module's own text, the declarations of the program's globals (lang/prelude.d.tl and
 --- lang/stdlib.d.tl) and the running core ([`tree_checks.core_digest`]), whose globals a link to a standard value
---- resolves against ([`build.link_resolve`]'s `standard`). Nil where any cannot be had; every file's links are then
+--- resolves against ([`build.link_resolve`]'s `standard`): off CI the core is named by those declarations alone, so a
+--- global the core adds or drops behind the same declarations is seen by CI. Nil where any cannot be had; every file's links are then
 --- resolved.
 local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   local paths = build_paths.resolve(root)

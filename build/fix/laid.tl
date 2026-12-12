@@ -52,13 +52,16 @@ local KIND <const> = "laid"
 local MODULES <const>: {string} = { "build.fix.format" }
 
 --- Changes when what is kept would mean something else.
-local VERSION <const> = "laid 3"
+local VERSION <const> = "laid 4"
 
---- The salt of the formatter: the version, the core's identity (the lexer and what the modules do run on it) and the
---- bytecode of [`MODULES`] and of everything they load. Nil where any of it cannot be named.
+--- The salt of the formatter: the version, the core's identity (the lexer and what the modules do run on it: its image
+--- on CI, its declarations elsewhere, as [`check_memo.core_name`] names it) and the bytecode of [`MODULES`] and of
+--- everything they load. Nil where any of it cannot be named.
 local function salt(): string?
   local parts: mut {string} = { VERSION }
-  local identity = Store.meta("host_image")
+  local identity = check_memo.core_name(function(): string?
+    return Store.meta("host_image")
+  end)
   if identity == nil then
     return nil
   end

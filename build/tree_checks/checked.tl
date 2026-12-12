@@ -114,15 +114,30 @@ local record Coded
 end
 
 --- The digest of every byte of the running tool ahead of its database, its core, read once; nil and why where the tool
---- cannot be read. A memo whose result turns on what the core does (its globals, the declarations it carries) holds it.
-local core_digest: string? = nil
+--- cannot be read.
+local prefix_read = false
+local prefix_digest: string? = nil
+local prefix_trouble = "the tool's core could not be read"
+local function prefix(): string?
+  if not prefix_read then
+    prefix_read = true
+    local head, trouble = artifact.trusted_prefix()
+    if head == nil then
+      if trouble ~= "" then prefix_trouble = trouble end
+    else
+      prefix_digest = Hash.hex_sha256(head)
+    end
+  end
+  return prefix_digest
+end
+
+--- The running tool's core as a memo whose result turns on what the core does (its globals, the declarations it
+--- carries) names it in its salt ([`check_memo.core_name`]: on CI the digest of every byte of the tool ahead of its
+--- database, elsewhere its declarations); nil and why where the tool cannot be read.
 function tree_checked.core_digest(): string?, string
-  if core_digest ~= nil then return core_digest, "" end
-  local head, head_trouble = artifact.trusted_prefix()
-  if head == nil then return nil, head_trouble end
-  local digest = Hash.hex_sha256(head)
-  core_digest = digest
-  return digest, ""
+  local name = check_memo.core_name(prefix)
+  if name == nil then return nil, prefix_trouble end
+  return name, ""
 end
 
 --- Shares the rows of this process's memoed checks with the host's other checkouts ([`build.check_memo`]), under the
@@ -133,12 +148,11 @@ end
 function tree_checked.share_checks(): boolean, string
   local path = check_memo.shared_path()
   if path == nil then return check_memo.share(nil) end
-  local head, head_trouble = artifact.trusted_prefix()
-  if head == nil then
+  local core, core_trouble = tree_checked.core_digest()
+  if core == nil then
     local _, _ = check_memo.share(nil)
-    return false, head_trouble
+    return false, core_trouble
   end
-  local core = Hash.hex_sha256(head)
   local coded: Coded = { code = nil, trouble = "" }
   Store.alone(function()
     coded.code, coded.trouble = check_memo.code_of({ requires = check_memo.tool.requires, bytecode = check_memo.tool.bytecode,

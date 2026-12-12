@@ -268,8 +268,9 @@ function tree_checks.share_checks(): boolean, string
   return tree_checked.share_checks()
 end
 
---- The digest of the running tool's core ([`build.tree_checks.checked`]'s [`core_digest`]), which a memo whose result
---- turns on what the core does holds in its salt; nil and why where the tool cannot be read.
+--- The running tool's core as a memo whose result turns on what the core does names it in its salt
+--- ([`build.tree_checks.checked`]'s [`core_digest`]: its bytes on CI, its declarations elsewhere); nil and why where
+--- the tool cannot be read.
 function tree_checks.core_digest(): string?, string
   return tree_checked.core_digest()
 end
