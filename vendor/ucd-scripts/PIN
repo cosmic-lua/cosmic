@@ -1,0 +1,7 @@
+version 17.0.0
+url https://raw.githubusercontent.com/unicode-org/unicodetools/dab2709cbea876ec702b6cb150921e8e611e4891/unicodetools/data/ucd/17.0.0/Scripts.txt
+sha256 9f5e50d3abaee7d6ce09480f325c706f485ae3240912527e651954d2d6b035bf
+file Scripts.txt
+keep Scripts.txt
+kind data
+license Unicode-3.0
