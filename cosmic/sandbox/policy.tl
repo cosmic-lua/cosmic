@@ -75,7 +75,10 @@ local record rules
   --- of the program's own, so it needs `isolate` file there, and it is refused beneath
   --- a grant of `u`, since a read-only mount does not stop a connect; macOS holds it
   --- by Seatbelt rules that deny writes and connects, and runs where `x` is not given, there.
-  --- [`Sandbox.restrict`] refuses a live one: Landlock only adds rights.
+  --- Since either holds the path by name, no directory between a live cap and the
+  --- topmost grant above it may be renamed or removed, nor made anew at its name: Linux
+  --- binds each over itself (a rename of a file out of one is then across mounts), and
+  --- macOS denies it. [`Sandbox.restrict`] refuses a live one: Landlock only adds rights.
   record Cap
     --- The path, as a grant's: relative to the directory the program runs in.
     at_most: string

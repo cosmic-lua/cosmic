@@ -58,6 +58,12 @@ local cases: {string:function({string}): integer} = {
     return Steps.run_isolated(argv, nil, "rwc") or 0
   end,
   rename = function(words: {string}): integer return Steps.rename(words[1]!, words[2]!) or 0 end,
+  -- Renames the directory `from` to `to`, makes a new `from` and a file
+  -- `name` in it with `text`: what takes a path held by name from under it.
+  ["move-aside"] = function(words: {string}): integer
+    local from, name = words[1]!, words[3]!
+    return Steps.rename(from, words[2]!) or Steps.mkdirs(from) or Steps.create(from .. "/" .. name, words[4]!) or 0
+  end,
   -- As run-isolated, with a loopback of 127.0.0.1.
   ["run-looped"] = function(argv: {string}): integer
     return Steps.run_isolated(argv, { "127.0.0.1" }) or 0
