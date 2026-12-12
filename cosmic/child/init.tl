@@ -696,15 +696,13 @@ local record TryWait
   result?: Result
 end
 
--- TODO: hand the caller Stream.from_fd over a streamed output's pipe, and
--- delete `streamed`, `head`, `tail` and [`pipe_reader`], once it is
--- decided that a read of one output may stall the child on another: the
--- queue is what lets a wait on one stream service the rest, up to
--- `capture_limit` unread bytes each, so that reading stdout does not
--- stall on a full stderr, nor writing stdin on a full stdout
--- (child_lua_test's test_reading_stdout_does_not_stall_on_a_full_stderr
--- and test_writing_stdin_does_not_stall_on_a_full_stdout); a Stream.from_fd
--- over the bare pipe leaves the pipe's own buffer to hold them.
+-- A streamed output keeps its own queue rather than handing the caller
+-- Stream.from_fd over the bare pipe: the queue lets a wait on one stream
+-- service the rest, up to `capture_limit` unread bytes each, so reading
+-- stdout does not stall on a full stderr, nor writing stdin on
+-- a full stdout (child_lua_test's
+-- test_reading_stdout_does_not_stall_on_a_full_stderr and
+-- test_writing_stdin_does_not_stall_on_a_full_stdout).
 --- One captured or streamed output of one child.
 local record Pipe
   --- The read end, nil once the stream has ended and it is closed.
