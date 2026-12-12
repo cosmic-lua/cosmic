@@ -301,8 +301,11 @@ function TableLiterals.widened(ctx: Ctx, t: Type, from?: Type): Type
   return if changed then ctx.store:union(out) else t end
 end
 
-function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table): Type
+function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   local store = ctx.store
+  -- Where the literal is given to `any`, each item is checked as given to `any` too, and items with no common type
+  -- make an array or map of `any`, not `arms_differ`: no reader of `any` can rely on a join of them.
+  local item_want: Type? = if to_any then store.any else nil end
   local items = e.items
   local shape = TableLiterals.shape_of(items)
   if shape == "empty" then
@@ -320,7 +323,7 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table): Type
     return ctx.invalid
   end
   if shape == "positional" then
-    local types = values_of(ctx, TableLiterals.positional_values(items), nil, nil)
+    local types = values_of(ctx, TableLiterals.positional_values(items), nil, item_want)
     local all = types.types
     local tail = types.tail
     if tail ~= nil then
@@ -332,6 +335,14 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table): Type
       return ctx.invalid
     end
     local element = join(ctx, all)
+    if element == nil and to_any then
+      element = store.any
+      for _, t in ipairs(all) do
+        if nilable(t) then
+          element = t
+        end
+      end
+    end
     if element == nil then
       report(ctx, "arms_differ", e, "the elements of this literal have no common type: " .. listed(type_names(ctx, all)),
         TableLiterals.differ_fix(ctx, all))
@@ -349,10 +360,10 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table): Type
   for _, item in ipairs(items) do
     if (item.kind == "Named") then
       keys[#keys + 1] = store.string
-      values[#values + 1] = TableLiterals.widened(ctx, ctx.walk.expr(ctx, item.value, nil))
+      values[#values + 1] = TableLiterals.widened(ctx, ctx.walk.expr(ctx, item.value, item_want))
     elseif (item.kind == "Keyed") then
       keys[#keys + 1] = TableLiterals.widened(ctx, ctx.walk.expr(ctx, item.key, nil))
-      values[#values + 1] = TableLiterals.widened(ctx, ctx.walk.expr(ctx, item.value, nil))
+      values[#values + 1] = TableLiterals.widened(ctx, ctx.walk.expr(ctx, item.value, item_want))
     end
   end
   if shape == "named" then
@@ -361,6 +372,14 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table): Type
   end
   local key = join(ctx, keys)
   local value = join(ctx, values)
+  if value == nil and to_any then
+    value = store.any
+    for _, t in ipairs(values) do
+      if nilable(t) then
+        value = t
+      end
+    end
+  end
   if key == nil or value == nil then
     report(ctx, "arms_differ", e, "the " .. (if key == nil then "keys" else "values" end) .. " of this literal have no common type",
       "declare a record for the fields (`record R ... end`) and write the literal against it, or make the values one type")
@@ -1116,14 +1135,14 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
     return spread_literal()
   end
   if expected == nil or ctx.lenient > 0 then
-    return TableLiterals.literal_inferred(ctx, e)
+    return TableLiterals.literal_inferred(ctx, e, false)
   end
   local want = ctx.store:non_nil(expected)
   if want.tag == "invalid" then
     TableLiterals.items_unshaped(ctx, e.items)
     return want
   elseif want.tag == "any" or want.tag == "never" then
-    return TableLiterals.literal_inferred(ctx, e)
+    return TableLiterals.literal_inferred(ctx, e, want.tag == "any")
   end
   local written = want
   want = Types.unfold(want)

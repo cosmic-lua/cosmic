@@ -152,8 +152,8 @@ end
 
 local function test_a_list_reports_its_first_miss_in_index_order()
   local spec = Shape.list(Shape.string)
-  fails({ [1] = 1, [3] = "c" }, spec, "$[0]: want string, got integer") -- checked: arms_differ
-  fails({ [1] = "a", [3] = 3 }, spec, "$[1]: missing") -- checked: arms_differ
+  fails({ [1] = 1, [3] = "c" }, spec, "$[0]: want string, got integer")
+  fails({ [1] = "a", [3] = 3 }, spec, "$[1]: missing")
 end
 
 local function test_integer_takes_a_whole_float_and_nothing_else()
@@ -386,7 +386,7 @@ local function test_into_answers_only_the_first_of_several_failures()
   local spec = Shape.record_of("Cfg").spec
   local value: {string: any} = {
     port = "8080", level = "warn", -- checked: any_use*2
-    rows = { { id = 1 }, { id = "b" }, { id = true } }, -- checked: arms_differ
+    rows = untyped({ { id = 1 }, { id = "b" }, { id = true } }),
     tags = untyped({ b = 1, a = "x", c = true }),
   }
   fails(value, spec, "$.host: missing")
