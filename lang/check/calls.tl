@@ -113,7 +113,7 @@ local record Calls
   replace_type: function(list: mut {Type}, at: integer, t: Type)
   spill_note: function(ctx: Ctx, args: {Ast.Exp}, n: integer, position: integer, arity?: boolean): string?
   hooks: function(ctx: Ctx): Generics.Hooks
-  source: function(at: integer): string
+  source: function(at?: integer): string
   typed_literal: function(e: Ast.Exp): boolean
   shown: function(ctx: Ctx, declared: Fn, t: Type): string
   sparse: function(t: Type): Type?
@@ -717,8 +717,10 @@ function Calls.nearest_reasons(reasons: {string}, counted: {boolean}, callee: st
 end
 
 --- Where a type came from, in the words of a message: the receiver, or an argument.
-function Calls.source(at: integer): string
-  if at == 0 then
+function Calls.source(at?: integer): string
+  if at == nil then
+    return "the type the call is expected to have"
+  elseif at == 0 then
     return "the receiver"
   end
   return "argument " .. tostring(at)
@@ -928,7 +930,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   end
   for _, k in ipairs(solver.conflicts) do
     local letter = quoted(Calls.parameter_name(ctx, c, k.index))
-    local same = k.first_at == k.second_at
+    local same = k.first_at ~= nil and k.first_at == k.second_at
     local msg = letter .. " of " .. name .. " is " .. tq(ctx, k.first) .. " from " .. Calls.source(k.first_at) .. " and " ..
       tq(ctx, k.second) .. " from " .. (if same then "another type in it" else Calls.source(k.second_at) end) .. ", which " ..
       (if k.exact then "must be one type here: a type parameter is solved as one type from a `mut` collection or the arguments " ..
@@ -938,10 +940,17 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     -- The parameter is none: the arguments are not held to a type they disagree on, so the mistake is the one error.
     Calls.replace_type(given, k.index, ctx.invalid)
     if loud then
-      report(ctx, "infer_conflict", args[k.second_at] or node, msg,
-        if same then "narrow " .. Calls.source(k.first_at) .. " to one of its types first (`if v is ... then`), or declare the " ..
-            "parameter as the union" else
-          "pass values of one type to " .. name .. ", or convert " .. Calls.source(k.second_at) .. " to " .. tq(ctx, k.first) end,
+      local second_at = k.second_at
+      local fix = "pass values of one type to " .. name .. ", or convert " .. Calls.source(second_at) .. " to " ..
+        tq(ctx, k.first)
+      if same then
+        fix = "narrow " .. Calls.source(k.first_at) .. " to one of its types first (`if v is ... then`), or declare the " ..
+          "parameter as the union"
+      elseif second_at == nil then
+        -- The type the call is expected to have is a bound: what takes the result is what to change.
+        fix = "pass values of one type to " .. name .. ", or declare what takes its result " .. tq(ctx, k.first)
+      end
+      report(ctx, "infer_conflict", (if second_at ~= nil then args[second_at] else nil end) or node, msg, fix,
         { show(ctx, k.first), show(ctx, k.second) })
     end
   end

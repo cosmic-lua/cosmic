@@ -53,9 +53,10 @@ local record Generics
     index: integer
     first: Type
     second: Type
-    --- The `at` of the match that gave each.
-    first_at: integer
-    second_at: integer
+    --- The `at` of the match that gave each; nil for a bound the type the call is expected to have gave
+    --- ([`Generics.expect`]).
+    first_at: integer?
+    second_at: integer?
     --- Whether one was required to be the variable exactly.
     exact: boolean
   end
@@ -183,11 +184,9 @@ function Generics.new(store: Store, fn: Fn, hooks: Generics.Hooks): Generics.Sol
   }
 end
 
--- TODO: once Generics.Solver keeps each bound with the position it came from, in a record, or Generics.Conflict takes
--- optional positions: the calls of `conflict` in `bind` and [`Generics.value`] read `lower_at`, `upper_at` and `exact_at` by
--- index, and a lower bound that [`Generics.expect`] sets from a hint has no position, so no test or assert can name an
--- invariant there; their markers stay.
-local function conflict(s: Generics.Solver, index: integer, first: Type, second: Type, first_at: integer, second_at: integer,
+--- Records that the bounds `first` and `second` of the variable `index` disagree. A bound has no position where the type
+--- the call is expected to have set it ([`Generics.expect`]).
+local function conflict(s: Generics.Solver, index: integer, first: Type, second: Type, first_at: integer?, second_at: integer?,
                         exact: boolean)
   for _, c in ipairs(s.conflicts) do
     if c.index == index then
@@ -242,7 +241,7 @@ local function bind(s: Generics.Solver, index: integer, actual: Type, dir: Gener
     end
     local joined = join(s, held, actual)
     if joined == nil then
-      conflict(s, index, held, actual, s.lower_at[index], at, false) -- checked: index_may_be_nil
+      conflict(s, index, held, actual, s.lower_at[index], at, false)
     else
       s.lower[index] = joined
     end
@@ -254,7 +253,7 @@ local function bind(s: Generics.Solver, index: integer, actual: Type, dir: Gener
     end
     local met = meet(s, held, actual)
     if met == nil then
-      conflict(s, index, held, actual, s.upper_at[index], at, false) -- checked: index_may_be_nil
+      conflict(s, index, held, actual, s.upper_at[index], at, false)
     else
       s.upper[index] = met
     end
@@ -263,7 +262,7 @@ local function bind(s: Generics.Solver, index: integer, actual: Type, dir: Gener
     if held == nil then
       s.exact[index], s.exact_at[index] = actual, at
     elseif held ~= actual then
-      conflict(s, index, held, actual, s.exact_at[index], at, true) -- checked: index_may_be_nil
+      conflict(s, index, held, actual, s.exact_at[index], at, true)
     end
   end
 end
@@ -580,7 +579,7 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
   for _, c in ipairs(s.conflicts) do
     local want = s.hint[c.index] or s.fallback[c.index]
     if want ~= nil and not c.exact and s.hooks.below(c.first, want) and s.hooks.below(c.second, want) then
-      s.lower[c.index] = want
+      s.lower[c.index], s.lower_at[c.index] = want, nil
     else
       kept[#kept + 1] = c
     end
@@ -592,9 +591,9 @@ function Generics.value(s: Generics.Solver, index: integer): Type?
   local exact, lower, upper = s.exact[index], s.lower[index], s.upper[index]
   if exact ~= nil then
     if lower ~= nil and not s.hooks.below(lower, exact) then
-      conflict(s, index, exact, lower, s.exact_at[index], s.lower_at[index], true) -- checked: index_may_be_nil*2
+      conflict(s, index, exact, lower, s.exact_at[index], s.lower_at[index], true)
     elseif upper ~= nil and not s.hooks.below(exact, upper) then
-      conflict(s, index, upper, exact, s.upper_at[index], s.exact_at[index], true) -- checked: index_may_be_nil*2
+      conflict(s, index, upper, exact, s.upper_at[index], s.exact_at[index], true)
     end
     return exact
   elseif lower ~= nil then
@@ -603,7 +602,7 @@ function Generics.value(s: Generics.Solver, index: integer): Type?
       return hint
     end
     if upper ~= nil and not s.hooks.below(lower, upper) then
-      conflict(s, index, lower, upper, s.lower_at[index], s.upper_at[index], false) -- checked: index_may_be_nil*2
+      conflict(s, index, lower, upper, s.lower_at[index], s.upper_at[index], false)
     end
     return lower
   end
