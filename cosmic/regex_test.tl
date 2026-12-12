@@ -156,6 +156,53 @@ local function test_case_folding_reaches_past_ascii()
   assert(first("\u{3b1}\u{3b2}", "\u{391}\u{392}", "i") == "\u{391}\u{392}")
   assert(first("\u{434}\u{430}", "\u{414}\u{410}", "i") == "\u{414}\u{410}")
   assert(first("[\u{e0}-\u{e5}]", "\u{c3}", "i") == "\u{c3}")
+  -- Every script folds, by Unicode's simple case folding: Armenian,
+  -- Georgian (Mkhedruli and Mtavruli), Cherokee, Deseret, a range.
+  assert(first("\u{561}\u{562}", "\u{531}\u{532}", "i") == "\u{531}\u{532}")
+  assert(first("\u{10d0}", "\u{1c90}", "i") == "\u{1c90}")
+  assert(first("\u{13a0}", "\u{ab70}", "i") == "\u{ab70}")
+  assert(first("\u{10428}", "\u{10400}", "i") == "\u{10400}")
+  assert(first("[\u{561}-\u{566}]+", "\u{531}\u{536}", "i") == "\u{531}\u{536}")
+  -- An orbit of three is whole from any of them: k, K and the Kelvin
+  -- sign; s, S and the long s.
+  for _, k in ipairs({ "k", "K", "\u{212a}" }) do
+    assert(first(k, "\u{212a}kK", "i") == "\u{212a}", k)
+    assert(first("[" .. k .. "]+", "\u{212a}kK", "i") == "\u{212a}kK", k)
+  end
+  assert(first("s", "\u{17f}", "i") == "\u{17f}" and first("\u{17f}", "S", "i") == "S")
+  -- A negated class under i lacks every case of what it lists.
+  assert(first("[^k]", "K\u{212a}x", "i") == "x")
+  -- A negated set is folded before it is taken: `\W` lacks k, K and the
+  -- Kelvin sign, which `\w` folds to hold, as `[^\w]` does.
+  for _, k in ipairs({ "k", "K", "\u{212a}", "s", "\u{17f}" }) do
+    assert(first("\\W", k, "i") == nil and first("[\\W]", k, "i") == nil, k)
+    assert(first("[^\\w]", k, "i") == nil and first("[[:^alpha:]]", k, "i") == nil, k)
+    assert(first("\\w", k, "i") == k, k)
+  end
+  assert(first("\\P{Lu}", "A", "i") == nil and first("\\p{^Lu}", "A", "i") == nil)
+  assert(first("[^\\p{Lu}]", "A", "i") == nil and first("\\P{Lu}", "1", "i") == "1")
+  -- Without i, no case folds.
+  assert(first("\u{561}", "\u{531}") == nil)
+end
+
+local function test_unicode_properties_name_categories_and_scripts()
+  assert(first("\\pL+", "h\u{e9}llo!") == "h\u{e9}llo")
+  assert(first("\\p{L}+", "1h\u{e9}llo") == "h\u{e9}llo")
+  assert(first("\\p{Lu}+", "abC\u{c9}d") == "C\u{c9}")
+  assert(first("\\p{Nd}+", "x\u{663}\u{664}5") == "\u{663}\u{664}5")
+  assert(first("\\p{Greek}+", "abc\u{3b1}\u{3b2}\u{3b3}d") == "\u{3b1}\u{3b2}\u{3b3}")
+  assert(first("\\p{Han}", "x\u{4e2d}") == "\u{4e2d}")
+  assert(first("\\p{Any}", "\u{10ffff}") == "\u{10ffff}")
+  -- \P and \p{^...} take what the property lacks; in a class too.
+  assert(first("\\PL+", "ab12!c") == "12!")
+  assert(first("\\p{^Greek}+", "\u{3b1}ab\u{3b2}") == "ab")
+  assert(first("[\\p{Greek}\\d]+", "x\u{3b1}1\u{3b2}y") == "\u{3b1}1\u{3b2}")
+  assert(first("[^\\pL]+", "ab12c") == "12")
+  -- Unassigned characters are in no category: U+0378 is not \pC.
+  assert(first("\\pC", "\u{378}") == nil and first("\\pC", "\u{7}") == "\u{7}")
+  -- Under i, a category reaches the other case: \p{Lu} matches a.
+  assert(first("\\p{Lu}", "a", "i") == "a" and first("\\p{Lu}", "a") == nil)
+  assert(first("[\\p{Lu}]", "a", "i") == "a")
 end
 
 local function test_the_text_is_read_as_utf8()
@@ -197,7 +244,12 @@ local function test_a_refused_pattern_says_why_and_where()
     { "(?<=a)", "lookaround is not supported", "1" },
     { "(?<!a)", "lookaround is not supported", "1" },
     { "(?>a)", "atomic groups are not supported", "1" },
-    { "\\p{L}", "Unicode properties are not supported", "1" },
+    { "\\p{Nope}", "unknown Unicode property", "1" },
+    { "a\\pQ", "unknown Unicode property", "2" },
+    { "\\pY", "unknown Unicode property", "1" },
+    { "\\p{Grek}", "unknown Unicode property", "1" },
+    { "\\p{L", "no closing }", "1" },
+    { "[\\p]", "needs a property", "2" },
     { "\\q", "unknown escape", "1" },
     { "a\\", "ends in a backslash", "2" },
     { "\\x{110000}", "past U+10FFFF", "1" },
@@ -229,6 +281,18 @@ local function test_a_pattern_too_large_to_run_is_refused()
   -- instruction, so many groups lower the instructions a pattern may hold.
   assert(refusal(string.rep("(a)", 99) .. string.rep("b", 700)):find("too large", 1, true))
   re(string.rep("(a)", 9) .. string.rep("b", 700))
+end
+
+local function test_a_pattern_of_many_properties_is_refused_at_once()
+  -- Each `\pL` adds some 1,900 ranges, and 1,400 more under i: thousands
+  -- of them would take seconds and a gigabyte to build.
+  local many = string.rep("\\pL", 13000)
+  for _, flags in ipairs({ "", "i" }) do
+    assert(refusal(many, flags):find("classes are too large", 1, true))
+    assert(refusal("[" .. many .. "]", flags):find("classes are too large", 1, true))
+  end
+  -- A hundred are within the bound.
+  assert(re(string.rep("\\pL", 100), "i"):test(string.rep("\u{e9}", 100)))
 end
 
 local function test_a_repeat_of_nothing_compiles_at_once()

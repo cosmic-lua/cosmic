@@ -46,6 +46,13 @@
 #define START_HERE 256
 /* The most runs of start bytes a search tests a vector at a time. */
 #define RANGES_MAX 4
+/* The most ranges of characters a compile adds to its sets. A Unicode
+ * property adds hundreds or thousands (`\pL` about 1,900, and under `i`
+ * about 1,400 more), and its time and memory go with them, so a pattern
+ * that names thousands is refused here rather than taking seconds and a
+ * gigabyte to build. A compile within it takes a few hundred
+ * milliseconds at most. */
+#define RANGES_ADDED_MAX (1u << 20)
 #define INFINITY_COUNT UINT32_MAX
 #define NO_CHAR UINT32_MAX
 #define REPLACEMENT_CHAR 0xFFFDu
@@ -237,6 +244,8 @@ struct compiler {
   struct rset spare;
   struct inst *code;
   size_t ncode;
+  /* The ranges added to sets so far, which RANGES_ADDED_MAX bounds. */
+  size_t ranges_added;
   struct start start;
   const char *error;
   size_t error_at;
@@ -295,6 +304,9 @@ static void release_compiler (void *resource) {
 /* ---- sets of characters ---- */
 
 static bool rset_add (struct compiler *c, struct rset *set, u32 lo, u32 hi) {
+  if (++c->ranges_added > RANGES_ADDED_MAX) {
+    return refuse(c, c->pos, "the pattern's classes are too large: fewer Unicode properties, or fewer under i");
+  }
   if (!grow_into((void **)&set->range, &set->capacity, set->count + 1,
                  sizeof *set->range, c)) {
     return false;
@@ -353,40 +365,41 @@ static bool rset_negate (struct compiler *c, struct rset *set) {
   return true;
 }
 
-/* The letters that have another case, as ranges that are each shifted by
- * one distance to reach it: ASCII, Latin-1, Greek and Cyrillic. */
-static const struct fold {
-  u32 lo;
-  u32 hi;
-  int32_t shift;
-} folds[] = {
-  {0x41, 0x5A, 32},     {0x61, 0x7A, -32},    {0xC0, 0xD6, 32},
-  {0xD8, 0xDE, 32},     {0xE0, 0xF6, -32},    {0xF8, 0xFE, -32},
-  {0x391, 0x3A1, 32},   {0x3A3, 0x3A9, 32},   {0x3B1, 0x3C1, -32},
-  {0x3C3, 0x3C9, -32},  {0x400, 0x40F, 80},   {0x410, 0x42F, 32},
-  {0x430, 0x44F, -32},  {0x450, 0x45F, -80},
-};
+#include "regex_unicode.c"
 
-static u32 other_case (u32 cp) {
-  for (size_t i = 0; i < sizeof folds / sizeof *folds; i++) {
-    if (cp >= folds[i].lo && cp <= folds[i].hi) {
-      return (u32)((int32_t)cp + folds[i].shift);
+#define ORBIT_COUNT (sizeof unicode_orbits / sizeof *unicode_orbits)
+
+/* The index of the first entry of unicode_orbits at or after `cp`. */
+static size_t orbit_at (u32 cp) {
+  size_t lo = 0, hi = ORBIT_COUNT;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (unicode_orbits[mid][0] < cp) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
     }
   }
-  return cp;
+  return lo;
 }
 
-/* Adds to the set the other case of each letter in it. */
+/* The next character of the case orbit of `cp`: `cp` itself where it has
+ * no other case. */
+static u32 orbit_next (u32 cp) {
+  size_t at = orbit_at(cp);
+  return at < ORBIT_COUNT && unicode_orbits[at][0] == cp ? unicode_orbits[at][1] : cp;
+}
+
+/* Adds to the set every character that a simple case folding joins to
+ * one in it: each of Unicode's case orbits that meets it, whole. */
 static bool rset_fold (struct compiler *c, struct rset *set) {
   size_t count = set->count;
   for (size_t i = 0; i < count; i++) {
-    for (size_t j = 0; j < sizeof folds / sizeof *folds; j++) {
-      u32 lo = set->range[i].lo > folds[j].lo ? set->range[i].lo : folds[j].lo;
-      u32 hi = set->range[i].hi < folds[j].hi ? set->range[i].hi : folds[j].hi;
-      if (lo > hi) continue;
-      if (!rset_add(c, set, (u32)((int32_t)lo + folds[j].shift),
-                    (u32)((int32_t)hi + folds[j].shift))) {
-        return false;
+    u32 lo = set->range[i].lo, hi = set->range[i].hi;
+    for (size_t k = orbit_at(lo); k < ORBIT_COUNT && unicode_orbits[k][0] <= hi; k++) {
+      u32 cp = unicode_orbits[k][0];
+      for (u32 other = unicode_orbits[k][1]; other != cp; other = orbit_next(other)) {
+        if ((other < lo || other > hi) && !rset_add(c, set, other, other)) return false;
       }
     }
   }
@@ -450,9 +463,13 @@ static bool add_shorthand (struct compiler *c, struct rset *set, unsigned char l
     default: *named = false; return true;
   }
   if (letter >= 'a') return rset_add_all(c, set, ranges, count);
-  /* The complement is built apart and joined to the set. */
+  /* The complement is built apart and joined to the set, folded before
+   * it is taken where the case is ignored: the complement of a set that
+   * holds each case of its letters holds each case too, while `\W`
+   * folded after would take in `k` with U+212A KELVIN SIGN. */
   struct rset piece = {NULL, 0, 0};
   bool ok = rset_add_all(c, &piece, ranges, count);
+  if (ok && (c->flags & FLAG_I) != 0) ok = rset_fold(c, &piece);
   if (ok) ok = rset_negate(c, &piece);
   if (ok) ok = rset_add_all(c, set, piece.range, piece.count);
   cosmic_free(piece.range);
@@ -520,10 +537,10 @@ static bool class_of_work (struct compiler *c, size_t at, u32 *out) {
 }
 
 static bool char_node (struct compiler *c, u32 cp, size_t at, u32 *out) {
-  if ((c->flags & FLAG_I) != 0 && other_case(cp) != cp) {
+  if ((c->flags & FLAG_I) != 0 && orbit_next(cp) != cp) {
     c->work.count = 0;
     if (!rset_add(c, &c->work, cp, cp)) return false;
-    if (!rset_add(c, &c->work, other_case(cp), other_case(cp))) return false;
+    if (!rset_fold(c, &c->work)) return false;
     return class_of_work(c, at, out);
   }
   return leaf(c, NODE_CHAR, cp, at, out);
@@ -569,6 +586,74 @@ static bool read_char (struct compiler *c, u32 *cp) {
 }
 
 enum { ESCAPE_CHAR, ESCAPE_SET, ESCAPE_ASSERT };
+
+/* Adds the characters of the property whose name is the `length` bytes
+ * at `name` to `set`: a general category of two letters, one of one letter
+ * (every category that begins with it), a script, or `Any`. False where
+ * there is no such property. */
+static bool add_property (struct compiler *c, struct rset *set, const unsigned char *name,
+                          size_t length, bool *found) {
+  *found = false;
+  if (length == 3 && memcmp(name, "Any", 3) == 0) {
+    *found = true;
+    return rset_add(c, set, 0, UNICODE_MAX);
+  }
+  size_t count = sizeof unicode_properties / sizeof *unicode_properties;
+  for (size_t k = 0; k < count; k++) {
+    const struct unicode_property *prop = &unicode_properties[k];
+    size_t n = strlen(prop->name);
+    /* A one-letter name is every two-letter category it begins. */
+    bool category = length == 1 && strchr("CLMNPSZ", name[0]) != NULL;
+    bool hit = n == length ? memcmp(prop->name, name, length) == 0
+                           : category && n == 2 && prop->name[0] == (char)name[0];
+    if (!hit) continue;
+    *found = true;
+    for (u32 r = prop->first; r < prop->first + prop->count; r++) {
+      if (!rset_add(c, set, unicode_bounds[2 * r], unicode_bounds[2 * r + 1])) return false;
+    }
+  }
+  return true;
+}
+
+/* Reads a property after `\p` or `\P`, whose letter is at the position:
+ * `\pL`, `\p{Greek}` or `\p{^Greek}`; `\P` and `^` take the characters
+ * it lacks. Adds them to `set`. */
+static bool parse_property (struct compiler *c, struct rset *set, size_t at) {
+  bool negate = c->source[c->pos] == 'P';
+  c->pos++;
+  if (at_end(c)) return refuse(c, at, "\\p needs a property: \\pL or \\p{Greek}");
+  const unsigned char *name = c->source + c->pos;
+  size_t length = 1;
+  if (peek(c) == '{') {
+    size_t close = c->pos + 1;
+    while (close < c->length && c->source[close] != '}') close++;
+    if (close >= c->length) return refuse(c, at, "\\p{ has no closing }");
+    name = c->source + c->pos + 1;
+    length = close - c->pos - 1;
+    c->pos = close + 1;
+    if (length > 0 && name[0] == '^') {
+      negate = !negate;
+      name++;
+      length--;
+    }
+  } else if (peek(c) >= 'A' && peek(c) <= 'Z') {
+    c->pos++;
+  } else {
+    return refuse(c, at, "\\p needs a property: \\pL or \\p{Greek}");
+  }
+  struct rset piece = {NULL, 0, 0};
+  bool found = false;
+  bool ok = add_property(c, &piece, name, length, &found);
+  if (ok && !found) {
+    ok = refuse(c, at, "unknown Unicode property: a general category (L, Lu, Nd...), a script (Greek, Han...) or Any");
+  }
+  /* Folded before the complement, as add_shorthand says. */
+  if (ok && negate && (c->flags & FLAG_I) != 0) ok = rset_fold(c, &piece);
+  if (ok && negate) ok = rset_negate(c, &piece);
+  if (ok) ok = rset_add_all(c, set, piece.range, piece.count);
+  cosmic_free(piece.range);
+  return ok;
+}
 
 /* Reads an escape; the position is just past the backslash. A character
  * comes back in `*value`, a set (`\d`) is added to `set`, and a zero-width
@@ -645,7 +730,9 @@ static bool parse_escape (struct compiler *c, bool in_class, struct rset *set,
       return true;
     }
     case 'p': case 'P':
-    return refuse(c, at, "Unicode properties are not supported");
+    if (!parse_property(c, set, at)) return false;
+    *kind = ESCAPE_SET;
+    return true;
     default: break;
   }
   if (ch >= '1' && ch <= '9') {
@@ -685,6 +772,8 @@ static bool parse_posix (struct compiler *c, struct rset *set, bool *found) {
       if (!negated) return rset_add_all(c, set, posix_classes[k].ranges, posix_classes[k].count);
       struct rset piece = {NULL, 0, 0};
       bool ok = rset_add_all(c, &piece, posix_classes[k].ranges, posix_classes[k].count);
+      /* Folded before the complement, as add_shorthand says. */
+      if (ok && (c->flags & FLAG_I) != 0) ok = rset_fold(c, &piece);
       if (ok) {
         struct rset saved = c->work;
         c->work = piece;
@@ -993,7 +1082,10 @@ static bool parse_atom (struct compiler *c, u32 parens, u32 *out) {
       c->work.count = 0;
       if (!parse_escape(c, false, &c->work, &kind, &value)) return false;
       if (kind == ESCAPE_ASSERT) return leaf(c, NODE_ASSERT, value, at, out);
-      if (kind == ESCAPE_SET) return class_of_work(c, at, out);
+      if (kind == ESCAPE_SET) {
+        if ((c->flags & FLAG_I) != 0 && !rset_fold(c, &c->work)) return false;
+        return class_of_work(c, at, out);
+      }
       return char_node(c, value, at, out);
     }
     default: {

@@ -1,0 +1,8 @@
+version dab2709cbea876ec702b6cb150921e8e611e4891
+url https://raw.githubusercontent.com/unicode-org/unicodetools/dab2709cbea876ec702b6cb150921e8e611e4891/LICENSE
+sha256 fe5c62b543e287981db198f2acfa0ca732d12591a1024536dc8fd85dacd77104
+file LICENSE
+keep LICENSE
+kind data
+license Unicode-3.0
+notice LICENSE
