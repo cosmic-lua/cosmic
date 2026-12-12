@@ -1503,8 +1503,9 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
   -- The process's own run moves its secrets out of the memory another
-  -- process reads of its environment (D077: on macOS a Seatbelt-held tool
-  -- reads it through KERN_PROCARGS2), before anything starts.
+  -- process reads of its environment (D077: on macOS any process of the
+  -- user that no sandbox holds reads it through KERN_PROCARGS2), before
+  -- anything starts.
   if io == nil then Auth.hide_secrets() end
   local to = io or standard
   local complain = bare.complainer("agent", to.err)
