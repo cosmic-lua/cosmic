@@ -156,6 +156,69 @@ static int open_unlinked_directory (int dir, const char *name) {
   return openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
 
+/* openat2(2) and its `struct open_how`, which a libc may not name. */
+#ifndef SYS_openat2
+#define SYS_openat2 437
+#endif
+#define COSMIC_RESOLVE_NO_MAGICLINKS 0x02
+#define COSMIC_RESOLVE_NO_SYMLINKS 0x04
+struct cosmic_open_how {
+  uint64_t flags, mode, resolve;
+};
+
+/* `path`, an absolute name with no link on it (`spawn`'s resolution),
+ * opened O_PATH through no link: one met, which only a swap since can
+ * have put there, fails with ELOOP. openat2 does it at once; where it is
+ * refused (ENOSYS: a kernel before 5.6, or a promises filter, which
+ * cannot read its arguments; EPERM: a container's seccomp profile that
+ * predates it), each name is walked from / with O_NOFOLLOW instead. The descriptor, or -1 with errno. */
+static int open_through_no_link (const char *path) {
+  struct cosmic_open_how how = { O_PATH | O_NOFOLLOW | O_CLOEXEC, 0,
+    COSMIC_RESOLVE_NO_SYMLINKS | COSMIC_RESOLVE_NO_MAGICLINKS };
+  int fd = (int)syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof how);
+  if (fd >= 0) {
+    /* O_NOFOLLOW holds a last name that is a link, rather than refusing it. */
+    struct stat st;
+    int number = fstat(fd, &st) != 0 ? errno : S_ISLNK(st.st_mode) ? ELOOP : 0;
+    if (number == 0) return fd;
+    close(fd);
+    errno = number;
+    return -1;
+  }
+  if (errno != ENOSYS && errno != EPERM) return -1;
+  if (path[0] != '/') {
+    errno = EINVAL;
+    return -1;
+  }
+  int dir = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+  const char *name = path;
+  while (dir >= 0) {
+    while (*name == '/') name++;
+    if (*name == '\0') return dir;
+    size_t length = strcspn(name, "/");
+    char part[NAME_MAX + 1];
+    if (length > NAME_MAX) {
+      close(dir);
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+    memcpy(part, name, length);
+    part[length] = '\0';
+    name += length;
+    int next = openat(dir, part, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    int number = next < 0 ? errno : fstat(next, &st) != 0 ? errno : S_ISLNK(st.st_mode) ? ELOOP : 0;
+    close(dir);
+    if (number != 0) {
+      if (next >= 0) close(next);
+      errno = number;
+      return -1;
+    }
+    dir = next;
+  }
+  return -1;
+}
+
 /* Makes the place a path is bound at: `target`, a path in the root being
  * built, of which the first `skip` bytes name the root. Each directory
  * on the way is made where it is missing, with the mode of the one it
@@ -166,15 +229,10 @@ static int open_unlinked_directory (int dir, const char *name) {
  * host (`at`) could otherwise lead out through a link there, and make
  * a file where the host has the link's target. `target` is written
  * into and put back. 0, with the place held in an O_PATH descriptor in
- * *held, which the caller closes, or an errno. A bind goes onto that
- * descriptor ([`held_name`]), not onto the name again, so a link a host
+ * *held, which the caller closes, or an errno. A bind is moved onto that
+ * descriptor ([`build_root`]), not onto the name again, so a link a host
  * process puts on the way between this walk and the mount is not
- * followed either.
- * TODO: set the mount's attributes (read-only, noexec) and judge what it
- * shows through the descriptor of the mount itself, from an open_tree
- * clone moved onto `held`, rather than by the name again: a link put on
- * the way after the bind can only send them to another mount of the
- * root, which never grants more. */
+ * followed either. */
 static int make_target (char *target, size_t skip, int directory, int *held) {
   *held = -1;
   char saved = target[skip];
@@ -228,14 +286,6 @@ static int make_target (char *target, size_t skip, int directory, int *held) {
   return number;
 }
 
-/* The /proc name of the descriptor `held` in this process, which a mount
- * takes for its target: the place [`make_target`] made, whatever now
- * stands at its name. */
-static int held_name (int held, char *name, size_t room) {
-  int made = snprintf(name, room, "/proc/self/fd/%d", held);
-  return made > 0 && (size_t)made < room ? 0 : ENAMETOOLONG;
-}
-
 /* Makes a link at `path`, under the root being built, to `to`, making its
  * parents as [`make_target`] does, going through no link and making
  * nothing where something already is: 0, or an errno. */
@@ -265,6 +315,9 @@ static int make_link (char *path, size_t skip, const char *to) {
 #endif
 #ifndef AT_RECURSIVE
 #define AT_RECURSIVE 0x8000
+#endif
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
 #endif
 #define COSMIC_MOUNT_ATTR_RDONLY 0x1
 #define COSMIC_MOUNT_ATTR_NOSUID 0x2
@@ -352,7 +405,8 @@ void staged_message (int stage, int number, const char *path, char *message,
   } else {
     snprintf(message, room,
              "this sandbox's root could not be built (%s): it needs mounts in a user namespace "
-             "of its own, which a container's seccomp or AppArmor profile may refuse, as may "
+             "of its own (mount, mount_setattr, open_tree, move_mount and pivot_root), which a "
+             "container's seccomp or AppArmor profile may refuse, as may "
              "a Landlock ruleset the starting process is held by, and a mapped user, which a "
              "root inside another sandbox lacks", what);
   }
@@ -575,12 +629,12 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * does a socket that `unix_ok` (one flag a path) does not name, a `u`
  * grant's. It fails as STAGE_KIND, the path having changed kind since the
  * caller looked, so a path swapped for one in between is not the sandbox's.
- * A path with a descriptor in `bound_fds` (not -1) is bound from the file
- * that descriptor holds, reopened by the descriptor's own name here, in
- * the child's mount namespace, whose binds a mount of the parent's refuses;
- * both that name and the path must still be that file (device and inode),
- * or the start fails (ESTALE), so the root shows the file the caller
- * holds, at the name it gave, or nothing.
+ * Each path is opened again here through no link ([`open_through_no_link`]),
+ * in the child's mount namespace, whose binds a mount of the parent's
+ * refuses, and bound from that descriptor; where its `ids` entry is
+ * `checked`, it must still be the file `spawn` resolved (device and
+ * inode), or the start fails (ESTALE), so the root shows that file, at
+ * the name it was given, or nothing.
  * TODO: remove the directory an unmapped child's root is built on once
  * the child ends: its root and its /tmp are that directory, in its
  * parent's TMPDIR, which `spawn`, returning at the child's exec, leaves
@@ -593,7 +647,7 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
                        const char *const *at, const int *writable, const int *noexec,
-                       const int *idmapped, const int *bound_fds, int count, int mapped,
+                       const int *idmapped, const struct sandbox_file_id *ids, int count, int mapped,
                        int noexec_scratch, int strict,
                        unsigned long tmp_bytes, int tmp_exec, int host_proc, int unix_guard,
                        const int *unix_ok,
@@ -657,94 +711,83 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     /* A procfs of its own holds nothing of the host's to bind: a path
      * placed beneath /proc besides it is not there. */
     if (own_proc && strncmp(placed, "/proc/", 6) == 0) continue;
-    /* A path handed with a descriptor is the file that descriptor holds,
-     * which the caller may have checked: it is bound, not the file the
-     * path names now. The descriptor's mount is the parent's namespace's,
-     * which a bind refuses (EINVAL) from this one, so the file is opened
-     * again here by the name the kernel gives the descriptor and bound
-     * from that only where it is the same file (device and inode): a name
-     * that leads elsewhere by now fails the start (ESTALE). */
-    int bound_fd = bound_fds != NULL ? bound_fds[i] : -1;
-    int reopened = -1;
-    char source[32];
-    const char *from = paths[i];
+    /* The file `spawn` resolved the path to (`ids`, which its rule and
+     * report hold), opened again by its name and bound from that
+     * descriptor only where it is still that file (device and inode): a
+     * link a program writing beneath a grant swapped in on the way since
+     * leads elsewhere, and fails the start (ESTALE) rather than binding
+     * what it leads to. The name is a resolved one, so no link is on it
+     * but one swapped in, which fails it (ELOOP) too. */
+    int source = open_through_no_link(paths[i]);
+    if (source < 0) return errno;
     struct stat st;
-    if (bound_fd >= 0) {
-      char named[PATH_MAX];
-      struct stat was;
-      if ((number = held_name(bound_fd, source, sizeof source)) != 0) return number;
-      ssize_t got = readlink(source, named, sizeof named);
-      if (got < 0) return errno;
-      if ((size_t)got >= sizeof named) return ENAMETOOLONG;
-      named[got] = '\0';
-      if (fstat(bound_fd, &was) != 0) return errno;
-      /* The path too, so the file is placed at the name the caller gave
-       * and at no other a link swapped in since leads to. */
-      struct stat at_path;
-      if (stat(paths[i], &at_path) != 0) return errno;
-      if (at_path.st_dev != was.st_dev || at_path.st_ino != was.st_ino) return ESTALE;
-      reopened = open(named, O_PATH | O_CLOEXEC);
-      if (reopened < 0) return errno;
-      if (fstat(reopened, &st) != 0 || st.st_dev != was.st_dev || st.st_ino != was.st_ino) {
-        close(reopened);
-        return ESTALE;
-      }
-      if ((number = held_name(reopened, source, sizeof source)) != 0) {
-        close(reopened);
-        return number;
-      }
-      from = source;
-    } else if (stat(paths[i], &st) != 0) {
-      return errno;
+    if (fstat(source, &st) != 0) {
+      number = errno;
+      close(source);
+      return number;
+    }
+    if (ids[i].checked && (st.st_dev != ids[i].dev || st.st_ino != ids[i].ino)) {
+      close(source);
+      return ESTALE;
     }
     int length = snprintf(target, sizeof target, "%s%s", root, placed);
     if (length < 0 || (size_t)length >= sizeof target) {
-      if (reopened >= 0) close(reopened);
+      close(source);
       return ENAMETOOLONG;
     }
     int held;
     if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) {
-      if (reopened >= 0) close(reopened);
+      close(source);
       return number;
     }
-    if (at[i] == NULL && bound_fd < 0 && strcmp(paths[i], "/proc") == 0) {
+    if (at[i] == NULL && strcmp(paths[i], "/proc") == 0) {
       close(held);
+      close(source);
       number = place_proc(target, &own_proc, strict, host_proc);
       if (number != 0) return number;
       continue;
     }
-    char held_path[32];
-    if (idmapped != NULL && idmapped[i] >= 0) {
-      /* The place made, by its descriptor: the target path is empty. */
-      long moved = syscall(SYS_move_mount, idmapped[i], "", held, "",
-                          COSMIC_MOVE_MOUNT_F_EMPTY_PATH | COSMIC_MOVE_MOUNT_T_EMPTY_PATH);
-      number = moved != 0 ? errno : 0;
-    } else if ((number = held_name(held, held_path, sizeof held_path)) == 0 &&
-               mount(from, held_path, NULL, MS_BIND | MS_REC, NULL) != 0) {
-      number = errno;
-    }
-    close(held);
-    if (reopened >= 0) close(reopened);
-    if (number != 0) return number;
+    /* A detached copy of the mount tree at the descriptor (or the
+     * idmapped one made from it: [`idmapped_tree`]), made read-only and
+     * noexec as the path is, and judged by what it shows, before it is
+     * moved onto the place made, by that place's descriptor: no step
+     * goes by a name again. */
+    int tree = idmapped != NULL && idmapped[i] >= 0
+                 ? idmapped[i]
+                 : (int)syscall(SYS_open_tree, source, "",
+                                COSMIC_OPEN_TREE_CLONE | AT_EMPTY_PATH | AT_RECURSIVE | O_CLOEXEC);
+    if (tree < 0) number = errno;
+    close(source);
     /* A path in the host's /proc is its state, read-only whoever asks:
      * /proc itself too, bound at another name (`at`). */
-    if (!writable[i] || strncmp(paths[i], "/proc/", 6) == 0 || strcmp(paths[i], "/proc") == 0) {
-      struct cosmic_mount_attr attr = { COSMIC_MOUNT_ATTR_RDONLY, 0, 0, 0 };
-      if (syscall(SYS_mount_setattr, AT_FDCWD, target, AT_RECURSIVE, &attr, sizeof attr) != 0)
-        return errno;
-    }
-    if (noexec != NULL && noexec[i]) {
-      struct cosmic_mount_attr attr = { COSMIC_MOUNT_ATTR_NOEXEC, 0, 0, 0 };
-      if (syscall(SYS_mount_setattr, AT_FDCWD, target, AT_RECURSIVE, &attr, sizeof attr) != 0)
-        return errno;
-    }
-    if (unix_guard) {
+    uint64_t set = 0;
+    if (!writable[i] || strncmp(paths[i], "/proc/", 6) == 0 || strcmp(paths[i], "/proc") == 0)
+      set |= COSMIC_MOUNT_ATTR_RDONLY;
+    if (noexec != NULL && noexec[i]) set |= COSMIC_MOUNT_ATTR_NOEXEC;
+    /* An idmapped tree was made in the host's namespace, which this
+     * one's user may not change detached: it is set once moved, through
+     * the same descriptor, before anything runs in this namespace. */
+    int mapped_tree = idmapped != NULL && idmapped[i] >= 0;
+    struct cosmic_mount_attr attr = { set, 0, 0, 0 };
+    if (number == 0 && set != 0 && !mapped_tree &&
+        syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH | AT_RECURSIVE, &attr, sizeof attr) != 0)
+      number = errno;
+    if (number == 0 && unix_guard) {
       /* What the mount shows, not what the path named a moment ago. */
       struct stat shown;
-      if (stat(target, &shown) != 0) return errno;
-      if (S_ISDIR(shown.st_mode) || (S_ISSOCK(shown.st_mode) && !unix_ok[i]))
-        return staged(STAGE_KIND, ESTALE);
+      if (fstat(tree, &shown) != 0) number = errno;
+      else if (S_ISDIR(shown.st_mode) || (S_ISSOCK(shown.st_mode) && !unix_ok[i]))
+        number = staged(STAGE_KIND, ESTALE);
     }
+    if (number == 0 && syscall(SYS_move_mount, tree, "", held, "",
+                               COSMIC_MOVE_MOUNT_F_EMPTY_PATH | COSMIC_MOVE_MOUNT_T_EMPTY_PATH) != 0)
+      number = errno;
+    if (number == 0 && set != 0 && mapped_tree &&
+        syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH | AT_RECURSIVE, &attr, sizeof attr) != 0)
+      number = errno;
+    if (tree >= 0 && !mapped_tree) close(tree);
+    close(held);
+    if (number != 0) return number;
   }
   for (int i = 0; i < count; i++) {
     /* A name a placed path holds is not here: `spawn` dropped it. */
@@ -1128,7 +1171,7 @@ static _Noreturn int start_program (void *argument) {
     failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
-                                plan->idmap_fds, plan->unveiled_fd != NULL ? plan->bind_fds : NULL,
+                                plan->idmap_fds, plan->resolved_ids,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,
                                 plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->host_proc,
                                 plan->unix_guard, plan->unveiled_unix, &own_proc));
@@ -1252,16 +1295,25 @@ static void swapped_map (char *text, size_t room, unsigned long owner, unsigned 
  * process may mount (CAP_SYS_ADMIN where the file system is
  * mounted), so the mount is made here, not by the child, which has no
  * capability there. 0, or an errno. */
-static int idmapped_tree (const struct spawn_plan *plan, const char *path, int top, int *fd) {
+static int idmapped_tree (const struct spawn_plan *plan, const char *path,
+                          const struct sandbox_file_id *id, int top, int *fd) {
   *fd = -1;
   struct stat st;
-  if (stat(path, &st) != 0) return errno;
+  /* The file `spawn` resolved the path to, as [`build_root`] checks a
+   * bind's: a link swapped in on the way since fails the start. */
+  int source = open_through_no_link(path);
+  if (source < 0) return errno;
+  int number = fstat(source, &st) != 0 ? errno
+               : id->checked && (st.st_dev != id->dev || st.st_ino != id->ino) ? ESTALE : 0;
   int made[2], held[2];
-  if (pipe(made) != 0) return errno;
-  if (pipe(held) != 0) {
-    int number = errno;
+  if (number == 0 && pipe(made) != 0) number = errno;
+  if (number == 0 && pipe(held) != 0) {
+    number = errno;
     close(made[0]);
     close(made[1]);
+  }
+  if (number != 0) {
+    close(source);
     return number;
   }
   struct idmap_holder holder = { made[1], held[0] };
@@ -1298,8 +1350,8 @@ static int idmapped_tree (const struct spawn_plan *plan, const char *path, int t
       if (namespace < 0) failure = errno;
     }
     if (!failure) {
-      int tree = (int)syscall(SYS_open_tree, AT_FDCWD, path,
-                              COSMIC_OPEN_TREE_CLONE | O_CLOEXEC | AT_RECURSIVE);
+      int tree = (int)syscall(SYS_open_tree, source, "",
+                              COSMIC_OPEN_TREE_CLONE | O_CLOEXEC | AT_EMPTY_PATH | AT_RECURSIVE);
       if (tree < 0) {
         failure = errno;
       } else {
@@ -1319,6 +1371,7 @@ static int idmapped_tree (const struct spawn_plan *plan, const char *path, int t
   }
   close(made[0]);
   close(held[1]);
+  close(source);
   return failure;
 }
 
@@ -1365,7 +1418,8 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
   for (int i = 0; !failure && plan->unveiled_idmap != NULL && i < plan->unveil_count; i++) {
     plan->idmap_fds[i] = -1;
     if (!plan->unveiled_idmap[i]) continue;
-    failure = idmapped_tree(plan, plan->resolved_paths[i], top, &plan->idmap_fds[i]);
+    failure = idmapped_tree(plan, plan->resolved_paths[i], &plan->resolved_ids[i], top,
+                            &plan->idmap_fds[i]);
     if (failure) {
       *plan->idmap_failed = i;
       failure = staged(STAGE_IDMAP, failure);
@@ -1512,15 +1566,6 @@ _Noreturn int spawn_child (void *argument) {
   if (!failure && plan->exec_mdwe >= 0) {
     *plan->exec_mdwe_pinned = fcntl(plan->exec_mdwe, F_DUPFD_CLOEXEC, top + 2);
     if (*plan->exec_mdwe_pinned < 0) failure = errno;
-  }
-  /* The descriptors a root binds paths from, before the exec-status
-   * descriptor takes top + 1, which one may be: [`build_root`] reads the
-   * copies, which close on exec. */
-  for (int i = 0; !failure && plan->unveiled_fd != NULL && i < plan->unveil_count; i++) {
-    plan->bind_fds[i] = -1;
-    if (plan->unveiled_fd[i] < 0) continue;
-    plan->bind_fds[i] = fcntl(plan->unveiled_fd[i], F_DUPFD_CLOEXEC, top + 2);
-    if (plan->bind_fds[i] < 0) failure = errno;
   }
   /* The relay's channel too, which [`relay_listeners`] closes. */
   int relayed = -1;

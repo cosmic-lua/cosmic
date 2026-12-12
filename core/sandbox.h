@@ -27,6 +27,19 @@ struct spawn_rlimit {
   rlim_t value;
 };
 
+/* The file an unveiled path named when `spawn` resolved it (core/spawn.c's
+ * `resolve_unveiled`), by device and inode, and so the one file its bind
+ * may show (core/sandbox_root.c's `build_root`), where `checked`: a path
+ * beneath a grant that gives `w` or `c`, which a program held to it may
+ * change, or one a bind's `fd` holds. Elsewhere only a host process
+ * changes what a path holds, and an inode of procfs or FUSE may be
+ * another by the time the child looks without the file being so. */
+struct sandbox_file_id {
+  dev_t dev;
+  ino_t ino;
+  int checked;
+};
+
 /* Everything a spawned child reads between starting and exec, made ready
  * by the parent: the child shares the parent's memory on Linux
  * (core/sandbox_root.c's [`spawn_child`]), so it allocates nothing and writes nothing of the
@@ -139,13 +152,10 @@ struct spawn_plan {
   const int *unveiled_idmap;
   int *idmap_fds;
   int *idmap_failed;
-  /* Each path's descriptor, which the root binds in place of the path
-   * (a mount of /proc/self/fd/N), or -1; NULL where none has one. The
-   * child pins each above its own descriptors into `bind_fds` before it
-   * places any (core/sandbox_root.c's [`spawn_child`]), so no placing lands
-   * on one, and the copies close on exec. */
-  const int *unveiled_fd;
-  int *bind_fds;
+  /* Each path's file as `spawn` resolved it, in `resolved_paths`' order:
+   * a bind opens the path again and mounts what it opened only where it is
+   * this file (core/sandbox_root.c's `build_root`). */
+  const struct sandbox_file_id *resolved_ids;
   int unveil_count;
   const char *uid_map;
   const char *gid_map;

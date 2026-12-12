@@ -756,12 +756,13 @@ of them, and each item says what failed without it:
    process no AppArmor profile lets have them: with it on, no container
    option let any part that needs a namespace hold. `leg-container.sh`
    turns it off before the container starts.
-2. Docker's default seccomp profile allows `unshare`, `mount`, `umount2`
-   and `mount_setattr` only with `CAP_SYS_ADMIN`, and `pivot_root` to
-   none, so a user namespace is refused with EPERM.
+2. Docker's default seccomp profile allows `unshare`, `mount`, `umount2`,
+   `mount_setattr`, `open_tree` and `move_mount` (a root binds each path
+   from a checked descriptor) only with `CAP_SYS_ADMIN`, and `pivot_root`
+   to none, so a user namespace is refused with EPERM.
    `seccomp-profile.sh` narrows `.github/seccomp/default.json` (moby's
    default at a pinned commit, checked by its sha256) to allow just
-   those five, not `seccomp=unconfined`, which drops every other rule.
+   those seven, not `seccomp=unconfined`, which drops every other rule.
    The container holds no extra capability. The root step (`root-tests.sh`)
    therefore skips the idmapped-mount tests (19 sandbox tests), which the leg
    refuses with EINVAL; the todo `ci-leg-idmapped-mount-skips` tracks the cause.

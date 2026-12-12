@@ -469,6 +469,81 @@ local function test_a_bind_from_a_descriptor_fails_where_its_path_was_swapped(tm
   assert(swapped_why:find("Stale file handle", 1, true), swapped_why)
 end
 
+--- A bind is the file its path named when the start resolved it, or
+--- nothing: a program writing beneath a grant at the same time, which
+--- swaps a link to a directory it was not granted in on the bind's way
+--- between that resolution and the mount, fails the start rather than
+--- having the link's target bound (core/sandbox_root.c's build_root
+--- opens the path again through no link, and binds that descriptor only
+--- where it is the same file). The bind is placed at another name (`at`), so
+--- the start's whole span between the two is open to the swap.
+local function test_a_bind_is_never_a_link_swapped_in_while_it_starts(tmp: string)
+  local probe = probe_in(tmp)
+  local reads = probe_reads(probe)
+  local base = assert(sys.realpath(tmp))
+  local granted, secret = base .. "/w", base .. "/secret"
+  for _, dir in ipairs({ granted, granted .. "/d", granted .. "/d/sub", secret, secret .. "/sub" }) do
+    assert(sys.mkdir(dir, 0x1c0))
+  end
+  for path, text in pairs({ [granted .. "/d/sub/inside"] = "granted\n", [secret .. "/sub/inside"] = "secret\n" }) do
+    local fd = create(path)
+    assert(sys.write(fd, text) == #text)
+    sys.close(fd)
+  end
+  -- `w` is writable, so the start reaches `w/d/sub` through no link
+  -- there; one swapped in for `d` after that leads into `secret`.
+  local sandbox: raw_process.Sandbox = { strict = true,
+    unveil = { reads = reads, writes = { granted }, binds = { { path = granted .. "/d/sub", at = "/placed", idmap = false } } } }
+  local function start(): (string?, string, integer)
+    local report = create(tmp .. "/report")
+    local pid, why, errno = process.spawn({ path = probe, argv = { probe, "cat", "/placed/inside" }, cwd = "/",
+      stdout = report, stderr = report, sandbox = sandbox })
+    if pid == nil then
+      sys.close(report)
+      return nil, why, errno
+    end
+    assert(process.waitpid(pid, false))
+    local said = assert(sys.pread(report, 65536, 0))
+    sys.close(report)
+    return said, "", 0
+  end
+  local said, why, errno = start()
+  if said == nil then
+    refused("unveiling", why, errno)
+    return
+  end
+  assert(said == "granted\n", said)
+  local stop = tmp .. "/stop"
+  local swapping = assert(process.spawn({ path = probe,
+    argv = { probe, "swap", granted .. "/d", granted .. "/aside", secret, stop } }))
+  local met, ran, leaked = 0, 0, ""
+  local deadline = Clock.monotonic_ns() + 20 * 1000000000
+  -- Until the swap has met a start between the two at least once, and
+  -- some starts ran besides.
+  -- The swapping program is stopped whatever a start does.
+  local looped, trouble_looping = pcall(function()
+    while leaked == "" and (met == 0 or ran < 50) and Clock.monotonic_ns() < deadline do
+      local got, trouble, _ = start()
+      if got == nil then
+        -- Refused by the child, which met the swap; not by `spawn`, which
+        -- refuses a link it meets as it resolves.
+        if trouble:find("root could not be built", 1, true) ~= nil then met = met + 1 end
+      elseif got:find("secret", 1, true) ~= nil then
+        leaked = got
+      else
+        ran = ran + 1
+      end
+    end
+  end)
+  sys.close(create(stop))
+  local ended = assert(process.waitpid(swapping, false))
+  assert(looped, tostring(trouble_looping))
+  assert(leaked == "", "a link swapped in was bound: " .. leaked)
+  assert(ended.code == 0, "the swapping program failed")
+  -- The swap reached the window between the two at least once.
+  assert(met > 0, "no start met the swap (" .. tostring(ran) .. " ran)")
+end
+
 --- A sandbox takes a path to each file of a big closure, as a test
 --- worker's does: 400 are all there in the child, the last as the first,
 --- and `UNVEIL_MAX` is the most -- one past it raises, naming the limit,
