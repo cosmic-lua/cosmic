@@ -13,6 +13,7 @@ local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Mcp = require("cosmic.mcp")
+local McpOAuth = require("cosmic.mcp.oauth")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
@@ -66,6 +67,10 @@ local record Seen
   mut no_s256: boolean
   --- Whether a token a refresh gives is refused too.
   mut refuse_refreshed: boolean
+  --- Fields the authorization server metadata says in place of its own.
+  mut metadata?: {string: Json.Value}
+  --- Whether the MCP endpoint refuses every request 403 with an error other than insufficient_scope.
+  mut forbid?: boolean
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -102,8 +107,16 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
   end
   return function(req: HttpServer.Request): HttpServer.Reply
     if req.path == "/.well-known/oauth-authorization-server" then
-      return json_reply(200, { issuer = base, authorization_endpoint = base .. "/authorize", token_endpoint = base .. "/token",
-        code_challenge_methods_supported = Json.array(if seen.no_s256 then { "plain" } else { "S256" } end), authorization_response_iss_parameter_supported = true })
+      local doc: mut {string: Json.Value} = { issuer = base, authorization_endpoint = base .. "/authorize",
+        token_endpoint = base .. "/token", authorization_response_iss_parameter_supported = true,
+        code_challenge_methods_supported = Json.array(if seen.no_s256 then { "plain" } else { "S256" } end) }
+      for name, value in pairs(seen.metadata or {}) do
+        doc[name] = value
+      end
+      return json_reply(200, doc)
+    end
+    if req.path == "/mcp" and seen.forbid == true then
+      return { status = 403, headers = { ["WWW-Authenticate"] = 'Bearer error="invalid_token"' }, body = "" }
     end
     if req.path == "/authorize" then
       local q = assert(Url.decode_query(req.query))
@@ -224,6 +237,91 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
       local plain: mut {integer} = { 0 }
       local _, pwhy = client(resource, plain):call("read", {})
       assert(pwhy ~= nil and pwhy.message:find("S256", 1, true) ~= nil and plain[1] == 0, tostring(pwhy))
+      running:stop()
+    end,
+  })
+end
+
+--- An endpoint that is not https off this machine, or that names a user or a fragment, is refused where the client is
+--- made.
+local function test_a_client_of_an_endpoint_that_is_not_secure_raises()
+  for url, said in pairs({ ["http://mcp.example.com/mcp"] = "is not https",
+      ["https://u@mcp.example.com/mcp"] = "has a user or a fragment",
+      ["https://mcp.example.com/mcp#f"] = "has a user or a fragment" }) do
+    local ok, why = pcall(McpOAuth.new, url, { client_id = "test-client",
+      open = function(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end })
+    assert(not ok and tostring(why):find(said, 1, true) ~= nil, url .. ": " .. tostring(why))
+  end
+end
+
+--- Metadata that sends the client to an endpoint that is not https off this machine, or to one with a user or a
+--- fragment, is refused before the person is shown anything; so is a 403 that does not ask for more scope, where a
+--- sign-in would not help.
+local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  assert(HttpServer.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+    on_ready = function(addresses: {Net.Address}, running: Net.Server)
+      local base = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port)
+      handle = serving(base, seen)
+      local resource = base .. "/mcp"
+      local record Case
+        metadata: {string: Json.Value}
+        said: string
+      end
+      local cases: {Case} = {
+        { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
+        { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
+        { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
+      }
+      for _, case in ipairs(cases) do
+        seen.metadata = case.metadata
+        local opened: mut {integer} = { 0 }
+        local none, why = client(resource, opened):call("read", {})
+        assert(none == nil and why.message:find(case.said, 1, true) ~= nil, tostring(why))
+        assert(opened[1] == 0 and seen.signins == 0, case.said)
+      end
+      seen.metadata = nil
+      seen.forbid = true
+      local forbidden: mut {integer} = { 0 }
+      local refused, why = client(resource, forbidden):call("read", {})
+      assert(refused == nil and why.message:find("refused the token (HTTP 403)", 1, true) ~= nil, tostring(why))
+      assert(forbidden[1] == 0 and seen.signins == 0, tostring(forbidden[1]))
+      running:stop()
+    end,
+  })
+end
+
+--- A challenge from an endpoint off this machine that names resource metadata on it, or at http off it, is refused
+--- before anything is fetched; a refresh token kept for a token endpoint on this machine is not sent there for an
+--- endpoint off it.
+local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
+  local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
+  local auth = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never })
+  for named, said in pairs({ ["http://127.0.0.1:1/x"] = "is on this machine, and the endpoint is not",
+      ["http://auth.example.com/x"] = "is not https" }) do
+    local remedy, why = auth.challenged(401, 'Bearer resource_metadata="' .. named .. '"')
+    assert(remedy == nil and why.message:find(said, 1, true) ~= nil, named .. ": " .. tostring(why))
+  end
+  local asked = 0
+  assert(HttpServer.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = function(_: HttpServer.Request): HttpServer.Reply
+      asked = asked + 1
+      return json_reply(400, { error = "invalid_grant" })
+    end,
+    on_ready = function(addresses: {Net.Address}, running: Net.Server)
+      local token_endpoint = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port) .. "/token"
+      local kept: McpOAuth.Tokens = { access_token = "a", refresh_token = "r", expires = 0, scopes = {},
+        issuer = "https://auth.example.com", token_endpoint = token_endpoint }
+      local held = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never, store = {
+        load = function(_: string): McpOAuth.Tokens? return kept end,
+        save = function(_: string, _: McpOAuth.Tokens) end,
+      } })
+      assert(held.authorization() == nil and asked == 0, tostring(asked))
       running:stop()
     end,
   })
