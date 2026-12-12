@@ -118,6 +118,12 @@ local record json
   -- Whether `v` is a table [`with_holes`] marked as an array that may
   -- have holes; [`is_array`] is true of it too.
   holey: function(v: any): boolean
+  -- true when `a` and `b` are one JSON value as cosmic/json.tl's
+  -- [`Json.diff`] compares them, false when they differ, nil when it
+  -- cannot tell: a value that is not JSON, a table of mixed keys, or
+  -- nesting past [`depth_limit`], counting `level` tables around them
+  -- (default 0). It reads keys raw.
+  same: function(a: any, b: any, level?: integer): boolean?
   -- How a table encodes: see cosmic/json.tl's [`Json.layout`].
   enum TableLayout
     "array"
