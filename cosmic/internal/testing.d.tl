@@ -2,7 +2,8 @@
 --- core has every member, but only the checked core's instruments
 --- instrument: in any other, each raises "only the checked core has
 --- test instruments". The exceptions are the raw calls a sandbox's own
---- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`),
+--- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
+--- abstract socket calls ([`abstract_listen`], [`abstract_connect`]),
 --- [`vector_kernel`], [`with_thread`] and [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
 --- "sanitized" for the checked one.
@@ -132,6 +133,17 @@ local record testing
 
   --- chroot(2), then chdir("/") where it succeeds.
   chroot: function(path: string): boolean, string, integer
+
+  --- A unix stream socket listening at the Linux abstract name `name`
+  --- (1 to 107 bytes; the call puts the leading NUL before them): its descriptor, which the
+  --- caller closes; or nil, a message and the errno. cosmic.net
+  --- reaches no abstract name, so this is how a test plays a host
+  --- service (D-Bus, X11) a sandboxed program must not reach.
+  abstract_listen: function(name: string): integer?, string, integer
+
+  --- Connects a unix stream socket to the abstract name `name` and
+  --- closes it again: true, or false, a message and the errno.
+  abstract_connect: function(name: string): boolean, string, integer
 end
 
 return testing

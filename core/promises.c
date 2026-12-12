@@ -304,7 +304,18 @@ static const struct grant basics[] = {
    * stops below Landlock ABI 9, or abstract name, below ABI 6. `socket`
    * itself, and a pair of any type, are granted only where a unix socket
    * may be made (`collect`). A descriptor handed in is the grant that
-   * lets it reach where its owner meant. */
+   * lets it reach where its owner meant.
+   * Allowed, by design: a bind of a socketpair socket to a free abstract
+   * name. The filter cannot read the address, and Landlock's scope holds a
+   * connect or send to an abstract name, not a bind. A program with no
+   * network namespace of its own may so take a name before a host service
+   * binds it, and learns from EADDRINUSE which names the host uses; it
+   * cannot listen there, as its pair is connected already. `socket` itself
+   * is let through only under COSMIC_HELD_UNIX, which needs `offline`, or
+   * where the caller names `sockets`: cosmic.child names "unix" only with
+   * `offline`, and Sandbox.restrict only once the network is its own. A
+   * start with grants and no promises has no filter at all, and its
+   * program may listen on an abstract name the host's clients reach. */
   R(socketpair, SOCKETPAIR_STREAM), A(bind), A(connect), A(listen), A(accept),
   A(accept4), A(getsockname), A(getpeername), A(sendto), A(recvfrom),
   A(sendmsg), A(recvmsg), A(sendmmsg), A(recvmmsg), A(shutdown),

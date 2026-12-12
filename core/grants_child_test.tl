@@ -31,6 +31,7 @@ Test.policy{
 }
 
 local process = require("cosmic.internal.process")
+local testing = require("cosmic.internal.testing")
 
 --- What a case left on stdout and stderr, and how its program ended.
 local record Outcome
@@ -337,6 +338,30 @@ local function test_a_signal_to_a_process_outside_is_refused_where_the_kernel_sc
     -- Nothing scopes a signal below ABI 6: the child's kill lands.
     assert(landed.code == 0, "sent: " .. landed.said)
   end
+end
+
+--- An abstract unix name is a host's service (D-Bus, X11) where the child
+--- shares its network namespace, and Landlock's scope (ABI 6) alone keeps
+--- the child from it: held, its connect to the name the test listens on is
+--- refused; unheld, it connects.
+local function test_an_abstract_socket_outside_is_refused_where_the_kernel_scopes_it(tmp: string)
+  local abi = abi_or_skip()
+  if abi < 6 then Test.skip("Landlock ABI " .. tostring(abi) .. " scopes no abstract socket") end
+  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local name = "cosmic-grants-child-test-" .. tostring(sys.getpid())
+  local listener, why, number = testing.abstract_listen(name)
+  if listener == nil and number == sys.EPERM then Test.skip("this worker makes no unix socket: " .. why) end
+  local fd = assert(listener, why)
+  local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR, 420))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "connect-abstract", name }, stdout = plain,
+    stderr = plain }))
+  local unheld = assert(process.waitpid(pid, false))
+  sys.close(plain)
+  -- A skip of the held start, or a failed assert, leaves only the listener, which goes with the worker.
+  local held = under(tmp, probe, {}, { "connect-abstract", name })
+  sys.close(fd)
+  assert(held.code == 0 and held.said:find("^connect: .*%(" .. tostring(sys.EPERM) .. "%)\n$") ~= nil, "scoped: " .. held.said)
+  assert(unheld.code == 0 and assert(Fs.read(tmp .. "/plain")) == "connected\n", "unheld, it connects")
 end
 
 --- Starts `program` on the case `args` held to `grants` and the `fork` promise,

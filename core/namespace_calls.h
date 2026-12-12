@@ -1,7 +1,9 @@
 /*
  * The raw calls a sandbox's own setup makes -- mount, umount2, unshare,
  * setns, chroot -- as members of [`cosmic.internal.testing`], so a test
- * can ask whether a program inside a sandbox is refused them. Every core
+ * can ask whether a program inside a sandbox is refused them; and a
+ * listen and a connect at an abstract unix name, so a test can play a
+ * host service there and ask whether such a program reaches it. Every core
  * carries them, unlike the rest of that table (core/testing.h).
  */
 

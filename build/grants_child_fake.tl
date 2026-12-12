@@ -3,6 +3,7 @@
 --- names the case and the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
+local testing = require("cosmic.internal.testing")
 
 local int = Steps.int
 
@@ -42,6 +43,14 @@ local cases: {string:function({string}): integer} = {
   -- Runs the program and words that follow, as a shell runs one.
   run = function(argv: {string}): integer return Steps.run(argv) or 0 end,
   connect = function(words: {string}): integer return Steps.connect(words[1]!) or 0 end,
+  -- Connects to the abstract unix name `words[1]`, which cosmic.net does not reach.
+  -- First listens at a name of its own beside it, so a refused connect is the connect's, not the socket's.
+  ["connect-abstract"] = function(words: {string}): integer
+    local own, own_why = testing.abstract_listen(words[1]! .. "-own")
+    if own == nil then return Steps.print("socket: " .. own_why) or 0 end
+    local ok, why, number = testing.abstract_connect(words[1]!)
+    return Steps.print(if ok then "connected" else "connect: " .. why .. " (" .. tostring(number) .. ")" end) or 0
+  end,
   ["connect-tcp"] = function(words: {string}): integer
     return Steps.connect_tcp(words[1]!, int(words[2]!)) or 0
   end,
