@@ -123,6 +123,21 @@ local function test_two_inferred_records_join_to_one_of_the_fields_of_each()
   refused("local rows = { { x = 1 }, { x = \"a\" } }\n", "arms_differ")
 end
 
+--- A literal given to a parameter declared `any` is checked item by item, and its items need no common type; with an
+--- item that may be nil it is refused, and stored in a local of `any` it is `any_use`.
+local function test_a_literal_given_to_any_needs_no_common_type()
+  local head = "local function take(v: any): string return tostring(v) end\n"
+  accepted(head .. "local _ = take({ \"x\", 1, true })\n")
+  accepted(head .. "local _ = take({ rows = { { id = 1 }, { id = \"b\" } }, count = 2 })\n")
+  accepted(head .. "local _ = take({ [1] = 1, [3] = \"c\" })\n")
+  refused(head .. "local _ = take({ 1, nil, \"x\" })\n", "array_of_optional")
+  refused(head .. "local _ = take({ { 1, \"x\" }, take(1, 2) })\n", "arity")
+  refused(head .. "local s: string? = nil\nlocal _ = take({ [\"a\"] = s, [\"b\"] = true })\n", "array_of_optional")
+  refused(head .. "local _ = take({ [1] = 1, [\"k\"] = \"x\" })\n", "arms_differ")
+  refused("local x: any = { 1, \"x\" }\nprint(x)\n", "any_use")
+  refused("local rows = { 1, \"x\" }\n", "arms_differ")
+end
+
 local function test_an_inferred_record_reads_as_a_map_of_strings_to_its_fields()
   accepted("local env = { HOME = \"/h\", USER = \"u\" }\nlocal function each(m: {string: string})\nend\neach(env)\n")
   accepted("local counts = { a = 1, b = 2 }\nlocal total = 0\nfor _, n in pairs(counts) do\n  total = total + n\nend\n")

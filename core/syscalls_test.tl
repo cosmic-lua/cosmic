@@ -508,8 +508,8 @@ end
 --- nothing holds.
 local function test_execve_raises_on_an_entry_that_is_not_a_string(tmp: string)
   local missing = tmp .. "/missing"
-  raises(sys.execve, missing, { "missing", 1 }, {}) -- checked: arms_differ, literal_needs_type
-  raises(sys.execve, missing, { "missing", 1.5 }, {}) -- checked: arms_differ, literal_needs_type
+  raises(sys.execve, missing, { "missing", 1 }, {}) -- checked: literal_needs_type
+  raises(sys.execve, missing, { "missing", 1.5 }, {}) -- checked: literal_needs_type
   raises(sys.execve, missing, { "missing" }, { NAME = 1 })
   raises(sys.execve, missing, { "missing" }, { [1] = "value" })
   raises(sys.execve, missing, { "missing" }, { ["A=B"] = "value" })

@@ -657,7 +657,7 @@ local function test_json_holds_the_encoded_value()
   assert(text == '{"id":7,"kind":"note"}' or text == '{"kind":"note","id":7}', text)
   assert(Html.raw_json((assert(Html.json("a\"b<c>&'")))) == '"a\\"b<c>&\'"')
   assert(Html.raw_json((assert(Html.json(nil)))) == "null")
-  assert(Html.raw_json((assert(Html.json({ "x", 1, true })))) == '["x",1,true]') -- checked: arms_differ
+  assert(Html.raw_json((assert(Html.json({ "x", 1, true })))) == '["x",1,true]')
   -- The text is JSON, not attribute text: the slot escapes it.
   assert(Html.raw(Html.escape(Html.raw_json((assert(Html.json({ a = "b" })))))) == "{&quot;a&quot;:&quot;b&quot;}")
 end
