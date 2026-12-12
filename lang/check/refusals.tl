@@ -213,6 +213,14 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   local s = subject(ctx, node)
   local g, w = show(ctx, got), named or show(ctx, want)
   local shown = { g, w }
+  -- Where the two share a name of two declarations (`Request` of two modules), the message writes each with its module
+  -- (`gm`, `wm`, `disp`); a fix and `shown` keep the program's own spelling. A quiet walk drops the message unread.
+  local qualify = if ctx.quiet == 0 then Types.clashing({ got, want }) else nil end
+  local function disp(t: Type): string
+    return Types.display(t, ctx.binders, ctx.fn_names, nil, qualify)
+  end
+  local gm = if qualify ~= nil then disp(got) else g end
+  local wm = if qualify ~= nil and named == nil then disp(want) else w end
   local alternatives = r.alternatives
   local only = if alternatives ~= nil and #alternatives == 1 then alternatives[1] else nil end
   if r.code == "union_none" and only ~= nil and (r.sub.tag == "named") and Types.inferred_record(r.sub.decl) then
@@ -255,26 +263,26 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       -- A local made of a value and set to nil later (a cursor that runs out) is declared optional where it is made.
       local target = ctx.written
       local cursor = if target ~= nil then Refusals.optional_local(ctx, target) else nil end
-      report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(w) .. " is wanted",
+      report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(wm) .. " is wanted",
         if cursor ~= nil then cursor .. ", or give a value" else
           "give a value, or declare what takes it `" .. show(ctx, ctx.store:optional(want)) ..
             "` (a parameter or field `name?: T`)" end, shown)
     elseif (e.kind == "Index") then
-      report(ctx, "index_may_be_nil", node, s .. " is " .. quoted(g) .. " (an index read may be nil), where " ..
-          quoted(w) .. " is wanted" .. where,
+      report(ctx, "index_may_be_nil", node, s .. " is " .. quoted(gm) .. " (an index read may be nil), where " ..
+          quoted(wm) .. " is wanted" .. where,
         index_fix(ctx, e, got), shown)
     else
-      report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(g) .. ", so it may be nil, where " .. quoted(w) ..
+      report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", so it may be nil, where " .. quoted(wm) ..
           " is wanted" .. where, nil_fix(ctx, node, got), shown)
     end
   elseif code == "view_as_mut" then
     -- A view where a `mut` collection of a parameter that nothing else solved is wanted taints it: the collection
     -- wanted is the view, made `mut`.
-    local super = Types.display(r.super, ctx.binders, ctx.fn_names)
+    local super = disp(r.super)
     local made = w
     if names_invalid(r.super) and g:sub(1, 1) == "{" then
       made = "mut " .. g
-      super = made
+      super = "mut " .. gm
     end
     local held = Types.display(r.sub, ctx.binders, ctx.fn_names)
     local fix = "declare " .. s .. " `" .. made .. "` where it is made or received, or pass a collection made `mut`"
@@ -283,11 +291,11 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     if callee ~= nil then
       fix = fix .. "; or, if " .. callee .. " does not change it, declare that parameter `" .. held .. "`, which takes both"
     end
-    report(ctx, "view_as_mut", node, s .. " is " .. quoted(g) .. ", where " .. quoted(w) .. " is wanted" .. where ..
-        ": the view " .. quoted(held) .. " is not " .. quoted(super) .. ", which the receiver may change", fix, shown)
+    report(ctx, "view_as_mut", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
+        ": the view " .. quoted(disp(r.sub)) .. " is not " .. quoted(super) .. ", which the receiver may change", fix, shown)
   elseif code == "invariant_mut" or code == "invariant_key" then
-    report(ctx, "invariant_mut", node, quoted(Types.display(r.sub, ctx.binders, ctx.fn_names)) .. " is not " ..
-        quoted(Types.display(r.super, ctx.binders, ctx.fn_names)) .. " (" .. s .. " is " .. quoted(g) .. ", where " .. quoted(w) ..
+    report(ctx, "invariant_mut", node, quoted(disp(r.sub)) .. " is not " ..
+        quoted(disp(r.super)) .. " (" .. s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) ..
         " is wanted" .. where .. "): a receiver could store another element type through a `mut` collection",
       "pass a view, or declare the receiver's type " .. quoted(g) .. " as the argument has it", shown)
   elseif code == "declaration_value" then
@@ -298,12 +306,14 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       decl = into.decl
     end
     local name, kind = g, "record"
+    local namem = gm
     if decl ~= nil then
       name, kind = decl.name, decl.kind
+      namem = Types.spelled(decl, qualify)
     end
     if kind == "integer_enum" and (from.tag == "named") and from.value then
-      report(ctx, "declaration_value", node, s .. " is " .. quoted(g) .. ", the table of the members of the integer enum " ..
-          quoted(name) .. ", where " .. quoted(w) .. " is wanted" .. where,
+      report(ctx, "declaration_value", node, s .. " is " .. quoted(gm) .. ", the table of the members of the integer enum " ..
+          quoted(namem) .. ", where " .. quoted(wm) .. " is wanted" .. where,
         "pass a member (" .. quoted(name .. ".NAME") .. "), not the table", shown)
     elseif kind ~= "class" then
       -- A module is a record used as a value, and the places that hold one (a field `Seatbelt: Seatbelt`, an array
@@ -315,8 +325,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         fix = "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`), " ..
           "instead of passing it" .. where
       end
-      report(ctx, "declaration_value", node, s .. " is " .. quoted(g) .. ", the table of the functions of " .. quoted(name) ..
-          ", where " .. quoted(w) .. " is wanted" .. where, fix, shown)
+      report(ctx, "declaration_value", node, s .. " is " .. quoted(gm) .. ", the table of the functions of " .. quoted(namem) ..
+          ", where " .. quoted(wm) .. " is wanted" .. where, fix, shown)
     elseif (from.tag == "named") and from.value then
       local fix = "make a value with a table literal typed as the type (`local v: " .. name .. " = { ... }`), or call a " ..
         "function of " .. quoted(name) .. " that makes one (`" .. name .. ".new(...)`)"
@@ -326,24 +336,24 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
           "instead of passing it" .. where .. "; to make a value, call a function of " .. quoted(name) ..
           " that makes one (`" .. name .. ".new(...)`)"
       end
-      report(ctx, "declaration_value", node, s .. " is " .. quoted(g) .. ", the table of the functions of " .. quoted(name) ..
-          ", where a value of " .. quoted(w) .. " is wanted" .. where, fix, shown)
+      report(ctx, "declaration_value", node, s .. " is " .. quoted(gm) .. ", the table of the functions of " .. quoted(namem) ..
+          ", where a value of " .. quoted(wm) .. " is wanted" .. where, fix, shown)
     else
-      report(ctx, "declaration_value", node, s .. " is a value of " .. quoted(name) .. ", where the declaration " ..
-          quoted(name) .. " itself is wanted" .. where,
+      report(ctx, "declaration_value", node, s .. " is a value of " .. quoted(namem) .. ", where the declaration " ..
+          quoted(namem) .. " itself is wanted" .. where,
         "pass the declaration " .. quoted(name) .. ", not a value of it", shown)
     end
   elseif code == "record_as_map" or code == "map_as_record" then
-    report(ctx, "record_as_map", node, s .. " is " .. quoted(g) .. ", where " .. quoted(w) .. " is wanted" .. where ..
+    report(ctx, "record_as_map", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
         ": " .. (if code == "record_as_map" then "a record is not a map" else "a map is not a record" end),
       "pass a value of the declared type, or declare a map `{K: V}` for the data that is keyed", shown)
   elseif code == "any_source" or code == "any_sink" then
     if code == "any_source" then
-      report(ctx, "any_use", node, s .. " is untrusted data (`any`), where " .. quoted(w) .. " is wanted" .. where,
+      report(ctx, "any_use", node, s .. " is untrusted data (`any`), where " .. quoted(wm) .. " is wanted" .. where,
         "validate it with a [`cosmic.shape`] validator, or test its tag (`type(" .. text_of(ctx, e) ..
           ") == \"string\"`), and use the checked value", shown)
     else
-      report(ctx, "any_use", node, s .. " is " .. quoted(g) .. " and would be stored as untrusted data (`any`)" .. where,
+      report(ctx, "any_use", node, s .. " is " .. quoted(gm) .. " and would be stored as untrusted data (`any`)" .. where,
         "declare what holds it with the type it has: `any` takes a value only as an argument to a parameter declared `any`",
         shown)
     end
@@ -352,13 +362,12 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     if code == "invariant_generic" then
       -- The arguments may well be related (`integer` is below `number`): the uses differ because the declaration both
       -- reads and writes that argument.
-      leaf = " (" .. quoted(Types.display(r.sub, ctx.binders, ctx.fn_names)) .. " and " .. quoted(Types.display(r.super, ctx.binders, ctx.fn_names)) ..
+      leaf = " (" .. quoted(disp(r.sub)) .. " and " .. quoted(disp(r.super)) ..
         " are two types, and a type argument the declaration both reads and writes (by a `mut` field, a `mut` " ..
-        "collection or a map's key) must be the same: " .. quoted(g) .. " is no " .. quoted(w) .. ")"
+        "collection or a map's key) must be the same: " .. quoted(gm) .. " is no " .. quoted(wm) .. ")"
     elseif (r.sub ~= got or r.super ~= want) and not (code == "not_listed" and (r.sub.tag == "named") and
         Types.inferred_record(r.sub.decl)) then
-      leaf = " (" .. quoted(Types.display(r.sub, ctx.binders, ctx.fn_names)) .. " is not below " ..
-        quoted(Types.display(r.super, ctx.binders, ctx.fn_names)) .. ")"
+      leaf = " (" .. quoted(disp(r.sub)) .. " is not below " .. quoted(disp(r.super)) .. ")"
     end
     local fix = "pass a value of type " .. quoted(w) .. ", or change the declaration to " .. quoted(g)
     local inferred = if (r.sub.tag == "named") and not r.sub.value then Types.inferred_record(r.sub.decl) else false end
@@ -449,9 +458,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
           (if field.omittable == true then "?" else "" end) .. ": " ..
           Types.display(if field.omittable == true then ctx.store:non_nil(field.type) else field.type end, ctx.binders,
             ctx.fn_names)
-        leaf = leaf .. " (" .. sub .. (if r.has_name == true then " has `" .. field.name .. "`, but not as " else
-          " has no field " end) .. quoted(written) .. ", which " .. quoted(Types.display(r.super, ctx.binders,
-            ctx.fn_names)) .. " declares)"
+        leaf = leaf .. " (" .. quoted(disp(r.sub)) .. (if r.has_name == true then " has `" .. field.name .. "`, but not as " else
+          " has no field " end) .. quoted(written) .. ", which " .. quoted(disp(r.super)) .. " declares)"
         fix = "declare `" .. written .. "` in " .. sub .. ", as the interface does, or pass a value that has it"
         if (r.sub.tag == "named") and Types.shape_record(r.sub.decl) then
           fix = "write `" .. written .. "` in the braces of " .. sub .. ", or pass a value that has it"
@@ -481,7 +489,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     elseif code == "may_return" then
       fix = "declare the function `: never` and end it with `error`, or pass a function that returns"
     end
-    report(ctx, "not_assignable", node, s .. " is " .. quoted(g) .. ", where " .. quoted(w) .. " is wanted" .. where ..
+    report(ctx, "not_assignable", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
         leaf, fix, shown)
   end
 end
