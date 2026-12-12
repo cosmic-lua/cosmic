@@ -354,7 +354,8 @@ end
 --- file's; a matching `If-None-Match` or `If-Modified-Since` gets 304, a
 --- `Range` 206 or 416 (with `If-Range`). Its type is [`Mime.of`] its
 --- name. A method but GET or HEAD gets 405; a missing file, a
---- directory, a dotfile, a link out of its own directory or one past
+--- directory, a dotfile, a link out of its own directory or to a
+--- hidden file, or one past
 --- 16 MiB, a 404 through the app's error page ([`Response.abort`]). The
 --- file is read whole, and read and hashed again only once its size or
 --- time changes.
