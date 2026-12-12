@@ -2588,34 +2588,17 @@ local function key_text(self: TokenReader): string?, string
 end
 
 --- The unquoted key `text`, which starts at `column`, as `decode` reads
---- it: as the one key of an object, whose `{` moves every column
---- one on, so a failure is placed back.
--- TODO: read the key with a binding of its own, once [`raw.decode`] can
--- decode an identifier by itself: this wraps it in an object and moves
--- the column back in the message.
+--- it ([`raw.decode_key`]); a failure is placed in the text.
 local function key_value(self: TokenReader, text: string, column: integer): Json.Value?, string
-  local value, err = raw.decode("{" .. text .. ":0}", nil, nil, true, false, self.lone, nil, false,
-    false, self.line, column)
-  if err ~= "" and self.buf:byte(self.at) == nil then
+  local key, err = raw.decode_key(text, self.lone, self.line, column, false)
+  if key == nil and self.buf:byte(self.at) == nil then
     -- A key cut short by the text's end (a `\`, an escape, a character)
-    -- is refused as the end of the text, not at its own start: read
-    -- without the `:0}`.
-    local _, cut = raw.decode("{" .. text, nil, nil, true, false, self.lone, nil, false, false,
-      self.line, column)
+    -- is refused as the end of the text, not at its own start.
+    local _, cut = raw.decode_key(text, self.lone, self.line, column, true)
     if cut ~= "" then err = cut end
   end
-  if err ~= "" then
-    local back = err:gsub("(column )(%d+)", function(label: string, n: string): string
-      return label .. tostring(integer_of(n, 10) - 1)
-    end, 1)
-    return stop(self, "json: " .. back)
-  end
-  if value is {string: integer} then -- checked: is_on_record
-    for key in pairs(value) do
-      return key, ""
-    end
-  end
-  return stop(self, "json: an object with no key")
+  if key == nil then return stop(self, "json: " .. err) end
+  return key, ""
 end
 
 --- `v` as a token's value: a string, a number or a boolean, or nil.

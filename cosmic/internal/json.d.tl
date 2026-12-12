@@ -106,6 +106,13 @@ local record json
   -- Marks `t`, a table with no metatable, as an array that may have
   -- holes when `holey` is true, else as an array, and gives it back.
   with_holes: function<T>(t: {integer: T}, holey: boolean): {integer: T}
+  -- The one key of a JSON5 object that `text` is, read as `decode` reads
+  -- an object's key, and "": `text` starts at `line` and `column` of a
+  -- larger text, and a failure is placed there. With `cut`, the text
+  -- ends after the key and is refused as a text cut short. nil and a
+  -- message, naming the line and column, when it is no key.
+  decode_key: function(text: string, lone_surrogates: boolean, line: integer, column: integer,
+                       cut: boolean): string?, string
   -- Whether `v` is a table carrying either array mark.
   is_array: function(v: any): boolean
   -- Whether `v` is a table [`with_holes`] marked as an array that may

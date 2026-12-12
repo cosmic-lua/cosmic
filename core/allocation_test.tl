@@ -79,7 +79,7 @@ Test.policy{ cpu_features = true, requires = { "checked" }, loopback = { "127.0.
 local process = require("cosmic.internal.process")
 
 local socket = require("cosmic.internal.socket")
-local type Stream = require("cosmic.stream")
+local Stream = require("cosmic.stream")
 
 local function test_a_refused_allocation_raises_and_is_counted()
   -- Made before refusal starts: the closure is itself an allocation,
@@ -1023,6 +1023,14 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
     assert(assert(Json.canonical((assert(Json.encode_any(wide))))):sub(1, 1) == "{")
     local _, twice = Json.decode(wide_text)
     assert(tostring(twice):match("^json: duplicate key "), twice)
+    -- The token reader reads a JSON5 key with a binding of its own.
+    local reader = Json.reader(Stream.from_string("{a\\u00e9: 1}"), { json5 = true })
+    local opened, open_trouble = reader:next()
+    if opened == nil or opened == false then error(tostring(open_trouble)) end
+    assert(opened.kind == "object")
+    local key, key_trouble = reader:next()
+    if key == nil or key == false then error(tostring(key_trouble)) end
+    assert(key.value == "a\xc3\xa9")
   end)
   assert(ended > 0, "decoding and encoding allocate")
   assert_c_heap(bytes, blocks, "JSON under refusal")
