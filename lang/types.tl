@@ -568,8 +568,16 @@ local record Types
   --- The type in the grammar's own spelling, as an error prints it. `binders` names the
   --- type parameters a free variable stands for, outermost first. `fns` holds the names a generic function was
   --- declared with, by the id of its type: it is shown with them, not with letters, where they are free. `params`
-  --- names the parameters of `t`, a function type, as a declaration wrote them ([`Field.params`]).
-  display: function(t: Type, binders?: {{string}}, fns?: {integer: {string}}, params?: {string}): string
+  --- names the parameters of `t`, a function type, as a declaration wrote them ([`Field.params`]). `qualify` holds the
+  --- names written with their modules before them ([`Types.clashing`]).
+  display: function(t: Type, binders?: {{string}}, fns?: {integer: {string}}, params?: {string},
+    qualify?: {string: boolean}): string
+
+  --- The names two declarations of two modules in `types` share, or nil where none do.
+  clashing: function(types: {Type}): {string: boolean}?
+
+  --- The name of `decl`, after its module where `qualify` holds it.
+  spelled: function(decl: Decl, qualify?: {string: boolean}): string
 
   --- The name display gives the type parameter at `index` (from 0) of a function type that has no binder around it:
   --- a letter, and `P` and the index from the 27th.
@@ -912,6 +920,8 @@ local record Names
   fns?: {integer: {string}}
   --- The names of the parameters of `root`, a function type, as its declaration wrote them.
   params?: {string}
+  --- The names that two declarations of the text share ([`Types.clashing`]), written with their modules before them.
+  qualify?: {string: boolean}
 end
 
 local NAME_LETTERS <const> = "TUVWXYZABCDEFGHIJKLMNOPQRS"
@@ -1361,9 +1371,8 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
   if (t.atom == true) then
     return t.tag
   elseif (t.tag == "named") then
-    -- TODO: write the module before the name where two types in scope share it, once the
-    -- checker's errors say what is in scope.
-    local text = t.decl.name
+    -- Where two declarations of one text share a name, each is written with its module before it.
+    local text = Types.spelled(t.decl, names.qualify)
     local body = t.decl.body
     local literal = Types.literal_value(t)
     if literal ~= nil then
@@ -1421,13 +1430,70 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
   return ""
 end
 
-function Types.display(t: Type, binders?: {{string}}, fns?: {integer: {string}}, params?: {string}): string
+--- The module a declaration of a block (`m@12`) is in, or `module` itself.
+local function base_module(module: string): string
+  local at = module:find("@", 1, true)
+  return if at ~= nil then module:sub(1, at - 1) else module end
+end
+
+--- The name of `decl`, after its module where `qualify` holds the name ([`Types.clashing`]). A declaration in a block
+--- is written with the module it is in.
+function Types.spelled(decl: Decl, qualify?: {string: boolean}): string
+  if qualify == nil or qualify[decl.name] ~= true then
+    return decl.name
+  end
+  return base_module(decl.module) .. "." .. decl.name
+end
+
+--- The names that two declarations of two modules in `types` share (`Request` of two modules), which one text that shows them all
+--- writes with their modules ([`Types.display`]'s `qualify`), or nil where none do. Literal types and records shown by
+--- their fields are no names; the fields of the latter are looked into.
+function Types.clashing(types: {Type}): {string: boolean}?
+  local seen: mut {string: Decl} = {}
+  local visited: mut {integer: boolean} = {}
+  local out: mut {string: boolean} = {}
+  local any = false
+  local function walk(t: Type)
+    if visited[t.id] == true then
+      return
+    end
+    visited[t.id] = true
+    if (t.tag == "named") then
+      local decl = t.decl
+      local body = decl.body
+      if body ~= nil and (Types.inferred_record(decl) or Types.shape_record(decl)) then
+        for _, f in ipairs(body.fields) do
+          walk(f.type)
+        end
+      elseif Types.literal_value(t) == nil then
+        local held = seen[decl.name]
+        if held == nil then
+          seen[decl.name] = decl
+        elseif base_module(held.module) ~= base_module(decl.module) then
+          -- Two of one module (a block's own beside the top level's) would read alike written with it.
+          out[decl.name] = true
+          any = true
+        end
+      end
+    end
+    for _, part in ipairs(Types.parts(t)) do
+      walk(part)
+    end
+  end
+  for _, t in ipairs(types) do
+    walk(t)
+  end
+  return if any then out else nil end
+end
+
+function Types.display(t: Type, binders?: {{string}}, fns?: {integer: {string}}, params?: {string},
+                       qualify?: {string: boolean}): string
   -- The names belong to the function an optional type holds.
   local root = t
   if t.tag == "union" and t.nilable and #t.members == 1 then
     root = t.members[1]
   end
-  local names: Names = { binders = {}, budget = DISPLAY_BUDGET, root = root, fns = fns, params = params } -- checked: literal_missing
+  local names: Names = { binders = {}, budget = DISPLAY_BUDGET, root = root, fns = fns, params = params, qualify = qualify } -- checked: literal_missing
   for _, b in ipairs(binders or {}) do
     names.binders[#names.binders + 1] = b
   end

@@ -3197,3 +3197,40 @@ local function test_only_a_local_with_a_plain_type_is_told_to_be_declared_option
   assert(codes_of("local record U\n  sub: function(self: U, i: integer, j: integer): string\nend\n" ..
       "local function h(o: U): boolean return o:sub(1, 1) == \"ab\" end\nprint(h)\n") == "")
 end
+
+local function test_two_types_of_one_name_are_written_with_their_modules()
+  local function box(field: string): string
+    return "local record Box\n  " .. field .. "\n  make: function(): Box\nend\nfunction Box.make(): Box\n" ..
+      "  return {}\nend\nreturn Box\n"
+  end
+  local modules = { ["one.box"] = box("n?: integer"), ["two.box"] = box("s?: string") }
+  local head = "local One = require(\"one.box\")\nlocal Two = require(\"two.box\")\n"
+  local function refusal(body: string, code: string): Codes.Error
+    local r = Programs.run(head .. body, modules)
+    assert(#r.before == 0, table.concat(r.before, " "))
+    for _, e in ipairs(r.errors) do
+      if e.code == code then
+        return e
+      end
+    end
+    error("no " .. code .. " in " .. Programs.codes(r))
+  end
+  local e = refusal("local b: Two = One.make()\nprint(b)\n", "not_assignable")
+  assert(has(e.msg, "is `one.box.Box`, where `two.box.Box` is wanted"), e.msg)
+  -- The fix and the types the error names keep the program's own spelling.
+  assert(not has(e.fix, "one.box.Box") and not has(e.fix, "two.box.Box"), e.fix)
+  -- Within a type, and in what is not below what.
+  local nested = refusal("local bs: {Two} = { One.make() }\nprint(bs)\n", "not_assignable")
+  assert(has(nested.msg, "`one.box.Box` is not below `two.box.Box`") or has(nested.msg, "is `one.box.Box`"), nested.msg)
+  assert(not has(nested.msg, "`Box`"), nested.msg)
+  -- One name of one declaration is written alone.
+  local alone = refusal("local b: string = One.make()\nprint(b)\n", "not_assignable")
+  assert(has(alone.msg, "`Box`") and not has(alone.msg, "one.box.Box"), alone.msg)
+  -- Two of one module, a block's own beside the top level's, are not told apart by the module.
+  local local_box = Programs.run("local record Box\n  n: integer\nend\nlocal function f(): Box\n  return { n = 1 }\nend\n" ..
+      "do\n  local record Box\n    s: string\n  end\n  local b: Box = f()\n  print(b)\nend\n")
+  assert(Programs.codes(local_box) ~= "", "the block's Box is refused")
+  for _, err in ipairs(local_box.errors) do
+    assert(not has(err.msg, "@"), err.msg)
+  end
+end
