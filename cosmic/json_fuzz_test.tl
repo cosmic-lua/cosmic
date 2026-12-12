@@ -1278,7 +1278,8 @@ end
 
 --- How `t` encodes and what a walk over it visits, as cosmic/json.tl
 --- classified a table in Teal before core/json.c did: the reference the
---- core's scan is held to, refusals and all.
+--- core's scan is held to, refusals and all. Its `pairs` walks read the
+--- keys raw only because the fuzzed tables carry no `__pairs`.
 local function reference_classify<K is Key, V>(t: {K: V}, members: boolean, gaps: boolean): string, {string | integer}, integer
   if Json.is_array(t) then
     local extent = 0

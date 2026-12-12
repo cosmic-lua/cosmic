@@ -235,9 +235,10 @@ local function absorb(node: Node, v: any, depth: integer, limit: integer)
       node.cut = true
       return
     end
-    for key, member in pairs(v) do -- checked: any_use
-      local name: any = key
+    -- The keys `encode` writes, read raw, not those a `__pairs` walks.
+    for _, name in ipairs(Json.members(v).keys) do
       if name is string then
+        local member: any = v[name] -- checked: any_use
         local field = node.fields[name]
         if field == nil then
           field = new_node()
