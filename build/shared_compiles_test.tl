@@ -82,6 +82,27 @@ local function test_past_its_bound_the_least_lately_used_go(tmp: string)
     tostring(first and first:text(1)) .. " " .. tostring(second and second:text(1)))
 end
 
+--- A static file's compressions are bounded with the rest: past the bound the least lately used go, and one taken
+--- since it was kept counts as used then.
+local function test_past_its_bound_the_least_lately_used_compressions_go(tmp: string)
+  local cache = assert(shared_compiles.open(tmp .. "/cache/cache.db"))
+  local function row(path: string): importer.Shared.Compressed
+    return { path = path, sha256 = "s", rules = "r", core = "c", gzip = "g", zstd = nil }
+  end
+  for at, path in ipairs({ "a", "b", "c" }) do
+    assert(shared_compiles.keep_compressed(cache, { row(path) }, {}, at))
+  end
+  local size = assert(assert(cache.db:rows("SELECT size FROM compressed_v1 WHERE path = 'a'"))[1]):integer(1)
+  local taken = assert(shared_compiles.look_compressed(cache, row("a")))
+  assert(taken.gzip == "g" and taken.zstd == nil, "a row came back other than kept")
+  assert(shared_compiles.keep_compressed(cache, { row("d") }, { taken }, 5, 2 * size))
+  local left = assert(cache.db:rows("SELECT path FROM compressed_v1 ORDER BY path"))
+  shared_compiles.close(cache)
+  local first, second = left[1], left[2]
+  assert(#left == 2 and first ~= nil and second ~= nil and first:text(1) == "a" and second:text(1) == "d",
+    tostring(first and first:text(1)) .. " " .. tostring(second and second:text(1)))
+end
+
 --- A real query failure mentioning malformed is not evidence that a
 --- database may be renamed while another connection holds its WAL.
 local function test_a_query_failure_leaves_other_connections_and_files_alone(tmp: string)

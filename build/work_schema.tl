@@ -400,12 +400,9 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- ([`cosmic.mime`]) and the core that compressed it, which [`build.writer`]
 --- puts in a projection's `payload` instead of compressing every file on
 --- each write. A file whose encoder failed has no row, so it is tried again.
----
---- TODO: share `compressed` across checkouts through the shared cache
---- ([`build.shared_compiles`]'s cache.db), keyed as it is now: it lives in
---- the working database, so every fresh worktree, clone and CI run of a
---- project with static files pays the cold compression (about 51 s for
---- 10.6 MB at level 19). Waits on the shared cache holding the table.
+--- A pair this checkout lacks is taken from the cache every checkout shares
+--- ([`build.shared_compiles`]'s cache.db), and one made here is offered to
+--- it, so a fresh worktree or clone compresses only what no sibling has.
 ---
 --- `link_answers` is what the disk gave the last time
 --- [`build.link_index`]'s `pending` resolved the tree's links, by a
