@@ -3125,8 +3125,8 @@ static void push_sorted_keys (lua_State *L, int idx, lua_Integer n,
  * scanned. When `members` is true, also what a walk over it visits, the
  * keys and the extent, as [`Json.members`] documents them: a marked array
  * is then scanned, and `gaps` asks for its integer keys when it has a
- * gap. An unmarked table with a `__pairs` is not scanned: the
- * layout is nil, for the caller to classify by that walk. */
+ * gap. Like put_table, it reads the keys raw: a `__pairs` is not
+ * walked. */
 static int json_classify (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   int members = lua_toboolean(L, 2);
@@ -3153,17 +3153,6 @@ static int json_classify (lua_State *L) {
       lua_createtable(L, 0, 0);
     }
     lua_pushinteger(L, extent);
-    return 3;
-  }
-  /* A table that walks itself by `__pairs` is classified by that walk,
-   * in Teal, as it was before this scan: nil, and when `members`, an
-   * empty list and 0. */
-  if (luaL_getmetafield(L, 1, "__pairs") != LUA_TNIL) {
-    lua_settop(L, 1);
-    lua_pushnil(L);
-    if (!members) return 1;
-    lua_createtable(L, 0, 0);
-    lua_pushinteger(L, 0);
     return 3;
   }
   lua_Integer strings = 0, numbers = 0, top = 0;
