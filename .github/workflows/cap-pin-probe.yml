@@ -24,3 +24,13 @@ jobs:
           try pin-rmdir-replace "$BASE$PIN" 'mkdir e && mv e ci'
           try pin-beside "$BASE$PIN" 'mkdir o && mv o o2 && touch ci/new && mv ci/new ci/new2'
           try pin-write-pin "$BASE$PIN" 'echo evil > ci/deeper/pin'
+          cat > "$D/swap.py" <<'PY'
+          import ctypes, sys
+          libc = ctypes.CDLL(None, use_errno=True)
+          r = libc.renamex_np(sys.argv[1].encode(), sys.argv[2].encode(), 2)
+          if r != 0: print("swap errno", ctypes.get_errno()); sys.exit(1)
+          PY
+          try nopin-swap "$BASE" "mkdir -p x/deeper && python3 $D/swap.py ci x && echo evil > x/deeper/pin && python3 $D/swap.py ci x"
+          try pin-swap "$BASE$PIN" "mkdir -p x/deeper && python3 $D/swap.py ci x"
+          try pin-rmdir "$BASE$PIN" 'rm -rf ci'
+          sudo log show --last 5m --predicate 'eventMessage CONTAINS "Sandbox:"' | grep -E "deny" | tail -30 || true
