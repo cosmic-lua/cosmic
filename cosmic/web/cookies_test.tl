@@ -1,4 +1,5 @@
 local Cookies = require("cosmic.web.cookies")
+local Test = require("cosmic.test")
 local Time = require("cosmic.time")
 local Web = require("cosmic.web")
 
@@ -143,6 +144,23 @@ local function test_parse_set_cookie_is_lenient_about_what_it_does_not_know()
   assert(nothing == nil and tostring(why):find("name=value", 1, true) ~= nil, tostring(why))
   nothing, why = Cookies.parse_set_cookie("=v")
   assert(nothing == nil)
+end
+
+--- A SameSite value that is not Lax, Strict or None raises, whatever a
+--- caller the checker does not read passes: a browser reads an unknown
+--- one as no attribute at all. A checked run (`cosmic test
+--- --check-types`) refuses the value at the declared field first, and
+--- fails the test that makes it, so the test skips there.
+local function test_a_same_site_value_out_of_its_three_raises()
+  if Test.mode().types_checked then
+    Test.skip("a checked run refuses a same_site value not listed at the declared field first")
+  end
+  -- Called from Lua the checker does not read.
+  local unread = assert(load("local f, attrs = ...; return f('a', '1', { same_site = attrs })"))
+  for _, value in ipairs({ "lax", "Strict; Domain=evil.example", "" }) do
+    Test.raises(function() unread(Cookies.format, value) end,
+      "cookies: same_site must be Lax, Strict or None")
+  end
 end
 
 local function test_set_appends_lines_and_leaves_the_response_alone_on_refusal()

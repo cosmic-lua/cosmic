@@ -422,9 +422,13 @@ local function test_a_bad_host_is_not_answered()
 end
 
 local function test_a_handle_past_64_bytes_raises()
-  local rig = rig_of({ handle = function(_: string): string return ("h"):rep(65) end })
-  local client = browser(rig.app)
-  Test.raises(function() post(client, "/register/begin", nil, { ["X-User"] = "ada" }) end, "1 to 64 bytes")
+  for _, handle in ipairs({ ("h"):rep(65), "" }) do
+    local rig = rig_of({ handle = function(_: string): string return handle end })
+    local client = browser(rig.app)
+    -- passkeys' own words, which name the user function, not webauthn's below them.
+    Test.raises(function() post(client, "/register/begin", nil, { ["X-User"] = "ada" }) end,
+      "passkeys: the user function answered a handle that is not 1 to 64 bytes")
+  end
 end
 
 local function test_a_challenge_lapses()

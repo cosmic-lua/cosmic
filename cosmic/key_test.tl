@@ -7,6 +7,7 @@ local Codec = require("cosmic.codec")
 local Der = require("cosmic.internal.der")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
+local Test = require("cosmic.test")
 local raw_sign = require("cosmic.internal.sign")
 local Rand = require("cosmic.rand")
 local rsa_fixture = require("build.rsa_fixture")
@@ -287,6 +288,40 @@ local function test_the_jwk_of_each_algorithm_matches_sign()
   assert(#ed.public.bytes == 32 and ed.public.bytes ~= ed.secret)
   local rsa = assert(Key.secret("rsa", rsa_fixture.FIRST))
   assert(rsa.public:jwk()["e"] == "AQAB")
+end
+
+--- An algorithm not listed raises, naming those that are, in each
+--- function that takes one, whatever a caller the checker does not read passes.
+--- A checked run (`cosmic test --check-types`) refuses the call at the
+--- declared parameter first, and fails the test that makes it, so the
+--- test skips there.
+local function test_an_algorithm_not_listed_raises()
+  if Test.mode().types_checked then
+    Test.skip("a checked run refuses an algorithm not listed at the declared parameter first")
+  end
+  -- Called from Lua the checker does not read.
+  local unread = assert(load("local f = ...; return f(select(2, ...))"))
+  local raised: {string} = {
+    Test.raises(function() unread(Key.generate, "dsa") end),
+    Test.raises(function() unread(Key.secret, "dsa", ("k"):rep(32)) end),
+    Test.raises(function() unread(Key.public, "dsa", ("k"):rep(32)) end),
+  }
+  for i, why in ipairs(raised) do
+    assert(why:find('key: the algorithm is "ed25519"', 1, true) ~= nil, tostring(i) .. ": " .. why)
+  end
+end
+
+--- A SEC 1 EC private key whose secret is past 32 bytes is refused by
+--- its size, not cut to fit.
+local function test_a_p256_secret_past_32_bytes_is_refused()
+  local p256 = "\6\8\42\134\72\206\61\3\1\7"
+  for _, secret in ipairs({ "\1" .. ("\2"):rep(32), "\0" .. ("\2"):rep(32) }) do
+    local inner = "\2\1\1" .. "\4" .. string.char(#secret) .. secret .. "\160" .. string.char(#p256) .. p256
+    local der = "\48" .. string.char(#inner) .. inner
+    local pem = "-----BEGIN EC PRIVATE KEY-----\n" .. Codec.base64(der) .. "\n-----END EC PRIVATE KEY-----\n"
+    local key, why = Key.read(pem)
+    assert(key == nil and tostring(why):find("key: a P-256 secret is 32 bytes at most", 1, true) ~= nil, tostring(why))
+  end
 end
 
 local function test_generate_refuses_bits_but_for_rsa()
