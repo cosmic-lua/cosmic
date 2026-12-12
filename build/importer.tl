@@ -115,6 +115,9 @@ local record importer
     --- "" for the main one), after the extracted ones: the rule behind each code the new checker emits
     --- ([`build.error_catalog`]). nil where the compile adds none.
     catalog?: Catalog
+    --- The static files' compressions every checkout shares, for the write of the projection ([`Shared`]'s `statics`):
+    --- nil where the compile had no shared cache.
+    mut statics?: function(): Shared.Statics?
   end
 
   --- Writes rows to the `catalog` table of `db` (of the attached schema `schema`, "" for the main one): how many, or nil and
@@ -228,6 +231,28 @@ local record importer
     --- whether or not it compiled everything, and after it nothing is
     --- looked up or offered.
     finish: function()
+    --- A static file's gzip and zstd as [`build.writer`] keeps them in `compressed`, by the file's path in the tree,
+    --- its SHA-256, the rules that chose them and the core that compressed it; nil where one is not worth keeping.
+    record Compressed
+      path: string
+      sha256: string
+      rules: string
+      core: string
+      gzip?: string
+      zstd?: string
+    end
+    --- The static files' compressions every checkout shares, open for one write of a projection.
+    record Statics
+      --- The compression another checkout kept under `key`'s path, SHA-256, rules and core, or nil.
+      look: function(key: Compressed): Compressed?
+      --- Offers a compression made here to every other checkout.
+      keep: function(made: Compressed)
+      --- Writes what was offered and taken, and closes; nothing is looked up or offered after it.
+      finish: function()
+    end
+    --- Opens the static files' compressions for a write that compressed a file its own checkout had not: nil where
+    --- there is no cache. Called after `finish`, by the writer, so it opens a connection of its own.
+    statics?: function(): Statics?
   end
 
   --- The statement that drops the record-field uses of every compile
@@ -2110,6 +2135,7 @@ local function consuming_compile(handle: work.Handle, tool: string,
   local result, trouble = prepare_compile(handle, tool, unjudged, shared, choose, checks == true, target, outcome)
   if shared ~= nil then shared.finish() end
   if result == nil then return nil, trouble end
+  if shared ~= nil then result.statics = shared.statics end
   return result, ""
 end
 
@@ -2224,6 +2250,7 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
       left_out = was.left_out,
       compiled = 0, cached = #was.modules, shared = 0, parses = was.parses, catalog = was.catalog,
       fact_wraps = was.fact_wraps, parameter_checks = was.parameter_checks,
+      statics = if shared ~= nil then shared.statics else nil end,
     }
     return again_result, ""
   end

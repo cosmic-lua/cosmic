@@ -32,6 +32,12 @@
 --- the lot. [`build.importer`]'s `derive` says when a row stands in for a
 --- parse.
 ---
+--- A static file's gzip and zstd ([`build.writer`]'s `compressed`) are
+--- shared too, a row per file by its path, SHA-256, the rules that chose
+--- them and the core that compressed them, with a digest of the lot: a
+--- write takes a pair its checkout lacks and offers each it makes, in a
+--- short transaction of its own as the projection's payload is filled.
+---
 --- A row's bytecode runs (a build of cosmic's own tree carries the
 --- `build.*` modules' in its tool), so whoever can write the file
 --- can run code as every user of it. The file and its directory are held
@@ -43,7 +49,7 @@
 --- what it compiled and parsed in one short transaction as its compile
 --- ends; two writers of one key write the same bytes. The file is
 --- bounded: a row no build has used for `kept_ns` goes, and past
---- `kept_bytes`, the least lately used of either table go first. A
+--- `kept_bytes`, the least lately used of any table go first. A
 --- cache that cannot be opened, read or written is reported once and
 --- done without: it never fails a build.
 
@@ -124,6 +130,7 @@ local kept_ns <const> = Clock.hours(30 * 24)
 --- in for it.
 local compiled <const> = cache_formats.compiled
 local parsed <const> = cache_formats.parsed
+local compressed <const> = cache_formats.compressed
 local formats <const> = cache_formats.compile_versions
 
 local log = Log.new("cosmic")
@@ -247,7 +254,7 @@ end
 local function prepare(db: Sqlite.Handle): boolean, string
   local rows, trouble = db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND " ..
-      "(name GLOB 'compiled_v*' OR name GLOB 'parsed_v*')")
+      "(name GLOB 'compiled_v*' OR name GLOB 'parsed_v*' OR name GLOB 'compressed_v*')")
   if rows == nil then return false, tostring(trouble) end
   local stale: mut {string} = {}
   local current = 0
@@ -456,11 +463,11 @@ function shared_compiles.look_parse(cache: shared_compiles.Cache,
   return { requires = names, rows = inflated }, ""
 end
 
---- Drops what the cache no longer keeps, at `now_ns`: rows of either
---- table unused for thirty days, then, of both at once, the least
+--- Drops what the cache no longer keeps, at `now_ns`: rows of any
+--- table unused for thirty days, then, of all at once, the least
 --- lately used past `bound_bytes`.
 local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): boolean, string
-  for _, name in ipairs({ compiled, parsed }) do
+  for _, name in ipairs({ compiled, parsed, compressed }) do
     local aged, age_trouble = db:run("DELETE FROM " .. name .. " WHERE used_ns < ?1",
       { { integer = now_ns - kept_ns } })
     if not aged then return false, tostring(age_trouble) end
@@ -468,11 +475,13 @@ local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): 
   local over, trouble = db:rows(
     "SELECT tab, id FROM (SELECT tab, id, SUM(size) OVER (ORDER BY used_ns DESC, tab, id) " ..
       "AS total FROM (SELECT 'c' AS tab, rowid AS id, size, used_ns FROM " .. compiled ..
-      " UNION ALL SELECT 'p', rowid, size, used_ns FROM " .. parsed .. ")) WHERE total > ?1",
+      " UNION ALL SELECT 'p', rowid, size, used_ns FROM " .. parsed ..
+      " UNION ALL SELECT 'z', rowid, size, used_ns FROM " .. compressed .. ")) WHERE total > ?1",
     { { integer = bound_bytes } })
   if over == nil then return false, tostring(trouble) end
   local compiled_ids: mut {string} = {}
   local parsed_ids: mut {string} = {}
+  local compressed_ids: mut {string} = {}
   for _, row in ipairs(over) do
     local tab = row:text(1)
     local second = tostring(row:integer(2))
@@ -480,8 +489,10 @@ local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): 
       compiled_ids[#compiled_ids + 1] = second
     elseif tab == "p" then
       parsed_ids[#parsed_ids + 1] = second
+    elseif tab == "z" then
+      compressed_ids[#compressed_ids + 1] = second
     else
-      error("the eviction query answered the table tag " .. tab .. ", not 'c' or 'p'")
+      error("the eviction query answered the table tag " .. tab .. ", not 'c', 'p' or 'z'")
     end
   end
   local function drop(name: string, list: {string}): boolean, string
@@ -496,6 +507,84 @@ local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): 
   if not dropped then return false, drop_trouble end
   dropped, drop_trouble = drop(parsed, parsed_ids)
   if not dropped then return false, drop_trouble end
+  dropped, drop_trouble = drop(compressed, compressed_ids)
+  if not dropped then return false, drop_trouble end
+  return true, ""
+end
+
+--- What a row of the static files' table ([`cache_formats.compressed`]) holds, as [`build.writer`] keeps it: the
+--- key, and the gzip and zstd, nil where one is not worth keeping.
+local function compressed_digest(row: importer.Shared.Compressed): string
+  local function part(value?: string): string
+    if value == nil then return "-\n" end
+    return tostring(#value) .. "\n" .. value
+  end
+  return Hash.hex_sha256(row.path .. "\0" .. row.sha256 .. "\0" .. row.rules .. "\0" .. row.core .. "\0" ..
+      part(row.gzip) .. part(row.zstd))
+end
+
+--- The gzip and zstd another checkout kept of the static file `key` names (its path, SHA-256, rules and core, with
+--- `gzip` and `zstd` unread), or nil and "" where none is kept or the row does not hold what its digest says, which is
+--- deleted; nil and why where the cache cannot be read.
+function shared_compiles.look_compressed(cache: shared_compiles.Cache, key: importer.Shared.Compressed):
+    importer.Shared.Compressed?, string
+  local where: {Sqlite.Value} = { text(key.path), text(key.sha256), text(key.rules), text(key.core) }
+  local rows, trouble = cache.db:rows("SELECT gzip, zstd, digest FROM " .. compressed ..
+      " WHERE path = ?1 AND sha256 = ?2 AND rules = ?3 AND core = ?4", where)
+  if rows == nil then return nil, tostring(trouble) end
+  local row = rows[1]
+  if row == nil then return nil, "" end
+  local found: importer.Shared.Compressed = { path = key.path, sha256 = key.sha256, rules = key.rules, core = key.core,
+    gzip = if row:is_null(1) then nil else bytes_at(row, 1) end,
+    zstd = if row:is_null(2) then nil else bytes_at(row, 2) end }
+  if (not row:is_null(1) and found.gzip == nil) or (not row:is_null(2) and found.zstd == nil) or
+      text_at(row, 3) ~= compressed_digest(found) then
+    local _, _ = cache.db:run("DELETE FROM " .. compressed ..
+        " WHERE path = ?1 AND sha256 = ?2 AND rules = ?3 AND core = ?4", where)
+    return nil, ""
+  end
+  return found, ""
+end
+
+--- Keeps `made` (each a static file's gzip and zstd, made here) where no row holds its key yet, and makes each of
+--- `used` (taken from the cache) the latest, at `now_ns`, in one transaction; then drops what is no longer kept
+--- ([`evict`]) under `bound_bytes` (256 MB by default) where anything was written.
+function shared_compiles.keep_compressed(cache: shared_compiles.Cache, made: {importer.Shared.Compressed},
+                                         used: {importer.Shared.Compressed}, now_ns: integer,
+                                         bound_bytes?: integer): boolean, string
+  if #made == 0 and #used == 0 then return true, "" end
+  local db = cache.db
+  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
+  if not begun then return false, tostring(begin_trouble) end
+  local function steps(): boolean, string
+    local null: Sqlite.Value = {}
+    for _, row in ipairs(made) do
+      local gzip, zstd = row.gzip, row.zstd
+      local ok, trouble = db:run("INSERT OR IGNORE INTO " .. compressed ..
+          " (path, sha256, rules, core, gzip, zstd, digest, size, used_ns) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        { text(row.path), text(row.sha256), text(row.rules), text(row.core),
+          if gzip ~= nil then { blob = gzip } else null end, if zstd ~= nil then { blob = zstd } else null end,
+          text(compressed_digest(row)),
+          { integer = #row.path + #row.sha256 + #row.rules + #row.core + #(gzip or "") + #(zstd or "") },
+          { integer = now_ns } })
+      if not ok then return false, tostring(trouble) end
+    end
+    for _, row in ipairs(used) do
+      local ok, trouble = db:run("UPDATE " .. compressed .. " SET used_ns = ?1 " ..
+          "WHERE path = ?2 AND sha256 = ?3 AND rules = ?4 AND core = ?5",
+        { { integer = now_ns }, text(row.path), text(row.sha256), text(row.rules), text(row.core) })
+      if not ok then return false, tostring(trouble) end
+    end
+    if #made == 0 then return true, "" end
+    return evict(db, now_ns, bound_bytes or kept_bytes)
+  end
+  local ok, trouble = steps()
+  if not ok then
+    local _, _ = db:exec("ROLLBACK")
+    return false, trouble
+  end
+  local done, done_why = db:exec("COMMIT")
+  if not done then return false, tostring(done_why) end
   return true, ""
 end
 
@@ -722,6 +811,59 @@ end
 --- The cache a build holds open, which a failure closes and drops.
 local record Opened
   mut cache: shared_compiles.Cache?
+  --- Whether it was dropped as broken: a cache dropped during a build is not opened again for its write.
+  mut dropped?: boolean
+end
+
+--- The static files' compressions of the cache at `path`, opened for one write of a projection, or nil where it cannot
+--- be opened (reported, and the write compresses what its own checkout lacks). A later failure to read or write it is
+--- reported once, and the write goes on without it.
+local function statics_at(path?: string): importer.Shared.Statics?
+  if path == nil then return nil end
+  local opened, trouble = shared_compiles.open(path)
+  local open: Opened = { cache = opened }
+  local function drop(why: string)
+    local cache = open.cache
+    if cache ~= nil then
+      shared_compiles.close(cache)
+      open.cache = nil
+    end
+    local _, _ = log:complain("build: shared compressions: " .. why ..
+        "; writing without them (" .. variable .. "=0 turns them off)")
+  end
+  if opened == nil then
+    drop(trouble)
+    return nil
+  end
+  local made: mut {importer.Shared.Compressed} = {}
+  local used: mut {importer.Shared.Compressed} = {}
+  return {
+    look = function(key: importer.Shared.Compressed): importer.Shared.Compressed?
+      local cache = open.cache
+      if cache == nil then return nil end
+      local found, look_trouble = shared_compiles.look_compressed(cache, key)
+      if found == nil then
+        if look_trouble ~= "" then drop(look_trouble) end
+        return nil
+      end
+      used[#used + 1] = found
+      return found
+    end,
+    keep = function(row: importer.Shared.Compressed)
+      if open.cache ~= nil then made[#made + 1] = row end
+    end,
+    finish = function()
+      local cache = open.cache
+      if cache == nil then return end
+      local kept, keep_trouble = shared_compiles.keep_compressed(cache, made, used, Clock.now_ns())
+      if not kept then
+        drop(keep_trouble)
+        return
+      end
+      shared_compiles.close(cache)
+      open.cache = nil
+    end,
+  }
 end
 
 --- The shared cache for one build, as [`importer.derive`] and
@@ -740,6 +882,7 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
       shared_compiles.close(cache)
       open.cache = nil
     end
+    open.dropped = true
     local _, _ = log:complain("build: shared compiles: " .. why ..
         "; building without them (" .. variable .. "=0 turns them off)")
   end
@@ -818,6 +961,10 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
         key = { analyzer = analyzer, source_hash = source_hash, mapped = mapped },
         made = made,
       })
+    end,
+    statics = function(): importer.Shared.Statics?
+      if open.dropped == true then return nil end
+      return statics_at(path)
     end,
     finish = function()
       local held = open.cache

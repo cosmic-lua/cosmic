@@ -564,9 +564,34 @@ local prune_compressed <const> =
 --- ([`mime_digest`]) and the core that compressed it, as `deflated` keeps a
 --- source's, so a write compresses only a file whose bytes are new; a cached
 --- row is what [`Mime.gzip`] and [`Mime.zstd`] would give, so the projection
---- is the same bytes with or without it.
-local function fill_payload(db: Sqlite.Handle): boolean, string
+--- is the same bytes with or without it. A pair this checkout lacks is taken
+--- from the cache every checkout shares (`statics`, [`importer.Shared`]'s), and
+--- one made here is offered to it, so a fresh worktree or clone compresses
+--- only what no sibling has.
+local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Shared.Statics?): boolean, string
   local rules = mime_digest()
+  local core = ""
+  local cores, core_trouble = db:rows("SELECT " .. deflating_core)
+  if cores == nil then
+    return false, tostring(core_trouble)
+  end
+  local core_row = cores[1]
+  if core_row ~= nil then core = core_row:as_text(1) or "" end
+  -- A project's working database names no core, but the cache is shared by every binary: a row there is named by the
+  -- running core's image too, whose compressors made it.
+  local shared_core = core .. "/" .. (Store.meta("host_image") or "")
+  local record Shared
+    mut opened: boolean
+    mut open?: importer.Shared.Statics
+  end
+  local shared: Shared = { opened = false }
+  local function shared_of(): importer.Shared.Statics?
+    if not shared.opened then
+      shared.opened = true
+      if statics ~= nil then shared.open = statics() end
+    end
+    return shared.open
+  end
   local pruned, prune_trouble = db:run(prune_compressed, { text(rules) })
   if not pruned then
     return false, tostring(prune_trouble)
@@ -579,31 +604,30 @@ local function fill_payload(db: Sqlite.Handle): boolean, string
   if files == nil then
     return false, tostring(trouble)
   end
-  for _, row in ipairs(files) do
-    local file, data, sha256 = row:text(1), row:blob(2), row:text(3)
-    local asset = AnalysisSchema.static_asset(file)
-    if asset == nil then
-      return false, file .. ": the condition the rows were read by holds a file that is no static asset"
-    end
-    local program, path = asset.program, asset.path
-    local null: Sqlite.Value = {}
-    local packed: string? = nil
-    local zstd: string? = nil
-    -- A cached variant that is NULL is one not worth compressing: the file ships as it is.
-    if row:integer(4) == 1 then
-      packed = if row:is_null(5) then nil else row:blob(5) end
-      zstd = if row:is_null(6) then nil else row:blob(6) end
-    else
-      local gzipped, gzip_failure = Mime.gzip(path, data)
-      local squeezed, zstd_failure = Mime.zstd(path, data)
-      if gzipped ~= nil and gzipped ~= false then packed = gzipped end
-      if squeezed ~= nil and squeezed ~= false then zstd = squeezed end
-      -- A failed encoder ships the file as it is, as a file not worth
-      -- compressing does, but leaves no row: nil would be kept for good.
-      -- The rows are written inside the working transaction, so an
-      -- interrupted cold write keeps none of them; committing per file
-      -- would split the transaction the projection is built in.
-      if gzip_failure == nil and zstd_failure == nil then
+  -- Whatever the loop answers, what was taken and made is written to the shared cache, and its connection closed.
+  local function fill(): boolean, string
+    for _, row in ipairs(files) do
+      local file, data, sha256 = row:text(1), row:blob(2), row:text(3)
+      local asset = AnalysisSchema.static_asset(file)
+      if asset == nil then
+        return false, file .. ": the condition the rows were read by holds a file that is no static asset"
+      end
+      local program, path = asset.program, asset.path
+      local null: Sqlite.Value = {}
+      local packed: string? = nil
+      local zstd: string? = nil
+      -- A cached variant that is NULL is one not worth compressing: the file ships as it is.
+      local key: importer.Shared.Compressed = { path = file, sha256 = sha256, rules = rules, core = shared_core }
+      local taken: importer.Shared.Compressed? = nil
+      if row:integer(4) ~= 1 then
+        local open = shared_of()
+        if open ~= nil then taken = open.look(key) end
+      end
+      if row:integer(4) == 1 then
+        packed = if row:is_null(5) then nil else row:blob(5) end
+        zstd = if row:is_null(6) then nil else row:blob(6) end
+      elseif taken ~= nil then
+        packed, zstd = taken.gzip, taken.zstd
         local kept, kept_trouble = db:run(
           "INSERT OR REPLACE INTO compressed (path, sha256, rules, core, gzip, zstd) " ..
             "VALUES (?1, ?2, ?3, " .. deflating_core .. ", ?4, ?5)",
@@ -613,18 +637,49 @@ local function fill_payload(db: Sqlite.Handle): boolean, string
         if not kept then
           return false, file .. ": " .. tostring(kept_trouble)
         end
+      else
+        local gzipped, gzip_failure = Mime.gzip(path, data)
+        local squeezed, zstd_failure = Mime.zstd(path, data)
+        if gzipped ~= nil and gzipped ~= false then packed = gzipped end
+        if squeezed ~= nil and squeezed ~= false then zstd = squeezed end
+        -- A failed encoder ships the file as it is, as a file not worth
+        -- compressing does, but leaves no row: nil would be kept for good.
+        -- The rows are written inside the working transaction, so an
+        -- interrupted cold write keeps none of them; committing per file
+        -- would split the transaction the projection is built in.
+        if gzip_failure == nil and zstd_failure == nil then
+          local open = shared_of()
+          if open ~= nil then
+            open.keep({ path = file, sha256 = sha256, rules = rules, core = shared_core, gzip = packed, zstd = zstd })
+          end
+          local kept, kept_trouble = db:run(
+            "INSERT OR REPLACE INTO compressed (path, sha256, rules, core, gzip, zstd) " ..
+              "VALUES (?1, ?2, ?3, " .. deflating_core .. ", ?4, ?5)",
+            { text(file), text(sha256), text(rules),
+              if packed ~= nil then blob(packed) else null end,
+              if zstd ~= nil then blob(zstd) else null end })
+          if not kept then
+            return false, file .. ": " .. tostring(kept_trouble)
+          end
+        end
+      end
+      local ok, failure = db:run(
+        "INSERT INTO out.payload (program, path, data, sha256, type, gzip, zstd) " ..
+          "VALUES (?7, ?1, ?2, ?3, ?4, ?5, ?6)",
+        { text(path), blob(data), text(sha256), text(Mime.of(path)),
+          if packed ~= nil then blob(packed) else null end,
+          if zstd ~= nil then blob(zstd) else null end, text(program) })
+      if not ok then
+        return false, file .. ": " .. tostring(failure)
       end
     end
-    local ok, failure = db:run(
-      "INSERT INTO out.payload (program, path, data, sha256, type, gzip, zstd) " ..
-        "VALUES (?7, ?1, ?2, ?3, ?4, ?5, ?6)",
-      { text(path), blob(data), text(sha256), text(Mime.of(path)),
-        if packed ~= nil then blob(packed) else null end,
-        if zstd ~= nil then blob(zstd) else null end, text(program) })
-    if not ok then
-      return false, file .. ": " .. tostring(failure)
-    end
+    return true, ""
   end
+  local ran, filled, fill_trouble = pcall(fill)
+  local open = shared.open
+  if open ~= nil then open.finish() end
+  if not ran then error(filled, 0) end
+  if filled ~= true then return false, tostring(fill_trouble) end
   return true, ""
 end
 
@@ -955,7 +1010,7 @@ local function project(handle: work.Handle,
       return false, put_trouble
     end
   end
-  local stored, store_trouble = fill_payload(db)
+  local stored, store_trouble = fill_payload(db, result.statics)
   if not stored then
     return false, store_trouble
   end
