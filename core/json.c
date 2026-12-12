@@ -1394,14 +1394,11 @@ static int put_array (struct encoding *e, int idx, lua_Integer top,
   return PUT_LITERAL(e, "]");
 }
 
-/* One member: the key at `key`, the value at `value`. */
-static int put_member (struct encoding *e, int key, int value, int first,
-                       int depth) {
-  lua_State *L = e->L;
+/* One member: the key of the `n` bytes at `s`, the value at `value`. */
+static int put_member_bytes (struct encoding *e, const char *s, size_t n,
+                             int value, int first, int depth) {
   if (!first && PUT_LITERAL(e, ",") < 0) return -1;
   if (put_break(e, depth + 1) < 0) return -1;
-  size_t n;
-  const char *s = lua_tolstring(L, key, &n);
   if (put_string(e, s, n) < 0) {
     if (!e->out_of_memory) refuse(e, "cannot encode a key that is not UTF-8");
     return -1;
@@ -1415,20 +1412,53 @@ static int put_member (struct encoding *e, int key, int value, int first,
   return 0;
 }
 
-/* One key of an object being sorted: its bytes live in the object,
- * which is on the stack and unchanged for as long as they are read. */
+/* One member: the key at `key`, the value at `value`. */
+static int put_member (struct encoding *e, int key, int value, int first,
+                       int depth) {
+  size_t n;
+  const char *s = lua_tolstring(e->L, key, &n);
+  return put_member_bytes(e, s, n, value, first, depth);
+}
+
+/* The first eight bytes of `s`, of `n`, as a big-endian number with 0
+ * past its end: two keys whose heads differ are in the order of their
+ * heads, so most comparisons read no bytes. */
+static inline uint64_t key_head (const char *s, size_t n) {
+  unsigned char b[8] = {0};
+  memcpy(b, s, n < 8 ? n : 8);
+  uint64_t head;
+  memcpy(&head, b, 8);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+  head = __builtin_bswap64(head);
+#endif
+  return head;
+}
+
+/* Orders two keys, by their bytes, of `xn` and `yn`, whose heads
+ * key_head gave: by the heads, then, when they tie, by the bytes past
+ * them and the lengths. */
+static inline int compare_keys (uint64_t xh, const char *x, size_t xn,
+                                uint64_t yh, const char *y, size_t yn) {
+  if (xh != yh) return xh < yh ? -1 : 1;
+  size_t n = xn < yn ? xn : yn;
+  int c = memcmp(x, y, n);
+  if (c != 0) return c;
+  return (xn > yn) - (xn < yn);
+}
+
+/* One key of an object being sorted: its bytes, which the object holds
+ * alive, its head, and the position of its value in the list of values. */
 struct sorted_key {
   const char *s;
   size_t n;
+  uint64_t head;
+  lua_Integer at;
 };
 
 static int compare_sorted (const void *a, const void *b) {
   const struct sorted_key *x = a;
   const struct sorted_key *y = b;
-  size_t n = x->n < y->n ? x->n : y->n;
-  int c = memcmp(x->s, y->s, n);
-  if (c != 0) return c;
-  return (x->n > y->n) - (x->n < y->n);
+  return compare_keys(x->head, x->s, x->n, y->head, y->s, y->n);
 }
 
 /* The most members an object is written of from the stack: each one's
@@ -1467,7 +1497,9 @@ static int put_small_object (struct encoding *e, int idx, lua_Integer count,
     struct stacked_member m;
     m.slot = lua_gettop(L) - 2;
     m.s = lua_tolstring(L, m.slot, &m.n);
-    /* Insertion sort: a record has a few members. */
+    /* Insertion sort: a record has a few members. Unlike put_object's,
+     * it reads no key heads: for a few members, making each head costs
+     * more than the compares it saves. */
     int at = n;
     while (at > 0) {
       const struct stacked_member *before = &members[at - 1];
@@ -1498,32 +1530,40 @@ static int put_object (struct encoding *e, int idx, lua_Integer count,
   lua_State *L = e->L;
   if (PUT_LITERAL(e, "{") < 0) return -1;
   if (count <= STACKED_MEMBERS) return put_small_object(e, idx, count, depth);
+  luaL_checkstack(L, 4, "JSON nests too deeply");
   struct sorted_key *keys =
       lua_newuserdatauv(L, (size_t)count * sizeof *keys, 0);
+  /* The values as they are met, each read back by its key's position:
+   * no key is made again to look its value up. The keys' bytes live in
+   * the object, which is on the stack and which encoding does not change
+   * (as before, a finalizer that a collection runs could). */
+  lua_createtable(L, count > INT_MAX ? INT_MAX : (int)count, 0);
+  int list = lua_gettop(L);
   lua_Integer n = 0;
   lua_pushnil(L);
   while (lua_next(L, idx) != 0) {
-    lua_pop(L, 1);
+    if (n == count || lua_type(L, -2) != LUA_TSTRING) {
+      lua_settop(L, list - 2);
+      return refuse(e, "cannot encode a table changed while it is read");
+    }
+    lua_rawseti(L, list, n + 1);
     keys[n].s = lua_tolstring(L, -1, &keys[n].n);
+    keys[n].head = key_head(keys[n].s, keys[n].n);
+    keys[n].at = n;
     n++;
   }
   qsort(keys, (size_t)n, sizeof *keys, compare_sorted);
   for (lua_Integer i = 0; i < n; i++) {
-    /* TODO: each member pushes its key again to find its value, which
-     * interns a long key a second time. Collect the members into a
-     * Lua table in the first pass and sort that; measure first. */
-    lua_pushlstring(L, keys[i].s, keys[i].n);
-    lua_pushvalue(L, -1);
-    lua_rawget(L, idx);
-    int top = lua_gettop(L);
-    int status = put_member(e, top - 1, top, i == 0, depth);
-    lua_pop(L, 2);
+    lua_rawgeti(L, list, keys[i].at + 1);
+    int status =
+        put_member_bytes(e, keys[i].s, keys[i].n, lua_gettop(L), i == 0, depth);
+    lua_pop(L, 1);
     if (status < 0) {
-      lua_pop(L, 1);
+      lua_settop(L, list - 2);
       return -1;
     }
   }
-  lua_pop(L, 1);
+  lua_settop(L, list - 2);
   if (count > 0 && put_break(e, depth) < 0) return -1;
   return PUT_LITERAL(e, "}");
 }
@@ -3016,24 +3056,9 @@ struct listed_key {
   int stack;
 };
 
-/* The first eight bytes of `s`, of `n`, as a big-endian number with 0
- * past its end: two keys whose heads differ are in the order of their
- * heads, so most comparisons read no bytes. */
-static uint64_t key_head (const char *s, size_t n) {
-  uint64_t head = 0;
-  for (size_t i = 0; i < 8; i++) {
-    head = head << 8 | (i < n ? (uint64_t)(unsigned char)s[i] : 0);
-  }
-  return head;
-}
-
 static int compare_listed (const void *a, const void *b) {
   const struct listed_key *x = a, *y = b;
-  if (x->head != y->head) return x->head < y->head ? -1 : 1;
-  size_t n = x->n < y->n ? x->n : y->n;
-  int c = memcmp(x->s, y->s, n);
-  if (c != 0) return c;
-  return (x->n > y->n) - (x->n < y->n);
+  return compare_keys(x->head, x->s, x->n, y->head, y->s, y->n);
 }
 
 /* The most keys listed with no allocation of room to sort them in. */
