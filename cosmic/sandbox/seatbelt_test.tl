@@ -64,7 +64,9 @@ local function test_a_cap_denies_after_the_allows()
 (allow file-write-data (subpath (param "PATH_1")))
 (allow process-exec file-map-executable (subpath (param "PATH_1")))
 (allow file-write-create file-write-unlink (subpath (param "PATH_1")))
+(deny file-write-data file-write-create file-write-unlink file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr (subpath (param "CAP_1")))
 (deny file-write* (subpath (param "CAP_1")))
+(deny network-outbound (subpath (param "CAP_1")))
 (deny process-exec (subpath (param "CAP_1")))
 ]], out.text)
   assert(out.parameters["CAP_1"] == "/w/.git" and out.parameters["PATH_1"] == "/w")
@@ -75,6 +77,34 @@ local function test_a_cap_denies_after_the_allows()
   local _, why = Seatbelt.compile({ grants = { { path = "w", letters = "rwc" }, { at_most = "w/.git", letters = "r" } } },
     { paths = { w = { path = "/w", directory = true } } })
   assert(why ~= nil and why.message:find("has no resolved host path", 1, true) ~= nil, tostring(why))
+end
+
+--- Seatbelt lets a rule naming an operation win over a wildcard, so a cap
+--- denies by name each operation any grant allows: every letter, `fattr`
+--- and `tmp` together, at a path a cap holds.
+local function test_a_cap_denies_by_name_each_operation_a_grant_allows()
+  local out = compile({ grants = { { path = "w", letters = "rwxcu" }, { calls = "fattr" },
+    { at_most = "w/.git", letters = "r" } }, setup = { tmp = true } },
+    { w = { path = "/w", directory = true }, ["w/.git"] = { path = "/w/.git", directory = true } })
+  local allowed: mut {string:boolean} = {}
+  local denied: mut {string:boolean} = {}
+  for line in out.text:gmatch("[^\n]+") do
+    local verdict, rest = line:match("^%((%a+) (.*)$")
+    if verdict ~= nil and rest ~= nil then
+      for op in rest:gmatch("[%a%*%-]+") do
+        if op == "subpath" or op == "literal" or op == "param" then break end
+        if verdict == "allow" and (line:find("PATH_1", 1, true) ~= nil or line:find("TMP", 1, true) ~= nil) then
+          allowed[op] = true
+        end
+        if verdict == "deny" and line:find("CAP_1", 1, true) ~= nil then denied[op] = true end
+      end
+    end
+  end
+  assert(next(allowed) ~= nil, out.text)
+  for op in pairs(allowed) do
+    local reads = op == "file-read*" or op == "file-map-executable"
+    assert(reads or denied[op] == true, op .. " is allowed beneath a cap of r, which denies it only by a wildcard:\n" .. out.text)
+  end
 end
 
 --- ROOT, `tmp`, the terminal and each grant are a parameter; a start takes at most

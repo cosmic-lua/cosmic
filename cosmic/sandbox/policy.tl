@@ -74,7 +74,7 @@ local record rules
   --- [`rules.live_caps`]), Linux holds it by a read-only mount at its path in a root
   --- of the program's own, so it needs `isolate` file there, and it is refused beneath
   --- a grant of `u`, since a read-only mount does not stop a connect; macOS holds it
-  --- by Seatbelt rules that deny writes, and runs where `x` is not given, there.
+  --- by Seatbelt rules that deny writes and connects, and runs where `x` is not given, there.
   --- [`Sandbox.restrict`] refuses a live one: Landlock only adds rights.
   record Cap
     --- The path, as a grant's: relative to the directory the program runs in.

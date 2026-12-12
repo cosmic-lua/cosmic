@@ -136,6 +136,13 @@ local function unsupported(policy: rules.Policy): string
   return ""
 end
 
+--- The write operations [`allow`] names, each by itself: a cap denies
+--- each by name, since a rule naming an operation was seen to win over a
+--- later one of a wildcard that covers it (on macOS 27, `(deny file-write* P)`
+--- after `(allow file-write-data P)` let P be written).
+local WRITES <const> = "file-write-data file-write-create file-write-unlink " ..
+  "file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr"
+
 --- Appends to `text` the rules `letters` give at `at`, an SBPL path filter;
 --- `fattr` adds the attribute writes a `w` or `c` then allows, and `map_only`
 --- makes an `x` a library's mapping alone, never a program's run.
@@ -326,20 +333,6 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     tmp = TMP_PARAMETER
     allow(text, fattr, "rwc", '(subpath (param "' .. tmp .. '"))')
   end
-  -- A cap is a deny after every allow, which the last rule to match makes
-  -- the verdict: what a grant above gives, a cap takes back beneath it.
-  -- file-write* covers a hard link from a capped path or into it too
-  -- (checked with sandbox-exec on macOS 27: ln of a capped file is
-  -- refused), so no alias of a capped inode is made to write through.
-  for i, cap in ipairs(rules.caps(merged)) do
-    local name = "CAP_" .. tostring(i)
-    parameters[name] = cap.at_most
-    local at = '(' .. (if directories[cap.at_most] == true then "subpath" else "literal" end) .. ' (param "' .. name .. '"))'
-    text[#text + 1] = "(deny file-write* " .. at .. ")"
-    if not cap.letters:find("x", 1, true) then
-      text[#text + 1] = "(deny process-exec " .. at .. ")"
-    end
-  end
   local terminal = options and options.terminal
   if terminal ~= nil then
     if not absolute(terminal) then return refuse("terminal needs an absolute canonical path") end
@@ -352,6 +345,25 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     text[#text + 1] = '(allow file-read-data file-write-data file-ioctl (literal (param "TTY")))'
     text[#text + 1] = '(allow file-read-data file-write-data file-ioctl (literal "/dev/tty"))'
     text[#text + 1] = '(allow file-read-data (literal "/dev"))'
+  end
+  -- A cap is a deny after every allow, which the last rule to match makes
+  -- the verdict: what a grant above gives, a cap takes back beneath it.
+  -- The terminal's rules come before it too; the relay's name no path.
+  -- A rule that names an operation wins over a wildcard (WRITES), so the
+  -- deny names each write [`allow`] gives; file-write* after it holds any
+  -- other. A hard link from a capped path or into it is refused (checked
+  -- with sandbox-exec), so no alias of a capped inode is written through.
+  for i, cap in ipairs(rules.caps(merged)) do
+    local name = "CAP_" .. tostring(i)
+    parameters[name] = cap.at_most
+    local at = '(' .. (if directories[cap.at_most] == true then "subpath" else "literal" end) .. ' (param "' .. name .. '"))'
+    text[#text + 1] = "(deny " .. WRITES .. " " .. at .. ")"
+    text[#text + 1] = "(deny file-write* " .. at .. ")"
+    -- A cap leaves no `u`: no unix socket beneath it is connected to.
+    text[#text + 1] = "(deny network-outbound " .. at .. ")"
+    if not cap.letters:find("x", 1, true) then
+      text[#text + 1] = "(deny process-exec " .. at .. ")"
+    end
   end
   if relay_port ~= nil then
     -- `localhost` is ::1 at the port as well: the start holds the port
