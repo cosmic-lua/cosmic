@@ -200,7 +200,7 @@ local function test_flatten_of_a_large_document_lists_every_leaf()
   for i = 1, 25000 do
     rows[#rows + 1] = { id = i, tags = { "a", "b" }, ["in"] = { id = -i } } -- checked: literal_shape
   end
-  local leaves = assert(json_query.flatten({ rows = Json.array(rows) })) -- checked: not_assignable
+  local leaves = assert(json_query.flatten({ rows = Json.array(rows) }))
   assert(#leaves == 100000, #leaves)
   assert(json_query.flat_line(Array.at(leaves, 1).steps, 1) == "$.rows[0].id = 1" and
       json_query.flat_line(Array.at(leaves, 4).steps, 1) == "$.rows[0].tags[1] = 1")

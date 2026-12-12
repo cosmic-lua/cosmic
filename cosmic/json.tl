@@ -839,17 +839,12 @@ function Json.line_reader(text: string, opts?: Json.DecodeOptions): (Json.LineRe
   return reader
 end
 
--- TODO: give [`Json.array`] a type parameter (`{T}` in, `{T}` out), so that an array of records or of decoded values is marked
--- under its own type, once a call that passes nothing can take the parameter from the type its result is expected to have
--- ([`Json.array()`] as an argument or in a literal is `cannot_infer` as a generic): the new checker reads `{Json.Value}` today
--- (`build.new_declarations`), so the arrays of `any` and of records given to it are held by markers.
-
 --- Marks `t` as a JSON array, so it encodes as `[]` even when empty,
---- and returns it; with no argument, a new empty one. Raises when `t`
---- already has a metatable of its own.
-function Json.array(t?: {Json.Value}): {Json.Value}
+--- and returns it, typed as it was given (an array of records stays one); with no argument, a new empty one of the type
+--- the call is expected to answer. Raises when `t` already has a metatable of its own.
+function Json.array<T>(t?: {T}): {T}
   if t == nil then
-    return raw.array() -- checked: any_use
+    return raw.array()
   end
   return raw.array(t)
 end

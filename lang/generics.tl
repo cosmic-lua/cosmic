@@ -528,8 +528,26 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
   -- Matched in a solver of its own, so that nothing it finds conflicts with what the arguments said.
   local aside = Generics.new(s.store, s.fn, s.hooks)
   local target = expected
-  if (target.tag == "union") and not ((pattern.tag == "union")) then
-    target = s.store:non_nil(target)
+  if not ((pattern.tag == "union")) then
+    if (target.tag == "union") then
+      target = s.store:non_nil(target)
+    end
+    -- Of a union, the one member of the pattern's kind is what an array or a map pattern is matched to: a generic
+    -- `array<T>(): {T}` called where `string | {V}` is wanted answers `{V}`.
+    local open = Types.unfold(target)
+    if (open.tag == "union") and (pattern.tag == "array" or pattern.tag == "map") then
+      local only: Type? = nil
+      local count = 0
+      for _, member in ipairs(Types.parts(open)) do
+        local m = Types.unfold(member)
+        if m.tag == pattern.tag then
+          only, count = m, count + 1
+        end
+      end
+      if only ~= nil and count == 1 then
+        target = only
+      end
+    end
   end
   visit(aside, pattern, target, "from", 0)
   for index in pairs(aside.invalid_at) do

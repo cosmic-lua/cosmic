@@ -292,7 +292,8 @@ local function filled(value: any): any
     if k is integer and k > top then top = k elseif not (k is integer) then listed = false end
   end
   local out: mut {any: any} -- declared: key_type
-  if Json.is_array(value) then out = Json.array() as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
+  local marked: {any} = Json.array()
+  if Json.is_array(value) then out = marked as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
   if listed then
     for i = 1, top do
       local v = filled(value[i]) -- checked: any_use

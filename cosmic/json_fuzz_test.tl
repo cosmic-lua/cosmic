@@ -154,7 +154,8 @@ local function finite(value: any): any
   end
   if not (value is {any: any}) then return value end -- declared: key_type
   local out: mut {any: any} -- declared: key_type
-  if Json.is_array(value) then out = Json.array() as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
+  local marked: {any} = Json.array()
+  if Json.is_array(value) then out = marked as {any: any} else out = {} end -- declared: key_type -- checked: cast_refused
   for k, v in pairs(value) do -- checked: any_use
     out[k] = finite(v)
   end

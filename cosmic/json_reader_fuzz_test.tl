@@ -177,7 +177,8 @@ local function token_values(text: string, size: integer, opts: Json.ReaderOption
     end
     if t.kind == "object" or t.kind == "array" then
       local container: {any: any} -- declared: key_type
-      if t.kind == "array" then container = Json.array() as {any: any} else container = {} end -- declared: key_type -- checked: cast_refused
+      local marked: {any} = Json.array()
+      if t.kind == "array" then container = marked as {any: any} else container = {} end -- declared: key_type -- checked: cast_refused
       place(container)
       stack[#stack + 1] = container
     elseif t.kind == "end_object" or t.kind == "end_array" then
