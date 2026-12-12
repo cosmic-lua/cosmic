@@ -486,13 +486,18 @@ end
 --- 2 KiB, past the limit and within what a pipe holds, goes into the
 --- pipe before the background writer starts, so it is there when the
 --- child exits however late that writer runs, and the writer cannot
---- fill the pipe ahead of it and leave the child blocked.
-local function test_a_wait_holds_a_streamed_output_to_its_limit()
+--- fill the pipe ahead of it and leave the child blocked. The child
+--- names the writer in a file, so the test ends it at its end.
+local function test_a_wait_holds_a_streamed_output_to_its_limit(tmp: string)
+  local named = tmp .. "/writer"
   local h = assert(Child.start(lua(AGAIN .. FS .. 'assert(Fs.put(1, string.rep("\\0", 2048))) ' ..
-      "again('" .. FS .. 'local _, _ = Fs.put(1, string.rep("\\\\0", 4000000))' .. "', " ..
-      '{ timeout_ns = -1, process_group = false }) require("cosmic.sys").exit(0)', nil,
+      "local writer = again('" .. FS .. 'local _, _ = Fs.put(1, string.rep("\\\\0", 4000000))' .. "', " ..
+      '{ timeout_ns = -1, process_group = false }) assert(Fs.write((...)!, tostring(writer.pid))) ' ..
+      'require("cosmic.sys").exit(0)', { named },
     { timeout_ns = Child.FOREVER, stdout = "stream", capture_limit = 1024, process_group = false })))
   assert(assert(h:wait(Clock.seconds(5))).ok)
+  local said = assert(Fs.read(named))
+  local writer = assert(math.tointeger(tonumber(said)), said)
   local _, _ = Clock.sleep(Clock.ms(100))
   assert(assert(h:try_wait()).finished)
   local queued = 0
@@ -506,6 +511,17 @@ local function test_a_wait_holds_a_streamed_output_to_its_limit()
   -- The reader reads what was queued, then ends with the pipe closed.
   local rest = read_all(assert(h.stdout_stream))
   assert(#rest <= 1024)
+  -- The writer outside the group would end by its write's EPIPE in its own time, which a loaded host can put
+  -- past this test's end: it is ended here, and waited for until it is gone.
+  local _, _ = sys.kill(writer, sys.SIGKILL)
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  -- A zombie still answers kill(pid, 0) until whoever adopted it reaps it: the namespace's init in a sandboxed
+  -- worker, or this process where it adopts orphans. No assert after: where an unsandboxed runner reaps it late,
+  -- that is no failure of this test.
+  while sys.kill(writer, 0) and Clock.monotonic_ns() < deadline do
+    local _ = Child.end_strays()
+    local _, _ = Clock.sleep(Clock.ms(5))
+  end
 end
 
 local function test_a_streamed_read_of_nothing_is_refused()
