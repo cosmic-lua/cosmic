@@ -10,8 +10,10 @@ local BASE <const> = [[(version 1)
 (allow file-read-metadata)
 (allow file-read-data (literal (param "ROOT")))
 (allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.proc"))
 (allow signal (target self))
-(allow process-info-pidinfo (target self))
+(deny process-info*)
+(allow process-info* (target self))
 ]]
 
 local function compile(policy: Sandbox.Policy, paths?: {string:Seatbelt.Path}): Seatbelt.Profile

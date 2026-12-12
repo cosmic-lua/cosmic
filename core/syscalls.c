@@ -213,8 +213,8 @@ COSMIC_SYSCALL(getenv, 1) {
  * names `name`. Linux's /proc/<pid>/environ and macOS's KERN_PROCARGS2
  * read the environment a process started with from its memory, which
  * unsetenv and setenv leave as it was: a secret unset or replaced is
- * read there until its bytes are written over (D077: a Seatbelt-held
- * program reads any same-user process's KERN_PROCARGS2). */
+ * read there until its bytes are written over (D077: any same-user
+ * program that no sandbox holds reads KERN_PROCARGS2). */
 static void scrub_env (const char *name, size_t length) {
   for (char **at = COSMIC_ENVIRON; at != NULL && *at != NULL; at++) {
     if (strncmp(*at, name, length) == 0 && (*at)[length] == '=') {

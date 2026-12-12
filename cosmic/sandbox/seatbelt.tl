@@ -283,21 +283,30 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   --   file-read-data of the root alone: dyld reads "/" itself as a
   --     directory as it starts, and an abort follows a refusal. It lists
   --     the root's entries, and nothing below it.
-  --   sysctl-read: the kernel's facts (hw.*, kern.osversion, ...) libSystem
-  --     reads as it starts. Whatever the rule, a held program can still
-  --     read kern.procargs2: the arguments and environment of every process
-  --     of the same user, tokens and keys among them. No Seatbelt operation
-  --     reaches that read: on a macOS 15 runner (2026-12-08) a sysctl() of
-  --     KERN_PROCARGS2 and KERN_PROCARGS by number read another process's
-  --     arguments under a deny of sysctl*, of sysctl-read by name and by
-  --     prefix (kern.), of process-info* and of mach-task* alike (ps reads
-  --     kern.argmax first, which a deny of sysctl-read refuses it, so ps
-  --     alone looks held). So a secret goes to a program by a descriptor or
-  --     a file, never in argv or the environment.
+  --   sysctl-read, but none whose name starts with kern.proc: the
+  --     kernel's facts (hw.*, kern.osversion, ...) libSystem reads as it
+  --     starts. kern.proc* holds kern.procargs2 (the arguments and
+  --     environment of a process), kern.proc.pid and kern.proc.all (every
+  --     process and its command). On macOS 15 and 26 runners (2026-12-12)
+  --     the deny by prefix refused, by number, kern.procargs2 and
+  --     kern.proc.pid of any other process and kern.proc.all, and left a
+  --     program its own two by pid. A deny of sysctl* or of process-info*
+  --     did not reach them, and a deny of sysctl-read alone refused only
+  --     kern.proc.all. An earlier probe (2026-12-08) found a deny by the
+  --     prefix "kern." did not refuse kern.procargs2: the behavior test in
+  --     cosmic/sandbox_restrict_seatbelt_test.tl holds this one.
+  --   process-info*: denied but for the process itself. `(deny default)`
+  --     does not refuse process-info, and a deny with `(target others)`
+  --     does not reach a process of the same group (Seatbelt's `pgrp`):
+  --     without the deny a held program lists every pid
+  --     (proc_listallpids) and reads each same-user process's executable
+  --     path, working directory and task info (proc_pidpath,
+  --     proc_pidinfo). listpids names no target, so a held program lists
+  --     no process, its own children included (`children` fails).
   local text: mut {string} = { "(version 1)", "(deny default)",
     "(allow file-read-metadata)", '(allow file-read-data (literal (param "ROOT")))',
-    "(allow sysctl-read)",
-    "(allow signal (target self))", "(allow process-info-pidinfo (target self))" }
+    "(allow sysctl-read)", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))',
+    "(allow signal (target self))", "(deny process-info*)", "(allow process-info* (target self))" }
   for _, promise in ipairs(rules.calls(merged)) do
     if promise == "fork" then text[#text + 1] = "(allow process-fork)" end
     if promise == "jit" then text[#text + 1] = "(allow dynamic-code-generation)" end

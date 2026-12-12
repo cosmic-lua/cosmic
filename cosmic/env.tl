@@ -149,8 +149,8 @@ end
 
 --- Moves the value of the variable `name` of this process out of the
 --- memory it started with, where Linux's /proc/<pid>/environ and macOS's
---- KERN_PROCARGS2 show it to another process (a Seatbelt-held program
---- reads that of any process of its user): it is set again to the same
+--- KERN_PROCARGS2 show it to another process (any process of its user
+--- that no sandbox holds): it is set again to the same
 --- value ([`Env.set`]), whose old bytes are written over. [`Env.get`] and
 --- a child handed the environment still see it. True where it was set,
 --- false where not. One set before, by [`Env.set`] or C, is gone from

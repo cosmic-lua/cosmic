@@ -325,6 +325,36 @@ if other ~= nil then say("other", other.ok, other.stdout, other.stderr) else say
       not assert(said.lines["other"]):find("other-bytes", 1, true), said.raw)
 end
 
+--- A restricted process cannot list, or read the command line of, any
+--- process but its own: a copy of ps (a setuid one does not run under a
+--- profile) reads its own line through kern.proc and finds nothing for
+--- the test's pid, which it read before, or for the list of all.
+local function test_other_processes_are_hidden_from_a_restricted_process(tmp: string)
+  SeatbeltFixture.macos_only("a process")
+  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  local said = in_child(string.format([[
+local function ps(argv: {string}): string
+  local got, why = Child.run(argv, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
+  if got == nil then return "failed " .. tostring(why) end
+  return tostring(got.code) .. " " .. ((got.stdout or ""):gsub("%%s+", " "))
+end
+say("before", ps({ %q, "-p", %q, "-o", "pid=" }))
+do local ok, trouble = Sandbox.restrict({
+  grants = { { profile = "system" }, { profile = "programs" }, { path = %q, letters = "rx" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
+say("other", ps({ %q, "-p", %q, "-o", "pid=,command=" }))
+say("all", ps({ %q, "-A", "-o", "pid=" }))
+say("own", ps({ "/bin/sh", "-c", "exec " .. %q .. " -p $$ -o comm=" }))
+]], tmp .. "/ps", tostring(Proc.pid()), tmp, tmp .. "/ps", tostring(Proc.pid()), tmp .. "/ps", tmp .. "/ps"))
+  local pid = tostring(Proc.pid())
+  assert(said.lines["before"] == "0  " .. pid .. " " or said.lines["before"] == "0 " .. pid .. " ", said.raw)
+  assert(said.lines["restrict"] == "true ", said.raw)
+  local other, all, own = assert(said.lines["other"]), assert(said.lines["all"]), assert(said.lines["own"])
+  -- ps finds no process it may read, and prints nothing; it ends 0.
+  assert(other:find("^%d+ $") ~= nil, said.raw)
+  assert(all:find("^%d+ $") ~= nil, said.raw)
+  assert(own:find("^0 .*ps $") ~= nil, said.raw)
+end
+
 --- A policy with no limits is given a child's defaults: 1024 open files and
 --- no core dump, each only ever lowered.
 local function test_a_child_s_default_limits_hold_the_process()

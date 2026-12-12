@@ -142,8 +142,8 @@ function Auth.from(env: function(string): string?, base: string, send?: Auth.Sen
 end
 
 --- Moves each of [`Auth.SECRETS`] that is set out of the memory this
---- process started with ([`Env.hide`]): on macOS a Seatbelt-held program
---- reads that memory of any process of its user (KERN_PROCARGS2). The
+--- process started with ([`Env.hide`]): on macOS any process of its user
+--- that no sandbox holds reads that memory (KERN_PROCARGS2). The
 --- agent and the children it hands them to still read them; a tool's
 --- policy hands none.
 function Auth.hide_secrets()
