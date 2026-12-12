@@ -4,7 +4,8 @@
 --- test instruments". The exceptions are the raw calls a sandbox's own
 --- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
 --- abstract socket calls ([`abstract_listen`], [`abstract_connect`]),
---- [`vector_kernel`], [`with_thread`] and [`entropy_source`], which are
+--- [`vector_kernel`], [`with_thread`], [`start_memory`] and
+--- [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
 --- "sanitized" for the checked one.
 --- @kind binding
@@ -110,6 +111,14 @@ local record testing
   --- Real in every core, for a test of what a second thread refuses
   --- (`fork`).
   with_thread: function<T>(f: function(): T): T
+
+  --- The bytes another process of the user reads of this one's start,
+  --- real in every core: Linux's /proc/self/environ, or macOS's
+  --- KERN_PROCARGS2 of its own pid (its arguments, then its
+  --- environment). For a test that a secret moved off that memory
+  --- (Env.hide, cosmic/env.tl) is no longer there. Nil, why and the
+  --- errno where it cannot be read.
+  start_memory: function(): string?, string, integer
 
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is
