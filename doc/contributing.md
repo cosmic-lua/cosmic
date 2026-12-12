@@ -74,7 +74,7 @@ conflict with the parent's squash.
   checkout of the host has checked the tree's files with the same
   checking code, and about 3 where one has: what a check found of a file
   is kept by the file's content, and the checkouts whose `cosmic fix`
-  is the same bytecode on the same core share it
+  is the same bytecode on a core of the same declarations (on CI, the same core) share it
   ([`build/check_memo.tl`]). it says which of its checks it is on.
 - a change under `.github/`: `bin/cosmic test build/workflows_test.tl`.
 - a change to the artifact format, the launcher or `cosmic build`:

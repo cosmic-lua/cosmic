@@ -8,7 +8,8 @@
 --- dialect and the SHA-256 of the file's bytes, so a changed file, a changed
 --- check and another dialect each miss. The salt is the SHA-256 of the
 --- code that made the result ([`salt`]): the bytecode of the modules it names
---- and of every module they load, and the core whose bindings they call, so no
+--- and of every module they load, and the core whose bindings they call (on CI
+--- by its bytes, elsewhere by its declarations: [`check_memo.core_name`]), so no
 --- edit to that code leaves a row.
 ---
 --- A memo is an optimization and never required: a read or write that fails
@@ -24,7 +25,8 @@
 --- sibling has. A shared row is held under more than its key: also under the
 --- code that checks ([`check_memo.code_of`]), the bytecode of every module in
 --- the import closure of [`build.fix`] and the core, taken from the running
---- tool and not from the lists the salts are written from. So a row stands
+--- tool and not from the lists the salts are written from (the core as
+--- [`check_memo.core_name`] names it). So a row stands
 --- only in a checkout whose checking code is the same, whatever a salt leaves
 --- out. A kind whose key names the checkout (`unshared`) is not shared. A run
 --- shares once it is told the code ([`check_memo.share`], which
@@ -73,7 +75,8 @@ local record check_memo
   --- the cache directory's `build`; nil where `COSMIC_BUILD_CACHE` is `0` or there is no cache directory.
   shared_path: function(environment?: {string:string}): string?
   --- The code that checks, as a shared row is held under it: a digest of the bytecode of every module in the import
-  --- closure of [`build.fix`], by the `imports` rows of the tool read through `reads`, and of its core. The bytecode
+  --- closure of [`build.fix`], by the `imports` rows of the tool read through `reads`, and of its core as `reads.core`
+  --- names it ([`check_memo.core_name`]). The bytecode
   --- and not the source: a tool another compiler wrote from the same source is other code. Nil and why where the tool
   --- cannot say: a module it holds with no bytecode to read, or a query that failed.
   code_of: function(reads: Reads): string?, string
@@ -107,8 +110,8 @@ local record check_memo
   --- lang/check/ is) goes in by the bytecode of it and of every module it loads, however far, as the running tool
   --- holds them; any other file (a declaration, a C header, a module the tool does not hold) by its bytes under
   --- `root`, where one that cannot be read counts as empty. Where the tool cannot name the code, the salt is one no
-  --- other is, so no row is taken. Every salt holds the running core too (its exact bytes), whose bindings the code
-  --- calls. `reads` reads another tool, for a test ([`check_memo.Reads`]).
+  --- other is, so no row is taken. Every salt holds the running core too, whose bindings the code calls, as
+  --- [`check_memo.core_name`] names it. `reads` reads another tool, for a test ([`check_memo.Reads`]).
   salt: function(root: string, files: {string}, version: string, reads?: Reads): string
   --- The SHA-256 of the sources of `modules` and of every module they require, however far, as the projection `db`
   --- holds them (its `imports` and each module's `source_hash`), and of `version`: the code that makes a result, by
@@ -120,6 +123,15 @@ local record check_memo
   --- if the file is free, and drops them otherwise. For a narrowed `cosmic fix <paths>`, which may run beside a whole
   --- run whose transaction holds the file's write lock for minutes: it neither waits on that run nor makes it wait.
   buffer_writes: function(on: boolean)
+  --- How a salt names the running core, `digest` being its exact bytes' digest; nil where that is nil (the tool
+  --- cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or with `COSMIC_CORE_SALT` set to `bytes`, by those bytes:
+  --- what lands is checked against the exact core. Elsewhere by its declarations: the text of the globals' (lang/prelude.d.tl
+  --- and lang/stdlib.d.tl, as the tool carries them) here, and a binding module's as each salt's closure holds it
+  --- (`declared`), or by its bytes where the tool carries no such text. So a rebuild of the core that changes no
+  --- declaration keeps every row: a change to what a binding
+  --- does, behind the same declaration, is seen by CI and not by a local run. `environment` is read for the variables
+  --- (the process's by default).
+  core_name: function(digest: function(): string?, environment?: {string: string}): string?
   --- `rows` (lists of fields) as one text, and the rows back.
   encode: function(rows: {{string}}): string
   decode: function(text: string): {{string}}
@@ -498,6 +510,37 @@ end
 local TOOL <const>: check_memo.Reads = { requires = Store.requires, bytecode = Store.bytecode, holds = Store.holds,
   source = Store.source, core = "" }
 
+--- What [`check_memo.core_name`] names a core by where its bytes are not: the globals' declarations as the tool
+--- carries them, read once.
+local declared_read = false
+local declared_name: string? = nil
+local function declared(): string?
+  if not declared_read then
+    declared_read = true
+    local prelude, _ = Store.source("lang.prelude")
+    local stdlib, _ = Store.source("lang.stdlib")
+    if prelude ~= nil and stdlib ~= nil then
+      declared_name = "declared " .. Hash.hex_sha256(Hash.hex_sha256(prelude) .. "\0" .. Hash.hex_sha256(stdlib))
+    end
+  end
+  return declared_name
+end
+
+function check_memo.core_name(digest: function(): string?, environment?: {string: string}): string?
+  local function get(name: Env.Name): string?
+    if environment ~= nil then return environment[name] end
+    return Env.read(name)
+  end
+  -- Read where it is not used too, so a tool that cannot be read names no core here either.
+  local bytes = digest()
+  if bytes == nil then return nil end
+  if get("GITHUB_ACTIONS") == "true" or get("COSMIC_CORE_SALT") == "bytes" then
+    return bytes
+  end
+  -- A tool that carries no declarations of the globals (a test's closure store) names its core by its bytes.
+  return declared() or bytes
+end
+
 --- The digest of the running core's exact bytes, which its bindings are, read once; nil where the tool cannot say.
 local core_read = false
 local core_digest: string? = nil
@@ -551,8 +594,9 @@ function check_memo.salt(root: string, files: {string}, version: string, reads?:
     end
     parts[#parts + 1] = "code " .. joined .. " " .. digest
   end
-  -- Every check's code calls the core's bindings, so the core names the code as the bytecode does.
-  local core = if reads ~= nil then reads.core else tool_core() end
+  -- Every check's code calls the core's bindings, so the core names the code as the bytecode does
+  -- ([`check_memo.core_name`]).
+  local core = if reads ~= nil then reads.core else check_memo.core_name(tool_core) end
   if core == nil then
     unnamed = unnamed + 1
     core = "unnamed " .. tostring(Clock.now_ns()) .. " " .. tostring(unnamed)

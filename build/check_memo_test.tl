@@ -43,6 +43,30 @@ local function test_plain_rows_beside_escaped_ones_and_empty_fields_come_back_as
   end
 end
 
+--- On CI, or with `COSMIC_CORE_SALT=bytes`, a salt names the core by its bytes; elsewhere by its declarations, so a
+--- core rebuilt with the same declarations keeps the rows. A core whose bytes cannot be read is named nowhere.
+local function test_the_core_is_named_by_its_bytes_on_ci_and_by_its_declarations_elsewhere()
+  local function digest(): string?
+    return "abc"
+  end
+  local function other(): string?
+    return "def"
+  end
+  -- A tool that carries no declarations of the globals (this worker's closure store may not) names it by its bytes.
+  local here = check_memo.core_name(digest, {})
+  if here ~= "abc" then
+    assert(here ~= nil and here:sub(1, 9) == "declared ", tostring(here))
+    assert(check_memo.core_name(other, {}) == here, "another core of the same declarations")
+  end
+  assert(check_memo.core_name(digest, { GITHUB_ACTIONS = "false", COSMIC_CORE_SALT = "declarations" }) == here)
+  assert(check_memo.core_name(digest, { GITHUB_ACTIONS = "true" }) == "abc")
+  assert(check_memo.core_name(other, { GITHUB_ACTIONS = "true" }) == "def")
+  assert(check_memo.core_name(digest, { COSMIC_CORE_SALT = "bytes" }) == "abc")
+  local function none(): string? return nil end
+  assert(check_memo.core_name(none, { GITHUB_ACTIONS = "true" }) == nil)
+  assert(check_memo.core_name(none, {}) == nil)
+end
+
 local function test_a_key_moves_with_the_salt_the_dialect_and_the_bytes()
   local base = check_memo.key("salt", "tl", "bytes")
   assert(base == check_memo.key("salt", "tl", "bytes"))
