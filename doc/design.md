@@ -1694,7 +1694,13 @@ more takes the Linux extension below, or a container.
 Linux extensions may only deny what the core allows, never allow what
 the core denies. they are a loopback-only network namespace, seccomp
 syscall lists, a private mount namespace, and abstract socket
-scoping. intended: macOS reports them `skipped` by name. intended:
+scoping. the scope holds a connect or send to an abstract name, not a
+bind: a held program with no network namespace of its own may bind a
+socket pair to a free name, which takes it from a host service that
+binds it later, and learns which names are taken (core/promises.c). a
+`nest` start has no Landlock domain, so no scope: its own network
+namespace (`offline`) is what keeps it from the host's names.
+intended: macOS reports them `skipped` by name. intended:
 every section reports `full`, `degraded`, or `skipped` from a
 conformance cell that ran, never from an ABI number. a Landlock ABI
 below 3 cannot restrict truncate. gVisor has no Landlock at all. a
