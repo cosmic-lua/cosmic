@@ -2967,7 +2967,8 @@ static int json_format (lua_State *L) {
 }
 
 /* array(t?): marks `t` (a new table when absent) as a JSON array and
- * returns it. Raises when `t` already has another metatable. */
+ * returns it; one that carries either array mark keeps its own. Raises
+ * when `t` already has another metatable. */
 static int json_array (lua_State *L) {
   if (lua_isnoneornil(L, 1)) {
     lua_settop(L, 0);
@@ -2976,13 +2977,10 @@ static int json_array (lua_State *L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_settop(L, 1);
   }
-  if (lua_getmetatable(L, 1)) {
-    luaL_getmetatable(L, ARRAY_TYPE);
-    luaL_argcheck(L, lua_rawequal(L, -1, -2), 1,
-                  "the table already has another metatable");
-    lua_settop(L, 1);
-    return 1;
-  }
+  /* A table that carries either array mark keeps it. */
+  if (array_mark(L, 1) != 0) return 1;
+  luaL_argcheck(L, !lua_getmetatable(L, 1), 1,
+                "the table already has another metatable");
   luaL_setmetatable(L, ARRAY_TYPE);
   return 1;
 }
@@ -3215,6 +3213,13 @@ static int json_is_array (lua_State *L) {
   return 1;
 }
 
+/* holey(v): whether `v` is a table carrying the mark of an array that
+ * may have holes, which `with_holes` sets. */
+static int json_holey (lua_State *L) {
+  lua_pushboolean(L, lua_type(L, 1) == LUA_TTABLE && array_mark(L, 1) == 2);
+  return 1;
+}
+
 static int null_tostring (lua_State *L) {
   lua_pushliteral(L, "null");
   return 1;
@@ -3225,6 +3230,7 @@ static const luaL_Reg module[] = {
   {"encode", json_encode},
   {"check", json_check},       {"format", json_format},
   {"array", json_array},       {"is_array", json_is_array},
+  {"holey", json_holey},
   {"with_holes", json_with_holes}, {"classify", json_classify},
   {NULL, NULL},
 };
