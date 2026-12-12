@@ -125,8 +125,9 @@ local record SourceParse
   --- `source` lexed and parsed, from `written` in place of its text when given, and lowered where a lowering is set
   --- ([`SourceParse.lowering`]): the text and the tree are then the lowered ones, the places replaced are its
   --- `splices`, and a template the lowering refused is a syntax error at its literal. `takes` says which functions of
-  --- the modules it requires take a template; where it is not given, none does.
-  read: function(source: Source, written?: string, takes?: Takes): Read
+  --- the modules it requires take a template; where it is not given, none does. `found` is given the module's own
+  --- takers before it is lowered, so that a module it requires that requires it back (a cycle) finds them.
+  read: function(source: Source, written?: string, takes?: Takes, found?: function(takers: {string: string})): Read
 
   --- What lowers a module before it is checked, which [`build.pipeline`] sets to [`build.template_lower`]'s: a build
   --- from the seed has none, and its code calls no [`Template.text`].
@@ -265,7 +266,8 @@ end
 
 local none: {string: string} = {}
 
-function SourceParse.read(source: SourceParse.Source, written?: string, takes?: SourceParse.Takes): SourceParse.Read
+function SourceParse.read(source: SourceParse.Source, written?: string, takes?: SourceParse.Takes,
+                          found?: function(takers: {string: string})): SourceParse.Read
   local text = written or source.text
   local parsed = Parser.parse(Lexer.lex(text, source.filename), source.filename, source.dialect)
   local lower = hooks.lower
@@ -273,6 +275,9 @@ function SourceParse.read(source: SourceParse.Source, written?: string, takes?: 
     return { source = source, text = text, chunk = parsed.chunk, errors = parsed.errors, splices = {}, takers = none }
   end
   local takers = lower.takers(source.module, parsed.chunk)
+  if found ~= nil then
+    found(takers)
+  end
   if source.dialect ~= "tl" then
     return { source = source, text = text, chunk = parsed.chunk, errors = parsed.errors, splices = {}, takers = takers }
   end
