@@ -8,7 +8,7 @@ local function tail(condition: any, message?: any): any...
 end
 
 local function position_of(f: function(): any...): any
-  local ok, message = pcall(f) -- checked: overload_none
+  local ok, message = pcall(f)
   assert(not ok)
   return message
 end
@@ -20,7 +20,7 @@ local function test_it_counts_each_call_through_a_tail_call_a_helper_and_a_captu
   assert(true)
   capture(true)
   tail(true)
-  pcall(tail, false, "x") -- checked: overload_none
+  local _, _ = pcall(tail, false, "x")
   assert(Assertions.count() == before + 4, "counted " .. tostring(Assertions.count()))
 end
 
@@ -103,19 +103,31 @@ local record Packed is {any}
   n: integer
 end
 
+--- `call` run protected with `...`: what `pcall` answers, packed with its count.
+local function protected(call: function(...: any): any..., ...: any): table.PackTable<any>
+  local results: table.PackTable<any>? = nil
+  local ran, raised = pcall(function(...: any)
+    results = table.pack(true, call(...))
+  end, ...)
+  if ran then
+    return results!
+  end
+  return table.pack(false, raised)
+end
+
 --- What `f` does with `...`, called from this one line so that a position
 --- in a failure's message is the same whichever `assert` it is.
-local function outcome(f: function(...: any): any..., ...: any): Packed
-  return table.pack(pcall(function(...: any): any... return f(...) end, ...)) as Packed -- checked: cast_refused, overload_none
+local function outcome(f: function(...: any): any..., ...: any): table.PackTable<any>
+  return protected(function(...: any): any... return f(...) end, ...)
 end
 
 --- The same, with the `assert` called in tail position.
-local function tail_outcome(f: function(...: any): any..., ...: any): Packed
+local function tail_outcome(f: function(...: any): any..., ...: any): table.PackTable<any>
   local function call(...: any): any... return f(...) end
-  return table.pack(pcall(call, ...)) as Packed -- checked: cast_refused, overload_none
+  return protected(call, ...)
 end
 
-local function same(a: Packed, b: Packed, case: string)
+local function same(a: table.PackTable<any>, b: table.PackTable<any>, case: string)
   local an, bn = a.n, b.n
   assert(an == bn, case .. ": " .. tostring(an) .. " results against " .. tostring(bn))
   for i = 1, an do

@@ -645,15 +645,16 @@ local record Ast
   enum Rets_kind
     "Rets"
   end
-  --- Two or more `lists` are a union of value lists. `variadic` marks a
-  --- trailing `T...` on the one list.
+  --- Two or more `lists` are a union of value lists. `variadic[i]` marks a
+  --- trailing `T...` on `lists[i]`, so each list of a union has its own:
+  --- `(true, T...) | (false, string)`.
   record Rets is Base
     kind: Rets_kind
     first: integer
     mut last: integer
     mut id: integer
     lists: {{RType}}
-    variadic: boolean
+    variadic: {boolean}
   end
   enum Param_kind
     "Param"
@@ -1074,7 +1075,7 @@ local SPEC <const>: {string: string} = {
   MethodCall = "object name args*", Unary = "op operand", Binary = "op left right",
   IsTest = "value type", Cast = "value type", IfExp = "arms* else_value",
   ExpArm = "cond value",
-  Fn = "params* rets body", Rets = "lists** variadic",
+  Fn = "params* rets body", Rets = "lists** variadic*",
   Param = "name optional type variadic", Binding = "name attr",
   TypeName = "path* args*", TypeBool = "value", TypeString = "value", TypeNil = "", TypeError = "",
   TypeArray = "element", TypeMap = "key value", TypeRecord = "fields*", TypeUnion = "members*",

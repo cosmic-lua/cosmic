@@ -47,7 +47,7 @@ end
 --- `load` the way any Lua a program is handed would be.
 local function raised(code: string): string
   local chunk = assert(load(code, "=plain.lua", "t", Globals.table()))
-  local ok, trouble = pcall(chunk) -- checked: overload_none
+  local ok, trouble = pcall(chunk)
   assert(not ok, "expected " .. code .. " to raise")
   return tostring(trouble)
 end

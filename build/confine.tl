@@ -1274,7 +1274,7 @@ end
 function confine.call(fn: function(...: any): (any...), argument?: any, own?: {string},
                       sandboxed?: boolean): confine.Ran
   local leave, heard = enter(own, sandboxed)
-  local ok, produced: boolean, any = pcall(fn, argument) -- checked: overload_none -- untyped: call
+  local ok, produced: boolean, any = pcall(fn, argument)
   local refused = leave()
   if refused ~= nil then
     produced = ok and refused or refused .. "; and then: " .. tostring(produced) -- checked: and_ternary

@@ -162,7 +162,23 @@ local function test_a_refused_protected_call_names_the_limits_of_the_overloads()
   assert(#r.errors == 1 and r.errors[1].code == "overload_none", Programs.codes(r))
   local refusal = assert(r.errors[1], "the refusal of the call")
   assert(refusal.fix:find("`pcall` passes on at most 6 values", 1, true) ~= nil, refusal.fix)
-  assert(refusal.fix:find("answers at most 3 values and none that answers `T...`", 1, true) ~= nil, refusal.fix)
+  assert(refusal.fix:find("answers at most 3 values or any number of one type (`T...`)", 1, true) ~= nil, refusal.fix)
+end
+
+--- Each list of a union of value lists has its own tail: the one without may not answer more, and one later in the
+--- union keeps its own.
+local function test_each_list_of_a_union_has_its_own_tail()
+  refused("local function f(): (true, integer...) | (false, string)\n  return false, \"e\", \"extra\"\nend\n" ..
+      "local done, why = f()\nprint(done, why)\n", "return_arity")
+  stands("local function f(): (false, string) | (true, integer...)\n  return true, 1, 2, 3\nend\n" ..
+      "local won, a, b, c = f()\nprint(won, a, b, c)\n", "true\t1\t2\t3")
+end
+
+local function test_a_protected_call_takes_a_function_that_answers_any_number_of_one_type()
+  stands("local function many(n: integer): integer...\n  return n, n + 1\nend\n" ..
+      "local okay, a, b = pcall(many, 1)\nprint(okay, a, b)\n", "true\t1\t2")
+  stands("local function many(): string...\n  return \"x\", \"y\"\nend\n" ..
+      "local okay, a, b = xpcall(many, function(e: any): string return tostring(e) end)\nprint(okay, a, b)\n", "true\tx\ty")
 end
 
 --- A refused call of a builtin with many overloads names the few that take as many arguments as it gives, counts the

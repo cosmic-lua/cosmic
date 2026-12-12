@@ -492,13 +492,9 @@ do
     next: function<A>(t: {A}, index?: integer): (integer?, A?)
 
     pairs: function<K is Key, V>(t: {K:V}): (function(t: {K:V}, index?: K):(K, V), {K:V}, K)
-    -- One overload for each number of values passed on (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and returned (0 to 3): the
-    -- result is `(true, R...) | (false, any)`, and for `xpcall` `(false, H | string)`, what the message handler returns or
-    -- the string Lua gives when the handler itself raises.
-    --
-    -- TODO: accept a function that returns `T...` as an argument of `pcall` and `xpcall`, once the grammar spells a list
-    -- with a tail among alternatives (`plist`): `(true, R...) | (false, any)`
-    -- cannot be written until then, and a call that passes one is `overload_none`.
+    -- One overload for each number of values passed on (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and returned (0 to 3,
+    -- or any number of one type, `R...`): the result is `(true, R...) | (false, any)`, and for `xpcall`
+    -- `(false, H | string)`, what the message handler returns or the string Lua gives when the handler itself raises.
     pcall: function(f: (function())): (true) | (false, any)
     pcall: function<R1>(f: (function(): R1)): (true, R1) | (false, any)
     pcall: function<R1, R2>(f: (function(): (R1, R2))): (true, R1, R2) | (false, any)
@@ -527,6 +523,13 @@ do
     pcall: function<A1, A2, A3, A4, A5, A6, R1>(f: (function(A1, A2, A3, A4, A5, A6): R1), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R1) | (false, any)
     pcall: function<A1, A2, A3, A4, A5, A6, R1, R2>(f: (function(A1, A2, A3, A4, A5, A6): (R1, R2)), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R1, R2) | (false, any)
     pcall: function<A1, A2, A3, A4, A5, A6, R1, R2, R3>(f: (function(A1, A2, A3, A4, A5, A6): (R1, R2, R3)), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R1, R2, R3) | (false, any)
+    pcall: function<R>(f: (function(): R...)): (true, R...) | (false, any)
+    pcall: function<A1, R>(f: (function(A1): R...), arg1: A1): (true, R...) | (false, any)
+    pcall: function<A1, A2, R>(f: (function(A1, A2): R...), arg1: A1, arg2: A2): (true, R...) | (false, any)
+    pcall: function<A1, A2, A3, R>(f: (function(A1, A2, A3): R...), arg1: A1, arg2: A2, arg3: A3): (true, R...) | (false, any)
+    pcall: function<A1, A2, A3, A4, R>(f: (function(A1, A2, A3, A4): R...), arg1: A1, arg2: A2, arg3: A3, arg4: A4): (true, R...) | (false, any)
+    pcall: function<A1, A2, A3, A4, A5, R>(f: (function(A1, A2, A3, A4, A5): R...), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5): (true, R...) | (false, any)
+    pcall: function<A1, A2, A3, A4, A5, A6, R>(f: (function(A1, A2, A3, A4, A5, A6): R...), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R...) | (false, any)
     --- Writes its arguments to standard output, a tab between each and a newline after: each as `tostring` gives
     --- it, but a table with no `__tostring` or `__name` (a record, a list, a map, or an instance of a class with no
     --- `__tostring`, by its fields) as JSON, laid out as [`Json.encode_any`]'s `"fractured"` lays it out, where JSON
@@ -572,6 +575,10 @@ do
     xpcall: function<A1, A2, A3, R1, H>(f: (function(A1, A2, A3): R1), msgh: (function(any): H), arg1: A1, arg2: A2, arg3: A3): (true, R1) | (false, H | string)
     xpcall: function<A1, A2, A3, R1, R2, H>(f: (function(A1, A2, A3): (R1, R2)), msgh: (function(any): H), arg1: A1, arg2: A2, arg3: A3): (true, R1, R2) | (false, H | string)
     xpcall: function<A1, A2, A3, R1, R2, R3, H>(f: (function(A1, A2, A3): (R1, R2, R3)), msgh: (function(any): H), arg1: A1, arg2: A2, arg3: A3): (true, R1, R2, R3) | (false, H | string)
+    xpcall: function<R, H>(f: (function(): R...), msgh: (function(any): H)): (true, R...) | (false, H | string)
+    xpcall: function<A1, R, H>(f: (function(A1): R...), msgh: (function(any): H), arg1: A1): (true, R...) | (false, H | string)
+    xpcall: function<A1, A2, R, H>(f: (function(A1, A2): R...), msgh: (function(any): H), arg1: A1, arg2: A2): (true, R...) | (false, H | string)
+    xpcall: function<A1, A2, A3, R, H>(f: (function(A1, A2, A3): R...), msgh: (function(any): H), arg1: A1, arg2: A2, arg3: A3): (true, R...) | (false, H | string)
     _VERSION: string
   end
 
