@@ -944,9 +944,10 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       lua_rawget(L, -6);
       o->unveiled_idmap[at] = lua_toboolean(L, -1);
       if (o->unveiled_idmap[at]) o->idmapping = 1;
-      /* A descriptor this process holds on the file: the root binds what
-       * it holds, which this process may have checked, not what the path
-       * names by the time the child resolves it. */
+      /* A descriptor this process holds on the file: the root binds the
+       * file it holds, which this process may have checked, and fails
+       * the start where the path names another by the time the child
+       * binds it ([`resolve_unveiled`]). */
       lua_pushliteral(L, "fd");
       lua_rawget(L, -7);
       o->unveiled_fd[at] = -1;
@@ -1320,6 +1321,7 @@ struct spawn_root {
   char root_dir[PATH_MAX];
   char *resolved;
   char **resolved_paths;
+  struct sandbox_file_id *resolved_ids;
   char **given_names;
   char path_abs[PATH_MAX];
   char cwd_abs[PATH_MAX];
@@ -1432,6 +1434,18 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     }
     /* The real path is the one the walk reached, read from its descriptor,
      * not resolved again by name. */
+    /* And the file it reached, which the bind must show
+     * (core/sandbox_root.c's `build_root`): the walked one's, or the
+     * file a given descriptor holds. */
+    struct stat reached;
+    if (fstat(held >= 0 ? held : o->unveiled_fd[i], &reached) != 0) {
+      failure = errno;
+      if (held >= 0) close(held);
+      break;
+    }
+    r->resolved_ids[i].dev = reached.st_dev;
+    r->resolved_ids[i].ino = reached.st_ino;
+    r->resolved_ids[i].checked = held < 0 || above >= 0;
     if (held >= 0) {
       char link[32];
       snprintf(link, sizeof link, "/proc/self/fd/%d", held);
@@ -1484,7 +1498,8 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
   }
   free(at);
   struct placed_order *order = malloc((size_t)count * sizeof *order);
-  void *scratch = malloc((size_t)count * sizeof(char *));
+  void *scratch = malloc((size_t)count * (sizeof(char *) > sizeof(struct sandbox_file_id)
+                                             ? sizeof(char *) : sizeof(struct sandbox_file_id)));
   if (order == NULL || scratch == NULL) {
     free(order);
     free(scratch);
@@ -1497,6 +1512,7 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
   qsort(order, (size_t)count, sizeof *order, compare_placed);
   permute(r->resolved_paths, sizeof *r->resolved_paths, order, count, scratch);
   permute(r->given_names, sizeof *r->given_names, order, count, scratch);
+  permute(r->resolved_ids, sizeof *r->resolved_ids, order, count, scratch);
   permute(o->unveiled_at, sizeof *o->unveiled_at, order, count, scratch);
   permute(o->unveiled_writable, sizeof *o->unveiled_writable, order, count, scratch);
   permute(o->unveiled_noexec, sizeof *o->unveiled_noexec, order, count, scratch);
@@ -1567,20 +1583,19 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     if (length < 0 || (size_t)length >= sizeof r->path_abs) prepare_error = ENAMETOOLONG;
     path = r->path_abs;
   }
-  /* A bind with an `fd` is bound from that descriptor already (core/sandbox_root.c's
-   * `build_root`), which a policy's database is.
-   * TODO: bind each other path from the descriptor `grants_ruleset` (core/sandbox_rules.c) opened for
-   * its grant (a mount of /proc/self/fd/<n>), not from its path
-   * resolved again here, so a grant's one resolution makes the Landlock
-   * rule, the bind and the report, as the sandbox design has it, once
-   * `spawn` hands `build_root` (core/sandbox_root.c) the grants' descriptors and returns the
-   * resolutions it made. A link a host process swaps in between the two
-   * resolutions fails closed where no grant above gives more: the rule is
-   * on the file the grant named, so Landlock refuses what the swapped path
-   * holds. Beneath a grant that gives `w` or `c`, the bind of the swapped
-   * path lies in that grant's, whose rule then covers it: a program running
-   * under that grant at the same time could swap a link in between the two
-   * resolutions (the ruleset refuses one already there). */
+  /* Each path is resolved once here, to a name with no link on it, and
+   * the file it reached (or the file a bind's `fd` holds, which a
+   * policy's database is) is the one its bind shows: `build_root`
+   * (core/sandbox_root.c) opens that name again through no link, mounts
+   * from that descriptor, and fails the start (ESTALE) where it is
+   * another file. So a program writing beneath a grant while the root
+   * is built -- one of the same policy's -- cannot swap a link in on a
+   * path's way between this walk and its bind.
+   * TODO: `grants_ruleset` (core/sandbox_rules.c) resolves each grant
+   * again for its Landlock rule; checking its descriptor against
+   * `resolved_ids` would make the rule, the bind and the report one
+   * resolution. A swap between the two fails closed meanwhile: the rule
+   * is on another file, so Landlock refuses what the bind shows. */
   if (!prepare_error && o->unveil_count > 0) prepare_error = resolve_unveiled(o, r);
   if (!prepare_error && o->noexec_scratch) {
     for (int i = 0; i < o->unveil_count; i++) {
@@ -1795,15 +1810,15 @@ COSMIC_SYSCALL(spawn, 1) {
   if (!lua_isnoneornil(L, 11)) read_credentials(L, &o);
   /* What each unveiled path needs of the start itself. */
   size_t unveiled_room = (size_t)o.unveil_count + 1;
-  char *tail = lua_newuserdatauv(L, unveiled_room * (2 * sizeof(char *) + 3 * sizeof(int)), 0);
+  char *tail = lua_newuserdatauv(L, unveiled_room * (sizeof(struct sandbox_file_id) +
+                                                     2 * sizeof(char *) + 2 * sizeof(int)), 0);
   lua_replace(L, tail_anchor);
-  char **tail_resolved = (char **)tail;
+  struct sandbox_file_id *tail_ids = (struct sandbox_file_id *)tail;
+  memset(tail_ids, 0, unveiled_room * sizeof *tail_ids);
+  char **tail_resolved = (char **)(tail_ids + unveiled_room);
   char **tail_given = tail_resolved + unveiled_room;
   int *idmap_fds = (int *)(tail_given + unveiled_room);
   int *unveiled_unix = idmap_fds + unveiled_room;
-  /* The child's copies of the binds' descriptors, which it pins above
-   * its own (core/sandbox_root.c's `spawn_child`). */
-  int *bind_fds = unveiled_unix + unveiled_room;
   /* The Landlock ruleset `grants` make, built below, or -1. */
   int confine = -1;
   /* An idmapped bind's mount descriptors, and the index of the path whose
@@ -1942,6 +1957,7 @@ COSMIC_SYSCALL(spawn, 1) {
   }
   struct spawn_root root;
   root.resolved_paths = tail_resolved;
+  root.resolved_ids = tail_ids;
   root.given_names = tail_given;
   root.root_dir[0] = '\0';
   root.resolved = NULL;
@@ -2115,7 +2131,7 @@ COSMIC_SYSCALL(spawn, 1) {
     .unveiled_writable = o.unveiled_writable, .unveil_count = o.unveil_count,
     .unveiled_idmap = o.idmapping ? o.unveiled_idmap : NULL, .idmap_fds = o.idmapping ? idmap_fds : NULL,
     .idmap_failed = &idmap_failed,
-    .unveiled_fd = o.unveiled_fd, .bind_fds = bind_fds,
+    .resolved_ids = root.resolved_ids,
     .uid_map = uid_map, .gid_map = gid_map, .unmap_root = unmap_root,
     .dropping = o.dropping, .drop_uid = o.drop_uid, .drop_gid = o.drop_gid,
     .outer_uid_map = outer_uid_map, .outer_gid_map = outer_gid_map,

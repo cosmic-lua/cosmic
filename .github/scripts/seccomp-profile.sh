@@ -2,8 +2,9 @@
 # Writes the seccomp profile ci.yml's Linux legs run their container
 # under: Docker's own default, with just the calls spawn's sandbox
 # (core/process.h's `Sandbox`) makes allowed outright -- unshare, mount,
-# umount2, mount_setattr and pivot_root. The default allows the first
-# four only to a container holding CAP_SYS_ADMIN and pivot_root to none,
+# umount2, mount_setattr, open_tree, move_mount (a root's binds, from a
+# checked descriptor) and pivot_root. The default allows all but the last
+# only to a container holding CAP_SYS_ADMIN and pivot_root to none,
 # so a confined child's new user namespace is refused with EPERM; every
 # other rule of the default stays as it is.
 #
@@ -49,7 +50,8 @@ python3 - "$default" "$out" <<'PY'
 import json, sys
 profile = json.load(open(sys.argv[1]))
 profile["syscalls"].append({"names": ["unshare", "mount", "umount2", "mount_setattr",
-                                      "pivot_root"], "action": "SCMP_ACT_ALLOW"})
+                                      "open_tree", "move_mount", "pivot_root"],
+                            "action": "SCMP_ACT_ALLOW"})
 json.dump(profile, open(sys.argv[2], "w"))
 PY
-echo "seccomp profile: moby/profiles@$commit's default (sha256 $digest), with unshare, mount, umount2, mount_setattr and pivot_root allowed, at $out"
+echo "seccomp profile: moby/profiles@$commit's default (sha256 $digest), with unshare, mount, umount2, mount_setattr, open_tree, move_mount and pivot_root allowed, at $out"

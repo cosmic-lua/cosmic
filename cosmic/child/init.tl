@@ -2419,9 +2419,7 @@ end
 --- its start but no further than the hard one. "" where the limit
 --- leaves them room.
 local function descriptor_limit_hint(slots: {integer:integer}): string
-  -- Where a root binds the database from a descriptor the start copies
-  -- that one above too: one more counted, as for one handed.
-  local top, count = 2, 1
+  local top, count = 2, 0
   for number in pairs(slots) do
     count = count + 1
     if number > top then top = number end
