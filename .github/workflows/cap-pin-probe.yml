@@ -1,0 +1,26 @@
+name: cap-pin-probe
+on: push
+jobs:
+  probe:
+    runs-on: macos-15
+    steps:
+      - name: probe
+        run: |
+          set -x
+          D=$(mktemp -d); D=$(cd "$D" && pwd -P); cd "$D"
+          try() {
+            name=$1; profile=$2; shift 2
+            rm -rf w; mkdir -p w/ci/deeper; echo kept > w/ci/deeper/pin
+            printf '%s' "$profile" > p.sb
+            if sandbox-exec -f p.sb -D W="$D/w" /bin/sh -c "cd $D/w && $*"; then echo "$name: RAN"; else echo "$name: REFUSED"; fi
+            echo "$name: pin=$(cat w/ci/deeper/pin 2>&1) ls=$(ls w | tr '\n' ' ')"
+          }
+          BASE='(version 1)(allow default)(deny file-write* (subpath (param "W")))(allow file-read* file-write-data file-write-create file-write-unlink (subpath (param "W")))(deny file-write-data file-write-create file-write-unlink file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr file-write-setugid (literal (string-append (param "W") "/ci/deeper/pin")))'
+          PIN='(deny file-write-unlink file-write-create (literal (string-append (param "W") "/ci")))(deny file-write-unlink file-write-create (literal (string-append (param "W") "/ci/deeper")))'
+          try nopin-moveback "$BASE" 'mv ci x && echo evil > x/deeper/pin && mv x ci'
+          try nopin-plant "$BASE" 'mv ci x && mkdir -p ci/deeper && echo evil > ci/deeper/pin'
+          try pin-moveback "$BASE$PIN" 'mv ci x && echo evil > x/deeper/pin && mv x ci'
+          try pin-deeper "$BASE$PIN" 'mv ci/deeper ci/y && echo evil > ci/y/pin && mv ci/y ci/deeper'
+          try pin-rmdir-replace "$BASE$PIN" 'mkdir e && mv e ci'
+          try pin-beside "$BASE$PIN" 'mkdir o && mv o o2 && touch ci/new && mv ci/new ci/new2'
+          try pin-write-pin "$BASE$PIN" 'echo evil > ci/deeper/pin'
