@@ -1447,8 +1447,9 @@ end
 --- not there (the scope builder said so).
 local function lower_rets(ctx: Ctx, rets: Ast.Rets, positions: {string: integer}): {Types.Alt}?
   local alts: mut {Types.Alt} = {}
-  for _, list in ipairs(rets.lists) do
+  for l, list in ipairs(rets.lists) do
     local alt: Types.Alt = { items = {} }
+    local variadic = rets.variadic[l] == true
     for i, item in ipairs(list) do
       if (item.kind == "Narrows") then
         local position = positions[item.param]
@@ -1457,7 +1458,7 @@ local function lower_rets(ctx: Ctx, rets: Ast.Rets, positions: {string: integer}
           return nil
         end
         alt.narrows = { param = position, to = to, asserts = item.asserts } -- checked: field_fixed
-      elseif rets.variadic and i == #list then
+      elseif variadic and i == #list then
         alt.tail = lower_type(ctx, item) -- checked: field_fixed
       else
         local lowered = lower_type(ctx, item)

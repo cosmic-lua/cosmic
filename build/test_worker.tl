@@ -1458,7 +1458,7 @@ local function hold_requires(module_path: string, closure: {string:boolean},
       guarded_searchers[#guarded_searchers + 1] = guarded(searcher)
     end
     package.searchers = guarded_searchers
-    local ok, produced = pcall(fn, argument) -- checked: overload_none -- untyped: call
+    local ok, produced = pcall(fn, argument)
     package.searchers = held_searchers
     for name, value in pairs(set_aside) do
       package.loaded[name] = value -- checked: view_written

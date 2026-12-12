@@ -5,8 +5,9 @@
 --- `fields` lists them. A string is quoted, a number written as it is, a
 --- list is `[a b]` (a list of lists `[[a b] [c]]`) and a `true` is written as
 --- the field's name (`mut`), except in a `value`, which is `true` or `false`.
---- A field that is nil, false or an empty list is `_`, and the `_`s that end
---- a node are left out.
+--- A field that is nil, false, an empty list or a list of no `true` is `_`,
+--- a `false` in a list of flags is `_` (`[_ variadic]`), and the `_`s that
+--- end a node are left out.
 local Ast = require("lang.ast")
 
 local record Dump
@@ -20,12 +21,21 @@ end
 
 local write: function(value: any, name: string, out: {string})
 
---- Whether `field` is an empty list, which writes as `_` like a field that is not there.
+--- Whether `field` is an empty list or a list of no `true` (flags all false), which writes as `_` like a field that is
+--- not there.
 local function is_blank(field: any, name: string): boolean
   if field == nil or (field == false and name ~= "value") then
     return true
   end
-  return field is {string: any} and field.kind == nil and next(field) == nil -- checked: is_on_record, map_field
+  if not (field is {string: any}) or field.kind ~= nil then -- checked: is_on_record, map_field
+    return false
+  end
+  for _, item in pairs(field) do
+    if item ~= false or name == "value" then
+      return false
+    end
+  end
+  return true
 end
 
 local function write_list(list: any, name: string, out: mut {string}) -- checked: not_assigned
@@ -63,7 +73,11 @@ write = function(value: any, name: string, out: mut {string}) -- checked: view_a
   if value is string then
     table.insert(out, quoted(value))
   elseif value is boolean then
-    table.insert(out, name == "value" and tostring(value) or name) -- checked: and_ternary
+    if name == "value" then
+      table.insert(out, tostring(value))
+    else
+      table.insert(out, if value then name else "_" end)
+    end
   elseif value is number then
     table.insert(out, tostring(value))
   elseif value is {string: any} then -- checked: is_on_record

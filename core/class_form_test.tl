@@ -120,8 +120,13 @@ local function test_the_form_needs_a_constructor_before_the_at_and_a_class_after
   local refused = 0
   for _, source in ipairs(bad) do
     local chunk = Compiled.load(source, "=bad", {})
-    if chunk == nil or not pcall(chunk) then -- checked: overload_none
+    if chunk == nil then
       refused = refused + 1
+    else
+      local ran, _ = pcall(chunk)
+      if not ran then
+        refused = refused + 1
+      end
     end
   end
   assert(refused == #bad, "a form was taken: " .. tostring((#bad - refused)))

@@ -234,6 +234,10 @@ do
     pcall: function<A1, A2, A3>((function(A1, A2, A3)), A1, A2, A3): (true) | (false, any)
     pcall: function<A1, A2, A3, R1>((function(A1, A2, A3): R1), A1, A2, A3): (true, R1) | (false, any)
     pcall: function<A1, A2, A3, R1, R2>((function(A1, A2, A3): (R1, R2)), A1, A2, A3): (true, R1, R2) | (false, any)
+    pcall: function<R>((function(): R...)): (true, R...) | (false, any)
+    pcall: function<A1, R>((function(A1): R...), A1): (true, R...) | (false, any)
+    pcall: function<A1, A2, R>((function(A1, A2): R...), A1, A2): (true, R...) | (false, any)
+    pcall: function<A1, A2, A3, R>((function(A1, A2, A3): R...), A1, A2, A3): (true, R...) | (false, any)
     xpcall: function<H>((function()), (function(any): H)): (true) | (false, H | string)
     xpcall: function<R1, H>((function(): R1), (function(any): H)): (true, R1) | (false, H | string)
     xpcall: function<R1, R2, H>((function(): (R1, R2)), (function(any): H)): (true, R1, R2) | (false, H | string)
@@ -243,6 +247,9 @@ do
     xpcall: function<A1, A2, H>((function(A1, A2)), (function(any): H), A1, A2): (true) | (false, H | string)
     xpcall: function<A1, A2, R1, H>((function(A1, A2): R1), (function(any): H), A1, A2): (true, R1) | (false, H | string)
     xpcall: function<A1, A2, R1, R2, H>((function(A1, A2): (R1, R2)), (function(any): H), A1, A2): (true, R1, R2) | (false, H | string)
+    xpcall: function<R, H>((function(): R...), (function(any): H)): (true, R...) | (false, H | string)
+    xpcall: function<A1, R, H>((function(A1): R...), (function(any): H), A1): (true, R...) | (false, H | string)
+    xpcall: function<A1, A2, R, H>((function(A1, A2): R...), (function(any): H), A1, A2): (true, R...) | (false, H | string)
     enum Type
       "nil" "boolean" "number" "string" "table" "function" "thread" "userdata"
     end
@@ -679,7 +686,7 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
     done.fault = "the Lua does not load: " .. tostring(why) -- checked: field_fixed
     return done
   end
-  local ok, err = pcall(chunk) -- checked: overload_none -- untyped: call
+  local ok, err = pcall(chunk)
   done.ran = true -- checked: field_fixed
   if not ok then
     done.fault = tostring(err) -- checked: field_fixed
