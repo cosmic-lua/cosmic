@@ -110,6 +110,12 @@ local function walk(input: string): boolean, string
         return false, ("%s: a negative size or offset"):format(e.path)
       end
       local body, otrouble = e:open()
+      if (e.method == nil) ~= (e.method_number ~= 0 and e.method_number ~= 8 and e.method_number ~= 93) then
+        return false, ("%s: method %s for number %d"):format(e.path, tostring(e.method), e.method_number)
+      end
+      if e.method == nil and body ~= nil then
+        return false, ("%s: method %d has no name, but its body opened"):format(e.path, e.method_number)
+      end
       if body == nil then
         Fuzz.label(if tostring(otrouble):find("local file header", 1, true) then "local header refused" else
           "body refused" end)
@@ -117,7 +123,7 @@ local function walk(input: string): boolean, string
       if body ~= nil then
         local data, _ = Stream.read_all(body)
         if data ~= nil then Fuzz.label("body read") end
-        if data ~= nil and e.method == 93 then Fuzz.label("zstd body read") end
+        if data ~= nil and e.method == "zstd" then Fuzz.label("zstd body read") end
         if data ~= nil and #data ~= e.size then
           return false, ("%s: read %d bytes of a body of %d"):format(e.path, #data, e.size)
         end

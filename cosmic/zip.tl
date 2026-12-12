@@ -44,15 +44,14 @@ local record Zip
     linkpath: string
     --- The size of the body as stored, compressed.
     compressed_size: integer
-    -- TODO: EntryOptions.method is a Zip.Method name and this is zip's
-    -- number, so a reader cannot hand an entry's method back to
-    -- add_file. Return a Zip.Method here too once the enum can say
-    -- "a method this reader cannot open" (listing such an entry works
-    -- today; only opening it fails), keeping the number beside it.
-
-    --- 0 for stored, 8 for deflated, 93 for Zstandard; nothing else is
-    --- understood.
-    method: integer
+    --- How the body is stored, as the name [`Writer`]'s [`add_file`]
+    --- takes, so an entry's method can be handed back to a writer: nil
+    --- for a method this reader cannot open. Listing such an entry
+    --- works; only its `open` fails. `method_number` says which it was.
+    method?: Zip.Method
+    --- Zip's number for the method: 0 for stored, 8 for deflated, 93
+    --- for Zstandard, any other number for a method `method` leaves nil.
+    method_number: integer
     --- The CRC-32 the archive records for the uncompressed body.
     crc32: integer
     --- Where the entry's local file header starts in the file.
@@ -187,6 +186,13 @@ local FLAG_DESCRIPTOR <const> = 8
 local STREAM_ZIP64_AT <const> = 1 << 31
 --- Zip's compression method number for Zstandard.
 local ZSTD <const> = 93
+--- The [`Zip.Method`] name of each zip method number this reader opens.
+local METHOD_NAMES: {integer:Zip.Method} = { [0] = "store", [8] = "deflate", [ZSTD] = "zstd" }
+--- The zip method number of each [`Zip.Method`] name.
+local METHOD_NUMBERS: mut {string:integer} = {}
+for number, name in pairs(METHOD_NAMES) do
+  METHOD_NUMBERS[name] = number
+end
 --- The "version needed to extract" of a Zstandard entry, 6.3: the value
 --- libzip, Python's zipfile and Info-ZIP give method 93. An entry that
 --- needs both this and zip64 says the larger.
@@ -464,7 +470,7 @@ local function open_entry(pread: Pread, e: Zip.Entry): (Stream.Reader) | (nil, F
     pread = pread, pos = e.offset + skip, left = csize, held = held, failed = nil, skip = nil,
   }
   local body: Stream.Reader
-  local method = e.method
+  local method = e.method_number
   if method == 0 then
     body = raw
   elseif method == 8 then
@@ -561,7 +567,7 @@ end
 --- What [`next_record`] returns for an entry it was asked only to check.
 local CHECKED: CheckedEntry = {
   path = "", kind = "file", linkpath = "", mode = 0, size = 0, mtime = 0, compressed_size = 0,
-  method = 0, crc32 = 0, offset = 0,
+  method = "store", method_number = 0, crc32 = 0, offset = 0,
 }
 
 --- The central directory's next entry, false at its end, or nil and a
@@ -630,7 +636,8 @@ local function next_record(c: Cursor, bare?: boolean):
     kind = kind,
     size = usize,
     compressed_size = csize,
-    method = method,
+    method = METHOD_NAMES[method],
+    method_number = method,
     crc32 = crc,
     mode = mode,
     mtime = dos_to_unix(mdate_dos, mtime_dos),
@@ -913,9 +920,6 @@ local function central_header(name: string, method: integer, dos_time: integer, 
   return CDFH_SIG .. string.pack(CDFH_FIELDS, UNIX_MADE_BY, version, flags or 0, method, dos_time,
     dos_date, crc, csize, usize, #name, #extra, 0, 0, 0, ext_attrs, local_offset) .. name .. extra
 end
-
---- The zip method number of each [`Zip.Method`] name.
-local METHOD_NUMBERS: {string:integer} = { store = 0, deflate = 8, zstd = ZSTD }
 
 --- What an entry's body came to, which its central directory record
 --- carries.
