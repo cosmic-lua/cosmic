@@ -4,7 +4,8 @@
 ---
 --- - [`Regex.compile`] makes a [`Regex.Pattern`] of a pattern, or a
 ---   [`Failure`] that names the byte of the pattern at fault.
---- - [`Pattern.test`], [`Pattern.find`] and [`Pattern.find_all`] search.
+--- - [`Pattern.test`], [`Pattern.find`] and [`Pattern.find_all`] search;
+---   [`Pattern.spans`] gives where the matches are with no match made.
 --- - [`Pattern.replace`], [`Pattern.replace_with`] and [`Pattern.split`]
 ---   change or cut a text at its matches.
 --- - [`Regex.escape`] makes a pattern that matches a text as it is.
@@ -52,7 +53,10 @@
 --- The time of one search is at most a constant times the length of the
 --- text times the size of the compiled program, and groups add to the
 --- constant: a pattern of thousands of instructions takes seconds over
---- 100 KB. A search that cannot match where it starts goes on to the
+--- 100 KB. A literal that every match holds (`-foo-` in `\d+-foo-\d+`)
+--- is looked for first, a vector of bytes at a time, so a text without
+--- it is passed over without the machine. A search that cannot match
+--- where it starts goes on to the
 --- next byte, so [`Pattern.find_all`], `replace` and `split` can take
 --- the square of the text's length (`a.*z|a` over a run of `a`s). Bound
 --- the pattern's length and the text's where both come from outside.
@@ -84,6 +88,15 @@ local function group_text(subject: string, groups: {integer}, n: integer): strin
   return subject:sub(start, groups[2 * n]!)
 end
 
+--- What the matches of one search share: the text searched and the group
+--- numbers by name, so a match holds one field for both.
+local record Search
+  --- The text that was searched.
+  subject: string
+  --- The group numbers by name.
+  names: {string: integer}
+end
+
 --- One match of a [`Regex.Pattern`] in a text: where it is, and what each
 --- group took.
 local class Match
@@ -93,13 +106,13 @@ local class Match
   stop: integer
   --- The text of the match.
   text: string
-  --- Internal: the text that was searched.
-  subject: string
   --- Internal: the start and stop of each group from group 1, as `exec`
   --- returns them; nil where the pattern has no groups.
   groups: {integer}?
-  --- Internal: the group numbers by name.
-  names: {string: integer}
+  --- Internal: the text searched and the group names, which every match
+  --- of a search shares: a match is a table made per match, and each
+  --- field costs its time.
+  search: Search
 
   --- Where group `which` (a number, or a name) is: its first and last
   --- byte, or nil where it took no part. Group 0 is the whole match.
@@ -119,13 +132,13 @@ local class Match
   function group(self, which: integer | string): string?
     local n = self:index_of(which)
     if n == 0 then return self.text end
-    return group_text(self.subject, self.groups!, n)
+    return group_text(self.search.subject, self.groups!, n)
   end
 
   --- Internal: the number of group `which`, raising at the caller of the
   --- method that called this where the pattern has no such group.
   function index_of(self, which: integer | string): integer
-    local n: integer = if which is string then self.names[which] or -1 else which end
+    local n: integer = if which is string then self.search.names[which] or -1 else which end
     local groups = self.groups
     if n < 0 or (n > 0 and (groups == nil or 2 * n > #groups)) then
       error("regex: the pattern has no group " .. tostring(which), 3)
@@ -137,7 +150,7 @@ local class Match
   --- left out.
   function named(self): {string: string}
     local out: mut {string: string} = {}
-    for name in pairs(self.names) do
+    for name in pairs(self.search.names) do
       local text = self:group(name)
       if text ~= nil then out[name] = text end
     end
@@ -216,11 +229,15 @@ local class Pattern
     return self.program:test(text, init)
   end
 
-  --- Internal: the match `exec` returned.
-  function match_of(self, text: string, start: integer, stop: integer, groups: {integer}?): Match
+  --- Internal: what the matches of a search of `text` share.
+  function search_of(self, text: string): Search
+    return { subject = text, names = self.names }
+  end
+
+  --- Internal: the match `exec` returned, in the search `search`.
+  function match_of(self, search: Search, start: integer, stop: integer, groups: {integer}?): Match
     local m: Match = {
-      start = start, stop = stop, text = text:sub(start, stop),
-      subject = text, groups = groups, names = self.names,
+      start = start, stop = stop, text = search.subject:sub(start, stop), groups = groups, search = search,
     }
     return m
   end
@@ -230,7 +247,7 @@ local class Pattern
   function find(self, text: string, init?: integer): Match?
     local start, stop, groups = self.program:exec(text, init)
     if start == nil then return nil end
-    return self:match_of(text, start, stop, groups)
+    return self:match_of(self:search_of(text), start, stop, groups)
   end
 
   --- Each match in `text` from byte `init`, in order, none overlapping:
@@ -239,31 +256,30 @@ local class Pattern
   --- three times ("" at 1, "aaa" at 2 and "" at 6), and not again just
   --- after "aaa".
   function find_all(self, text: string, init?: integer): function(): Match?
-    local each = self:each(text, init)
+    local each = self.program:each(text, init)
+    local search = self:search_of(text)
+    local sub = string.sub
+    -- The match is made here rather than by match_of: a loop over
+    -- thousands of short matches pays for each call and lookup.
     return function(): Match?
       local start, stop, groups = each()
       if start == nil then return nil end
-      return self:match_of(text, start, stop!, groups)
+      local m: Match = {
+        start = start, stop = stop, text = sub(text, start, stop), groups = groups, search = search,
+      }
+      return m
     end
   end
 
-  --- Internal: as [`find_all`], each match's start, stop and group offsets,
-  --- with no match made.
-  function each(self, text: string, init?: integer): function(): integer?, integer?, {integer}?
-    local at = init or 1
-    local after = -1
-    local done = false
-    return function(): integer?, integer?, {integer}?
-      if done then return nil, nil, nil end
-      local start, stop, groups = self.program:exec(text, at, after)
-      if start == nil then
-        done = true
-        return nil, nil, nil
-      end
-      at = stop + 1
-      after = stop
-      return start, stop, groups
-    end
+  --- The matches [`find_all`] finds, as numbers, with no [`Regex.Match`]
+  --- made: each match's first byte and last byte (`start - 1` where it is
+  --- empty), and, where the pattern has groups, a list of the first and
+  --- last byte of each group from group 1, 0 for both of a group that took
+  --- no part. A loop that needs only where the matches are takes a third of
+  --- [`find_all`]'s time on short matches:
+  --- `for start, stop in pattern:spans(text) do ... end`.
+  function spans(self, text: string, init?: integer): function(): integer?, integer, {integer}?
+    return self.program:each(text, init)
   end
 
   --- Internal: `text` with at most `limit` matches replaced by what
@@ -274,8 +290,7 @@ local class Pattern
     local out: mut {string} = {}
     local last = 1
     local count = 0
-    for start, last_byte, groups in self:each(text) do
-      local stop = last_byte!
+    for start, stop, groups in self:spans(text) do
       if limit ~= nil and count >= limit then break end
       local piece_text = text:sub(last, start - 1)
       out[#out + 1] = piece_text
@@ -315,8 +330,9 @@ local class Pattern
   --- `text` with each match (or the first `limit`) replaced by what
   --- `fn` returns for it, and how many were.
   function replace_with(self, text: string, fn: function(Match): string, limit?: integer): string, integer
+    local search = self:search_of(text)
     return self:substitute(text, limit, function(start: integer, stop: integer, groups: {integer}?): string
-      return fn(self:match_of(text, start, stop, groups))
+      return fn(self:match_of(search, start, stop, groups))
     end)
   end
 
@@ -329,8 +345,7 @@ local class Pattern
     if limit ~= nil and limit < 1 then error("regex: split's limit must be at least 1", 2) end
     local out: mut {string} = {}
     local last = 1
-    for start, last_byte in self:each(text) do
-      local stop = last_byte!
+    for start, stop in self:spans(text) do
       if limit ~= nil and #out >= limit - 1 then break end
       local empty = stop < start
       if not (empty and (start == 1 or start > #text)) then
@@ -353,6 +368,7 @@ end
 local record Regex
   type Pattern = Pattern
   type Match = Match
+  type Search = Search
   type Span = Span
 end
 

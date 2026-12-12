@@ -39,6 +39,9 @@
 #define CELLS_MAX (1u << 17)
 /* The most bytes of a literal start a search looks for. */
 #define PREFIX_MAX 16
+/* The most bytes of a literal every match holds that a search looks for
+ * before it runs the machine. */
+#define NEED_MAX 32
 /* Programs up to this many instructions find their start set on the stack. */
 #define START_HERE 256
 /* The most runs of start bytes a search tests a vector at a time. */
@@ -139,6 +142,17 @@ struct start {
   unsigned char span[RANGES_MAX];
   /* The pattern starts with \A: only offset 0 starts a match. */
   bool anchored;
+  /* The `need_length` bytes of `need` are in every match, anywhere in it:
+   * a text from the search's offset that lacks them has no match, and a
+   * search says so with one scan. 0 where no literal is in every match,
+   * or where the start scan already looks for it. */
+  u32 need_length;
+  unsigned char need[NEED_MAX];
+  /* Two places in `need` of its rarest bytes, which a scan looks for
+   * together, 32 offsets a step (see holds_need); the same where it is one
+   * byte long. */
+  u32 need_a;
+  u32 need_b;
   /* A byte at or above 0x80 is marked whenever any character at or above
    * U+0080, or U+FFFD, can start a match. */
   bool stop[256];
@@ -158,6 +172,9 @@ struct program {
   struct inst *inst;
   struct cls *cls;
   struct range *range;
+  /* The scratch memory of a match, made at the first: user value 1 keeps
+   * it alive as long as the program. */
+  struct scratch *scratch;
 };
 
 /* ---- the compiler: pattern to tree to program ---- */
@@ -1258,6 +1275,18 @@ static bool assertion_holds (u32 kind, const unsigned char *s, size_t n, size_t 
   }
 }
 
+/* Copies the `nslots` capture offsets of a thread. A pattern without
+ * groups has two, the match's own: copied here, not by a call to memcpy,
+ * which a short match pays at each step of each thread. */
+static inline void copy_slots (int32_t *to, const int32_t *from, u32 nslots) {
+  if (nslots == 2) {
+    to[0] = from[0];
+    to[1] = from[1];
+  } else {
+    memcpy(to, from, nslots * sizeof *to);
+  }
+}
+
 /* Adds the threads that the instruction `pc` leads to, in the priority
  * order of the program, to the list, as at offset `pos`. Each instruction
  * is entered once per list (`stamp`), by the highest-priority way to it.
@@ -1310,8 +1339,7 @@ static void add_thread (const struct program *p, struct scratch *sc,
       }
       list->pc[list->count] = i;
       if (nslots > 0) {
-        memcpy(list->caps + (size_t)list->count * nslots, sc->current,
-               nslots * sizeof *sc->current);
+        copy_slots(list->caps + (size_t)list->count * nslots, sc->current, nslots);
       }
       list->count++;
       break;
@@ -1319,19 +1347,55 @@ static void add_thread (const struct program *p, struct scratch *sc,
   }
 }
 
-/* The first offset at or after `pos` where `s` goes on with the prefix of
- * `st`, or `n`. */
-static size_t prefix_at (const struct start *st, const unsigned char *s, size_t n,
-                         size_t pos) {
-  while (n - pos >= st->length) {
+/* The first offset at or after `pos` where `s` goes on with the `length`
+ * (1 or more) bytes of `bytes`, or `n`. */
+static size_t literal_at (const unsigned char *bytes, size_t length,
+                          const unsigned char *s, size_t n, size_t pos) {
+  while (n - pos >= length) {
     const unsigned char *at = (const unsigned char *)cosmic_find_byte(
-        (const char *)s + pos, st->prefix[0], n - pos - st->length + 1);
+        (const char *)s + pos, bytes[0], n - pos - length + 1);
     if (at == NULL) return n;
     pos = (size_t)(at - s);
-    if (memcmp(at + 1, st->prefix + 1, st->length - 1) == 0) return pos;
+    if (memcmp(at + 1, bytes + 1, length - 1) == 0) return pos;
     pos++;
   }
   return n;
+}
+
+/* Whether `s` holds the literal `st->need` at or after `pos`. A step tests
+ * 32 offsets at once for the literal's two rarest bytes at their places in
+ * it, and compares the whole literal only where both are there. */
+static bool holds_need (const struct start *st, const unsigned char *s, size_t n,
+                        size_t pos) {
+  size_t length = st->need_length;
+  if (pos > n || n - pos < length) return false;
+  if (length == 1) {
+    return cosmic_find_byte((const char *)s + pos, st->need[0], n - pos) != NULL;
+  }
+  /* The last offset the literal can start at; every offset of a step is
+   * at most it, so each byte read is before `n`. */
+  size_t last = n - length;
+  u32 a = st->need_a, b = st->need_b;
+  unsigned char byte_a = st->need[a], byte_b = st->need[b];
+  while (last + 1 - pos >= 32) {
+    cosmic_bytes32 x, y;
+    memcpy(&x, s + pos + a, sizeof x);
+    memcpy(&y, s + pos + b, sizeof y);
+    cosmic_bytes32 hit = (cosmic_bytes32)(x == byte_a) & (cosmic_bytes32)(y == byte_b);
+    if (__builtin_reduce_or(hit) != 0) {
+      for (u32 k = 0; k < 32; k++) {
+        if (hit[k] != 0 && memcmp(s + pos + k, st->need, length) == 0) return true;
+      }
+    }
+    pos += 32;
+  }
+  for (; pos <= last; pos++) {
+    if (s[pos + a] == byte_a && s[pos + b] == byte_b &&
+        memcmp(s + pos, st->need, length) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /* The first offset at or after `pos` whose byte `st->stop` marks, or `n`. */
@@ -1360,6 +1424,7 @@ static bool run (const struct program *p, struct scratch *sc,
                  const unsigned char *s, size_t n, size_t from, u32 nslots) {
   memset(sc->mark, 0, p->ninst * sizeof *sc->mark);
   const struct start *st = &p->start;
+  if (st->need_length > 0 && !holds_need(st, s, n, from)) return false;
   u32 stamp = 0;
   struct thread_list *now = &sc->list[0], *next = &sc->list[1];
   now->count = 0;
@@ -1378,7 +1443,7 @@ static bool run (const struct program *p, struct scratch *sc,
         if (at == NULL) break;
         pos = (size_t)(at - s);
       } else if (st->scan == SCAN_PREFIX) {
-        pos = prefix_at(st, s, n, pos);
+        pos = literal_at(st->prefix, st->length, s, n, pos);
         if (pos >= n) break;
       } else if (st->scan == SCAN_TABLE) {
         pos = table_at(st, s, n, pos);
@@ -1398,7 +1463,7 @@ static bool run (const struct program *p, struct scratch *sc,
       switch (in->op) {
         case OP_MATCH:
         if (nslots == 0) return true;
-        memcpy(sc->best, now->caps + (size_t)i * nslots, nslots * sizeof *sc->best);
+        copy_slots(sc->best, now->caps + (size_t)i * nslots, nslots);
         matched = true;
         break;
         case OP_CHAR: step = cp == in->x; break;
@@ -1409,7 +1474,7 @@ static bool run (const struct program *p, struct scratch *sc,
       if (matched && in->op == OP_MATCH) break;
       if (step) {
         if (nslots > 0) {
-          memcpy(sc->current, now->caps + (size_t)i * nslots, nslots * sizeof *sc->current);
+          copy_slots(sc->current, now->caps + (size_t)i * nslots, nslots);
         }
         add_thread(p, sc, next, stamp, now->pc[i] + 1, s, n, pos + width, nslots);
       }
@@ -1546,6 +1611,150 @@ static bool find_start (struct compiler *c) {
   return true;
 }
 
+/* Bytes that every match of a node holds, in order and together. */
+struct literal {
+  u32 length;
+  unsigned char bytes[NEED_MAX];
+};
+
+/* Appends `more` to `run`; false, with `run` unchanged, where the two do
+ * not fit in one literal. */
+static bool literal_join (struct literal *run, const struct literal *more) {
+  if (run->length + more->length > NEED_MAX) return false;
+  memcpy(run->bytes + run->length, more->bytes, more->length);
+  run->length += more->length;
+  return true;
+}
+
+static void keep_longer (struct literal *best, const struct literal *run) {
+  if (run->length > best->length) *best = *run;
+}
+
+/* Reads node `index`: true where it matches only the bytes it leaves in
+ * `exact` (a character, or characters and assertions one after another),
+ * and in `best` the longest literal every one of its matches holds. A
+ * character matches its UTF-8 bytes and no others, but for U+FFFD, which
+ * also matches a byte that begins no character, so it is no literal; under
+ * `i` a letter is a class, so it is none either. */
+static bool literal_of (const struct compiler *c, u32 index, struct literal *exact,
+                        struct literal *best) {
+  const struct node *n = &c->nodes[index];
+  exact->length = 0;
+  best->length = 0;
+  switch (n->type) {
+    case NODE_EMPTY:
+    case NODE_ASSERT:
+    return true;
+    case NODE_CHAR: {
+      u32 cp = n->value;
+      if (cp == REPLACEMENT_CHAR) return false;
+      unsigned char *b = exact->bytes;
+      if (cp < 0x80) {
+        b[0] = (unsigned char)cp;
+        exact->length = 1;
+      } else if (cp < 0x800) {
+        b[0] = (unsigned char)(0xC0 | (cp >> 6));
+        b[1] = (unsigned char)(0x80 | (cp & 0x3F));
+        exact->length = 2;
+      } else if (cp < 0x10000) {
+        b[0] = (unsigned char)(0xE0 | (cp >> 12));
+        b[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        b[2] = (unsigned char)(0x80 | (cp & 0x3F));
+        exact->length = 3;
+      } else {
+        b[0] = (unsigned char)(0xF0 | (cp >> 18));
+        b[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
+        b[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        b[3] = (unsigned char)(0x80 | (cp & 0x3F));
+        exact->length = 4;
+      }
+      *best = *exact;
+      return true;
+    }
+    case NODE_GROUP:
+    return literal_of(c, n->first, exact, best);
+    case NODE_CAT: {
+      /* `exact` gathers the run of exact children so far. */
+      bool whole = true;
+      struct literal child_exact, child_best;
+      for (u32 child = n->first; child != 0; child = c->nodes[child].next) {
+        if (literal_of(c, child, &child_exact, &child_best)) {
+          if (literal_join(exact, &child_exact)) continue;
+          keep_longer(best, exact);
+          *exact = child_exact;
+          whole = false;
+          continue;
+        }
+        keep_longer(best, exact);
+        keep_longer(best, &child_best);
+        exact->length = 0;
+        whole = false;
+      }
+      keep_longer(best, exact);
+      if (!whole) exact->length = 0;
+      return whole;
+    }
+    case NODE_REPEAT: {
+      struct literal child_exact, child_best;
+      (void)literal_of(c, n->first, &child_exact, &child_best);
+      if (n->min > 0) *best = child_best;
+      return false;
+    }
+    default:
+    return false;
+  }
+}
+
+/* How common the byte `ch` is in text, higher for more: a guess, from
+ * English prose, code and logs, to pick the bytes of a literal a scan
+ * finds fewest of. */
+static int byte_rank (unsigned char ch) {
+  /* strchr finds a NUL in any string: its terminator. */
+  if (ch == 0) return 2;
+  if (ch == ' ') return 10;
+  if (strchr("etaoinsrhl", ch) != NULL) return 9;
+  if ((ch >= '0' && ch <= '9') || strchr(".,-_/:=\"'\n", ch) != NULL) return 8;
+  if (ch >= 'a' && ch <= 'z') return 7;
+  if (ch >= 0x80 && ch <= 0xBF) return 6;
+  if (ch >= 'A' && ch <= 'Z') return 5;
+  if (ch >= 0x80) return 4;
+  if (ch >= 0x20) return 3;
+  return 2;
+}
+
+/* Fills `c->start.need` from the tree at `root`: the longest literal every
+ * match holds, where the search is not anchored and its start scan does not
+ * already look for the same bytes. */
+static void find_need (struct compiler *c, u32 root) {
+  struct start *st = &c->start;
+  struct literal exact, best;
+  (void)literal_of(c, root, &exact, &best);
+  st->need_length = 0;
+  if (best.length == 0) return;
+  /* An anchored search runs the machine at one offset, where a thread
+   * dies within the bytes it reads: a scan of the whole text for the
+   * literal would cost more than it saves. */
+  if (st->anchored || st->scan == SCAN_EMPTY) return;
+  /* Where the start scan looks for these bytes, the literal adds nothing. */
+  if (st->scan == SCAN_PREFIX && best.length <= st->length &&
+      memcmp(best.bytes, st->prefix, best.length) == 0) {
+    return;
+  }
+  if (st->scan == SCAN_BYTE && best.length == 1 && best.bytes[0] == st->byte) return;
+  st->need_length = best.length;
+  memcpy(st->need, best.bytes, best.length);
+  u32 a = 0;
+  for (u32 i = 1; i < best.length; i++) {
+    if (byte_rank(best.bytes[i]) < byte_rank(best.bytes[a])) a = i;
+  }
+  u32 b = a == 0 && best.length > 1 ? 1 : 0;
+  for (u32 i = 0; i < best.length; i++) {
+    if (i != a && byte_rank(best.bytes[i]) < byte_rank(best.bytes[b])) b = i;
+  }
+  st->need_a = a;
+  st->need_b = b;
+}
+
 /* Parses `pattern` and emits its program into `c->code`: false with
  * `c->error` set, or `c->out_of_memory`. */
 static bool compile_pattern (struct compiler *c, const char *pattern, size_t length,
@@ -1573,7 +1782,9 @@ static bool compile_pattern (struct compiler *c, const char *pattern, size_t len
   emit(c, root);
   put(c, OP_SAVE, 1, 0);
   put(c, OP_MATCH, 0, 0);
-  return find_start(c);
+  if (!find_start(c)) return false;
+  find_need(c, root);
+  return true;
 }
 
 /* The bytes of the program `c` built: the header, then its arrays. */
@@ -1589,6 +1800,7 @@ static void place_program (struct program *p, const struct compiler *c) {
   p->nrange = (u32)c->nranges;
   p->ngroups = c->ngroups;
   p->start = c->start;
+  p->scratch = NULL;
   p->inst = (struct inst *)(p + 1);
   p->cls = (struct cls *)(p->inst + p->ninst);
   p->range = (struct range *)(p->cls + p->ncls);
@@ -1731,18 +1943,16 @@ static int regex_compile (lua_State *L) {
 }
 
 /* The scratch memory of the program at `index`, made at the first
- * match and kept as the program's user value. */
-static struct scratch *scratch_of (lua_State *L, int index, const struct program *p) {
-  if (lua_getiuservalue(L, index, 1) == LUA_TUSERDATA) {
-    struct scratch *sc = lua_touserdata(L, -1);
-    lua_pop(L, 1);
-    return sc;
-  }
-  lua_pop(L, 1);
+ * match and kept as the program's user value, which nothing else sets
+ * (cosmic gives Lua no debug.setuservalue): so the pointer the program
+ * holds lives as long as it. */
+static struct scratch *scratch_of (lua_State *L, int index, struct program *p) {
+  if (p->scratch != NULL) return p->scratch;
+  index = lua_absindex(L, index);
   struct scratch *sc = lua_newuserdatauv(L, scratch_bytes(p), 0);
   place_scratch(sc, p);
-  lua_pushvalue(L, -1);
   lua_setiuservalue(L, index, 1);
+  p->scratch = sc;
   return sc;
 }
 
@@ -1778,12 +1988,52 @@ static int program_test (lua_State *L) {
   return 1;
 }
 
+/* The first match of `p` in `s` at or after the offset `from`, into
+ * `sc->best`; false where there is none. An empty match at the offset
+ * `after` (0-based; -1 for none) is passed over and the search goes on
+ * from the next character, as a loop over every match must. */
+static bool next_match (const struct program *p, struct scratch *sc,
+                        const unsigned char *s, size_t n, size_t from, lua_Integer after) {
+  for (;;) {
+    if (!run(p, sc, s, n, from, sc->nslots)) return false;
+    size_t start = (size_t)sc->best[0], stop = (size_t)sc->best[1];
+    if (start != stop || after < 0 || (lua_Integer)start != after) return true;
+    if (start >= n) return false;
+    u32 skipped;
+    from = start + subject_char(s + start, n - start, &skipped);
+  }
+}
+
+/* Pushes the match in `sc->best` as exec returns it. */
+static int push_match (lua_State *L, const struct scratch *sc) {
+  u32 nslots = sc->nslots;
+  lua_pushinteger(L, (lua_Integer)sc->best[0] + 1);
+  lua_pushinteger(L, (lua_Integer)sc->best[1]);
+  if (nslots <= 2) return 2;
+  /* A list only where there are groups: a table is most of the cost of a
+   * short match. */
+  int32_t best[2 * (GROUP_MAX + 1)];
+  /* Copied first: making the table can run a finalizer, which could
+   * search with the same pattern. */
+  memcpy(best, sc->best, nslots * sizeof *best);
+  lua_createtable(L, (int)nslots - 2, 0);
+  for (u32 k = 2; k < nslots; k += 2) {
+    int32_t start = best[k], stop = best[k + 1];
+    bool took = start >= 0 && stop >= start;
+    lua_pushinteger(L, took ? (lua_Integer)start + 1 : 0);
+    lua_rawseti(L, -2, (lua_Integer)k - 1);
+    lua_pushinteger(L, took ? (lua_Integer)stop : 0);
+    lua_rawseti(L, -2, (lua_Integer)k);
+  }
+  return 3;
+}
+
 /* exec(program, text, init, after): the first match at or after byte
  * `init`, or nil: its start and stop (1-based, the stop the last byte)
  * and, where the pattern has groups, a list of the start and stop of each
  * group (0 for both of a group that took no part). An empty match at the
- * offset `after` (0-based; -1 for none) is passed over and the search
- * goes on from the next character, as a loop over every match must. */
+ * offset `after` (0-based; -1 for none) is passed over, as next_match
+ * says. */
 static int program_exec (lua_State *L) {
   struct program *p = luaL_checkudata(L, 1, PROGRAM_TYPE);
   const unsigned char *s;
@@ -1794,39 +2044,59 @@ static int program_exec (lua_State *L) {
     return 1;
   }
   struct scratch *sc = scratch_of(L, 1, p);
-  u32 nslots = sc->nslots;
-  for (;;) {
-    if (!run(p, sc, s, n, from, nslots)) {
-      lua_pushnil(L);
-      return 1;
-    }
-    size_t start = (size_t)sc->best[0], stop = (size_t)sc->best[1];
-    if (start != stop || after < 0 || (lua_Integer)start != after) break;
-    if (start >= n) {
-      lua_pushnil(L);
-      return 1;
-    }
-    u32 skipped;
-    from = start + subject_char(s + start, n - start, &skipped);
+  if (!next_match(p, sc, s, n, from, after)) {
+    lua_pushnil(L);
+    return 1;
   }
-  lua_pushinteger(L, (lua_Integer)sc->best[0] + 1);
-  lua_pushinteger(L, (lua_Integer)sc->best[1]);
-  if (nslots <= 2) return 2;
-  /* A list only where there are groups: a table is most of the cost of a
-   * short match. */
-  lua_createtable(L, (int)nslots - 2, 0);
-  for (u32 k = 2; k < nslots; k += 2) {
-    int32_t start = sc->best[k], stop = sc->best[k + 1];
-    bool took = start >= 0 && stop >= start;
-    lua_pushinteger(L, took ? (lua_Integer)start + 1 : 0);
-    lua_rawseti(L, -2, (lua_Integer)k - 1);
-    lua_pushinteger(L, took ? (lua_Integer)stop : 0);
-    lua_rawseti(L, -2, (lua_Integer)k);
+  return push_match(L, sc);
+}
+
+/* The next match of an iterator each made, as exec returns it, or nil
+ * after the last. Upvalues: the program, the text, the 0-based offset to
+ * search from (-1 once the matches are done) and the offset where the
+ * last match ended (-1 before the first). One call is one match: the
+ * state stays here, not in a Lua closure around exec, which a loop over
+ * thousands of short matches would pay for at each. */
+static int each_next (lua_State *L) {
+  lua_Integer from = lua_tointeger(L, lua_upvalueindex(3));
+  if (from < 0) {
+    lua_pushnil(L);
+    return 1;
   }
-  return 3;
+  struct program *p = lua_touserdata(L, lua_upvalueindex(1));
+  size_t n;
+  const unsigned char *s = (const unsigned char *)lua_tolstring(L, lua_upvalueindex(2), &n);
+  struct scratch *sc = scratch_of(L, lua_upvalueindex(1), p);
+  if (!next_match(p, sc, s, n, (size_t)from, lua_tointeger(L, lua_upvalueindex(4)))) {
+    lua_pushinteger(L, -1);
+    lua_replace(L, lua_upvalueindex(3));
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_pushinteger(L, sc->best[1]);
+  lua_copy(L, -1, lua_upvalueindex(3));
+  lua_replace(L, lua_upvalueindex(4));
+  return push_match(L, sc);
+}
+
+/* each(program, text, init): a function that returns, at each call, the
+ * next match at or after byte `init` as exec returns it, none
+ * overlapping, and nil after the last; an empty match where the last one
+ * ended is passed over. */
+static int program_each (lua_State *L) {
+  luaL_checkudata(L, 1, PROGRAM_TYPE);
+  const unsigned char *s;
+  size_t n, from;
+  bool any = subject_of(L, &s, &n, &from);
+  lua_settop(L, 2);
+  lua_pushinteger(L, any ? (lua_Integer)from : -1);
+  lua_pushinteger(L, -1);
+  lua_pushcclosure(L, each_next, 4);
+  return 1;
 }
 
 static const luaL_Reg program_methods[] = {
+  {"each", program_each},
   {"exec", program_exec},
   {"test", program_test},
   {NULL, NULL},
