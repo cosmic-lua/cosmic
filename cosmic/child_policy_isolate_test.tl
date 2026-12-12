@@ -126,6 +126,12 @@ local function test_isolate_file_gives_a_root_of_only_what_is_granted(tmp: strin
   -- not themselves granted: Landlock refuses listing one.
   local listed = ChildPolicy.under(at.probe, policy, at.work, { "ls", "/tmp" })
   assert(listed.code == 1 and listed.said:find("Permission denied", 1, true) ~= nil, listed.said)
+  -- Nothing is made at the root itself: the root is mounted read-only. A create and a mkdir take the
+  -- mount's write access before Landlock's hooks run, so the refusal is the mount's.
+  for _, args in ipairs({ { "create", "/planted", "x" }, { "mkdirs", "/planted-dir" } }) do
+    local made = ChildPolicy.under(at.probe, policy, at.work, args)
+    assert(made.code == 1 and made.said:find("Read-only file system", 1, true) ~= nil, args[1]! .. ": " .. made.said)
+  end
 end
 
 local function test_isolate_file_has_a_proc_of_its_own_holding_its_own_processes(tmp: string)

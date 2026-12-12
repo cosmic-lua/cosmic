@@ -80,7 +80,10 @@ test_child.register("nested calls", function(_: {string}): integer
   say("umount_ro", testing.umount2(ro, 0))
   say("umount_ro_detach", testing.umount2(ro, 2))
   say("umount_root", testing.umount2("/", 2))
+  -- Nor is its root, read-only and locked so in its namespace's copy.
+  say("remount_root", testing.mount(nil, "/", nil, 32 | 4096))
   print("wrote_ro=" .. (if wrote(ro .. "/b", "", sys.O_WRONLY | sys.O_CREAT) then "ok" else "no" end))
+  print("wrote_root=" .. (if wrote("/planted", "", sys.O_WRONLY | sys.O_CREAT) then "ok" else "no" end))
   return 0
 end)
 
@@ -124,8 +127,10 @@ local function test_a_nested_program_cannot_widen_what_it_was_given(tmp: string)
   -- And what it was given it cannot widen or reveal.
   assert(got.remount_ro == "EPERM" and got.remount_ro_plain == "EPERM", said) -- checked: map_field*2
   assert(got.remount_bind == "EPERM", said) -- checked: map_field
+  assert(got["remount_root"] == "EPERM", said)
   for _, name in ipairs({ "umount_ro", "umount_ro_detach", "umount_root" }) do
     assert(got[name] == "EINVAL", name .. ": " .. said)
   end
   assert(got.wrote_ro == "no", said) -- checked: map_field
+  assert(got["wrote_root"] == "no", said)
 end
