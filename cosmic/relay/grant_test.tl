@@ -62,6 +62,10 @@ local function test_refuses_what_the_relay_cannot_use()
   refused("[1.2.3.4]:80")
   refused("[:]:80")
   refused("[example.com]:80")
+  -- A bracket outside an IPv6 host is said as one, not as a bad name.
+  for _, text in ipairs({ "a[b]:80", "a]:80", "[a:80" }) do
+    assert(refused(text):find("brackets hold an IPv6 address and nothing else", 1, true), text)
+  end
   refused("example.com:0")
   refused("example.com:65536")
   refused("example.com:080")

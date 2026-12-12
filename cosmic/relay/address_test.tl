@@ -270,6 +270,17 @@ local function test_a_literal_grant_opens_exactly_one_address_and_port()
   assert(relay_address.check("2002:808:808::1", 80, { "[2002:0808:0808:0::1]:80" }, NO_OWN))
 end
 
+--- An IPv4 grant opens no IPv6 address whose first four bytes are its
+--- own, nor does an IPv4 own address stand for one: addresses of two
+--- lengths are never the same.
+local function test_addresses_of_two_lengths_are_never_the_same()
+  local ok, why = relay_address.check("a00:1::", 443, { "10.0.0.1:443" }, NO_OWN)
+  assert(not ok and why:find("a00:1::", 1, true) == 1, tostring(why))
+  assert(relay_address.check("10.0.0.1", 443, { "10.0.0.1:443" }, NO_OWN))
+  local own = relay_address.own_addresses({ "2001:db8::1" })
+  assert(relay_address.check("32.1.13.184", 443, NONE, own))
+end
+
 local function test_the_hosts_own_addresses_are_refused_as_their_own()
   local own = relay_address.own_addresses({ "203.0.113.9", "198.51.100.1", "2001:db8::1", "8.8.4.4",
     "2606:4700::6810:84e5" })
