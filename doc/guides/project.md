@@ -667,6 +667,13 @@ cast or an `any` is not a fix. A finding names the file, the line and, for most 
 written for Teal's own checker meets one form with no finding: `-a ^ b` is read as Lua reads it, `-(a ^ b)`. Write the
 parentheses the program means.
 
+A value reaches `any` only as an argument to a parameter declared `any` (`Json.encode_any(v)`); stored in a field, a
+map or a local of `any`, it is `any_use`. A table literal given to such a parameter is checked item by item, each
+item as given to `any` itself, and its items need no common type: `Json.encode_any({ "x", 1, true })` and
+`Json.encode_any({ rows = { { id = 1 }, { id = "b" } } })` pass. Each item is still checked on its own (a call's
+arguments, a nested literal's shape), and an item that may be nil is still refused (`array_of_optional`), except
+one typed `any`. A literal of mixed items given to `any` anywhere else is `any_use`, as any other value is.
+
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl
 [`cosmic.flags`]: ../../cosmic/flags.tl

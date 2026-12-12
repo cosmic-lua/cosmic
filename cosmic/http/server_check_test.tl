@@ -32,7 +32,7 @@ end
 
 local function test_check_reads_what_a_handler_returned_not_only_what_it_declared()
   assert(trouble_of(unchecked({ status = 200, bodyy = "typo" })):find("no field bodyy", 1, true))
-  local list = unchecked({ status = 200, headers = { ["Set-Cookie"] = { "a=1", 7 } } }) -- checked: arms_differ
+  local list = unchecked({ status = 200, headers = { ["Set-Cookie"] = { "a=1", 7 } } })
   assert(trouble_of(list):find("strings or lists of them", 1, true))
 end
 

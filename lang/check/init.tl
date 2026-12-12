@@ -278,12 +278,8 @@ Check.advice = Refusals.advice
 
 -- Table literals ----------------------------------------------------------------------------
 
--- TODO: check a literal given to a parameter declared `any` item by item
--- and type it without a join, once the rule for what may reach `any` (a
--- literal's items, or the literal alone) is written into
--- doc/guides/project.md: it is typed by the join of its items today, so
--- `Json.encode_any({ a = 1, b = "x" })` is `arms_differ`, and the files that
--- give such a literal to an `any` parameter hold it by markers.
+-- A literal given to a parameter declared `any` is checked item by item, each item as given to `any`, and typed with no
+-- join of its items ([`TableLiterals.literal_inferred`]; doc/guides/project.md says the rule).
 
 -- Fields and indexes -------------------------------------------------------------------------
 
