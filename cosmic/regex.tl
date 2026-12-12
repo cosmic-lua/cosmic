@@ -24,6 +24,13 @@
 --- - Classes: `[abc]`, `[^a-z]`, `[[:alpha:]]` (the POSIX names), and
 ---   `\d` `\w` `\s` with `\D` `\W` `\S` for what they lack; these and the
 ---   POSIX names are ASCII only.
+--- - Unicode properties, of Unicode 17: `\pL` or `\p{L}` (a one-letter
+---   general category: every category it begins), `\p{Lu}` (a two-letter
+---   one), `\p{Greek}` (a script, as Scripts.txt names it), `\p{Any}`;
+---   `\P{...}` and `\p{^...}` for what one lacks. They stand alone or in
+---   a class. A character no version has assigned is in no category. The
+---   names are the short ones: no `LC`, no long name (`Letter`) and no
+---   four-letter alias (`Grek`).
 --- - Repeats: `*` `+` `?` `{n}` `{n,}` `{n,m}` (m at most 1000), each
 ---   lazy with a `?` after it. A `{` that does not start a repeat is
 ---   itself.
@@ -47,8 +54,12 @@
 --- The text is UTF-8: `.` and a class match a character, never part of
 --- one. A byte that does not begin a valid character is U+FFFD, one
 --- byte wide, and `\xHH` is the character U+00HH, never a byte, so no
---- pattern matches one invalid byte apart from U+FFFD. `i` folds ASCII,
---- Latin-1, Greek and Cyrillic letters.
+--- pattern matches one invalid byte apart from U+FFFD. `i` folds the
+--- letters of every script by Unicode's simple case folding, each with
+--- every character that folds with it (`k`, `K` and U+212A KELVIN SIGN),
+--- and a class or property with it (`\p{Lu}` matches `a`), so under `i`
+--- `\w` also matches U+212A and U+017F LATIN SMALL LETTER LONG S, which
+--- fold with `k` and `s`, and `\W` matches neither.
 ---
 --- The time of one search is at most a constant times the length of the
 --- text times the size of the compiled program, and groups add to the
@@ -62,8 +73,9 @@
 --- the pattern's length and the text's where both come from outside.
 --- A pattern is refused at compile time past 65536 bytes, 10000
 --- instructions, 99 groups, a repeat count of 1000, or groups nested 200
---- deep, and where its instructions times twice its groups plus two
---- pass 131072.
+--- deep, where its instructions times twice its groups plus two
+--- pass 131072, and where its classes add more than about a million
+--- ranges of characters (some 500 of `\pL`).
 --- Offsets are 1-based bytes, as `string.sub` takes them.
 
 local Failure = require("cosmic.failure")
