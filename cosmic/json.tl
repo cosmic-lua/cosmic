@@ -845,8 +845,9 @@ end
 -- (`build.new_declarations`), so the arrays of `any` and of records given to it are held by markers.
 
 --- Marks `t` as a JSON array, so it encodes as `[]` even when empty,
---- and returns it; with no argument, a new empty one. Raises when `t`
---- already has a metatable of its own.
+--- and returns it; with no argument, a new empty one. One
+--- [`Json.with_holes`] marked keeps that mark. Raises when `t` already
+--- has a metatable of its own.
 function Json.array(t?: {Json.Value}): {Json.Value}
   if t == nil then
     return raw.array() -- checked: any_use
@@ -1641,13 +1642,11 @@ local function members_with(t: any, name: string, v?: Json.Value): {string: Json
   return members
 end
 
--- TODO: mark the copy of an array [`Json.with_holes`] marked as one that may have holes, once cosmic.internal.json says
--- which of the two marks a table carries ([`is_array`] is true for either): the copy is marked as a plain array today, so
--- its holes are an error to encode until the caller marks it again.
-
 --- A new marked array with the elements of the array `t`, and `v` at
 --- `position`; when `v` is nil, without the element there, each one after
---- it a position lower. A hole of `t` is a hole of the copy.
+--- it a position lower. A hole of `t` is a hole of the copy, which
+--- carries the mark of an array that may have holes when `t` does
+--- ([`Json.with_holes`]), so it encodes as `t` would.
 local function items_with(t: any, position: integer, v?: Json.Value): {Json.Value}
   local items: mut {integer: Json.Value} = {}
   local held, from = table_of(t), items_of(t)
@@ -1668,6 +1667,7 @@ local function items_with(t: any, position: integer, v?: Json.Value): {Json.Valu
     end
   end
   if v ~= nil then items[position] = v end
+  if raw.holey(t) then raw.with_holes(items, true) end
   return raw.array(items)
 end
 
@@ -1742,8 +1742,8 @@ end
 --- and every part off the way is the same table in both, not a copy, so a
 --- set costs the tables on its way and no more. No part off the way is
 --- checked, which [`Json.to_value`] does as it copies a whole value. An
---- array's copy is marked as [`Json.array`] marks it and keeps its holes, so
---- one [`Json.with_holes`] marked is marked again by the caller. `v` is put
+--- array's copy keeps its holes and its mark: one [`Json.with_holes`]
+--- marked keeps that mark, so it encodes as the array would. `v` is put
 --- there as it is, not copied. With no steps it returns `v`.
 ---
 --- The last step names the place: a member of an object, there or not, or an

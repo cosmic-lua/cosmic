@@ -94,8 +94,9 @@ local record json
   -- less than 1.
   encode: function(value: any, layout?: string, max_depth?: integer, ascii?: boolean,
                    width?: integer): string?, string
-  -- Marks `t`, or a new table, as a JSON array and gives it back. Raises
-  -- when `t` has another metatable.
+  -- Marks `t`, or a new table, as a JSON array and gives it back; one
+  -- [`with_holes`] marked keeps that mark. Raises when `t` has another
+  -- metatable.
   array: function(): {any}
   array: function<T>(t: {T}): {T}
   -- The same for a table kept by position, which may hold a hole (JSON
@@ -107,6 +108,9 @@ local record json
   with_holes: function<T>(t: {integer: T}, holey: boolean): {integer: T}
   -- Whether `v` is a table carrying either array mark.
   is_array: function(v: any): boolean
+  -- Whether `v` is a table [`with_holes`] marked as an array that may
+  -- have holes; [`is_array`] is true of it too.
+  holey: function(v: any): boolean
   -- How a table encodes: see cosmic/json.tl's [`Json.layout`].
   enum TableLayout
     "array"
