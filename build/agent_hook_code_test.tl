@@ -179,6 +179,36 @@ local function test_a_tool_for_code_is_called_from_a_snippet_alone()
   s:close()
 end
 
+--- A tool for code that has a host call's name is refused by Host.use, and not run: a hook told the call by its name
+--- could not tell the two apart.
+local function test_a_tool_for_code_named_as_a_host_call_is_refused()
+  local dir = assert(Fs.mkdtemp("agent-hook-"))
+  local none: {string: Json.Value} = {}
+  local ran = 0
+  local history: Tools.Tool = { name = "history", snippet = "A history", guidelines = {}, description = "A history.",
+    schema = { type = "object", properties = none }, callers = "code",
+    run = function(_: Tools.Object, _: Tools.Context): Tools.Result
+      ran = ran + 1
+      return { text = "ran", is_error = false }
+    end }
+  local code = "local Host = require(\"cosmic.agent.host\")\n" ..
+    "local _, why = pcall(Host.use, \"history\", {})\n" ..
+    "return tostring(why)\n"
+  local a = agent_fixture.api({
+    { content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } }, stop_reason = "tool_use" },
+    { content = { { type = "text", text = "done" } }, stop_reason = "end_turn" } })
+  local w = Worker.new()
+  local s = Agent.new({ sign = agent_fixture.keyed("k"), cwd = dir, base_url = "https://api.test", send = a.send,
+    system = "", worker = w, tools = { (assert(Tools.find(Tools.all(), "run"))), history },
+    sandbox = { (assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))) } })
+  assert(s:prompt("go"))
+  local answer = agent_fixture.said(a, 2)
+  assert(answer:find("the tool history has the name of a host call, so code cannot call it by Host.use", 1, true) ~= nil,
+    answer)
+  assert(ran == 0, tostring(ran))
+  s:close()
+end
+
 --- Calls of a tool for code from a snippet's tasks of their own each pass before and after, and each task reads its
 --- own reply.
 local function test_a_snippets_tasks_each_use_a_tool_for_code()

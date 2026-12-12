@@ -102,6 +102,10 @@ local function test_a_command_must_come_from_the_page()
     assert(command(client, { type = "abort" }, {}).status == 403)
     assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1" }).status == 403)
     assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "http://evil.example" }).status == 403)
+    -- The page's Origin alone is not enough: a form another page posts
+    -- can come with it, where it cannot set a header of its own.
+    assert(command(client, { type = "abort" }, { origin = ORIGIN }).status == 403)
+    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "0", origin = ORIGIN }).status == 403)
     assert(#fx.sent == 0)
   end)
 end
