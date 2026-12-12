@@ -464,14 +464,15 @@ local function valid_host(value: string): boolean
   if value == "" then return true end
   if value:find("[^%w%-._~!$&'()*+;=:%[%]]") then return false end
   -- A name or IPv4 address, and a port or not, is read here as Url.parse
-  -- reads it, and an IPv6 address in brackets goes to Url.parse. Any
-  -- other value is one Url.parse refuses, and is refused here.
+  -- reads it. Any other value goes to Url.parse, which takes only an
+  -- IPv6 address in brackets: a value with no bracket first that fails
+  -- the match above has no name before its ':', or holds a bracket, a
+  -- second ':' or a port that is no number, each of which it refuses.
   local name, digits = value:match("^([^:%[%]]+):?(%d*)$")
   if name ~= nil and digits ~= nil then
     local bare = (digits:gsub("^0+", ""))
     return #bare <= 5 and (math.tointeger(tonumber(bare)) or 0) <= 65535
   end
-  if value:sub(1, 1) ~= "[" then return false end
   local parts, _ = Url.parse("http://" .. value .. "/")
   return parts ~= nil
 end
@@ -1271,7 +1272,9 @@ local function whole_line(p: StepParser, text: string, after: integer): wire.Eve
     p.left, p.phase = chunk.size, "data"
     return nil
   elseif phase == "data end" then
-    if text ~= "" then return refuse(p, 400, "a chunk's data is not followed by CRLF") end
+    -- The line after a chunk's data has a budget of 2 bytes, so the
+    -- only line that ends here is a bare CRLF: any other byte there is
+    -- refused by [`over_budget`] before the line ends.
     body_line(p, "size")
     return nil
   end
