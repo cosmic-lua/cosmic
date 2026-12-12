@@ -266,6 +266,13 @@ value pcall: function<T, U, V, W, X, Y>((function(T, U, V, W, X, Y)), T, U, V, W
 value pcall: function<T, U, V, W, X, Y, Z>((function(T, U, V, W, X, Y): Z), T, U, V, W, X, Y): (true, Z) | (false, any)
 value pcall: function<T, U, V, W, X, Y, Z, A>((function(T, U, V, W, X, Y): Z, A), T, U, V, W, X, Y): (true, Z, A) | (false, any)
 value pcall: function<T, U, V, W, X, Y, Z, A, B>((function(T, U, V, W, X, Y): Z, A, B), T, U, V, W, X, Y): (true, Z, A, B) | (false, any)
+value pcall: function<T>(function(): T...): (true, T...) | (false, any)
+value pcall: function<T, U>((function(T): U...), T): (true, U...) | (false, any)
+value pcall: function<T, U, V>((function(T, U): V...), T, U): (true, V...) | (false, any)
+value pcall: function<T, U, V, W>((function(T, U, V): W...), T, U, V): (true, W...) | (false, any)
+value pcall: function<T, U, V, W, X>((function(T, U, V, W): X...), T, U, V, W): (true, X...) | (false, any)
+value pcall: function<T, U, V, W, X, Y>((function(T, U, V, W, X): Y...), T, U, V, W, X): (true, Y...) | (false, any)
+value pcall: function<T, U, V, W, X, Y, Z>((function(T, U, V, W, X, Y): Z...), T, U, V, W, X, Y): (true, Z...) | (false, any)
 value print: function(...: any)
 value rawequal: function(any, any): boolean
 value rawget: function<T is Key, U>({T: U}, T): U?
@@ -297,3 +304,7 @@ value xpcall: function<T, U, V, W>((function(T, U, V)), (function(any): W), T, U
 value xpcall: function<T, U, V, W, X>((function(T, U, V): W), (function(any): X), T, U, V): (true, W) | (false, string | X)
 value xpcall: function<T, U, V, W, X, Y>((function(T, U, V): W, X), (function(any): Y), T, U, V): (true, W, X) | (false, string | Y)
 value xpcall: function<T, U, V, W, X, Y, Z>((function(T, U, V): W, X, Y), (function(any): Z), T, U, V): (true, W, X, Y) | (false, string | Z)
+value xpcall: function<T, U>((function(): T...), function(any): U): (true, T...) | (false, string | U)
+value xpcall: function<T, U, V>((function(T): U...), (function(any): V), T): (true, U...) | (false, string | V)
+value xpcall: function<T, U, V, W>((function(T, U): V...), (function(any): W), T, U): (true, V...) | (false, string | W)
+value xpcall: function<T, U, V, W, X>((function(T, U, V): W...), (function(any): X), T, U, V): (true, W...) | (false, string | X)

@@ -32,8 +32,9 @@ local rtype_base = Functions.rtype_base
 --- The return alternatives a written return list stands for, from the types the lowering gave its items.
 local function alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
   local alts: mut {Alt} = {}
-  for _, list in ipairs(rets.lists) do
+  for l, list in ipairs(rets.lists) do
     local alt: Alt = { items = {} }
+    local variadic = rets.variadic[l] == true
     local never = false
     for i, item in ipairs(list) do
       local t = ctx.store.boolean
@@ -42,7 +43,7 @@ local function alts_of_rets(ctx: Ctx, rets: Ast.Rets): {Alt}
       end
       if t.tag == "never" then
         never = true
-      elseif rets.variadic and i == #list then
+      elseif variadic and i == #list then
         alt.tail = t -- checked: field_fixed
       else
         alt.items[#alt.items + 1] = t -- checked: view_written

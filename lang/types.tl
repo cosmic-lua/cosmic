@@ -1264,9 +1264,8 @@ local function show_rets(f: Fn, names: Names): string
   table.sort(alts, function(a: SortedAlt, b: SortedAlt): boolean
     return a.order < b.order
   end)
-  -- TODO: spell an alternative that is empty or ends in `T...` among several, once the grammar's
-  -- `plist` takes `()` and `(A, T...)`: the text
-  -- below parses to a syntax error until then.
+  -- Each alternative in its own parentheses, an empty one as `()` and one with a tail as `(A, T...)`, as the grammar reads
+  -- them back.
   local out: mut {string} = {}
   for i, alt in ipairs(alts) do
     out[i] = "(" .. alt.text .. ")"

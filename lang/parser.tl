@@ -1169,6 +1169,7 @@ end
 parse_rets = function(): Ast.Rets
   local first = S.pos
   local lists: mut {{Ast.RType}} = {}
+  local variadics: mut {boolean} = {}
   local variadic = false
   if S.text == "(" then
     local open = S.pos
@@ -1180,36 +1181,40 @@ parse_rets = function(): Ast.Rets
     close(")", open, "return list")
     local head = items[1]
     if S.text == "|" and peek_text(1) == "(" and not arm_bar(false) then
-      lists[1] = items
+      lists[1], variadics[1] = items, variadic
       while S.text == "|" and not arm_bar(false) do
         advance()
         local o = S.pos
         local more: {Ast.RType} = {}
+        local more_variadic = false
         if expect("(", "to begin the next list of a union of value lists", "write each list of the union in parentheses: `(true, R) | (false, E)`") then
-          more = parse_rlist(true)
+          if S.text ~= ")" then
+            more, more_variadic = parse_rlist(true)
+          end
           close(")", o, "return list")
         end
         lists[#lists + 1] = more
+        variadics[#variadics + 1] = more_variadic
       end
     elseif #items == 1 and not variadic and (S.text == "?" or (S.text == "|" and not arm_bar(false))) and not ((head.kind == "Narrows")) then -- checked: nil_not_allowed
-      lists[1] = { continue_type(open, head) }
+      lists[1], variadics[1] = { continue_type(open, head) }, false
     else
-      lists[1] = items
+      lists[1], variadics[1] = items, variadic
     end
   else
     local items: {Ast.RType}
     items, variadic = parse_rlist(false)
-    lists[1] = items
+    lists[1], variadics[1] = items, variadic
   end
-  for _, list in ipairs(lists) do
+  for i, list in ipairs(lists) do
     for _, item in ipairs(list) do
-      if (item.kind == "Narrows") and (#lists > 1 or #list > 1 or variadic) then
+      if (item.kind == "Narrows") and (#lists > 1 or #list > 1 or variadics[i] == true) then
         report("narrowing_return", item.first, "a narrowing return is the whole return list: `" .. quoted_text(item.first, item.last) .. "` stands with others",
           "write the narrowing alone, `v is T` or `asserts v is T`, and return the other values by another function")
       end
     end
   end
-  return { kind = "Rets", id = 0, first = first, last = end_of(), lists = lists, variadic = variadic }
+  return { kind = "Rets", id = 0, first = first, last = end_of(), lists = lists, variadic = variadics }
 end
 
 parse_typeparams = function(): {Ast.TypeParam}

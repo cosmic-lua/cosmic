@@ -63,6 +63,16 @@ local CASES <const>: {Case} = {
     msg = "nil is given as the value of `s`, where `string` is wanted", fix = "declare what takes it `string?`",
   },
   {
+    code = "nil_not_allowed", source = "local u: string | integer = nil\n",
+    msg = "nil is given as the value of `u`, where `integer | string` is wanted",
+    fix = "declare what takes it `(integer | string)?`",
+  },
+  {
+    code = "nil_not_allowed", source = "local f: function(): (true, integer...) | (false, string) = nil\n",
+    msg = "nil is given as the value of `f`, where `function(): (true, integer...) | (false, string)` is wanted",
+    fix = "declare what takes it `(function(): (true, integer...) | (false, string))?`",
+  },
+  {
     code = "index_may_be_nil", source = "local xs: {string} = {}\nlocal s: string = xs[1]\n", at = { line = 2, column = 19 },
     msg = "`xs[1]` is `string?` (an index read may be nil), where `string` is wanted",
     fix = "iterate with `for _, v in ipairs(xs)`",

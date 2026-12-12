@@ -257,7 +257,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       local cursor = if target ~= nil then Refusals.optional_local(ctx, target) else nil end
       report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(w) .. " is wanted",
         if cursor ~= nil then cursor .. ", or give a value" else
-          "give a value, or declare what takes it `" .. w .. "?` (a parameter or field `name?: T`)" end, shown)
+          "give a value, or declare what takes it `" .. show(ctx, ctx.store:optional(want)) ..
+            "` (a parameter or field `name?: T`)" end, shown)
     elseif (e.kind == "Index") then
       report(ctx, "index_may_be_nil", node, s .. " is " .. quoted(g) .. " (an index read may be nil), where " ..
           quoted(w) .. " is wanted" .. where,

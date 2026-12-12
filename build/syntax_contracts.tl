@@ -632,7 +632,7 @@ local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: bo
     return
   end
   -- A variadic tail (`T | nil, string...`) is as many slots as a caller cares to bind.
-  if (#declared > 2 or rets.variadic) and not stand_in then
+  if (#declared > 2 or rets.variadic[1] == true) and not stand_in then
     report(run, line, string.format("%s: a fallible function answers two results and nothing in a third; " ..
         "fold it into the reason or a structured error record (only cosmic.sys answers an errno)", name))
     return

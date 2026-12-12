@@ -105,12 +105,8 @@ end
 function LuaTail.bytecode_of(code: string, name: string, file: string): string?, string
   local chunk, load_trouble = Compiled.load(code, "@" .. name, {})
   if chunk == nil then
-    -- TODO: tl's checker passes what Lua 5.5 refuses only here:
-    -- `global`, which Lua reserves, as a local, parameter, field or
-    -- method name; a `goto` into a local's scope; and `function f()`
-    -- over a `<const>` local or a for loop's control variable. The
-    -- generator would write a key named `global` as `["global"]`, and
-    -- the checker refuse the rest, as it does an assignment.
+    -- The parser refuses what Lua 5.5 would refuse here before the generator writes it: `global` as a local or
+    -- parameter name (reserved_word), `goto` (label_or_goto) and `function f()` over any name (bare_function).
     return nil, at_source_line(tostring(load_trouble), file)
   end
   local bytecode = dump(chunk, false)

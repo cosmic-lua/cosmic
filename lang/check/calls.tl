@@ -227,7 +227,8 @@ local function returns_fit(ctx: Ctx, lit: Ast.FunctionLit, g: Fn): boolean
   if written == nil then
     return true
   end
-  for _, list in ipairs(written.lists) do
+  for l, list in ipairs(written.lists) do
+    local variadic = written.variadic[l] == true
     local never = false
     for _, item in ipairs(list) do
       if not ((item.kind == "Narrows")) then
@@ -236,10 +237,10 @@ local function returns_fit(ctx: Ctx, lit: Ast.FunctionLit, g: Fn): boolean
       end
     end
     if not never then
-      local values = #list - (if written.variadic then 1 else 0 end)
+      local values = #list - (if variadic then 1 else 0 end)
       local fits = false
       for _, alt in ipairs(g.rets) do
-        fits = fits or (#alt.items == values and (alt.tail ~= nil) == written.variadic)
+        fits = fits or (#alt.items == values and (alt.tail ~= nil) == variadic)
       end
       if not fits then
         return false
@@ -682,12 +683,12 @@ function Calls.hooks(ctx: Ctx): Generics.Hooks
 end
 
 Calls.fixes = {
-  pcall = "`pcall` passes on at most 6 values, takes a function that answers at most 3 values and none that answers `T...`, " ..
-    "and takes no function that may be nil; a function that answers alternatives (`(T) | (nil, Failure)`) goes in a " ..
+  pcall = "`pcall` passes on at most 6 values, takes a function that answers at most 3 values or any number of one type " ..
+    "(`T...`), and takes no function that may be nil; a function that answers alternatives (`(T) | (nil, Failure)`) goes in a " ..
     "closure that binds its values (`pcall(function(): T? local v, _ = f(x) return v end)`): pass arguments one " ..
     "overload accepts, in its order",
-  xpcall = "`xpcall` passes on at most 3 values, takes a function that answers at most 3 values and none that answers " ..
-    "`T...`, and takes no function that may be nil: pass arguments one overload accepts, in its order",
+  xpcall = "`xpcall` passes on at most 3 values, takes a function that answers at most 3 values or any number of one " ..
+    "type (`T...`), and takes no function that may be nil: pass arguments one overload accepts, in its order",
   ["table.sort"] = "pass a comparator (`table.sort(xs, function(a, b) return a.key < b.key end)`), because `<` orders only " ..
     "numbers and strings of one type, and classes that declare `__lt` and `__le`; or pass arguments one overload accepts, in its order",
 }
