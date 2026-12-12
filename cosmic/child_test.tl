@@ -207,6 +207,33 @@ local function test_options_are_validated()
   end)
 end
 
+--- A NUL byte in a word, the directory or the environment is refused
+--- before a start: the system would read the word as ending there, so
+--- the child would run with words other than those asked; and
+--- noexec_scratch is refused without the unveil that holds it.
+local function test_a_nul_byte_and_a_lone_noexec_scratch_are_refused()
+  local record Case
+    says: string
+    argv: {string}
+    opts: Child.Options
+  end
+  local cases: {Case} = {
+    { says = "argv[2]", argv = { "/never-started", "a\0b" }, opts = { timeout_ns = Child.FOREVER } },
+    { says = "cwd", argv = { "/never-started" }, opts = { timeout_ns = Child.FOREVER, cwd = "/tmp\0/x" } },
+    { says = "environment name", argv = { "/never-started" },
+      opts = { timeout_ns = Child.FOREVER, env = { ["A\0B"] = "1" } } },
+    { says = "environment value", argv = { "/never-started" },
+      opts = { timeout_ns = Child.FOREVER, env = { A = "1\0B=2" } } },
+  }
+  for _, case in ipairs(cases) do
+    Test.raises(function() local _, _ = Child.start(case.argv, case.opts) end,
+      "child: " .. case.says .. " contains a NUL byte")
+  end
+  Test.raises(function()
+    local _, _ = Child.start({ "/never-started" }, { timeout_ns = Child.FOREVER, sandbox = { noexec_scratch = true } })
+  end, "child: noexec_scratch requires unveil")
+end
+
 --- Bad IDs and namespace combinations are rejected before opening any
 --- child pipes or attempting an executable.
 local function test_credentials_reject_invalid_ids_and_namespace_options()
