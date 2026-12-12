@@ -165,6 +165,11 @@ local function test_keys_refused_by_jwk()
     assert(key == nil and tostring(why):find(says, 1, true) ~= nil, why)
   end
   refused({ kty = "EC", crv = "P-384", x = "AA", y = "AA" }, "P-256")
+  -- Another curve's name on a point that is P-256's is refused by the name.
+  for _, crv in ipairs({ "P-384", "secp256k1", "p-256" }) do
+    refused({ kty = "EC", crv = crv, x = ES_X, y = ES_Y }, "jose: an EC key must be on P-256")
+  end
+  refused({ kty = "EC", x = ES_X, y = ES_Y }, "jose: an EC key must be on P-256")
   refused({ kty = "EC", crv = "P-256", x = "AA", y = "AA" }, "32 bytes")
   refused({ kty = "EC", crv = "P-256", x = ES_X, y = ES_Y, d = "AA" }, "private")
   refused({ kty = "EC", crv = "P-256", x = ES_X, y = ES_Y, alg = "RS256" }, "cannot sign")
