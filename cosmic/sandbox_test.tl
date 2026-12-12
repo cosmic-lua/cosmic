@@ -940,6 +940,17 @@ local function test_permits_asks_each_action_of_the_path_or_its_directory(tmp: s
   assert(Fs.symlink(outside .. "/new.txt", inside .. "/dangling"))
   assert(not permitted(dir, inside .. "/dangling", "write") and not permitted(dir, inside .. "/dangling/x", "create"))
   assert(not permitted(dir, inside .. "/no/../../out/x", "create"))
+  -- A last name of . or .. names the directory it is in, or the one
+  -- above: a remove or a create there would act on a directory the
+  -- prefix of the path does not.
+  assert(Fs.mkdirs(inside .. "/sub"))
+  for _, path in ipairs({ inside .. "/sub/..", inside .. "/sub/.", inside .. "/sub/../", inside .. "/sub/./" }) do
+    for _, action in ipairs({ "remove", "create", "write" }) do
+      local real, refusal = Sandbox.permits(dir, path, action)
+      assert(real == nil and tostring(refusal):find("names no file in a directory", 1, true) ~= nil,
+        path .. " " .. action .. ": " .. tostring(real) .. " " .. tostring(refusal))
+    end
+  end
   assert(not permitted(dir, "in/f.txt", "read"))
   local _, unknown = Sandbox.permits(dir, inside, "append")
   assert(tostring(unknown):find("is no action", 1, true) ~= nil, unknown)
@@ -1007,6 +1018,14 @@ local function test_permits_refuses_from_grants_and_proc(tmp: string)
   local proc, why = Sandbox.permits(everything, "/proc/self/environ", "read")
   assert(proc == nil and tostring(why):find("/proc", 1, true) ~= nil, why)
   assert(text_of(function() return Sandbox.permits(everything, "/", "read") end) == "/")
+  -- The root is no file in a directory: a grant of / does not let it be removed or made.
+  for _, root in ipairs({ "/", "//" }) do
+    for _, action in ipairs({ "remove", "create" }) do
+      local real, refusal = Sandbox.permits(everything, root, action)
+      assert(real == nil and tostring(refusal):find("names no file in a directory", 1, true) ~= nil,
+        root .. " " .. action .. ": " .. tostring(real) .. " " .. tostring(refusal))
+    end
+  end
   local _, none = Sandbox.permits({ grants = { { profile = "nosuch" } } }, base, "read")
   assert(tostring(none):find("nosuch", 1, true) ~= nil, none)
 end
