@@ -1008,7 +1008,8 @@ local loose = GitFixture.loose
 local loose_commit = GitFixture.loose_commit
 
 --- A fast-forward to a hostile tree is refused before anything is
---- written: a `..` part, a link named .gitmodules, a blob the store
+--- written: a `..` part, a `.git` HFS+ reads past an ignorable code
+--- point, a link named .gitmodules, a blob the store
 --- lacks, and an untracked link where a directory goes, whose target is
 --- left alone.
 local function test_fast_forward_refuses_hostile_trees(tmp: string)
@@ -1026,6 +1027,12 @@ local function test_fast_forward_refuses_hostile_trees(tmp: string)
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "..", up } }), "..")
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules", text } }),
     ".gitmodules may not be a symbolic link")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules\u{feff}", text } }),
+    ".gitmodules may not be a symbolic link")
+  local hooks = loose(root, "tree", "100755 pre-commit\0" .. Codec.unhex(text)!)
+  local dotgit = loose(root, "tree", "40000 hooks\0" .. Codec.unhex(hooks)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", ".g\u{200c}it", dotgit } }),
+    "path holds a \".g\u{200c}it\" part")
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", "b.txt", string.rep("cd", 20) } }), string.rep("cd", 20))
   assert(Fs.mkdirs(tmp .. "/outside"))
   assert(Fs.symlink(tmp .. "/outside", root .. "/d"))
