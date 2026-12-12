@@ -541,6 +541,35 @@ local function test_a_parser_refuses_with_the_status_a_server_sends()
   assert(parser_code("GET /#f HTTP/1.1\r\n\r\n") == 400)
 end
 
+--- A chunk's data followed by anything but CRLF is refused, so that
+--- the bytes past a chunk's size are never read as the next chunk's
+--- size line (request smuggling): whole, and split at every byte.
+local function test_a_chunk_not_followed_by_crlf_is_refused()
+  local head = "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+  local crlf <const> = "a chunk's data is not followed by CRLF"
+  local reasons: {string:string} = { ["3\r\nabcd\r\n0\r\n\r\n"] = crlf, ["3\r\nabc0\r\n\r\n"] = crlf,
+    ["3\r\nabc\r0\r\n\r\n"] = crlf, ["3\r\nabcX\r\n"] = crlf,
+    ["3\r\nabc\n0\r\n\r\n"] = "a line ends in a bare LF" }
+  for tail, reason in pairs(reasons) do
+    local text = head .. tail
+    for size = 1, #text do
+      local p = request_parser()
+      local event: wire.Event = { step = "more", next = 1, code = 0, reason = "" }
+      for at = 1, #text, size do
+        local chunk = text:sub(at, at + size - 1)
+        local pos = 1
+        repeat
+          event = p:feed(chunk, pos)
+          pos = event.next
+        until event.step ~= "data" and event.step ~= "head"
+        if event.step == "refused" then break end
+      end
+      assert(event.step == "refused" and event.code == 400, tail .. ": " .. event.step)
+      assert(event.reason == reason, tail .. ": " .. event.reason)
+    end
+  end
+end
+
 local function test_a_parser_finishes_empty_only_before_a_message()
   local p = request_parser()
   assert(p:feed("\r\n\r\n", 1).step == "more" and p:finish().step == "empty")
