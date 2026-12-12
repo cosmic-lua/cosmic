@@ -22,6 +22,9 @@ local _store = require("cosmic.store")
 local test_child = require("build.test_child")
 local Test = require("cosmic.test")
 local SeatbeltFixture = require("build.seatbelt_fixture")
+local Fake = require("cosmic.fake")
+-- The fake a case leaves running.
+local _ = require("build.sandbox_restrict_fake")
 
 --- The program is this one, which a test starts only with `tool`; its
 --- temporary directory is the test's own.
@@ -353,6 +356,44 @@ say("own", ps({ "/bin/sh", "-c", "exec " .. %q .. " -p $$ -o comm=" }))
   assert(other:find("^%d+ $") ~= nil, said.raw)
   assert(all:find("^%d+ $") ~= nil, said.raw)
   assert(own:find("^0 .*ps $") ~= nil, said.raw)
+end
+
+--- A restricted process cannot read the environment another process of
+--- its user started with, where a key the other has not yet moved off
+--- that memory sits (Env.hide; the agent moves its keys only once its
+--- code runs). A copy of ps reads a process's start through
+--- kern.procargs2, `-ww` so no width cuts the line: before the
+--- restriction it finds the key in the environment of a fake started
+--- with it, and after, nothing; it still finds the key in its own.
+local function test_another_process_s_environment_is_hidden_from_a_restricted_process(tmp: string)
+  SeatbeltFixture.macos_only("a process")
+  assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
+  local key = "sk-cosmic-test-" .. tostring(Proc.pid())
+  local probe = assert(Fake.build(tmp .. "/fake", "build.sandbox_restrict_fake"))
+  local sleeper <close> = assert(Child.start({ probe, "sleep-forever" }, { timeout_ns = Child.FOREVER,
+    env = { COSMIC_TEST_KEY = key } }))
+  local said = in_child(string.format([[
+local function ps(argv: {string}): string
+  local got, why = Child.run(argv, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })
+  if got == nil then return "failed " .. tostring(why) end
+  return tostring(got.code) .. " " .. ((got.stdout or ""):gsub("%%s+", " "))
+end
+local key, program, pid = %q, %q, %q
+local function finds(line: string): string return tostring(line:find(key, 1, true) ~= nil) .. " " .. line end
+say("before", finds(ps({ program, "-E", "-ww", "-p", pid, "-o", "command=" })))
+do local ok, trouble = Sandbox.restrict({
+  grants = { { profile = "system" }, { profile = "programs" }, { path = %q, letters = "rx" }, { calls = "fork" } } }); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
+say("after", finds(ps({ program, "-E", "-ww", "-p", pid, "-o", "command=" })))
+say("own", finds(ps({ "/bin/sh", "-c", "COSMIC_TEST_KEY=" .. key .. " exec " .. program .. " -E -ww -p $$ -o command=" })))
+]], key, tmp .. "/ps", tostring(sleeper.pid), tmp))
+  local _, _ = sleeper:stop(sys.SIGKILL)
+  local _, _ = sleeper:wait()
+  -- The read works unheld, and on itself held, so its failure on the
+  -- other process after is the restriction's.
+  assert(assert(said.lines["before"]):find("^true 0 ") ~= nil, said.raw)
+  assert(said.lines["restrict"] == "true ", said.raw)
+  assert(assert(said.lines["after"]):find("^false %d+ ") ~= nil, said.raw)
+  assert(assert(said.lines["own"]):find("^true 0 ") ~= nil, said.raw)
 end
 
 --- A policy with no limits is given a child's defaults: 1024 open files and

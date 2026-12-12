@@ -98,6 +98,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "startup.h"
 #include "store.h"
 #include "sandbox.h"
+#include "testing.h"
 
 const char *cosmic_path (lua_State *L, int index) {
   size_t length;
@@ -222,6 +223,46 @@ static void scrub_env (const char *name, size_t length) {
       while (*value != '\0') *value++ = '\0';
     }
   }
+}
+
+/* The bytes another process reads of this one's start: Linux's
+ * /proc/self/environ, macOS's KERN_PROCARGS2 of its own pid (its
+ * arguments, then its environment, NUL-separated). A test of
+ * [`scrub_env`] searches them for a secret. Nil, a message and the errno
+ * where they cannot be read. The block they are copied from is held by a
+ * guard, which the copy's push may raise past. */
+static void release_block (void *block) {
+  cosmic_free(block);
+}
+
+static int start_memory (lua_State *L) {
+  struct cosmic_guard *guard = cosmic_guard_push(L, release_block);
+  char *text = NULL;
+  size_t used = 0;
+#if defined(__APPLE__)
+  int argmax = 0;
+  size_t size = sizeof argmax;
+  int ask_argmax[2] = { CTL_KERN, KERN_ARGMAX };
+  if (sysctl(ask_argmax, 2, &argmax, &size, NULL, 0) != 0) return cosmic_fail(L, errno);
+  if (argmax <= 0) return cosmic_fail(L, EOVERFLOW);
+  text = cosmic_malloc((size_t)argmax);
+  if (text == NULL) return cosmic_fail(L, ENOMEM);
+  guard->resource = text;
+  used = (size_t)argmax;
+  int ask[3] = { CTL_KERN, KERN_PROCARGS2, (int)getpid() };
+  if (sysctl(ask, 3, text, &used, NULL, 0) != 0) return cosmic_fail(L, errno);
+#else
+  int failure = cosmic_read_whole("/proc/self/environ", &text, &used);
+  if (failure != 0) return cosmic_fail(L, failure);
+  guard->resource = text;
+#endif
+  lua_pushlstring(L, text, used);
+  return 1;
+}
+
+void cosmic_add_start_memory (lua_State *L) {
+  lua_pushcfunction(L, start_memory);
+  lua_setfield(L, -2, "start_memory");
 }
 
 /* setenv and unsetenv copy what they are given, so the value Lua owns
