@@ -262,8 +262,11 @@ end
 local function test_a_shortened_central_directory_is_refused()
   local raw, eocd = three_entry_zip()
   local size = rd32(raw, eocd + 12)
-  local r, _ = Zip.open_string(patch(raw, eocd + 12, le32(size - 10)))
-  assert(r == nil, "a short central directory was accepted")
+  -- Too short for three entries of no name, and long enough for that but not for the names they have.
+  local short, short_why = Zip.open_string(patch(raw, eocd + 12, le32(size - 10)))
+  assert(short == nil and tostring(short_why):find("cannot fit", 1, true) ~= nil, tostring(short_why))
+  local r, trouble = Zip.open_string(patch(raw, eocd + 12, le32(size - 1)))
+  assert(r == nil and tostring(trouble):find("zip: malformed central directory", 1, true) ~= nil, tostring(trouble))
 end
 
 local function test_an_entry_count_disagreeing_with_the_central_directory_is_refused()
@@ -285,6 +288,28 @@ local function test_a_huge_zip64_central_directory_size_is_refused()
     le32(0xFFFFFFFF) .. le32(0xFFFFFFFF) .. le16(0)
   local r, trouble = Zip.open_string(forged)
   assert(r == nil and tostring(trouble):find("outside", 1, true) ~= nil, tostring(trouble))
+end
+
+--- A zip64 locator that points past the file, or so near its end that
+--- the 56-byte record would run into the locator, is refused.
+local function test_a_zip64_record_outside_the_file_is_refused()
+  local raw, eocd = three_entry_zip()
+  local body = raw:sub(1, eocd - 1)
+  local function forged(at: integer): string
+    return body ..
+      "PK\6\7" .. le32(0) .. le64(at) .. le32(1) ..
+      "PK\5\6" .. le16(0) .. le16(0) .. le16(0xFFFF) .. le16(0xFFFF) ..
+      le32(0xFFFFFFFF) .. le32(0xFFFFFFFF) .. le16(0)
+  end
+  -- The last offset a 56-byte record fits before the locator is #body - 56.
+  for _, at in ipairs({ 1 << 40, #body - 10, #body - 55, -1 }) do
+    local r, trouble = Zip.open_string(forged(at))
+    assert(r == nil and tostring(trouble):find("zip64 end of central directory lies outside the file", 1, true) ~= nil,
+      tostring(at) .. ": " .. tostring(trouble))
+  end
+  -- There, bytes that are no zip64 record are refused as such.
+  local r, trouble = Zip.open_string(forged(#body - 56))
+  assert(r == nil and tostring(trouble):find("bad zip64 end of central directory record", 1, true) ~= nil, tostring(trouble))
 end
 
 local function test_a_zip64_size_past_2_63_is_refused_at_open()

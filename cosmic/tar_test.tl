@@ -241,6 +241,15 @@ local function test_a_base256_size_past_64_bits_is_refused_not_wrapped()
   assert(entry == nil and tostring(trouble):find("size field", 1, true) ~= nil, tostring(trouble))
 end
 
+--- A negative size, which base-256 can spell, is refused: a reader
+--- would skip back over blocks it read.
+local function test_a_negative_base256_size_is_refused()
+  for _, n in ipairs({ -1, -512, math.mininteger }) do
+    local entry, trouble = Tar.reader(Stream.from_string(with_field_12(125, base256_field_12(n)))):next()
+    assert(entry == nil and tostring(trouble):find("negative entry size", 1, true) ~= nil, tostring(trouble))
+  end
+end
+
 local function test_a_base256_mtime_past_64_bits_either_way_is_refused()
   -- 2^63, and -2^63 - 1: each one past an end of the integer range.
   for _, field in ipairs({

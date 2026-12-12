@@ -340,6 +340,23 @@ local function test_extract_refuses_a_symlink_escaping_the_destination(tmp: stri
   assert(written == nil and tostring(trouble):find("escaping the destination", 1, true) ~= nil, trouble)
 end
 
+--- A link entry where the destination holds a directory is refused,
+--- and the directory and what it holds are left alone.
+local function test_extract_refuses_a_link_over_a_directory(tmp: string)
+  local archive = tmp .. "/over_dir.tar"
+  local w = assert(Stream.create(archive))
+  local tw = Tar.writer(w)
+  assert(tw:add_symlink("adir", "elsewhere"))
+  assert(tw:close())
+  local dest = tmp .. "/out"
+  assert(Fs.mkdirs(dest .. "/adir"))
+  assert(Fs.write(dest .. "/adir/kept.txt", "kept"))
+  local written, trouble = Archive.extract(archive, dest, { links = "create" })
+  assert(written == nil and tostring(trouble):find("archive: " .. dest .. "/adir is a directory", 1, true) ~= nil,
+    tostring(trouble))
+  assert(Fs.read(dest .. "/adir/kept.txt") == "kept")
+end
+
 local function test_extract_refuses_a_backslash_symlink_target(tmp: string)
   local archive = tmp .. "/evil_link.tar"
   local w = assert(Stream.create(archive))
