@@ -97,7 +97,7 @@ local record json
   -- Marks `t`, or a new table, as a JSON array and gives it back; one
   -- [`with_holes`] marked keeps that mark. Raises when `t` has another
   -- metatable.
-  array: function(): {any}
+  array: function<T>(): {T}
   array: function<T>(t: {T}): {T}
   -- The same for a table kept by position, which may hold a hole (JSON
   -- Lines with a `null` line).

@@ -865,6 +865,17 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       Generics.expect(solver, item, expected)
     end
   end
+  -- A call given to `any` has its type read by nothing, so a parameter the arguments leave unsolved is `any` there
+  -- (`Json.encode_any(Json.array())`), and a literal that alone would fix it is checked as given to `any`
+  -- (`print(Json.array({ 1, Json.null }))`).
+  -- Not where a function is passed: its parameters would be typed `any` with no word of the program's saying so.
+  local to_any = expected ~= nil and store:non_nil(expected).tag == "any"
+  for _, p in ipairs(c.params) do
+    local open = Types.unfold(store:non_nil(p.type))
+    if open.tag == "fn" then
+      to_any = false
+    end
+  end
   local failure = ""
   for i = 1, #args do
     local want = parameter_at(c, off, i)
@@ -872,7 +883,14 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       local a = assert(args[i], "an argument is within the count")
       local e = peel(a)
       if (e.kind == "Table") or (e.kind == "String") or (e.kind == "Boolean") or (e.kind == "IfExp") or Calls.typed_literal(a) then
-        local t = ctx.walk.expr(ctx, a, nil)
+        local united = not to_any and (e.kind == "Table")
+        if united then
+          ctx.united_literals[e.id] = true
+        end
+        local t = ctx.walk.expr(ctx, a, if to_any and (e.kind == "Table") then store.any else nil end)
+        if united then
+          ctx.united_literals[e.id] = nil
+        end
         prep.pending[i] = nil
         prep.known[i] = t
         Generics.match(solver, want, t, "into", i)
@@ -886,6 +904,11 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   local holes: mut {integer} = {}
   for i = 1, #c.tparams do
     local held = Generics.value(solver, i)
+    -- A bound `any` does not meet is left to `cannot_infer`.
+    local bounds = c.tparams[i]!.bounds or {}
+    if held == nil and to_any and #bounds == 0 and solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
+      held = store.any
+    end
     if held ~= nil then
       given[#given + 1] = held
     else

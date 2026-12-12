@@ -59,7 +59,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local output: string
   if parsed.set["--json"] == true then
-    Json.array(report.files) -- checked: not_assignable
+    Json.array(report.files)
     Json.array(report.warnings)
     for _, file in ipairs(report.files) do
       Json.array(file.unknown_tables)

@@ -995,7 +995,10 @@ end
 local function test_json_leaves_nothing_whenever_an_allocation_fails()
   local text = '{"b": [1, 2.5, "x\\u00e9", true, null], "a": {"c": {}, "d": []}}'
   local wide: mut {string: any} = {}
-  for i = 1, 80 do wide["key" .. tostring(i)] = Json.array({ i, "value " .. tostring(i) }) end -- checked: any_use
+  for i = 1, 80 do
+    local row: {Json.Value} = { i, "value " .. tostring(i) }
+    wide["key" .. tostring(i)] = Json.array(row) -- checked: any_use
+  end
   -- An object too large for a set of its keys on the C stack, whose
   -- keys go through a Lua table, holding a key twice.
   local wide_text = assert(Json.encode_any(wide)):gsub("}$", ',"key1":0}')
