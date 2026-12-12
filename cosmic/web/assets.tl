@@ -223,6 +223,15 @@ local record Seen
   asset: Assets.Asset
 end
 
+--- Whether a component of `path` starts with ".", once the code points
+--- HFS+ ignores in a name (U+200C-200F, U+202A-202E, U+206A-206F,
+--- U+FEFF) are dropped: HFS+ opens "\u{200c}.env" as ".env".
+local function is_hidden(path: string): boolean
+  local bare = ("/" .. path):gsub("\xe2\x80[\x8c-\x8f\xaa-\xae]", ""):gsub("\xe2\x81[\xaa-\xaf]", "")
+    :gsub("\xef\xbb\xbf", "")
+  return bare:find("/%.") ~= nil
+end
+
 -- TODO: serve a file past 1 MiB as a Reader with `length` set and a
 -- modification-time tag, once
 -- [`Source.get`] can return a file without its bytes in memory; every file is
@@ -233,8 +242,10 @@ end
 --- the files are edited while the program runs. A request costs a
 --- stat call, a real-path check and, after an edit, a read.
 ---
---- A link inside `root` that leads outside it is not followed: the
---- file's real path must be under `root`'s. This is no protection for a
+--- A link inside `root` is followed only where the file's real path is
+--- under `root`'s and none of its components below `root` is hidden:
+--- `x.txt -> .env` and `g -> .git` are not served. A hard link to a
+--- hidden file is not told apart, and is served. This is no protection for a
 --- directory a user writes to (a race between the check and the read
 --- remains): never serve uploads with it.
 --- @param root string The directory
@@ -248,7 +259,7 @@ function Assets.directory(root: string): Assets.Source
     get = function(_self: Assets.Source, path: string): Assets.Asset?, string
       local why = path_refusal(path)
       if why ~= nil then return miss(path, why) end
-      if ("/" .. path):find("/%.") then return miss(path, "a hidden file") end
+      if is_hidden(path) then return miss(path, "a hidden file") end
       local base, base_why = Fs.absolute(root)
       if base == nil then return miss(path, tostring(base_why)) end
       local full = root .. "/" .. path
@@ -256,6 +267,9 @@ function Assets.directory(root: string): Assets.Source
       if real == nil then return miss(path, tostring(real_why)) end
       local prefix = if base:sub(-1) == "/" then base else base .. "/" end
       if real:sub(1, #prefix) ~= prefix then return miss(path, "outside the root") end
+      if is_hidden(real:sub(#prefix + 1)) then
+        return miss(path, "a link to a hidden file")
+      end
       local st, st_why = Fs.stat(real)
       if st == nil then return miss(path, tostring(st_why)) end
       if st.kind ~= "file" then return miss(path, "not a file") end

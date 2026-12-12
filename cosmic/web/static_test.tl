@@ -435,16 +435,24 @@ local function test_a_dotfile_a_link_out_and_a_directory_are_not_served(tmp: str
   assert(Fs.write(tmp .. "/root/sub/.htpasswd", "TOPSECRET"))
   assert(Fs.symlink(tmp .. "/secret.txt", tmp .. "/root/leak.txt"))
   assert(Fs.symlink(tmp, tmp .. "/root/up"))
+  assert(Fs.symlink(".env", tmp .. "/root/x.txt"))
+  assert(Fs.symlink(".git", tmp .. "/root/g"))
+  assert(Fs.symlink("sub/.hidden", tmp .. "/root/h"))
+  assert(Fs.symlink("sub/.htpasswd", tmp .. "/root/pw.txt"))
+  assert(Fs.symlink("ok.txt", tmp .. "/root/alias.txt"))
   assert(Fs.write(tmp .. "/root/ok.txt", "fine"))
   local client = client_of({ source = Assets.directory(tmp .. "/root") })
   for _, path in ipairs({ "/static/.env", "/static/.git/config", "/static/sub/.hidden/x",
       "/static/sub/.htpasswd", "/static/leak.txt", "/static/up/secret.txt", "/static/sub", "/static/sub/",
+      "/static/x.txt", "/static/g/config", "/static/h/x", "/static/pw.txt", "/static/%E2%80%8C.env",
+      "/static/%EF%BB%BF.git/config",
       "/static/%2eenv", "/static/%2Eenv", "/static/.%65nv" }) do
     local res = client:get(path)
     assert(res.status == 404, path .. " answered " .. tostring(res.status))
     assert(not res.body:find("TOPSECRET", 1, true), path)
   end
   assert(client:get("/static/ok.txt").status == 200)
+  assert(client:get("/static/alias.txt").body == "fine")
 end
 
 local function test_a_name_with_odd_bytes_is_served_by_its_escaped_url(tmp: string)
