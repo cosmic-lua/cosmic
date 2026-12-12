@@ -557,6 +557,51 @@ local function test_add_refuses_each_hostile_part_of_a_path_that_exists(tmp: str
   assert(assert(Fs.read(root .. "/.git/index")) == before)
 end
 
+--- What a hostile store, config or index holds is refused where it is
+--- read: an object name that is no name (a path out of the store), a
+--- loose object whose header says another size than it holds, a HEAD
+--- naming a malformed ref where a commit reads it, includes that nest
+--- deeper than git allows or read too many files, a ref storage other
+--- than files, and an index extension git requires that is not known.
+local function test_a_hostile_store_config_and_index_are_refused(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  local none, why = repo:read("../../../config")
+  assert(none == nil and tostring(why):find("not an object name", 1, true) ~= nil, tostring(why))
+  local text = "blob 9\0abc"
+  local oid = Codec.hex(Hash.digest("unsafe-sha1", text))
+  put(root, ".git/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", text)))
+  none, why = repo:read(oid)
+  assert(none == nil and tostring(why):find("loose object size mismatch", 1, true) ~= nil, tostring(why))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/../config\n"))
+  local made, made_why = repo:commit({ message = "on a malformed HEAD", allow_empty = true })
+  assert(made == nil and tostring(made_why):find("HEAD names a malformed ref", 1, true) ~= nil, tostring(made_why))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  local config = assert(Fs.read(root .. "/.git/config"))
+  put(root, ".git/loop.inc", "[include]\n\tpath = loop.inc\n")
+  assert(Fs.write(root .. "/.git/config", config .. "[include]\n\tpath = loop.inc\n"))
+  local deep, deep_why = Git.open(root)
+  assert(deep == nil and tostring(deep_why):find("nest deeper than git allows", 1, true) ~= nil, tostring(deep_why))
+  assert(Fs.write(root .. "/.git/config", config .. "[include]\n" .. string.rep("\tpath = absent.inc\n", 1001)))
+  local wide, wide_why = Git.open(root)
+  assert(wide == nil and tostring(wide_why):find("read more than 1000 in all", 1, true) ~= nil, tostring(wide_why))
+  assert(Fs.write(root .. "/.git/config", (config:gsub("repositoryformatversion = 0", "repositoryformatversion = 1")) ..
+      "[extensions]\n\trefStorage = reftable\n"))
+  local tabled, tabled_why = Git.open(root)
+  assert(tabled == nil and tostring(tabled_why):find("ref storage reftable is not supported", 1, true) ~= nil,
+    tostring(tabled_why))
+  assert(Fs.write(root .. "/.git/config", config))
+  -- A lowercase signature is an extension git requires readers to know,
+  -- one with no bytes of its own at the index's end too.
+  for _, payload in ipairs({ "", "xyz" }) do
+    local body = "DIRC" .. string.pack(">I4I4", 2, 0) .. "link" .. string.pack(">I4", #payload) .. payload
+    assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
+    local status, status_why = assert(Git.open(root)):status()
+    assert(status == nil and tostring(status_why):find('index extension "link" is not supported', 1, true) ~= nil,
+      tostring(status_why))
+  end
+end
+
 --- Untracked files as `git status -uall` lists them: ignore rules from
 --- `.gitignore` at each level, `info/exclude`, negation, anchors,
 --- directory-only rules and `**`, a nested repository, and a tracked

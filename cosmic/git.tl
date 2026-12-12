@@ -1386,7 +1386,7 @@ local function read_index(path: string): (Index) | (nil, Failure)
       oid = oid, flags = flags & 0xF000, xflags = xflags, path = entry_path,
     }
   end
-  while at + 8 <= #body do
+  while at + 7 <= #body do
     local sig, len = string.unpack(">c4I4", body, at)
     local first = sig:byte(1)!
     if first < 65 or first > 90 then
