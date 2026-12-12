@@ -1539,6 +1539,25 @@ local function test_diff_accepts_the_nesting_decode_accepts_and_no_more()
   assert(#Json.diff(nested(Json.depth_limit, 1), nested(Json.depth_limit, "x")) == 1)
 end
 
+--- The core tells a whole equal table at once, so the walk goes only
+--- into the parts that differ, and still refuses what is not JSON
+--- inside parts that are equal.
+local function test_diff_skips_equal_tables_and_still_refuses_what_is_not_json()
+  local text = '{"a":[1,2,{"b":null}],"c":{"d":"e","f":[]},"g":{},"h":1.0}'
+  assert(#Json.diff(decoded(text)!, decoded(text)!) == 0)
+  local changed = decoded('{"a":[1,2,{"b":null}],"c":{"d":"e","f":[]},"g":{},"h":1}')!
+  assert(#Json.diff(decoded(text)!, changed) == 0, "1.0 and 1 are one number")
+  local deep = Json.diff(decoded(text)!, decoded('{"a":[1,2,{"b":0}],"c":{"d":"e","f":[]},"g":{},"h":1}')!)
+  assert(#deep == 1 and deep[1].path == "/a/2/b", "the one difference, deep inside")
+  local kinds = Json.diff(decoded('{"f":[]}')!, decoded('{"f":{}}')!)
+  assert(#kinds == 1 and kinds[1].path == "/f", "an empty array and an empty object differ")
+  local ok, why = lua_of("local inside = { x = { y = { 1, a = 2 } } }; return pcall(Json.diff, inside, inside)")
+  assert(ok == false and tostring(why):find("mixed keys", 1, true) ~= nil, tostring(why))
+  -- A marked array holding a key that is not a position is mixed too.
+  local marked_ok, marked_why = lua_of("local t = Json.array({ 1 }); t.x = 2; return pcall(Json.diff, { t }, { t })")
+  assert(marked_ok == false and tostring(marked_why):find("mixed keys", 1, true) ~= nil, tostring(marked_why))
+end
+
 local function test_diff_compares_nan_and_infinities_without_failing()
   local nan = 0 / 0
   local inf = math.huge

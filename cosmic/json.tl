@@ -1279,12 +1279,16 @@ function Json.to_array(value: any): ({Json.Value}) | (nil, Failure)
   return Check.items(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
 end
 
---- The highest position of the array `t`, holes and all.
-local function last_position(t: {any: any}): integer -- declared: key_type
-  local m = Json.members(t, true)
+--- The highest position of an array whose members `m` are, holes and all.
+local function last_of(m: Json.Members): integer
   local last = m.keys[#m.keys]
   if m.layout == "hole" and last is integer then return last end
   return m.extent
+end
+
+--- The highest position of the array `t`, as [`last_of`] says of its members.
+local function last_position(t: {any: any}): integer -- declared: key_type
+  return last_of(Json.members(t, true))
 end
 
 --- Whether `t` holds an array's elements, as `encode` would write it:
@@ -1320,27 +1324,30 @@ end
 
 --- Which kind of JSON value `v` is, for [`Json.diff`]: "array" for one
 --- [`Json.layout`] calls an array or has holes, "object", "string",
---- "number", "boolean" or "null". Raises on a table of mixed keys or a
+--- "number", "boolean" or "null", and a table's [`Json.members`], so a
+--- walk classifies each table once. Raises on a table of mixed keys or a
 --- value that is none of them.
-local function diff_kind(v: any): string
-  if v is string then return "string" end
-  if v is number then return "number" end
-  if v is boolean then return "boolean" end
-  if rawequal(v, raw.null) then return "null" end
+local function diff_shape(v: any): string, Json.Members?
+  if v is string then return "string", nil end
+  if v is number then return "number", nil end
+  if v is boolean then return "boolean", nil end
+  if rawequal(v, raw.null) then return "null", nil end
   local t = table_of(v)
   if t == nil then error("json: diff: a " .. type(v) .. " is not a JSON value", 0) end
-  local layout = Json.layout(t)
-  if layout == "mixed" then error("json: diff: a table with mixed keys is not a JSON value", 0) end
-  return if layout == "object" then "object" else "array" end
+  local m = Json.members(t, true)
+  if m.layout == "mixed" then
+    error("json: diff: a table with mixed keys is not a JSON value", 0)
+  end
+  return if m.layout == "object" then "object" else "array" end, m
 end
 
 --- Raises for a table at `level` (the tables from the root down to it,
 --- itself included) past [`Json.depth_limit`], as `decode` and [`to_value`]
 --- count nesting, or one that contains itself.
-local function diff_level(level: integer, pointer: string)
+local function diff_level(level: integer, steps: {string | integer})
   if level > Json.depth_limit then
     error(("json: diff: nesting at %s is deeper than %d, or a table contains itself"):format(
-      at_pointer(pointer), Json.depth_limit), 0)
+      at_pointer(pointer_of(steps)), Json.depth_limit), 0)
   end
 end
 
@@ -1348,73 +1355,106 @@ end
 --- for a [`Json.Difference`]; nil for nil. A number is kept whatever it is
 --- (NaN and the infinities are values here), which [`Json.to_value`] would
 --- refuse, so the copy is made here, and strings are not checked.
-local function diff_value(v: any, pointer: string, level: integer): Json.Value?
+local function diff_value(v: any, steps: mut {string | integer}, level: integer): Json.Value?
   if v == nil then return nil end
   if v is string then return v end
   if v is number then return v end
   if v is boolean then return v end
   if rawequal(v, raw.null) then return Json.null end
   local t = table_of(v)
-  if diff_kind(v) == "array" and t ~= nil then
-    diff_level(level + 1, pointer)
+  local shape, m = diff_shape(v)
+  if t == nil or m == nil then return nil end
+  if shape == "array" then
+    diff_level(level + 1, steps)
     local items: mut {Json.Value} = {}
-    for i = 1, last_position(t) do
-      local item = diff_value(t[i], pointer .. "/" .. tostring(i - 1), level + 1)
+    for i = 1, last_of(m) do
+      steps[#steps + 1] = i
+      local item = diff_value(t[i], steps, level + 1)
+      steps[#steps] = nil
       items[#items + 1] = if item == nil then Json.null else item end
     end
     return Json.array(items)
   end
   local members: mut {string: Json.Value} = {}
-  if t == nil then return members end
-  diff_level(level + 1, pointer)
-  for _, key in ipairs(Json.members(t, true).keys) do
+  diff_level(level + 1, steps)
+  for _, key in ipairs(m.keys) do
     if key is string then
-      local member = diff_value(t[key], pointer .. "/" .. pointer_segment(key), level + 1)
+      steps[#steps + 1] = key
+      local member = diff_value(t[key], steps, level + 1)
+      steps[#steps] = nil
       if member ~= nil then members[key] = member end
     end
   end
   return members
 end
 
+--- Appends to `out` the difference of `want` and `got` at `steps`.
+local function differ(want: any, got: any, steps: mut {string | integer}, level: integer, out: mut {Json.Difference})
+  local wanted, found = diff_value(want, steps, level), diff_value(got, steps, level)
+  local path = pointer_of(steps)
+  out[#out + 1] = { path = path, want = wanted, got = found }
+end
+
 --- Appends to `out` each place `want` and `got`, either of which may be nil
---- for nothing, differ, in the order [`Json.diff`] documents.
-local function diff_walk(want: any, got: any, pointer: string, level: integer, out: mut {Json.Difference})
+--- for nothing, differ, in the order [`Json.diff`] documents. `steps` lead
+--- to them from the root, each counted from 1; a JSON Pointer is made of
+--- them only for a difference or a failure, not at each place walked.
+local function diff_walk(want: any, got: any, steps: mut {string | integer}, level: integer, out: mut {Json.Difference})
   if want == nil and got == nil then return end
   local same: boolean
-  local want_kind = if want == nil then "" else diff_kind(want) end
-  local got_kind = if got == nil then "" else diff_kind(got) end
+  local want_kind, mine: string, Json.Members? = "", nil
+  if want ~= nil then want_kind, mine = diff_shape(want) end
+  local got_kind, theirs: string, Json.Members? = "", nil
+  if got ~= nil then got_kind, theirs = diff_shape(got) end
   if want_kind ~= got_kind then
-    local wanted, found = diff_value(want, pointer, level), diff_value(got, pointer, level)
-    out[#out + 1] = { path = pointer, want = wanted, got = found }
+    differ(want, got, steps, level, out)
+    return
+  end
+  -- Most of two values that are mostly alike is alike: the core tells
+  -- that of a whole table at once, and the walk goes into the rest.
+  if (want_kind == "array" or want_kind == "object") and raw.same(want, got, level) == true then
     return
   end
   if want_kind == "array" then
     local a, b = table_of(want), table_of(got)
-    if a == nil or b == nil then return end
-    diff_level(level + 1, pointer)
-    local last = math.max(last_position(a), last_position(b))
+    if a == nil or b == nil or mine == nil or theirs == nil then return end
+    diff_level(level + 1, steps)
+    local last = math.max(last_of(mine), last_of(theirs))
     for i = 1, last do
-      diff_walk(a[i], b[i], pointer .. "/" .. tostring(i - 1), level + 1, out)
+      steps[#steps + 1] = i
+      diff_walk(a[i], b[i], steps, level + 1, out)
+      steps[#steps] = nil
     end
     return
   end
   if want_kind == "object" then
     local a, b = table_of(want), table_of(got)
-    if a == nil or b == nil then return end
-    diff_level(level + 1, pointer)
-    local names: mut {string} = {}
-    local seen: mut {string: boolean} = {}
-    for _, table_ in ipairs({ a, b }) do
-      for _, key in ipairs(Json.members(table_, true).keys) do
-        if key is string and seen[key] == nil then
-          seen[key] = true
-          names[#names + 1] = key
-        end
+    if a == nil or b == nil or mine == nil or theirs == nil then return end
+    diff_level(level + 1, steps)
+    -- Both lists of names are sorted, so one pass merges them in order.
+    local wanted, found = mine.keys, theirs.keys
+    local i, j = 1, 1
+    local last: string? = nil
+    while i <= #wanted or j <= #found do
+      local x, y = wanted[i], found[j]
+      local name: string
+      if x is string and (not (y is string) or x <= y) then
+        name = x
+        i = i + 1
+        if y is string and x == y then j = j + 1 end
+      elseif y is string then
+        name = y
+        j = j + 1
+      else
+        break
       end
-    end
-    table.sort(names)
-    for _, name in ipairs(names) do
-      diff_walk(a[name], b[name], pointer .. "/" .. pointer_segment(name), level + 1, out)
+      -- A table that lists its keys by `__pairs` may list one twice.
+      if name ~= last then
+        last = name
+        steps[#steps + 1] = name
+        diff_walk(a[name], b[name], steps, level + 1, out)
+        steps[#steps] = nil
+      end
     end
     return
   end
@@ -1427,10 +1467,7 @@ local function diff_walk(want: any, got: any, pointer: string, level: integer, o
   else
     same = rawequal(want, got)
   end
-  if not same then
-    local wanted, found = diff_value(want, pointer, level), diff_value(got, pointer, level)
-    out[#out + 1] = { path = pointer, want = wanted, got = found }
-  end
+  if not same then differ(want, got, steps, level, out) end
 end
 
 --- Where the JSON value `got` differs from `want`, as a list of
@@ -1458,7 +1495,7 @@ end
 ---     assert(#differences == 1 and differences[1].path == "/tags/1" and differences[1].got == "teal")
 function Json.diff(want: Json.Value, got: Json.Value): {Json.Difference}
   local out: mut {Json.Difference} = {}
-  diff_walk(want, got, "", 0, out)
+  diff_walk(want, got, {}, 0, out)
   return out
 end
 
