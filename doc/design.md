@@ -370,6 +370,14 @@ exists.
   unless a handler asks, and the core sets no such handler. expat
   reads. the core's own C hands each event to Lua. it appends the
   event under `lua_pcall`, so no raise crosses expat.
+- JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
+  on the first half alone, a pass over every byte of a large text.
+  written in Teal, the layout took 3.1 s on a 10 MB document, and a
+  `text:find('[%[{"%],:}]', i)` loop over the same text took 0.47 s,
+  nearly twice the whole layout in C, which takes 0.26 s. Teal that
+  does a token's work at each byte reads about 3 MB/s, so measure
+  before writing such a pass in Teal. the tree's JSON fuzz tests hold
+  the C to its rules ([`cosmic.json`]'s fuzz test runs the layout).
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -2060,6 +2068,7 @@ in [roadmap.md](roadmap.md).
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
+[`Json.TextLayout`]: ../cosmic/json.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl
