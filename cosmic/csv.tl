@@ -7,6 +7,7 @@
 ---     -- made.columns is { "id", "name" }, made.rows is { { id = "1", name = "Ann" } }
 ---     local found = assert(Csv.records('a,b\n\n"x\ny"\n'))
 ---     -- { {fields = {"a", "b"}, line = 1}, {fields = {"x\ny"}, line = 3} }
+---     local records = Csv.read("people.csv")! -- a file, as `parse` reads it
 ---     local text = Csv.encode({ { "id", "name" }, { "1", "Smith, Ann" } })
 ---     -- 'id,name\n1,"Smith, Ann"\n'
 ---     local field = Csv.encode_field("Smith, Ann")
@@ -168,6 +169,7 @@ local BOM <const> = "\xEF\xBB\xBF"
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 
 --- What a function returns for a failure of this module: nil and a
@@ -326,6 +328,21 @@ function Csv.parse(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failu
   for index, record in ipairs(found) do
     records[index] = record.fields
   end
+  return records
+end
+
+--- The records of the CSV at `path`, as [`Csv.parse`] reads its text, in
+--- one call. Nil and a [`Failure`] where it cannot be read or is not CSV;
+--- the message names `path`. Where the first record is a header,
+--- [`Csv.table`] of the text (`Csv.table(Fs.read(path)!)`) names the
+--- columns.
+---
+---     for _, record in ipairs(Csv.read("people.csv")!) do print(record[1]) end
+function Csv.read(path: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
+  local text, why = Fs.read(path)
+  if text == nil then return nil, why end
+  local records, bad = Csv.parse(text, opts)
+  if records == nil then return nil, Failure.within(bad, path) end
   return records
 end
 

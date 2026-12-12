@@ -59,7 +59,7 @@ local function test_writer_and_reader_roundtrip_stored_files_and_dirs()
   local dir = by_path(entries, "adir/")
   assert(dir.kind == "dir")
   local file = by_path(entries, "adir/short.txt")
-  assert(file.kind == "file" and file.method == 0 and file.size == 11)
+  assert(file.kind == "file" and file.method == "store" and file.method_number == 0 and file.size == 11)
   local body = assert(Stream.read_all((assert(file:open()))))
   assert(body == "hello there")
 end
@@ -128,7 +128,7 @@ local function test_writer_and_reader_roundtrip_a_deflated_file()
   assert(w:close())
   local r = assert(Zip.open_string(c:result()))
   local entry = by_path(entries_of(r), "f")
-  assert(entry.method == 8, tostring(entry.method))
+  assert(entry.method == "deflate" and entry.method_number == 8, tostring(entry.method_number))
   local body = assert(Stream.read_all((assert(entry:open()))))
   assert(body == "hello there, deflated")
 end
@@ -137,7 +137,7 @@ local function test_a_system_made_deflated_entry_reads_back()
   local raw = assert(Codec.unbase64(ZIP_B64))
   local r = assert(Zip.open_string(raw))
   local entry = by_path(entries_of(r), "src/big.txt")
-  assert(entry.method == 8)
+  assert(entry.method == "deflate")
   local data = assert(Stream.read_all((assert(entry:open()))))
   assert(#data == entry.size)
   assert(data:find("deflate me", 1, true) ~= nil)
@@ -149,10 +149,10 @@ local function test_a_system_made_zip_fixture_lists_its_stored_entries()
   local entries = assert(r:entries())
   assert(#entries == 4, tostring(#entries))
   local short = by_path(entries, "src/short.txt")
-  assert(short.method == 0)
+  assert(short.method == "store")
   assert(assert(Stream.read_all((assert(short:open())))) == "short file contents\n")
   local link = by_path(entries, "src/adir/alink")
-  assert(link.method == 0)
+  assert(link.method == "store")
   assert(assert(Stream.read_all((assert(link:open())))) == "short.txt")
   local stored = by_path(entries, "src/short_stored.txt")
   assert(assert(Stream.read_all((assert(stored:open())))) == "short file contents\n")
@@ -552,7 +552,7 @@ local function test_a_streamed_body_round_trips_through_the_reader()
     assert(assert(Stream.read_all((assert(by_path(entries, "sized"):open())))) == whole, method)
     local a = by_path(entries, "a")
     assert(a.size == #whole and a.crc32 == whole_crc)
-    assert(a.method == (if method == "store" then 0 else 8 end))
+    assert(a.method == method)
     if method == "deflate" then assert(a.compressed_size < #whole // 10) end
   end
 end
@@ -746,7 +746,7 @@ local function test_a_symlink_round_trips_with_its_target_mode_and_time()
   local entries = entries_of(r)
   local link = by_path(entries, "link")
   assert(link.kind == "symlink" and link.linkpath == "a.txt", link.kind)
-  assert(link.mode == 0x1ff and link.size == 5 and link.method == 0 and link.mtime == 1700000000)
+  assert(link.mode == 0x1ff and link.size == 5 and link.method == "store" and link.mtime == 1700000000)
   assert(by_path(entries, "deep/link").mode == 0x1ed)
   assert(by_path(entries, "deep/link").linkpath == "../a.txt")
   assert(by_path(entries, "a.txt").kind == "file" and by_path(entries, "a.txt").linkpath == "")
@@ -920,13 +920,15 @@ end
 --- recording `crc`, `usize` and the length of `payload`, which is the
 --- body as stored. The bytes are built by hand from the APPNOTE layout,
 --- so no external tool is needed; the frame comes from
---- [`cosmic.compress.encoder`].
-local function zstd_zip_by_hand(payload: string, crc: integer, usize: integer): string
+--- [`cosmic.compress.encoder`]. `method` puts another method number
+--- in both headers.
+local function zstd_zip_by_hand(payload: string, crc: integer, usize: integer, method?: integer): string
   local name = "f"
-  local lfh = "PK\3\4" .. le16(63) .. le16(0) .. le16(93) .. le16(0) .. le16(0x21) ..
+  local m = method or 93
+  local lfh = "PK\3\4" .. le16(63) .. le16(0) .. le16(m) .. le16(0) .. le16(0x21) ..
     le32(crc) .. le32(#payload) .. le32(usize) .. le16(#name) .. le16(0) .. name
   local body = lfh .. payload
-  local cd = "PK\1\2" .. le16(63) .. le16(63) .. le16(0) .. le16(93) .. le16(0) .. le16(0x21) ..
+  local cd = "PK\1\2" .. le16(63) .. le16(63) .. le16(0) .. le16(m) .. le16(0) .. le16(0x21) ..
     le32(crc) .. le32(#payload) .. le32(usize) .. le16(#name) .. le16(0) .. le16(0) .. le16(0) ..
     le16(0) .. le32(0x81A4 << 16) .. le32(0) .. name
   return body .. cd .. "PK\5\6" .. le16(0) .. le16(0) .. le16(1) .. le16(1) .. le32(#cd) ..
@@ -957,13 +959,13 @@ local function test_a_zstd_entry_round_trips_whole_and_streamed()
   assert(#entries == 4)
   for _, name in ipairs({ "whole", "streamed", "sized" }) do
     local e = by_path(entries, name)
-    assert(e.method == 93, name)
+    assert(e.method == "zstd" and e.method_number == 93, name)
     assert(e.size == #text and e.crc32 == crc32_reference(text), name)
     assert(e.compressed_size < #text // 10, name)
     assert(assert(Stream.read_all((assert(e:open())))) == text, name)
   end
   assert(assert(Stream.read_all((assert(by_path(entries, "empty"):open())))) == "")
-  assert(by_path(entries, "empty").method == 93)
+  assert(by_path(entries, "empty").method == "zstd")
 end
 
 local function test_a_zstd_entry_asks_for_version_6_3_to_extract()
@@ -999,8 +1001,33 @@ local function test_a_zstd_entry_written_by_hand_reads_back()
   local raw = zstd_zip_by_hand(zstd_frame(text), crc32_reference(text), #text)
   local r = assert(Zip.open_string(raw))
   local e = by_path(entries_of(r), "f")
-  assert(e.method == 93 and e.size == #text)
+  assert(e.method == "zstd" and e.size == #text)
   assert(read_f(raw) == text)
+end
+
+local function test_an_entry_of_a_method_this_reader_cannot_open_lists_with_no_name()
+  local raw = zstd_zip_by_hand("bzip2 bytes", 0, 11, 12)
+  local e = by_path(entries_of(assert(Zip.open_string(raw))), "f")
+  assert(e.method == nil and e.method_number == 12 and e.size == 11)
+  local body, trouble = e:open()
+  assert(body == nil and tostring(trouble):find("unsupported compression method 12", 1, true) ~= nil,
+    tostring(trouble))
+end
+
+local function test_an_entry_read_hands_its_method_back_to_a_writer()
+  local c = Stream.collect()
+  local w = Zip.writer(c, { deterministic = true })
+  assert(w:add_file("z", "zz", { method = "zstd" }))
+  assert(w:add_file("s", "ss", { method = "store" }))
+  assert(w:close())
+  local again = Stream.collect()
+  local copy = Zip.writer(again, { deterministic = true })
+  for _, e in ipairs(entries_of(assert(Zip.open_string(c:result())))) do
+    local body = assert(Stream.read_all((assert(e:open()))))
+    assert(copy:add_file(e.path, body, { method = e.method }))
+  end
+  assert(copy:close())
+  assert(again:result() == c:result())
 end
 
 local function test_a_zstd_entry_with_a_wrong_crc32_is_refused()
