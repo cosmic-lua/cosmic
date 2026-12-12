@@ -749,59 +749,61 @@ local function test_a_nested_value_with_many_comments_reads_in_one_byte_chunks()
   assert(assert(next_text(r)).kind == "array" and #assert(Json.to_array((known_value(value_text(r))))) == 10001)
 end
 
---- yyjson reads JSON5's extra whitespace right after an object's `{` or
---- `,` as the start of a key, and refuses the object: the reader does,
---- where `decode` says, but not after a comment, nor elsewhere.
-local function test_extended_whitespace_where_an_object_key_starts_is_refused()
+--- JSON5's extra whitespace right after an object's `{` or `,` is
+--- passed, as anywhere else (patch/yyjson/05-json5-key-space-minify.txt):
+--- `decode` and the reader read the object as they would without it, in
+--- chunks however small and however often a caller peeks.
+local function test_extended_whitespace_where_an_object_key_starts_is_passed()
   for _, space in ipairs({ "\u{a0}", "\u{2028}", "\u{2029}", "\u{feff}", "\u{3000}", "\u{1680}", "\u{2000}",
       "\u{200a}", "\u{202f}", "\u{205f}", " \u{a0}", "\n\u{a0}" }) do
     for _, shape in ipairs({ "{%sa:1}", "{%s'a':1}", '{%s"a":1}', "{a:1,%sb:2}", "{%s}", "{a:1,%s}",
-        "{a:1,%s'b':2}", '{%s/**/"a":1}', "[{%sa:1}]" }) do
+        "{a:1,%s'b':2}", '{%s/**/"a":1}', "[{%sa:1}]",
+        -- Two spaces after the root's `{` send yyjson to its pretty reader.
+        "{\n  %sa:1}", "{\n  a:1,\n  %sb:2}", "{\n  a:1,\n  %s}" }) do
       local text = shape:format(space)
-      local _, want = Json.decode(text, { json5 = true })
-      assert(want ~= nil, ("decode reads %q"):format(text))
-      local line, column = tostring(want):match("at line (%d+), column (%d+)")
+      local plain = shape:format("")
+      local want, why = Json.decode(text, { json5 = true })
+      assert(want ~= nil, ("decode reads %q: %s"):format(text, tostring(why)))
+      local same, same_why = Json.decode(plain, { json5 = true })
+      assert(same ~= nil, same_why)
+      assert(Json.encode(want) == Json.encode(same), text)
+      local plain_tokens = table.concat((tokens(plain, nil, JSON5)), " ")
       for _, size in ipairs({ 1, 2, 3, 100 }) do
-        local _, got = tokens(text, size, JSON5)
-        assert(got:find(("at line %s, column %s "):format(line, column), 1, true),
-          ("%q in chunks of %d: %s, decode %s"):format(text, size, got, want))
-        -- However often a caller peeks before it reads, it is the same.
+        local got, err = tokens(text, size, JSON5)
+        assert(err == "", ("%q in chunks of %d: %s"):format(text, size, err))
+        assert(table.concat(got, " ") == plain_tokens, ("%q in chunks of %d"):format(text, size))
         for _, peeks in ipairs({ 1, 2 }) do
           local r = Json.reader(Stream.from_string(text, size), JSON5)
-          local failure = ""
+          local kinds: mut {string} = {}
           while true do
             for _ = 1, peeks do
               peek_text(r)
             end
-            local t, err = next_text(r)
+            local t, terr = next_text(r)
             if t == nil then
-              failure = err
+              assert(terr == "", ("%q peeking %d times: %s"):format(text, peeks, terr))
               break
             end
+            kinds[#kinds + 1] = t.kind
           end
-          assert(failure == got, ("%q peeking %d times: %s, not %s"):format(text, peeks, failure, got))
+          assert(#kinds == #got, ("%q peeking %d times"):format(text, peeks))
         end
       end
     end
   end
-  -- Read with a peek before each token, an empty key and a refusal stand.
-  for _, text in ipairs({ "{a:1,\u{a0}:2}", "{\u{a0}:2}" }) do
-    local r = Json.reader(Stream.from_string(text), JSON5)
-    local kinds: mut {string} = {}
-    while peek_text(r) ~= nil do kinds[#kinds + 1] = assert(next_text(r)).kind end
-    assert(#kinds >= 4 and assert(Json.check(text, { json5 = true })), text)
+  -- A `#` comment after the whitespace, where `hash_comments` reads one.
+  local value, why = Json.decode("{\u{a0}#c\na:1}", { json5 = true, hash_comments = true })
+  assert(value ~= nil, why)
+  local _, hash_err = tokens("{\u{a0}#c\na:1}", 1, { json5 = true, hash_comments = true })
+  assert(hash_err == "", hash_err)
+  -- Whitespace with no key after it is no key, refused where decode refuses it.
+  for _, text in ipairs({ "{\u{a0}:1}", "{a:1,\u{a0}:2}" }) do
+    local _, want = Json.decode(text, { json5 = true })
+    assert(want ~= nil, text)
+    local line, column = tostring(want):match("at line (%d+), column (%d+)")
+    local _, got = tokens(text, 2, JSON5)
+    assert(got:find(("at line %s, column %s"):format(line, column), 1, true), ("%q: %s, decode %s"):format(text, got, want))
   end
-  -- Whitespace after a comment, or anywhere else, is read.
-  for _, text in ipairs({ "{/**/\u{a0}a:1}", "{a:1,// c\n\u{a0}b:2}", "{a\u{a0}:\u{a0}1\u{a0}, 'b':2\u{a0}}",
-      "{\u{a0}:1}", "[\u{a0}1,\u{a0}2]" }) do
-    local decoded, why = Json.decode(text, { json5 = true })
-    assert(decoded ~= nil, why)
-    local _, err = tokens(text, 2, JSON5)
-    assert(err == "", ("%q: %s"):format(text, err))
-  end
-  -- yyjson reads the whitespace at a key as an empty key: `{<space>:1}`.
-  local got = tokens("{\u{a0}:1}", nil, JSON5)
-  assert(table.concat(got, " ") == "object@ key=@/ number=1@/ end_object@", table.concat(got, " "))
 end
 
 --- A word or number cut short is refused where it starts, as `decode`

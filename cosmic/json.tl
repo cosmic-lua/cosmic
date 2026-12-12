@@ -2354,15 +2354,10 @@ local function pass_comment(self: TokenReader, parts?: mut {string}): boolean, s
 end
 
 --- Passes whitespace and, as `json5` and `hash_comments` allow, comments,
---- reading as it must. false and why when the stream failed. At an
---- object's key (`key_start`) JSON5's extra whitespace is not passed
---- unless a comment came before it in the run: yyjson reads it there as
---- the start of an unquoted key.
--- TODO: pass JSON5's whitespace at an object's key too, once yyjson's
--- JSON5 reader accepts it there (a patch under patch/ would do it); the
--- reader refuses it as `decode` does, as an empty key with no `:` after.
-local function skip_space(self: TokenReader, key_start: boolean): boolean, string
-  local ext_ok = not key_start
+--- reading as it must. false and why when the stream failed. JSON5's
+--- extra whitespace is passed at an object's key too, as yyjson reads it
+--- there (patch/yyjson/05-json5-key-space-minify.txt).
+local function skip_space(self: TokenReader): boolean, string
   local plain = if self.json5 then "^[ \t\r\n\v\f]+" else "^[ \t\r\n]+" end
   while true do
     local last = run_end(self.buf, plain, self.at)
@@ -2387,14 +2382,13 @@ local function skip_space(self: TokenReader, key_start: boolean): boolean, strin
       return true, ""
     elseif self.json5 and c >= 0x80 then
       local n = ext_space_len(self.buf, self.at)
-      if n == 0 or not ext_ok then return true, "" end
+      if n == 0 then return true, "" end
       pass_lines(self, self.buf:sub(self.at, self.at + n - 1), self.before + self.at - 1)
       self.at = self.at + n
     elseif (self.json5 and c == 47 and (self.buf:byte(self.at + 1) == 47 or self.buf:byte(self.at + 1) == 42)) or
         (self.hash and c == 35) then
       local ok, why = pass_comment(self)
       if not ok then return false, why end
-      ext_ok = true
     else
       return true, ""
     end
@@ -2406,7 +2400,7 @@ end
 local function arrive(self: TokenReader): integer?, string
   if self.failed ~= "" then return nil, self.failed end
   local f = self.frames[#self.frames]
-  local ok, why = skip_space(self, f ~= nil and f.object and (f.state == "first" or f.state == "key"))
+  local ok, why = skip_space(self)
   if not ok then return nil, why end
   if f ~= nil and (f.state == "after" or f.state == "colon") then
     local c = self.buf:byte(self.at)
@@ -2427,7 +2421,7 @@ local function arrive(self: TokenReader): integer?, string
           (if f.object then "object" else "array" end) else "expected `,` or " .. closer end)
     end
     pass(self, 1)
-    ok, why = skip_space(self, f.object and f.state == "key")
+    ok, why = skip_space(self)
     if not ok then return nil, why end
   end
   local c = self.buf:byte(self.at)
@@ -2600,8 +2594,6 @@ end
 -- decode an identifier by itself: this wraps it in an object and moves
 -- the column back in the message.
 local function key_value(self: TokenReader, text: string, column: integer): Json.Value?, string
-  -- JSON5's whitespace where a key starts is an empty key, as yyjson reads it.
-  if text == "" then return "", "" end
   local value, err = raw.decode("{" .. text .. ":0}", nil, nil, true, false, self.lone, nil, false,
     false, self.line, column)
   if err ~= "" and self.buf:byte(self.at) == nil then
