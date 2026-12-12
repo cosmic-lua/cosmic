@@ -84,6 +84,11 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- A narrowed `fix --check` skips the markers in CI when CI names no base, as the tree's check would fail without one;
   -- a suite's worker, where it is unset, runs the check as a local run does.
   ["build/fix/init.tl"] = { GITHUB_ACTIONS = true, COSMIC_CEILINGS_BASE = true },
+  -- A check memo names the core by its bytes on CI, in the tool's `fix --check`; a suite's worker, where it is unset,
+  -- names it as a local run does. Its test hands the variables in as a table; cosmic/env.tl only names it.
+  ["build/check_memo.tl"] = { GITHUB_ACTIONS = true },
+  ["build/check_memo_test.tl"] = { GITHUB_ACTIONS = true },
+  ["cosmic/env.tl"] = { GITHUB_ACTIONS = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
   ["cmd/cosmic/agent.tl"] = { GITHUB_APP_KEY_FILE = true },

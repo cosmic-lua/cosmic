@@ -15,6 +15,10 @@ local record Env
     "COSMIC_BUILD_CACHE"
     --- Moves the build directory.
     "COSMIC_BUILD_HOME"
+    --- "bytes" names the core in a check memo's salts by its bytes, as CI does, not by its declarations.
+    "COSMIC_CORE_SALT"
+    --- "true" on GitHub Actions, where a check memo's salts name the core by its bytes.
+    "GITHUB_ACTIONS"
     --- Names the zig to run, over the pinned one.
     "COSMIC_ZIG"
     --- Where zig keeps its project cache.
