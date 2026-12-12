@@ -8,7 +8,7 @@
 #include <sys/proc_info.h>
 
 int main(int argc, char **argv) {
-  pid_t target = argc > 1 ? atoi(argv[1]) : getppid();
+  pid_t target = argc > 1 ? (strcmp(argv[1], "self") == 0 ? getpid() : atoi(argv[1])) : getppid();
   int n = proc_listallpids(NULL, 0);
   printf("listallpids: %d (errno %d)\n", n, n <= 0 ? errno : 0);
   pid_t pids[4096];
@@ -37,5 +37,8 @@ int main(int argc, char **argv) {
   int mib2[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL}; len = 0; errno = 0;
   r = sysctl(mib2, 3, NULL, &len, NULL, 0);
   printf("sysctl kern.proc.all: %d len %zu (errno %d)\n", r, len, errno);
+  int mib3[3] = {CTL_KERN, KERN_PROCARGS2, target}; static char args[65536]; len = sizeof args; errno = 0;
+  r = sysctl(mib3, 3, args, &len, NULL, 0);
+  printf("sysctl kern.procargs2(%d): %d len %zu (errno %d)\n", target, r, r == 0 ? len : 0, errno);
   return 0;
 }
