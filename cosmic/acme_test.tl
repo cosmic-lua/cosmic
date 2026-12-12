@@ -150,6 +150,14 @@ local function test_a_bad_nonce_is_sent_again_once_with_the_fresh_one()
   assert(url == nil and tostring(why) == "acme: newAccount: badNonce (HTTP 400): stale", tostring(why))
 end
 
+--- An order names DNS names only, refused before anything is asked of the server.
+local function test_an_order_of_a_name_that_is_no_dns_name_is_refused()
+  for _, name in ipairs({ "a b.example", "x/y", "example.com\0", "*.*.example" }) do
+    local order, why = client_of(new_server()):order({ "example.com", name })
+    assert(order == nil and tostring(why) == ("acme: %q is not a DNS name"):format(name), tostring(why))
+  end
+end
+
 local function test_a_request_before_the_account_says_to_make_one()
   local order, why = client_of(new_server()):order({ "example.com" })
   assert(order == nil and tostring(why) == "acme: newOrder needs an account first: call client:account()", tostring(why))
