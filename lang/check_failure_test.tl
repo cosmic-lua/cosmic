@@ -152,6 +152,45 @@ local function test_match_takes_the_lists_apart_with_a_nil_pattern()
       "  return nil, \"no\"\nend\nmatch f(false) do\n  | (true, n) then print(n)\n  | (nil, why) then print(why)\nend\n", "no")
 end
 
+--- Where Lua keeps the first value alone (one name, an operand, an argument before the last, a parenthesized call), a
+--- call whose lists are told apart by a nil first value gives the optional of that value, and the failure is dropped:
+--- [`ValueLists.kept_value`].
+local function test_each_place_that_keeps_the_first_value_alone_takes_its_optional()
+  -- A method call.
+  local tool = "local class Tool\n  function run(self, s: string): (integer) | (nil, string)\n    return parse(s)\n  end\nend\n" ..
+    "local t: Tool = {}\n"
+  assert(type_of(tool .. "local got = t:run(\"4\")\n", "got") == "integer?")
+  stands(tool .. "local got = t:run(\"4\")\nprint(got)\n", "4")
+  refused(tool .. "print(t:run(\"4\") + 1)\n", "nil_not_allowed")
+  -- A parenthesized call.
+  assert(type_of("local got = (parse(\"4\"))\n", "got") == "integer?")
+  -- An assignment to a name declared before.
+  stands("local got: integer? = 1\ngot = parse(\"x\")\nprint(got)\n", "nil")
+  refused("local got = 1\ngot = parse(\"x\")\nprint(got)\n", "nil_not_allowed")
+  -- Three lists: one value and two failures, told apart by nil. Where two lists have a value, none is kept.
+  local three = "local function f(k: integer): (integer) | (nil, string) | (nil, nil, integer)\n" ..
+    "  if k == 1 then\n    return 1\n  elseif k == 2 then\n    return nil, \"c\"\n  end\n  return nil, nil, 3\nend\n"
+  assert(Programs.type_of(three .. "local v = f(1)\n", "v") == "integer?")
+  Programs.stands(three .. "local v = f(3)\nprint(v)\n", "nil")
+  Programs.refused("local function f(k: integer): (true, integer) | (false, string) | (nil, string)\n  if k == 1 then\n" ..
+      "    return true, 1\n  end\n  return nil, \"no\"\nend\nlocal v = f(1)\nprint(v)\n", "alternatives_as_value")
+  -- The call before the last argument.
+  stands("local function show(n: integer?, s: string)\n  print(n, s)\nend\nshow(parse(\"4\"), \"x\")\n", "4\tx")
+  refused("local function show(n: integer, s: string)\n  print(n, s)\nend\nshow(parse(\"4\"), \"x\")\n", "nil_not_allowed")
+  -- The optional is narrowed by a return at nil.
+  stands("local function f(s: string): integer\n  local n = parse(s)\n  if n == nil then\n    return 0\n  end\n" ..
+      "  return n + 1\nend\nprint(f(\"4\"), f(\"x\"))\n", "5\t0")
+  -- A declared type takes the optional, or says that nil is left over.
+  stands("local got: integer? = parse(\"4\")\nprint(got)\n", "4")
+  refused("local got: integer = parse(\"4\")\nprint(got)\n", "nil_not_allowed")
+  -- A `<close>` local, which Lua lets be nil.
+  local closer = "local class C\n  function __close(self)\n    print(\"closed\")\n  end\nend\n" ..
+    "local function open(on: boolean): (C) | (nil, string)\n  if on then\n    local c: C = {}\n    return c\n  end\n" ..
+    "  return nil, \"off\"\nend\n"
+  Programs.stands(closer .. "do\n  local c <close> = open(true)\n  print(c ~= nil)\nend\n", "true,closed")
+  Programs.stands(closer .. "do\n  local c <close> = open(false)\n  print(c == nil)\nend\n", "true")
+end
+
 local function test_a_call_that_may_fail_is_no_statement()
   refused("parse(\"x\")\n", "failure_ignored")
   refused("local function f(): (true, integer) | (false, string)\n  return true, 1\nend\nf()\n", "failure_ignored")
