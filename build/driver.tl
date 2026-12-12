@@ -578,8 +578,11 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- after the module is retired, for the lowering of a module read after it.
   local takers: mut {string: {string: string}} = {}
   --- The modules being read, by every name asked for: a module that requires one of them while it is read (a cycle)
-  --- finds no function of it that takes a template.
+  --- does not read it again, and finds the functions of it that take a template, which it gives before it is lowered.
   local reading: mut {string: boolean} = {}
+  --- The modules, by name, whose reads lowered a call of a module replaced since by one whose functions that take a template
+  --- differ: each is read again, from its text and not from [`Driver.Options.reads`], when next asked for.
+  local stale: mut {string: boolean} = {}
   --- What reads a module for [`SourceParse.Takes`]: `prepare`, once it is made.
   local record Later
     mut prepare: function(name: string): Entry?
@@ -600,24 +603,54 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   --- `source` read, with the functions that take a template of the modules it requires, and its own kept.
-  local function read_of(source: Driver.Source, written?: string): Read
+  local function read_of(source: Driver.Source, written?: string, again?: boolean): Read
     reading[source.module] = true
     for _, name in ipairs(source.aliases) do
       reading[name] = true
     end
     local kept = options.reads
     local text_key = table.concat({ source.module, source.filename, source.dialect, written or source.text }, "\0")
-    local read = if kept ~= nil then kept[text_key] else nil end
+    -- Read `again` where the modules it requires changed what they take: the kept read lowered by the old ones, and a
+    -- read lowered by the new ones is not kept for a build that shares the reads.
+    local read = if kept ~= nil and again ~= true then kept[text_key] else nil end
+    local function done()
+      reading[source.module] = nil
+      for _, name in ipairs(source.aliases) do
+        reading[name] = nil
+      end
+    end
     if read == nil then
-      read = read_source(source, written, takes)
-      if kept ~= nil then
+      local was: mut {{ name: string, held?: {string: string} }} = { { name = source.module, held = takers[source.module] } }
+      for _, name in ipairs(source.aliases) do
+        was[#was + 1] = { name = name, held = takers[name] }
+      end
+      local function found(own: {string: string})
+        takers[source.module] = own
+        for _, name in ipairs(source.aliases) do
+          takers[name] = own
+        end
+      end
+      -- A read that raises leaves no module marked as being read, which [`takes`] would skip for the rest of a long build.
+      local ran, got = pcall(read_source, source, written, takes, found)
+      if not ran then
+        -- The text that raised gives no takers: those of the text it was to replace stand.
+        for _, w in ipairs(was) do
+          local held = w.held
+          if held ~= nil then
+            takers[w.name] = held
+          else
+            takers[w.name] = nil
+          end
+        end
+        done()
+        error(got, 0)
+      end
+      read = got
+      if kept ~= nil and again ~= true then
         kept[text_key] = read
       end
     end
-    reading[source.module] = nil
-    for _, name in ipairs(source.aliases) do
-      reading[name] = nil
-    end
+    done()
     takers[source.module] = read.takers
     for _, name in ipairs(source.aliases) do
       takers[name] = read.takers
@@ -864,6 +897,21 @@ function Driver.new(options: Driver.Options): Driver.Build
   local function prepare(name: string): Entry?
     start()
     local held = entries[name]
+    if held ~= nil and stale[held.result.module] == true and not held.lowered then
+      local old = held
+      stale[old.result.module] = nil
+      local again = entry_of(read_of(old.result.source, nil, true))
+      local keys: mut {string} = {}
+      for key, entry in pairs(entries) do
+        if entry == old then
+          keys[#keys + 1] = key
+        end
+      end
+      for _, key in ipairs(keys) do
+        entries[key] = again
+      end
+      return again
+    end
     if held ~= nil then
       return held
     end
@@ -881,9 +929,15 @@ function Driver.new(options: Driver.Options): Driver.Build
     held = entries[source.module]
     if held == nil then
       local started = Clock.monotonic_ns()
+      local again = stale[source.module] == true
+      stale[source.module] = nil
       reading[name] = true
-      held = entry_of(read_of(source))
+      local ran, got = pcall(read_of, source, nil, again)
       reading[name] = nil
+      if not ran then
+        error(got, 0)
+      end
+      held = entry_of(got)
       timing.prepare = timing.prepare + Clock.monotonic_ns() - started
       entries[source.module] = held
     end
@@ -1014,6 +1068,18 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
   end
 
+  --- Whether two modules' functions that take a template, and their modes, are the same.
+  local function same_takers(a: {string: string}?, b: {string: string}?): boolean
+    local x, y = a or {}, b or {}
+    for field, mode in pairs(x) do
+      if y[field] ~= mode then return false end
+    end
+    for field in pairs(y) do
+      if x[field] == nil then return false end
+    end
+    return true
+  end
+
   --- Forgets `set`, the modules that read the one replaced, in the program that keeps the rest: false, with nothing changed,
   --- where one of them declares a global, which a module that does not require it may name.
   local function forget_dependents(held: Entry, fresh: Entry, set: {string: boolean}): boolean
@@ -1073,11 +1139,23 @@ function Driver.new(options: Driver.Options): Driver.Build
     local source = make(old.module, old.filename, text, old.dialect, old.checked, old.aliases, old.tests, old.pinned,
       old.entry)
     local started = Clock.monotonic_ns()
+    local before = takers[old.module]
     local fresh = entry_of(read_of(source, text))
     timing.prepare = timing.prepare + Clock.monotonic_ns() - started
+    -- Where the functions of the module that take a template changed, the modules that require it are read again when
+    -- next asked for, so that their calls of those functions are lowered by the new signatures.
+    if not same_takers(before, takers[old.module]) then
+      for module, required in pairs(needs) do
+        for _, r in ipairs(required) do
+          if module ~= old.module and canonical(r) == old.module then
+            stale[module] = true
+          end
+        end
+      end
+    end
     if build.program.modules[old.module] == nil then
       -- The program has not met the module, so nothing in it depends on the text that goes: the text that replaces it
-      -- stands in the entries, and every other module stays lowered.
+      -- stands in the entries, and every other module stays lowered but those read again.
       for key, entry in pairs(entries) do
         if entry == held then
           entries[key] = fresh
