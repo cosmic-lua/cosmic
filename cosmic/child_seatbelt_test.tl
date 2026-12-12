@@ -160,6 +160,48 @@ local function test_no_file_is_written_without_a_grant_to_write(tmp: string)
   assert(assert(Fs.read(granted)) == "changed\n", "the granted file was not written")
 end
 
+--- A cap ([`Sandbox.Cap`]) takes back beneath a grant what the grant
+--- gives: under a tree granted `rwxc`, with `fattr`, a `.git` capped to `r`
+--- is read and nothing more. Seatbelt lets a rule that names an operation
+--- win over a wildcard that covers it, so a cap that denied only
+--- file-write* let `.git/config` be written here.
+local function test_a_cap_holds_its_path_read_only_beneath_a_grant_that_gives_more(tmp: string)
+  SeatbeltFixture.macos_only()
+  local work = assert(sys.realpath(tmp)) .. "/work"
+  assert(Fs.mkdirs(work .. "/.git/hooks"))
+  assert(Fs.write(work .. "/.git/config", "[core]\n"))
+  assert(Fs.write(work .. "/.git/hooks/run", "#!/bin/sh\necho ran\n"))
+  assert(Fs.chmod(work .. "/.git/hooks/run", 0x1ed)) -- rwxr-xr-x
+  assert(Fs.write(work .. "/a", "alpha\n"))
+  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { calls = "fattr" },
+    { path = work, letters = "rwxc" }, { at_most = work .. "/.git", letters = "r" } } }
+  local function sh(script: string): Child.Result
+    return run({ SH, "-c", "cd \"$1\" && " .. script, "sh", work }, policy)
+  end
+  local read = sh("cat .git/config")
+  expect(read.ok and read.stdout == "[core]\n", read)
+  -- The grant above still gives what the cap does not reach.
+  local wrote = sh("echo beta >> a && echo b > b && cat b")
+  expect(wrote.ok and wrote.stdout == "b\n", wrote)
+  for _, script in ipairs({
+      "echo x >> .git/config", "echo x > .git/config", "echo x > .git/hooks/pre-commit",
+      "rm .git/config", "mv .git/config c", "mv a .git/a", "mv .git g", "mkdir .git/d",
+      "chmod 777 .git/config", "touch -t 200001010000 .git/config", "ln .git/config l && echo x >> l",
+      "ln b .git/b", "ln -s /etc .git/s", "./.git/hooks/run",
+      "chflags nodump .git/config", "chown \"$(id -u)\" .git/config" }) do
+    local refused = sh(script)
+    local held = not refused.ok and not (refused.stdout or ""):find("ran", 1, true)
+    assert(held, script .. ": " .. describe(refused))
+  end
+  assert(assert(Fs.read(work .. "/.git/config")) == "[core]\n", "a capped file was written")
+  local mode = assert(sys.stat(work .. "/.git/config")).mode & 0x1ff
+  assert(mode ~= 0x1ff, "a capped file's mode was changed")
+  for _, name in ipairs({ "/.git/hooks/pre-commit", "/.git/a", "/.git/d", "/.git/b", "/.git/s", "/g" }) do
+    assert(sys.stat(work .. name) == nil, name .. " was made beneath a cap")
+  end
+end
+
 --- What `policy` is refused for, in [`Child.start`]'s words.
 local function refusal(policy: Sandbox.Policy): string
   local child, why = Child.start({ CAT }, { timeout_ns = Child.FOREVER, policy = policy })
