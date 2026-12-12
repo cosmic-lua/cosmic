@@ -1034,11 +1034,89 @@ local function test_fast_forward_refuses_hostile_trees(tmp: string)
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", ".g\u{200c}it", dotgit } }),
     "path holds a \".g\u{200c}it\" part")
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", "b.txt", string.rep("cd", 20) } }), string.rep("cd", 20))
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", string.rep("n", 256), text } }),
+    "has a name longer than 255 bytes")
   assert(Fs.mkdirs(tmp .. "/outside"))
   assert(Fs.symlink(tmp .. "/outside", root .. "/d"))
   local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d", inner } }), "in the way of d/x")
   assert(not assert(Fs.status(tmp .. "/outside/x")).exists)
+end
+
+--- A pack the store keeps that was changed after it was kept is read
+--- with the same care as one being kept: an entry whose header says
+--- more bytes than any object holds, and an offset delta whose base
+--- lies before the pack's start, are refused, whether the entry is read
+--- or walked for the depth of a thin delta's base. A pack whose header
+--- names more entries than it holds is refused as it is kept.
+local function test_a_damaged_kept_pack_is_refused(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local base = string.rep("a", 100)
+  local d = delta(base, "b")
+  local whole = entry_header(3, #base) .. zip(base)
+  local pack = seal({ whole, entry_header(6, #d) .. string.char(#whole) .. zip(d) }, 2)
+  local tip = blob_oid(base .. "b")
+  --- A store at `name` that keeps `pack`, its bytes from `from` on then
+  --- replaced with `with`.
+  local function damaged(name: string, from: integer, with: string): (Git.Repo, string)
+    local root = tmp .. "/" .. name
+    empty(root)
+    assert(assert(Git.open(root)):index_pack(pack))
+    local file = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20)) .. ".pack"
+    local bytes = assert(Fs.read(file))
+    assert(Fs.write(file, bytes:sub(1, from - 1) .. with .. bytes:sub(from + #with)))
+    return assert(Git.open(root)), root
+  end
+  -- The whole entry's header, at byte 12, says a size past 2^60.
+  local huge = damaged("huge", 13, "\xbf" .. string.rep("\xff", 8) .. "\x7f")
+  local none, why = huge:read(blob_oid(base))
+  assert(none == nil and tostring(why):find("pack entry too large", 1, true) ~= nil, tostring(why))
+  -- The delta's base offset, one byte after its header, points 127 bytes
+  -- back: before the pack's first byte.
+  local back = 12 + #whole + #entry_header(6, #d)
+  local before, root = damaged("before", back + 1, "\x7f")
+  none, why = before:read(tip)
+  assert(none == nil and tostring(why):find("delta base outside the pack", 1, true) ~= nil, tostring(why))
+  local thin = delta(base .. "b", "c")
+  local kept, kwhy = before:index_pack(seal({ entry_header(7, #thin) .. Codec.unhex(tip)! .. zip(thin) }, 1))
+  assert(kept == nil and tostring(kwhy):find("delta base outside the pack", 1, true) ~= nil, tostring(kwhy))
+  assert(#assert(Fs.list(root .. "/.git/objects/pack")) == 2)
+  -- A header that names two entries where the pack holds one.
+  local short = tmp .. "/short"
+  empty(short)
+  local noise = Codec.hex(Hash.digest("sha256", "noise")):rep(3)
+  local one, owhy = assert(Git.open(short)):index_pack(seal({ entry_header(3, #noise) .. zip(noise) }, 2))
+  assert(one == nil and tostring(owhy):find("fewer entries than its header says", 1, true) ~= nil, tostring(owhy))
+end
+
+--- A fast-forward from a commit that holds a submodule to one that
+--- does not is refused: the submodule's directory is not this
+--- repository's to remove.
+local function test_fast_forward_does_not_remove_a_submodule(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local first = loose_commit(root, { { "100644", "a.txt", text } })
+  assert(repo:fast_forward(first, WHO) == first)
+  local linked = loose_commit(root, { { "100644", "a.txt", text }, { "160000", "sub", string.rep("ab", 20) } }, first)
+  local dropped = loose_commit(root, { { "100644", "a.txt", text } }, linked)
+  -- HEAD at the commit with the submodule, as a clone that did not
+  -- check it out leaves it: the index names it, and its directory is
+  -- empty.
+  assert(Fs.write(root .. "/.git/refs/heads/main", linked .. "\n"))
+  local index = assert(Fs.read(root .. "/.git/index"))
+  local count = string.unpack(">I4", index, 9)
+  local entry = string.pack(">I4I4I4I4I4I4I4I4I4I4c20I2", 0, 0, 0, 0, 0, 0, 0xE000, 0, 0, 0,
+    assert(Codec.unhex(string.rep("ab", 20))), 3) .. "sub\0"
+  entry = entry .. string.rep("\0", (8 - #entry % 8) % 8)
+  assert(count == 1)
+  local body = index:sub(1, 8) .. string.pack(">I4", 2) .. index:sub(13, -21) .. entry
+  assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
+  assert(Fs.mkdirs(root .. "/sub"))
+  local got, why = repo:fast_forward(dropped, WHO)
+  assert(got == nil and tostring(why):find("sub is a submodule", 1, true) ~= nil, tostring(why))
+  assert(assert(Fs.status(root .. "/sub")).exists and repo:head() == linked)
 end
 
 --- A tracked directory becomes a file and back: its files go, the
