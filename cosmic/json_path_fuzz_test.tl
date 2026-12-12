@@ -126,7 +126,8 @@ local function holder(steps: Json.Steps, builds: {string}, i: integer): any
   if step is string then
     return { [step] = holder(steps, builds, i + 1), other = 0 } -- checked: literal_shape
   end
-  local list: mut {any: any} = if builds[i] == "h" then {} else Json.array() as {any: any} end -- declared: key_type*2 -- checked: cast_refused
+  local marked: {any} = Json.array()
+  local list: mut {any: any} = if builds[i] == "h" then {} else marked as {any: any} end -- declared: key_type*2 -- checked: cast_refused
   if step < 0 then
     list[1] = holder(steps, builds, i + 1)
     for k = 2, -step do

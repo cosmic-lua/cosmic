@@ -847,7 +847,7 @@ local function bind_list(w: Walk, field: string, spec: Shape.Node): any
   local values = w.q.by_name[field]
   if values == nil then
     if spec.optional then return nil end -- checked: any_use
-    return Json.array({}) -- checked: any_use
+    return Json.array() -- checked: any_use
   end
   -- An item that is absent without an error (an optional element read
   -- from empty text) stays a hole: shape admits it for a

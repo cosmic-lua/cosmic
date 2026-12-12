@@ -147,6 +147,32 @@ local function test_the_type_expected_fixes_a_parameter_no_argument_does()
   refused("local xs: mut {string} = empty()\nlocal ys: mut {integer} = xs\n", "invariant_mut")
 end
 
+--- A union expected gives a parameter its one member of the pattern's kind, and a call given to `any` settles a
+--- parameter nothing fixes as `any`; a call that is neither is still `cannot_infer`.
+local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
+  assert(type_of("local v: string | mut {integer} = empty()\n", "v") == "string | mut {integer}")
+  stands("local v: string | mut {integer} = empty()\nprint(v is string)\n", "false")
+  stands("local function show(x: any): string return type(x) end\nprint(show(empty()))\n", "table")
+  -- A literal that alone fixes a parameter solves it as the union of its items, which have no common type.
+  assert(type_of("local function mark<T>(xs: {T}): {T} return xs end\nlocal v = mark({ 1, \"x\" })\n", "v") ==
+      "{integer | string}")
+  refused("local function mark<T>(xs: {T}): {T} return xs end\nlocal s: string? = nil\nlocal v = mark({ 1, s })\n",
+    "array_of_optional")
+  stands("local function mark<T>(xs: {T}): {T} return xs end\nprint(#mark({ 1, \"x\" }))\n", "2")
+  assert(type_of("local function mp<V>(m: {string: V}): {string: V} return m end\n" ..
+      "local v = mp({ [\"a\"] = 1, [\"b\"] = \"x\" })\n", "v") == "{string: integer | string}")
+  -- Nothing is settled as `any` past a bound, or where a function is passed and would take `any`.
+  refused("local function show(x: any): string return type(x) end\nlocal function e2<T is Ordered>(): {T} return {} end\n" ..
+      "print(show(e2()))\n", "cannot_infer")
+  refused("local function show(x: any): string return type(x) end\n" ..
+      "local function every<T>(f: function(T)): {T} return {} end\nprint(show(every(function(x) print(x) end)))\n",
+    "cannot_infer")
+  -- Two members of the array kind leave it open.
+  refused("local v: mut {integer} | mut {string} = empty()\n", "cannot_infer")
+  refused("local function show(x: any): string return type(x) end\nlocal s = show(empty())\nlocal t = empty()\n",
+    "cannot_infer")
+end
+
 local function test_the_type_expected_picks_the_exact_type_that_the_arguments_are_below()
   assert(type_of("local function wrap<T>(x: T): mut {T}\n  return { x }\nend\nlocal xs: mut {number} = wrap(1)\n", "xs") ==
       "mut {number}")

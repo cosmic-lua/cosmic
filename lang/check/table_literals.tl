@@ -342,6 +342,12 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
           element = t
         end
       end
+    elseif element == nil and ctx.united_literals[e.id] == true then
+      local widened: mut {Type} = {}
+      for _, t in ipairs(all) do
+        widened[#widened + 1] = TableLiterals.widened(ctx, t)
+      end
+      element = store:union(widened)
     end
     if element == nil then
       report(ctx, "arms_differ", e, "the elements of this literal have no common type: " .. listed(type_names(ctx, all)),
@@ -379,10 +385,13 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
         value = t
       end
     end
+  elseif value == nil and ctx.united_literals[e.id] == true then
+    value = store:union(values)
   end
   if key == nil or value == nil then
     report(ctx, "arms_differ", e, "the " .. (if key == nil then "keys" else "values" end) .. " of this literal have no common type",
-      "declare a record for the fields (`record R ... end`) and write the literal against it, or make the values one type")
+      "declare a record for the fields (`record R ... end`) and write the literal against it, or make the " ..
+        (if key == nil then "keys" else "values" end) .. " one type")
     return ctx.invalid
   end
   if key.tag == "number" then

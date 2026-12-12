@@ -451,12 +451,14 @@ local function test_empty_containers_round_trip()
   assert(encoded({}) == "{}", "an unmarked empty table is an object") -- checked: literal_needs_type
   assert(encoded(Json.array()) == "[]", "a marked one is an array")
   local t: {any} = {}
-  assert(Json.array(t) == t and Json.is_array(t), "array marks the table it is given") -- checked: compare_disjoint, not_assignable
-  assert(Json.array(t) == t, "marking twice is harmless") -- checked: compare_disjoint, not_assignable
+  assert(Json.array(t) == t and Json.is_array(t), "array marks the table it is given")
+  assert(Json.array(t) == t, "marking twice is harmless")
   assert(encoded({ Json.array(), {} }) == "[[],{}]", "nested") -- checked: literal_needs_type
   assert(not Json.is_array({}) and not Json.is_array("x") and not Json.is_array(nil), -- checked: literal_needs_type
     "is_array is false for everything unmarked")
-  assert(not pcall(Json.array, setmetatable({}, {})), "a table with a metatable of its own is refused") -- checked: alternatives_as_value, setmetatable_call
+  -- A generic function is no value to pass, so `pcall` calls one instance of it.
+  local function mark(v: {Json.Value}): {Json.Value} return Json.array(v) end
+  assert(not pcall(mark, setmetatable({}, {})), "a table with a metatable of its own is refused") -- checked: alternatives_as_value, setmetatable_call
 end
 
 local function test_tables_are_classified_by_their_keys()
@@ -985,7 +987,7 @@ local function test_members_lists_what_a_walk_visits()
   assert(Json.members(Json.array()).extent == 0)
   -- A marked array that holds a key no array has is mixed, as `encode`
   -- refuses it, and only a request for gaps lists a gap's keys.
-  for _, stray in ipairs({ "x", 0, -1, 1.5, true }) do -- checked: arms_differ
+  for _, stray in ipairs({ "x", 0, -1, 1.5, true }) do
     local odd: mut {any: any} = Json.array({ 1 }) as {any: any} -- declared: key_type*2 -- checked: cast_refused
     odd[stray] = 2
     local m = Json.members(odd)

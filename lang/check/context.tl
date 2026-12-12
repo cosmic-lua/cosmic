@@ -411,6 +411,9 @@ local record Ctx
   unfilled: mut {integer: Ast.Table}
   --- The literals of the locals in `unfilled`, by id: they take no type of their own.
   unfilled_literals: mut {integer: boolean}
+  --- The literals, by id, given as an argument where a type parameter only they fix is wanted (`Json.array({ 1,
+  --- Json.null })`): items with no common type make the union of their types, which the parameter is solved as.
+  united_literals: mut {integer: boolean}
   mut unfilled_n: integer
   --- The result columns of each call of `rows` or `one` on a handle of a `local schema` with literal SQL
   --- that SQLite prepares against it, by the id of the call.

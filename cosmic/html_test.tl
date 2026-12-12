@@ -689,7 +689,7 @@ local function test_json_has_no_unchecked_door_and_holds_to_its_type()
   local json = untyped((assert(Html.json(1))))
   assert(type(json) == "userdata" and metatable_of(json) == false)
   assert(not lua("return ... .. 'y'", json))
-  for _, other in ipairs({ untyped(Html.escape("1")), untyped(Html.url_part("1")), "1", 1 }) do -- checked: arms_differ
+  for _, other in ipairs({ untyped(Html.escape("1")), untyped(Html.url_part("1")), "1", 1 }) do
     local ok, why = attempt(Html.raw_json, other)
     assert(not ok and tostring(why):find("SafeJson expected", 1, true) ~= nil, tostring(why))
   end
