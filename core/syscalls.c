@@ -800,11 +800,11 @@ COSMIC_SYSCALL(execve, 3) {
     lua_pop(L, 1);
   }
 
-  struct cosmic_guard *argv_guard = cosmic_guard_push(L, free);
-  struct cosmic_guard *envp_guard = cosmic_guard_push(L, free);
-  char **argv = calloc(count + 1, sizeof *argv);
+  struct cosmic_guard *argv_guard = cosmic_guard_push(L, cosmic_free);
+  struct cosmic_guard *envp_guard = cosmic_guard_push(L, cosmic_free);
+  char **argv = cosmic_calloc(count + 1, sizeof *argv);
   argv_guard->resource = argv;
-  char **envp = calloc((size_t)variables + 1, sizeof *envp);
+  char **envp = cosmic_calloc((size_t)variables + 1, sizeof *envp);
   envp_guard->resource = envp;
   if (argv == NULL || envp == NULL) {
     return cosmic_fail_effect(L, ENOMEM);

@@ -813,7 +813,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     return -1;
   }
   int ruleset = (int)made;
-  int *writers = malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
+  int *writers = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
   if (writers == NULL) {
     close(ruleset);
     *error = ENOMEM;
@@ -846,7 +846,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     if (fd >= 0) close(fd);
     if (number != 0) {
       close(ruleset);
-      free(writers);
+      cosmic_free(writers);
       *error = number;
       if (number == ELOOP && above >= 0)
         snprintf(message, room,
@@ -858,7 +858,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
       return -1;
     }
   }
-  free(writers);
+  cosmic_free(writers);
   return ruleset;
 }
 
@@ -883,7 +883,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   size_t most = 1;
   for (const char *at_newline = text; (at_newline = strchr(at_newline, '\n')) != NULL; at_newline++) most++;
   size_t header = most * (sizeof(char *) + sizeof(unsigned));
-  char *block = malloc(header + length + 1);
+  char *block = cosmic_malloc(header + length + 1);
   if (block == NULL) {
     snprintf(message, room, "no memory for the grants");
     return ENOMEM;
@@ -898,7 +898,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   static const char order[] = "rwxcu";
   while (*at != '\0') {
     if (count >= GRANT_MAX) {
-      free(block);
+      cosmic_free(block);
       snprintf(message, room, "more than %d grants", GRANT_MAX);
       return E2BIG;
     }
@@ -918,7 +918,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     }
     if (held == 0 || end == NULL || end == at + 1 || *end != ':' || size == 0 ||
         size > (unsigned long long)(copy + length - (end + 1)) || end[1 + size] != '\n') {
-      free(block);
+      cosmic_free(block);
       snprintf(message, room, "grant %d is not \"<letters> <length>:<path>\" and a newline",
                count + 1);
       return EINVAL;
@@ -934,7 +934,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
   if (abi < 1) {
     int number = abi < 0 ? errno : ENOSYS;
-    free(block);
+    cosmic_free(block);
     snprintf(message, room, "Landlock is not available here (%s)",
              cosmic_errno_describe(number, NULL));
     return number;
@@ -945,15 +945,15 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   long made = syscall(SYS_landlock_create_ruleset, &attr, sizeof attr.handled_access_fs, 0);
   if (made < 0) {
     int number = errno;
-    free(block);
+    cosmic_free(block);
     snprintf(message, room, "landlock_create_ruleset: %s", cosmic_errno_describe(number, NULL));
     return number;
   }
   int ruleset = (int)made;
-  int *writers = malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
+  int *writers = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
   if (writers == NULL) {
     close(ruleset);
-    free(block);
+    cosmic_free(block);
     snprintf(message, room, "no memory for the grants");
     return ENOMEM;
   }
@@ -981,13 +981,13 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     if (number != 0) {
       close(ruleset);
       snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
-      free(writers);
-      free(block);
+      cosmic_free(writers);
+      cosmic_free(block);
       return number;
     }
   }
-  free(writers);
-  free(block);
+  cosmic_free(writers);
+  cosmic_free(block);
   int failure = 0;
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) failure = errno;
   if (!failure && syscall(SYS_landlock_restrict_self, ruleset, 0) != 0) failure = errno;
