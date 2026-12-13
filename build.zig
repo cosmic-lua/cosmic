@@ -1859,12 +1859,29 @@ fn vendorLibraries(
     // with core/chars.h, which it includes, each from a copy in the cache,
     // as a config header is: the tree's own path would be named in the
     // checked core's debug information.
-    vendorPart(b, &libraries, configuration, target, "lua", &.{
+    const lua_mod = vendorPart(b, &libraries, configuration, target, "lua", &.{
         lua_src,
         configFile(b, "core/bytes.h"),
         configFile(b, "core/simd_text.h"),
         configFile(b, "core/chars.h"),
-    }).addCSourceFiles(.{
+    });
+    // A release core without LTO (macOS: zig's Mach-O linker cannot do
+    // it) compiles Lua as one file that includes the others, as Lua's
+    // own onelua.c does (which also makes Lua's internals static; not
+    // here, as core/hook.c, profile.c and coverage.c call them), so the
+    // VM can inline across them: the table, string and call paths
+    // lvm.c takes into ltable.c, lstring.c and ldo.c. On an x86_64 Linux core with LTO off, a Lua benchmark ran
+    // 8% slower than with LTO, and 1.8% slower with Lua as one file.
+    // Where LTO runs, it already does this and one file gains nothing;
+    // the checked core compiles each file as written.
+    if (!configuration.sanitize and !linkTimeOptimized(target.result, configuration)) {
+        var text: std.ArrayList(u8) = .empty;
+        for (lua_sources) |file| text.print(b.allocator, "#include \"{s}\"\n", .{file}) catch @panic("OOM");
+        lua_mod.addCSourceFile(.{
+            .file = b.addWriteFiles().add("lua_one.c", text.items),
+            .flags = lua_flags,
+        });
+    } else lua_mod.addCSourceFiles(.{
         .root = lua_src,
         .files = &lua_sources,
         .flags = lua_flags,
