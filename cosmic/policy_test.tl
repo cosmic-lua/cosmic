@@ -3,6 +3,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
+local Shape = require("cosmic.shape")
 local PolicyJson = require("cosmic.policy")
 local Test = require("cosmic.test")
 local PolicyMerge = require("build.policy_merge_fixture")
@@ -177,6 +178,21 @@ local function test_encode_keeps_no_value_beside_every_setup_field()
   assert(not text:find("hunter2", 1, true) and not text:find('"set_env"', 1, true), text)
   assert(text == '{"setup":{"group":1000,"set_env_digests":{"TOKEN":"' .. Hash.hex_sha256("hunter2") ..
       '"},"tmp":true,"user":1000}}', text)
+end
+
+--- Every field of a policy's `setup` has a way to be written, and
+--- nothing else does: a field added to [`Sandbox.Setup`] fails here until
+--- someone says whether encode writes its value or a digest of it.
+local function test_each_setup_field_has_a_way_to_be_written()
+  local node = Shape.record_of("cosmic.sandbox.Policy").node
+  local setup = assert(assert(assert(node.fields)["setup"]).fields, "setup is a record")
+  for name in pairs(setup) do
+    local how = PolicyJson.setup_written(name)
+    assert(how == "digest" or how == "checked" or how == "plain", "setup's " .. name .. " has no way to be written")
+  end
+  for _, name in ipairs(PolicyJson.setup_fields()) do
+    assert(setup[name] ~= nil, name .. " is no field of setup")
+  end
 end
 
 local function test_encode_raises_for_what_is_not_merged()
