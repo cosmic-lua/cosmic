@@ -43,16 +43,26 @@ local record Outcome
   errno?: integer
 end
 
---- Starts `program` on the case `args` under `grants`, in `tmp`'s directory:
---- its output and how it ended, or, when the start fails, why.
+--- What a start gives the child besides its grants and promises.
+local record Beside
+  --- A descriptor the child gets as its 3.
+  handed?: integer
+end
+
+--- Starts `program` on the case `args` under `grants` and `promises` (the
+--- basics alone where nil: `spawn` takes no grants without them), in
+--- `tmp`'s directory: its output and how it ended, or, when the start
+--- fails, why.
 local function start(tmp: string, program: string, grants: {raw_process.Grant}, args: {string},
-                     promises?: {string}): Outcome
+                     promises?: {string}, beside?: Beside): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local argv: mut {string} = { program }
   for _, word in ipairs(args) do argv[#argv + 1] = word end
+  local handed = beside and beside.handed
   local pid, trouble, number = process.spawn({ path = program, argv = argv, stdout = output,
-    stderr = output, sandbox = { grants = grants, promises = promises } })
+    stderr = output, fds = if handed ~= nil then { [3] = handed } else nil end,
+    sandbox = { grants = grants, promises = promises or {} } })
   if pid == nil then
     sys.close(output)
     return { code = -1, signal = -1, said = "", refused = trouble, errno = number }
@@ -81,12 +91,14 @@ local function abi_or_skip(): integer
 end
 
 --- The same, held to the grants of `program` itself (`rx`, which a
---- child needs to run at all) and `more`. Skips the test where the start
---- is refused for want of Landlock.
-local function under(tmp: string, program: string, more: {raw_process.Grant}, args: {string}): Outcome
+--- child needs to run at all) and `more`, and the `fork` promise, which a
+--- case that runs a program needs. Skips the test where the start is
+--- refused for want of Landlock.
+local function under(tmp: string, program: string, more: {raw_process.Grant}, args: {string},
+                     beside?: Beside): Outcome
   local grants: mut {raw_process.Grant} = { { path = program, access = "rx" } }
   for _, grant in ipairs(more) do grants[#grants + 1] = grant end
-  local outcome = start(tmp, program, grants, args)
+  local outcome = start(tmp, program, grants, args, { "fork" }, beside)
   if unsandboxable(outcome) then Test.skip(assert(outcome.refused)) end
   assert(outcome.refused == nil, "the start was refused: " .. tostring(outcome.refused))
   return outcome
@@ -144,9 +156,8 @@ end
 
 --- An open with O_TRUNC that writes nothing asks a ruleset below Landlock
 --- ABI 3 for no write right, yet empties the file. Wherever the ruleset
---- does not handle truncation (below ABI 3) the child's filter refuses
---- it, and truncate: the promises filter, or, without `promises`, one that holds
---- truncation alone. Where the grants' ruleset handles it (ABI 3),
+--- does not handle truncation (below ABI 3) the child's promises filter
+--- refuses it, and truncate. Where the grants' ruleset handles it (ABI 3),
 --- Landlock's verdict decides.
 local function test_a_truncation_that_writes_nothing_is_held_on_every_abi(tmp: string)
   local abi = abi_or_skip()
@@ -154,26 +165,19 @@ local function test_a_truncation_that_writes_nothing_is_held_on_every_abi(tmp: s
   local file = tmp .. "/f"
   local args = { "truncate-unwritten", file }
   local refusal = if abi >= 3 then DENIED else "not permitted" end
-  for _, promising in ipairs({ true, false }) do
-    local promises: {string}? = if promising then {} else nil end
-    local shown = if promising then "with promises" else "without promises" end
-    assert(Fs.write(file, "kept"))
-    local read = start(tmp, probe, { { path = probe, access = "rx" }, { path = file, access = "r" } },
-      args, promises)
-    if unsandboxable(read) then Test.skip(assert(read.refused)) end
-    assert(read.code == 1 and read.said:find(refusal, 1, true) ~= nil,
-      shown .. ": refused: " .. tostring(read.refused) .. " " .. read.said)
+  assert(Fs.write(file, "kept"))
+  local read = start(tmp, probe, { { path = probe, access = "rx" }, { path = file, access = "r" } }, args)
+  if unsandboxable(read) then Test.skip(assert(read.refused)) end
+  assert(read.code == 1 and read.said:find(refusal, 1, true) ~= nil,
+    "refused: " .. tostring(read.refused) .. " " .. read.said)
+  assert(assert(Fs.read(file)) == "kept")
+  local written = start(tmp, probe, { { path = probe, access = "rx" }, { path = file, access = "rw" } }, args)
+  if abi >= 3 then
+    assert(written.code == 0, "a `w` grant truncates: " .. written.said)
+    assert(assert(Fs.read(file)) == "")
+  else
+    assert(written.code == 1 and written.said:find("not permitted", 1, true) ~= nil, written.said)
     assert(assert(Fs.read(file)) == "kept")
-    local written = start(tmp, probe, { { path = probe, access = "rx" }, { path = file, access = "rw" } },
-      args, promises)
-    if abi >= 3 then
-      assert(written.code == 0, shown .. ": a `w` grant truncates: " .. written.said)
-      assert(assert(Fs.read(file)) == "")
-    else
-      assert(written.code == 1 and written.said:find("not permitted", 1, true) ~= nil,
-        shown .. ": " .. written.said)
-      assert(assert(Fs.read(file)) == "kept")
-    end
   end
 end
 
@@ -263,10 +267,14 @@ local function test_u_connects_to_a_granted_socket_where_the_kernel_can_hold_it(
   assert(Fs.mkdirs(tmp .. "/s"))
   local socket = tmp .. "/s/sock"
   local _listener <close> = assert(Net.listen(Net.unix(socket), { timeout_ns = Clock.seconds(5) }))
-  local args = { "connect", socket }
+  local args = { "connect-handed", socket }
   local grants: {raw_process.Grant} = { { path = probe, access = "rx" }, { path = socket, access = "u" } }
-  local with = start(tmp, probe, grants, args)
+  -- The filter lets a child in the host's network namespace make no unix
+  -- socket, so it is handed one, which Landlock holds by path.
+  local handed = assert(testing.unbound_socket("unix"))
+  local with = start(tmp, probe, grants, args, nil, { handed = handed })
   if abi < 9 then
+    sys.close(handed)
     local refused = with.refused
     -- Below ABI 9 the start fails, naming the ABI that is needed and the one given.
     assert(refused ~= nil and with.errno == sys.EOPNOTSUPP, "EOPNOTSUPP: " .. tostring(refused))
@@ -276,51 +284,70 @@ local function test_u_connects_to_a_granted_socket_where_the_kernel_can_hold_it(
   end
   assert(with.refused == nil, "the start was refused: " .. tostring(with.refused))
   assert(with.code == 0 and with.said == "connected\n", "connects: " .. with.said)
-  local without = under(tmp, probe, { { path = tmp .. "/s", access = "r" } }, args)
-  assert(without.said:find(DENIED, 1, true), "refused: " .. without.said)
+  sys.close(handed)
+  local unconnected = assert(testing.unbound_socket("unix"))
+  local without = under(tmp, probe, { { path = tmp .. "/s", access = "r" } }, args, { handed = unconnected })
+  sys.close(unconnected)
+  assert(without.said:find("(" .. tostring(sys.EACCES) .. ")", 1, true), "refused: " .. without.said)
+end
+
+--- Reaches port 9 of 127.0.0.1 through an unbound socket of `kind` the
+--- child is handed, held by its grants: the filter lets a held child make
+--- no IPv4 socket, so one handed in is what Landlock alone holds. Skips
+--- the test where this worker makes none.
+local function reach_handed(tmp: string, probe: string, kind: string): Outcome
+  local socket, why, number = testing.unbound_socket(kind)
+  if socket == nil and number == sys.EPERM then Test.skip("this worker makes no " .. kind .. " socket: " .. why) end
+  local fd = assert(socket, why)
+  local outcome = under(tmp, probe, {}, { "reach-handed", "9" }, { handed = fd })
+  sys.close(fd)
+  return outcome
+end
+
+--- The same, unheld: no grants and no promises.
+local function reach_unheld(tmp: string, probe: string, kind: string): string
+  local fd = assert(testing.unbound_socket(kind))
+  local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
+  local pid = assert(process.spawn({ path = probe, argv = { probe, "reach-handed", "9" }, stdout = plain,
+    stderr = plain, fds = { [3] = fd } }))
+  sys.close(fd)
+  assert(assert(process.waitpid(pid, false)).code == 0)
+  sys.close(plain)
+  return assert(Fs.read(tmp .. "/plain"))
 end
 
 local function test_the_child_is_held_to_no_tcp_where_the_kernel_can(tmp: string)
   local abi = abi_or_skip()
   local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
-  local tcp = under(tmp, probe, {}, { "connect-tcp", "127.0.0.1", "9" })
+  local tcp = reach_handed(tmp, probe, "tcp")
   -- ABI 4 refuses a connect outright, whatever the port, and no grant gives
   -- one; below it the connection reaches the stack and is refused as nothing
   -- listens there.
   if abi >= 4 then
-    assert(tcp.said:find(DENIED, 1, true), "held: " .. tcp.said)
+    assert(tcp.said:find("(" .. tostring(sys.EACCES) .. ")", 1, true), "held: " .. tcp.said)
   else
     assert(tcp.said:find("refused", 1, true), "unheld: " .. tcp.said)
   end
-  local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR, 420))
-  local pid = assert(process.spawn({ path = probe, argv = { probe, "connect-tcp", "127.0.0.1", "9" }, stdout = plain,
-    stderr = plain }))
-  assert(assert(process.waitpid(pid, false)).code == 0)
-  sys.close(plain)
-  assert(assert(Fs.read(tmp .. "/plain")):find("refused", 1, true), "unheld, it reaches the stack")
+  local unheld = reach_unheld(tmp, probe, "tcp")
+  assert(unheld:find("refused", 1, true), "unheld, it reaches the stack: " .. unheld)
 end
 
 local function test_the_child_is_held_to_no_udp_where_the_kernel_can(tmp: string)
   local abi = abi_or_skip()
   local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
-  local udp = under(tmp, probe, {}, { "send-udp", "127.0.0.1", "9" })
-  -- ABI 10 refuses the bind to an ephemeral port and the send, and no grant
-  -- gives either; below it the datagram leaves, as nothing holds UDP.
+  local udp = reach_handed(tmp, probe, "udp")
+  -- ABI 10 refuses the send, and no grant gives one; below it the datagram
+  -- leaves, as nothing holds UDP.
   if abi >= 10 then
-    assert(udp.said:find(DENIED, 1, true), "held: " .. udp.said)
+    assert(udp.said:find("(" .. tostring(sys.EACCES) .. ")", 1, true), "held: " .. udp.said)
   else
-    assert(udp.code == 0 and udp.said == "sent\n", "unheld: " .. udp.said)
+    assert(udp.code == 0 and udp.said == "reached\n", "unheld: " .. udp.said)
   end
-  local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR, 420))
-  local pid = assert(process.spawn({ path = probe, argv = { probe, "send-udp", "127.0.0.1", "9" }, stdout = plain,
-    stderr = plain }))
-  assert(assert(process.waitpid(pid, false)).code == 0)
-  sys.close(plain)
-  assert(assert(Fs.read(tmp .. "/plain")) == "sent\n", "unheld, the datagram leaves")
+  assert(reach_unheld(tmp, probe, "udp") == "reached\n", "unheld, the datagram leaves")
 end
 
-local function test_a_signal_to_a_process_outside_is_refused_where_the_kernel_scopes_it(tmp: string)
-  local abi = abi_or_skip()
+local function test_a_signal_to_a_process_outside_is_refused(tmp: string)
+  abi_or_skip()
   local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
   local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   -- The start may skip the test, which must not leave the sleeper running.
@@ -332,18 +359,17 @@ local function test_a_signal_to_a_process_outside_is_refused_where_the_kernel_sc
   assert(assert(process.waitpid(sleeper, false)).signal == sys.SIGKILL)
   if not started then error(result, 0) end
   local landed = assert(sent, "pcall ran `under` to its end")
-  if abi >= 6 then
-    assert(landed.code == 1 and landed.said:find("not permitted", 1, true) ~= nil, "scoped: " .. landed.said)
-  else
-    -- Nothing scopes a signal below ABI 6: the child's kill lands.
-    assert(landed.code == 0, "sent: " .. landed.said)
-  end
+  -- From ABI 6 Landlock's scope refuses it; below, the filter holds the
+  -- child's signals to its own pid.
+  assert(landed.code == 1 and landed.said:find("not permitted", 1, true) ~= nil,
+    "refused: " .. landed.said)
 end
 
 --- An abstract unix name is a host's service (D-Bus, X11) where the child
---- shares its network namespace, and Landlock's scope (ABI 6) alone keeps
---- the child from it: held, its connect to the name the test listens on is
---- refused; unheld, it connects.
+--- shares its network namespace. The filter lets a held child make no unix
+--- socket there, and Landlock's scope (ABI 6) holds one it is handed:
+--- held, its connect to the name the test listens on is refused; unheld,
+--- it connects.
 local function test_an_abstract_socket_outside_is_refused_where_the_kernel_scopes_it(tmp: string)
   local abi = abi_or_skip()
   if abi < 6 then Test.skip("Landlock ABI " .. tostring(abi) .. " scopes no abstract socket") end
@@ -357,8 +383,11 @@ local function test_an_abstract_socket_outside_is_refused_where_the_kernel_scope
     stderr = plain }))
   local unheld = assert(process.waitpid(pid, false))
   sys.close(plain)
-  -- A skip of the held start, or a failed assert, leaves only the listener, which goes with the worker.
-  local held = under(tmp, probe, {}, { "connect-abstract", name })
+  -- A skip of the held start, or a failed assert, leaves only the listener and
+  -- the socket, which go with the worker.
+  local handed = assert(testing.unbound_socket("unix"))
+  local held = under(tmp, probe, {}, { "connect-abstract-handed", name }, { handed = handed })
+  sys.close(handed)
   sys.close(fd)
   assert(held.code == 0 and held.said:find("^connect: .*%(" .. tostring(sys.EPERM) .. "%)\n$") ~= nil, "scoped: " .. held.said)
   assert(unheld.code == 0 and assert(Fs.read(tmp .. "/plain")) == "connected\n", "unheld, it connects")

@@ -231,7 +231,9 @@ function SandboxProbe.run(tmp: string): SandboxProbe.Report
   grants[#grants + 1] = { path = "/dev/null", access = "rw" }
   -- The shell forks each command it runs.
   local promises <const> = { "fork" }
-  local held, said = tried(root, reads_in .. " && " .. no_out, { grants = grants })
+  -- `spawn` takes no grants without promises, so the ruleset is tried
+  -- under the filter too: the part is the ruleset's, which `no_out` asks.
+  local held, said = tried(root, reads_in .. " && " .. no_out, { grants = grants, promises = promises })
   add("landlock", false, held, said)
   held, said = tried(root, reads_in .. " && " .. filtered, { promises = promises })
   add("promises", false, held, said)

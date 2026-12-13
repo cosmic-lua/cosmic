@@ -210,8 +210,8 @@ struct spawn_plan {
  * does not say: the status pipe carries the stage above the errno's
  * bits, for any start with a sandbox, and `spawn` reads both back: it
  * names the stage beside the errno, and for a strict start (`spawn`'s
- * `strict`), and for STAGE_RELAY and STAGE_TRUNCATION, which any start
- * may meet, the remedy too. A failure of the program's own exec, or of
+ * `strict`), and for STAGE_RELAY and STAGE_PROC, which any start may
+ * meet, the remedy too. A failure of the program's own exec, or of
  * a path the start opened before it forked, has no stage. */
 enum {
   STAGE_NAMESPACE = 1, /* a user, pid, mount or network namespace, or mapping its ids */
@@ -220,7 +220,6 @@ enum {
   STAGE_IDMAP,         /* an idmapped mount of a path, which the plan's `idmap_failed` names */
   STAGE_KIND,          /* a path bound that is a directory or socket the start did not see */
   STAGE_RELAY,         /* the relay's listeners: made, bound, or handed over the channel */
-  STAGE_TRUNCATION,    /* the filter that holds truncation where no promises filter does */
   STAGE_SHIFT = 16,
 };
 

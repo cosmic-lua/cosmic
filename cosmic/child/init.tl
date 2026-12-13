@@ -3917,9 +3917,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     unwire(wiring, false)
     return refuse("start: sandbox: " .. slots_trouble)
   end
-  -- TODO: offer spawn's `grants` and `promises` apart from a policy's
-  -- start once a caller wants a child held to one alone:
-  -- build/sandbox_probe.tl, which reaches the raw table for them.
   local sandbox: raw_process.Sandbox? = nil
   local opts_sandbox = opts.sandbox
   if opts_sandbox ~= nil then

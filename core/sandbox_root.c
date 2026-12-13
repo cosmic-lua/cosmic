@@ -372,11 +372,6 @@ void staged_message (int stage, int number, const char *path, char *message,
              "the relay's listeners could not be made in this sandbox's network namespace (%s): "
              "a socket, a bind of 127.0.0.1 at one of the ports given (the two must differ), a "
              "listen, or the send of both descriptors over the channel failed", what);
-  } else if (stage == STAGE_TRUNCATION) {
-    snprintf(message, room,
-             "seccomp filter: %s: a child a Landlock ruleset holds without promises, where the "
-             "ruleset does not handle truncation (below Landlock ABI 3), is held to a filter "
-             "that refuses it, which this kernel did not install", what);
   } else if (stage == STAGE_PROC) {
     snprintf(message, room,
              "this sandbox's own /proc was refused (%s): a container's runtime masks parts of "
@@ -1049,10 +1044,6 @@ static _Noreturn void run_program (const struct spawn_plan *plan, const int *pin
    * on the address space that exec gives it and executes the program
    * with it held. */
   if (!failure && plan->promising) failure = cosmic_promises_apply(plan->promises, plan->sockets, plan->held);
-  /* Without a promises filter, one that holds truncation alone, where the
-   * ruleset does not (core/promises.h's `cosmic_truncation_apply`). */
-  else if (!failure && confined >= 0 && (plan->held & COSMIC_HELD_TRUNCATE) == 0)
-    failure = staged(STAGE_TRUNCATION, cosmic_truncation_apply());
   /* The helper reports a failure of its own, or of the program's exec,
    * over the status descriptor, which it closes on that exec: open
    * across its own, at top + 1 ([`spawn_child`]), the number its first

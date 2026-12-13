@@ -56,3 +56,40 @@ local function test_the_abstract_socket_calls_answer_a_descriptor_or_an_errno()
   Test.raises(function() local _, _, _ = testing.abstract_listen("") end)
   Test.raises(function() local _, _, _ = testing.abstract_connect(string.rep("x", 108)) end)
 end
+
+--- An unbound socket is a descriptor, or an errno (ENOSYS off Linux,
+--- EPERM where this worker makes none of its kind); a connect through a
+--- handed unix one reaches a listener, and a reach of a port nothing
+--- listens on through a TCP one is refused; what is not a kind, a port
+--- or a descriptor raises.
+local function test_a_handed_socket_reaches_or_answers_an_errno()
+  local name = "cosmic-syscalls-namespace-handed-" .. tostring(sys.getpid())
+  local listener, _, _ = testing.abstract_listen(name)
+  local unix, unix_why, unix_errno = testing.unbound_socket("unix")
+  if unix == nil then
+    assert(unix_errno == sys.ENOSYS or unix_errno == sys.EPERM, "unbound_socket: " .. tostring(unix_why))
+  elseif listener ~= nil then
+    local reached, reach_why = testing.abstract_connect(name, unix)
+    assert(reached == true, "a connect of the handed socket: " .. tostring(reach_why))
+  end
+  if unix ~= nil then sys.close(unix) end
+  if listener ~= nil then sys.close(listener) end
+  -- A connect to a socket file that is not there is refused, or the
+  -- call is not this platform's.
+  local fresh, _, _ = testing.unbound_socket("unix")
+  local nowhere, nowhere_why, nowhere_errno = testing.path_connect(fresh or 0, "/nonexistent/cosmic.sock")
+  if fresh ~= nil then sys.close(fresh) end
+  assert(not nowhere and math.type(nowhere_errno) == "integer" and nowhere_errno > 0, tostring(nowhere_why))
+  Test.raises(function() local _, _, _ = testing.path_connect(0, "") end)
+  local tcp, tcp_why, tcp_errno = testing.unbound_socket("tcp")
+  local reached, why, errno = testing.loopback_reach(tcp or 0, 9)
+  if tcp == nil then
+    assert(tcp_errno == sys.ENOSYS or tcp_errno == sys.EPERM, "unbound_socket: " .. tostring(tcp_why))
+    assert(not reached and math.type(errno) == "integer" and errno > 0, "no socket: " .. tostring(why))
+  else
+    sys.close(tcp)
+    assert(not reached and why:find("refused", 1, true) ~= nil, "nothing listens at 9: " .. tostring(why))
+  end
+  Test.raises(function() local _, _, _ = testing.unbound_socket("sctp") end)
+  Test.raises(function() local _, _, _ = testing.loopback_reach(0, 0) end)
+end

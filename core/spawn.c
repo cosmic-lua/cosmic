@@ -1227,6 +1227,14 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     o->grant_count = read_grants(L, lua_gettop(L), 1, o->grant_paths, o->grant_letters);
   }
   lua_pop(L, 1);
+  /* Landlock holds paths, and from ABI 6 a connect to an abstract unix
+   * name, but not a bind and listen at one: only the filter's `socket`
+   * rule keeps a child that shares the host's network namespace from
+   * serving a name a host client reaches (a D-Bus or X11 impersonation). */
+  if (o->granting && !o->promising)
+    return luaL_argerror(L, 1, "sandbox: grants need promises: a child Landlock alone holds has no "
+                         "seccomp filter, and may listen on an abstract unix name a host client "
+                         "reaches; give `promises = {}` for the basics alone");
   lua_pushliteral(L, "unveil");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
@@ -1639,7 +1647,6 @@ static const char *stage_name (int stage) {
     case STAGE_IDMAP: return "idmap";
     case STAGE_KIND: return "kind";
     case STAGE_RELAY: return "relay";
-    case STAGE_TRUNCATION: return "truncation";
     default: return "unknown";
   }
 }
@@ -1690,7 +1697,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
 #if defined(__linux__)
     int stage = number >> STAGE_SHIFT;
     number &= (1 << STAGE_SHIFT) - 1;
-    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_TRUNCATION || stage == STAGE_PROC) && stage != 0) {
+    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_PROC) && stage != 0) {
       char message[PATH_MAX + 512];
       staged_message(stage, number, idmap_path[0] != '\0' ? idmap_path : NULL,
                      message, sizeof message);
