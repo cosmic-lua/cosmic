@@ -17,8 +17,9 @@ local TREE_TIME <const> = 315532800
 local own <const> = "build/test_tree_times_test.tl"
 local other <const> = "build/test_hold_probe_test.tl"
 
+--- Whether the worker holds its tree ([`build.test_worker`] does where it is sandboxed).
 local function held(): boolean
-  return sys.getenv("COSMIC_TEST_HELD") ~= nil
+  return sys.held_tree() ~= nil
 end
 
 local function fixed(stat: sys.Stat, name: string)
