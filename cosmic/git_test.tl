@@ -602,6 +602,74 @@ local function test_a_hostile_store_config_and_index_are_refused(tmp: string)
   end
 end
 
+--- A linked worktree, as `git worktree add --detach` makes one: its
+--- files under worktrees/<name> in git's layout, HEAD detached at the
+--- commit, the commit's files written and status clean; a path taken,
+--- not empty or the repository's own is refused; remove refuses changes
+--- unless forced; prune takes out a worktree whose directory is gone
+--- and leaves a locked one.
+local function test_worktree_add_remove_and_prune(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  local path = tmp .. "/wt"
+  local wt = assert(repo:worktree_add(path, "HEAD~1"))
+  -- As the files name them: with no link on the way.
+  path = assert(Fs.absolute(path))
+  local admin = repo.commondir .. "/worktrees/wt"
+  assert(Fs.read(path .. "/.git") == "gitdir: " .. admin .. "\n")
+  assert(Fs.read(admin .. "/gitdir") == path .. "/.git\n")
+  assert(Fs.read(admin .. "/commondir") == "../..\n")
+  assert(Fs.read(admin .. "/HEAD") == SECOND .. "\n")
+  assert(not assert(Fs.status(admin .. "/locked")).exists)
+  assert(wt:head() == SECOND and wt:head_ref() == false)
+  for file, e in pairs(assert(repo:files(SECOND))) do
+    assert(Fs.read(path .. "/" .. file) == assert(repo:read(e.oid)).data, file)
+  end
+  local st = assert(wt:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
+  -- Opened again from its directory, it is the same worktree.
+  local again = assert(Git.open(path, true))
+  assert(again:head() == SECOND and again.commondir == repo.commondir)
+  local listed = assert(repo:worktrees())
+  assert(#listed == 1 and listed[1]!.name == "wt" and listed[1]!.path == path)
+  -- Refused: a path a worktree is at, one that is not empty, the repository's own.
+  local none, why = repo:worktree_add(path, "HEAD")
+  assert(none == nil and tostring(why):find("already the worktree wt", 1, true) ~= nil, tostring(why))
+  put(tmp, "full/x", "x\n")
+  none, why = repo:worktree_add(tmp .. "/full", "HEAD")
+  assert(none == nil and tostring(why):find("is not empty", 1, true) ~= nil, tostring(why))
+  none, why = repo:worktree_add(root .. "/.git/inside", "HEAD")
+  assert(none == nil and tostring(why):find("own directory", 1, true) ~= nil, tostring(why))
+  none, why = repo:worktree_add(tmp .. "/nowhere", "no-such-rev")
+  assert(none == nil)
+  assert(not assert(Fs.status(tmp .. "/nowhere")).exists)
+  -- A second of the same name is numbered; an empty directory is taken.
+  assert(Fs.mkdirs(tmp .. "/other/wt"))
+  local second = assert(repo:worktree_add(tmp .. "/other/wt", THIRD))
+  assert(second:head() == THIRD and Fs.read(tmp .. "/other/wt/.git") == "gitdir: " .. repo.commondir .. "/worktrees/wt1\n")
+  -- Remove refuses an untracked file unless forced.
+  put(path, "scratch.txt", "mine\n")
+  local kept, kept_why = repo:worktree_remove(path)
+  assert(kept == nil and tostring(kept_why):find("pass force", 1, true) ~= nil, tostring(kept_why))
+  assert(Fs.read(path .. "/scratch.txt") == "mine\n")
+  assert(repo:worktree_remove(path, true))
+  assert(not assert(Fs.status(path)).exists and not assert(Fs.status(admin)).exists)
+  local refused, refused_why = repo:worktree_remove(root)
+  assert(refused == nil and tostring(refused_why):find("no linked worktree", 1, true) ~= nil, tostring(refused_why))
+  -- Prune: a worktree whose directory is gone goes; a locked one stays.
+  local third = tmp .. "/third"
+  assert(repo:worktree_add(third, "HEAD"))
+  assert(Fs.write(repo.commondir .. "/worktrees/wt1/locked", "on a removable disk\n"))
+  assert(Fs.remove_tree(third))
+  assert(Fs.remove_tree(tmp .. "/other/wt"))
+  local pruned = assert(repo:worktree_prune())
+  assert(#pruned == 1 and pruned[1] == "third", table.concat(pruned, ","))
+  local left = assert(repo:worktrees())
+  assert(#left == 1 and left[1]!.name == "wt1" and left[1]!.locked == "on a removable disk\n")
+  local locked, locked_why = repo:worktree_remove(tmp .. "/other/wt", true)
+  assert(locked == nil and tostring(locked_why):find("locked: on a removable disk", 1, true) ~= nil, tostring(locked_why))
+end
+
 --- Untracked files as `git status -uall` lists them: ignore rules from
 --- `.gitignore` at each level, `info/exclude`, negation, anchors,
 --- directory-only rules and `**`, a nested repository, and a tracked

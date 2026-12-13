@@ -448,6 +448,41 @@ local record Git
     --- `merge` refuses, when a replayed commit conflicts (the message names
     --- it and its paths), or when HEAD's commits include a merge.
     rebase: function(Repo, onto: string, who?: Person): (string, string) | (nil, Failure)
+    --- The linked worktrees of the repository, as `git worktree list`
+    --- names them but for the main one, by name.
+    worktrees: function(Repo): ({Worktree}) | (nil, Failure)
+    --- Adds a linked worktree at `path`, detached at the commit `rev`
+    --- names, as `git worktree add --detach path rev` does: its files
+    --- under `worktrees/<name>` of the common directory (`HEAD`,
+    --- `commondir`, `gitdir`, the index), `path/.git` naming them, and
+    --- the commit's files written as [`fast_forward`] writes them. `path`
+    --- must not exist, or be an empty directory; one a worktree already
+    --- names is refused (prune it first). A failure takes out what it
+    --- made. The new worktree, open.
+    worktree_add: function(Repo, path: string, rev: string): (Repo) | (nil, Failure)
+    --- Removes the linked worktree at `path` and its files, as `git
+    --- worktree remove` does. Refused: a path no worktree of the
+    --- repository is at, a locked worktree, and, unless `force`, one with
+    --- changes to tracked files or untracked files.
+    worktree_remove: function(Repo, path: string, force?: boolean): (true) | (nil, Failure)
+    --- Takes out the files of each linked worktree whose directory is
+    --- gone, as `git worktree prune` does; a locked one stays. The names
+    --- of those taken out.
+    worktree_prune: function(Repo): ({string}) | (nil, Failure)
+  end
+
+  --- A linked worktree, as [`Repo.worktrees`] lists it.
+  record Worktree
+    --- Its name: its directory under `worktrees` of the common directory.
+    name: string
+    --- That directory, which holds its HEAD and index.
+    gitdir: string
+    --- The top of the worktree, from the `gitdir` file; nil where the
+    --- file names none.
+    path?: string
+    --- Why it is locked (`git worktree lock`), "" for no reason; nil
+    --- when it is not.
+    locked?: string
   end
 end
 
@@ -2108,6 +2143,37 @@ local function write_entry(d: Fs.Dir, name: string, mode: string, data: string):
   end
   return true
 end
+
+--- `path` with no link and no `..` in it, as [`Fs.absolute`] makes it,
+--- where its last parts may not exist yet: the longest part of it that
+--- does is resolved, and the rest, which may hold no `.` or `..`, put
+--- after it.
+local function absolute_new(path: string): (string) | (nil, Failure)
+  local rest: mut {string} = {}
+  local at = path:gsub("/+$", "")
+  if at == "" then at = "/" end
+  while true do
+    local real, trouble = Fs.absolute(at)
+    if real ~= nil then
+      for i = #rest, 1, -1 do
+        real = (if real == "/" then "" else real end) .. "/" .. rest[i]!
+      end
+      return real
+    end
+    if trouble.errno ~= sys.ENOENT then return nil, trouble end
+    local leaf = at:match("[^/]+$")
+    if leaf == nil or leaf == "." or leaf == ".." then
+      return refuse(path .. " holds a . or .. part that does not exist")
+    end
+    rest[#rest + 1] = leaf
+    at = at:sub(1, #at - #leaf):gsub("/+$", "")
+    if at == "" then at = if path:sub(1, 1) == "/" then "/" else "." end end
+  end
+end
+
+--- What a method calls that is made after the methods: `open`, the
+--- repository found from a path, as [`Git.open`] opens it.
+local record Late end
 
 local class Repository is Git.Repo
   gitdir: string
@@ -5027,9 +5093,15 @@ local class Repository is Git.Repo
   --- removed or renamed into place, or while a file that becomes a
   --- directory is replaced, can leave the worktree partly written.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
-                         index_lock: string): (boolean) | (nil, Failure)
-    local st, strouble = self:status()
-    if st == nil then return nil, strouble end
+                         index_lock: string, fresh?: boolean): (boolean) | (nil, Failure)
+    -- A worktree just made holds nothing to keep: its HEAD names the
+    -- commit it is about to hold, which status would read as deleted.
+    local st: Git.Status = { staged = {}, unstaged = {}, unmerged = {}, untracked = {}, filtered = {} }
+    if fresh ~= true then
+      local seen, strouble = self:status()
+      if seen == nil then return nil, strouble end
+      st = seen
+    end
     if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.filtered > 0 then
       return refuse("the worktree has changes to tracked files; commit them or set them aside first")
     end
@@ -5905,6 +5977,184 @@ local class Repository is Git.Repo
     if not moved then return nil, utrouble end
     return tip, "rebase"
   end
+
+  function worktrees(self): ({Git.Worktree}) | (nil, Failure)
+    local dir = self.commondir .. "/worktrees"
+    local names, ltrouble = Fs.list(dir)
+    if names == nil then
+      if ltrouble.errno == sys.ENOENT then return {} end
+      return nil, ltrouble
+    end
+    local out: mut {Git.Worktree} = {}
+    for _, name in ipairs(names) do
+      local admin = dir .. "/" .. name
+      local st, _ = sys.lstat(admin)
+      if st ~= nil and st.kind == "dir" then
+        local named, _ = Fs.read(admin .. "/gitdir")
+        local dotgit = if named ~= nil then named:match("^([^\n]+)\n?$") else nil end
+        local path: string? = nil
+        if dotgit ~= nil and dotgit:sub(1, 1) == "/" then path = dotgit:gsub("/%.git$", "") end
+        local locked, _ = Fs.read(admin .. "/locked")
+        out[#out + 1] = { name = name, gitdir = admin, path = path, locked = locked }
+      end
+    end
+    return out
+  end
+
+  function worktree_add(self, path: string, rev: string): (Git.Repo) | (nil, Failure)
+    local named, rtrouble = self:rev(rev)
+    if named == nil then return nil, rtrouble end
+    local oid, ptrouble = self:peel(named)
+    if oid == nil then return nil, ptrouble end
+    local commit, ctrouble = self:commit_info(oid)
+    if commit == nil then return nil, ctrouble end
+    local files, ftrouble = self:files(oid)
+    if files == nil then return nil, ftrouble end
+    local absolute, atrouble = absolute_new(path)
+    if absolute == nil then return nil, atrouble end
+    local top = absolute
+    if top == "" or top == self.worktree or Fs.within(self.commondir, top) or Fs.within(top, self.commondir) then
+      return refuse(top .. " is this repository's own directory, or holds it or lies in it")
+    end
+    local listed, wtrouble = self:worktrees()
+    if listed == nil then return nil, wtrouble end
+    for _, w in ipairs(listed) do
+      if w.path == top then
+        return refuse(top .. " is already the worktree " .. w.name .. "; remove or prune it first")
+      end
+    end
+    local there, _ = sys.lstat(top)
+    local made_top = there == nil
+    if there ~= nil then
+      if there.kind ~= "dir" then return refuse(top .. " exists and is not a directory") end
+      local inside, itrouble = Fs.list(top)
+      if inside == nil then return nil, itrouble end
+      if #inside > 0 then return refuse(top .. " exists and is not empty") end
+    end
+    -- Named for the directory, as git names it: a name a ref could hold,
+    -- and a number after it where that name is taken.
+    local base = (top:match("[^/]*$") or ""):gsub("[^%w%._%-]", "-"):gsub("^[%.%-]+", "")
+    if base == "" then base = "worktree" end
+    local admins = self.commondir .. "/worktrees"
+    local made_admins, mtrouble = Fs.mkdirs(admins)
+    if not made_admins then return nil, mtrouble end
+    local name = base
+    local admin = admins .. "/" .. name
+    local n = 1
+    while true do
+      local made, _, errno = sys.mkdir(admin, 0x1ed)
+      if made then break end
+      if errno ~= sys.EEXIST then return nil, Failure.system(errno, admin) end
+      name = base .. tostring(n)
+      admin = admins .. "/" .. name
+      n = n + 1
+    end
+    -- Whatever fails from here takes out what was made: the worktree's
+    -- files, and its directory, or what was put in the empty one given.
+    local function undo(_: nil, trouble: Failure): (nil, Failure)
+      local _, _ = Fs.remove_tree(admin)
+      local _, _ = Fs.remove_tree(top)
+      if not made_top then local _, _ = Fs.mkdirs(top) end
+      return nil, trouble
+    end
+    -- Locked while it is made, as git locks it, so a prune meanwhile
+    -- leaves it be.
+    local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n")
+    if not locked then return undo(nil, ltrouble) end
+    local made_dir, dtrouble = Fs.mkdirs(top)
+    if not made_dir then return undo(nil, dtrouble) end
+    for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
+        { admin .. "/commondir", "../..\n" }, { admin .. "/HEAD", oid .. "\n" } }) do
+      local wrote, trouble = Fs.write(f[1]!, f[2]!)
+      if not wrote then return undo(nil, trouble) end
+    end
+    local wt, otrouble = Late.open(top, true)
+    if wt == nil then return undo(nil, otrouble) end
+    local lock, ktrouble = take_lock(wt:index_path(), "")
+    if lock == nil then return undo(nil, ktrouble!) end
+    local wrote, writrouble = wt:checkout_tree({}, files, "worktree add", lock, true)
+    if wrote == nil then
+      drop_lock(lock)
+      return undo(nil, writrouble)
+    end
+    if wrote then
+      local committed, cmtrouble = commit_lock(lock)
+      if not committed then return undo(nil, cmtrouble) end
+    else
+      drop_lock(lock)
+    end
+    local unlocked, utrouble = Fs.remove(admin .. "/locked")
+    if not unlocked then return undo(nil, utrouble) end
+    return wt
+  end
+
+  function worktree_remove(self, path: string, force?: boolean): (true) | (nil, Failure)
+    local absolute, atrouble = absolute_new(path)
+    if absolute == nil then return nil, atrouble end
+    local top = absolute
+    local listed, wtrouble = self:worktrees()
+    if listed == nil then return nil, wtrouble end
+    local found: Git.Worktree? = nil
+    for _, w in ipairs(listed) do
+      if w.path == top then found = w end
+    end
+    if found == nil then return refuse(top .. " is no linked worktree of this repository") end
+    if found.locked ~= nil then
+      local why = (found.locked:gsub("\n$", ""))
+      return refuse("the worktree " .. found.name .. " is locked" .. (if why ~= "" then ": " .. why else "" end) ..
+          "; unlock it first")
+    end
+    -- The directory removed is the one whose .git names this worktree's
+    -- files, and never one that holds the repository's own.
+    local dotgit, dtrouble = Fs.read(top .. "/.git")
+    if dotgit == nil then return nil, dtrouble end
+    local names = dotgit:match("^gitdir: *([^\n]-)%s*$")
+    local names_real: string? = nil
+    if names ~= nil then
+      local real, _ = sys.realpath(names)
+      names_real = real
+    end
+    local own_real, _ = sys.realpath(found.gitdir)
+    if names_real == nil or names_real ~= own_real then
+      return refuse(top .. "/.git names " .. tostring(names) .. ", not the worktree's files " .. found.gitdir)
+    end
+    if top == self.worktree or Fs.within(self.commondir, top) or Fs.within(top, self.commondir) then
+      return refuse(top .. " holds this repository's own files or lies in them")
+    end
+    if force ~= true then
+      local wt, otrouble = Git.open(top, true)
+      if wt == nil then return nil, otrouble end
+      local st, strouble = wt:status()
+      if st == nil then return nil, strouble end
+      if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.untracked > 0 or #st.filtered > 0 then
+        return refuse(top .. " has changes or untracked files; pass force to remove them too")
+      end
+    end
+    local removed, rtrouble = Fs.remove_tree(top)
+    if not removed then return nil, rtrouble end
+    return Fs.remove_tree(found.gitdir)
+  end
+
+  function worktree_prune(self): ({string}) | (nil, Failure)
+    local listed, wtrouble = self:worktrees()
+    if listed == nil then return nil, wtrouble end
+    local pruned: mut {string} = {}
+    for _, w in ipairs(listed) do
+      if w.locked == nil then
+        local gone = w.path == nil
+        if not gone then
+          local st, _ = sys.lstat(w.path! .. "/.git")
+          gone = st == nil
+        end
+        if gone then
+          local removed, rtrouble = Fs.remove_tree(w.gitdir)
+          if not removed then return nil, rtrouble end
+          pruned[#pruned + 1] = w.name
+        end
+      end
+    end
+    return pruned
+  end
 end
 
 ------------------------------------------------------------------
@@ -5934,17 +6184,8 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
   return target
 end
 
---- Opens the repository whose worktree holds `path` (default the
---- current directory), looking up from it for `.git` as git does. A
---- bare repository is refused: this module works on a worktree.
----
---- The environment says what it does to git. GIT_DIR names the
---- repository's own directory, and the worktree is then `path` (git:
---- the current directory) unless GIT_WORK_TREE names it; GIT_WORK_TREE
---- alone moves the worktree of the repository found by looking up from
---- `path`; GIT_INDEX_FILE names the index file. With `plain` true none of
---- the three is read: the repository is the one found by looking up from `path`.
-function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
+--- What [`Git.open`] does, its repository as this module makes it.
+function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
   local start, atrouble = Fs.absolute(path or ".")
   if start == nil then return nil, atrouble end
   local top = start:gsub("/+$", "")
@@ -6075,6 +6316,20 @@ function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
     object_dirs = object_dirs, packs = nil, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
+end
+
+--- Opens the repository whose worktree holds `path` (default the
+--- current directory), looking up from it for `.git` as git does. A
+--- bare repository is refused: this module works on a worktree.
+---
+--- The environment says what it does to git. GIT_DIR names the
+--- repository's own directory, and the worktree is then `path` (git:
+--- the current directory) unless GIT_WORK_TREE names it; GIT_WORK_TREE
+--- alone moves the worktree of the repository found by looking up from
+--- `path`; GIT_INDEX_FILE names the index file. With `plain` true none of
+--- the three is read: the repository is the one found by looking up from `path`.
+function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
+  return Late.open(path, plain)
 end
 
 return Git
