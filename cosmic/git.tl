@@ -2171,6 +2171,16 @@ local function absolute_new(path: string): (string) | (nil, Failure)
   end
 end
 
+--- The bytes of `path` where it is a regular file of 4 KiB or less, as
+--- git reads a gitdir file: no link followed, no pipe or device opened.
+local function read_small(path: string): (string) | (nil, Failure)
+  local st, _, errno = sys.lstat(path)
+  if st == nil then return nil, Failure.system(errno, path) end
+  if st.kind ~= "file" then return refuse(path .. " is not a regular file") end
+  if st.size > 4096 then return refuse(path .. " is larger than 4 KiB") end
+  return Fs.read(path)
+end
+
 --- What a method calls that is made after the methods: `open`, the
 --- repository found from a path, as [`Git.open`] opens it.
 local record Late end
@@ -5978,8 +5988,44 @@ local class Repository is Git.Repo
     return tip, "rebase"
   end
 
+  --- The common directory with no link and no `..` in it, and the main
+  --- worktree's top where it can tell (a common directory named `.git`
+  --- is in it), for the checks that keep a removal out of them.
+  function common_and_main(self): (string, string?) | (nil, Failure)
+    local common, trouble = Fs.absolute(self.commondir)
+    if common == nil then return nil, trouble end
+    local main: string? = nil
+    if common:match("/%.git$") ~= nil then main = Fs.dirname(common) end
+    return common, main
+  end
+
+  --- Refused where `top` is, holds or lies in the repository's own
+  --- files, holds the main worktree or this one, or holds another linked
+  --- worktree than `own`: what a worktree may be made at or removed from.
+  function worktree_trouble(self, top: string, listed: {Git.Worktree}, own?: string): (true) | (nil, Failure)
+    local common, main = self:common_and_main()
+    if common == nil then return nil, main end
+    for _, kept in ipairs({ common, main or common, self.worktree }) do
+      if Fs.within(kept, top) or (kept == common and Fs.within(top, common)) then
+        return refuse(top .. " is, holds or lies in this repository's own files or main worktree")
+      end
+    end
+    for _, w in ipairs(listed) do
+      local other = w.path
+      if w.name ~= own and other ~= nil then
+        local real, _ = absolute_new(other)
+        if real ~= nil and Fs.within(real, top) then
+          return refuse(top .. " holds the worktree " .. w.name)
+        end
+      end
+    end
+    return true
+  end
+
   function worktrees(self): ({Git.Worktree}) | (nil, Failure)
-    local dir = self.commondir .. "/worktrees"
+    local common, ctrouble = self:common_and_main()
+    if common == nil then return nil, ctrouble end
+    local dir = common .. "/worktrees"
     local names, ltrouble = Fs.list(dir)
     if names == nil then
       if ltrouble.errno == sys.ENOENT then return {} end
@@ -5989,12 +6035,23 @@ local class Repository is Git.Repo
     for _, name in ipairs(names) do
       local admin = dir .. "/" .. name
       local st, _ = sys.lstat(admin)
+      -- A link or a file there is no worktree's: it is left as it is.
       if st ~= nil and st.kind == "dir" then
-        local named, _ = Fs.read(admin .. "/gitdir")
-        local dotgit = if named ~= nil then named:match("^([^\n]+)\n?$") else nil end
+        -- As git reads it: trailing white space dropped, and a relative
+        -- path taken from the worktree's own files.
+        local named, _ = read_small(admin .. "/gitdir")
+        local dotgit = if named ~= nil then (named:gsub("%s+$", "")) else "" end
         local path: string? = nil
-        if dotgit ~= nil and dotgit:sub(1, 1) == "/" then path = dotgit:gsub("/%.git$", "") end
-        local locked, _ = Fs.read(admin .. "/locked")
+        if dotgit ~= "" then
+          if dotgit:sub(1, 1) ~= "/" then dotgit = admin .. "/" .. dotgit end
+          path = Fs.dirname(dotgit)
+        end
+        local locked: string? = nil
+        local lock_st, _ = sys.lstat(admin .. "/locked")
+        if lock_st ~= nil then
+          local why, _ = read_small(admin .. "/locked")
+          locked = why or ""
+        end
         out[#out + 1] = { name = name, gitdir = admin, path = path, locked = locked }
       end
     end
@@ -6010,22 +6067,33 @@ local class Repository is Git.Repo
     if commit == nil then return nil, ctrouble end
     local files, ftrouble = self:files(oid)
     if files == nil then return nil, ftrouble end
-    local absolute, atrouble = absolute_new(path)
-    if absolute == nil then return nil, atrouble end
-    local top = absolute
-    if top == "" or top == self.worktree or Fs.within(self.commondir, top) or Fs.within(top, self.commondir) then
-      return refuse(top .. " is this repository's own directory, or holds it or lies in it")
-    end
+    local top, atrouble = absolute_new(path)
+    if top == nil then return nil, atrouble end
+    local common, mtrouble = self:common_and_main()
+    if common == nil then return nil, mtrouble end
     local listed, wtrouble = self:worktrees()
     if listed == nil then return nil, wtrouble end
     for _, w in ipairs(listed) do
-      if w.path == top then
+      local real: string? = nil
+      if w.path ~= nil then real = absolute_new(w.path!) end
+      if real == top then
         return refuse(top .. " is already the worktree " .. w.name .. "; remove or prune it first")
       end
     end
+    local fit, fit_trouble = self:worktree_trouble(top, listed)
+    if not fit then return nil, fit_trouble end
+    if Fs.within(top, common) then return refuse(top .. " lies in this repository's own files") end
+    -- Made here, and only so: a directory another made meanwhile is
+    -- refused, not shared.
     local there, _ = sys.lstat(top)
-    local made_top = there == nil
-    if there ~= nil then
+    local made_top = false
+    if there == nil then
+      local parents, ptrouble2 = Fs.mkdirs(Fs.dirname(top))
+      if not parents then return nil, ptrouble2 end
+      local made, _, errno = sys.mkdir(top, 0x1ed)
+      if not made then return nil, Failure.system(errno, top) end
+      made_top = true
+    else
       if there.kind ~= "dir" then return refuse(top .. " exists and is not a directory") end
       local inside, itrouble = Fs.list(top)
       if inside == nil then return nil, itrouble end
@@ -6033,36 +6101,48 @@ local class Repository is Git.Repo
     end
     -- Named for the directory, as git names it: a name a ref could hold,
     -- and a number after it where that name is taken.
-    local base = (top:match("[^/]*$") or ""):gsub("[^%w%._%-]", "-"):gsub("^[%.%-]+", "")
+    local base = (top:match("[^/]*$") or ""):gsub("[^%w%._%-]", "-"):gsub("%.%.+", "."):gsub("^[%.%-]+", "")
+      :gsub("%.lock$", ""):gsub("%.+$", "")
     if base == "" then base = "worktree" end
-    local admins = self.commondir .. "/worktrees"
-    local made_admins, mtrouble = Fs.mkdirs(admins)
-    if not made_admins then return nil, mtrouble end
+    local admins = common .. "/worktrees"
+    local made_admins, matrouble = Fs.mkdirs(admins)
+    if not made_admins then
+      if made_top then local _, _ = sys.rmdir(top) end
+      return nil, matrouble
+    end
     local name = base
     local admin = admins .. "/" .. name
     local n = 1
     while true do
       local made, _, errno = sys.mkdir(admin, 0x1ed)
       if made then break end
-      if errno ~= sys.EEXIST then return nil, Failure.system(errno, admin) end
+      if errno ~= sys.EEXIST then
+        if made_top then local _, _ = sys.rmdir(top) end
+        return nil, Failure.system(errno, admin)
+      end
       name = base .. tostring(n)
       admin = admins .. "/" .. name
       n = n + 1
     end
-    -- Whatever fails from here takes out what was made: the worktree's
-    -- files, and its directory, or what was put in the empty one given.
+    -- Whatever fails from here takes out what this made: the worktree's
+    -- files, and the directory it made, or what it put in the empty one
+    -- given, which stays.
     local function undo(_: nil, trouble: Failure): (nil, Failure)
       local _, _ = Fs.remove_tree(admin)
-      local _, _ = Fs.remove_tree(top)
-      if not made_top then local _, _ = Fs.mkdirs(top) end
+      if made_top then
+        local _, _ = Fs.remove_tree(top)
+      else
+        local inside, _ = Fs.list(top)
+        for _, entry in ipairs(inside or {}) do
+          local _, _ = Fs.remove_tree(top .. "/" .. entry)
+        end
+      end
       return nil, trouble
     end
     -- Locked while it is made, as git locks it, so a prune meanwhile
     -- leaves it be.
     local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n")
     if not locked then return undo(nil, ltrouble) end
-    local made_dir, dtrouble = Fs.mkdirs(top)
-    if not made_dir then return undo(nil, dtrouble) end
     for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
         { admin .. "/commondir", "../..\n" }, { admin .. "/HEAD", oid .. "\n" } }) do
       local wrote, trouble = Fs.write(f[1]!, f[2]!)
@@ -6089,28 +6169,37 @@ local class Repository is Git.Repo
   end
 
   function worktree_remove(self, path: string, force?: boolean): (true) | (nil, Failure)
-    local absolute, atrouble = absolute_new(path)
-    if absolute == nil then return nil, atrouble end
-    local top = absolute
+    local top, atrouble = absolute_new(path)
+    if top == nil then return nil, atrouble end
     local listed, wtrouble = self:worktrees()
     if listed == nil then return nil, wtrouble end
     local found: Git.Worktree? = nil
     for _, w in ipairs(listed) do
-      if w.path == top then found = w end
+      local real: string? = nil
+      if w.path ~= nil then real = absolute_new(w.path!) end
+      if real == top then found = w end
     end
     if found == nil then return refuse(top .. " is no linked worktree of this repository") end
     if found.locked ~= nil then
-      local why = (found.locked:gsub("\n$", ""))
+      local why = (found.locked:gsub("%s+$", ""))
       return refuse("the worktree " .. found.name .. " is locked" .. (if why ~= "" then ": " .. why else "" end) ..
           "; unlock it first")
     end
-    -- The directory removed is the one whose .git names this worktree's
-    -- files, and never one that holds the repository's own.
-    local dotgit, dtrouble = Fs.read(top .. "/.git")
+    local fit, fit_trouble = self:worktree_trouble(top, listed, found.name)
+    if not fit then return nil, fit_trouble end
+    -- A directory already gone leaves its files alone to take out, as
+    -- git takes them.
+    local there, _ = sys.lstat(top)
+    if there == nil then return Fs.remove_tree(found.gitdir) end
+    if there.kind ~= "dir" then return refuse(top .. " is not a directory") end
+    -- The directory removed is the one whose .git, a small regular
+    -- file, names this worktree's files.
+    local dotgit, dtrouble = read_small(top .. "/.git")
     if dotgit == nil then return nil, dtrouble end
     local names = dotgit:match("^gitdir: *([^\n]-)%s*$")
     local names_real: string? = nil
     if names ~= nil then
+      if names:sub(1, 1) ~= "/" then names = top .. "/" .. names end
       local real, _ = sys.realpath(names)
       names_real = real
     end
@@ -6118,11 +6207,8 @@ local class Repository is Git.Repo
     if names_real == nil or names_real ~= own_real then
       return refuse(top .. "/.git names " .. tostring(names) .. ", not the worktree's files " .. found.gitdir)
     end
-    if top == self.worktree or Fs.within(self.commondir, top) or Fs.within(top, self.commondir) then
-      return refuse(top .. " holds this repository's own files or lies in them")
-    end
     if force ~= true then
-      local wt, otrouble = Git.open(top, true)
+      local wt, otrouble = Late.open(top, true)
       if wt == nil then return nil, otrouble end
       local st, strouble = wt:status()
       if st == nil then return nil, strouble end
@@ -6141,9 +6227,11 @@ local class Repository is Git.Repo
     local pruned: mut {string} = {}
     for _, w in ipairs(listed) do
       if w.locked == nil then
+        -- Gone, as git finds it: no gitdir file, or none of what it
+        -- names (a link followed).
         local gone = w.path == nil
         if not gone then
-          local st, _ = sys.lstat(w.path! .. "/.git")
+          local st, _ = sys.stat(w.path! .. "/.git")
           gone = st == nil
         end
         if gone then
@@ -6153,6 +6241,9 @@ local class Repository is Git.Repo
         end
       end
     end
+    -- An empty worktrees directory goes too, as git takes it out.
+    local common, _ = self:common_and_main()
+    if common ~= nil then local _, _ = sys.rmdir(common .. "/worktrees") end
     return pruned
   end
 end
