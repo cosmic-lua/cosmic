@@ -1044,6 +1044,9 @@ local function test_fast_forward_refuses_hostile_trees(tmp: string)
     ".gitmodules may not be a symbolic link")
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules\u{feff}", text } }),
     ".gitmodules may not be a symbolic link")
+  -- A backslash, which Windows reads as a separator: "a\\.git" there is "a/.git".
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", "a\\b", text } }), "path holds a backslash")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d\\.git", up } }), "path holds a backslash")
   local hooks = loose(root, "tree", "100755 pre-commit\0" .. Codec.unhex(text)!)
   local dotgit = loose(root, "tree", "40000 hooks\0" .. Codec.unhex(hooks)!)
   refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", ".g\u{200c}it", dotgit } }),
