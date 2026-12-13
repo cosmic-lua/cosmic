@@ -368,6 +368,9 @@ local record Types
     mut array?: Type
     methods: mut {Method}
     values: mut {string}
+    --- The integer each member of an integer enum stands for, in the order of `values`; nil for any other declaration,
+    --- and for an integer enum whose maker gave none.
+    mut numbers?: mut {integer}
     mut alias?: Type
     --- The DDL of a class of `local schema`, whose handles hold its tables: the class lists
     --- the class of [`cosmic.sqlite`]'s handles, and is below it.
@@ -2040,6 +2043,10 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
   if not is_enum and #body.values > 0 then
     error("types: only an enum holds values", 3)
   end
+  local numbers = body.numbers
+  if numbers ~= nil and (decl.kind ~= "integer_enum" or #numbers ~= #body.values) then
+    error("types: only an integer enum holds numbers, one for each of its values", 3)
+  end
   local made: Body = { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} }
   local roots: mut {Type} = {}
   for _, tp in ipairs(body.tparams) do
@@ -2107,6 +2114,18 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
     end
     seen[v] = true
     made.values[#made.values + 1] = v
+  end
+  if numbers ~= nil then
+    local taken: mut {integer: boolean} = {}
+    local copied: mut {integer} = {}
+    for _, n in ipairs(numbers) do
+      if taken[n] == true then
+        error("types: the integer enum " .. decl.name .. " stands for " .. tostring(n) .. " twice", 3)
+      end
+      taken[n] = true
+      copied[#copied + 1] = n
+    end
+    made.numbers = copied
   end
   if body.schema ~= nil then
     if decl.kind ~= "class" then
@@ -2208,6 +2227,14 @@ local function declaration_text(decl: Decl, body: Body): string
     parts[#parts + 1] = " " .. quote(v)
   end
   parts[#parts + 1] = ")"
+  local numbers = body.numbers
+  if numbers ~= nil then
+    parts[#parts + 1] = " (numbers"
+    for _, n in ipairs(numbers) do
+      parts[#parts + 1] = " " .. quote(tostring(n))
+    end
+    parts[#parts + 1] = ")"
+  end
   local named = body.alias
   if named ~= nil then
     parts[#parts + 1] = " (alias " .. written(named) .. ")"
@@ -2628,6 +2655,20 @@ local function read_body(r: Reader, decl: Decl): Body
     table.insert(body.values, string_of(r))
   end
   close(r)
+  if head(r) == "numbers" then
+    expect(r, "numbers")
+    local numbers: mut {integer} = {}
+    while peek(r) ~= ")" do
+      local text = string_of(r)
+      local n = if text:match("^%-?%d+$") ~= nil and #text < 21 then math.tointeger(tonumber(text)) else nil end
+      if n == nil then
+        fail(r, "an integer was expected, not " .. text)
+      end
+      numbers[#numbers + 1] = n
+    end
+    close(r)
+    body.numbers = numbers
+  end
   skip(r)
   if r.text:match("^%(alias%f[^%w_]", r.at) ~= nil then
     expect(r, "alias")

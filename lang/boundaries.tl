@@ -7,7 +7,8 @@
 ---
 --- * `integer`: "integer"; `number`: "number"
 --- * `string`: "string"; an enum: "string", and its values in `strings`
---- * an integer enum: "integer"; its table of members, a declaration used as a value: "table"
+--- * an integer enum: "integer", and its members' integers in `integers`; its table of members, a declaration used as a
+---   value: "table"
 --- * `boolean`, `true`, `false`: "boolean"
 --- * `nil`, and a union that holds `nil`: "nil"
 --- * an array, a map, a record, a declaration used as a value: "table"
@@ -35,6 +36,9 @@ local record Boundaries
     --- The values of the enums the type's strings come from, sorted, where every string it admits is one of an
     --- enum's; nil where it admits a string of any text, or none.
     strings: {string}?
+    --- The integers of the members of the integer enums the type's integers come from, sorted, where every integer it
+    --- admits is one of an integer enum's; nil where it admits an integer of any value (or any number), or none.
+    integers: {integer}?
     --- The classes the type's tables are instances of, where every table it admits is an instance of one of them (the
     --- metatables `__fact` holds a table to); nil where any other table, a record's or an interface's, is admitted.
     classes: {Types.Decl}?
@@ -44,7 +48,8 @@ local record Boundaries
   --- `invalid`, a union with one of them, or an alias with no body yet) and no check is made.
   kinds: function(t: Types.Type): Kinds?
 
-  --- `kinds` as the worker reads a declared type: its kinds joined by "|", or "-" where nothing is checked.
+  --- `kinds` as the worker reads a declared type: its kinds joined by "|", or "-" where nothing is checked. "integer" is
+  --- written "integer:<n>,<n>,..." where `integers` lists the integers admitted.
   spec: function(kinds: Kinds?): string
 end
 
@@ -60,6 +65,8 @@ local record Seen
   strings: mut {string}
   -- Whether a string of any text, or a table of any kind, is admitted.
   mut any_string: boolean
+  integers: mut {integer}
+  mut any_integer: boolean
   mut other_table: boolean
   classes: mut {Types.Decl}
   mut unchecked: boolean
@@ -92,6 +99,7 @@ local function add(seen: Seen, t: Types.Type)
     end
   elseif current.tag == "integer" then
     seen.found["integer"] = true
+    seen.any_integer = true
   elseif current.tag == "number" then
     seen.found["number"] = true
   elseif current.tag == "string" then
@@ -119,10 +127,18 @@ local function add(seen: Seen, t: Types.Type)
         end
       end
     elseif kind == "integer_enum" and not current.value then
-      -- TODO: check that the integer is a member, as an enum of strings checks its strings, so untyped code cannot pass
-      -- 99 as a `State` and have [`State.name`] return nil. Waits on the type store keeping each member's integer, which
-      -- today only the syntax tree and the generated Lua hold.
+      -- A member is one of the enum's integers, so untyped code cannot pass 99 as a `State` and have [`State.name`]
+      -- return nil.
       seen.found["integer"] = true
+      local body = current.decl.body
+      local numbers = if body ~= nil then body.numbers else nil end
+      if numbers == nil then
+        seen.any_integer = true
+      else
+        for _, n in ipairs(numbers) do
+          seen.integers[#seen.integers + 1] = n
+        end
+      end
     elseif kind == "userdata" and not current.value and #current.decl.names == 1 and
         THREADS[current.decl.name] == true then
       seen.unchecked = true
@@ -150,7 +166,7 @@ local function add(seen: Seen, t: Types.Type)
 end
 
 function Boundaries.kinds(t: Types.Type): Boundaries.Kinds?
-  local seen: Seen = { found = {}, strings = {}, any_string = false, other_table = false, classes = {}, unchecked = false, visited = {} }
+  local seen: Seen = { found = {}, strings = {}, any_string = false, integers = {}, any_integer = false, other_table = false, classes = {}, unchecked = false, visited = {} }
   add(seen, t)
   if seen.unchecked then
     return nil
@@ -162,7 +178,20 @@ function Boundaries.kinds(t: Types.Type): Boundaries.Kinds?
     end
   end
   local strings: {string}? = nil
+  local integers: {integer}? = nil
   local classes: {Types.Decl}? = nil
+  if seen.found["integer"] == true and seen.found["number"] ~= true and not seen.any_integer then
+    local members: mut {integer} = {}
+    local once: mut {integer: boolean} = {}
+    for _, n in ipairs(seen.integers) do
+      if once[n] ~= true then
+        once[n] = true
+        members[#members + 1] = n
+      end
+    end
+    table.sort(members)
+    integers = members
+  end
   if seen.found["string"] == true and not seen.any_string then
     local values: mut {string} = {}
     local once: mut {string: boolean} = {}
@@ -186,14 +215,30 @@ function Boundaries.kinds(t: Types.Type): Boundaries.Kinds?
     end
     classes = decls
   end
-  return { list = list, strings = strings, classes = classes }
+  return { list = list, strings = strings, integers = integers, classes = classes }
 end
 
 function Boundaries.spec(kinds: Boundaries.Kinds?): string
   if kinds == nil then
     return "-"
   end
-  return table.concat(kinds.list, "|")
+  local integers = kinds.integers
+  if integers == nil then
+    return table.concat(kinds.list, "|")
+  end
+  local words: mut {string} = {}
+  for _, kind in ipairs(kinds.list) do
+    if kind == "integer" then
+      local numbers: mut {string} = {}
+      for _, n in ipairs(integers) do
+        numbers[#numbers + 1] = tostring(n)
+      end
+      words[#words + 1] = "integer:" .. table.concat(numbers, ",")
+    else
+      words[#words + 1] = kind
+    end
+  end
+  return table.concat(words, "|")
 end
 
 -- TODO: give `Coroutine` and `Yielder` a kind of their own ("thread") once lang/stdlib.d.tl declares a thread type: they

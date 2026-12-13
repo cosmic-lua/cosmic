@@ -2649,6 +2649,8 @@ local function enter_enum(ctx: Ctx, node: Ast.Enum)
     return
   end
   local values: mut {string} = {}
+  -- The integer of each member kept, where the enum is an integer enum.
+  local numbers: mut {integer} = {}
   local first: mut {string: Ast.Node} = {}
   local numbered: mut {integer: Ast.EnumValue} = {}
   for _, v in ipairs(node.values) do
@@ -2673,12 +2675,14 @@ local function enter_enum(ctx: Ctx, node: Ast.Enum)
     else
       if n ~= nil then
         numbered[n] = v
+        numbers[#numbers + 1] = n
       end
       first[v.value] = v
       values[#values + 1] = v.value
     end
   end
-  local body: Types.Body = { tparams = {}, supers = {}, fields = {}, methods = {}, values = values }
+  local body: Types.Body = { tparams = {}, supers = {}, fields = {}, methods = {}, values = values,
+    numbers = if decl.kind == "integer_enum" and #numbers == #values then numbers else nil end }
   local ok, why = pcall(function()
     ctx.store:define(decl, body)
   end)

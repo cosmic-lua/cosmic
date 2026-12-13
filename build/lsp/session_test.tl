@@ -429,6 +429,16 @@ local function test_definition_of_a_string_literal_is_the_enum_value_it_stands_f
   assert_located(defined(ran, 4), root, "main.tl", 11, 4, 7)
 end
 
+--- A member of an integer enum read off its table (`State.Busy`) is where the enum declares it.
+local function test_definition_of_an_integer_enum_member_is_where_the_enum_declares_it()
+  local root = session_fixture.project()
+  local text = 'local enum State: integer\n  Idle = 0\n  Busy = 1\nend\nlocal s: State = State.Busy\nreturn s\n'
+  local ran = served(root, { initialize(root), open(root, "main.tl", text),
+    at(2, "textDocument/definition", root, "main.tl", 4, 24),
+  })
+  assert_located(defined(ran, 2), root, "main.tl", 2, 2, 6)
+end
+
 --- A build rewrites a document's text where it calls [`Shape.record_of`], which moves every byte after the call: a place
 --- after one is still the place in the text as written.
 local function test_definition_after_a_record_shape_call_counts_the_text_as_written()

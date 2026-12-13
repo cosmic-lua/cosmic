@@ -131,6 +131,24 @@ local function test_each_value_a_return_gives_of_a_declared_list_is_listed()
   }, "\n")) == "f:1=integer f:2=string")
 end
 
+--- A program's integer enum is held to its members' integers, which the declaration keeps in the store.
+local function test_an_integer_enum_of_a_program_is_held_to_its_members()
+  local source = table.concat({
+    "local enum State: integer",
+    "  Idle = 0",
+    "  Busy = 1",
+    "  Gone = 5",
+    "end",
+    "local function f(s: State): State",
+    "  return s",
+    "end",
+    "return f",
+    "",
+  }, "\n")
+  assert(listed(source) == "f.s=integer:0,1,5", listed(source))
+  assert(returned(source) == "f:1=integer:0,1,5", returned(source))
+end
+
 --- A literal's kind is seen by the checker, and a last call or `...` may give several values, so none is listed; nor is a
 --- `return` of a function whose return list is not written, or of a module.
 local function test_a_literal_a_last_call_and_an_undeclared_list_are_not_listed()
@@ -255,6 +273,27 @@ local function test_the_check_of_an_assignment_tests_each_field_it_writes()
   assert(found[1] == 'if __cosmic_tc and __cosmic_mt(__cosmic_f1) ~= "integer" then __cosmic_tc(2, "f;t.tl:6;R.n;integer", ' ..
       '__cosmic_f1) end if __cosmic_tc and (__cosmic_f2 ~= nil and __cosmic_ty(__cosmic_f2) ~= "string") then ' ..
       '__cosmic_tc(2, "f;t.tl:6;R.s;string|nil", __cosmic_f2) end', found[1])
+end
+
+--- An integer enum's members are tested inline as the hook tests them: a range where they follow each other, each one
+--- where they do not, and no other integer, float or kind passes.
+local function test_the_inline_test_of_an_integer_enum_admits_its_members_alone()
+  local cases: {{integer}} = { { 0, 1, 2 }, { 5 }, { -3, 1, 4 }, { -2, -1 } }
+  for _, members in ipairs(cases) do
+    local test = BoundaryChecks.mismatch("x", { "integer", "nil" }, members)
+    local f = assert(load("local __cosmic_ty, __cosmic_mt = type, math.type local x = ... return " .. test, "=sample"))
+    local set: mut {integer: boolean} = {}
+    for _, n in ipairs(members) do
+      set[n] = true
+    end
+    for _, expression in ipairs({ "-4", "-3", "-2", "-1", "0", "1", "2", "3", "4", "5", "6", "1.0", "1.5", "'1'", "{}" }) do
+      local value = assert(load("return " .. expression, "=value"))()
+      local n = math.tointeger(value)
+      local admitted = math.type(value) == "integer" and n ~= nil and set[n] == true
+      assert(f(value) == not admitted, test .. " on " .. expression)
+    end
+    assert(f(nil) == false, test .. " on nil")
+  end
 end
 
 local ALL_KINDS <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }

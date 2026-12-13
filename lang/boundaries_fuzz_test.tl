@@ -147,7 +147,7 @@ local function without(kinds: Boundaries.Kinds, dropped: string): Boundaries.Kin
       list[#list + 1] = kind
     end
   end
-  return { list = list, strings = kinds.strings, classes = kinds.classes }
+  return { list = list, strings = kinds.strings, integers = kinds.integers, classes = kinds.classes }
 end
 
 --- What a sink met: the first reason a value was refused.
