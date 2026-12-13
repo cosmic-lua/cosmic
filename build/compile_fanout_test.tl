@@ -2,7 +2,6 @@
 --- copies a count of work gets, and what each copy's end says.
 
 local Fs = require("cosmic.fs")
-local Test = require("cosmic.test")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local fanout = require("build.compile_fanout")
@@ -131,13 +130,9 @@ local function test_copies_are_bounded_by_a_v1_control_groups_memory_limit(tmp: 
   assert(unlimited == 8, "v1's unlimited bounded the copies: " .. tostring(unlimited))
 end
 
---- The host itself is asked where no text stands in: no copy is made of a size no host has.
+--- The host itself is asked where no text stands in: no copy is made of a size no host has. A sandboxed worker on
+--- Linux, whose /proc has no meminfo, asks the kernel ([`sys.memory_available`]).
 local function test_a_copy_larger_than_the_hosts_memory_is_not_made()
-  local meminfo, _ = Fs.read("/proc/meminfo")
-  if assert(sys.uname()).sysname == "Linux" and meminfo == nil then
-    -- TODO: check this in a sandboxed run on Linux too, once a test can be given the host's /proc/meminfo.
-    Test.skip("this sandbox's /proc has no meminfo, so no host's memory to bound the copies by")
-  end
   assert(fanout.copies(10000, 8, 1 << 55) == 0, "copies were made of more memory than the host has")
   assert(fanout.copies(10000, 8, 1) >= 2, "no copy was made of a byte")
 end

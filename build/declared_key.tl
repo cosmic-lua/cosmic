@@ -1316,12 +1316,16 @@ local host_variable <const> = "COSMIC_HOST_ID"
 local system_variable <const> = "COSMIC_SYSTEM_ID"
 
 --- What a key holds of the host's kernel ([`host_kernel`]), as `from`'s
---- `system` (its second path, the release) gives it: on Linux, the
+--- `system` (its second path, the release) gives it, or `uname` (below):
+--- on Linux, the
 --- release's series alone (`7.0` of `7.0.0-1017-azure`), or the whole
 --- release where it names none; on macOS, the system volume's
 --- SystemVersion.plist whole, and, where there is one, the OS cryptex's
 --- after it (`system`'s fourth path), which a Rapid Security Response
---- moves. A missing file is read as empty. The
+--- moves. A missing file is read as empty. Where `from` names neither
+--- `system` nor `sysname`, this Linux host's release is `uname`'s, as the
+--- file holds it, so a sandboxed process, whose /proc has no /proc/sys,
+--- names the kernel it runs on. The
 --- kernel's build and version are left out: hosted runners of one CI
 --- leg run builds of one series from more than one cloud, and what a
 --- test can tell of a kernel -- Landlock's ABI, whether a sandbox gets a
@@ -1330,17 +1334,24 @@ local system_variable <const> = "COSMIC_SYSTEM_ID"
 --- namespace, nesting). What no name there covers -- a flavor's config,
 --- a backport within the series -- a key no longer tells apart.
 local function kernel_text(from: declared_key.HostSources): string
-  local path = system_of(from)[2] or ""
-  -- None ("") is read as nothing, not as the working directory "" would open.
-  local release = ""
-  if path ~= "" then
-    local read, _ = Fs.read(path)
-    release = read or ""
-  end
+  local names, _ = sys.uname()
   local sysname = from.sysname
   if sysname == nil then
-    local names, _ = sys.uname()
     sysname = if names ~= nil then names.sysname else "" end
+  end
+  local release = ""
+  if from.system == nil and from.sysname == nil and sysname == "Linux" then
+    -- This Linux host's own release is the kernel's answer to `uname`, the text
+    -- /proc/sys/kernel/osrelease holds less its newline: a sandbox's own /proc has
+    -- no /proc/sys, where a key read from the file would name no kernel.
+    release = if names ~= nil then names.release .. "\n" else "" end
+  else
+    local path = system_of(from)[2] or ""
+    -- None ("") is read as nothing, not as the working directory "" would open.
+    if path ~= "" then
+      local read, _ = Fs.read(path)
+      release = read or ""
+    end
   end
   if sysname == "Darwin" then
     local cryptex_path = system_of(from)[4] or ""
@@ -1434,7 +1445,7 @@ end
 --- module declares, as every key holds it -- each part because it
 --- decides what the core does, or what a sandbox lets a worker do:
 ---
---- - its kernel's series (of /proc/sys/kernel/osrelease, [`host_kernel`];
+--- - its kernel's series (of `uname`'s release, as /proc/sys/kernel/osrelease holds it, [`host_kernel`];
 ---   on macOS, the system volume's SystemVersion.plist, which names its
 ---   build, and the OS cryptex's, `darwin_system`) and the Landlock ABI it gives
 ---   ([`confine.landlock_abi`]): the syscalls the core makes, and what a

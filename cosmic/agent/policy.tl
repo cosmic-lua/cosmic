@@ -638,9 +638,10 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     grants[#grants + 1] = { path = real, letters = letters }
   end
   local linux = not darwin()
-  -- The kernel counts a sandbox's processes from Linux 5.17 on.
-  local release, _ = Fs.read("/proc/sys/kernel/osrelease")
-  local counts = linux and release ~= nil and Sandbox.counts_per_namespace((release:gsub("%s+$", "")))
+  -- The kernel counts a sandbox's processes from Linux 5.17 on. Its release is `uname`'s, which a sandbox whose
+  -- /proc is its own (no /proc/sys) reads too.
+  local names, _ = sys.uname()
+  local counts = linux and names ~= nil and Sandbox.counts_per_namespace(names.release)
   -- calls nest: a command may hold what it runs to less (cosmic test does).
   -- It needs a root of its own, so Linux alone, and gives up Landlock:
   -- files are then held by that root alone.

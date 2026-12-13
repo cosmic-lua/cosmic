@@ -257,28 +257,24 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
   end
 end
 
---- On this host, with nothing given, the key's kernel -- the processor
---- itself asked, on this host's machine -- names it as the files
---- the key reads give, which the vectors hold CI's reading to. (The
---- tree cannot require ci/'s module, so CI's own reading of this host is
---- not run here.) A worker whose /proc is a sandbox's own has no
---- /proc/sys/kernel to read, and checks nothing.
+--- On this host, with nothing given, the key's kernel -- `uname`'s
+--- release on Linux, the processor itself asked, on this host's machine --
+--- names it as the files the key reads give, which the vectors hold CI's
+--- reading to. (The tree cannot require ci/'s module, so CI's own
+--- reading of this host is not run here.) A worker whose /proc is a
+--- sandbox's own has no /proc/sys/kernel to read: it writes the files as
+--- the kernel would, of what `uname` says, which an unsandboxed run holds
+--- to the files (core/syscalls_test.tl).
 local function test_the_key_names_this_host_as_its_kernel_files_do(tmp: string)
   local names = assert(sys.uname())
   if names.sysname ~= "Linux" then Test.skip("only Linux lists its kernel in /proc") end
-  -- TODO: run this sandboxed too, once a policy can grant a host file
-  -- under /proc (kernel/osrelease, kernel/version): a sandbox's /proc is
-  -- mounted subset=pid, and a grant of /proc/sys/kernel/osrelease reaches
-  -- none of it, so every sandboxed leg skips here.
   local released, _ = Fs.read("/proc/sys/kernel/osrelease")
-  if released == nil then
-    Test.skip("this worker's /proc has no kernel files to read")
-    return
-  end
+  local versioned, _ = Fs.read("/proc/sys/kernel/version")
   local release, version = tmp .. "/osrelease", tmp .. "/version"
-  assert(Fs.write(release, released))
-  local got, _ = Fs.read("/proc/sys/kernel/version")
-  assert(Fs.write(version, got or ""))
+  assert(Fs.write(release, released or names.release .. "\n"))
+  assert(Fs.write(version, versioned or names.version .. "\n"))
   local read = declared_key.host_kernel({ system = { "", release, version } })
   assert(read == declared_key.host_kernel(), "this host")
+  -- A key made here names a kernel, sandboxed or not: not the empty text a missing file would give.
+  assert(read ~= declared_key.host_kernel({ system = { "", "", "" } }), "the key names no kernel")
 end

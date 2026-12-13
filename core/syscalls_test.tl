@@ -826,16 +826,20 @@ local function test_cpu_count_is_the_affinity_on_linux()
   assert(sys.cpu_count() == allowed, tostring(sys.cpu_count()) .. " counted where " .. said)
 end
 
---- On macOS the memory available is a count of bytes, at least a megabyte and less than any machine holds; Linux
---- has no such call, and says it in a file.
-local function test_memory_available_is_a_plausible_count_of_bytes_on_macos()
+--- On macOS and Linux the memory available is a count of bytes, at least a megabyte and less than any machine
+--- holds; on Linux no more than /proc/meminfo's MemTotal, where the worker's /proc has it. Elsewhere ENOSYS.
+local function test_memory_available_is_a_plausible_count_of_bytes()
   local bytes, why, number = sys.memory_available()
-  if assert(sys.uname()).sysname ~= "Darwin" then
+  local sysname = assert(sys.uname()).sysname
+  if sysname ~= "Darwin" and sysname ~= "Linux" then
     assert(bytes == nil and number == sys.ENOSYS, why)
     return
   end
   assert(bytes ~= nil, why)
   assert(math.type(bytes) == "integer" and bytes >= 1 << 20 and bytes < 1 << 50, tostring(bytes))
+  local meminfo, _ = Fs.read("/proc/meminfo")
+  local kilobytes = math.tointeger(tonumber(("\n" .. (meminfo or "")):match("\nMemTotal:%s*(%d+) kB")))
+  if kilobytes ~= nil then assert(bytes <= kilobytes * 1024, tostring(bytes) .. " past MemTotal") end
 end
 
 local function test_memory_census_counts_external_strings_the_lua_count_leaves_out()
@@ -870,9 +874,16 @@ local function test_uname_reports_nonempty_sysname_and_machine()
   assert(#names.sysname > 0, "sysname is nonempty")
   assert(#names.machine > 0, "machine is nonempty")
   assert(#names.release > 0, "release is nonempty")
+  assert(#names.version > 0, "version is nonempty")
   -- Stable across a call: this is the running host, not a moving target.
   local again = assert(sys.uname())
-  assert(again.sysname == names.sysname and again.machine == names.machine and again.release == names.release)
+  assert(again.sysname == names.sysname and again.machine == names.machine and again.release == names.release and
+    again.version == names.version)
+  -- Linux's /proc says the same, where this worker's /proc has /proc/sys (an unsandboxed run).
+  local release, _ = Fs.read("/proc/sys/kernel/osrelease")
+  if release ~= nil then assert(release == names.release .. "\n", release) end
+  local version, _ = Fs.read("/proc/sys/kernel/version")
+  if version ~= nil then assert(version == names.version .. "\n", version) end
 end
 
 --- On Darwin `getifaddrs` lists the loopback interface's 127.0.0.1/8 and
