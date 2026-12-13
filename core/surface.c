@@ -646,17 +646,22 @@ static const char internal_prefix[] = "cosmic.internal";
  * (build/project_refusals.tl), but no checker read the text a program
  * hands to `load`, which may name any module through a `require` its
  * environment holds. The caller is the first Lua function below this
- * call, so `pcall(require, name)` is held too, and so is a coroutine
- * whose body is `require`; the chunks the store and
- * the compiler load are named with '@', and surface_load never names one
- * so. A public module that requires its raw table on such a chunk's
- * behalf is its own caller, and is served. What counts is the source a
- * chunk carries, which a stripped dump drops ("=?", refused) and bytecode
+ * call, past `pcall` and `xpcall` (upvalues 2 and 3), so
+ * `pcall(require, name)` is held too, and so is a coroutine whose body
+ * is `require`; the chunks the store and the compiler load are named
+ * with '@', and surface_load never names one so. Any other C function
+ * between the two makes the caller untrusted: `require` as an `xpcall`
+ * handler runs on the frame of `error`, and a tree function that raises
+ * again what a function it was handed raised ([`Env.with`] is one) would
+ * lend the handler its trust over a name the chunk chose. A
+ * public module that requires its raw table on such a chunk's behalf is
+ * its own caller, and is served. What counts is the source a chunk
+ * carries, which a stripped dump drops ("=?", refused) and bytecode
  * attached unchecked may name as it likes; such bytecode is trusted
  * whole already. The gate trusts the caller's frame, so a tree function
  * that calls a function its caller handed it with a string its caller
- * chose (`cb(name)`, an `xpcall` handler over a raised string) would
- * lend that function its trust: the tree passes no such pair. */
+ * chose (`cb(name)`) would lend that function its trust: the tree passes
+ * no such pair. */
 static int surface_require (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   size_t prefix = sizeof internal_prefix - 1;
@@ -673,10 +678,18 @@ static int surface_require (lua_State *L) {
      * any chunk can make. */
     bool trusted = lua_pushthread(L) == 1;
     lua_pop(L, 1);
+    bool through_other = false;
     for (int level = 1; lua_getstack(L, level, &ar); level++) {
-      if (!lua_getinfo(L, "S", &ar)) break;
-      if (strcmp(ar.what, "C") == 0) continue;
-      trusted = ar.source[0] == '@';
+      int found = lua_getinfo(L, "Sf", &ar);
+      bool protected_call = lua_rawequal(L, -1, lua_upvalueindex(2)) ||
+                            lua_rawequal(L, -1, lua_upvalueindex(3));
+      lua_pop(L, 1);
+      if (!found) break;
+      if (strcmp(ar.what, "C") == 0) {
+        through_other = through_other || !protected_call;
+        continue;
+      }
+      trusted = !through_other && ar.source[0] == '@';
       break;
     }
     if (!trusted)
@@ -727,7 +740,9 @@ static void install_load (lua_State *L) {
   lua_pushcclosure(L, surface_load, 1);
   lua_setglobal(L, "load");
   lua_getglobal(L, "require");
-  lua_pushcclosure(L, surface_require, 1);
+  lua_getglobal(L, "pcall");
+  lua_getglobal(L, "xpcall");
+  lua_pushcclosure(L, surface_require, 3);
   lua_setglobal(L, "require");
 }
 
