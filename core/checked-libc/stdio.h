@@ -1,6 +1,7 @@
 /* The checked core's <stdio.h>: musl's, then glibc's nonnull arguments
  * on the functions of it the tree calls (see build.zig's checkedLibc). */
 #include_next <stdio.h>
+#include "cosmic_fortify.h"
 #if !defined(__cplusplus) && !defined(COSMIC_CHECKED_LIBC_STDIO_H)
 #define COSMIC_CHECKED_LIBC_STDIO_H
 void clearerr (FILE *) __attribute__((nonnull(1)));
@@ -25,5 +26,13 @@ int setvbuf (FILE *__restrict, char *__restrict, int, size_t) __attribute__((non
     defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
 int fseeko (FILE *, off_t, int) __attribute__((nonnull(1)));
 off_t ftello (FILE *) __attribute__((nonnull(1)));
+#endif
+#ifdef COSMIC_FORTIFY
+int cosmic_libc_vsnprintf (char *__restrict, size_t, const char *__restrict, __builtin_va_list) __asm__("vsnprintf");
+COSMIC_FORTIFY_FN int vsnprintf (char *const __restrict to COSMIC_MEMBER_SIZED, size_t size, const char *__restrict format,
+                                 __builtin_va_list list) {
+  if (size > COSMIC_MEMBER_SIZE(to)) __chk_fail();
+  return cosmic_libc_vsnprintf(to, size, format, list);
+}
 #endif
 #endif

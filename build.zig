@@ -1028,15 +1028,17 @@ pub fn build(b: *std.Build) void {
     // kept to the 115 the release core's objects call (`nm -u`), each
     // with musl's prototype. A call to a libc function not on it is
     // unchecked; add it there when the tree starts calling one.
-    // TODO: recover the fortify checks the same way, or with vendored
-    // fortify-headers: 34 of the 77 were memcpy, memmove, memset and
-    // strcpy, whose `__*_chk` zig's compiler_rt exports
-    // (lib/compiler_rt/ssp.zig), so the header need only route them
-    // through `__builtin___*_chk` with `__builtin_object_size`; the other
-    // 43 (vsnprintf, vfprintf, read, pread, poll, getcwd, readlink,
-    // realpath, explicit_bzero, longjmp) want wrappers in the header that
-    // compare the size and call `__chk_fail`. It waits on that header,
-    // and on the list of the calls it is to cover.
+    //
+    // The fortify checks are back the same way (core/checked-libc/
+    // cosmic_fortify.h): memcpy, memmove, memset, strcpy, strcat and
+    // strncpy go through clang's `__builtin___*_chk` with the size of the
+    // object they write, and read, pread, getcwd, readlink, readlinkat,
+    // poll, vsnprintf, realpath and explicit_bzero through an inline
+    // overload that compares the sizes and calls `__chk_fail`; zig's
+    // compiler-rt exports `__chk_fail` and the `__*_chk` copies the
+    // builtins call (lib/compiler_rt/ssp.zig), where a failed check
+    // traps. Not vfprintf's `%n` check or longjmp's stack check, which
+    // are no size compares.
     const sanitized = b.step("sanitized", "build and boot the checked core");
     const analyzed = b.step("analyze", "run the static analyzer over the tree's own C");
     analyze(b, analyzed, sources);
@@ -2327,8 +2329,11 @@ fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration, c
         // musl's headers mark no argument nonnull, where glibc's did, so
         // the checked core's sanitizer had nothing to check at a libc
         // call; core/checked-libc/ wraps those headers to mark them again.
-        // Not for AWS-LC, which is built without the sanitizer: there the
-        // marks would only let the optimizer assume, with nothing checking.
+        // The same headers fortify calls (core/checked-libc/
+        // cosmic_fortify.h). Not for AWS-LC, which is built without the
+        // sanitizer: there the marks would only let the optimizer assume,
+        // with nothing checking, and it is left as it was under glibc's
+        // headers without _FORTIFY_SOURCE.
         if (t.os.tag == .linux and checked_libc) mod.addIncludePath(config.checked_libc);
         return;
     }
