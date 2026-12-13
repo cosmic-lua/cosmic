@@ -438,166 +438,178 @@ local function loopback_conflict(loopback: {string}, places: {integer}?, connect
   return ""
 end
 
---- The first thing wrong in a policy's values, as `$.grants[0].letters:
---- why`, or "" when none is: the field's types are Teal's, and these are the
---- values a type does not hold. With `exact`, a grant's letters must be
---- already in the order of "rwxcu", each once, as [`Sandbox.check`] with
---- `exact` takes them.
-local function invalid(p: rules.Policy, exact: boolean): string
-  local function at(steps: {string | integer}, why: string): string
-    return path_of(steps) .. ": " .. why
+--- `path_of(steps)` and `why`, as a refusal says it.
+local function refused_at(steps: {string | integer}, why: string): string
+  return path_of(steps) .. ": " .. why
+end
+
+--- What [`invalid_grant`] gathers across a policy's grants for the
+--- checks that take them all: its `connect` targets, and its `loopback`
+--- addresses with the index of the grant of each.
+local record Gathered
+  connects: mut {string}
+  loopback: mut {string}
+  places: mut {integer}
+end
+
+--- The first thing wrong in grant `i` of a policy, `grant`, or "", as
+--- [`invalid`] says it; a `connect` or `loopback` grant is added to
+--- `found`.
+local function invalid_grant(grant: rules.Grant, i: integer, exact: boolean, found: Gathered): string
+  if grant is rules.Profile then
+    local name = grant.profile
+    if name == "cosmic" then return refused_at({ "grants", i, "profile" }, NO_COSMIC) end
+    if not listed(name, PROFILES) then
+      return refused_at({ "grants", i, "profile" }, "unknown profile \"" .. name .. "\" (known: " ..
+          table.concat(PROFILES, ", ") .. ")")
+    end
+    return ""
   end
-  local connects: mut {string} = {}
-  local loopback: mut {string} = {}
-  local places: mut {integer} = {}
-  for i, grant in ipairs(p.grants or {}) do
-    if grant is rules.Profile then
-      local name = grant.profile
-      if name == "cosmic" then return at({ "grants", i, "profile" }, NO_COSMIC) end
-      if not listed(name, PROFILES) then
-        return at({ "grants", i, "profile" }, "unknown profile \"" .. name .. "\" (known: " ..
-            table.concat(PROFILES, ", ") .. ")")
-      end
-      continue
+  if grant is rules.Env then
+    if not env_name_ok(grant.env) then
+      return refused_at({ "grants", i, "env" }, "a variable's name is not empty and holds no '=' or NUL")
     end
-    if grant is rules.Env then
-      if not env_name_ok(grant.env) then
-        return at({ "grants", i, "env" }, "a variable's name is not empty and holds no '=' or NUL")
-      end
-      continue
-    end
-    if grant is rules.Loopback then
-      if not Ip.loopback4(grant.loopback) then
-        return at({ "grants", i, "loopback" }, "\"" .. grant.loopback .. "\" is not an address of 127/8")
-      end
-      loopback[#loopback + 1] = grant.loopback
-      places[#places + 1] = i
-      continue
-    end
-    if grant is rules.Connect then
-      local target = grant.connect
-      local tailnet, wrong = Grant.tailnet(target)
-      if tailnet == nil then
-        return at({ "grants", i, "connect" }, "\"" .. target .. "\" is not a tailnet target: " .. tostring(wrong) ..
-            " (tag:<tag>:<port> or user:<login>:<port>, the port from 1 to 65535 or \"*\" for any)")
-      end
-      local why = ""
-      if tailnet == false then
-        local _, wrong_target = Grant.parse(target)
-        if wrong_target ~= nil then why = tostring(wrong_target) end
-      end
-      if why ~= "" then
-        return at({ "grants", i, "connect" }, "\"" .. target .. "\" is not a target the relay can use: " ..
-            why .. " (host:port, the host a name, an IPv4 address, an IPv6 address in " ..
-            "brackets or \"*\" for any name, the port from 1 to 65535 or \"*\" for any)")
-      end
-      connects[#connects + 1] = target
-      continue
-    end
-    if grant is rules.Calls then
-      if not listed(grant.calls, PROMISES) then
-        return at({ "grants", i, "calls" }, "unknown calls \"" .. tostring(grant.calls) .. "\" (known: " ..
-            table.concat(PROMISES, ", ") .. ")")
-      end
-      continue
-    end
-    if grant is rules.Cap then
-      local cap_path = grant.at_most
-      if cap_path == "" or cap_path:find("\0", 1, true) ~= nil then
-        return at({ "grants", i, "at_most" }, "a cap names a path that is not empty and holds no NUL")
-      end
-      if climbs(cap_path) then
-        return at({ "grants", i, "at_most" }, "\"..\" is not allowed; name the directory itself")
-      end
-      local capped = canonical_letters(grant.letters)
-      if capped ~= "r" and capped ~= "rx" then
-        return at({ "grants", i, "letters" }, "a cap leaves \"r\" or \"rx\": it holds a path to reading, " ..
-            "or to reading and running")
-      end
-      if exact and capped ~= grant.letters then
-        return at({ "grants", i, "letters" }, "\"" .. grant.letters .. "\" is not in the order of \"" ..
-            LETTERS .. "\", each letter once: \"" .. tostring(capped) .. "\"")
-      end
-      continue
-    end
-    if grant.path == nil or grant.path == "" or grant.path:find("\0", 1, true) ~= nil then -- checked: compare_disjoint
-      return at({ "grants", i, "path" }, "a grant names a path that is not empty and holds no NUL, or calls")
-    end
-    if climbs(grant.path) then
-      return at({ "grants", i, "path" }, "\"..\" is not allowed; name the directory itself")
-    end
-    local canonical = if grant.letters ~= nil then canonical_letters(grant.letters) else nil end -- checked: compare_disjoint
-    if canonical == nil then
-      return at({ "grants", i, "letters" }, "letters are of \"" .. LETTERS .. "\", at least one")
-    end
-    if exact and canonical ~= grant.letters then
-      return at({ "grants", i, "letters" }, "\"" .. grant.letters .. "\" is not in the order of \"" ..
-          LETTERS .. "\", each letter once: \"" .. canonical .. "\"")
-    end
-    local from = grant.from
-    if from ~= nil and (from == "" or from:find("\0", 1, true) ~= nil) then
-      return at({ "grants", i, "from" }, "a host path is not empty and holds no NUL")
-    end
+    return ""
   end
-  local conflict = loopback_conflict(loopback, places, connects)
-  if conflict ~= "" then return conflict end
-  local setup = p.setup or {}
+  if grant is rules.Loopback then
+    if not Ip.loopback4(grant.loopback) then
+      return refused_at({ "grants", i, "loopback" }, "\"" .. grant.loopback .. "\" is not an address of 127/8")
+    end
+    found.loopback[#found.loopback + 1] = grant.loopback
+    found.places[#found.places + 1] = i
+    return ""
+  end
+  if grant is rules.Connect then
+    local target = grant.connect
+    local tailnet, wrong = Grant.tailnet(target)
+    if tailnet == nil then
+      return refused_at({ "grants", i, "connect" }, "\"" .. target .. "\" is not a tailnet target: " .. tostring(wrong) ..
+          " (tag:<tag>:<port> or user:<login>:<port>, the port from 1 to 65535 or \"*\" for any)")
+    end
+    local why = ""
+    if tailnet == false then
+      local _, wrong_target = Grant.parse(target)
+      if wrong_target ~= nil then why = tostring(wrong_target) end
+    end
+    if why ~= "" then
+      return refused_at({ "grants", i, "connect" }, "\"" .. target .. "\" is not a target the relay can use: " ..
+          why .. " (host:port, the host a name, an IPv4 address, an IPv6 address in " ..
+          "brackets or \"*\" for any name, the port from 1 to 65535 or \"*\" for any)")
+    end
+    found.connects[#found.connects + 1] = target
+    return ""
+  end
+  if grant is rules.Calls then
+    if not listed(grant.calls, PROMISES) then
+      return refused_at({ "grants", i, "calls" }, "unknown calls \"" .. tostring(grant.calls) .. "\" (known: " ..
+          table.concat(PROMISES, ", ") .. ")")
+    end
+    return ""
+  end
+  if grant is rules.Cap then
+    local cap_path = grant.at_most
+    if cap_path == "" or cap_path:find("\0", 1, true) ~= nil then
+      return refused_at({ "grants", i, "at_most" }, "a cap names a path that is not empty and holds no NUL")
+    end
+    if climbs(cap_path) then
+      return refused_at({ "grants", i, "at_most" }, "\"..\" is not allowed; name the directory itself")
+    end
+    local capped = canonical_letters(grant.letters)
+    if capped ~= "r" and capped ~= "rx" then
+      return refused_at({ "grants", i, "letters" }, "a cap leaves \"r\" or \"rx\": it holds a path to reading, " ..
+          "or to reading and running")
+    end
+    if exact and capped ~= grant.letters then
+      return refused_at({ "grants", i, "letters" }, "\"" .. grant.letters .. "\" is not in the order of \"" ..
+          LETTERS .. "\", each letter once: \"" .. tostring(capped) .. "\"")
+    end
+    return ""
+  end
+  if grant.path == nil or grant.path == "" or grant.path:find("\0", 1, true) ~= nil then -- checked: compare_disjoint
+    return refused_at({ "grants", i, "path" }, "a grant names a path that is not empty and holds no NUL, or calls")
+  end
+  if climbs(grant.path) then
+    return refused_at({ "grants", i, "path" }, "\"..\" is not allowed; name the directory itself")
+  end
+  local canonical = if grant.letters ~= nil then canonical_letters(grant.letters) else nil end -- checked: compare_disjoint
+  if canonical == nil then
+    return refused_at({ "grants", i, "letters" }, "letters are of \"" .. LETTERS .. "\", at least one")
+  end
+  if exact and canonical ~= grant.letters then
+    return refused_at({ "grants", i, "letters" }, "\"" .. grant.letters .. "\" is not in the order of \"" ..
+        LETTERS .. "\", each letter once: \"" .. canonical .. "\"")
+  end
+  local from = grant.from
+  if from ~= nil and (from == "" or from:find("\0", 1, true) ~= nil) then
+    return refused_at({ "grants", i, "from" }, "a host path is not empty and holds no NUL")
+  end
+  return ""
+end
+
+--- The first thing wrong in a policy's `setup`, or "", as [`invalid`]
+--- says it.
+local function invalid_setup(setup: rules.Setup): string
   for name, value in pairs(setup.set_env or {}) do
     if not env_name_ok(name) then
-      return at({ "setup", "set_env", name }, "\"" .. name .. "\" is not a variable's name: not empty, no '=' or NUL")
+      return refused_at({ "setup", "set_env", name }, "\"" .. name .. "\" is not a variable's name: not empty, no '=' or NUL")
     end
     if value:find("\0", 1, true) then
-      return at({ "setup", "set_env", name }, "a value holds no NUL")
+      return refused_at({ "setup", "set_env", name }, "a value holds no NUL")
     end
   end
   for name, digest in pairs(setup.set_env_digests or {}) do
     if not env_name_ok(name) then
-      return at({ "setup", "set_env_digests", name }, "\"" .. name .. "\" is not a variable's name: not empty, " ..
+      return refused_at({ "setup", "set_env_digests", name }, "\"" .. name .. "\" is not a variable's name: not empty, " ..
           "no '=' or NUL")
     end
     if not digest:match("^%x+$") or #digest ~= 64 or digest:find("%u") ~= nil then
-      return at({ "setup", "set_env_digests", name }, "a digest is 64 lowercase hex digits")
+      return refused_at({ "setup", "set_env_digests", name }, "a digest is 64 lowercase hex digits")
     end
   end
   for _, field in ipairs({ "user", "group" }) do
     local id = if field == "user" then setup.user else setup.group end
     if id ~= nil and (math.type(id) ~= "integer" or id < 1 or id > 4294967294) then
-      return at({ "setup", field }, "an id is a whole number from 1 to 4294967294: never root")
+      return refused_at({ "setup", field }, "an id is a whole number from 1 to 4294967294: never root")
     end
     if id == 65534 or id == 65535 then
-      return at({ "setup", field }, tostring(id) .. " is the overflow id, which the kernel shows for an id " ..
+      return refused_at({ "setup", field }, tostring(id) .. " is the overflow id, which the kernel shows for an id " ..
           "a namespace does not map: name another")
     end
   end
   if setup.group ~= nil and setup.user == nil then
-    return at({ "setup", "group" }, "a group is given with a user")
+    return refused_at({ "setup", "group" }, "a group is given with a user")
   end
   local given = setup.database
   if given ~= nil then
     local path = given.path
     if path == "" or path:find("\0", 1, true) ~= nil then
-      return at({ "setup", "database", "path" }, "a path is not empty and holds no NUL")
+      return refused_at({ "setup", "database", "path" }, "a path is not empty and holds no NUL")
     end
     if path:sub(1, 1) ~= "/" then
-      return at({ "setup", "database", "path" }, "\"" .. path .. "\" is relative: the program's directory is not the " ..
+      return refused_at({ "setup", "database", "path" }, "\"" .. path .. "\" is relative: the program's directory is not the " ..
           "one this is read from, so name the file by its absolute path")
     end
     if climbs(path) then
-      return at({ "setup", "database", "path" }, "\"..\" is not allowed; name the file itself")
+      return refused_at({ "setup", "database", "path" }, "\"..\" is not allowed; name the file itself")
     end
     local digest = given.sha256
     if digest ~= nil and not (digest:find("^%x+$") ~= nil and #digest == 64 and digest:lower() == digest) then
-      return at({ "setup", "database", "sha256" }, "a digest is 64 lowercase hex digits")
+      return refused_at({ "setup", "database", "sha256" }, "a digest is 64 lowercase hex digits")
     end
     local found, trouble = sys.stat(path)
     if found == nil then
-      return at({ "setup", "database", "path" }, path .. ": " .. trouble)
+      return refused_at({ "setup", "database", "path" }, path .. ": " .. trouble)
     end
     if found.kind ~= "file" then
-      return at({ "setup", "database", "path" }, path .. " is not a regular file")
+      return refused_at({ "setup", "database", "path" }, path .. " is not a regular file")
     end
   end
-  local limits = p.limits or {}
+  return ""
+end
+
+--- The first thing wrong in a policy's `limits`, or "", as [`invalid`]
+--- says it.
+local function invalid_limits(limits: rules.Limits): string
   for _, why in ipairs({
       below("open_files", limits.open_files, 1), below("cpu_seconds", limits.cpu_seconds, 1),
       below("processes", limits.processes, 1), below("file_bytes", limits.file_bytes, 0),
@@ -605,6 +617,24 @@ local function invalid(p: rules.Policy, exact: boolean): string
     if why ~= "" then return why end
   end
   return ""
+end
+
+--- The first thing wrong in a policy's values, as `$.grants[0].letters:
+--- why`, or "" when none is: the field's types are Teal's, and these are the
+--- values a type does not hold. With `exact`, a grant's letters must be
+--- already in the order of "rwxcu", each once, as [`Sandbox.check`] with
+--- `exact` takes them.
+local function invalid(p: rules.Policy, exact: boolean): string
+  local found: Gathered = { connects = {}, loopback = {}, places = {} }
+  for i, grant in ipairs(p.grants or {}) do
+    local why = invalid_grant(grant, i, exact, found)
+    if why ~= "" then return why end
+  end
+  local conflict = loopback_conflict(found.loopback, found.places, found.connects)
+  if conflict ~= "" then return conflict end
+  local why = invalid_setup(p.setup or {})
+  if why ~= "" then return why end
+  return invalid_limits(p.limits or {})
 end
 
 --- Whether the values of `p` are ones a policy may hold: [`Sandbox.check`],
@@ -882,6 +912,176 @@ function rules.loopback(p: rules.Policy): {string}
   end)
 end
 
+--- The setup fields [`rules.merge`] has joined so far.
+local record MergedSetup
+  set_env: mut {string:string}
+  digests: mut {string:string}
+  mut tmp: boolean
+  mut user?: integer
+  mut group?: integer
+  mut database?: rules.Database
+end
+
+--- Joins `setup` into `into`, or why the two hold different values of
+--- a field.
+local function merge_setup(into: MergedSetup, setup: rules.Setup): string
+  local named = setup.database
+  if named ~= nil then
+    local cleaned = clean_path(named.path)
+    local digest = named.sha256
+    local database = into.database
+    if database ~= nil and database.path ~= cleaned then
+      return path_of({ "setup", "database", "path" }) .. ": given two values, " .. database.path .. " and " .. cleaned
+    end
+    local database_sha256 = database and database.sha256
+    if database ~= nil and digest ~= nil and database_sha256 ~= nil and database_sha256 ~= digest then
+      return path_of({ "setup", "database", "sha256" }) .. ": given two digests for " .. cleaned .. ", " ..
+        database_sha256 .. " and " .. digest
+    end
+    into.database = { path = cleaned, sha256 = digest or (database and database.sha256) }
+  end
+  for name, value in pairs(setup.set_env or {}) do
+    if into.set_env[name] ~= nil and into.set_env[name] ~= value then
+      return path_of({ "setup", "set_env", name }) .. ": given two values"
+    end
+    into.set_env[name] = value
+  end
+  for name, digest in pairs(setup.set_env_digests or {}) do
+    if into.digests[name] ~= nil and into.digests[name] ~= digest then
+      return path_of({ "setup", "set_env_digests", name }) .. ": given two digests"
+    end
+    into.digests[name] = digest
+  end
+  if setup.tmp == true then into.tmp = true end
+  local p_user, user = setup.user, into.user
+  if p_user ~= nil and user ~= nil and p_user ~= user then
+    return path_of({ "setup", "user" }) .. ": given two values, " .. tostring(user) .. " and " .. tostring(p_user)
+  end
+  local p_group, group = setup.group, into.group
+  if p_group ~= nil and group ~= nil and p_group ~= group then
+    return path_of({ "setup", "group" }) .. ": given two values, " .. tostring(group) .. " and " .. tostring(p_group)
+  end
+  into.user, into.group = p_user or user, p_group or group
+  return ""
+end
+
+--- Joins `own` into `into`, or why the two hold different values of a
+--- limit.
+local function merge_limits(into: rules.Limits, own: rules.Limits): string
+  local why = limit_conflict("open_files", into.open_files, own.open_files)
+  if why == "" then why = limit_conflict("file_bytes", into.file_bytes, own.file_bytes) end
+  if why == "" then why = limit_conflict("cpu_seconds", into.cpu_seconds, own.cpu_seconds) end
+  if why == "" then why = limit_conflict("processes", into.processes, own.processes) end
+  into.open_files = own.open_files or into.open_files
+  into.file_bytes = own.file_bytes or into.file_bytes
+  into.cpu_seconds = own.cpu_seconds or into.cpu_seconds
+  into.processes = own.processes or into.processes
+  return why
+end
+
+--- The grants [`rules.merge`] has joined so far: each path's letters, in
+--- the order first given, each cap's path (cleaned) to the letters every
+--- cap of it leaves, and the sets of the other kinds.
+local record MergedGrants
+  joined: mut {string:Joined}
+  order: mut {Joined}
+  capped: mut {string:string}
+  mut promises: {rules.Promise}
+  mut connect: {string}
+  mut loopback: {string}
+  mut env: {string}
+end
+
+--- Joins `grants` into `into`. A profile's grants were joined in its
+--- place before.
+local function merge_grants(into: MergedGrants, grants: {rules.Grant})
+  for _, grant in ipairs(grants) do
+    if grant is rules.Connect then
+      into.connect = sorted_set(into.connect, { grant.connect })
+    elseif grant is rules.Calls then
+      into.promises = sorted_set(into.promises, { grant.calls })
+    elseif grant is rules.Profile then
+      -- Joined in its place, above: no other field of it grants anything.
+    elseif grant is rules.Env then
+      into.env = sorted_set(into.env, { grant.env })
+    elseif grant is rules.Loopback then
+      into.loopback = sorted_set(into.loopback, { grant.loopback })
+    elseif grant is rules.Cap then
+      local cap_at = clean_path(grant.at_most)
+      local held_cap = into.capped[cap_at]
+      into.capped[cap_at] = if held_cap == nil then grant.letters else common_letters(held_cap, grant.letters) end
+    elseif grant is rules.Path then
+      local cleaned = clean_path(grant.path)
+      local key = cleaned .. "\0" .. (grant.from or "")
+      local held = into.joined[key]
+      if held == nil then
+        held = { path = cleaned, from = grant.from, letters = {} }
+        into.joined[key] = held
+        into.order[#into.order + 1] = held
+      end
+      for i = 1, #grant.letters do
+        held.letters[grant.letters:sub(i, i)] = true
+      end
+    end
+  end
+end
+
+--- The grants `m` joined, as a merged policy lists them: the paths in
+--- order, each held to the caps above it, then the calls, the hosts, the
+--- variables, the addresses and the caps in theirs; or why one path holds
+--- no letter.
+local function merged_grants(m: MergedGrants): ({rules.Grant}) | (nil, Failure)
+  local paths: mut {rules.Path} = {}
+  for _, held in ipairs(m.order) do
+    local letters: mut {string} = {}
+    for letter in pairs(held.letters) do
+      letters[#letters + 1] = letter
+    end
+    -- Each policy was checked above, so every grant holds a letter of LETTERS.
+    local canonical = canonical_letters(table.concat(letters))
+    if canonical == nil then
+      return refuse(path_of({ "grants" }) .. ": the grant of " .. held.path .. " holds no letter of \"" .. LETTERS .. "\"")
+    end
+    -- A grant at a cap or beneath one keeps what the cap leaves; one left nothing grants nothing.
+    for cap_at, cap_letters in pairs(m.capped) do
+      if within(held.path, cap_at) then canonical = common_letters(canonical, cap_letters) end
+    end
+    if canonical ~= "" then
+      paths[#paths + 1] = { path = held.path, from = held.from, letters = canonical }
+    end
+  end
+  local caps: mut {rules.Cap} = {}
+  -- Each cap leaves "r" at least ([`invalid`]), so their common letters are never none.
+  for cap_at, cap_letters in pairs(m.capped) do
+    caps[#caps + 1] = { at_most = cap_at, letters = cap_letters }
+  end
+  table.sort(caps, function(a: rules.Cap, b: rules.Cap): boolean return a.at_most < b.at_most end)
+  table.sort(paths, function(a: rules.Path, b: rules.Path): boolean
+    if a.path ~= b.path then return a.path < b.path end
+    return (a.from or "") < (b.from or "")
+  end)
+  local grants: mut {rules.Grant} = {}
+  for _, grant in ipairs(paths) do
+    grants[#grants + 1] = grant
+  end
+  for _, promise in ipairs(m.promises) do
+    grants[#grants + 1] = { calls = promise }
+  end
+  for _, target in ipairs(m.connect) do
+    grants[#grants + 1] = { connect = target }
+  end
+  for _, name in ipairs(m.env) do
+    grants[#grants + 1] = { env = name }
+  end
+  for _, address in ipairs(m.loopback) do
+    grants[#grants + 1] = { loopback = address }
+  end
+  for _, cap in ipairs(caps) do
+    grants[#grants + 1] = cap
+  end
+  return grants
+end
+
 --- What the policies given hold together: [`Sandbox.union`], which says
 --- how.
 function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
@@ -897,157 +1097,21 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
     end
     flat[#flat + 1] = p
   end
-  local joined: mut {string:Joined} = {}
-  local order: mut {Joined} = {}
-  -- Each cap's path, cleaned, to the letters every cap of it leaves.
-  local capped: mut {string:string} = {}
+  local joining: MergedGrants = { joined = {}, order = {}, capped = {}, promises = {}, connect = {}, loopback = {},
+    env = {} }
+  local setup: MergedSetup = { set_env = {}, digests = {}, tmp = false }
   local limits: rules.Limits = {}
-  local set_env: mut {string:string} = {}
-  local digests: mut {string:string} = {}
   local isolate: {rules.Isolate} = {}
-  local promises: {rules.Promise} = {}
-  local connect: {string} = {}
-  local loopback: {string} = {}
-  local env: {string} = {}
-  local tmp = false
-  local user, group: integer?, integer?
-  local database: rules.Database? = nil
   for _, p in ipairs(flat) do
-    local setup = p.setup or {}
-    local named = setup.database
-    if named ~= nil then
-      local at = clean_path(named.path)
-      local digest = named.sha256
-      if database ~= nil and database.path ~= at then
-        return refuse(path_of({ "setup", "database", "path" }) .. ": given two values, " .. database.path .. " and " .. at)
-      end
-      local database_sha256 = database and database.sha256
-      if database ~= nil and digest ~= nil and database_sha256 ~= nil and database_sha256 ~= digest then
-        return refuse(path_of({ "setup", "database", "sha256" }) .. ": given two digests for " .. at .. ", " .. database_sha256 ..
-            " and " .. digest)
-      end
-      database = { path = at, sha256 = digest or (database and database.sha256) }
-    end
-    for _, grant in ipairs(p.grants or {}) do
-      if grant is rules.Connect then
-        connect = sorted_set(connect, { grant.connect })
-        continue
-      end
-      if grant is rules.Calls then
-        promises = sorted_set(promises, { grant.calls })
-        continue
-      end
-      -- A profile's grants were joined in its place, above.
-      if grant is rules.Profile then continue end
-      if grant is rules.Env then
-        env = sorted_set(env, { grant.env })
-        continue
-      end
-      if grant is rules.Loopback then
-        loopback = sorted_set(loopback, { grant.loopback })
-        continue
-      end
-      if grant is rules.Cap then
-        local cap_at = clean_path(grant.at_most)
-        local held_cap = capped[cap_at]
-        capped[cap_at] = if held_cap == nil then grant.letters else common_letters(held_cap, grant.letters) end
-        continue
-      end
-      local at = clean_path(grant.path)
-      local key = at .. "\0" .. (grant.from or "")
-      local held = joined[key]
-      if held == nil then
-        held = { path = at, from = grant.from, letters = {} }
-        joined[key] = held
-        order[#order + 1] = held
-      end
-      for i = 1, #grant.letters do
-        held.letters[grant.letters:sub(i, i)] = true
-      end
-    end
+    local why = merge_setup(setup, p.setup or {})
+    if why ~= "" then return refuse(why) end
+    merge_grants(joining, p.grants or {})
     isolate = sorted_set(isolate, p.isolate or {})
-    for name, value in pairs(setup.set_env or {}) do
-      if set_env[name] ~= nil and set_env[name] ~= value then
-        return refuse(path_of({ "setup", "set_env", name }) .. ": given two values")
-      end
-      set_env[name] = value
-    end
-    for name, digest in pairs(setup.set_env_digests or {}) do
-      if digests[name] ~= nil and digests[name] ~= digest then
-        return refuse(path_of({ "setup", "set_env_digests", name }) .. ": given two digests")
-      end
-      digests[name] = digest
-    end
-    if setup.tmp == true then tmp = true end
-    local p_user = setup.user
-    if p_user ~= nil and user ~= nil and p_user ~= user then
-      return refuse(path_of({ "setup", "user" }) .. ": given two values, " .. tostring(user) .. " and " .. tostring(p_user))
-    end
-    local p_group = setup.group
-    if p_group ~= nil and group ~= nil and p_group ~= group then
-      return refuse(path_of({ "setup", "group" }) .. ": given two values, " .. tostring(group) .. " and " .. tostring(p_group))
-    end
-    user, group = setup.user or user, setup.group or group
-    local own = p.limits or {}
-    local why = limit_conflict("open_files", limits.open_files, own.open_files)
-    if why == "" then why = limit_conflict("file_bytes", limits.file_bytes, own.file_bytes) end
-    if why == "" then why = limit_conflict("cpu_seconds", limits.cpu_seconds, own.cpu_seconds) end
-    if why == "" then why = limit_conflict("processes", limits.processes, own.processes) end
-    limits.open_files = own.open_files or limits.open_files
-    limits.file_bytes = own.file_bytes or limits.file_bytes
-    limits.cpu_seconds = own.cpu_seconds or limits.cpu_seconds
-    limits.processes = own.processes or limits.processes
+    why = merge_limits(limits, p.limits or {})
     if why ~= "" then return refuse(why) end
   end
-  local paths: mut {rules.Path} = {}
-  for _, held in ipairs(order) do
-    local letters: mut {string} = {}
-    for letter in pairs(held.letters) do
-      letters[#letters + 1] = letter
-    end
-    -- Each policy was checked above, so every grant holds a letter of LETTERS.
-    local canonical = canonical_letters(table.concat(letters))
-    if canonical == nil then
-      return refuse(path_of({ "grants" }) .. ": the grant of " .. held.path .. " holds no letter of \"" .. LETTERS .. "\"")
-    end
-    -- A grant at a cap or beneath one keeps what the cap leaves; one left nothing grants nothing.
-    for cap_at, cap_letters in pairs(capped) do
-      if within(held.path, cap_at) then canonical = common_letters(canonical, cap_letters) end
-    end
-    if canonical ~= "" then
-      paths[#paths + 1] = { path = held.path, from = held.from, letters = canonical }
-    end
-  end
-  local caps: mut {rules.Cap} = {}
-  -- Each cap leaves "r" at least ([`invalid`]), so their common letters are never none.
-  for cap_at, cap_letters in pairs(capped) do
-    caps[#caps + 1] = { at_most = cap_at, letters = cap_letters }
-  end
-  table.sort(caps, function(a: rules.Cap, b: rules.Cap): boolean return a.at_most < b.at_most end)
-  table.sort(paths, function(a: rules.Path, b: rules.Path): boolean
-    if a.path ~= b.path then return a.path < b.path end
-    return (a.from or "") < (b.from or "")
-  end)
-  -- The paths in order, then the calls, the hosts, the variables and the addresses in theirs.
-  local grants: mut {rules.Grant} = {}
-  for _, grant in ipairs(paths) do
-    grants[#grants + 1] = grant
-  end
-  for _, promise in ipairs(promises) do
-    grants[#grants + 1] = { calls = promise }
-  end
-  for _, target in ipairs(connect) do
-    grants[#grants + 1] = { connect = target }
-  end
-  for _, name in ipairs(env) do
-    grants[#grants + 1] = { env = name }
-  end
-  for _, address in ipairs(loopback) do
-    grants[#grants + 1] = { loopback = address }
-  end
-  for _, cap in ipairs(caps) do
-    grants[#grants + 1] = cap
-  end
+  local grants, trouble = merged_grants(joining)
+  if grants == nil then return nil, trouble end
   -- `file` implies `proc`: written out, so the two spellings are one policy.
   local implied: rules.Isolate = "proc"
   local has_file, has_proc = false, false
@@ -1056,19 +1120,19 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
     if kind == "proc" then has_proc = true end
   end
   if has_file and not has_proc then isolate = sorted_set(isolate, { implied }) end
-  for name, value in pairs(set_env) do
-    if digests[name] ~= nil and digests[name] ~= Hash.hex_sha256(value) then
+  for name, value in pairs(setup.set_env) do
+    if setup.digests[name] ~= nil and setup.digests[name] ~= Hash.hex_sha256(value) then
       return refuse(path_of({ "setup", "set_env_digests", name }) .. ": not the digest of set_env's value")
     end
-    digests[name] = nil
+    setup.digests[name] = nil
   end
-  local conflict = loopback_conflict(loopback, nil, connect)
+  local conflict = loopback_conflict(joining.loopback, nil, joining.connect)
   if conflict ~= "" then return refuse(conflict) end
   local result: rules.Policy = {
     grants = grants, isolate = isolate, limits = limits,
     setup = {
-      set_env = set_env, set_env_digests = digests, tmp = tmp,
-      user = user, group = group, database = database,
+      set_env = setup.set_env, set_env_digests = setup.digests, tmp = setup.tmp,
+      user = setup.user, group = setup.group, database = setup.database,
     },
   }
   return result

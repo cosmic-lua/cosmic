@@ -22,6 +22,36 @@ local Shape = require("cosmic.shape")
 local record PolicyJson
 end
 
+--- How [`PolicyJson.encode`] writes each field of a policy's `setup`
+--- ([`Sandbox.Setup`]), by name: "digest" for one whose values it
+--- writes as SHA-256 digests (`set_env`, whose values may be secrets,
+--- and the digests of them), "checked" for one written with the digest
+--- the file must still have (`database`), and "plain" for one written
+--- as it is. Encode raises on a field this does not name, so a new
+--- field, which may hold a secret, is written only once someone has
+--- said how. The check of a "checked" field's digest is encode's own.
+--- Read through [`PolicyJson.setup_written`], so no caller changes it.
+local SETUP_WRITTEN <const>: {string:string} = {
+  set_env = "digest", set_env_digests = "digest", database = "checked", tmp = "plain", user = "plain",
+  group = "plain",
+}
+
+--- How [`PolicyJson.encode`] writes the setup field `name` -- "digest",
+--- "checked" or "plain" -- or nil for a field it raises on.
+function PolicyJson.setup_written(name: string): string?
+  return SETUP_WRITTEN[name]
+end
+
+--- The setup fields [`PolicyJson.encode`] has a way to write, in byte order.
+function PolicyJson.setup_fields(): {string}
+  local names: mut {string} = {}
+  for name in pairs(SETUP_WRITTEN) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  return names
+end
+
 --- A policy as the text writes it, decoded strictly: the shape fails on
 --- the first field in byte order. The text must give a database's digest,
 --- which [`Sandbox.Policy`] may leave out: that is checked once the whole
@@ -160,7 +190,12 @@ function PolicyJson.encode(p: Sandbox.Policy): string
   if set_up ~= nil then
     local given: mut {string: Json.Value} = { set_env_digests = digests }
     for name, value in pairs(set_up) do
-      if name ~= "set_env" and name ~= "set_env_digests" then given[name] = value end
+      local how = SETUP_WRITTEN[name]
+      if how == nil then
+        error("sandbox: encode: setup's " .. name .. " has no way to be written (PolicyJson.setup_written): say " ..
+            "whether its value is written as it is or as a digest, since it may hold a secret", 2)
+      end
+      if how ~= "digest" then given[name] = value end
     end
     fields["setup"] = given
   end
