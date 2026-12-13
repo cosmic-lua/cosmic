@@ -1307,6 +1307,38 @@ local function test_an_integer_enum_holds_its_member_names_collapses_into_intege
   end, "an enum holds values and nothing else"))
 end
 
+--- The integers an integer enum's members stand for are kept with it, written after its values and read back.
+local function test_an_integer_enum_keeps_the_integer_of_each_member_and_round_trips_them()
+  local s = Types.new()
+  local decl = s:declare("integer_enum", "m", { "State" }, 0)
+  s:define(decl, { tparams = {}, supers = {}, fields = {}, methods = {}, values = { "IDLE", "BACK" }, numbers = { 0, -7 } })
+  local body = assert(decl.body)
+  local numbers = assert(body.numbers)
+  assert(numbers[1] == 0 and numbers[2] == -7 and #numbers == 2)
+  local text = Types.encode_declaration(decl)
+  same(text, '(decl integer_enum "m" "State" (tparams) (supers) (fields) (elements) (methods) (values "IDLE" "BACK")' ..
+      ' (numbers "0" "-7"))')
+  local second = Types.new(loading_from(s))
+  local there, why = second:decode_declaration(text)
+  assert(there ~= nil, why)
+  same(Types.encode_declaration(there), text)
+  assert(raises(function()
+    local wrong = s:declare("integer_enum", "m", { "Short" }, 0)
+    s:define(wrong, { tparams = {}, supers = {}, fields = {}, methods = {}, values = { "A", "B" }, numbers = { 1 } })
+  end, "one for each of its values"))
+  assert(raises(function()
+    local twice = s:declare("integer_enum", "m", { "Twice" }, 0)
+    s:define(twice, { tparams = {}, supers = {}, fields = {}, methods = {}, values = { "A", "B" }, numbers = { 1, 1 } })
+  end, "stands for 1 twice"))
+  assert(raises(function()
+    local strings = s:declare("enum", "m", { "Strings" }, 0)
+    s:define(strings, { tparams = {}, supers = {}, fields = {}, methods = {}, values = { "a" }, numbers = { 1 } })
+  end, "only an integer enum holds numbers"))
+  local bad, refused = Types.new(loading_from(s)):decode_declaration(
+    '(decl integer_enum "m" "Bad" (tparams) (supers) (fields) (elements) (methods) (values "A") (numbers "x"))')
+  assert(bad == nil and refused:find("an integer was expected", 1, true) ~= nil, refused)
+end
+
 --- A function bounded by `Ordered` or `Numeric` is written with the atom as its bound and read back as the same type.
 local function test_a_builtin_bound_is_encoded_and_decoded()
   local s = Types.new()

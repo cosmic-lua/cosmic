@@ -1,6 +1,7 @@
 --- Tests of [`lang.boundaries`]: the kinds each form of type admits, the spelling the worker's `__cosmic_tc` reads, and that
 --- the hook takes that spelling. The property over random types is in [`lang.boundaries_fuzz_test`].
 local Boundaries = require("lang.boundaries")
+local BoundaryChecks = require("lang.boundary_checks")
 local Programs = require("lang.types_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
@@ -203,6 +204,83 @@ local function test_the_hook_takes_the_spelling()
   cross(free, "anything")
   cross(free, nil)
   assert(violations_met() == before + 2)
+end
+
+--- An integer enum declared in `m`, whose members stand for `numbers`, or for no integer the store keeps where there are
+--- none.
+local function integer_enum(w: World, name: string, members: mut {string}, numbers?: mut {integer}): Types.Type
+  local decl = w.store:declare("integer_enum", "m", { name }, 0)
+  w.store:define(decl, { tparams = {}, supers = {}, fields = {}, methods = {}, values = members, numbers = numbers })
+  return w.store:named(decl)
+end
+
+--- An integer enum admits only its members' integers, so untyped code cannot pass 99 as a `State`: the spelling names
+--- them, and the hook records an integer that is no member as it records a value of another kind.
+local function test_an_integer_enum_admits_only_its_members()
+  local w = world()
+  local state = integer_enum(w, "State", { "Idle", "Busy", "Done" }, { 0, 1, 2 })
+  same(spec(state), "integer:0,1,2")
+  same(spec(w.store:optional(state)), "integer:0,1,2|nil")
+  local sparse = integer_enum(w, "Sparse", { "Low", "High" }, { 10, -4 })
+  same(spec(w.store:union({ state, sparse })), "integer:-4,0,1,2,10")
+  -- Beside `integer` or `number`, any integer is admitted.
+  same(spec(w.store:union({ state, w.store.integer })), "integer")
+  same(spec(w.store:union({ state, w.store.number })), "number")
+  -- An enum whose maker kept no integers is held to "integer" alone, as before the store kept them.
+  same(spec(integer_enum(w, "Unkept", { "A" })), "integer")
+  -- The table of the members is a table.
+  local state_decl = assert(if state.tag == "named" then state.decl else nil end)
+  same(spec(w.store:named(state_decl, nil, true)), "table")
+  local cross = crossing()
+  local text = "f;lang/boundaries_test.tl:4;field;" .. spec(w.store:optional(state))
+  local before = violations_met()
+  cross(text, 0)
+  cross(text, 2)
+  cross(text, nil)
+  assert(violations_met() == before, "a member was recorded")
+  cross(text, 99)
+  local met = worker.violations()
+  assert(violations_met() == before + 1, "an integer that is no member was not recorded")
+  local last = met[#met]
+  assert(last ~= nil and last.declared == "integer:0,1,2|nil" and last.actual == "integer 99", last and last.actual)
+  cross(text, 1.0)
+  assert(violations_met() == before + 2, "a float was admitted")
+end
+
+--- The inline test a checked compile writes for an integer enum is true exactly where the hook records: members that
+--- leave gaps and are negative, the most negative integer among them, and a spec that lists "number" beside them, which
+--- admits any number.
+local function test_the_inline_test_of_an_integer_enum_agrees_with_the_hook()
+  local w = world()
+  local cross = crossing()
+  local cases: {{integer}} = { { -4, 3, 7 }, { math.mininteger, 0 }, { -2, -1, 0 } }
+  for i, members in ipairs(cases) do
+    local names: mut {string} = {}
+    local numbers: mut {integer} = {}
+    for j, n in ipairs(members) do
+      names[j] = "M" .. tostring(j)
+      numbers[j] = n
+    end
+    local t = integer_enum(w, "Agree" .. tostring(i), names, numbers)
+    local kinds = assert(Boundaries.kinds(t))
+    local test = BoundaryChecks.mismatch("x", kinds.list, kinds.integers)
+    local inline = assert(load("local __cosmic_ty, __cosmic_mt = type, math.type local x = ... return " .. test, "=inline"))
+    local text = "f;lang/boundaries_test.tl:" .. tostring(10 + i) .. ";field;" .. Boundaries.spec(kinds)
+    for _, expression in ipairs({ "-5", "-4", "-3", "-2", "-1", "0", "1", "3", "7", "8", "math.mininteger",
+        "math.maxinteger", "3.0", "0.5", "'3'", "{}" }) do
+      local value = assert(load("return " .. expression, "=value"))()
+      local before = violations_met()
+      cross(text, value)
+      local recorded = violations_met() > before
+      assert(inline(value) == recorded, test .. " on " .. expression .. ": the hook recorded " .. tostring(recorded))
+    end
+  end
+  -- Beside "number" a spec's members admit any number, as the store's kinds never write.
+  local wide = "f;lang/boundaries_test.tl:20;field;integer:1,2|number"
+  local before = violations_met()
+  cross(wide, 99)
+  cross(wide, 0.5)
+  assert(violations_met() == before, "a number was recorded where the spec admits any")
 end
 
 --- A userdata record of the standard library that is a thread at run time, declared in `m` as the stdlib's is.

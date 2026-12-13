@@ -444,6 +444,9 @@ local record Check
   declared: mut {integer: string}
   kinds: mut {integer: {string:boolean}}
   integral: mut {integer: boolean}
+  --- The integers an integer enum's members stand for, as a set, by position: where a declaration names one
+  --- (`integer:0,1,2`), an integer is admitted only where it is a member.
+  members: mut {integer: {integer: boolean}}
   -- The violations met at each position, by the value's kind and then the
   -- place that sent it, so a repeated one is found without building a key.
   memo: mut {mut {string:mut {string:worker.Violation}}}
@@ -454,7 +457,7 @@ end
 -- one counts the string work of what it measures, must not have the hook
 -- call it, for the wrapper's own checked parameters would call the hook.
 local gmatch, lua_match = string.gmatch, string.match
-local lua_type, math_type = type, math.type
+local lua_type, math_type, math_tointeger = type, math.type, math.tointeger
 local lua_char, lua_error = string.char, error
 local lua_ipairs, lua_remove = ipairs, table.remove
 -- These are overloaded in the library, so each is declared with the one signature the hook calls it by.
@@ -505,7 +508,7 @@ local function parse_check(text: string): Check
   local spec_kind, spec_at = fields[1], fields[2]
   if spec_kind == nil or spec_at == nil then lua_error("a check of no place") end
   local check: Check = { kind = spec_kind, at = spec_at, name = "", n = 0, labels = {},
-    declared = {}, kinds = {}, integral = {}, memo = {} }
+    declared = {}, kinds = {}, integral = {}, members = {}, memo = {} }
   if check.kind ~= "p" and check.kind ~= "r" and check.kind ~= "f" then
     error("a check of no kind")
   end
@@ -536,7 +539,17 @@ local function parse_check(text: string): Check
       local kinds: mut {string:boolean} = {}
       local integer, number = false, false
       for kind in gmatch(declared, "[^|]+") do
-        if kind == "integer" then
+        local listed = lua_match(kind, "^integer:(.*)$")
+        if listed ~= nil then
+          integer = true
+          local set: mut {integer: boolean} = {}
+          for word in gmatch(listed, "[^,]+") do
+            local n = math_tointeger(lua_tonumber(word, 10))
+            if n == nil then lua_error("an integer enum's member of no integer") end
+            set[n] = true
+          end
+          check.members[index] = set
+        elseif kind == "integer" then
           integer = true
         else
           kinds[kind] = true
@@ -546,6 +559,8 @@ local function parse_check(text: string): Check
       if integer and not number then
         kinds.number = true -- checked: map_field
         check.integral[index] = true
+      else
+        check.members[index] = nil
       end
       check.kinds[index] = kinds
       check.declared[index] = declared
@@ -576,6 +591,13 @@ local function keep(sites: mut {string:worker.Violation}, at: string, met: worke
   found[#found + 1] = met
 end
 
+--- Whether the integer `value` is one of `members`, an integer enum's, or no enum holds it to its members (nil).
+local function among_members(members?: {integer: boolean}, value: any): boolean
+  if members == nil then return true end
+  local n = math_tointeger(value)
+  return n ~= nil and members[n] == true
+end
+
 local function note(check: Check, index: integer, value: any, absent: boolean)
   local actual: string = lua_type(value)
   if actual == "number" then
@@ -583,6 +605,10 @@ local function note(check: Check, index: integer, value: any, absent: boolean)
     -- `assert` is no call to make here: the test's count of them is read after it ran, and this runs inside it.
     if subtype == nil then lua_error("a number has an integer or float subtype", 0) end
     actual = subtype
+    local members = check.members[index]
+    if subtype == "integer" and not among_members(members, value) then
+      actual = "integer " .. lua_tostring(value)
+    end
   end
   if absent then actual = "absent" end
   local at = check.at
@@ -727,8 +753,9 @@ local function hook(_: integer, text: string, ...: any): any...
     if kinds ~= nil then
       local value = (lua_select(index, ...)) -- untyped: call
       local kind = lua_type(value)
+      local members = check.members[index]
       if kinds[kind] ~= true or (kind == "number" and check.integral[index] == true and
-          math_type(value) ~= "integer") then
+          (math_type(value) ~= "integer" or not among_members(members, value))) then
         -- A check that fails to say so is no failure of the test.
         latest.met = nil
         local noted = lua_pcall(note, check, index, value, index > given)

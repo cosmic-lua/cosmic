@@ -59,9 +59,10 @@ local record BoundaryChecks
     statement: string
   end
 
-  --- The Lua test that the value of the variable `name` is none of `kinds` (the list of [`Boundaries.Kinds`]): true of
-  --- exactly the values the worker's hook records as a violation of them.
-  mismatch: function(name: string, kinds: {string}): string
+  --- The Lua test that the value of the variable `name` is none of `kinds` (the list of [`Boundaries.Kinds`]), and,
+  --- where `integers` lists them, an integer only where it is one of them: true of exactly the values the worker's hook
+  --- records as a violation of them.
+  mismatch: function(name: string, kinds: {string}, integers?: {integer}): string
 
   --- The statement that checks the parameters of the function whose parameters are `rows` (all the rows of one function,
   --- by `param`), placed `at` the line the function begins on of the file `file`; nil where no parameter is checked.
@@ -109,10 +110,39 @@ local function among(list: {string}, word: string): boolean
   return false
 end
 
+--- The Lua test that the integer `name` is none of `integers`, sorted: a range where they follow each other with no gap,
+--- which costs two comparisons however many members an enum has.
+--- An integer as Lua text that reads back as that integer: the most negative one is no literal, since its digits
+--- without the sign overflow.
+local function literal(n: integer): string
+  if n == math.mininteger then
+    return "(" .. tostring(n + 1) .. " - 1)"
+  end
+  return tostring(n)
+end
+
+local function outside(name: string, integers: {integer}): string
+  local low, high = integers[1], integers[#integers]
+  if low == nil or high == nil then
+    return "true"
+  end
+  if high - low + 1 == #integers then
+    if low == high then
+      return name .. " ~= " .. literal(low)
+    end
+    return name .. " < " .. literal(low) .. " or " .. name .. " > " .. literal(high)
+  end
+  local tests: mut {string} = {}
+  for _, n in ipairs(integers) do
+    tests[#tests + 1] = name .. " ~= " .. literal(n)
+  end
+  return table.concat(tests, " and ")
+end
+
 --- The test, in Lua, that `name` is none of the `kinds` (the list of [`Boundaries.Kinds`]): true of exactly the values the
 --- hook records as a violation of them. `__cosmic_ty` and `__cosmic_mt` are the worker's `type` and `math.type` as it took
 --- them, which no local of the program (a parameter named `type`) can shadow.
-function BoundaryChecks.mismatch(name: string, kinds: {string}): string
+function BoundaryChecks.mismatch(name: string, kinds: {string}, integers?: {integer}): string
   local tests: mut {string} = {}
   -- A nil is the cheapest to rule out: it comes first.
   if among(kinds, "nil") then
@@ -121,6 +151,8 @@ function BoundaryChecks.mismatch(name: string, kinds: {string}): string
   for _, kind in ipairs(kinds) do
     if kind == "nil" then
       -- Tested already.
+    elseif kind == "integer" and integers ~= nil then
+      tests[#tests + 1] = "(__cosmic_mt(" .. name .. ') ~= "integer" or ' .. outside(name, integers) .. ")"
     elseif kind == "integer" then
       tests[#tests + 1] = "__cosmic_mt(" .. name .. ') ~= "integer"'
     else
@@ -162,9 +194,10 @@ function BoundaryChecks.statement(rows: {Check.Boundary}, file: string, line: in
         more[#more + 1] = "nil"
         list = more
       end
-      spec[#spec + 1] = row.name .. "=" .. Boundaries.spec({ list = list, strings = nil, classes = nil })
+      spec[#spec + 1] = row.name .. "=" .. Boundaries.spec({ list = list, strings = nil, integers = kinds.integers,
+        classes = nil })
       names[#names + 1] = row.name
-      tests[#tests + 1] = BoundaryChecks.mismatch(row.name, list)
+      tests[#tests + 1] = BoundaryChecks.mismatch(row.name, list, kinds.integers)
     end
   end
   if #names == 0 then
@@ -194,7 +227,7 @@ function BoundaryChecks.returned(rows: {Check.Boundary}, file: string, line: int
     local kinds = Boundaries.kinds(row.type)
     if kinds ~= nil then
       declared[row.param] = Boundaries.spec(kinds)
-      tests[#tests + 1] = BoundaryChecks.mismatch(bound(row.param), kinds.list)
+      tests[#tests + 1] = BoundaryChecks.mismatch(bound(row.param), kinds.list, kinds.integers)
       count = math.max(count, row.param)
     end
   end
@@ -222,7 +255,7 @@ function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: inte
     if kinds ~= nil then
       local name = "__cosmic_f" .. tostring(row.param)
       local spec = "f;" .. field(file) .. ":" .. tostring(line) .. ";" .. field(row.name) .. ";" .. Boundaries.spec(kinds)
-      statements[#statements + 1] = "if __cosmic_tc and " .. BoundaryChecks.mismatch(name, kinds.list) ..
+      statements[#statements + 1] = "if __cosmic_tc and " .. BoundaryChecks.mismatch(name, kinds.list, kinds.integers) ..
         " then __cosmic_tc(2, " .. quoted(spec) .. ", " .. name .. ") end"
     end
   end
