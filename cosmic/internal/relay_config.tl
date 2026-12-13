@@ -21,6 +21,7 @@ local Fs = require("cosmic.fs")
 local Address = require("cosmic.relay.address")
 local Grant = require("cosmic.relay.grant")
 local Ip = require("cosmic.internal.ip")
+local Resolv = require("cosmic.internal.relay_resolv")
 local Wire = require("cosmic.internal.relay_wire")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -64,6 +65,12 @@ local record relay_config
     --- The host's own addresses, which the relay never connects to
     --- ([`cosmic.relay.address`]'s `own_addresses`).
     own_addresses: {string}
+    --- The name servers the relay asks, which its starter read once from
+    --- the system's configuration: each one entry of c-ares's server
+    --- list, as [`cosmic.internal.relay_resolv`]'s `server_entry` writes
+    --- one (`[::1]:53`, `[fe80::1]:53%en0`). The relay reads no resolver
+    --- configuration of its own, and its policy grants it none.
+    name_servers: {string}
     --- Where the relay's decision lines go: "stderr" or "null".
     mut log: string
     --- How many listening sockets the relay is handed from descriptor 3,
@@ -341,7 +348,7 @@ end
 --- The names [`relay_config.decode`] reads, each to whether it may be
 --- given more than once (a list).
 local FIELDS <const>: {string: boolean} = {
-  grants = true, own_addresses = true, log = false, listeners = false, token = false,
+  grants = true, own_addresses = true, name_servers = true, log = false, listeners = false, token = false,
   ["upstream.host"] = false, ["upstream.port"] = false, ["upstream.authorization"] = false,
   ["upstream.no_proxy"] = true, ["upstream.addresses"] = true,
 }
@@ -377,6 +384,7 @@ function relay_config.encode(config: relay_config.Config): string
   local out: mut {Url.Pair} = {}
   add_list(out, "grants", config.grants)
   add_list(out, "own_addresses", config.own_addresses)
+  add_list(out, "name_servers", config.name_servers)
   add_one(out, "log", config.log)
   local listeners = config.listeners
   if listeners ~= nil then add_one(out, "listeners", tostring(listeners)) end
@@ -498,9 +506,23 @@ function relay_config.decode(text: string): relay_config.Config?, string
   if grants == nil then return nil, grants_why end
   local own, own_why = list_of(query, "own_addresses", true)
   if own == nil then return nil, own_why end
+  local servers, servers_why = list_of(query, "name_servers", true)
+  if servers == nil then return nil, servers_why end
+  if #servers == 0 then return nil, "name_servers holds no server" end
+  for i, entry in ipairs(servers) do
+    -- Only what [`Net.resolve`] takes, written as the starter writes it:
+    -- a link-local server with its interface, no other with one.
+    local server = Resolv.nameserver_of(entry)
+    local interface = server and server.interface
+    if server == nil or Resolv.server_entry(server) ~= entry or
+        Resolv.link_local(server.host) ~= (interface ~= nil) or
+        (interface ~= nil and not Resolv.interface_name(interface)) then
+      return nil, "name_servers[" .. tostring(i) .. "] is not a server entry such as [::1]:53 or [fe80::1]:53%en0"
+    end
+  end
   local log = one_of(query, "log")
   if log ~= "stderr" and log ~= "null" then return nil, "log is not \"stderr\" or \"null\"" end
-  local config: relay_config.Config = { grants = grants, own_addresses = own, log = log }
+  local config: relay_config.Config = { grants = grants, own_addresses = own, name_servers = servers, log = log }
   local up, up_why = upstream_of(query)
   if up == nil and up_why ~= "" then return nil, up_why end
   config.upstream = up

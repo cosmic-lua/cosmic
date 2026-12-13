@@ -69,7 +69,7 @@ local function test_a_loopback_relay_without_a_token_does_not_start(tmp: string)
   Poll.run(function()
     local relay <close> = relay_started(tmp, fds)
     local feed, lines = assert(relay.stdin_stream), Stream.lines(assert(relay.stdout_stream))
-    assert(feed:write(RelayConfig.encode({ grants = {}, own_addresses = {}, log = "null",
+    assert(feed:write(RelayConfig.encode({ grants = {}, own_addresses = {}, name_servers = { "127.0.0.1:53" }, log = "null",
       listeners = #loopback.sockets }) .. "\n"))
     assert(line_of(lines) == "opened")
     local said = line_of(lines)
@@ -106,7 +106,7 @@ local function test_a_loopback_relay_listens_itself_and_serves_both_protocols_be
     end
     local feed, lines = assert(relay.stdin_stream), Stream.lines(assert(relay.stdout_stream))
     assert(feed:write(RelayConfig.encode({ grants = { "127.0.0.1:" .. tostring(granted) }, own_addresses = {},
-      log = "null", token = TOKEN, listeners = #loopback.sockets }) .. "\n"))
+      name_servers = { "127.0.0.1:53" }, log = "null", token = TOKEN, listeners = #loopback.sockets }) .. "\n"))
     assert(line_of(lines) == "opened")
     assert(line_of(lines) == "ready")
     local auth = "Proxy-Authorization: Basic " .. Codec.base64("cosmic:" .. TOKEN) .. "\r\n"

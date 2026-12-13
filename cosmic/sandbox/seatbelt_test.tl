@@ -275,7 +275,7 @@ end
 
 --- The relay's own profile connects anywhere, as its grants decide,
 --- accepts at its own port of the loopback and binds nothing; it reaches
---- configd's DNS configuration and no other Mach service; and it runs its
+--- no Mach service, configd's DNS configuration included; and it runs its
 --- core alone, mapping what else it is granted `x` as a library.
 local function test_the_relay_profile_connects_out_and_accepts_at_its_port()
   local paths: {string:Seatbelt.Path} = {
@@ -292,8 +292,9 @@ local function test_the_relay_profile_connects_out_and_accepts_at_its_port()
   assert(select(2, out.text:gsub("process%-exec", "")) == 1, "the core alone runs: " .. out.text)
   assert(out.text:find([[(allow network-outbound (remote ip "*:*"))
 (allow network-inbound (local tcp "localhost:49153"))
-(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration"))
 ]], 1, true), out.text)
+  -- It asks the servers its starter read, so it reaches no configd service.
+  assert(not out.text:find("mach-lookup", 1, true), out.text)
   assert(not out.text:find("network-bind", 1, true), out.text)
   local refused, why = Seatbelt.compile({}, { paths = {}, serves_relay = 0 })
   assert(refused == nil and tostring(why):find("serves_relay needs the port", 1, true) ~= nil, tostring(why))

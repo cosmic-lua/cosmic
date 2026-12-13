@@ -60,19 +60,19 @@ end
 local RESOLVE_NS <const> = Clock.seconds(5)
 
 --- The files the relay's resolver reads, each granted to the relay's
---- process where the host has it: c-ares reads them as each lookup starts,
---- and fails one where a file is there and cannot be read.
--- TODO: grant the relay none of these once Net.resolve takes its options
--- and hosts from its caller (an ARES_OPT_* set that reads no system file)
--- and the starter reads the name servers once: the relay reads the host's
--- resolv.conf and hosts at every lookup.
-local RELAY_FILES <const>: {string} = {
-  "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/host.conf",
-}
+--- process where the host has it: the hosts file alone, which c-ares
+--- reads as a lookup starts. The relay is handed the name servers its
+--- starter read once ([`relay.handover`]'s `name_servers`), and a lookup
+--- that names its servers reads no other resolver configuration
+--- (resolv.conf, nsswitch.conf, the environment's, or on macOS configd's),
+--- so none of it is granted. The servers are fixed for the relay's life:
+--- a host that changes networks (Wi-Fi, a VPN) keeps asking the ones it
+--- had when the relay started.
+local RELAY_FILES <const>: {string} = { "/etc/hosts" }
 
 --- The policy the relay's process is started under, on the database at
 --- `database` (whose SHA-256 is `digest`, in hex): this program's core on
---- it, the resolver's files read-only, and no promise beyond the basics a
+--- it, the hosts file read-only, and no promise beyond the basics a
 --- policy gives. On Linux it has a pid namespace of its own; on macOS,
 --- where Seatbelt holds it (`seatbelt`, [`Seatbelt.compile`]), the
 --- "system" profile its core loads from. Its network is not the policy's
@@ -183,10 +183,12 @@ local function completed_upstream(up: Config.Upstream, addresses: {string}): Con
 end
 
 --- What the relay of the `connect` targets `connect` is told, `own` being
---- the host's own addresses, which it refuses: the targets, and the
---- upstream proxy the caller's `https_proxy` names, with its addresses
---- resolved once, here. It is handed no descriptor yet. Nil and why where
---- the upstream cannot be used or does not resolve.
+--- the host's own addresses, which it refuses: the targets, the system's
+--- name servers, read once, here ([`Net.nameservers`]), and the upstream
+--- proxy the caller's `https_proxy` names, with its addresses resolved
+--- once, here. It is handed no descriptor yet. Nil and why where the name
+--- servers cannot be listed, or the upstream cannot be used or does not
+--- resolve.
 --- @param connect {string} The policy's `connect` targets
 --- @param own {string} The host's own addresses
 --- @return Config.Handover|nil What the relay is told and handed
@@ -199,7 +201,13 @@ function relay.handover(connect: {string}, own: {string}): Config.Handover?, str
   end
   local up, up_why = Config.upstream(env)
   if up == nil and up_why ~= "" then return nil, up_why end
-  local config: Config.Config = { grants = connect, own_addresses = own, log = "null" }
+  local servers, servers_why = Resolv.nameservers()
+  if servers == nil then return nil, "the relay's name servers: " .. servers_why end
+  local entries: mut {string} = {}
+  for i, server in ipairs(servers) do
+    entries[i] = Resolv.server_entry(server)
+  end
+  local config: Config.Config = { grants = connect, own_addresses = own, name_servers = entries, log = "null" }
   if up ~= nil then
     local found, found_why = relay.resolved_upstream(up)
     if found == nil then return nil, found_why end

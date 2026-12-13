@@ -57,9 +57,9 @@ local record Seatbelt
     --- any address and port (Seatbelt cannot name one by number, so the
     --- relay's own checks of the grants decide where it connects),
     --- accept at that port of the loopback and bind
-    --- nothing (its starter binds its listeners and hands them over), look up
-    --- the system's DNS configuration, the one Mach service the resolver
-    --- reaches, and run no program but `core`: the rest of what it is granted
+    --- nothing (its starter binds its listeners and hands them over),
+    --- reach no Mach service (it asks the name servers its starter read,
+    --- not the system's DNS configuration), and run no program but `core`: the rest of what it is granted
     --- `x` it may map as a library and not run. Only the start of the relay
     --- sets it.
     mut serves_relay?: integer
@@ -423,12 +423,11 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
       return refuse("serves_relay needs the port the relay accepts at")
     end
     -- What the relay connects to is any host its grants open, which a
-    -- profile cannot name; it accepts at its own port of the loopback; and
-    -- c-ares reads the system's name servers from configd's DNS
-    -- configuration, through this one service.
+    -- profile cannot name; and it accepts at its own port of the
+    -- loopback. It asks the name servers its starter read, so it needs
+    -- no configd service for them.
     text[#text + 1] = '(allow network-outbound (remote ip "*:*"))'
     table.insert(text, '(allow network-inbound (local tcp "localhost:' .. tostring(serves) .. '"))')
-    text[#text + 1] = '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration"))'
   end
   -- Child.start passes `tmp` as one more parameter once it makes the
   -- directory, so it counts against the same limit.

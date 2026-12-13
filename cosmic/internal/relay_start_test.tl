@@ -18,6 +18,13 @@ local function test_the_relays_policy_differs_by_platform_only_in_what_holds_it(
     end
     assert(#Sandbox.connects(policy) == 0 and #Sandbox.calls(policy) == 0)
   end
+  -- The hosts file alone: the relay is handed its name servers, and reads
+  -- no resolv.conf, nsswitch.conf or host.conf.
+  for _, policy in ipairs({ linux, macos }) do
+    for _, grant in ipairs(Sandbox.paths(policy)) do
+      assert(grant.path == "/etc/hosts", grant.path .. " is granted")
+    end
+  end
   assert(table.concat(assert(linux.isolate), ",") == "proc" and #Sandbox.profiles(linux) == 0)
   assert(table.concat(Sandbox.profiles(macos), ",") == "system" and macos.isolate == nil)
 end
