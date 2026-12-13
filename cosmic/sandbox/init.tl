@@ -262,6 +262,21 @@ function Sandbox.live_caps(merged: Sandbox.Policy, base?: string): {Sandbox.Live
   return rules.live_caps(merged, base)
 end
 
+--- Why the caps of the merged `merged` cannot be held by what its grants
+--- reach, or nil where they can: a cap must name a path that is there by
+--- its real path, and on Linux a grant reached through a link, or from
+--- `from`, whose real path lies beneath or above a cap where its name
+--- does not, may give no letter the cap leaves out -- the merge meets caps
+--- and grants by name, and a Landlock rule or bind holds the file. A
+--- relative path is named under `base`, or this process's working
+--- directory.
+---
+---     local merged = assert(Sandbox.union({ grants = { { path = "/", letters = "r" }, { at_most = "/", letters = "r" } } }))
+---     print(Sandbox.caps_unreached(merged)) -- nil
+function Sandbox.caps_unreached(merged: Sandbox.Policy, base?: string): string?
+  return rules.caps_unreached(merged, base)
+end
+
 --- What the profile `name` holds on this host, as a policy: "system"
 --- grants the host's programs, libraries and the few files a libc reads to
 --- start, to read and not to run (`r` on /usr and the library and binary
@@ -1295,6 +1310,12 @@ end
 --- can leave the limits it lowered, and its ruleset if the filter is what
 --- failed; its message then ends "the process is now partly restricted".
 ---
+--- A cap is refused, as [`Child.start`] refuses it, where it names no
+--- path that is there by its real path, or where a grant reached through
+--- a link (or `from`) lies beneath or above it by its real path and not
+--- by its name and gives a letter the cap leaves out
+--- ([`Sandbox.caps_unreached`]).
+---
 --- Where the kernel has Landlock's signal scope (ABI 6), which the ruleset
 --- sets, the filter lets a signal call take any pid and the scope refuses
 --- a target outside the process's domain, so a process it starts signals
@@ -1340,7 +1361,10 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
     record_held(merged, runtime_grants())
     return true
   end
-  local live = rules.live_caps(merged, (assert(sys.realpath("."))))
+  local here = assert(sys.realpath("."))
+  local unreached = rules.caps_unreached(merged, here)
+  if unreached ~= nil then return denied(unreached) end
+  local live = rules.live_caps(merged, here)
   if #live > 0 then
     return denied("cap \"" .. live[1]!.cap.at_most .. "\" is beneath grant \"" .. live[1]!.under.path ..
         "\", which gives more: Landlock cannot take a grant's letters back beneath it; start a " ..
