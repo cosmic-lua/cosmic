@@ -593,11 +593,34 @@ local function test_limit_sets_a_named_limit_and_answers_the_old_one()
   raises(handle.limit, handle, "attached", 2 ^ 40)
   for _, name in ipairs({ "length", "sql_length", "column", "expr_depth", "compound_select",
       "vdbe_op", "function_arg", "like_pattern_length", "variable_number",
-      "trigger_depth", "worker_threads" }) do
+      "trigger_depth", "worker_threads", "parser_depth", "schema", "trigger_steps", "ctes" }) do
     assert(handle:limit(name, -1) >= 0, name)
   end
   handle:close()
   raises(handle.limit, handle, "attached", 0)
+end
+
+--- The `ctes` limit refuses a statement that expands as many CTEs as it
+--- names (SQLite counts the cursors made so far as each is expanded) and
+--- takes one under it; 0 turns it off. `parser_depth` below 50 reads back
+--- as set, though the parser holds 50.
+local function test_the_ctes_limit_refuses_a_statement_with_more()
+  local handle = memory()
+  local one = "WITH a(x) AS (SELECT 1) SELECT x FROM a"
+  local three = "WITH a(x) AS (SELECT 1), b(y) AS (SELECT x FROM a), c(z) AS (SELECT y FROM b) SELECT z FROM c"
+  assert(handle:limit("ctes", -1) == 50000)
+  assert(handle:exec(three))
+  assert(handle:limit("ctes", 2) == 50000)
+  assert(handle:exec(one))
+  local refused, why = handle:exec(three)
+  failed(refused, why)
+  assert(tostring(why):find("too many CTEs", 1, true) ~= nil, tostring(why))
+  handle:limit("ctes", 0)
+  assert(handle:exec(three), "0 turns the limit off")
+  handle:limit("parser_depth", 10)
+  assert(handle:limit("parser_depth", -1) == 10)
+  assert(handle:exec(one), "the parser holds 50 entries at least")
+  handle:close()
 end
 
 --- A handle attaches 10 databases until it raises the limit, and the

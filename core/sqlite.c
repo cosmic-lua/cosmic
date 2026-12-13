@@ -1335,6 +1335,10 @@ static const struct {
   {"variable_number", SQLITE_LIMIT_VARIABLE_NUMBER},
   {"trigger_depth", SQLITE_LIMIT_TRIGGER_DEPTH},
   {"worker_threads", SQLITE_LIMIT_WORKER_THREADS},
+  {"parser_depth", SQLITE_LIMIT_PARSER_DEPTH},
+  {"schema", SQLITE_LIMIT_SCHEMA},
+  {"trigger_steps", SQLITE_LIMIT_TRIGGER_STEPS},
+  {"ctes", SQLITE_LIMIT_CTES},
   {NULL, 0},
 };
 
@@ -1347,6 +1351,9 @@ static int handle_limit (lua_State *L) {
       int id = limit_names[i].id;
       if (h->reads_only && id == SQLITE_LIMIT_ATTACHED && value > 0)
         return luaL_error(L, "sqlite: a handle held to queries (handle:reads_only) attaches nothing");
+      /* The CTE limit guards against SQL the caller did not write. */
+      if (h->reads_only && id == SQLITE_LIMIT_CTES && value == 0)
+        return luaL_error(L, "sqlite: a handle held to queries (handle:reads_only) keeps a ctes limit: 0 turns it off");
       int old = sqlite3_limit(h->db, id, value);
       if (value >= 0 && sqlite3_limit(h->db, id, -1) < value) {
         int ceiling = sqlite3_limit(h->db, id, old);

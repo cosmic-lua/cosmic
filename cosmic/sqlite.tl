@@ -1286,10 +1286,24 @@ local class Handle
   --- `"sql_length"`, `"length"`, `"column"`, `"expr_depth"`,
   --- `"compound_select"`, `"vdbe_op"`, `"function_arg"`,
   --- `"like_pattern_length"`, `"variable_number"`, `"trigger_depth"`,
-  --- `"worker_threads"`), and returns the value it had. A negative
+  --- `"worker_threads"`, `"parser_depth"`, `"schema"`, `"trigger_steps"`,
+  --- `"ctes"`), and returns the value it had. A negative
   --- `value` changes nothing, so it reads the limit. A value above the
   --- library's own ceiling raises, naming the ceiling, as does an
-  --- unknown name. `"attached"` starts at 10 and may be raised to 125.
+  --- unknown name. `"attached"` starts at 10 and may be raised to 125;
+  --- parser_depth, schema, trigger_steps and ctes start at their ceilings.
+  --- `"ctes"` (50000) bounds, roughly, the cursors a statement has made
+  --- as each common table expression is expanded, so a value refuses a
+  --- statement of that many CTEs or fewer; it keeps SQL a caller did
+  --- not write from nesting CTE joins into exponentially many cursors.
+  --- 0 turns it off, which a handle held to queries
+  --- ([`Handle.reads_only`]) refuses. `"schema"` bounds the objects
+  --- (tables, indexes, triggers, views, sqlite_schema itself) of each
+  --- database, main, temp and attached alike, as its schema is read: a
+  --- lower value makes a file that holds more unreadable, and 0 reads
+  --- none. `"trigger_steps"` bounds the statements of one trigger, those
+  --- a schema already holds included. `"parser_depth"` acts as 50 below
+  --- 50, though it reads back as set.
   function limit(self, name: string, value: integer): integer
     return self.connection:limit(name, value)
   end
