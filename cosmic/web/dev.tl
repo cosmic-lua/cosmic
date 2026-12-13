@@ -534,7 +534,8 @@ function Dev.app(spec: Types.AppSpec, opts?: Dev.Options): Types.App
     trailing_slash = spec.trailing_slash, trusted_hosts = hosts,
     trusted_proxy = spec.trusted_proxy, error_pages = spec.error_pages,
     error_view = spec.error_view, sink = spec.sink, builtin = spec.builtin,
-    hubs = spec.hubs, max_streams = spec.max_streams, dev = true,
+    hubs = spec.hubs, max_streams = spec.max_streams,
+    max_streams_per_client = spec.max_streams_per_client, dev = true,
   })
 end
 

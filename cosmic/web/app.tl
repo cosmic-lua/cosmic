@@ -93,6 +93,12 @@ end
 --- default of 256 connections.
 local DEFAULT_STREAM_LIMIT <const> = 128
 
+--- The most event streams one client of `app` may hold: its
+--- `max_streams_per_client`, else a quarter of its stream limit, at least 1.
+local function per_client_limit(app: Types.App): integer
+  return app.spec.max_streams_per_client or math.max(app.stream_limit // 4, 1)
+end
+
 --- What `fn` raised, or nil when it returned.
 local function raised_by(fn: function()): string?
   local ok, err = pcall(function(): any
@@ -150,11 +156,16 @@ function App.new(spec: Types.AppSpec): Types.App
     trusted_proxy = proxy_entries, error_pages = spec.error_pages,
     error_view = spec.error_view, sink = sink,
     builtin = spec.builtin ~= false,
-    hubs = hubs, max_streams = spec.max_streams, dev = spec.dev == true,
+    hubs = hubs, max_streams = spec.max_streams, max_streams_per_client = spec.max_streams_per_client,
+    dev = spec.dev == true,
   }
   local kept_max_streams = kept.max_streams
   if kept_max_streams ~= nil and (math.type(kept_max_streams) ~= "integer" or kept_max_streams < 0) then
     error("web: max_streams must be a non-negative integer", 2)
+  end
+  local kept_per_client = kept.max_streams_per_client
+  if kept_per_client ~= nil and (math.type(kept_per_client) ~= "integer" or kept_per_client < 0) then
+    error("web: max_streams_per_client must be a non-negative integer", 2)
   end
   for _, hub in ipairs(hubs) do
     if type(hub) ~= "table" or type(hub.close) ~= "function" then -- checked: interface_method_value
@@ -178,7 +189,8 @@ function App.new(spec: Types.AppSpec): Types.App
   local router = Router.build(routes, Errors.terminal, kept.trailing_slash, kept.builtin)
   local app: Built = { spec = kept, state = {}, router = router, handle = unbuilt, stopped = false, stoppers = {},
     streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT, serve_socket = nil,
-    serve_caps = nil, proxies = proxies }
+    client_streams = {}, client_stream_limit = 0, serve_caps = nil, proxies = proxies }
+  app.client_stream_limit = per_client_limit(app)
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
     if given == nil and kept.builtin == true then
@@ -342,6 +354,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   app.stopped = false
   app.stream_limit = app.spec.max_streams or ((opts.limits or {}).connections or 256) // 2
+  app.client_stream_limit = per_client_limit(app)
   local served: Served = { failure = nil, shutdown = nil }
   local lifespan = app.spec.lifespan
   -- In a task of the server's run, before it listens: the lifespan may

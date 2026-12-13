@@ -24,6 +24,12 @@ what [web apps](web.md) says about routes and templates.
   [`Html.SafeHtml`] so a handler cannot send an unescaped string.
 - The app is given the hub in `hubs`, which closes its streams when the
   server stops, so shutting down does not wait for streams that never end.
+- The app holds at most `max_streams` streams open (half the server's
+  connections by default), and one client at most `max_streams_per_client`
+  (a quarter of that). Past either, a stream answers 503 with
+  `Retry-After`, and the browser tries again. A client is its address, an
+  IPv6 one by its /64; behind a proxy, name it in `trusted_proxy` so each
+  visitor is counted apart.
 
 ## reconnection
 

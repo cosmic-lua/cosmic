@@ -614,6 +614,16 @@ local record Types
     --- 503 past it); half of the server's connection limit by default, so
     --- ordinary requests keep the other half.
     max_streams?: integer
+    --- The most event streams one client may hold open at once, so that
+    --- one cannot take every slot of `max_streams`: a quarter of
+    --- `max_streams` by default (at least 1); 0 refuses every counted
+    --- client. A client is its address (`req.client`, which honors
+    --- `trusted_proxy`), an IPv6 one by its /64. A request with no client
+    --- address (a socket file a `trusted_proxy` does not name) or from
+    --- the loopback is held only to `max_streams`: behind a proxy on this
+    --- machine that `trusted_proxy` does not name, every visitor is the
+    --- loopback.
+    max_streams_per_client?: integer
     --- Set by [`Dev.app`] for an app in development mode: [`Web.serve`]
     --- refuses (false and why) a listener beyond the loopback, a socket
     --- file (so Tailscale Serve too) and a `trusted_proxy`, since such an app shows a fault's stack and reloads
@@ -660,6 +670,11 @@ local record Types
     --- The most [`stream_count`] may reach: the app's `max_streams`, else
     --- half the connections [`Web.serve`] is given.
     mut stream_limit: integer
+    --- The open event streams of each client, by its key: see
+    --- [`AppSpec.max_streams_per_client`].
+    client_streams: mut {string: integer}
+    --- The most a client's count in `client_streams` may reach.
+    mut client_stream_limit: integer
     --- The unix socket [`Web.serve`] listens at for the daemon's Serve,
     --- from when it files the configuration (the daemon may pass a
     --- request on before it responds) while it serves
