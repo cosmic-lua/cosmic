@@ -30,6 +30,13 @@
 --- within one path segment, `**` across them. Every `keep` must match
 --- something, so an upstream rename fails here rather than in the build.
 ---
+--- A PIN whose `url` is a GitHub archive (`.../archive/refs/tags/<tag>.tar.gz`
+--- or `.../archive/<commit>.tar.gz`) is made with git rather than
+--- downloaded ([`Vendor.github_archive`]): the one ref fetched at depth 1,
+--- `git archive` under the PIN's `strip`, through `gzip -n`, which are the
+--- bytes GitHub serves, and reach GitHub where a proxy refuses its archive
+--- URLs but allows clones. The PIN's digests check them as a download's.
+---
 --- A PIN with a `file <name>` line vendors a single file that is not an
 --- archive at all (a `.pem`, say): its bytes become `<name>`, and every
 --- `keep` must match that name. Without a `file` line, an archive
@@ -46,6 +53,8 @@
 --- name it ([`Vendor.feed_pin`]): the state's timestamp, and the feed's
 --- URL asking for that timestamp.
 local Archive = require("cosmic.archive")
+local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -53,6 +62,7 @@ local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Log = require("cosmic.log")
+local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local String = require("cosmic.string")
 
@@ -84,6 +94,14 @@ local record Vendor
   record Digest
     algorithm: Hash.Algorithm
     hex: string
+  end
+
+  --- What a GitHub archive URL names ([`Vendor.github_archive`]).
+  record GitArchive
+    --- The repository, as git clones it: `https://github.com/<owner>/<repo>`.
+    remote: string
+    --- What to fetch: `refs/tags/<tag>`, or a commit's 40 hex digits.
+    ref: string
   end
 end
 
@@ -223,6 +241,124 @@ function Vendor.fetch(url: string, path: string, digests: {Vendor.Digest}): stri
     return nil, tostring(trouble)
   end
   return path, ""
+end
+
+--- The repository and ref a GitHub archive URL names
+--- (`https://github.com/<owner>/<repo>/archive/refs/tags/<tag>.tar.gz`, or
+--- `.../archive/<commit>.tar.gz` with the commit's 40 hex digits), or nil
+--- for any other URL. Its owner, repository and tag hold no `/`, `..` or
+--- character a ref may not.
+function Vendor.github_archive(url: string): Vendor.GitArchive?
+  local owner, repo, rest = url:match("^https://github%.com/([%w%-_%.]+)/([%w%-_%.]+)/archive/(.+)%.tar%.gz$")
+  if owner == nil or repo == nil or rest == nil or owner:find("..", 1, true) ~= nil or
+      repo:find("..", 1, true) ~= nil then
+    return nil
+  end
+  local remote = "https://github.com/" .. owner .. "/" .. repo
+  local tag = rest:match("^refs/tags/([%w%-_%.]+)$")
+  if tag ~= nil and tag:find("..", 1, true) == nil and tag:sub(1, 1) ~= "-" and tag:sub(1, 1) ~= "." then
+    return { remote = remote, ref = "refs/tags/" .. tag }
+  end
+  if rest:match("^%x+$") ~= nil and #rest == 40 then
+    return { remote = remote, ref = rest:lower() }
+  end
+  return nil
+end
+
+--- The commands that make GitHub's archive of `source`, each an argv, run
+--- in order: an empty repository at `scratch`, a fetch of the one ref at
+--- depth 1 (a commit too: GitHub serves one by its name), then the two
+--- forms GitHub's bytes take. GitHub serves some archives as `git archive
+--- --format=tar.gz` (git's own gzip: sha1dc's and mimalloc's PINs) and
+--- others as `git archive --format=tar` through `gzip -n` (yyjson's,
+--- html5lib's and aws-lc's), so both are made: `<scratch>.git.tar.gz`, and
+--- `<scratch>.tar` then `<scratch>.tar.gz` from GNU gzip (another gzip
+--- writes other bytes). `tar.umask` is fixed so that no git configuration
+--- changes the modes. Git reaches GitHub where its archive URLs are refused
+--- (a proxy that allows clones alone); the PIN's digests then check each
+--- form as they would a download, and the form that matches is kept.
+function Vendor.git_archive_commands(git: string, gzip: string, source: Vendor.GitArchive, prefix: string,
+                                     scratch: string): {{string}}
+  local archive = { git, "-C", scratch, "-c", "tar.umask=0002", "archive" }
+  local function with(...: string): {string}
+    local argv: mut {string} = {}
+    for _, word in ipairs(archive) do
+      argv[#argv + 1] = word
+    end
+    for _, word in ipairs({ ... }) do
+      argv[#argv + 1] = word
+    end
+    return argv
+  end
+  return {
+    { git, "init", "-q", scratch },
+    { git, "-C", scratch, "fetch", "-q", "--depth", "1", "--no-tags", source.remote, source.ref },
+    with("--format=tar.gz", "--prefix=" .. prefix, "-o", scratch .. ".git.tar.gz", "FETCH_HEAD"),
+    with("--format=tar", "--prefix=" .. prefix, "-o", scratch .. ".tar", "FETCH_HEAD"),
+    { gzip, "-n", "-f", scratch .. ".tar" },
+  }
+end
+
+--- The variables that point git at a repository other than the one named
+--- with `-C`: one set by a hook would have the fetch and archive work there.
+local GIT_PLACES <const>: {string} = { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE" }
+
+--- Makes GitHub's archive of `source` as [`Vendor.git_archive_commands`]
+--- says, in a scratch directory under `cache`, and moves to `path` the form
+--- whose bytes hold every one of `digests`. `path` and "", or nil and why:
+--- a command that did not start or that failed, with what it wrote to
+--- standard error, or no form that matches, with each form's sha256. No
+--- scratch file is left behind, and bytes that match nothing never reach
+--- `path`.
+local function git_archive(source: Vendor.GitArchive, prefix: string, cache: string, path: string,
+                           digests: {Vendor.Digest}): string?, string
+  local git, git_trouble = Proc.find("git")
+  if git == nil then return nil, "git: " .. tostring(git_trouble) end
+  local gzip, gzip_trouble = Proc.find("gzip")
+  if gzip == nil then return nil, "gzip: " .. tostring(gzip_trouble) end
+  local scratch = cache .. "/git-" .. Hash.hex_sha256(source.remote .. " " .. source.ref):sub(1, 16)
+  local forms = { scratch .. ".git.tar.gz", scratch .. ".tar.gz" }
+  local function clean()
+    local _, _ = Fs.remove_tree(scratch)
+    local _, _ = Fs.remove(scratch .. ".tar")
+    for _, form in ipairs(forms) do
+      local _, _ = Fs.remove(form)
+    end
+  end
+  clean()
+  local env: mut {string:string} = {}
+  for name, value in pairs(Env.all()) do
+    env[name] = value
+  end
+  for _, name in ipairs(GIT_PLACES) do
+    env[name] = nil
+  end
+  env["GIT_TERMINAL_PROMPT"] = "0"
+  for _, argv in ipairs(Vendor.git_archive_commands(git, gzip, source, prefix, scratch)) do
+    local result, trouble = Child.run(argv, { env = env, stdout = "capture", stderr = "capture",
+      timeout_ns = Child.FOREVER })
+    if result == nil or result.code ~= 0 then
+      clean()
+      if result == nil then return nil, table.concat(argv, " ") .. ": " .. tostring(trouble) end
+      return nil, ("%s %s: %s failed: %s"):format(source.remote, source.ref, table.concat(argv, " "),
+        String.trim(result.stderr or ""))
+    end
+  end
+  local seen: mut {string} = {}
+  for _, form in ipairs(forms) do
+    if Vendor.matches(form, digests) then
+      local moved, move_trouble = Fs.rename(form, path)
+      clean()
+      if not moved then return nil, tostring(move_trouble) end
+      return path, ""
+    end
+    seen[#seen + 1] = "sha256 " .. Hash.hex_sha256(Fs.read(form) or "")
+  end
+  clean()
+  return nil, ("git archive of %s %s matches no digest of the PIN in either of GitHub's forms (git's gzip: " ..
+    "%s; gzip -n: %s). GitHub's bytes may be neither, or the ref moved: do not take a digest from these " ..
+    "bytes into the PIN"):format(source.remote, source.ref, seen[1], seen[2])
 end
 
 --- A glob as an anchored Lua pattern.
@@ -572,7 +708,18 @@ local function fetch_and_rewrite(root: string, cache_dir: function(): (string, s
     return nil, cache_trouble
   end
   local base = pin.url:match("([^/]+)$") or name
-  local fetched, ftrouble = Vendor.fetch(pin.url, cache .. "/" .. base, digests)
+  local path = cache .. "/" .. base
+  local github = Vendor.github_archive(pin.url)
+  local fetched, ftrouble: string?, string
+  if github ~= nil and not Vendor.matches(path, digests) then
+    if pin.strip == "" then
+      return nil, tree .. "/PIN: a GitHub archive needs its strip, the archive's prefix"
+    end
+    local _, _ = Fs.remove(path)
+    fetched, ftrouble = git_archive(github, pin.strip, cache, path, digests)
+  else
+    fetched, ftrouble = Vendor.fetch(pin.url, path, digests)
+  end
   if fetched == nil then
     return nil, ftrouble
   end
