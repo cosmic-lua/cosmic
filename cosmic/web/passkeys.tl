@@ -415,14 +415,14 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   local function register_begin(req: Types.Request): Types.Response
     local user = opts.user(req)
     if user == nil then return Response.problem(401, "log in to add a passkey") end
-    local kept, why = store:list(user.handle)
-    if kept == nil then return failed(req, why) end
     if #user.handle == 0 or #user.handle > 64 then
       error("passkeys: the user function answered a handle that is not 1 to 64 bytes")
     end
     if user.handle == user.name or user.handle == user.display_name then
       error("passkeys: the user function answered the account's name as its handle")
     end
+    local kept, why = store:list(user.handle)
+    if kept == nil then return failed(req, why) end
     local challenge = begin(Session.of(req), REGISTERING, { user = Codec.base64url(user.handle) })
     return Response.json(Webauthn.creation_options({
       rp_id = rp_id, rp_name = opts.rp_name, user_id = user.handle, user_name = user.name,
