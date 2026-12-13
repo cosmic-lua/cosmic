@@ -21,7 +21,9 @@
 ---   (the store of its module's import closure,
 ---   [`build.closure_store`]'s `write`, or the whole projection for a
 ---   module that declares `store`), and its `bin` for one that declares
----   `tool`, each `o/...` as a module declares it; a worker held from
+---   `tool`, each `o/...` as a module declares it, but none that holds
+---   the projection (o whole, or a link to it) unless it declares `store`,
+---   which the plan refuses; a worker held from
 ---   running the program whose module does not declare `store` has its
 ---   closure's store at [`test_sandbox.held_store`] instead;
 --- - its scratch directory at [`test_sandbox.scratch`], beneath /tmp at
@@ -630,7 +632,25 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       give(path)
     end
   end
-  local function of_tree(relative: string, run?: boolean)
+  -- Why a plan cannot be made: the first refusal found, of a tree read (`of_tree`) or a host path (below).
+  local refused = effective.unresolved or ""
+  -- The build directory's files that hold every module of the tree by name, each by its name and where it
+  -- resolves, and which of them `path` (a host path a read would bind) is or holds: nil for none.
+  local whole_stores: mut {string} = {}
+  for _, path in ipairs({ store, layout.projection, layout.carried, layout.stores, layout.sealed }) do
+    whole_stores[#whole_stores + 1] = path
+    local real = confine.resolution(path)
+    if real ~= "" and real ~= path then whole_stores[#whole_stores + 1] = real end
+  end
+  local function whole_store(path: string): string?
+    for _, where in ipairs({ path, confine.resolution(path) }) do
+      for _, whole in ipairs(whole_stores) do
+        if where ~= "" and Fs.within(whole, where) then return whole end
+      end
+    end
+    return nil
+  end
+  local function of_tree(relative: string, run?: boolean, declared?: boolean)
     local plain = test_inputs.plain(relative)
     if plain == "." then
       give(root, test_sandbox.tree, run)
@@ -642,6 +662,18 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
         source, inside = output, test_sandbox.output
       elseif plain:sub(1, 2) == "o/" then
         source, inside = output .. plain:sub(2), test_sandbox.output .. plain:sub(2)
+      end
+      -- A declared read that holds every module by name -- the projection
+      -- (o whole, or a link that reaches it), the carried projection, the
+      -- closure stores or the sealed databases -- is refused to a worker whose
+      -- module does not declare `store`, whose key holds its closure alone.
+      if declared == true and refused == "" and not effective.store then
+        local held = whole_store(source)
+        if held ~= nil then
+          refused = string.format("Test.policy grant of %q: it holds %s, every module by name, which only a " ..
+              "module that declares `store` ({ path = \"o/cosmic.db\", letters = \"r\" }) reads; " ..
+              "grant the files of o it reads", relative, held)
+        end
       end
       give(source, inside, run)
     end
@@ -663,7 +695,7 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     declared_runs[relative] = true
   end
   for _, relative in ipairs(effective.reads) do
-    of_tree(relative, declared_runs[relative])
+    of_tree(relative, declared_runs[relative], true)
   end
   -- The tool is in the build directory's bin, `o/bin` as a module
   -- declares it, given as the directory it is in: where
@@ -693,7 +725,6 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- directory, which it gives at [`test_sandbox.scratch`], or /tree or
   -- that, over which a bind at its own name would go -- or above it, such
   -- as the host's temporary directory, above every test's scratch directory.
-  local refused = effective.unresolved or ""
   for _, path in ipairs(effective.host) do
     if path:sub(1, 1) == "/" then
       local plain = test_inputs.plain(path)
@@ -712,6 +743,11 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
           end
         end
       end
+      local held = if effective.store then nil else whole_store(plain) end
+      if refused == "" and held ~= nil then
+        refused = string.format("Test.policy grant of the host path %q: it holds %s, every module by name, " ..
+            "which only a module that declares `store` reads", path, held)
+      end
       -- A policy's sandbox has a /proc of its own, which is what a module
       -- that declares the host's /proc is given there too.
       if plain ~= "/proc" then give(trimmed(path), nil, true) end
@@ -723,6 +759,11 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   local above = if #(effective.parent or {}) > 0 then test_inputs.parent_directory(root) else "" end
   for _, relative in ipairs(effective.parent or {}) do
     local source = above .. "/" .. relative
+    local held = if effective.store then nil else whole_store(source) end
+    if refused == "" and held ~= nil then
+      refused = string.format("Test.policy grant of /parent/%s: it holds %s, every module by name, " ..
+          "which only a module that declares `store` reads", relative, held)
+    end
     -- One host path is bound at one place: a file the plan gives already
     -- (the tree's own, or a `reads` or `host` entry) is not given again.
     if seen[source] == true and refused == "" then

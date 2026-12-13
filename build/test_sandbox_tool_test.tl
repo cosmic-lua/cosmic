@@ -248,6 +248,44 @@ local function run(root: string, output: string, env: {string:string}): string, 
   return ran.text, ran.ok
 end
 
+--- A worker whose module does not declare `store` is refused a declared
+--- read that holds every module by name -- the projection (o whole, or a
+--- link that reaches it, or a checked run's own), the closure stores, a
+--- host path or link to one -- and given a file of o beside them; one that
+--- declares `store` may read o whole.
+local function test_a_read_of_o_that_holds_the_projection_is_refused_without_store(tmp: string)
+  local root, scratch = tmp .. "/root", scratch_in(tmp)
+  local build = support.build_dir(root)
+  assert(Fs.mkdirs(build .. "/fixtures"))
+  assert(Fs.write(build .. "/cosmic.db", "x"))
+  assert(Fs.write(build .. "/fixtures/data", "d"))
+  assert(Fs.symlink(build, root .. "/shortcut"))
+  local inputs = TestInputsFixture.effective({})
+  assert(Fs.mkdirs(build .. "/stores"))
+  assert(Fs.symlink("..", build .. "/fixtures/up"))
+  for _, read in ipairs({ "o", "o/", "o/cosmic.db", "o/stores", "o/fixtures/up", "shortcut" }) do
+    local whole = test_sandbox.plan(root, scratch, { ...inputs, reads = { read } }, {})
+    assert(whole.trouble:find("every module by name", 1, true) ~= nil and
+        whole.trouble:find("`store`", 1, true) ~= nil, read .. ": " .. whole.trouble)
+  end
+  -- A checked run's projection is its own, beside the plain one, which it is refused too.
+  local checked = test_sandbox.plan(root, scratch, { ...inputs, reads = { "o/cosmic.db" } }, {}, nil,
+    build .. "/cosmic.checked.db")
+  assert(checked.trouble:find("every module by name", 1, true) ~= nil, checked.trouble)
+  -- A host path that is the projection, by its name or a link to it.
+  assert(Fs.symlink(build .. "/cosmic.db", tmp .. "/projection-link"))
+  for _, host in ipairs({ build .. "/cosmic.db", tmp .. "/projection-link" }) do
+    local named = test_sandbox.plan(root, scratch, { ...inputs, host = { host } }, {})
+    assert(named.trouble:find("every module by name", 1, true) ~= nil, host .. ": " .. named.trouble)
+  end
+  local file = test_sandbox.plan(root, scratch, { ...inputs, reads = { "o/fixtures/data" } }, {})
+  assert(file.trouble == "", file.trouble)
+  assert((assert(file.sandbox.unveil).at or {})[build .. "/fixtures/data"] == test_sandbox.output .. "/fixtures/data")
+  local stored = test_sandbox.plan(root, scratch, { ...inputs, reads = { "o" }, store = true }, {})
+  assert(stored.trouble == "", stored.trouble)
+  assert((assert(stored.sandbox.unveil).at or {})[build] == test_sandbox.output)
+end
+
 --- End to end: a `host` path that is the tree's fails each of its tests
 --- before it starts, naming it, sandboxed or not.
 local function test_a_host_path_that_is_the_trees_is_refused_in_either_mode(tmp: string)
