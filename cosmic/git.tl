@@ -1255,10 +1255,61 @@ local function pread_all(fd: integer, count: integer, offset: integer, path: str
     local data, _, errno = sys.pread(fd, count - got, offset + got)
     if data == nil then return nil, Failure.system(errno, path) end
     if #data == 0 then return refuse("file ends early", path) end
+    -- One read of all of it is that string, not a copy.
+    if got == 0 and #data == count then return data end
     parts[#parts + 1] = data
     got = got + #data
   end
   return table.concat(parts)
+end
+
+--- Bytes read by position, as `string.sub` and `string.byte` read
+--- them: a string, or a file read a window at a time, so a pack in a
+--- file is never held whole. A read of the file that fails reads as no
+--- bytes, and `failed` gives the first such failure, so the caller
+--- checks it once.
+local record Bytes
+  size: integer
+  sub: function(integer, integer): string
+  failed: function(): Failure?
+end
+
+local function bytes_of_string(s: string): Bytes
+  return {
+    size = #s,
+    sub = function(i: integer, j: integer): string return s:sub(i, j) end,
+    failed = function(): Failure? return nil end,
+  }
+end
+
+--- The most bytes a file's [`Bytes`] holds at once, but for one read
+--- longer than it.
+local BYTES_WINDOW <const> = 1 << 20
+
+--- The first `size` bytes of the file `fd`, which stays open while they
+--- are read; `what` names it in a failure.
+local function bytes_of_file(fd: integer, size: integer, what: string): Bytes
+  local window = ""
+  local start = 1
+  local failure: Failure? = nil
+  local function sub(i: integer, j: integer): string
+    if j > size then j = size end
+    if i < 1 then i = 1 end
+    if j < i then return "" end
+    if i >= start and j < start + #window then return window:sub(i - start + 1, j - start + 1) end
+    local n = j - i + 1
+    local want = math.max(n, math.min(BYTES_WINDOW, size - i + 1))
+    local got, trouble = pread_all(fd, want, i - 1, what)
+    if got == nil then
+      if failure == nil then failure = trouble end
+      return ""
+    end
+    window, start = got, i
+    -- A read of just the bytes asked for is that read, not a copy.
+    if #got == n then return got end
+    return window:sub(1, n)
+  end
+  return { size = size, sub = sub, failed = function(): Failure? return failure end }
 end
 
 ------------------------------------------------------------------
@@ -1799,8 +1850,13 @@ end
 --- What a remote answered one request.
 local record RemoteReply
   status: integer
+  --- The reply, or "" where it was staged in `file`.
   body: string
   headers: {string:string}
+  --- Where a staged reply was asked for: the unnamed file that holds
+  --- it, `size` bytes, which the caller closes.
+  file?: integer
+  size: integer
 end
 
 --- The fields `push`, [`remote_refs`] and `fetch` take alike.
@@ -1865,10 +1921,10 @@ end
 --- `most` bytes: a POST of `body` with `content_type` where given, else
 --- a GET. What it wrote goes to `r.sent`. A redirect is refused, not
 --- followed: a POST it turned into a GET would not push. With `stage`, a
---- directory, the reply goes to an unnamed file there as it comes and is
---- read back as one string: the chunks are not held while it comes, nor
---- joined after, so it is held once, not twice. The file is made before
---- the request, so a store it cannot be made in sends nothing.
+--- directory, the reply goes to an unnamed file there as it comes, and
+--- that file is the reply's `file`: the reply is never held whole. The
+--- file is made before the request, so a store it cannot be made in
+--- sends nothing.
 local function remote_exchange(r: Remote, path: string, most: integer, body?: string, content_type?: string, accept?: string,
                                stage?: string): (RemoteReply) | (nil, Failure)
   local Http = require("cosmic.http")
@@ -1922,14 +1978,6 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
       parts[#parts + 1] = chunk
     end
   end
-  local fd = staged
-  if fd ~= nil then
-    -- One read of a regular file is one string of its size, no copy.
-    local whole, _, errno = sys.pread(fd, got, 0)
-    if whole == nil then return nil, Failure.system(errno, "a fetch's reply") end
-    if #whole ~= got then return nil, Failure.new("git: a fetch's reply read back short") end
-    parts = { whole }
-  end
   local record_to = r.sent
   if record_to ~= nil then
     local wrote = response:sent()
@@ -1942,7 +1990,10 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
   end
   -- One part is that part, not a copy of it.
   local whole_body = if #parts == 1 then parts[1]! else table.concat(parts) end
-  return { status = response.status, body = whole_body, headers = response.headers }
+  -- The staged file is the caller's to close from here.
+  local file = staged
+  staged = nil
+  return { status = response.status, body = whole_body, headers = response.headers, file = file, size = got }
 end
 
 --- The remote's refs for `service` (git-receive-pack or git-upload-pack),
@@ -2005,7 +2056,7 @@ local KEEP_INFLATED <const> = 1 << 26
 --- to `out`, or dropped where `out` is nil, so a caller that only needs
 --- the stream's end holds none of it. Positions in messages count from
 --- `first`, the pack's byte 0.
-local function inflate_at(data: string, at: integer, size: integer, limit: integer, first: integer,
+local function inflate_at(data: Bytes, at: integer, size: integer, limit: integer, first: integer,
                           out: mut {string}?): (integer) | (nil, Failure)
   local decoder, dtrouble = Compress.decoder("zlib")
   if decoder == nil then return nil, dtrouble end
@@ -2019,7 +2070,7 @@ local function inflate_at(data: string, at: integer, size: integer, limit: integ
   while not d:done() do
     if fed > limit then return refuse("a pack entry is truncated, " .. where) end
     local stop = math.min(fed + chunk - 1, limit)
-    local piece, trouble = d:update(data:sub(fed, stop))
+    local piece, trouble = d:update(data.sub(fed, stop))
     if piece == nil then
       return nil, Failure.within(trouble, "git: the pack entry " .. where)
     end
@@ -4136,29 +4187,43 @@ local class Repository is Git.Repo
   --- KEEP_INFLATED of entries kept from the first pass, and one chain's
   --- bases: an entry past that is inflated again when it is resolved.
   function keep_pack(self, bytes: string, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+    return self:keep_pack_bytes(bytes_of_string(bytes), first, limits)
+  end
+
+  --- What [`keep_pack`] does with the pack in `pack` from byte `first`
+  --- on, read a window at a time where `pack` is a file: what it holds
+  --- of the pack is a window, not the whole.
+  function keep_pack_bytes(self, pack: Bytes, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits)
+    local failed = pack.failed()
+    if failed ~= nil then return nil, failed end
+    if kept == nil then return nil, trouble end
+    return kept
+  end
+
+  function keep_pack_from(self, pack: Bytes, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
     local max_resolved = math.min(MAX_RESOLVED, given.resolved or MAX_RESOLVED)
     local max_live = math.min(MAX_LIVE, given.live or MAX_LIVE)
     local max_kept = math.min(KEEP_INFLATED, given.kept or KEEP_INFLATED)
-    local pack = bytes
-    if #pack - first + 1 < 32 or pack:sub(first, first + 3) ~= "PACK" then
+    if pack.size - first + 1 < 32 or pack.sub(first, first + 3) ~= "PACK" then
       return refuse("not a pack")
     end
-    local version, count = string.unpack(">I4I4", pack, first + 4)
+    local version, count = string.unpack(">I4I4", pack.sub(first + 4, first + 11))
     if version ~= 2 and version ~= 3 then return refuse("pack version " .. tostring(version)) end
     -- `limit` is the index of the last byte before the checksum; an
     -- entry's offset counts from `first`, the pack's byte 0.
-    local limit = #pack - 20
-    local checksum = pack:sub(-20)
+    local limit = pack.size - 20
+    local checksum = pack.sub(pack.size - 19, pack.size)
     -- Hashed and written a MiB at a time: a copy of the pack would
     -- double what it holds.
     local function pieces(each: function(string): (true) | (nil, Failure), through: integer): (true) | (nil, Failure)
       local from = first
       while from <= through do
         local stop = math.min(from + (1 << 20) - 1, through)
-        local ok, trouble = each(pack:sub(from, stop))
+        local ok, trouble = each(pack.sub(from, stop))
         if not ok then return nil, trouble end
         from = stop + 1
       end
@@ -4192,13 +4257,13 @@ local class Repository is Git.Repo
     for _ = 1, count do
       if at > limit then return refuse("the pack holds fewer entries than its header says") end
       local start = at
-      local c = pack:byte(at)!
+      local c = pack.sub(at, at):byte() or 0
       local code = (c >> 4) & 7
       local size = c & 0x0F
       local shift = 4
       at = at + 1
       while c & 0x80 ~= 0 do
-        c = pack:byte(at) or 0
+        c = pack.sub(at, at):byte() or 0
         at = at + 1
         size = size | ((c & 0x7F) << shift)
         shift = shift + 7
@@ -4209,12 +4274,14 @@ local class Repository is Git.Repo
       local base_oid: string? = nil
       if code == 6 then
         local spread = 0
-        while (pack:byte(at + spread) or 0) & 0x80 ~= 0 do
+        while (pack.sub(at + spread, at + spread):byte() or 0) & 0x80 ~= 0 do
           spread = spread + 1
           if spread >= 9 then return refuse("delta base outside the pack") end
         end
         local back: integer
-        back, at = offset_varint(pack, at)
+        local next_at: integer
+        back, next_at = offset_varint(pack.sub(at, at + 9), 1)
+        at = at + next_at - 1
         if back <= 0 or back > start - first then return refuse("delta base outside the pack") end
         base_offset = start - first - back
         if by_offset[base_offset] == nil then
@@ -4224,7 +4291,7 @@ local class Repository is Git.Repo
         if at + 19 > limit then
           return refuse("a pack entry is truncated, at byte " .. tostring(start - first))
         end
-        base_oid = Codec.hex(pack:sub(at, at + 19))
+        base_oid = Codec.hex(pack.sub(at, at + 19))
         at = at + 20
       elseif KINDS[code] == nil then
         return refuse("pack entry of unknown type " .. tostring(code))
@@ -4409,7 +4476,7 @@ local class Repository is Git.Repo
     end
     local objects: mut {PackIndex.Object} = {}
     for _, e in ipairs(entries) do
-      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = sums.crc32(pack:sub(first + e.offset, first + e.stop - 1)) }
+      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = sums.crc32(pack.sub(first + e.offset, first + e.stop - 1)) }
     end
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = Fs.mkdirs(dir)
@@ -4421,7 +4488,7 @@ local class Repository is Git.Repo
       if file == nil then return nil, ftrouble end
       local wrote, wtrouble = pieces(function(piece: string): (true) | (nil, Failure)
         return file:write(piece)
-      end, #pack)
+      end, pack.size)
       if not wrote then
         file:abort()
         return nil, wtrouble
@@ -4736,6 +4803,12 @@ local class Repository is Git.Repo
       local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
         "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", self.object_dirs[1]! .. "/pack")
       if sent == nil then return nil, strouble end
+      local reply_file = sent.file
+      local _ <close> = Defer.new(function()
+        local fd = reply_file
+        reply_file = nil
+        if fd ~= nil then local _, _ = sys.close(fd) end
+      end)
       if sent.status ~= 200 then
         return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
       end
@@ -4746,18 +4819,24 @@ local class Repository is Git.Repo
         cut_now[oid] = true
       end
       local unshallowed: mut {string} = {}
-      local body = sent.body
+      -- Read from the staged file a window at a time: the pack is kept
+      -- from it with no copy of it held.
+      local body = bytes_of_string(sent.body)
+      local staged_fd = sent.file
+      if staged_fd ~= nil then body = bytes_of_file(staged_fd, sent.size, "a fetch's reply") end
       local at = 1
-      while body:sub(at, at + 3) ~= "PACK" do
-        local digits = body:sub(at, at + 3)
+      while body.sub(at, at + 3) ~= "PACK" do
+        local failed = body.failed()
+        if failed ~= nil then return nil, failed end
+        local digits = body.sub(at, at + 3)
         local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
-        if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > #body then
+        if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > body.size then
           return refuse(url .. " sent no pack")
         end
         if n == 0 then
           at = at + 4
         else
-          local line = body:sub(at + 4, at + n - 1)
+          local line = body.sub(at + 4, at + n - 1)
           if line:find("^ERR ") ~= nil then
             return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
           end
@@ -4785,7 +4864,7 @@ local class Repository is Git.Repo
       -- The pack is checked against the cut it makes: a cut commit's
       -- parents may be missing. A pack kept here and refused after is
       -- taken out again, so no commit stays without its parents uncut.
-      local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body:sub(-20))
+      local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body.sub(body.size - 19, body.size))
       local pack_was, _ = sys.lstat(pack_name .. ".idx")
       local function unkept(_: nil, trouble: Failure): (nil, Failure)
         self.shallow = nil
@@ -4797,7 +4876,7 @@ local class Repository is Git.Repo
         return nil, trouble
       end
       self.shallow = cut_now
-      local indexed, itrouble = self:keep_pack(body, at, opts.limits)
+      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits)
       if indexed == nil then
         self.shallow = nil
         return nil, itrouble

@@ -277,6 +277,34 @@ local function test_fetch_stages_a_large_reply_and_closes_it(tmp: string)
   assert(open_replies() == 0, "the refused fetch left its staged reply open")
 end
 
+--- A pack read from the staged reply a window (1 MiB) at a time: entries
+--- that straddle a window's edge, and one longer than a window, each
+--- read back as it was sent.
+local function test_fetch_keeps_a_pack_across_staged_windows(tmp: string)
+  local texts: mut {string} = {}
+  local entries: mut {string} = {}
+  for _, size in ipairs({ 700 << 10, 700 << 10, 1300 << 10, 700 << 10 }) do
+    -- Random bytes, which deflate does not shrink, a MiB at most a draw.
+    local text = assert(Rand.entropy(math.min(size, 1 << 20))) .. assert(Rand.entropy(math.max(size - (1 << 20), 1)))
+    texts[#texts + 1] = text
+    entries[#entries + 1] = entry_header(3, #text) .. assert(Compress.encode("zlib", text))
+  end
+  local pack = seal(entries, #entries)
+  local tip = blob_oid(texts[1]!)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), packed(pack) },
+  })
+  assert(got ~= nil and got.objects == #texts, tostring(why))
+  for _, text in ipairs(texts) do
+    assert(assert(repo:read(blob_oid(text))).data == text)
+  end
+  assert(open_replies() == 0, "the fetch left its staged reply open")
+end
+
 --- A fetch into an empty store wants the ref's commit, keeps the pack the
 --- remote sent and moves the tracking ref; a second fetch, with nothing
 --- new, makes one request alone.
