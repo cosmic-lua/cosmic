@@ -78,12 +78,39 @@ local function test_a_step_that_names_no_commit_fails()
   assert(#fake.calls == 0)
 end
 
---- An entry's base is asked for its queue run only where it is on main:
---- one ahead in the queue may never merge, so its rows are not taken.
-local function test_an_entrys_base_is_taken_only_on_main()
+local HEAD <const> = "1111111111111111111111111111111111111111"
+local ENTRY_AHEAD <const> = "2222222222222222222222222222222222222222"
+
+local function base_env(): mut {string:string}
+  local e = env()
+  e["HEAD"] = HEAD
+  return e
+end
+
+--- A clean ended run's answers, for any run: its ref holds no cache, and
+--- its ref job and its gate's step that refuses the ref's caches passed.
+local function ended(path: string): string?
+  if path:match("^repos/o/r/actions/caches%?ref=refs/heads/gh%-readonly%-queue/") then
+    return '{"total_count":0}'
+  end
+  if path:match("^repos/o/r/actions/runs/%d+/jobs%?per_page=100$") then
+    return '{"total_count":2,"jobs":[{"name":"' .. QueueVerdicts.REF_JOB .. '","conclusion":"success"},' ..
+      '{"name":"' .. QueueVerdicts.GATE_JOB .. '","conclusion":"success","steps":[{"name":"' ..
+      QueueVerdicts.RECHECK_STEP .. '","conclusion":"success"}]}]}'
+  end
+  return nil
+end
+
+local function runs_of(sha: string): string
+  return "repos/o/r/actions/workflows/ci.yml/runs?event=merge_group&head_sha=" .. sha .. "&per_page=20"
+end
+
+--- An entry takes its base's run's rows where the base is the entry's
+--- commit or behind it, and never where GitHub says otherwise or nothing.
+local function test_an_entrys_base_is_taken_only_under_the_entry()
   for _, status in ipairs({ "identical", "ahead", "diverged", "behind", "failing" }) do
     local fake = GithubFake.new(function(path: string, _nth: integer): string?
-      if path == "repos/o/r/compare/" .. SHA .. "...main" then
+      if path == "repos/o/r/compare/" .. SHA .. "..." .. HEAD then
         if status == "failing" then return nil end
         return '{"status":"' .. status .. '"}'
       end
@@ -91,32 +118,101 @@ local function test_an_entrys_base_is_taken_only_on_main()
       if path == artifacts_of(9) then
         return '{"artifacts":[{"id":4,"name":"' .. ARTIFACT .. '","expired":false}]}'
       end
-      return nil
+      return ended(path)
     end)
-    assert(QueueVerdicts.find_base(env(), fake.host) == 0, status)
+    assert(QueueVerdicts.find_base(base_env(), fake.host) == 0, status)
     if status == "identical" or status == "ahead" then
       assert(GithubFake.text(fake.outputs) == "run=9\nartifact=4\n", status .. ": " .. GithubFake.text(fake.outputs))
     else
-      assert(#fake.outputs == 0 and GithubFake.count(fake, RUNS) == 0, status .. ": " .. table.concat(fake.calls, "\n"))
-      assert(GithubFake.text(fake.summaries):find("is not on main", 1, true), status)
+      assert(#fake.outputs == 0, status .. ": " .. table.concat(fake.calls, "\n"))
+      assert(GithubFake.text(fake.summaries):find("so run 9's rows are not taken", 1, true), status)
     end
   end
-  -- On main, but no run left the artifact: nothing is written, and it says so.
-  local none = GithubFake.new(function(path: string, _nth: integer): string?
-    if path == "repos/o/r/compare/" .. SHA .. "...main" then return '{"status":"ahead"}' end
-    if path == RUNS then return '{"workflow_runs":[' .. run(9, SHA) .. ']}' end
-    if path == artifacts_of(9) then return '{"artifacts":[]}' end
-    return nil
-  end)
-  assert(QueueVerdicts.find_base(env(), none.host) == 0 and #none.outputs == 0)
-  assert(GithubFake.text(none.summaries):find("no verdicts from the entry's base: run 9 holds no", 1, true),
-    GithubFake.text(none.summaries))
-  for _, field in ipairs({ "SHA", "ARTIFACT", "GITHUB_REPOSITORY" }) do
-    local bad = env()
+  for _, field in ipairs({ "SHA", "HEAD", "ARTIFACT", "GITHUB_REPOSITORY" }) do
+    local bad = base_env()
     bad[field] = "not one/of/them"
     local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
     assert(QueueVerdicts.find_base(bad, fake.host) == 2 and #fake.calls == 0, field)
   end
+end
+
+--- Where the base's run left no rows yet (it is ahead in the queue and
+--- still running), the entry looks back along the queue, by the commit
+--- each run's queue branch was built on, and takes the first rows it
+--- finds, BASE_HOPS commits back at most.
+local function test_an_entry_looks_back_along_the_queue()
+  local fake = GithubFake.new(function(path: string, _nth: integer): string?
+    if path == RUNS then
+      return '{"workflow_runs":[' .. run(9, SHA, "gh-readonly-queue/main/pr-2-" .. ENTRY_AHEAD) .. ']}'
+    end
+    if path == artifacts_of(9) then return '{"artifacts":[]}' end
+    if path == runs_of(ENTRY_AHEAD) then
+      return '{"workflow_runs":[' .. run(8, ENTRY_AHEAD, "gh-readonly-queue/main/pr-1-" .. OTHER) .. ']}'
+    end
+    if path == artifacts_of(8) then
+      return '{"artifacts":[{"id":5,"name":"' .. ARTIFACT .. '","expired":false}]}'
+    end
+    if path == "repos/o/r/compare/" .. ENTRY_AHEAD .. "..." .. HEAD then
+      return '{"status":"ahead"}'
+    end
+    return ended(path)
+  end)
+  assert(QueueVerdicts.find_base(base_env(), fake.host) == 0)
+  assert(GithubFake.text(fake.outputs) == "run=8\nartifact=5\n", GithubFake.text(fake.outputs))
+  assert(GithubFake.text(fake.printed):find("1 back from the entry's base", 1, true), GithubFake.text(fake.printed))
+  -- A run whose ref holds a cache, or whose gate has not ended, is passed
+  -- over, and the walk goes on back to one that is clean.
+  for _, case in ipairs({ "cached", "running", "ref job failed", "run again" }) do
+    local skipped = GithubFake.new(function(path: string, _nth: integer): string?
+      if path == RUNS then
+        local attempt = if case == "run again" then 2 else 1 end
+        return '{"workflow_runs":[' .. run(9, SHA, "gh-readonly-queue/main/pr-2-" .. ENTRY_AHEAD, nil, attempt) .. ']}'
+      end
+      if path == runs_of(ENTRY_AHEAD) then
+        return '{"workflow_runs":[' .. run(8, ENTRY_AHEAD, "gh-readonly-queue/main/pr-1-" .. OTHER) .. ']}'
+      end
+      if path == artifacts_of(9) or path == artifacts_of(8) then
+        return '{"artifacts":[{"id":5,"name":"' .. ARTIFACT .. '","expired":false}]}'
+      end
+      if path:find("compare/", 1, true) then return '{"status":"ahead"}' end
+      if case == "cached" and path:find("caches?ref=refs/heads/gh-readonly-queue/main/pr-2-", 1, true) ~= nil then
+        return '{"total_count":1}'
+      end
+      if case == "running" and path == "repos/o/r/actions/runs/9/jobs?per_page=100" then
+        return '{"total_count":1,"jobs":[{"name":"' .. QueueVerdicts.REF_JOB .. '","conclusion":"success"}]}'
+      end
+      if case == "ref job failed" and path == "repos/o/r/actions/runs/9/jobs?per_page=100" then
+        return (assert(ended(path)):gsub('"conclusion":"success"', '"conclusion":"failure"', 1))
+      end
+      return ended(path)
+    end)
+    assert(QueueVerdicts.find_base(base_env(), skipped.host) == 0, case)
+    assert(GithubFake.text(skipped.outputs) == "run=8\nartifact=5\n", case .. ": " .. GithubFake.text(skipped.outputs))
+    assert(case ~= "run again" or GithubFake.count(skipped, "runs/9/") == 0, table.concat(skipped.calls, "\n"))
+  end
+  -- A chain with no rows anywhere stops after BASE_HOPS lookups, saying why.
+  local listed = 0
+  local endless = GithubFake.new(function(path: string, _nth: integer): string?
+    local sha = path:match("head_sha=(%x+)&")
+    if sha ~= nil then
+      listed = listed + 1
+      local before = string.format("%040x", listed)
+      return '{"workflow_runs":[' .. run(listed, sha, "gh-readonly-queue/main/pr-1-" .. before) .. ']}'
+    end
+    if path:find("/artifacts", 1, true) then return '{"artifacts":[]}' end
+    return nil
+  end)
+  assert(QueueVerdicts.find_base(base_env(), endless.host) == 0 and #endless.outputs == 0)
+  assert(GithubFake.count(endless, "head_sha=") == 5, table.concat(endless.calls, "\n"))
+  assert(GithubFake.text(endless.summaries):find("no verdicts from the entry's base", 1, true))
+  -- No run of the base at all: nothing is written, and it says so.
+  local none = GithubFake.new(function(path: string, _nth: integer): string?
+    if path == RUNS then return '{"workflow_runs":[]}' end
+    return nil
+  end)
+  assert(QueueVerdicts.find_base(base_env(), none.host) == 0 and #none.outputs == 0)
+  assert(GithubFake.text(none.summaries):find("no merge-queue run of this repository tested " .. SHA, 1, true),
+    GithubFake.text(none.summaries))
 end
 
 --- A cache with the table build/shared_verdicts.tl keeps, its rows by key
