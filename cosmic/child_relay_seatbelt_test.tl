@@ -446,7 +446,9 @@ end
 
 --- The start holds the relay's port on 127.0.0.1 and on ::1, both of which
 --- the program's `localhost:PORT` rule reaches, and hands both sockets to
---- the relay: no other process can listen at either while it runs.
+--- the relay: no other process can listen at either while it runs, nor once
+--- it has died, until the program is waited for, since the start keeps its
+--- own hold of them till then.
 local function test_no_other_process_can_listen_at_the_relays_port(tmp: string)
   SeatbeltFixture.macos_only()
   Poll.run(function()
@@ -456,8 +458,16 @@ local function test_no_other_process_can_listen_at_the_relays_port(tmp: string)
       local why = taken(host, port)
       assert(why:find("in use", 1, true), host .. ", the relay running: " .. why)
     end
-    assert(handle:stop())
-    local _, _ = handle:wait(Clock.seconds(20))
+    local relay = assert(handle._relay, "the start runs a relay")
+    assert(sys.kill(relay.pid, sys.SIGKILL))
+    local died = assert(relay:wait(Clock.seconds(20)))
+    assert(died.signal == sys.SIGKILL, "the relay was killed")
+    for _, host in ipairs({ "127.0.0.1", "::1" }) do
+      local why = taken(host, port)
+      assert(why:find("in use", 1, true), host .. ", the relay dead: " .. why)
+    end
+    local after = assert(handle:wait(Clock.seconds(20)))
+    assert(after.signal == sys.SIGKILL, "the program ends at the wait: " .. tostring(after.signal))
   end)
 end
 
