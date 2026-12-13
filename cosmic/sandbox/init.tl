@@ -1302,7 +1302,7 @@ function Sandbox.on_macos(): boolean
   return rules.on_macos()
 end
 
---- Whether a kernel, by its release as /proc/sys/kernel/osrelease names
+--- Whether a kernel, by its release as `uname` (and /proc/sys/kernel/osrelease) names
 --- it, counts the processes of a user namespace apart from the user's in
 --- the namespace it was made in, which `limits.processes` needs: Linux
 --- 5.17, where the per-namespace counts were fixed. A stable kernel that

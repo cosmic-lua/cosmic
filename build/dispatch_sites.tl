@@ -174,7 +174,7 @@ local sites: {string:dispatch_sites.Site} = {
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
   ["core/syscalls.c"] = { lines = "57d2de372eb72c24", reads = {} },
-  ["core/syscalls.h"] = { lines = "18d56425eeff7af7", reads = {} },
+  ["core/syscalls.h"] = { lines = "bf998e448530b50b", reads = {} },
   ["core/cpu_features_test.tl"] = { lines = "17a552f0f9cb7cb8", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
   -- forms) and AVX encodings, by cpuid leaf 7, where cpuid leaf 1's

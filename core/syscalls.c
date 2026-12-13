@@ -44,6 +44,7 @@
 #include <sys/mount.h>
 #include <stddef.h>
 #include <sys/auxv.h>
+#include <sys/sysinfo.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -1151,6 +1152,16 @@ COSMIC_SYSCALL(memory_available, 0) {
   available = available > speculative ? available - speculative : 0;
   lua_pushinteger(L, (lua_Integer)(available * (uint64_t)page));
   return 1;
+#elif defined(__linux__)
+  struct sysinfo info;
+  if (sysinfo(&info) != 0) return cosmic_fail(L, errno);
+  uint64_t unit = info.mem_unit == 0 ? 1 : (uint64_t)info.mem_unit;
+  uint64_t available = 0;
+  if (__builtin_add_overflow((uint64_t)info.freeram, (uint64_t)info.bufferram, &available) ||
+      __builtin_mul_overflow(available, unit, &available) || available > (uint64_t)LUA_MAXINTEGER)
+    available = (uint64_t)LUA_MAXINTEGER;
+  lua_pushinteger(L, (lua_Integer)available);
+  return 1;
 #else
   return cosmic_fail(L, ENOSYS);
 #endif
@@ -1380,11 +1391,13 @@ COSMIC_SYSCALL(uname, 0) {
   if (uname(&info) != 0) {
     return cosmic_fail(L, errno);
   }
-  lua_createtable(L, 0, 3);
+  lua_createtable(L, 0, 4);
   lua_pushstring(L, info.sysname);
   lua_setfield(L, -2, "sysname");
   lua_pushstring(L, info.release);
   lua_setfield(L, -2, "release");
+  lua_pushstring(L, info.version);
+  lua_setfield(L, -2, "version");
   lua_pushstring(L, info.machine);
   lua_setfield(L, -2, "machine");
   return 1;

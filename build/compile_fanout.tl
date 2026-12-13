@@ -72,22 +72,26 @@ local function asked(): integer
 end
 
 --- The most copies where the host does not say what memory it has
---- available (a sandbox whose /proc has no meminfo): four of a build's
---- largest, 1.5 GB each, are 6 GB, which a host with 8 GB has.
+--- available (neither /proc/meminfo nor the kernel answers): four of a
+--- build's largest, 1.5 GB each, are 6 GB, which a host with 8 GB has.
 local unmeasured <const> = 4
 
 --- The memory the host says is available, in bytes, nil where it does not
---- say: /proc/meminfo's MemAvailable on Linux, what [`sys.memory_available`]
---- returns on macOS, and what [`fanout.meminfo`] says in place of either.
+--- say: /proc/meminfo's MemAvailable on Linux, the kernel's estimate, or,
+--- where the file is not there (a sandbox's own /proc), what
+--- [`sys.memory_available`] returns, as it does on macOS; and what
+--- [`fanout.meminfo`] says in place of either.
 local function host_available(): integer?
   local text = fanout.meminfo
   if text == nil then
-    local bytes, _ = sys.memory_available()
-    if bytes ~= nil then return bytes end
     local read, _ = Fs.read("/proc/meminfo")
     text = read
+    if text == nil then
+      local bytes, _ = sys.memory_available()
+      return bytes
+    end
   end
-  local kilobytes = math.tointeger(tonumber(("\n" .. (text or "")):match("\nMemAvailable:%s*(%d+) kB")))
+  local kilobytes = math.tointeger(tonumber(("\n" .. text):match("\nMemAvailable:%s*(%d+) kB")))
   if kilobytes == nil then return nil end
   return kilobytes * 1024
 end

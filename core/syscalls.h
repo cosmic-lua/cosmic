@@ -737,7 +737,7 @@ COSMIC_SYSCALL(fd_flags, 1);
 COSMIC_SYSCALL(cpu_count, 0);
 
 /*
- * --- How many bytes of memory macOS could give a process now without compressing or swapping another's: the pages its kernel counts free, those that hold files' contents, and those their owners marked purgeable, less the ones read ahead from files, which it counts free already (`host_statistics64`). An estimate: the kernel gives up a file's page in use less readily than the count supposes. EIO where the kernel call fails. ENOSYS elsewhere: Linux gives its own estimate in /proc/meminfo's MemAvailable, for whoever reads the file.
+ * --- How many bytes of memory macOS could give a process now without compressing or swapping another's: the pages its kernel counts free, those that hold files' contents, and those their owners marked purgeable, less the ones read ahead from files, which it counts free already (`host_statistics64`). An estimate: the kernel gives up a file's page in use less readily than the count supposes. EIO where the kernel call fails. On Linux the free pages and those of block buffers (`sysinfo`): no page cache, so less than /proc/meminfo's MemAvailable, the kernel's own estimate, which a caller that can read the file prefers; a sandbox's own /proc has none. ENOSYS elsewhere.
  * ---@return integer|nil bytes the memory available, or nil on failure
  * ---@return string error what went wrong, when bytes is nil
  * ---@return integer errno the error number, when bytes is nil
@@ -774,12 +774,13 @@ COSMIC_SYSCALL(cpu_features, 0);
  * ---@class Uname
  * ---@field sysname string the kernel name: "Linux", "Darwin"
  * ---@field machine string the machine: "x86_64", "aarch64", "arm64"
- * ---@field release string the kernel's release, as /proc/sys/kernel/osrelease reads: "6.18.44-fc-v64"
+ * ---@field release string the kernel's release, as /proc/sys/kernel/osrelease reads less its newline: "6.18.44-fc-v64"
+ * ---@field version string the kernel's version, as /proc/sys/kernel/version reads less its newline: "#1 SMP PREEMPT_DYNAMIC ..."; Darwin's names its build
  */
 
 /*
- * --- The host's kernel name, release and machine, as `uname(2)` reports them.
- * ---@return Uname|nil uname the three names, or nil on failure
+ * --- The host's kernel name, release, version and machine, as `uname(2)` reports them.
+ * ---@return Uname|nil uname the four names, or nil on failure
  * ---@return string error what went wrong, when uname is nil
  * ---@return integer errno the error number, when uname is nil
  */
