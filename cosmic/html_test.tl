@@ -527,22 +527,55 @@ local function test_local_href_lets_only_a_relative_reference_through()
   assert(not attempt(Html.local_href, {})) -- checked: literal_needs_type
 end
 
+--- One byte of `s`, at `i`, as the plan escapes it.
+local function css_escape_byte(s: string, i: integer): string
+  local c = s:sub(i, i)
+  local byte = String.byte_at(s, i)
+  local leading_digit = c:find("^%d$") and (i == 1 or (i == 2 and s:sub(1, 1) == "-"))
+  if byte == 0 then
+    return "\xef\xbf\xbd"
+  elseif byte >= 128 or (c:find("^[%w_-]$") ~= nil and leading_digit ~= true and not (c == "-" and #s == 1)) then
+    return c
+  else
+    return ("\\%x "):format(byte)
+  end
+end
+
+--- The code point of each space JavaScript's `trim` takes off, past
+--- ASCII, and of the line and paragraph separators.
+local JS_SPACE_CODES <const>: {integer} = {
+  0xa0, 0x1680, 0x180e, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+  0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+}
+--- Their UTF-8.
+local JS_SPACES <const>: mut {string} = {}
+for _, code in ipairs(JS_SPACE_CODES) do
+  local space = utf8.char(code)
+  JS_SPACES[#JS_SPACES + 1] = space
+end
+
 --- `CSS.escape` as the plan for [`Html.escape_css_attr`] states it, written
 --- on its own: a leading digit (or one after a leading `-`), a lone `-`
 --- and every ASCII byte but a letter, digit, `-` and `_` is a hex escape
---- ending in a space, and NUL is U+FFFD.
+--- ending in a space, and NUL is U+FFFD. A space in `JS_SPACE_CODES` is a hex
+--- escape too, which htmx's trim of a selector piece cannot take off.
 local function css_escape(s: string): string
   local out: mut {string} = {}
-  for i = 1, #s do
-    local c = s:sub(i, i)
-    local byte = String.byte_at(s, i)
-    local leading_digit = c:find("^%d$") and (i == 1 or (i == 2 and s:sub(1, 1) == "-"))
-    if byte == 0 then
-      out[#out + 1] = "\xef\xbf\xbd"
-    elseif byte >= 128 or (c:find("^[%w_-]$") ~= nil and leading_digit ~= true and not (c == "-" and #s == 1)) then
-      out[#out + 1] = c
-    else
-      out[#out + 1] = ("\\%x "):format(byte)
+  local i = 1
+  while i <= #s do
+    local spaced = false
+    for _, code in ipairs(JS_SPACE_CODES) do
+      local space = utf8.char(code)
+      if s:sub(i, i + #space - 1) == space then
+        out[#out + 1] = ("\\%x "):format(code)
+        i = i + #space
+        spaced = true
+        break
+      end
+    end
+    if not spaced then
+      out[#out + 1] = css_escape_byte(s, i)
+      i = i + 1
     end
   end
   return table.concat(out)
@@ -595,6 +628,11 @@ local function test_escape_css_attr_escapes_what_a_selector_would_read()
   assert(css_attr_of("caf\xc3\xa9") == "caf\xc3\xa9")
   assert(css_attr_of(42) == "\\34 2")
   assert(css_attr_of("") == "")
+  -- A space that htmx's trim of a selector piece takes off is escaped.
+  assert(css_attr_of("row\u{a0}") == "row\\a0 ")
+  assert(css_attr_of("a\u{2028}b\u{feff}") == "a\\2028 b\\feff ")
+  assert(css_attr_of("\u{3000}") == "\\3000 ")
+  assert(css_attr_of("\u{2010}") == "\u{2010}", "a hyphen is no space")
 end
 
 --- Outputs of `CSS.escape` written down from the CSSOM specification, not
@@ -641,6 +679,11 @@ local function test_escape_css_attr_is_css_escape_then_escape_attr()
   end
   for _, text in ipairs(sample_strings(500)) do
     assert(css_attr_of(text) == Html.raw_attr(Html.escape_attr(css_escape(text))), ("%q"):format(text))
+  end
+  for _, space in ipairs(JS_SPACES) do
+    for _, text in ipairs({ space, "a" .. space, space .. "1", "x" .. space .. space, space:sub(1, 2) }) do
+      assert(css_attr_of(text) == Html.raw_attr(Html.escape_attr(css_escape(text))), ("%q"):format(text))
+    end
   end
 end
 

@@ -67,14 +67,13 @@ local def: types.Def = {
     ["hx-sync"] = SELECTOR,
     -- `hx-swap` is refused a slot: it is a spec the author writes (a style,
     -- then modifiers such as `scroll:`, `show:`, `swap:` and `settle:`
-    -- split on whitespace, getSwapSpecification). The escaper passes bytes
-    -- from 0x80 raw, so a value with U+00A0 or U+2028 in it splits there and
-    -- can write a modifier of its own (`scroll:#{{.id}}:top` with an id of
-    -- "x scroll"). A selector in `scroll:` or `show:` seldom comes from data;
-    -- write the variants as literal text.
+    -- split on whitespace, getSwapSpecification). The escaper writes every
+    -- space a hex escape, U+00A0 and U+2028 too, but the spec's grammar is
+    -- htmx's own and a selector in `scroll:` or `show:` seldom comes from
+    -- data; write the variants as literal text.
     ["hx-swap"] = { class = "refused",
-      why = "is the swap spec the author writes: a value with a no-break space or U+2028 in it splits into " ..
-        "modifiers of its own; write the variants as literal text" },
+      why = "is the swap spec the author writes, a style and modifiers in htmx's own grammar; " ..
+        "write the variants as literal text" },
     -- Attributes whose value, inherited by a subtree, changes what htmx does
     -- there. Data in them is no code but it is not data either: it can turn
     -- extensions on or off (`ignore:csrf-ext`), htmx itself off (`hx-disable`),

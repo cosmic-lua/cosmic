@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "bytes.h"
@@ -524,16 +525,44 @@ static bool is_ascii_digit (unsigned char c) {
   return c >= '0' && c <= '9';
 }
 
-/* Adds `\` and the code of `c` in lowercase hex and a space, as CSS reads
- * a character it must escape. */
-static void add_css_escape (luaL_Buffer *b, unsigned char c) {
+/* Adds `\` and the code point `c` in lowercase hex and a space, as CSS
+ * reads a character it must escape. */
+static void add_css_escape (luaL_Buffer *b, uint32_t c) {
   static const char hex[] = "0123456789abcdef";
   luaL_addchar(b, '\\');
-  if (c >= 16) {
-    luaL_addchar(b, hex[c >> 4]);
+  bool started = false;
+  for (int shift = 20; shift >= 0; shift -= 4) {
+    unsigned digit = (c >> shift) & 15;
+    if (digit != 0 || started || shift == 0) {
+      luaL_addchar(b, hex[digit]);
+      started = true;
+    }
   }
-  luaL_addchar(b, hex[c & 15]);
   luaL_addchar(b, ' ');
+}
+
+/* The length of the UTF-8 of a space that JavaScript's `trim` takes off
+ * (a Zs character or U+FEFF; U+180E, a Zs character in old engines, too)
+ * or of a line or paragraph separator, at byte `i` of the `len` bytes at
+ * `s`, with its code point in `*cp`; 0 where there is none. htmx trims
+ * each piece of a selector it splits (querySelectorAllExt, hx-sync,
+ * hx-select-oob): such a character at the end of a slot would be taken
+ * off, and the selector would name a shorter identifier. */
+static size_t css_js_space (const char *s, size_t len, size_t i, uint32_t *cp) {
+  const unsigned char *u = (const unsigned char *)s + i;
+  size_t left = len - i;
+  if (left >= 2 && u[0] == 0xc2 && u[1] == 0xa0) {
+    *cp = 0xa0;
+    return 2;
+  }
+  if (left < 3) return 0;
+  uint32_t c = ((uint32_t)(u[0] & 0x0f) << 12) | ((uint32_t)(u[1] & 0x3f) << 6) | (u[2] & 0x3f);
+  if ((u[0] & 0xf0) != 0xe0 || (u[1] & 0xc0) != 0x80 || (u[2] & 0xc0) != 0x80) return 0;
+  bool space = c == 0x1680 || c == 0x180e || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 ||
+               c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
+  if (!space) return 0;
+  *cp = c;
+  return 3;
 }
 
 /* Whether `escape_css_attr` keeps byte `i` of the `len` bytes at `s` as
@@ -548,14 +577,18 @@ static bool css_kept (const char *s, size_t len, size_t i) {
 }
 
 /* `escape_css_attr`: `CSS.escape` of the string, so the result goes in a
- * quoted attribute as it is. What [`css_kept`] names passes; NUL is
- * U+FFFD, and every other ASCII byte is a hex escape. Where `CSS.escape`
+ * quoted attribute as it is. What [`css_kept`] names passes but for a
+ * space [`css_js_space`] names, which is a hex escape; NUL is U+FFFD,
+ * and every other ASCII byte is a hex escape. Where `CSS.escape`
  * writes a backslash and the character (`\-`, `\ `, `\.`) this writes
  * the hex form, which a CSS parser reads as the same character and which
  * needs no rule for where the character stands. The escape ends in a
  * space, so a literal space after the slot is a second space and stays a
- * combinator. The slot may be mid-identifier, where escaping a leading
- * digit does no harm.
+ * combinator. htmx splits a selector only on `,` and `:` (both escaped)
+ * and trims each piece, which may take the escape's own space off at
+ * the end of a piece; CSS reads an escape that ends the text as whole.
+ * The slot may be mid-identifier, where escaping a leading digit does no
+ * harm.
  *
  * The result holds only letters, digits, `-`, `_`, `\`, spaces and bytes
  * of 0x80 or more, none of which [`attr_escaped`] names, so it is its own
@@ -566,7 +599,8 @@ static int html_escape_css_attr (lua_State *L) {
   const char *s = lua_tolstring(L, 1, &len);
   bool plain = true;
   for (size_t i = 0; plain && i < len; i++) {
-    plain = css_kept(s, len, i);
+    uint32_t cp;
+    plain = css_kept(s, len, i) && css_js_space(s, len, i, &cp) == 0;
   }
   if (plain) {
     lua_pushvalue(L, 1);
@@ -575,7 +609,12 @@ static int html_escape_css_attr (lua_State *L) {
     luaL_buffinit(L, &b);
     for (size_t i = 0; i < len; i++) {
       unsigned char c = (unsigned char)s[i];
-      if (css_kept(s, len, i)) {
+      uint32_t cp;
+      size_t spaced = css_js_space(s, len, i, &cp);
+      if (spaced > 0) {
+        add_css_escape(&b, cp);
+        i += spaced - 1;
+      } else if (css_kept(s, len, i)) {
         luaL_addchar(&b, (char)c);
       } else if (c == 0) {
         luaL_addstring(&b, "\xef\xbf\xbd");

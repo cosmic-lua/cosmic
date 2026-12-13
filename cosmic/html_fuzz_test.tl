@@ -18,7 +18,7 @@ local Url = require("cosmic.url")
 
 --- Bytes that matter to either escaper, drawn more often than chance would.
 local TOKENS <const> = { "<", ">", "&", '"', "'", " ", "=", "`", "/", "\0", "\n", "&amp;", "&#39;", "&lt;",
-  "a", "Z", "0", "\xc3\xa9", "\xe2\x82\xac", "\xff", "\x80" }
+  "a", "Z", "0", "\xc3\xa9", "\xe2\x82\xac", "\xff", "\x80", "\xc2\xa0", "\xe2\x80\xa8", "\xef\xbb\xbf" }
 
 --- A string of tokens and arbitrary bytes, drawn with [`Fuzz.more`] so
 --- shrinking can cut any piece.
@@ -345,11 +345,18 @@ local function fuzz_escape_css_attr_leaves_no_delimiter(): Fuzz.Target
         return false, "not its own attribute escape: " .. out
       end
       -- Every backslash begins a hex escape that a space ends.
-      if out:gsub("\\%x%x? ", ""):find("[\\ ]") then
+      if out:gsub("\\%x%x?%x?%x? ", ""):find("[\\ ]") then
         return false, "a backslash or space outside a hex escape in " .. out
       end
       if input:find("[^%w\128-\255]") then Fuzz.label("escaped") else Fuzz.label("plain") end
       if input == "" then Fuzz.label("empty") end
+      -- No space htmx's trim takes off: U+00A0, U+1680 and U+180E, U+2000 to U+200A, U+2028, U+2029,
+      -- U+202F, U+205F, U+3000, U+FEFF.
+      if out:find("\xc2\xa0", 1, true) or out:find("\xe1\x9a\x80", 1, true) or out:find("\xe1\xa0\x8e", 1, true) or
+          out:find("\xe2\x80[\x80-\x8a\xa8\xa9\xaf]") or out:find("\xe2\x81\x9f", 1, true) or
+          out:find("\xe3\x80\x80", 1, true) or out:find("\xef\xbb\xbf", 1, true) then
+        return false, "a space htmx trims left raw in " .. out
+      end
       if input:find("[\128-\255]") then Fuzz.label("high") end
       return true, ""
     end,
