@@ -247,6 +247,34 @@ local function test_abort_answers_its_status_and_detail_in_the_negotiated_form()
   assert(client:get("/down").status == 503)
 end
 
+local function test_abort_headers_reach_every_answer()
+  local route = Web.get("/no", function(_req: Web.Request): Web.Response
+    return Web.abort(403, "no", nil, { ["HX-Trigger"] = "refused" })
+  end)
+  local default = Web.test_client(Web.app{ routes = { route } })
+  assert(default:get("/no").headers["hx-trigger"] == "refused")
+  local json = default:get("/no", { headers = { accept = "application/json" } })
+  assert(json.status == 403 and json.headers["hx-trigger"] == "refused")
+  local viewed = Web.test_client(Web.app{ routes = { route },
+    error_view = function(_req: Web.Request, status: integer, detail: string): Web.Response
+      return Web.text(detail, { status = status })
+    end })
+  local res = viewed:get("/no")
+  assert(res.status == 403 and res:text() == "no" and res.headers["hx-trigger"] == "refused")
+  -- An error page the app shares keeps none of one abort's headers.
+  local shared = Web.text("forbidden", { status = 403 })
+  local paged = Web.test_client(Web.app{
+    routes = { route, Web.get("/plain", function(_req: Web.Request): Web.Response
+      return Web.abort(403)
+    end) },
+    error_pages = { [403] = function(_req: Web.Request): Web.Response return shared end },
+  })
+  local first = paged:get("/no")
+  assert(first:text() == "forbidden" and first.headers["hx-trigger"] == "refused")
+  assert(paged:get("/plain").headers["hx-trigger"] == nil)
+  assert(Web.header(shared, "hx-trigger") == nil)
+end
+
 local function test_error_pages_and_error_view_replace_the_default()
   local app = Web.app{
     routes = { Web.get("/gone", function(_req: Web.Request): Web.Response
