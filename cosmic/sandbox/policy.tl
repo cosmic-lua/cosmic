@@ -1364,18 +1364,22 @@ function rules.allows(p: rules.Policy, path: string, letters: string): rules.Ver
   return { ok = false, why = "sandbox: no grant gives " .. missing .. " on " .. at }
 end
 
+--- `path` cleaned, and named beneath `base` where it is relative and a
+--- `base` is given.
+local function named_beneath(path: string, base?: string): string
+  local at = clean_path(path)
+  if base == nil or at:sub(1, 1) == "/" then return at end
+  if at == "." then return clean_path(base) end
+  return clean_path(base .. "/" .. at)
+end
+
 --- The caps of the merged policy `merged` that a grant above gives more than, each with
 --- the letters it cuts and the deepest such grant ([`rules.Live`]), in its order. A
 --- cap with none above it is held by the grants alone, which [`rules.merge`] has cut.
 --- With `base`, the absolute directory the program runs in, a relative path is named
 --- beneath it, so a relative cap under an absolute grant is found too.
 function rules.live_caps(merged: rules.Policy, base?: string): {rules.Live}
-  local function named(path: string): string
-    local at = clean_path(path)
-    if base == nil or at:sub(1, 1) == "/" then return at end
-    if at == "." then return clean_path(base) end
-    return clean_path(base .. "/" .. at)
-  end
+  local function named(path: string): string return named_beneath(path, base) end
   local out: mut {rules.Live} = {}
   for _, cap in ipairs(rules.caps(merged)) do
     local at = named(cap.at_most)
@@ -1401,6 +1405,61 @@ function rules.live_caps(merged: rules.Policy, base?: string): {rules.Live}
     end
   end
   return out
+end
+
+--- Why the merged policy `merged`'s caps cannot be held by what its grants
+--- reach, or nil where they can. A cap must name a directory or file that
+--- is there by its real path, no link on the way: a bind and a rule hold
+--- the file a name reaches, not the name. The caps meet the grants by name
+--- (the merge, [`rules.live_caps`]), but a Landlock rule or a bind holds
+--- the file a grant reaches: through a link, or from `from`. One whose
+--- real path lies beneath a cap, or above one, where its name does not,
+--- and that gives a letter the cap leaves out, would give what the cap
+--- takes back. Seatbelt holds grants and caps by their real paths, so
+--- macOS refuses none of those. A relative path is named beneath `base`,
+--- the absolute directory the program runs in: this process's own where
+--- it is not given.
+function rules.caps_unreached(merged: rules.Policy, base?: string): string?
+  local here = base
+  if here == nil then
+    local real, trouble = sys.realpath(".")
+    if real == nil then return "the working directory: " .. trouble end
+    here = real
+  end
+  local function named(path: string): string return named_beneath(path, here) end
+  local caps = rules.caps(merged)
+  for _, cap in ipairs(caps) do
+    local at = named(cap.at_most)
+    local real, trouble = sys.realpath(at)
+    if real == nil then
+      return "cap \"" .. cap.at_most .. "\": " .. trouble .. "; a cap names what is there"
+    end
+    if real ~= at then
+      return "cap \"" .. cap.at_most .. "\" is reached through a link, to " .. real ..
+        "; name the real path, which is what a bind holds"
+    end
+  end
+  if rules.on_macos() then return nil end
+  for _, grant in ipairs(rules.paths(merged)) do
+    local path = named(grant.path)
+    local real, _ = sys.realpath(named(grant.from or grant.path))
+    if real ~= nil and real ~= path then
+      for _, cap in ipairs(caps) do
+        local at = named(cap.at_most)
+        local past = (within(at, real) and not within(at, path)) or (within(real, at) and not within(path, at))
+        local more = false
+        for letter in grant.letters:gmatch(".") do
+          if not cap.letters:find(letter, 1, true) then more = true end
+        end
+        if past and more then
+          return "grant \"" .. grant.path .. "\" is reached through a link, or from " .. real ..
+            ", and cap \"" .. cap.at_most .. "\" holds that path but not the grant's name: a cap meets " ..
+            "a grant by name; name the grant's real path"
+        end
+      end
+    end
+  end
+  return nil
 end
 
 --- `p` with `connect` in place of its own: what [`Child.start`] runs a

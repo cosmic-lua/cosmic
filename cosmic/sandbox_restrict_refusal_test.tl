@@ -11,6 +11,7 @@
 --- what a restriction holds is cosmic/sandbox_restrict_test.tl's.
 
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local build_paths = require("build.paths")
 local confine = require("build.confine")
 -- The child loads these from the store, which holds this test's closure alone.
@@ -154,4 +155,27 @@ do local ok, trouble = Sandbox.restrict({}, { fds = { 1 } }); say("low", ok, if 
 ]])
   assert(assert(said.lines["low"]):find("^nil sandbox: restrict: fds names 1, which is not a descriptor above 2"),
     said.raw)
+end
+
+--- A cap meets the grants by name in the merge, but a Landlock rule holds
+--- the file a grant reaches: a grant named through a link, whose real path
+--- lies beneath a cap its name is not beneath, and gives more than the cap,
+--- is refused, as [`Child.start`]'s is; so is a cap named through a link.
+local function test_a_grant_through_a_link_past_a_cap_is_refused(tmp: string)
+  local base = assert(sys.realpath(tmp))
+  assert(sys.mkdir(base .. "/real", 0x1c0))
+  assert(sys.mkdir(base .. "/real/.git", 0x1c0))
+  assert(sys.mkdir(base .. "/real/.git/hooks", 0x1c0))
+  assert(sys.symlink(base .. "/real", base .. "/link"))
+  local said = Restrict.in_child(string.format([[
+do local ok, trouble = Sandbox.restrict({ grants = { { path = %q, letters = "rwc" }, { at_most = %q, letters = "r" } } })
+  say("through", ok, if trouble == nil then "" else tostring(trouble) end) end
+do local ok, trouble = Sandbox.restrict({ grants = { { path = %q, letters = "r" }, { at_most = %q, letters = "r" } } })
+  say("cap", ok, if trouble == nil then "" else tostring(trouble) end) end
+]], base .. "/link/.git/hooks", base .. "/real/.git", base .. "/real", base .. "/link/.git"))
+  assert(said.lines["through"] == "nil sandbox: restrict: grant \"" .. base .. "/link/.git/hooks\" is reached " ..
+      "through a link, or from " .. base .. "/real/.git/hooks, and cap \"" .. base .. "/real/.git\" holds that " ..
+      "path but not the grant's name: a cap meets a grant by name; name the grant's real path", said.raw)
+  assert(said.lines["cap"] == "nil sandbox: restrict: cap \"" .. base .. "/link/.git\" is reached through a " ..
+      "link, to " .. base .. "/real/.git; name the real path, which is what a bind holds", said.raw)
 end
