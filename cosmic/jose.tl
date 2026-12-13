@@ -462,6 +462,7 @@ end
 --- The JOSE algorithm of a key of [`cosmic.key`]'s algorithm `alg`.
 local function jose_alg(alg: Key.Alg): Jose.Alg
   if alg == "x25519" then error("jose: an X25519 key signs nothing", 3) end
+  if alg == "ml-kem-768" then error("jose: an ML-KEM key signs nothing", 3) end
   if alg ~= "p256" and alg ~= "rsa" and alg ~= "ed25519" then
     error(("jose: an %s key has no JWS algorithm here: its JOSE names are a draft"):format(alg), 3)
   end

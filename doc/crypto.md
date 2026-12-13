@@ -74,7 +74,7 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones.
 
 ## keys
 
-[`cosmic.key`] signs and agrees on secrets. [`cosmic.acme`],
+[`cosmic.key`] signs, agrees on secrets and encapsulates them. [`cosmic.acme`],
 [`cosmic.jose`] and [`cosmic.webauthn`] use its keys.
 
 - `ed25519`: Ed25519 signatures (RFC 8032), from Monocypher. not
@@ -88,6 +88,9 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones.
   from AWS-LC, pure, under the empty context string. each signature
   draws fresh random bytes. quantum-safe. [`cosmic.jose`] does not sign
   with them: their JOSE names are still a draft.
+- `ml-kem-768`: ML-KEM-768 key encapsulation (FIPS 203), from AWS-LC.
+  signs nothing. quantum-safe. pair it with `x25519` through one HKDF
+  for a hybrid agreement.
 
 [`cosmic.jose`] and [`cosmic.webauthn`] name the same four
 signatures as JOSE and COSE do:
