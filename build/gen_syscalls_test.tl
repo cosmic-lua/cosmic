@@ -171,6 +171,10 @@ local function test_a_boot_is_prechecked_for_refused_headers_and_missing_fd_case
     "local cases: {string: function(at: integer, fd: integer)} = {",
     "  came = function(_: integer, fd: integer) socket.came(fd) end,",
     "}",
+    "",
+    "local field_cases: {string: function(field: string, fd: integer)} = {",
+    "  Cased = function(_: string, fd: integer) process.spawn(fd) end,",
+    "}",
   })
   local found = gen_syscalls.prechecked({ ["core/socket.h"] = taking }, fd_test)
   assert(found.refused == nil, found.refused)
@@ -183,6 +187,67 @@ local function test_a_boot_is_prechecked_for_refused_headers_and_missing_fd_case
   local unread = gen_syscalls.prechecked({ ["core/socket.h"] = taking }, "local cases = {}\n").notes
   assert(#unread == 1 and unread[1]:find("no `cases` table read from it", 1, true) ~= nil,
     table.concat(unread, "\n"))
+  local no_fields = gen_syscalls.prechecked({ ["core/socket.h"] = taking },
+    "local cases = {\n  came = function() end,\n}\n").notes
+  local said = table.concat(no_fields, "\n")
+  assert(said:find("no `field_cases` table read from it", 1, true) ~= nil, said)
+end
+
+--- A class with a descriptor field that core/artifact_fd_test.tl's
+--- `field_cases` has no case for, and does not count among its
+--- `unread_classes`, gets a note; a method field that answers a
+--- descriptor is none.
+local function test_a_boot_is_prechecked_for_descriptor_fields_with_no_case()
+  local classes = lines({
+    "/*",
+    " * --- What a start reads.",
+    " * ---@class Taken",
+    " * ---@field stdin integer|nil the child's fd 0",
+    " */",
+    "",
+    "/*",
+    " * --- What a start reads, with a case.",
+    " * ---@class Cased",
+    " * ---@field fd integer the descriptor",
+    " */",
+    "",
+    "/*",
+    " * --- What a call answers.",
+    " * ---@class Answer",
+    " * ---@field fd integer the open descriptor",
+    " */",
+    "",
+    "/*",
+    " * --- A socket.",
+    " * ---@class Sock: userdata",
+    " * ---@field fd fun(self:Sock):integer the descriptor",
+    " */",
+    "",
+    "/*",
+    " * --- Whether it went.",
+    " * ---@return boolean gone whether it went",
+    " */",
+    "COSMIC_SYSCALL(gone, 0);",
+  })
+  local fd_test = lines({
+    "local cases: {string: function(at: integer, fd: integer)} = {",
+    "  came = function(_: integer, fd: integer) socket.came(fd) end,",
+    "}",
+    "",
+    "local field_cases: {string: function(field: string, fd: integer)} = {",
+    "  Cased = function(_: string, fd: integer) process.spawn(fd) end,",
+    "}",
+    "",
+    "local unread_classes: {string: boolean} = {",
+    "  Answer = true, -- answered",
+    "}",
+  })
+  local found = gen_syscalls.prechecked({ ["core/process.h"] = classes }, fd_test)
+  assert(found.refused == nil, found.refused)
+  local notes = found.notes
+  assert(#notes == 1, table.concat(notes, "\n"))
+  assert(notes[1]:find("^core/process%.h: Taken has a descriptor field %(stdin%) and core/artifact_fd_test%.tl's") ~= nil,
+    notes[1])
 end
 
 --- A fallible call is an effect, failing with false, or a value,

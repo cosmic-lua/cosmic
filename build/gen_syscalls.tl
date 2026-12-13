@@ -123,14 +123,27 @@ end
 --- `stderr`), or one described as "the descriptor", "the descriptors"
 --- or "the open descriptor". build/c/rules.tl holds each such argument
 --- to core/check.h's refusal of the artifact's retained descriptor.
-function generator.descriptor(parameter: Parameter): boolean
-  local name = parameter.name
-  local said = parameter.description:lower()
+local function named_descriptor(name: string, description: string): boolean
+  local said = description:lower()
   return name == "fd" or name == "fds" or name == "dirfd" or name == "sock" or
     name:match("_fds?$") ~= nil or
     name == "stdin" or name == "stdout" or name == "stderr" or
     said:match("^the descriptors?[%s,;:]") ~= nil or said:match("^the descriptors?$") ~= nil or
     said:match("^the open descriptor") ~= nil
+end
+
+function generator.descriptor(parameter: Parameter): boolean
+  return named_descriptor(parameter.name, parameter.description)
+end
+
+--- Whether a class's field is a descriptor of this process, by the same
+--- words as [`generator.descriptor`]: a binding that takes the class
+--- reads it out of a table (core/check.h's `cosmic_argfd`), so
+--- core/artifact_fd_test.tl walks each one. A method (a `fun(...)`
+--- field, read as `function(...)`) is none: it answers a descriptor,
+--- and takes none.
+function generator.descriptor_field(field: Field): boolean
+  return not field.kind:match("^function%(") and named_descriptor(field.name, field.description)
 end
 
 --- Turns a LuaCATS type into a Teal one. The two agree on everything
@@ -751,7 +764,9 @@ end
 --- path (one missing is skipped). Its `refused` is the first header's
 --- refusal, naming the header; its `notes` say of every binding that
 --- takes a descriptor ([`generator.descriptor`]) with no case in
---- core/artifact_fd_test.tl (`fd_test`, its text; none when nil) that
+--- core/artifact_fd_test.tl (`fd_test`, its text; none when nil), and
+--- of every class with a descriptor field ([`generator.descriptor_field`])
+--- that is in neither its `field_cases` nor its `unread_classes`, that
 --- its test fails until it has one.
 --- @param headers each header's text, by its path in the tree
 --- @param fd_test the text of core/artifact_fd_test.tl
@@ -759,11 +774,18 @@ function generator.prechecked(headers: {string:string}, fd_test?: string): gener
   local cases = if fd_test ~= nil then fd_test_keys(fd_test, "cases") else nil end
   local none: {string:boolean} = {}
   local exempt = if fd_test ~= nil then fd_test_keys(fd_test, "not_descriptors") else none end
+  local classes = if fd_test ~= nil then fd_test_keys(fd_test, "field_cases") else none end
+  local unread = if fd_test ~= nil then fd_test_keys(fd_test, "unread_classes") else none end
   local notes: mut {string} = {}
   if cases ~= nil and next(cases) == nil then
     notes[#notes + 1] = "core/artifact_fd_test.tl: no `cases` table read from it, so no binding is checked for " ..
       "a case of its own; that test still checks them"
     cases = nil
+  end
+  local fields_read = next(classes) ~= nil
+  if cases ~= nil and not fields_read then
+    notes[#notes + 1] = "core/artifact_fd_test.tl: no `field_cases` table read from it, so no class is checked " ..
+      "for a case of its own; that test still checks them"
   end
   for _, derivation in ipairs(generator.targets) do
     local path = derivation.target.header
@@ -779,6 +801,17 @@ function generator.prechecked(headers: {string:string}, fd_test?: string): gener
             if generator.descriptor(parameter) then
               notes[#notes + 1] = path .. ": " .. call.name .. " takes a descriptor (" .. parameter.name ..
                 ") and core/artifact_fd_test.tl's `cases` has no case for it; that test fails until it has one"
+              break
+            end
+          end
+        end
+      end
+      for _, class in ipairs(found.classes) do
+        if fields_read and classes[class.name] == nil and unread[class.name] == nil then
+          for _, field in ipairs(class.fields) do
+            if generator.descriptor_field(field) then
+              notes[#notes + 1] = path .. ": " .. class.name .. " has a descriptor field (" .. field.name ..
+                ") and core/artifact_fd_test.tl's `field_cases` has no case for it; that test fails until it has one"
               break
             end
           end
