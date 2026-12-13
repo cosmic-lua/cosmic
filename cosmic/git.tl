@@ -523,10 +523,12 @@ end
 
 --- Why git would refuse `path` as an index path (verify_path), or nil:
 --- empty parts, `.` or `..`, `.git` in any spelling a case-folding,
---- HFS+ or NTFS file system reads as it, or a NUL.
+--- HFS+ or NTFS file system reads as it, a NUL, or a backslash, which
+--- Windows and the tools that map it read as a directory separator.
 local function path_trouble(path: string): string?
   if path == "" then return "an empty path names no file" end
   if path:find("%z") ~= nil then return "path holds a NUL" end
+  if path:find("\\", 1, true) ~= nil then return "path holds a backslash" end
   if path:sub(1, 1) == "/" or path:sub(-1) == "/" or path:find("//", 1, true) ~= nil then
     return "path holds an empty part"
   end
@@ -3569,6 +3571,11 @@ local class Repository is Git.Repo
         local mode = if kind == 0x8000 then (if e.mode & 0x49 ~= 0 then 0x81ED else 0x81A4 end)
           elseif kind == 0xA000 or kind == 0xE000 then kind else 0 end
         if mode == 0 then return refuse("the index holds an entry of unknown mode", e.path) end
+        -- As add and checkout refuse it: another tool may have written
+        -- the index, and git clients refuse a linked .gitmodules.
+        if mode == 0xA000 and is_gitmodules(e.path) then
+          return refuse("the index holds a .gitmodules that is a symbolic link", e.path)
+        end
         local node = top
         local parts: mut {string} = {}
         for part in e.path:gmatch("[^/]+") do
@@ -5655,7 +5662,7 @@ local class Repository is Git.Repo
           nb[from] = nil
           nb[o_to] = { mode = e.mode, name = o_to:match("[^/]*$")!, oid = e.oid }
         else
-          clashes[#clashes + 1] = from
+          clashes[#clashes + 1] = from .. " (renamed to " .. o_to .. " in ours and to " .. t_to .. " in theirs)"
         end
       elseif o_to ~= nil then
         -- A path the other side added at the new name too is no move.

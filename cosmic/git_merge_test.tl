@@ -210,7 +210,8 @@ local function test_merge_follows_renames(tmp: string)
     { { { path = "a.txt" }, { path = "mine.txt", text = text } } },
     { { { path = "a.txt" }, { path = "yours.txt", text = text } } })
   local got, why = u.repo:merge(u.theirs[1]!, WHO)
-  assert(got == nil and tostring(why):find("conflicts in a.txt", 1, true) ~= nil, tostring(why))
+  assert(got == nil and tostring(why):find("conflicts in a.txt (renamed to mine.txt in ours and to yours.txt in theirs)",
+    1, true) ~= nil, tostring(why))
   assert(u.repo:head() == u.ours[1])
   -- One side moved it, the other deleted it: a clash, not a silent loss.
   local v = scene(tmp .. "/4", { { path = "a.txt", text = text }, { path = "k.txt", text = "k\n" } },
