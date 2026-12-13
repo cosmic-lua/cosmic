@@ -532,10 +532,19 @@ local function path_trouble(path: string): string?
   if path:sub(1, 1) == "/" or path:sub(-1) == "/" or path:find("//", 1, true) ~= nil then
     return "path holds an empty part"
   end
+  -- Only a part that starts with ".", "g" or "G", or with a code point
+  -- HFS+ ignores (all past ASCII), can be ".", ".." or fold to ".git"
+  -- or "git~1": a path with none is looked at no further, as most are.
+  if path:find("^[%.gG\128-\255]") == nil and path:find("/[%.gG\128-\255]") == nil then
+    return nil
+  end
   for part in path:gmatch("[^/]+") do
-    local folded = folded_part(part)
-    if part == "." or part == ".." or folded == ".git" or folded == "git~1" then
-      return "path holds a \"" .. part .. "\" part"
+    local c = part:byte(1)!
+    if c == 46 or c == 103 or c == 71 or c >= 128 then
+      local folded = folded_part(part)
+      if part == "." or part == ".." or folded == ".git" or folded == "git~1" then
+        return "path holds a \"" .. part .. "\" part"
+      end
     end
   end
   return nil
