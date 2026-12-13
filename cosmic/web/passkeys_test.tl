@@ -423,12 +423,22 @@ end
 
 local function test_a_handle_past_64_bytes_raises()
   for _, handle in ipairs({ ("h"):rep(65), "" }) do
-    local rig = rig_of({ handle = function(_: string): string return handle end })
+    -- The check comes before the store: a store that fails its list never
+    -- sees the handle, and the refusal still names the user function.
+    local inner = assert(Web.passkey_store((assert(Sqlite.memory()))))
+    local rig = rig_of({
+      handle = function(_: string): string return handle end,
+      store = failing(inner, "list", "store down"),
+    })
     local client = browser(rig.app)
     -- passkeys' own words, which name the user function, not webauthn's below them.
     Test.raises(function() post(client, "/register/begin", nil, { ["X-User"] = "ada" }) end,
       "passkeys: the user function answered a handle that is not 1 to 64 bytes")
   end
+  local inner = assert(Web.passkey_store((assert(Sqlite.memory()))))
+  local rig = rig_of({ handle = function(name: string): string return name end, store = failing(inner, "list", "store down") })
+  Test.raises(function() post(browser(rig.app), "/register/begin", nil, { ["X-User"] = "ada" }) end,
+    "passkeys: the user function answered the account's name as its handle")
 end
 
 local function test_a_challenge_lapses()
