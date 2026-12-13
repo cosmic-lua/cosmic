@@ -1163,6 +1163,33 @@ local function test_fast_forward_turns_a_directory_into_a_file(tmp: string)
   assert(none == nil and tostring(trouble):find("target is empty", 1, true) ~= nil, tostring(trouble))
 end
 
+--- On a worktree that folds case (core.ignorecase, on a system that
+--- folds names), a directory whose case alone changes (D/f to d/g)
+--- ends with the new name, as git leaves it.
+local function test_fast_forward_renames_a_directory_whose_case_changes(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  assert(Fs.write(root .. "/Probe", ""))
+  local folds = assert(Fs.status(root .. "/probe")).exists
+  assert(Fs.remove(root .. "/Probe"))
+  if not folds then
+    Test.skip("this host's file system tells names that differ in case apart")
+    return
+  end
+  assert(Fs.write(root .. "/.git/config", assert(Fs.read(root .. "/.git/config")) .. "[core]\n\tignorecase = true\n"))
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local first = loose_commit(root, { { "40000", "D", loose(root, "tree", "100644 f\0" .. Codec.unhex(text)!) } })
+  local second = loose_commit(root, { { "40000", "d", loose(root, "tree", "100644 g\0" .. Codec.unhex(text)!) } }, first)
+  assert(repo:fast_forward(first, WHO) == first)
+  local got, why = repo:fast_forward(second, WHO)
+  assert(got == second, tostring(why))
+  local names = assert(Fs.list(root))
+  local listed = table.concat(names, ",")
+  assert(listed:find("d", 1, true) ~= nil and listed:find("D", 1, true) == nil, listed)
+  assert(Fs.read(root .. "/d/g") == "text\n")
+end
+
 --- A HEAD whose tree names a path under .git is not removed from: the
 --- fast-forward is refused and .git keeps the file.
 local function test_fast_forward_removes_nothing_under_dot_git(tmp: string)
