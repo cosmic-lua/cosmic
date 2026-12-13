@@ -222,13 +222,19 @@ COSMIC_SYSCALL(lseek, 3);
 COSMIC_SYSCALL(fstat, 1);
 
 /*
- * --- Holds this process's `stat`, `lstat`, `fstat` and `fstatat` of every path at or beneath the directory `root` to fixed answers, for good: each of the three times is 1980-01-01 with no nanoseconds, and the inode a hash of the path's place beneath `root` (so two hard links read as two files), so a test reads what every checkout of the same content gives. A sandboxed test worker holds its tree so. A path is placed where it resolves, but for the last name of `lstat`'s and `fstatat`'s, which may be a link; a descriptor by its name in /proc/self/fd (F_GETPATH on macOS). Fails EINVAL for a relative `root`, ENOTDIR for one that is no directory, ENOENT where a descriptor's name cannot be read (so `fstat` would not be held), and EEXIST where another directory is held already; a second hold of the same one does nothing. Nothing else a stat says, `statfs`, or what a process it starts reads is held.
+ * --- Holds this process's `stat`, `lstat`, `fstat` and `fstatat` of every path at or beneath the directory `root` to fixed answers, for good: each of the three times is 1980-01-01 with no nanoseconds, and the inode a hash of the place beneath `root` the file was first read at (a file reached at two places, by a hard link or a bind, reads as one, as it would unheld; an inode number the file system gives again after a removal reads as the file first read by it), so a test reads what every checkout of the same content gives. A sandboxed test worker holds its tree so. A path is placed where it resolves, but for the last name of `lstat`'s and `fstatat`'s, which may be a link; a descriptor by its name in /proc/self/fd (F_GETPATH on macOS). Fails EINVAL for a relative `root`, ENOTDIR for one that is no directory, ENOENT where a descriptor's name cannot be read (so `fstat` would not be held), and EEXIST where another directory is held already; a second hold of the same one does nothing. Nothing else a stat says, `statfs`, a stat of a file removed from its place since it was opened, the retained artifact's stat, or what a process it starts reads is held. The hold is by place, not by content: a file written beneath `root` once held reads the same fixed times, so a cache keyed by a stat of it, kept past the process, would take it for an older one; a held tree is meant to be read-only.
  * ---@param root string the directory to hold, absolute
  * ---@return boolean ok false on failure
  * ---@return string error what went wrong, when ok is false
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(hold_tree_times, 1);
+
+/*
+ * --- The directory this process holds the times and inodes of (`hold_tree_times`), resolved, or nil where it holds none.
+ * ---@return string|nil root the held directory, or nil
+ */
+COSMIC_SYSCALL(held_tree, 0);
 
 /*
  * --- Describes a path, following a symbolic link at the end of it.

@@ -1159,9 +1159,11 @@ local program_of = test_key.program_of
 --- -- so they are the same in every checkout. A sandboxed worker holds
 --- its tree to the rule for the times and inodes ([`sys.hold_tree_times`],
 --- [`build.test_worker`]): `stat`, `lstat`, `fstat` and `fstatat` of a
---- file of the tree read the same in every checkout, two hard links as
---- two files. What else a stat says (device, link count, owner) it does
---- not hold, nor `statfs`, nor what a process the test starts reads.
+--- file of the tree read the same in every checkout, a file reached at
+--- two places as one. What else a stat says (device, link count, owner)
+--- it does not hold, nor `statfs`, nor what a process the test starts
+--- reads. The hold is by place: the tree it holds is read-only to the
+--- worker, so no file written there takes an older one's times.
 local function declared_of(rec: Recording, m: Module, id: string, host?: string): string? -- checked: not_assigned
   local effective = assert(rec.effective[m.path])
   local runs_tool = tool_use(rec, m) == "allowed"

@@ -50,6 +50,7 @@
 #include "fault.h"
 #include "guard.h"
 #include "lauxlib.h"
+#include "memory.h"
 #include "process.h"
 #include "portable.h"
 #include "retry.h"
@@ -741,16 +742,59 @@ COSMIC_SYSCALL(hold_tree_times, 1) {
   if (!placed) return cosmic_fail_effect(L, ENOENT);
   size_t length = strlen(real);
   if (tree_held_length > 0) {
-    if (length == tree_held_length && memcmp(real, tree_held, length) == 0) {
-      lua_pushboolean(L, 1);
-      return 1;
-    }
+    if (length == tree_held_length && memcmp(real, tree_held, length) == 0) return cosmic_ok(L);
     return cosmic_fail_effect(L, EEXIST);
   }
   memcpy(tree_held, real, length + 1);
   tree_held_length = length;
-  lua_pushboolean(L, 1);
+  return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(held_tree, 0) {
+  if (tree_held_length == 0) lua_pushnil(L);
+  else lua_pushlstring(L, tree_held, tree_held_length);
   return 1;
+}
+
+/* The inode each file of a held tree was first read by, by the
+ * device and inode it has: a file reached at two places of the tree (a
+ * hard link, a bind) reads as one, at the place it was first stat'd,
+ * so a check of whether two paths are one file answers as it would
+ * unheld. Open addressing, grown at half full; where it cannot grow,
+ * a file reads its place's own. */
+struct held_inode {
+  dev_t dev;
+  ino_t ino;
+  uint64_t hash;
+  bool used;
+};
+static struct held_inode *held_inodes;
+static size_t held_inodes_size, held_inodes_count;
+
+static size_t held_slot (struct held_inode *table, size_t size, dev_t dev, ino_t ino) {
+  uint64_t key = ((uint64_t)dev * 1099511628211ULL) ^ (uint64_t)ino;
+  size_t at = (size_t)(key ^ (key >> 29)) & (size - 1);
+  while (table[at].used && !(table[at].dev == dev && table[at].ino == ino)) at = (at + 1) & (size - 1);
+  return at;
+}
+
+static uint64_t held_inode (const struct stat *st, uint64_t hash) {
+  if (held_inodes_count * 2 >= held_inodes_size) {
+    size_t size = held_inodes_size == 0 ? 256 : held_inodes_size * 2;
+    struct held_inode *grown = cosmic_calloc(size, sizeof *grown);
+    if (grown == NULL) return hash;
+    for (size_t i = 0; i < held_inodes_size; i++) {
+      if (held_inodes[i].used) grown[held_slot(grown, size, held_inodes[i].dev, held_inodes[i].ino)] = held_inodes[i];
+    }
+    cosmic_free(held_inodes);
+    held_inodes = grown;
+    held_inodes_size = size;
+  }
+  size_t at = held_slot(held_inodes, held_inodes_size, st->st_dev, st->st_ino);
+  if (held_inodes[at].used) return held_inodes[at].hash;
+  held_inodes[at] = (struct held_inode){ st->st_dev, st->st_ino, hash, true };
+  held_inodes_count++;
+  return hash;
 }
 
 /* Gives the Stat table on top of the stack fixed times and an inode of
@@ -758,7 +802,9 @@ COSMIC_SYSCALL(hold_tree_times, 1) {
  * beneath it: every time COSMIC_TREE_TIME and the inode a hash of its
  * place in the tree, so a test reads what every checkout of the same
  * content gives (build/test_key.tl's rule). */
-static void hold_fields (lua_State *L, const char *real) {
+static void hold_fields (lua_State *L, const char *real, const struct stat *st) {
+  /* A leading "//" is one "/" here, but realpath may keep it. */
+  while (real[0] == '/' && real[1] == '/') real++;
   if (tree_held_length == 0 || strncmp(real, tree_held, tree_held_length) != 0) return;
   const char *rest = real + tree_held_length;
   if (rest[0] != '\0' && rest[0] != '/' && tree_held[tree_held_length - 1] != '/') return;
@@ -775,7 +821,7 @@ static void hold_fields (lua_State *L, const char *real) {
     snprintf(nanos, sizeof nanos, "%s_ns", times[i]);
     push_field(L, nanos, 0);
   }
-  push_field(L, "ino", (lua_Integer)hash);
+  push_field(L, "ino", (lua_Integer)held_inode(st, hash));
 }
 
 /* [`hold_fields`] of the file `path` names, the link itself where `link`:
@@ -783,11 +829,11 @@ static void hold_fields (lua_State *L, const char *real) {
  * resolves once its stat succeeded (a directory on it made unsearchable
  * between the two) reads as it is. Each costs a realpath, an lstat a
  * part, on every stat of the process once a tree is held. */
-static void hold_path (lua_State *L, const char *path, bool link) {
+static void hold_path (lua_State *L, const char *path, bool link, const struct stat *st) {
   if (tree_held_length == 0) return;
   char real[PATH_MAX];
   if (!link) {
-    if (realpath(path, real) != NULL) hold_fields(L, real);
+    if (realpath(path, real) != NULL) hold_fields(L, real, st);
     return;
   }
   const char *slash = strrchr(path, '/');
@@ -805,29 +851,36 @@ static void hold_path (lua_State *L, const char *path, bool link) {
   }
   if (realpath(directory, real) == NULL) return;
   if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-    if (realpath(path, real) != NULL) hold_fields(L, real);
+    if (realpath(path, real) != NULL) hold_fields(L, real, st);
     return;
   }
   size_t used = strlen(real);
   if (used + 1 + strlen(name) >= sizeof real) return;
   if (!(used == 1 && real[0] == '/')) real[used++] = '/';
   strcpy(real + used, name);
-  hold_fields(L, real);
+  hold_fields(L, real, st);
 }
 
 /* [`hold_fields`] of `name` in the directory open at `dir`, or of the
  * descriptor's own file where `name` is NULL. */
-static void hold_descriptor (lua_State *L, int dir, const char *name) {
+static void hold_descriptor (lua_State *L, int dir, const char *name, const struct stat *st) {
   if (tree_held_length == 0) return;
   char real[PATH_MAX];
   if (!descriptor_path(dir, real)) return;
+#if defined(__linux__)
+  /* A file gone from its place since it was opened has no place:
+   * /proc names it "<path> (deleted)". */
+  static const char deleted[] = " (deleted)";
+  size_t named = strlen(real);
+  if (named >= sizeof deleted - 1 && strcmp(real + named - (sizeof deleted - 1), deleted) == 0) return;
+#endif
   if (name != NULL) {
     size_t used = strlen(real);
     if (used + 1 + strlen(name) >= sizeof real) return;
     if (!(used == 1 && real[0] == '/')) real[used++] = '/';
     strcpy(real + used, name);
   }
-  hold_fields(L, real);
+  hold_fields(L, real, st);
 }
 
 COSMIC_SYSCALL(fstat, 1) {
@@ -837,7 +890,7 @@ COSMIC_SYSCALL(fstat, 1) {
     return cosmic_fail(L, errno);
   }
   cosmic_push_stat(L, &st);
-  hold_descriptor(L, fd, NULL);
+  hold_descriptor(L, fd, NULL, &st);
   return 1;
 }
 
@@ -849,7 +902,7 @@ COSMIC_SYSCALL(stat, 1) {
     return cosmic_fail(L, errno);
   }
   cosmic_push_stat(L, &st);
-  hold_path(L, path, false);
+  hold_path(L, path, false, &st);
   return 1;
 }
 
@@ -861,7 +914,7 @@ COSMIC_SYSCALL(lstat, 1) {
     return cosmic_fail(L, errno);
   }
   cosmic_push_stat(L, &st);
-  hold_path(L, path, true);
+  hold_path(L, path, true, &st);
   return 1;
 }
 
@@ -1047,7 +1100,7 @@ COSMIC_SYSCALL(fstatat, 2) {
   struct stat st;
   if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return cosmic_fail(L, errno);
   cosmic_push_stat(L, &st);
-  hold_descriptor(L, dir, name);
+  hold_descriptor(L, dir, name, &st);
   return 1;
 }
 
