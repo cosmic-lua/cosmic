@@ -719,7 +719,7 @@ static int push_portable_runtime (lua_State *L,
     return 1;
   }
   size_t encoded_length = fixed + basis_length;
-  unsigned char *encoded = malloc(encoded_length);
+  unsigned char *encoded = cosmic_malloc(encoded_length);
   if (encoded == NULL) return luaL_error(L, "runtime identity: out of memory");
   size_t at = 0;
   memcpy(encoded + at, domain, sizeof domain);
@@ -740,7 +740,7 @@ static int push_portable_runtime (lua_State *L,
   size_t digest_length = 0;
   int status = cosmic_digest("sha256", encoded, encoded_length, digest,
                              &digest_length);
-  free(encoded);
+  cosmic_free(encoded);
   lua_pop(L, 1);
   if (status != 0 || digest_length != COSMIC_PORTABLE_SHA256_LENGTH) {
     lua_pushnil(L);

@@ -105,8 +105,8 @@ static bool plain_name (const char *name) {
 
 static void free_environment (char **envp, lua_Integer count) {
   if (envp == NULL) return;
-  for (lua_Integer i = 0; i < count; i++) free(envp[i]);
-  free(envp);
+  for (lua_Integer i = 0; i < count; i++) cosmic_free(envp[i]);
+  cosmic_free(envp);
 }
 
 #if defined(__linux__)
@@ -311,7 +311,7 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
     size_t room = TRAMPOLINE_LIMITS + 2 * (size_t)plan->rlimit_count +
                   (size_t)parameters + 1 + count + 1;
     errno = 0;
-    words = calloc(room, sizeof *words);
+    words = cosmic_calloc(room, sizeof *words);
     if (words == NULL) {
       failure = ENOMEM;
     } else if (!cosmic_executable_path(core, sizeof core)) {
@@ -415,7 +415,7 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
     }
     posix_spawn_file_actions_destroy(&actions);
   }
-  free(words);
+  cosmic_free(words);
   for (int t = 0; t <= top; t++) {
     if (pinned[t] >= 0) close(pinned[t]);
   }
@@ -515,6 +515,9 @@ static size_t pair_count, pair_room;
 static bool sandbox_room (void) {
   if (pair_count < pair_room) return true;
   size_t room = pair_room == 0 ? 16 : pair_room * 2;
+  /* libc's: the table lives as long as the process and is never freed,
+   * so on the checked core's counted heap it would read as a leak in any
+   * test that measures the heap across a first unveiled spawn. */
   struct sandbox_pair *grown = realloc(pairs, room * sizeof *grown);
   if (grown == NULL) {
     errno = ENOMEM;
@@ -1341,7 +1344,7 @@ static int drop_held_names (const struct spawn_options *o, struct spawn_root *r)
   int named = 0;
   for (int i = 0; i < o->unveil_count; i++) named = named || r->given_names[i] != NULL;
   if (!named) return 0;
-  const char **placed = malloc((size_t)o->unveil_count * sizeof *placed);
+  const char **placed = cosmic_malloc((size_t)o->unveil_count * sizeof *placed);
   if (placed == NULL) return ENOMEM;
   int root = 0;
   for (int i = 0; i < o->unveil_count; i++) {
@@ -1365,7 +1368,7 @@ static int drop_held_names (const struct spawn_options *o, struct spawn_root *r)
     }
     if (held) r->given_names[i] = NULL;
   }
-  free(placed);
+  cosmic_free(placed);
   return 0;
 }
 
@@ -1401,11 +1404,11 @@ static void permute (void *items, size_t size, const struct placed_order *order,
 static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
   int count = o->unveil_count;
   size_t used = 0, room = (size_t)count * 64;
-  size_t *at = malloc((size_t)count * 2 * sizeof *at);
-  char *block = malloc(room);
+  size_t *at = cosmic_malloc((size_t)count * 2 * sizeof *at);
+  char *block = cosmic_malloc(room);
   if (at == NULL || block == NULL) {
-    free(at);
-    free(block);
+    cosmic_free(at);
+    cosmic_free(block);
     return ENOMEM;
   }
   r->resolved = block;
@@ -1414,9 +1417,9 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
    * may have planted it, and the bind would show what it names. One with
    * a descriptor is bound from that. Linux alone builds a root. */
 #if defined(__linux__)
-  int *writers = malloc((size_t)count * sizeof *writers);
+  int *writers = cosmic_malloc((size_t)count * sizeof *writers);
   if (writers == NULL) {
-    free(at);
+    cosmic_free(at);
     return ENOMEM;
   }
   int writer_count = cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers);
@@ -1468,7 +1471,7 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     }
     if (used + real_length + n + 2 > room) {
       while (used + real_length + n + 2 > room) room *= 2;
-      char *grown = realloc(r->resolved, room);
+      char *grown = cosmic_realloc(r->resolved, room);
       if (grown == NULL) {
         failure = ENOMEM;
         break;
@@ -1484,10 +1487,10 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     used += n + 1;
   }
 #if defined(__linux__)
-  free(writers);
+  cosmic_free(writers);
 #endif
   if (failure) {
-    free(at);
+    cosmic_free(at);
     return failure;
   }
   for (int i = 0; i < count; i++) {
@@ -1496,13 +1499,13 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     r->given_names[i] = o->unveiled_at[i] == NULL && plain_name(name) && strcmp(name, r->resolved_paths[i]) != 0
                           ? name : NULL;
   }
-  free(at);
-  struct placed_order *order = malloc((size_t)count * sizeof *order);
-  void *scratch = malloc((size_t)count * (sizeof(char *) > sizeof(struct sandbox_file_id)
+  cosmic_free(at);
+  struct placed_order *order = cosmic_malloc((size_t)count * sizeof *order);
+  void *scratch = cosmic_malloc((size_t)count * (sizeof(char *) > sizeof(struct sandbox_file_id)
                                              ? sizeof(char *) : sizeof(struct sandbox_file_id)));
   if (order == NULL || scratch == NULL) {
-    free(order);
-    free(scratch);
+    cosmic_free(order);
+    cosmic_free(scratch);
     return ENOMEM;
   }
   for (int i = 0; i < count; i++) {
@@ -1518,8 +1521,8 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
   permute(o->unveiled_noexec, sizeof *o->unveiled_noexec, order, count, scratch);
   permute(o->unveiled_idmap, sizeof *o->unveiled_idmap, order, count, scratch);
   permute(o->unveiled_fd, sizeof *o->unveiled_fd, order, count, scratch);
-  free(order);
-  free(scratch);
+  cosmic_free(order);
+  cosmic_free(scratch);
   return 0;
 }
 
@@ -1533,15 +1536,20 @@ static int mark_unix_binds (const struct spawn_options *o, char *const *resolved
   int found = 0;
   for (int j = 0; j < o->grant_count; j++) found += (o->grant_letters[j] & GRANT_UNIX) != 0;
   if (found == 0 || o->unveil_count == 0) return 0;
-  char **reals = calloc((size_t)found, sizeof *reals);
+  char **reals = cosmic_calloc((size_t)found, sizeof *reals);
   if (reals == NULL) return ENOMEM;
   int count = 0, failure = 0;
   for (int j = 0; !failure && j < o->grant_count; j++) {
     char real[PATH_MAX];
     if (!(o->grant_letters[j] & GRANT_UNIX) || realpath(o->grant_paths[j], real) == NULL) continue;
-    reals[count] = strdup(real);
-    if (reals[count] == NULL) failure = ENOMEM;
-    else count++;
+    size_t length = strlen(real) + 1;
+    reals[count] = cosmic_malloc(length);
+    if (reals[count] == NULL) {
+      failure = ENOMEM;
+    } else {
+      memcpy(reals[count], real, length);
+      count++;
+    }
   }
   if (!failure) {
     qsort(reals, (size_t)count, sizeof *reals, compare_names);
@@ -1550,8 +1558,8 @@ static int mark_unix_binds (const struct spawn_options *o, char *const *resolved
       if (count > 0 && bsearch(&key, reals, (size_t)count, sizeof *reals, compare_names) != NULL) marks[i] = 1;
     }
   }
-  for (int i = 0; i < count; i++) free(reals[i]);
-  free(reals);
+  for (int i = 0; i < count; i++) cosmic_free(reals[i]);
+  cosmic_free(reals);
   return failure;
 }
 #endif
@@ -1622,7 +1630,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
   *path_given = path;
   *cwd_given = cwd;
   if (prepare_error) {
-    free(r->resolved);
+    cosmic_free(r->resolved);
     r->resolved = NULL;
   }
   return prepare_error;
@@ -1887,7 +1895,7 @@ COSMIC_SYSCALL(spawn, 1) {
     }
   }
 
-  char **argv = calloc((size_t)argc + 1, sizeof *argv);
+  char **argv = cosmic_calloc((size_t)argc + 1, sizeof *argv);
   if (argv == NULL) return cosmic_fail(L, ENOMEM);
   for (size_t i = 1; i <= argc; i++) {
     lua_rawgeti(L, 2, (lua_Integer)i);
@@ -1897,19 +1905,19 @@ COSMIC_SYSCALL(spawn, 1) {
 
   char **envp = COSMIC_ENVIRON;
   if (!lua_isnoneornil(L, 3)) {
-    envp = calloc((size_t)envc + 1, sizeof *envp);
-    if (envp == NULL) { free(argv); return cosmic_fail(L, ENOMEM); }
+    envp = cosmic_calloc((size_t)envc + 1, sizeof *envp);
+    if (envp == NULL) { cosmic_free(argv); return cosmic_fail(L, ENOMEM); }
     lua_Integer at = 0;
     lua_pushnil(L);
     while (lua_next(L, 3) != 0) {
       size_t name_len, value_len;
       const char *name = lua_tolstring(L, -2, &name_len);
       const char *value = lua_tolstring(L, -1, &value_len);
-      char *entry = malloc(name_len + value_len + 2);
+      char *entry = cosmic_malloc(name_len + value_len + 2);
       if (entry == NULL) {
         lua_pop(L, 2);
         free_environment(envp, at);
-        free(argv);
+        cosmic_free(argv);
         return cosmic_fail(L, ENOMEM);
       }
       memcpy(entry, name, name_len);
@@ -1922,7 +1930,7 @@ COSMIC_SYSCALL(spawn, 1) {
 
   int status_pipe[2];
   if (pipe(status_pipe) != 0) {
-    int number = errno; if (envp != COSMIC_ENVIRON) free_environment(envp, envc); free(argv);
+    int number = errno; if (envp != COSMIC_ENVIRON) free_environment(envp, envc); cosmic_free(argv);
     return cosmic_fail(L, number);
   }
   /* Move both ends clear of every descriptor the child is handed, so
@@ -1952,7 +1960,7 @@ COSMIC_SYSCALL(spawn, 1) {
     if (status_read >= 0) close(status_read);
     if (status_write >= 0) close(status_write);
     if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
-    free(argv);
+    cosmic_free(argv);
     return cosmic_fail(L, promote_error);
   }
   struct spawn_root root;
@@ -1967,7 +1975,7 @@ COSMIC_SYSCALL(spawn, 1) {
       close(status_read);
       close(status_write);
       if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
-      free(argv);
+      cosmic_free(argv);
       return cosmic_fail(L, prepare_error);
     }
   }
@@ -2061,7 +2069,7 @@ COSMIC_SYSCALL(spawn, 1) {
   if (grant_error == 0 && o.promising && (o.promise_bits & COSMIC_PROMISE_JIT) == 0 &&
       exec_mdwe_wanted()) {
     snprintf(exec_mdwe_status, sizeof exec_mdwe_status, "%d", top + 1);
-    exec_mdwe_argv = calloc(argc + 3, sizeof *exec_mdwe_argv);
+    exec_mdwe_argv = cosmic_calloc(argc + 3, sizeof *exec_mdwe_argv);
     if (exec_mdwe_argv == NULL) {
       grant_error = ENOMEM;
     } else {
@@ -2079,7 +2087,7 @@ COSMIC_SYSCALL(spawn, 1) {
      * may not make a memfd of. */
     if (grant_error == EPERM || grant_error == EACCES) {
       grant_error = 0;
-      free(exec_mdwe_argv);
+      cosmic_free(exec_mdwe_argv);
       exec_mdwe_argv = NULL;
     } else if (grant_error != 0) {
       snprintf(grant_message, sizeof grant_message,
@@ -2091,7 +2099,7 @@ COSMIC_SYSCALL(spawn, 1) {
   if (grant_error != 0) {
 #if defined(__linux__)
     if (exec_mdwe >= 0) close(exec_mdwe);
-    free(exec_mdwe_argv);
+    cosmic_free(exec_mdwe_argv);
     /* A failure after the ruleset was made: the memfd's. */
     if (confine >= 0) close(confine);
 #endif
@@ -2099,8 +2107,8 @@ COSMIC_SYSCALL(spawn, 1) {
     close(status_write);
     if (root_dir[0] != '\0') rmdir(root_dir);
     if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
-    free(argv);
-    free(root.resolved);
+    cosmic_free(argv);
+    cosmic_free(root.resolved);
     lua_pushnil(L);
     lua_pushstring(L, grant_message);
     lua_pushinteger(L, grant_error);
@@ -2160,7 +2168,7 @@ COSMIC_SYSCALL(spawn, 1) {
   if (o.granting) close(confine);
 #if defined(__linux__)
   if (exec_mdwe >= 0) close(exec_mdwe);
-  free(exec_mdwe_argv);
+  cosmic_free(exec_mdwe_argv);
 #endif
 #if defined(__linux__)
   int restore_error = 0;
@@ -2178,10 +2186,10 @@ COSMIC_SYSCALL(spawn, 1) {
   close(status_write);
   if (given != envp) free(given);
   if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
-  free(argv);
+  cosmic_free(argv);
   if (idmap_failed >= 0 && idmap_failed < o.unveil_count)
     snprintf(idmap_path, sizeof idmap_path, "%s", resolved_paths[idmap_failed]);
-  free(root.resolved);
+  cosmic_free(root.resolved);
 #if defined(__linux__)
   if (restore_error != 0) {
     /* Exec may already have succeeded. Keep ownership until the child

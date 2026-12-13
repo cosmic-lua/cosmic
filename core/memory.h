@@ -14,12 +14,14 @@
  * stays libc's: the two heaps are not interchangeable in the checked
  * core, whose blocks carry a header libc knows nothing of.
  *
- * TODO: route the rest of what this C allocates and frees through here
- * too: core/syscalls.c's `execve` and core/spawn.c's `spawn` argument and
- * environment arrays and its sandbox pairs, core/syscalls_fs.c's tree walk, and
- * core/store.c's `push_portable_runtime` still call libc by name, so the
- * checked core neither counts them nor fails them. `spawn`'s must stay
- * allocated before the child is cloned.
+ * That covers core/syscalls.c's `execve` and core/spawn.c's `spawn`
+ * argument and environment arrays (which `spawn` must allocate before
+ * the child is cloned: a child sharing this memory allocates nothing),
+ * the unveiled paths `resolve_unveiled` resolves and the `u` grants
+ * `mark_unix_binds` does, core/sandbox_rules.c's ruleset scratch and
+ * core/store.c's portable runtime. Left on libc: the environment
+ * `cosmic_coverage_environment` returns (core/coverage.c allocates it)
+ * and spawn.c's table of sandbox pairs, which is never freed.
  */
 
 #ifndef COSMIC_MEMORY_H
