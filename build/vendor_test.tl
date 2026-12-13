@@ -360,3 +360,53 @@ local function test_fetch_holds_the_download_to_every_digest_the_pin_gives(dir: 
   assert(assert(options.digests)["sha3-256"] == "bb", "the download is not held to the sha3-256")
   assert(options.roots == "mozilla")
 end
+
+--- A GitHub archive URL names its repository and a tag or a commit,
+--- which git fetches where the archive URL is refused; any other URL, or
+--- one whose names could leave the repository or read as an option,
+--- names none.
+local function test_a_github_archive_url_names_its_repository_and_ref()
+  local tagged = assert(Vendor.github_archive("https://github.com/aws/aws-lc/archive/refs/tags/v5.16.0.tar.gz"))
+  assert(tagged.remote == "https://github.com/aws/aws-lc" and tagged.ref == "refs/tags/v5.16.0", tagged.ref)
+  local sha = "a06f1adbe5522f3c939cd6a3f13d5ec7f4c1a988"
+  local commit = assert(Vendor.github_archive("https://github.com/cr-marcstevens/sha1collisiondetection/archive/" ..
+      sha .. ".tar.gz"))
+  assert(commit.remote == "https://github.com/cr-marcstevens/sha1collisiondetection" and commit.ref == sha)
+  for _, url in ipairs({
+      "https://github.com/richgel999/miniz/releases/download/3.1.2/miniz-3.1.2.zip",
+      "https://raw.githubusercontent.com/simdutf/simdutf/v9.5.0/LICENSE-MIT",
+      "https://github.com/aws/aws-lc/archive/refs/tags/v5.16.0.zip",
+      "https://github.com/aws/aws-lc/archive/refs/heads/main.tar.gz",
+      "https://github.com/aws/aws-lc/archive/refs/tags/../x.tar.gz",
+      "https://github.com/aws/aws-lc/archive/refs/tags/-upload-pack=x.tar.gz",
+      "https://github.com/aws/aws-lc/archive/refs/tags/-x.tar.gz",
+      "https://github.com/aws/aws-lc/archive/refs/tags/.x.tar.gz",
+      "https://github.com/aws/aws-lc/archive/refs/tags/a..b.tar.gz",
+      "https://github.com/../aws-lc/archive/refs/tags/v1.tar.gz",
+      "https://github.com/aws/aws-lc/archive/a06f1ad.tar.gz",
+      "http://github.com/aws/aws-lc/archive/refs/tags/v5.16.0.tar.gz",
+      "https://github.com.example/aws/aws-lc/archive/refs/tags/v5.16.0.tar.gz",
+  }) do
+    assert(Vendor.github_archive(url) == nil, url)
+  end
+end
+
+--- The command lines make both forms GitHub serves an archive in, from
+--- the one ref fetched, under the PIN's strip: git's own gzip, and git's
+--- tar through `gzip -n`. (They check the command lines, not GitHub's
+--- bytes: the PIN's digests check those at each fetch.)
+local function test_a_github_archive_is_made_in_both_of_githubs_forms()
+  local source = assert(Vendor.github_archive("https://github.com/o/r/archive/refs/tags/v1.tar.gz"))
+  local commands = Vendor.git_archive_commands("git", "gzip", source, "r-1/", "/c/s")
+  local lines: mut {string} = {}
+  for i, argv in ipairs(commands) do
+    lines[i] = table.concat(argv, " ")
+  end
+  assert(table.concat(lines, "\n") == table.concat({
+    "git init -q /c/s",
+    "git -C /c/s fetch -q --depth 1 --no-tags https://github.com/o/r refs/tags/v1",
+    "git -C /c/s -c tar.umask=0002 archive --format=tar.gz --prefix=r-1/ -o /c/s.git.tar.gz FETCH_HEAD",
+    "git -C /c/s -c tar.umask=0002 archive --format=tar --prefix=r-1/ -o /c/s.tar FETCH_HEAD",
+    "gzip -n -f /c/s.tar",
+  }, "\n"), table.concat(lines, "\n"))
+end
