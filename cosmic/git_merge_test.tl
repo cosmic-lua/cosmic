@@ -218,7 +218,8 @@ local function test_merge_follows_renames(tmp: string)
     { { { path = "a.txt" }, { path = "moved.txt", text = text } } },
     { { { path = "a.txt" } } })
   got, why = v.repo:merge(v.theirs[1]!, WHO)
-  assert(got == nil and tostring(why):find("conflicts in a.txt", 1, true) ~= nil, tostring(why))
+  assert(got == nil and tostring(why):find("conflicts in a.txt (renamed to moved.txt in ours, deleted in theirs)", 1,
+    true) ~= nil, tostring(why))
   assert(read(v.root, "moved.txt") == text)
 end
 

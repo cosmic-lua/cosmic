@@ -1382,6 +1382,10 @@ local function read_index(path: string): (Index) | (nil, Failure)
       at = start + (len + 8) // 8 * 8 - fixed
     end
     previous = entry_path
+    -- Another tool may have written the index: a path git refuses
+    -- would have status and diff read beside or outside the worktree.
+    local bad = path_trouble(entry_path)
+    if bad ~= nil then return refuse("the index holds a path git refuses: " .. bad, entry_path) end
     entries[#entries + 1] = {
       ctime = ctime, ctime_ns = ctime_ns, mtime = mtime, mtime_ns = mtime_ns,
       dev = dev, ino = ino, mode = mode, uid = uid, gid = gid, size = size,
@@ -3566,15 +3570,16 @@ local class Repository is Git.Repo
       if stage_of(e) ~= 0 then return refuse("the index has unmerged paths: " .. e.path) end
       if e.xflags & XFLAG_INTENT_TO_ADD == 0 then
         local bad = path_trouble(e.path)
-        if bad ~= nil then return refuse("the index holds a path git refuses: " .. bad, e.path) end
+        if bad ~= nil then return refuse("a tree may not hold this path: " .. bad, e.path) end
         local kind = e.mode & 0xF000
         local mode = if kind == 0x8000 then (if e.mode & 0x49 ~= 0 then 0x81ED else 0x81A4 end)
           elseif kind == 0xA000 or kind == 0xE000 then kind else 0 end
         if mode == 0 then return refuse("the index holds an entry of unknown mode", e.path) end
         -- As add and checkout refuse it: another tool may have written
-        -- the index, and git clients refuse a linked .gitmodules.
+        -- the index, or a merge may bring it, and git clients refuse a
+        -- linked .gitmodules.
         if mode == 0xA000 and is_gitmodules(e.path) then
-          return refuse("the index holds a .gitmodules that is a symbolic link", e.path)
+          return refuse("a tree may not hold a .gitmodules that is a symbolic link", e.path)
         end
         local node = top
         local parts: mut {string} = {}
@@ -5631,10 +5636,10 @@ local class Repository is Git.Repo
       nt[k] = v
     end
     local clashes: mut {string} = {}
-    local function carry(from: string, to: string, other: mut {string:Git.TreeEntry})
+    local function carry(from: string, to: string, other: mut {string:Git.TreeEntry}, mover: string, deleter: string)
       -- The other side deleted what this one moved: git's rename/delete.
       if other[from] == nil then
-        clashes[#clashes + 1] = from
+        clashes[#clashes + 1] = from .. " (renamed to " .. to .. " in " .. mover .. ", deleted in " .. deleter .. ")"
         return
       end
       local e = nb[from]!
@@ -5666,9 +5671,9 @@ local class Repository is Git.Repo
         end
       elseif o_to ~= nil then
         -- A path the other side added at the new name too is no move.
-        if nt[o_to] == nil then carry(from, o_to, nt) end
+        if nt[o_to] == nil then carry(from, o_to, nt, "ours", "theirs") end
       elseif t_to ~= nil then
-        if no[t_to] == nil then carry(from, t_to, no) end
+        if no[t_to] == nil then carry(from, t_to, no, "theirs", "ours") end
       end
     end
     return { base = nb, ours = no, theirs = nt, clashes = clashes }

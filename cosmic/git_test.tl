@@ -603,7 +603,8 @@ local function test_a_hostile_store_config_and_index_are_refused(tmp: string)
   -- An index another tool wrote, with a .gitmodules that is a link, or
   -- a path that holds a backslash: no tree or commit is made of it.
   for _, bad in ipairs({ { path = ".gitmodules", mode = 0xA000, want = ".gitmodules that is a symbolic link" },
-      { path = "a\\b", mode = 0x81A4, want = "path holds a backslash" } }) do
+      { path = "a\\b", mode = 0x81A4, want = "path holds a backslash" },
+      { path = "../outside", mode = 0x81A4, want = "path holds a \"..\" part" } }) do
     local entry = string.pack(">I4I4I4I4I4I4I4I4I4I4c20I2", 0, 0, 0, 0, 0, 0, bad.mode, 0, 0, 0,
       assert(Codec.unhex(oid)), #bad.path) .. bad.path .. "\0"
     entry = entry .. string.rep("\0", (8 - #entry % 8) % 8)
@@ -613,6 +614,10 @@ local function test_a_hostile_store_config_and_index_are_refused(tmp: string)
     assert(tree == nil and tostring(tree_why):find(bad.want, 1, true) ~= nil, tostring(tree_why))
     local commit, commit_why = opened:commit({ message = "from a hostile index", allow_empty = true })
     assert(commit == nil and tostring(commit_why):find(bad.want, 1, true) ~= nil, tostring(commit_why))
+    if bad.mode ~= 0xA000 then
+      local status, status_why = opened:status()
+      assert(status == nil and tostring(status_why):find(bad.want, 1, true) ~= nil, tostring(status_why))
+    end
   end
 end
 
