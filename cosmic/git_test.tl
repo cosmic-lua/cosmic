@@ -13,6 +13,7 @@ local Test = require("cosmic.test")
 local Child = require("cosmic.child")
 local fixture = require("build.child_lua_fixture")
 local Bench = require("cosmic.bench")
+local GitFixture = require("build.git_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" } } }
 
@@ -658,7 +659,7 @@ local function test_worktree_add_remove_and_prune(tmp: string)
   none, why = repo:worktree_add(tmp .. "/full", "HEAD")
   assert(none == nil and tostring(why):find("is not empty", 1, true) ~= nil, tostring(why))
   none, why = repo:worktree_add(root .. "/.git/inside", "HEAD")
-  assert(none == nil and tostring(why):find("own directory", 1, true) ~= nil, tostring(why))
+  assert(none == nil and tostring(why):find("own files", 1, true) ~= nil, tostring(why))
   none, why = repo:worktree_add(tmp .. "/nowhere", "no-such-rev")
   assert(none == nil)
   assert(not assert(Fs.status(tmp .. "/nowhere")).exists)
@@ -685,8 +686,75 @@ local function test_worktree_add_remove_and_prune(tmp: string)
   assert(#pruned == 1 and pruned[1] == "third", table.concat(pruned, ","))
   local left = assert(repo:worktrees())
   assert(#left == 1 and left[1]!.name == "wt1" and left[1]!.locked == "on a removable disk\n")
+  assert(not assert(Fs.status(repo.commondir .. "/worktrees/third")).exists)
   local locked, locked_why = repo:worktree_remove(tmp .. "/other/wt", true)
   assert(locked == nil and tostring(locked_why):find("locked: on a removable disk", 1, true) ~= nil, tostring(locked_why))
+end
+
+--- Worktree files another tool wrote, or that were changed by hand, as
+--- git reads them: a gitdir file with CRLF or a blank line names a live
+--- worktree, a locked that is no file still locks, and a failure after
+--- the worktree's files are made takes out what it made and leaves an
+--- empty directory given to it. Remove refuses a modified file, a .git
+--- that is a link or names other files, and a worktree file that names
+--- a directory holding the main worktree; it takes out the files of a
+--- worktree whose directory is gone.
+local function test_worktree_files_written_by_others(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  local common = repo.commondir
+  local live = tmp .. "/live"
+  assert(repo:worktree_add(live, "HEAD"))
+  live = assert(Fs.absolute(live))
+  assert(Fs.write(common .. "/worktrees/live/gitdir", live .. "/.git\r\n\n"))
+  assert(#assert(repo:worktree_prune()) == 0)
+  assert(assert(repo:worktrees())[1]!.path == live)
+  -- A locked that is a directory still locks.
+  local held = tmp .. "/held"
+  assert(repo:worktree_add(held, "HEAD"))
+  assert(Fs.mkdirs(common .. "/worktrees/held/locked"))
+  assert(Fs.remove_tree(held))
+  assert(#assert(repo:worktree_prune()) == 0)
+  assert(assert(Fs.status(common .. "/worktrees/held")).exists)
+  assert(Fs.remove_tree(common .. "/worktrees/held"))
+  -- A failure after its files are made (a blob the store lacks) takes
+  -- them out, and an empty directory given stays, empty.
+  local broken = GitFixture.loose_commit(root, { { "100644", "gone.txt", string.rep("ab", 20) } })
+  assert(Fs.mkdirs(tmp .. "/given"))
+  local none, why = repo:worktree_add(tmp .. "/given", broken)
+  assert(none == nil, "a worktree of a commit whose blob is missing")
+  assert(#assert(Fs.list(tmp .. "/given")) == 0, tostring(why))
+  assert(not assert(Fs.status(common .. "/worktrees/given")).exists)
+  -- Remove refuses a modified tracked file unless forced.
+  local name = next(assert(repo:files("HEAD")))!
+  assert(Fs.write(live .. "/" .. name, "changed\n"))
+  local kept, kept_why = repo:worktree_remove(live)
+  assert(kept == nil and tostring(kept_why):find("pass force", 1, true) ~= nil, tostring(kept_why))
+  -- A .git that is a link, or that names another worktree's files, is refused.
+  local other = tmp .. "/other"
+  assert(repo:worktree_add(other, "HEAD"))
+  local dotgit = assert(Fs.read(live .. "/.git"))
+  assert(Fs.remove(live .. "/.git"))
+  assert(Fs.symlink(other .. "/.git", live .. "/.git"))
+  local linked, linked_why = repo:worktree_remove(live, true)
+  assert(linked == nil and tostring(linked_why):find("not a regular file", 1, true) ~= nil, tostring(linked_why))
+  assert(Fs.remove(live .. "/.git"))
+  assert(Fs.write(live .. "/.git", "gitdir: " .. common .. "/worktrees/other\n"))
+  local crossed, crossed_why = repo:worktree_remove(live, true)
+  assert(crossed == nil and tostring(crossed_why):find("not the worktree's files", 1, true) ~= nil, tostring(crossed_why))
+  assert(Fs.write(live .. "/.git", dotgit))
+  -- A worktree file that names the directory holding the main worktree.
+  assert(Fs.mkdirs(common .. "/worktrees/evil"))
+  assert(Fs.write(common .. "/worktrees/evil/gitdir", tmp .. "/.git\n"))
+  local evil, evil_why = repo:worktree_remove(tmp, true)
+  assert(evil == nil and tostring(evil_why):find("main worktree", 1, true) ~= nil, tostring(evil_why))
+  assert(assert(Fs.status(root .. "/.git")).exists)
+  assert(Fs.remove_tree(common .. "/worktrees/evil"))
+  -- A worktree whose directory is gone: its files are taken out.
+  assert(Fs.remove_tree(other))
+  assert(repo:worktree_remove(other))
+  assert(not assert(Fs.status(common .. "/worktrees/other")).exists)
+  assert(repo:worktree_remove(live, true))
 end
 
 --- Untracked files as `git status -uall` lists them: ignore rules from
