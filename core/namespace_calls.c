@@ -207,9 +207,11 @@ static int path_connect (lua_State *L) {
   int fd = cosmic_checkfd(L, 1);
   size_t size;
   const char *path = luaL_checklstring(L, 2, &size);
+  /* Checked on every platform, as an abstract name is: Linux's sun_path
+   * less its NUL. */
+  luaL_argcheck(L, size >= 1 && size <= ABSTRACT_NAME_MAX, 2, "a socket path is 1 to 107 bytes");
 #if defined(__linux__)
   struct sockaddr_un address;
-  luaL_argcheck(L, size >= 1 && size < sizeof address.sun_path, 2, "a socket path is 1 to 107 bytes");
   memset(&address, 0, sizeof address);
   address.sun_family = AF_UNIX;
   memcpy(address.sun_path, path, size);
