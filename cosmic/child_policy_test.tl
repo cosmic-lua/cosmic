@@ -176,8 +176,11 @@ local function test_the_environment_is_the_policys_alone(tmp: string)
   assert(passed ~= nil, "the test has no TMPDIR to pass through")
   local hidden: string?
   for name in pairs(sys.environ()) do
-    -- PWD aside: a macOS start sets it where the policy names none.
-    if name ~= "TMPDIR" and name ~= "PWD" and hidden == nil then hidden = name end
+    -- PWD aside: a macOS start sets it where the policy names none; COSMIC_SANDBOX_HELD, which a start sets to
+    -- what it holds the child to ([`Sandbox.held`]).
+    if name ~= "TMPDIR" and name ~= "PWD" and name ~= "COSMIC_SANDBOX_HELD" and hidden == nil then
+      hidden = name
+    end
   end
   local script = { "env", "TMPDIR", "SET", "ABSENT", hidden or "NOT_THERE" }
   local policy: Sandbox.Policy = { grants = itself(probe, { { env = "TMPDIR" }, { env = "ABSENT" } }),
