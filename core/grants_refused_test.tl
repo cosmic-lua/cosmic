@@ -18,16 +18,29 @@ Test.policy{}
 
 local process = require("cosmic.internal.process")
 
+--- A table of up to three fields, each value as untrusted as an untyped
+--- caller's (`any`).
+local function fields(k1: string, v1: any, k2?: string, v2?: any, k3?: string, v3?: any): {string:any}
+  local out: mut {string:any} = {}
+  out[k1] = v1
+  if k2 ~= nil then out[k2] = v2 end
+  if k3 ~= nil then out[k3] = v3 end
+  return out
+end
+
+--- Starts a program on `options`, as an untyped caller could: whether
+--- the start raised, and why.
+local function spawn_raised(options: {string:any}): boolean, string
+  local started, why = pcall(process.spawn, options as raw_process.SpawnOptions) -- checked: overload_none, cast_refused
+  return not started, tostring(why)
+end
+
 --- Starts `probe` under a sandbox of the one field `name` holding `value`,
 --- and `promises` where given, as an untyped caller could: whether the
 --- start raised, and why.
 local function raised(probe: string, name: string, value: any, promises?: any): boolean, string
-  local sandbox: mut {string:any} = {}
-  sandbox[name] = value
-  sandbox["promises"] = promises
-  local started, why = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
-    sandbox = sandbox as raw_process.Sandbox }) -- checked: cast_refused
-  return not started, tostring(why)
+  local argv: {string} = { probe }
+  return spawn_raised(fields("path", probe, "argv", argv, "sandbox", fields(name, value, "promises", promises)))
 end
 
 local function test_a_degenerate_grant_raises(tmp: string)
@@ -60,6 +73,28 @@ local function test_grants_without_promises_raise(tmp: string)
   local refused, why = raised(probe, "grants", grants)
   assert(refused and why:find("grants need promises", 1, true) ~= nil and
       why:find("abstract unix name", 1, true) ~= nil, why)
+end
+
+--- A refusal of a malformed option names it, as an error of spawn's
+--- argument: the sandbox's promises, rlimits and grants, and the path.
+local function test_a_refusal_names_its_field(tmp: string)
+  local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
+  local argv: {string} = { probe }
+  local none: {string} = {}
+  local function says(path: any, sandbox: {string:any}, want: string)
+    local _, text = spawn_raised(fields("path", path, "argv", argv, "sandbox", sandbox))
+    assert(text:find("bad argument #1 to 'spawn'", 1, true) ~= nil and text:find(want, 1, true) ~= nil,
+      want .. ": " .. text)
+  end
+  says(probe, fields("promises", { "fly" }), "(sandbox: promises: a promise is ")
+  says(probe, fields("rlimits", { nofile = "many" }), "(sandbox: rlimits: an rlimit is an integer)")
+  says(probe, fields("rlimits", { stack = 1 }), "(sandbox: rlimits: an rlimit is ")
+  says(probe, fields("promises", none, "grants", { { path = 1, access = "r" } }),
+    "(sandbox: grants: a grant's path must be a string)")
+  says(probe, fields("promises", none, "grants", { { path = probe, access = "q" } }),
+    "(sandbox: grants: a grant's access is letters")
+  says(7, fields("promises", none), "(path must be a string)")
+  says("a\0b", fields("promises", none), "(path contains a NUL byte)")
 end
 
 --- A sandbox naming an option spawn no longer has is refused, so a
