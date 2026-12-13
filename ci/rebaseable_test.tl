@@ -1,3 +1,4 @@
+local Flags = require("cosmic.flags")
 local GithubApi = require("ci.github_api")
 local Rebaseable = require("ci.rebaseable")
 
@@ -28,6 +29,12 @@ local function fake(...: string): Rebaseable.Context, {string}
       calls[#calls + 1] = call
     end }
   return c, calls
+end
+
+--- `argv` as the driver's dispatch parses it for the command.
+local function parsed(argv: {string}): Flags.Parsed
+  local got, why = Flags.parse(argv, 1, Rebaseable.spec())
+  return (assert(got, why))
 end
 
 local function pull(rebaseable: string, state?: string, mergeable?: string): string
@@ -100,9 +107,9 @@ end
 --- The command exits 0 where the branch replays and 1 where it does not.
 local function test_the_command_exits_by_the_answer()
   local passing, _ = fake(pull("true"))
-  assert(Rebaseable.command({}, passing) == 0)
+  assert(Rebaseable.command(parsed({}), passing) == 0)
   local failing, _ = fake(pull("false"))
-  assert(Rebaseable.command({}, failing) == 1)
+  assert(Rebaseable.command(parsed({}), failing) == 1)
 end
 
 --- With `--refuse`, a pull request that no longer replays is taken out of the queue and its auto-merge turned off, by
@@ -123,8 +130,8 @@ local function test_refuse_takes_a_branch_that_no_longer_replays_out_of_the_queu
   local conflicted, conflict = pcall(Rebaseable.refuse, conflicting)
   assert(not conflicted and tostring(conflict):find("conflicts with main", 1, true) ~= nil, tostring(conflict))
   local by_flag, _ = fake(noded, '{"data":{}}')
-  assert(Rebaseable.command({ "--refuse" }, by_flag) == 1)
-  assert(Rebaseable.command({ "--refuse", "x" }, (fake(noded))) == 1)
+  assert(Rebaseable.command(parsed({ "--refuse" }), by_flag) == 1)
+  assert(Rebaseable.command(parsed({ "--refuse", "x" }), (fake(noded))) == 1)
 end
 
 --- Each ask GitHub refuses, by status or by a GraphQL `errors` answer, is told as failed, not as done; a pull request

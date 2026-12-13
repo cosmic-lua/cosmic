@@ -183,7 +183,7 @@ local commands: {string:Command} = {
     usage = "DIR", handler = Unentered.command },
   rebaseable = { about = "fail a pull request whose branch the merge queue's rebase could not land, as GitHub works it out; " ..
       "with --refuse, take it out of the queue and turn its auto-merge off",
-    usage = "[--refuse]", handler = Rebaseable.command },
+    usage = "[--refuse]", spec = Rebaseable.spec(), options = Rebaseable.command },
   requeue = { about = "after a merge queue run that passed, put its pull request back in the queue where the queue dropped it",
     usage = "", handler = Requeue.command },
   fuzz = { about = "fuzz every property on the checked core, for fuzz.yml",

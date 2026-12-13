@@ -1404,6 +1404,18 @@ local function test_every_job_gates_the_run()
   end
 end
 
+--- GitHub's default policy for a public repository starts no
+--- pull_request_target run: each ends in startup_failure, with no job and
+--- no log, so the check it holds never runs (rebaseable.yml's did not, from
+--- 2026-12-08 to 2026-12-13). A workflow takes pull_request instead.
+local function test_no_workflow_runs_on_pull_request_target()
+  for path, workflow in pairs(decoded_workflows()) do
+    assert(workflow["on"]["pull_request_target"] == nil,
+      path .. ": runs on pull_request_target, which GitHub's policy for this public repository never starts; " ..
+        "run it on pull_request")
+  end
+end
+
 local function test_a_branch_push_starts_no_job_it_skips()
   local count = 0
   for path, workflow in pairs(decoded_workflows()) do
