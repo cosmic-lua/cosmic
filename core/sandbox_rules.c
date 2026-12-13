@@ -1012,14 +1012,17 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
 #endif
 
 /* The promises the list at stack index `list` names, as COSMIC_PROMISE_
- * bits: a name that is none is an error of argument `arg`. */
-unsigned read_promises (lua_State *L, int list, int arg) {
+ * bits: a name that is none is an error of argument `arg`, whose message
+ * starts with `field`, the option's name. */
+unsigned read_promises (lua_State *L, int list, int arg, const char *field) {
   unsigned bits = 0;
   lua_Integer promised = (lua_Integer)lua_rawlen(L, list);
   for (lua_Integer i = 1; i <= promised; i++) {
     lua_rawgeti(L, list, i);
     unsigned bit = lua_type(L, -1) == LUA_TSTRING ? cosmic_promise_named(lua_tostring(L, -1)) : 0;
-    if (bit == 0) luaL_argerror(L, arg, "a promise is \"fork\", \"jit\", \"fattr\", \"nest\" or \"setid\"");
+    if (bit == 0)
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: a promise is \"fork\", \"jit\", \"fattr\", \"nest\" or "
+                                               "\"setid\"", field));
     bits |= bit;
     lua_pop(L, 1);
   }
@@ -1036,8 +1039,9 @@ static const struct {
 };
 
 /* The limits the table at stack index `table` names, by `RLIMIT_NAMES`,
- * into `into`, which holds SPAWN_RLIMIT_MAX: how many. */
-int read_rlimits (lua_State *L, int table, int arg, struct spawn_rlimit *into) {
+ * into `into`, which holds SPAWN_RLIMIT_MAX: how many. A refusal is an
+ * error of argument `arg` that starts with `field`. */
+int read_rlimits (lua_State *L, int table, int arg, const char *field, struct spawn_rlimit *into) {
   int count = 0;
   lua_pushnil(L);
   while (lua_next(L, table) != 0) {
@@ -1047,10 +1051,13 @@ int read_rlimits (lua_State *L, int table, int arg, struct spawn_rlimit *into) {
       if (strcmp(name, RLIMIT_NAMES[n].name) == 0) resource = RLIMIT_NAMES[n].resource;
     }
     if (resource < 0)
-      luaL_argerror(L, arg, "an rlimit is \"nofile\", \"fsize\", \"cpu\", \"core\" or \"nproc\"");
-    if (!lua_isinteger(L, -1)) luaL_argerror(L, arg, "an rlimit is an integer");
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: an rlimit is \"nofile\", \"fsize\", \"cpu\", \"core\" or "
+                                               "\"nproc\"", field));
+    if (!lua_isinteger(L, -1))
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: an rlimit is an integer", field));
     into[count].resource = resource;
-    if (lua_tointeger(L, -1) < 0) luaL_argerror(L, arg, "an rlimit is not negative");
+    if (lua_tointeger(L, -1) < 0)
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: an rlimit is not negative", field));
     into[count].value = check_limit(L, -1);
     count++;
     lua_pop(L, 1);
@@ -1060,29 +1067,35 @@ int read_rlimits (lua_State *L, int table, int arg, struct spawn_rlimit *into) {
 
 /* The grants the list at stack index `list` holds, as paths and letter
  * sets, into arrays of room for as many as the list holds, up to GRANT_MAX: how many. The strings stay alive in the
- * list, which the caller keeps on the stack. */
-int read_grants (lua_State *L, int list, int arg, const char **paths, unsigned *letters) {
+ * list, which the caller keeps on the stack. A refusal is an error of
+ * argument `arg` that starts with `field`. */
+int read_grants (lua_State *L, int list, int arg, const char *field, const char **paths,
+                 unsigned *letters) {
   int count = 0;
   lua_Integer granted_count = (lua_Integer)lua_rawlen(L, list);
   for (lua_Integer i = 1; i <= granted_count; i++) {
-    if (count >= GRANT_MAX) luaL_argerror(L, arg, "too many grants");
+    if (count >= GRANT_MAX) luaL_argerror(L, arg, lua_pushfstring(L, "%s: too many grants", field));
     lua_rawgeti(L, list, i);
-    if (!lua_istable(L, -1)) luaL_argerror(L, arg, "a grant is a table of path and access");
+    if (!lua_istable(L, -1))
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant is a table of path and access", field));
     lua_pushliteral(L, "path");
     lua_rawget(L, -2);
-    const char *grant_path = plain_string(L, -1, "a grant's path");
-    if (grant_path[0] == '\0') luaL_argerror(L, arg, "a grant's path is empty");
+    const char *grant_path = plain_field(L, -1, arg, field, "a grant's path");
+    if (grant_path[0] == '\0')
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's path is empty", field));
     lua_pushliteral(L, "access");
     lua_rawget(L, -3);
-    const char *access = plain_string(L, -1, "a grant's access");
+    const char *access = plain_field(L, -1, arg, field, "a grant's access");
     static const char order[] = "rwxcu";
     unsigned held = 0;
     for (const char *c = access; *c != '\0'; c++) {
       const char *at = strchr(order, *c);
-      if (at == NULL) luaL_argerror(L, arg, "a grant's access is letters of \"rwxcu\"");
+      if (at == NULL)
+        luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's access is letters of \"rwxcu\"", field));
       else held |= 1u << (at - order);
     }
-    if (held == 0) luaL_argerror(L, arg, "a grant's access names no letter of \"rwxcu\"");
+    if (held == 0)
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's access names no letter of \"rwxcu\"", field));
     paths[count] = grant_path;
     letters[count] = held;
     count++;
@@ -1381,7 +1394,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_pushliteral(L, "promises");
   lua_rawget(L, 1);
   if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "promises must be a list");
-  promise_bits = read_promises(L, lua_gettop(L), 1);
+  promise_bits = read_promises(L, lua_gettop(L), 1, "promises");
   if (promise_bits & COSMIC_PROMISE_NEST)
     return luaL_argerror(L, 1, "the \"nest\" promise is a child's: it needs a root and pid "
                          "namespace of its own, which a running process is not in");
@@ -1403,7 +1416,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 1);
   if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "rlimits must be a table");
-  rlimit_count = read_rlimits(L, lua_gettop(L), 1, rlimits);
+  rlimit_count = read_rlimits(L, lua_gettop(L), 1, "rlimits", rlimits);
   lua_pop(L, 1);
   lua_pushliteral(L, "grants");
   lua_rawget(L, 1);
@@ -1415,7 +1428,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   char *grant_block = lua_newuserdatauv(L, grant_room * (sizeof(char *) + sizeof(unsigned)), 0);
   grant_paths = (const char **)grant_block;
   grant_letters = (unsigned *)(grant_paths + grant_room);
-  grant_count = read_grants(L, lua_gettop(L) - 1, 1, grant_paths, grant_letters);
+  grant_count = read_grants(L, lua_gettop(L) - 1, 1, "grants", grant_paths, grant_letters);
   /* The grants stay on the stack: their strings are what the paths point at. */
   lua_pushliteral(L, "seatbelt");
   lua_rawget(L, 1);
@@ -1435,7 +1448,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   int seatbelt = lua_gettop(L);
   lua_pushliteral(L, "profile");
   lua_rawget(L, seatbelt);
-  const char *profile = plain_string(L, -1, "a seatbelt profile");
+  const char *profile = plain_string(L, -1, 1, "a seatbelt profile");
   if (profile[0] == '\0') return luaL_argerror(L, 1, "a seatbelt profile is empty");
   const char *parameters[2 * SEATBELT_PARAMETER_MAX + 1];
   int parameter_count = 0;
@@ -1450,8 +1463,8 @@ COSMIC_SYSCALL(restrict_self, 2) {
         return luaL_argerror(L, 1, "a seatbelt parameter's name must be a string");
       if (parameter_count >= 2 * SEATBELT_PARAMETER_MAX)
         return luaL_argerror(L, 1, "too many seatbelt parameters");
-      parameters[parameter_count++] = plain_string(L, -2, "a seatbelt parameter's name");
-      parameters[parameter_count++] = plain_string(L, -1, "a seatbelt parameter's value");
+      parameters[parameter_count++] = plain_string(L, -2, 1, "a seatbelt parameter's name");
+      parameters[parameter_count++] = plain_string(L, -1, 1, "a seatbelt parameter's value");
       lua_pop(L, 1);
     }
   }

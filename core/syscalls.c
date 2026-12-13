@@ -727,14 +727,21 @@ COSMIC_SYSCALL(setrlimit, 3) {
   return cosmic_ok(L);
 }
 
-const char *plain_string (lua_State *L, int index, const char *what) {
-  if (lua_type(L, index) != LUA_TSTRING)
-    luaL_error(L, "%s must be a string", what);
-  size_t length;
-  const char *value = lua_tolstring(L, index, &length);
-  if (memchr(value, '\0', length) != NULL)
-    luaL_error(L, "%s contains a NUL byte", what);
+const char *plain_field (lua_State *L, int index, int arg, const char *field, const char *what) {
+  const char *refusal = NULL;
+  size_t length = 0;
+  const char *value = lua_type(L, index) == LUA_TSTRING ? lua_tolstring(L, index, &length) : NULL;
+  if (value == NULL) refusal = "must be a string";
+  else if (memchr(value, '\0', length) != NULL) refusal = "contains a NUL byte";
+  if (refusal != NULL) {
+    luaL_argerror(L, arg, field != NULL ? lua_pushfstring(L, "%s: %s %s", field, what, refusal)
+                                        : lua_pushfstring(L, "%s %s", what, refusal));
+  }
   return value;
+}
+
+const char *plain_string (lua_State *L, int index, int arg, const char *what) {
+  return plain_field(L, index, arg, NULL, what);
 }
 
 /* The length of the argv table at `index`, raising unless every entry
@@ -748,7 +755,7 @@ size_t checked_argv (lua_State *L, int index, int arg) {
     luaL_argerror(L, arg, "argv is too large");
   for (size_t i = 1; i <= count; i++) {
     lua_rawgeti(L, index, (lua_Integer)i);
-    plain_string(L, -1, "argv entry");
+    plain_string(L, -1, arg, "argv entry");
     lua_pop(L, 1);
   }
   return count;
@@ -758,8 +765,8 @@ size_t checked_argv (lua_State *L, int index, int arg) {
  * environment table of argument `arg`, is a plain string name, nonempty
  * and without '=', and a plain string value. */
 void checked_variable (lua_State *L, int arg) {
-  const char *name = plain_string(L, -2, "environment name");
-  plain_string(L, -1, "environment value");
+  const char *name = plain_string(L, -2, arg, "environment name");
+  plain_string(L, -1, arg, "environment value");
   if (*name == '\0' || strchr(name, '=') != NULL)
     luaL_argerror(L, arg, "environment name is empty or contains '='");
 }
@@ -777,7 +784,7 @@ int sigpipe_ignored_here;
  * raise is checked before the arrays are allocated; each array is held
  * by a guard all the same, which frees it on every return. */
 COSMIC_SYSCALL(execve, 3) {
-  const char *path = plain_string(L, 1, "path");
+  const char *path = plain_string(L, 1, 1, "path");
   luaL_checktype(L, 2, LUA_TTABLE);
   luaL_checktype(L, 3, LUA_TTABLE);
 

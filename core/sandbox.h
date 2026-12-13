@@ -229,7 +229,14 @@ enum { GRANT_READ = 1, GRANT_WRITE = 2, GRANT_EXECUTE = 4, GRANT_CREATE = 8, GRA
 
 rlim_t check_limit (lua_State *L, int index);
 
-const char *plain_string (lua_State *L, int index, const char *what);
+/* The string at `index`, raising unless it is a string with no NUL byte:
+ * an error of argument `arg` that says "`field`: `what` must be a
+ * string" (or "contains a NUL byte"), without the field's name where
+ * `field` is NULL. */
+const char *plain_field (lua_State *L, int index, int arg, const char *field, const char *what);
+
+/* [`plain_field`] with no field's name. */
+const char *plain_string (lua_State *L, int index, int arg, const char *what);
 
 size_t checked_argv (lua_State *L, int index, int arg);
 
@@ -239,11 +246,12 @@ bool restored_descriptor_limit (rlim_t least, struct rlimit *limits);
 
 bool restore_descriptor_limit (rlim_t least);
 
-unsigned read_promises (lua_State *L, int list, int arg);
+unsigned read_promises (lua_State *L, int list, int arg, const char *field);
 
-int read_rlimits (lua_State *L, int table, int arg, struct spawn_rlimit *into);
+int read_rlimits (lua_State *L, int table, int arg, const char *field, struct spawn_rlimit *into);
 
-int read_grants (lua_State *L, int list, int arg, const char **paths, unsigned *letters);
+int read_grants (lua_State *L, int list, int arg, const char *field, const char **paths,
+                 unsigned *letters);
 
 extern bool descriptor_limit_raised;
 

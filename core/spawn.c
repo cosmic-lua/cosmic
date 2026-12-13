@@ -103,12 +103,6 @@ static bool plain_name (const char *name) {
   return true;
 }
 
-static void free_environment (char **envp, lua_Integer count) {
-  if (envp == NULL) return;
-  for (lua_Integer i = 0; i < count; i++) cosmic_free(envp[i]);
-  cosmic_free(envp);
-}
-
 #if defined(__linux__)
 /* core/exec_mdwe.c's program for this core's architecture, which build.zig
  * builds beside each Linux core and names COSMIC_EXEC_MDWE for
@@ -816,7 +810,7 @@ struct spawn_options {
  * every name is read. */
 static const char *bound_name (lua_State *L, const char *what,
                                const char *refused, const char *old_refused) {
-  const char *name = plain_string(L, -1, what);
+  const char *name = plain_field(L, -1, 1, "sandbox", what);
   size_t length = strlen(name);
   if (!plain_name(name) || length < 2 || name[length - 1] == '/')
     luaL_argerror(L, 1, lua_pushfstring(L, "sandbox: %s", refused));
@@ -897,7 +891,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
       for (lua_Integer i = 1; i <= n; i++) {
         lua_rawgeti(L, -1, i);
-        const char *unveil_path = plain_string(L, -1, "unveiled path");
+        const char *unveil_path = plain_field(L, -1, 1, "sandbox", "an unveiled path");
         if (unveil_path[0] != '/') luaL_argerror(L, 1, "sandbox: an unveiled path must be absolute");
         if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
         o->unveiled[o->unveil_count] = unveil_path;
@@ -927,7 +921,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
       lua_pushliteral(L, "path");
       lua_rawget(L, -2);
-      const char *bind_path = plain_string(L, -1, "a bind's path");
+      const char *bind_path = plain_field(L, -1, 1, "sandbox", "a bind's path");
       if (bind_path[0] != '/') luaL_argerror(L, 1, "sandbox: a bind's path must be absolute");
       lua_pushliteral(L, "at");
       lua_rawget(L, -3);
@@ -1013,7 +1007,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     qsort(sorted, (size_t)count, sizeof *sorted, compare_keyed);
     lua_pushnil(L);
     while (lua_next(L, -3) != 0) {
-      const char *given = plain_string(L, -2, "a path unveil's at names");
+      const char *given = plain_field(L, -2, 1, "sandbox", "a path unveil's at names");
       const char *name = bound_name(L, "the name a path is bound at",
                                     "a path is bound at an absolute name, plain, and not /",
                                     "a path is bound at no name beneath /.old");
@@ -1102,7 +1096,7 @@ static int read_seatbelt (lua_State *L, struct spawn_options *o) {
   refuse_unknown_keys(L, -1, known, sizeof known / sizeof known[0], "sandbox: seatbelt");
   lua_pushliteral(L, "profile");
   lua_rawget(L, -2);
-  o->seatbelt_profile = plain_string(L, -1, "a seatbelt profile");
+  o->seatbelt_profile = plain_field(L, -1, 1, "sandbox", "a seatbelt profile");
   if (o->seatbelt_profile[0] == '\0') return luaL_argerror(L, 1, "sandbox: a seatbelt profile is empty");
   /* Before anything is made for the child: the trampoline's profile
    * would be a second one in a process this one's profile holds. */
@@ -1137,8 +1131,8 @@ static int read_seatbelt (lua_State *L, struct spawn_options *o) {
         return luaL_argerror(L, 1, "sandbox: a seatbelt parameter's name must be a string");
       if (o->seatbelt_count >= 2 * SEATBELT_PARAMETER_MAX)
         return luaL_argerror(L, 1, "sandbox: too many seatbelt parameters");
-      o->seatbelt_words[o->seatbelt_count++] = plain_string(L, -2, "a seatbelt parameter's name");
-      o->seatbelt_words[o->seatbelt_count++] = plain_string(L, -1, "a seatbelt parameter's value");
+      o->seatbelt_words[o->seatbelt_count++] = plain_field(L, -2, 1, "sandbox", "a seatbelt parameter's name");
+      o->seatbelt_words[o->seatbelt_count++] = plain_field(L, -1, 1, "sandbox", "a seatbelt parameter's value");
       lua_pop(L, 1);
     }
   }
@@ -1173,7 +1167,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: promises must be a list");
     o->promising = 1;
-    o->promise_bits = read_promises(L, lua_gettop(L), 1);
+    o->promise_bits = read_promises(L, lua_gettop(L), 1, "sandbox: promises");
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "sockets");
@@ -1198,7 +1192,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "sandbox: rlimits must be a table");
-    o->rlimit_count = read_rlimits(L, lua_gettop(L), 1, o->rlimits);
+    o->rlimit_count = read_rlimits(L, lua_gettop(L), 1, "sandbox: rlimits", o->rlimits);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "seatbelt");
@@ -1227,7 +1221,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     o->grant_letters = (unsigned *)(o->grant_paths + room);
     o->grant_targets = (char *)(o->grant_letters + room);
     for (size_t i = 0; i < room; i++) o->grant_targets[i * PATH_MAX] = '\0';
-    o->grant_count = read_grants(L, lua_gettop(L), 1, o->grant_paths, o->grant_letters);
+    o->grant_count = read_grants(L, lua_gettop(L), 1, "sandbox: grants", o->grant_paths, o->grant_letters);
   }
   lua_pop(L, 1);
   /* Landlock holds paths, and from ABI 6 a connect to an abstract unix
@@ -1777,11 +1771,11 @@ static bool close_range_works (void) {
 
 COSMIC_SYSCALL(spawn, 1) {
   unpack_options(L);
-  const char *path = plain_string(L, 1, "spawn: path");
+  const char *path = plain_string(L, 1, 1, "path");
   if (!lua_istable(L, 2)) return luaL_argerror(L, 1, "argv: must be a list of strings");
   if (!lua_isnil(L, 3) && !lua_istable(L, 3))
     return luaL_argerror(L, 1, "environment: must be a table of names and values");
-  const char *cwd = lua_isnoneornil(L, 4) ? NULL : plain_string(L, 4, "spawn: cwd");
+  const char *cwd = lua_isnoneornil(L, 4) ? NULL : plain_string(L, 4, 1, "cwd");
   int process_group = lua_toboolean(L, 8);
   if (!lua_isnoneornil(L, 12) && lua_type(L, 12) != LUA_TBOOLEAN && lua_type(L, 12) != LUA_TSTRING)
     return luaL_argerror(L, 1, "terminal: must be a boolean or the slave's path");
@@ -1794,7 +1788,7 @@ COSMIC_SYSCALL(spawn, 1) {
   if (terminal) {
     if (lua_type(L, 12) != LUA_TSTRING)
       return luaL_argerror(L, 1, "terminal: a terminal on macOS needs the slave's path");
-    terminal_path = plain_string(L, 12, "the terminal's path");
+    terminal_path = plain_string(L, 12, 1, "the terminal's path");
     if (terminal_path[0] == '\0') return luaL_argerror(L, 1, "terminal: the terminal's path is empty");
   }
 #endif
@@ -1892,12 +1886,23 @@ COSMIC_SYSCALL(spawn, 1) {
   /* Validate everything that can raise before allocating native memory. */
   size_t argc = checked_argv(L, 2, 1);
 
+  /* The environment, checked and made into its "NAME=value" entries in
+   * one walk, as execve's are: the table of them, left on the stack,
+   * keeps their bytes alive past the start, so `envp` holds only
+   * pointers into it. */
   lua_Integer envc = 0;
+  int entries = 0;
   if (!lua_isnoneornil(L, 3)) {
+    lua_newtable(L);
+    entries = lua_gettop(L);
     lua_pushnil(L);
     while (lua_next(L, 3) != 0) {
       checked_variable(L, 1);
-      envc++;
+      lua_pushvalue(L, -2);
+      lua_pushliteral(L, "=");
+      lua_pushvalue(L, -3);
+      lua_concat(L, 3);
+      lua_rawseti(L, entries, ++envc);
       lua_pop(L, 1);
     }
   }
@@ -1911,33 +1916,19 @@ COSMIC_SYSCALL(spawn, 1) {
   }
 
   char **envp = COSMIC_ENVIRON;
-  if (!lua_isnoneornil(L, 3)) {
+  if (entries != 0) {
     envp = cosmic_calloc((size_t)envc + 1, sizeof *envp);
     if (envp == NULL) { cosmic_free(argv); return cosmic_fail(L, ENOMEM); }
-    lua_Integer at = 0;
-    lua_pushnil(L);
-    while (lua_next(L, 3) != 0) {
-      size_t name_len, value_len;
-      const char *name = lua_tolstring(L, -2, &name_len);
-      const char *value = lua_tolstring(L, -1, &value_len);
-      char *entry = cosmic_malloc(name_len + value_len + 2);
-      if (entry == NULL) {
-        lua_pop(L, 2);
-        free_environment(envp, at);
-        cosmic_free(argv);
-        return cosmic_fail(L, ENOMEM);
-      }
-      memcpy(entry, name, name_len);
-      entry[name_len] = '=';
-      memcpy(entry + name_len + 1, value, value_len + 1);
-      envp[at++] = entry;
+    for (lua_Integer i = 1; i <= envc; i++) {
+      lua_rawgeti(L, entries, i);
+      envp[i - 1] = (char *)lua_tostring(L, -1);
       lua_pop(L, 1);
     }
   }
 
   int status_pipe[2];
   if (pipe(status_pipe) != 0) {
-    int number = errno; if (envp != COSMIC_ENVIRON) free_environment(envp, envc); cosmic_free(argv);
+    int number = errno; if (envp != COSMIC_ENVIRON) cosmic_free(envp); cosmic_free(argv);
     return cosmic_fail(L, number);
   }
   /* Move both ends clear of every descriptor the child is handed, so
@@ -1966,7 +1957,7 @@ COSMIC_SYSCALL(spawn, 1) {
   if (status_read < 0 || status_write < 0) {
     if (status_read >= 0) close(status_read);
     if (status_write >= 0) close(status_write);
-    if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
+    if (envp != COSMIC_ENVIRON) cosmic_free(envp);
     cosmic_free(argv);
     return cosmic_fail(L, promote_error);
   }
@@ -1981,7 +1972,7 @@ COSMIC_SYSCALL(spawn, 1) {
     if (prepare_error) {
       close(status_read);
       close(status_write);
-      if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
+      if (envp != COSMIC_ENVIRON) cosmic_free(envp);
       cosmic_free(argv);
       return cosmic_fail(L, prepare_error);
     }
@@ -2113,7 +2104,7 @@ COSMIC_SYSCALL(spawn, 1) {
     close(status_read);
     close(status_write);
     if (root_dir[0] != '\0') rmdir(root_dir);
-    if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
+    if (envp != COSMIC_ENVIRON) cosmic_free(envp);
     cosmic_free(argv);
     cosmic_free(root.resolved);
     lua_pushnil(L);
@@ -2192,7 +2183,7 @@ COSMIC_SYSCALL(spawn, 1) {
 #endif
   close(status_write);
   if (given != envp) free(given);
-  if (envp != COSMIC_ENVIRON) free_environment(envp, envc);
+  if (envp != COSMIC_ENVIRON) cosmic_free(envp);
   cosmic_free(argv);
   if (idmap_failed >= 0 && idmap_failed < o.unveil_count)
     snprintf(idmap_path, sizeof idmap_path, "%s", resolved_paths[idmap_failed]);
