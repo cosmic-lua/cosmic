@@ -610,8 +610,9 @@ local record Options
   --- serves a port of the host's loopback the kernel chooses, one port for
   --- both protocols, on 127.0.0.1 and on ::1: the profile's `localhost` is
   --- both, so the start binds both and hands the listening sockets to the
-  --- relay, and holds them itself until the relay ends: no other process can
-  --- take the port while either lives. The program gets no descriptor of
+  --- relay, and holds them itself until the program is settled: no other
+  --- process can take the port while the program runs, even once its relay
+  --- has died. The program gets no descriptor of
   --- them, since Seatbelt would not stop it accepting there. A host with no IPv6
   --- loopback has no ::1 any process could listen on, and is held at
   --- 127.0.0.1 alone; the start fails where no port is free on both. The program's profile lets it connect to that port
@@ -1297,8 +1298,11 @@ relay_lost = function(self: Handle)
   local status, _ = exited(relay)
   if status == nil then return end
   self._relay_gone = true
-  -- TODO: end the program the moment its relay dies, not at the next wait
-  -- on it, once a handle has a task of its own to watch the relay's exit.
+  -- A wait on the program watches the relay's exit too ([`watching`]), so
+  -- the program ends the moment its relay dies while anyone waits on it;
+  -- between waits it runs on with no way out but the relay's port, which
+  -- this process holds until the program is settled ([`end_relay`] closes
+  -- the handover), so no other process can listen there in the meantime.
   local _, _ = sys.kill(target(self), sys.SIGKILL)
 end
 
@@ -3729,10 +3733,13 @@ local function start_relay(held: Held, opts: Options,
     -- does not refuse accept() on one inherited, and any user of the
     -- host can connect to the port, so the program would have a way in
     -- that passes neither the token nor the relay.
-    -- TODO: end the program the moment its relay dies, before another
-    -- process can listen at the port its profile reaches (the relay_lost
-    -- TODO); today the port is free from the relay's death, and this
-    -- process's if it goes too, until the program's next wait.
+    -- This process keeps its own hold of the listeners (the handover's
+    -- descriptors) until the program is settled, so the port its profile
+    -- reaches stays bound after the relay dies ([`relay_lost`]).
+    -- TODO: end the program when this process dies, as `ends_with_parent`
+    -- does on Linux: on macOS it outlives this process, and once the relay
+    -- ends too (its standard input closes) the port is free for another
+    -- process to listen at, which the program's profile still reaches.
     early = launched
   elseif held_relay ~= nil then
     -- The relay starts first and opens its database before the program

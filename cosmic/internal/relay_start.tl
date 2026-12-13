@@ -219,8 +219,9 @@ end
 --- Binds the listening sockets of a relay on the host's loopback
 --- ([`cosmic.internal.relay_start`]'s [`loopback_listeners`]) into `handover`: its config's
 --- `listeners`, its descriptors from 3, and its `close`, which closes this
---- process's own hold of the port once the relay ends; the relay holds it
---- beside. The port, or nil and why.
+--- process's own hold of the port once the program is settled (its relay
+--- ended with it) or its start fails; the relay holds it beside. The port,
+--- or nil and why.
 function relay.hold_loopback(handover: Config.Handover): integer?, string
   local loopback, trouble = relay.loopback_listeners()
   if loopback == nil then return nil, trouble end
