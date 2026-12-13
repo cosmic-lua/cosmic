@@ -321,7 +321,7 @@ end
 ---
 --- A process started with a sandbox of its own that unveils and takes
 --- the network is held to that; one whose own sandbox does not -- a
---- promises or grants alone -- does not start. Nor does one started,
+--- one with promises alone, or grants and promises -- does not start. Nor does one started,
 --- while the declaration holds, through a spawn taken while an earlier
 --- stand-in ran, which no confinement would hold.
 ---
@@ -1101,7 +1101,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
       return pid, trouble, errno, stage
     end
     -- A sandbox of its own that does not both unveil and take the
-    -- network -- promises or grants alone -- leaves the process
+    -- network -- one with promises alone, or grants and promises -- leaves the process
     -- reading what its test did not declare: under [`must_confine`] it
     -- does not start, rather than be held to a sandbox it was not given.
     -- One the core would refuse raises there.

@@ -26,6 +26,8 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #endif
 
 #include "check.h"
@@ -157,20 +159,96 @@ static int abstract_listen (lua_State *L) {
 }
 
 /* Connects a stream socket to the abstract unix name `name`, and closes
- * it again. */
+ * it again; or, given `fd`, connects that unix stream socket, which the
+ * caller still owns: one a program was handed, not one it made. */
 static int abstract_connect (lua_State *L) {
+  int handed = !lua_isnoneornil(L, 2);
+  int given = handed ? cosmic_checkfd(L, 2) : -1;
 #if defined(__linux__)
   socklen_t length;
   struct sockaddr_un address = abstract_address(L, 1, &length);
-  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return cosmic_fail_effect(L, errno);
+  int fd = handed ? given : socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return cosmic_fail_effect(L, handed ? EBADF : errno);
   int failure = connect(fd, (const struct sockaddr *)&address, length) != 0 ? errno : 0;
-  close(fd);
+  if (!handed) close(fd);
   if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 #else
   size_t size;
+  (void)given;
   (void)abstract_name(L, 1, &size);
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* A socket made and left unbound, for a test to hand a program whose
+ * filter lets it make none: "unix" a unix stream socket, "tcp" and "udp"
+ * an IPv4 one. Its descriptor (close-on-exec), which the caller closes;
+ * or nil, a message and the errno. */
+static int unbound_socket (lua_State *L) {
+  static const char *const kinds[] = { "unix", "tcp", "udp", NULL };
+  int kind = luaL_checkoption(L, 1, NULL, kinds);
+#if defined(__linux__)
+  int family = kind == 0 ? AF_UNIX : AF_INET;
+  int type = kind == 2 ? SOCK_DGRAM : SOCK_STREAM;
+  int fd = socket(family, type | SOCK_CLOEXEC, 0);
+  if (fd < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, fd);
+  return 1;
+#else
+  (void)kind;
+  return cosmic_fail(L, ENOSYS);
+#endif
+}
+
+/* Connects the unix stream socket `fd`, which the caller still owns, to
+ * the socket file at `path`. True, or false, a message and the errno. */
+static int path_connect (lua_State *L) {
+  int fd = cosmic_checkfd(L, 1);
+  size_t size;
+  const char *path = luaL_checklstring(L, 2, &size);
+#if defined(__linux__)
+  struct sockaddr_un address;
+  luaL_argcheck(L, size >= 1 && size < sizeof address.sun_path, 2, "a socket path is 1 to 107 bytes");
+  memset(&address, 0, sizeof address);
+  address.sun_family = AF_UNIX;
+  memcpy(address.sun_path, path, size);
+  if (connect(fd, (const struct sockaddr *)&address, sizeof address) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#else
+  (void)fd;
+  (void)path;
+  (void)size;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* Reaches port `port` of 127.0.0.1 through the IPv4 socket `fd`, which
+ * the caller still owns: a stream socket connects, a datagram socket
+ * sends one byte. True, or false, a message and the errno. */
+static int loopback_reach (lua_State *L) {
+  int fd = cosmic_checkfd(L, 1);
+  lua_Integer port = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, port >= 1 && port <= 65535, 2, "a port is 1 to 65535");
+#if defined(__linux__)
+  struct sockaddr_in address;
+  memset(&address, 0, sizeof address);
+  address.sin_family = AF_INET;
+  address.sin_port = htons((uint16_t)port);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  int type = 0;
+  socklen_t size = sizeof type;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0) return cosmic_fail_effect(L, errno);
+  int failure = 0;
+  if (type == SOCK_DGRAM) {
+    if (sendto(fd, "x", 1, 0, (const struct sockaddr *)&address, sizeof address) != 1) failure = errno;
+  } else if (connect(fd, (const struct sockaddr *)&address, sizeof address) != 0) {
+    failure = errno;
+  }
+  if (failure != 0) return cosmic_fail_effect(L, failure);
+  return cosmic_ok(L);
+#else
+  (void)fd;
   return cosmic_fail_effect(L, ENOSYS);
 #endif
 }
@@ -183,6 +261,9 @@ static const luaL_Reg calls[] = {
   {"chroot", namespace_chroot},
   {"abstract_listen", abstract_listen},
   {"abstract_connect", abstract_connect},
+  {"unbound_socket", unbound_socket},
+  {"path_connect", path_connect},
+  {"loopback_reach", loopback_reach},
   {NULL, NULL},
 };
 

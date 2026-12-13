@@ -19,10 +19,12 @@ Test.policy{}
 local process = require("cosmic.internal.process")
 
 --- Starts `probe` under a sandbox of the one field `name` holding `value`,
---- as an untyped caller could: whether the start raised, and why.
-local function raised(probe: string, name: string, value: any): boolean, string
+--- and `promises` where given, as an untyped caller could: whether the
+--- start raised, and why.
+local function raised(probe: string, name: string, value: any, promises?: any): boolean, string
   local sandbox: mut {string:any} = {}
   sandbox[name] = value
+  sandbox["promises"] = promises
   local started, why = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
     sandbox = sandbox as raw_process.Sandbox }) -- checked: cast_refused
   return not started, tostring(why)
@@ -31,7 +33,10 @@ end
 local function test_a_degenerate_grant_raises(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
   local function raises(grants: any): boolean
-    return (raised(probe, "grants", grants))
+    local none: {string} = {}
+    local refused, why = raised(probe, "grants", grants, none)
+    -- The grant's own refusal, not the one of grants without promises.
+    return refused and why:find("promises", 1, true) == nil
   end
   assert(raises({ { path = probe, access = "rq" } }), "a letter that is none")
   assert(raises({ { path = probe, access = "" } }), "no letters")
@@ -43,6 +48,18 @@ local function test_a_degenerate_grant_raises(tmp: string)
   assert(raises({ probe }), "a grant that is no table")
   assert(raises("r"), "grants that are no list")
   assert(raises({ { path = "a\0b", access = "r" } }), "a path with a NUL")
+end
+
+--- Grants without promises raise, on every platform: Landlock holds no
+--- bind or listen at an abstract unix name, so a child the ruleset alone
+--- held, in the host's network namespace, could serve one a host client
+--- reaches (D-Bus, X11). The promises filter is what makes it no socket.
+local function test_grants_without_promises_raise(tmp: string)
+  local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
+  local grants: {raw_process.Grant} = { { path = probe, access = "rx" } }
+  local refused, why = raised(probe, "grants", grants)
+  assert(refused and why:find("grants need promises", 1, true) ~= nil and
+      why:find("abstract unix name", 1, true) ~= nil, why)
 end
 
 --- A sandbox naming an option spawn no longer has is refused, so a

@@ -314,8 +314,9 @@ static const struct grant basics[] = {
    * is let through only under COSMIC_HELD_UNIX, which needs `offline`, or
    * where the caller names `sockets`: cosmic.child names "unix" only with
    * `offline`, and Sandbox.restrict only once the network is its own. A
-   * start with grants and no promises has no filter at all, and its
-   * program may listen on an abstract name the host's clients reach. */
+   * start with grants and no promises would have no filter, and its
+   * program could listen on an abstract name the host's clients reach:
+   * `spawn` refuses one (core/spawn.c's `read_sandbox`). */
   R(socketpair, SOCKETPAIR_STREAM), A(bind), A(connect), A(listen), A(accept),
   A(accept4), A(getsockname), A(getpeername), A(sendto), A(recvfrom),
   A(sendmsg), A(recvmsg), A(sendmmsg), A(recvmmsg), A(shutdown),
@@ -1060,57 +1061,11 @@ static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
 
 #undef ADD
 
-/* Writes to `out`, room for COSMIC_PROMISE_INSNS, the program that holds
- * a process of `arch` that a Landlock ruleset holds, with no promises
- * filter, where the ruleset does not handle truncation: it refuses what
- * truncates a file the ruleset gave only to read, or not at all, and
- * allows every other call. Refused with EPERM: truncate, open and openat
- * with O_TRUNC beside O_RDONLY or the access mode 3, io_uring_setup,
- * whose opens no rule can read, and open_by_handle_at. openat2, whose
- * flags are in a structure, fails with ENOSYS, so a libc falls back to
- * openat, and so does a call of x86_64's x32 numbers, which name truncate
- * again. A call of another architecture ends the process. Returns how
- * many instructions it is. */
-static size_t truncation_program_for (struct cosmic_insn *out, enum cosmic_arch arch) {
-  const short *numbers = arch == COSMIC_ARCH_X86_64 ? x86_64_numbers : aarch64_numbers;
-  uint32_t audit = arch == COSMIC_ARCH_X86_64 ? AUDIT_X86_64 : AUDIT_AARCH64;
-  struct builder b = { out, 0, false };
-  emit(&b, OP_LOAD, 0, 0, DATA_ARCH);
-  emit(&b, OP_EQ, 1, 0, audit);
-  emit(&b, OP_RETURN, 0, 0, RETURN_KILL_PROCESS);
-  emit(&b, OP_LOAD, 0, 0, DATA_NUMBER);
-  emit(&b, OP_AT_LEAST, 0, 1, X32_CALL_BIT);
-  emit(&b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_ENOSYS));
-  emit(&b, OP_EQ, 0, 1, (uint32_t)(numbers[CALL_openat2] - 1));
-  emit(&b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_ENOSYS));
-  static const int refused[] = { CALL_truncate, CALL_io_uring_setup, CALL_open_by_handle_at };
-  for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
-    emit(&b, OP_EQ, 0, 1, (uint32_t)(numbers[refused[i]] - 1));
-    emit(&b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_EPERM));
-  }
-  static const struct { int call; uint32_t flags; } opens[] = {
-    { CALL_open, 1 }, { CALL_openat, 2 },
-  };
-  for (size_t i = 0; i < sizeof opens / sizeof opens[0]; i++) {
-    if (numbers[opens[i].call] == 0) continue;
-    /* Past the six instructions after it, the number is still loaded. */
-    emit(&b, OP_EQ, 0, 6, (uint32_t)(numbers[opens[i].call] - 1));
-    emit(&b, OP_LOAD, 0, 0, DATA_ARGUMENT(opens[i].flags) + DATA_LOW);
-    emit(&b, OP_AND, 0, 0, O_TRUNC_BIT | O_ACCMODE_BITS);
-    emit(&b, OP_EQ, 2, 0, O_TRUNC_BIT);
-    emit(&b, OP_EQ, 1, 0, O_TRUNC_BIT | O_ACCMODE_BITS);
-    emit(&b, OP_RETURN, 0, 0, RETURN_ALLOW);
-    emit(&b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_EPERM));
-  }
-  emit(&b, OP_RETURN, 0, 0, RETURN_ALLOW);
-  return b.full ? 0 : b.length;
-}
-
 /* Writes to `out`, room for COSMIC_PROMISE_INSNS, the program a process
  * of `arch` holds itself to so that it runs no program from then on, over
  * whatever filter and ruleset already hold it: execve and execveat fail
  * with EPERM, a call of x86_64's x32 numbers (whose execve is 520 | bit 30)
- * fails with ENOSYS, as [`truncation_program_for`] has it, and a call of
+ * fails with ENOSYS, and a call of
  * another architecture ends the process. Every other call is allowed, for
  * the filters before it to decide. Returns how many instructions it is. */
 static size_t no_x_program_for (struct cosmic_insn *out, enum cosmic_arch arch) {
@@ -1213,25 +1168,6 @@ int cosmic_promises_apply (unsigned promises, unsigned sockets, unsigned held) {
 #endif
 }
 
-int cosmic_truncation_apply (void) {
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
-#if defined(__x86_64__)
-  enum cosmic_arch arch = COSMIC_ARCH_X86_64;
-#else
-  enum cosmic_arch arch = COSMIC_ARCH_AARCH64;
-#endif
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return errno;
-  struct cosmic_insn code[COSMIC_PROMISE_INSNS];
-  size_t length = truncation_program_for(code, arch);
-  if (length == 0) return ENOSPC;
-  struct sock_fprog program = { (unsigned short)length, (struct sock_filter *)code };
-  if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0) return errno;
-  return 0;
-#else
-  return ENOSYS;
-#endif
-}
-
 int cosmic_no_x_apply (void) {
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #if defined(__x86_64__)
@@ -1298,22 +1234,17 @@ COSMIC_SYSCALL(promise_filter, 3) {
     }
     lua_pop(L, 3);
   }
-  bool truncation = false, no_x = false;
+  bool no_x = false;
   if (!lua_isnoneornil(L, 3)) {
-    lua_getfield(L, 3, "truncation_only");
-    truncation = lua_toboolean(L, -1);
     lua_getfield(L, 3, "no_x_only");
     no_x = lua_toboolean(L, -1);
-    lua_pop(L, 2);
-    if (truncation && no_x) return luaL_argerror(L, 3, "truncation_only and no_x_only are two programs");
-    if ((truncation || no_x) && (promises != 0 || sockets != 0 || held != 0))
-      return luaL_argerror(L, 3, truncation ? "truncation_only takes no promise, socket or hold"
-                                            : "no_x_only takes no promise, socket or hold");
+    lua_pop(L, 1);
+    if (no_x && (promises != 0 || sockets != 0 || held != 0))
+      return luaL_argerror(L, 3, "no_x_only takes no promise, socket or hold");
   }
   struct cosmic_insn code[COSMIC_PROMISE_INSNS];
-  size_t length = truncation ? truncation_program_for(code, arch)
-                  : no_x ? no_x_program_for(code, arch)
-                             : program_for(code, arch, promises, sockets, (uint32_t)pid, held);
+  size_t length = no_x ? no_x_program_for(code, arch)
+                       : program_for(code, arch, promises, sockets, (uint32_t)pid, held);
   if (length == 0) return luaL_error(L, "the filter does not fit");
   lua_pushlstring(L, (const char *)code, length * sizeof code[0]);
   return 1;

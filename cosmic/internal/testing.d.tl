@@ -3,7 +3,8 @@
 --- instrument: in any other, each raises "only the checked core has
 --- test instruments". The exceptions are the raw calls a sandbox's own
 --- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
---- abstract socket calls ([`abstract_listen`], [`abstract_connect`]),
+--- socket calls ([`abstract_listen`], [`abstract_connect`],
+--- [`unbound_socket`], [`path_connect`], [`loopback_reach`]),
 --- [`vector_kernel`], [`with_thread`], [`start_memory`] and
 --- [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
@@ -151,8 +152,28 @@ local record testing
   abstract_listen: function(name: string): integer?, string, integer
 
   --- Connects a unix stream socket to the abstract name `name` and
-  --- closes it again: true, or false, a message and the errno.
-  abstract_connect: function(name: string): boolean, string, integer
+  --- closes it again; or, given `fd`, connects that unbound unix stream
+  --- socket ([`unbound_socket`]), which stays the caller's: true, or
+  --- false, a message and the errno.
+  abstract_connect: function(name: string, fd?: integer): boolean, string, integer
+
+  --- A socket made and left unbound, close-on-exec: `kind` "unix" is a
+  --- unix stream socket, "tcp" and "udp" an IPv4 one. A test hands it to
+  --- a program whose promises let it make no socket, to ask what holds
+  --- a descriptor handed in. Its descriptor, which the caller closes; or
+  --- nil, a message and the errno (ENOSYS off Linux).
+  unbound_socket: function(kind: string): integer?, string, integer
+
+  --- Connects the unbound unix stream socket `fd` ([`unbound_socket`]),
+  --- which stays the caller's, to the socket file at `path`: true, or
+  --- false, a message and the errno (ENOSYS off Linux).
+  path_connect: function(fd: integer, path: string): boolean, string, integer
+
+  --- Reaches port `port` of 127.0.0.1 through the IPv4 socket `fd`
+  --- ([`unbound_socket`]), which stays the caller's: a stream socket
+  --- connects, a datagram socket sends one byte. True, or false, a
+  --- message and the errno (ENOSYS off Linux).
+  loopback_reach: function(fd: integer, port: integer): boolean, string, integer
 end
 
 return testing

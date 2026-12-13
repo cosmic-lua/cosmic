@@ -42,7 +42,6 @@ local cases: {string:function({string}): integer} = {
   end,
   -- Runs the program and words that follow, as a shell runs one.
   run = function(argv: {string}): integer return Steps.run(argv) or 0 end,
-  connect = function(words: {string}): integer return Steps.connect(words[1]!) or 0 end,
   -- Connects to the abstract unix name `words[1]`, which cosmic.net does not reach.
   -- First listens at a name of its own beside it, so a refused connect is the connect's, not the socket's.
   ["connect-abstract"] = function(words: {string}): integer
@@ -51,11 +50,23 @@ local cases: {string:function({string}): integer} = {
     local ok, why, number = testing.abstract_connect(words[1]!)
     return Steps.print(if ok then "connected" else "connect: " .. why .. " (" .. tostring(number) .. ")" end) or 0
   end,
-  ["connect-tcp"] = function(words: {string}): integer
-    return Steps.connect_tcp(words[1]!, int(words[2]!)) or 0
+  -- Connects descriptor 3, an unbound unix stream socket it was handed, to
+  -- the abstract unix name `words[1]`: what holds a socket it could not make.
+  ["connect-abstract-handed"] = function(words: {string}): integer
+    local ok, why, number = testing.abstract_connect(words[1]!, 3)
+    return Steps.print(if ok then "connected" else "connect: " .. why .. " (" .. tostring(number) .. ")" end) or 0
   end,
-  ["send-udp"] = function(words: {string}): integer
-    return Steps.send_udp(words[1]!, int(words[2]!)) or 0
+  -- Reaches port `words[1]` of 127.0.0.1 through descriptor 3, an unbound
+  -- IPv4 socket it was handed: a TCP one connects, a UDP one sends.
+  ["reach-handed"] = function(words: {string}): integer
+    local ok, why, number = testing.loopback_reach(3, int(words[1]!))
+    return Steps.print(if ok then "reached" else "reach: " .. why .. " (" .. tostring(number) .. ")" end) or 0
+  end,
+  -- Connects descriptor 3, an unbound unix stream socket it was handed, to
+  -- the socket file `words[1]`.
+  ["connect-handed"] = function(words: {string}): integer
+    local ok, why, number = testing.path_connect(3, words[1]!)
+    return Steps.print(if ok then "connected" else "connect: " .. why .. " (" .. tostring(number) .. ")" end) or 0
   end,
   ["sleep-forever"] = function(_: {string}): integer return Steps.sleep_forever() end,
   -- Sends signal `words[1]` to pid `words[2]`, or to itself.
