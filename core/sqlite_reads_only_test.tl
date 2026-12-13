@@ -67,6 +67,11 @@ local function test_a_held_handle_stays_held(tmp: string)
   local ok, why = pcall(function() db:limit("attached", 1) end)
   assert(not ok and tostring(why):find("attaches nothing", 1, true) ~= nil, tostring(why))
   assert(db:limit("attached", -1) == 0)
+  -- Its CTE limit may be lowered, never turned off.
+  local off, off_why = pcall(function() db:limit("ctes", 0) end)
+  assert(not off and tostring(off_why):find("keeps a ctes limit", 1, true) ~= nil, tostring(off_why))
+  db:limit("ctes", 10)
+  assert(db:limit("ctes", -1) == 10)
   assert(db:close())
 end
 
