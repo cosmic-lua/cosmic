@@ -1276,18 +1276,27 @@ end
 local BYTES_WINDOW <const> = 1 << 20
 
 --- The first `size` bytes of the file `fd`, which stays open while they
---- are read; `what` names it in a failure.
+--- are read; `what` names it in a failure. A read that goes on from the
+--- last one reads a window ahead; one elsewhere reads what it asks for
+--- alone, so reads that jump about cost no more than they take.
 local function bytes_of_file(fd: integer, size: integer, what: string): Bytes
   local window = ""
   local start = 1
+  -- Where the last read ended.
+  local last = 0
   local failure: Failure? = nil
   local function sub(i: integer, j: integer): string
     if j > size then j = size end
     if i < 1 then i = 1 end
     if j < i then return "" end
-    if i >= start and j < start + #window then return window:sub(i - start + 1, j - start + 1) end
+    if i >= start and j < start + #window then
+      last = j
+      return window:sub(i - start + 1, j - start + 1)
+    end
     local n = j - i + 1
-    local want = math.max(n, math.min(BYTES_WINDOW, size - i + 1))
+    local onward = i == last + 1 or (i >= start and i < start + #window)
+    last = j
+    local want = if onward then math.max(n, math.min(BYTES_WINDOW, size - i + 1)) else n end
     local got, trouble = pread_all(fd, want, i - 1, what)
     if got == nil then
       if failure == nil then failure = trouble end
@@ -4190,7 +4199,9 @@ local class Repository is Git.Repo
     if pack.size - first + 1 < 32 or pack.sub(first, first + 3) ~= "PACK" then
       return refuse("not a pack")
     end
-    local version, count = string.unpack(">I4I4", pack.sub(first + 4, first + 11))
+    local head = pack.sub(first + 4, first + 11)
+    if #head ~= 8 then return refuse("not a pack") end
+    local version, count = string.unpack(">I4I4", head)
     if version ~= 2 and version ~= 3 then return refuse("pack version " .. tostring(version)) end
     -- `limit` is the index of the last byte before the checksum; an
     -- entry's offset counts from `first`, the pack's byte 0.
@@ -4202,7 +4213,10 @@ local class Repository is Git.Repo
       local from = first
       while from <= through do
         local stop = math.min(from + (1 << 20) - 1, through)
-        local ok, trouble = each(pack.sub(from, stop))
+        local piece = pack.sub(from, stop)
+        local failed = pack.failed()
+        if failed ~= nil then return nil, failed end
+        local ok, trouble = each(piece)
         if not ok then return nil, trouble end
         from = stop + 1
       end
@@ -4212,10 +4226,11 @@ local class Repository is Git.Repo
       local hasher, htrouble = Hash.hasher("unsafe-sha1")
       if hasher == nil then return nil, htrouble end
       local h <close> = hasher
-      local _, _ = pieces(function(piece: string): (true) | (nil, Failure)
+      local hashed, read_trouble = pieces(function(piece: string): (true) | (nil, Failure)
         h:update(piece)
         return true
       end, limit)
+      if not hashed then return nil, read_trouble end
       local sum, strouble = h:digest()
       if sum == nil then return nil, Failure.new("git: " .. tostring(strouble)) end
       if sum ~= checksum then
@@ -4453,10 +4468,22 @@ local class Repository is Git.Repo
       return refuse("the pack names " .. String.counted(#absent, "object") .. " neither it nor the store holds, " ..
           absent[1]! .. " first")
     end
+    -- Each entry's CRC-32, a MiB at a time: a long entry is not held whole.
     local objects: mut {PackIndex.Object} = {}
     for _, e in ipairs(entries) do
-      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = sums.crc32(pack.sub(first + e.offset, first + e.stop - 1)) }
+      local crc = 0
+      local from = first + e.offset
+      local through = first + e.stop - 1
+      while from <= through do
+        local stop = math.min(from + (1 << 20) - 1, through)
+        crc = sums.crc32(pack.sub(from, stop), crc)
+        from = stop + 1
+      end
+      objects[#objects + 1] = { raw = raw_of(e.oid!), offset = e.offset, crc = crc }
     end
+    -- A read that failed reads as no bytes: nothing is kept of it.
+    local read_failed = pack.failed()
+    if read_failed ~= nil then return nil, read_failed end
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = Fs.mkdirs(dir)
     if not made then return nil, mtrouble end
@@ -4843,6 +4870,7 @@ local class Repository is Git.Repo
       -- The pack is checked against the cut it makes: a cut commit's
       -- parents may be missing. A pack kept here and refused after is
       -- taken out again, so no commit stays without its parents uncut.
+      if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
       local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body.sub(body.size - 19, body.size))
       local pack_was, _ = sys.lstat(pack_name .. ".idx")
       local function unkept(_: nil, trouble: Failure): (nil, Failure)
@@ -4856,10 +4884,7 @@ local class Repository is Git.Repo
       end
       self.shallow = cut_now
       local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits)
-      if indexed == nil then
-        self.shallow = nil
-        return nil, itrouble
-      end
+      if indexed == nil then return unkept(nil, itrouble) end
       objects = indexed
       for _, oid in ipairs(wants) do
         if not self:has(oid) then return unkept(refuse(url .. " sent a pack without " .. oid)) end

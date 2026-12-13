@@ -66,6 +66,8 @@ local record testing
   --- being made. "readdir_d_type" is passed once per entry [`sys.readdir`]
   --- lists, and makes that entry's type unknown, as a filesystem that
   --- does not say leaves it, so the entry is asked with an lstat.
+  --- "renameat" fails a rename as a full disk would (ENOSPC), and "pread"
+  --- a [`sys.pread`] as a failing disk would (EIO).
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap

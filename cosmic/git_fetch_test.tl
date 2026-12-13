@@ -277,17 +277,49 @@ local function test_fetch_stages_a_large_reply_and_closes_it(tmp: string)
   assert(open_replies() == 0, "the refused fetch left its staged reply open")
 end
 
---- A pack read from the staged reply a window (1 MiB) at a time: entries
---- that straddle a window's edge, and one longer than a window, each
---- read back as it was sent.
+--- A pack read from the staged reply a window (1 MiB) at a time:
+--- entries that straddle a window's edge, one longer than a window, and
+--- offset and named deltas on small bases between them, inflated again
+--- with nothing kept between passes (each read then jumps about), read
+--- back as they were sent, and indexed byte for byte as the same pack
+--- held as one string is.
 local function test_fetch_keeps_a_pack_across_staged_windows(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  --- An offset delta's distance back, as a pack writes it.
+  local function back_bytes(n: integer): string
+    local out: mut {integer} = { n & 0x7f }
+    n = n >> 7
+    while n > 0 do
+      n = n - 1
+      table.insert(out, 1, 0x80 | (n & 0x7f))
+      n = n >> 7
+    end
+    return string.char(table.unpack(out))
+  end
   local texts: mut {string} = {}
   local entries: mut {string} = {}
-  for _, size in ipairs({ 700 << 10, 700 << 10, 1300 << 10, 700 << 10 }) do
+  local at = 12
+  local function add(entry: string)
+    entries[#entries + 1] = entry
+    at = at + #entry
+  end
+  for i, size in ipairs({ 700 << 10, 700 << 10, 1300 << 10, 700 << 10 }) do
     -- Random bytes, which deflate does not shrink, a MiB at most a draw.
-    local text = assert(Rand.entropy(math.min(size, 1 << 20))) .. assert(Rand.entropy(math.max(size - (1 << 20), 1)))
+    local text = assert(Rand.entropy(math.min(size, 1 << 20)))
+    if size > 1 << 20 then text = text .. assert(Rand.entropy(size - (1 << 20))) end
     texts[#texts + 1] = text
-    entries[#entries + 1] = entry_header(3, #text) .. assert(Compress.encode("zlib", text))
+    add(entry_header(3, #text) .. zip(text))
+    -- A small base, and a delta on it by offset and one by name.
+    local base = "base " .. tostring(i) .. "\n"
+    local base_at = at
+    add(entry_header(3, #base) .. zip(base))
+    local d1 = delta(base, "by offset\n")
+    add(entry_header(6, #d1) .. back_bytes(at - base_at) .. zip(d1))
+    local d2 = delta(base, "by name\n")
+    add(entry_header(7, #d2) .. Codec.unhex(blob_oid(base))! .. zip(d2))
+    texts[#texts + 1] = base
+    texts[#texts + 1] = base .. "by offset\n"
+    texts[#texts + 1] = base .. "by name\n"
   end
   local pack = seal(entries, #entries)
   local tip = blob_oid(texts[1]!)
@@ -295,7 +327,7 @@ local function test_fetch_keeps_a_pack_across_staged_windows(tmp: string)
   empty(root)
   local repo = assert(Git.open(root))
   local got, why = repo:fetch(URL, { "refs/heads/main" }, {
-    timeout_ns = Clock.seconds(30),
+    timeout_ns = Clock.seconds(30), limits = { kept = 0 },
     script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), packed(pack) },
   })
   assert(got ~= nil and got.objects == #texts, tostring(why))
@@ -303,6 +335,11 @@ local function test_fetch_keeps_a_pack_across_staged_windows(tmp: string)
     assert(assert(repo:read(blob_oid(text))).data == text)
   end
   assert(open_replies() == 0, "the fetch left its staged reply open")
+  local whole = tmp .. "/whole"
+  empty(whole)
+  assert(assert(Git.open(whole)):index_pack(pack) == #texts)
+  local name = "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20)) .. ".idx"
+  assert(Fs.read(root .. name) == Fs.read(whole .. name), "the two indexes differ")
 end
 
 --- A fetch into an empty store wants the ref's commit, keeps the pack the
