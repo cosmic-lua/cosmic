@@ -48,6 +48,7 @@ local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("build.nearby")
 local Pipeline = require("build.pipeline")
 local Rewrite = require("lang.rewrite")
+local Sandbox = require("cosmic.sandbox")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Store = require("cosmic.store")
@@ -58,9 +59,10 @@ local sys = require("cosmic.sys")
 
 local record worker
   --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
-  --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil;
-  --- `held` what its sandbox holds read-only, so a write refused there is told as held ([`Policy.held_why`]).
-  main: function(modules?: {string}, held?: {string}): integer
+  --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
+  --- What its sandbox holds read-only, each cap of what its start named it held to ([`Sandbox.held`]), is told as
+  --- held where a write there is refused ([`Policy.held_why`]).
+  main: function(modules?: {string}): integer
 end
 
 --- A response line, as it is sent.
@@ -771,7 +773,15 @@ local function capture_on(output: integer, null: integer): Capture
   }
 end
 
-function worker.main(given?: {string}, held?: {string}): integer
+function worker.main(given?: {string}): integer
+  -- What the sandbox holds read-only, so a write refused there is told as held, and one a grant reopened is not.
+  local held: mut {string} = {}
+  local sandbox = Sandbox.held()
+  if sandbox ~= nil then
+    for _, cap in ipairs(Sandbox.caps(sandbox)) do
+      held[#held + 1] = cap.at_most
+    end
+  end
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")

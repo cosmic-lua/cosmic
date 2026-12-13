@@ -959,8 +959,9 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   worker_close(w)
 end
 
---- A write refused beneath what the worker was told its sandbox holds (`--held`) says which name holds it and the
---- --grant that reopens it; refused elsewhere, as beneath a source a grant reopened, it says nothing of a grant.
+--- A write refused beneath what the worker's start named its sandbox holding read-only (a cap in COSMIC_SANDBOX_HELD,
+--- [`Sandbox.held`]) says which name holds it and the --grant that reopens it; refused elsewhere, as beneath a source a
+--- grant reopened, it says nothing of a grant.
 local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_it()
   -- Root writes past a mode, so the refusal below needs another user: CI's runners are one.
   if sys.geteuid() == 0 then
@@ -976,8 +977,9 @@ local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_
   -- The mode comes back however the cases end, so the scratch directory can go.
   local ok, trouble = pcall(function()
     for _, case in ipairs({ { held = dir .. "/cosmic", told = true }, { held = dir .. "/build", told = false } }) do
-      local started = Test.cosmic({ "agent", "worker", "--held", case.held }, { env = Test.environment(),
-        timeout_ns = -1 })
+      local env = Test.environment()
+      env["COSMIC_SANDBOX_HELD"] = "path rwxc " .. dir .. "\ncap r " .. case.held
+      local started = Test.cosmic({ "agent", "worker" }, { env = env, timeout_ns = -1 })
       local w = Worker.new(started.argv, started.options)
       local answer = assert(worker_run(w, code, { cwd = dir, seconds = 60 }))
       local why = tostring(answer["error"])

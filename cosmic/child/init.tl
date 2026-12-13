@@ -3899,6 +3899,16 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       made, why = held_to(argv, opts, policy, relays == true)
     end
     if made == nil then return nil, Failure.within(why!, "child: start") end
+    -- The program is told what it is held to ([`Sandbox.held`]), at the names it sees, against the directory it
+    -- starts in.
+    -- A value passed through or set by the policy is not left in its place: the start names it or nothing.
+    local base, _ = sys.realpath(opts.cwd or ".")
+    local text = if base ~= nil then Rules.held_text(policy, base, Rules.held()) else "" end
+    if text ~= "" then
+      made.env["COSMIC_SANDBOX_HELD"] = text
+    else
+      made.env["COSMIC_SANDBOX_HELD"] = nil
+    end
     held = made
   end
   local grouped = opts.process_group ~= false
