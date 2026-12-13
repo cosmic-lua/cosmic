@@ -254,10 +254,13 @@ end
 --- attribute, for a selector such as `hx-target="#row-..."`. It is
 --- `CSS.escape`, whose result needs no escaping as an attribute. Letters,
 --- digits (but a leading one), `-` (but alone), `_` and bytes of 0x80 or
---- more stay; every other ASCII byte is a backslash, its code in lowercase
---- hex and a space (`,` is `\2c `); NUL is U+FFFD. The space ends the
---- escape, so a literal space after the slot is still a combinator. Only
---- identifier text is covered, not the inside of a CSS string.
+--- more stay, but for the spaces JavaScript's `trim` takes off (U+00A0,
+--- U+2028, U+FEFF and the rest), which htmx would trim from the end of a
+--- selector piece; those and every other ASCII byte are a backslash, the
+--- code point in lowercase hex and a space (`,` is `\2c `); NUL is U+FFFD.
+--- The space ends the escape, so a literal space after the slot is still a
+--- combinator. Only identifier text is covered, not the inside of a CSS
+--- string.
 ---
 ---     Html.raw_attr(Html.escape_css_attr("x, body")) -- "x\\2c \\20 body"
 function Html.escape_css_attr(s: string | number): Html.SafeAttr
