@@ -651,6 +651,8 @@ COSMIC_SYSCALL(pread, 3) {
   if (offset < 0) {
     return luaL_argerror(L, 3, "offset is negative");
   }
+  /* The checked core's fault point fails a read as a failing disk would. */
+  if (COSMIC_FAULT("pread")) return cosmic_fail(L, EIO);
   size_t room = read_room(fd, count, (off_t)offset);
   luaL_Buffer buffer;
   char *into = luaL_buffinitsize(L, &buffer, room);
