@@ -172,15 +172,72 @@ local function test_every_descriptor_argument_refuses_the_artifact_descriptor()
   assert(tried >= 18, "only " .. tostring(tried) .. " descriptor arguments were tried")
 end
 
---- spawn takes its descriptors as fields of one options table, which the
---- walk above does not see: each field refuses the artifact's.
-local function test_each_descriptor_field_of_spawn_refuses_the_artifact_descriptor()
+--- Each class whose descriptor fields a binding reads out of a table
+--- (build.gen_syscalls's `descriptor_field`), as a call that puts `fd` in
+--- field `field` of one. Each call is refused before it does anything,
+--- so the rest need only be well formed; a field with no case raises
+--- naming itself, which fails the test.
+local field_cases: {string: function(field: string, fd: integer)} = {
+  SpawnOptions = function(field: string, fd: integer)
+    local program, argv = "/nonexistent/program", { "program" }
+    if field == "fds" then
+      process.spawn({ path = program, argv = argv, fds = { [3] = fd } })
+    elseif field == "stdin" or field == "stdout" or field == "stderr" then
+      process.spawn({ path = program, argv = argv, stdin = if field == "stdin" then fd else nil end,
+        stdout = if field == "stdout" then fd else nil end, stderr = if field == "stderr" then fd else nil end })
+    else
+      error("no case sets SpawnOptions." .. field)
+    end
+  end,
+  Bind = function(field: string, fd: integer)
+    assert(field == "fd", "no case sets Bind." .. field)
+    process.spawn({ path = "/nonexistent/program", argv = { "program" },
+      sandbox = { unveil = { reads = {}, writes = {}, binds = { { path = "/nonexistent/bound", fd = fd, idmap = false } } } } })
+  end,
+  Relay = function(field: string, fd: integer)
+    assert(field == "fd", "no case sets Relay." .. field)
+    process.spawn({ path = "/nonexistent/program", argv = { "program" },
+      sandbox = { offline = true, relay = { fd = fd } } })
+  end,
+}
+
+--- The classes whose fields `descriptor_field` names but no binding
+--- reads as a descriptor: answers, whose descriptors are this process's
+--- to use, and constants.
+local unread_classes: {string: boolean} = {
+  Relaunch = true, -- Proc.relaunch's answer: its descriptors reach spawn only through `fds`
+  TemporaryFile = true, -- mkstemp's answer
+  Constants = true, -- EBADF, "the descriptor is not open", is an errno
+}
+
+--- Every class core/syscalls.h, core/process.h and core/socket.h declare
+--- with a descriptor field: each such field, set to the artifact's
+--- descriptor, is refused by the call that reads it (`field_cases`).
+local function test_each_descriptor_field_refuses_the_artifact_descriptor()
   local fd = artifact_fd_or_skip()
-  local program, argv = "/nonexistent/program", { "program" }
-  refused("spawn's stdin", function() process.spawn({ path = program, argv = argv, stdin = fd }) end)
-  refused("spawn's stdout", function() process.spawn({ path = program, argv = argv, stdout = fd }) end)
-  refused("spawn's stderr", function() process.spawn({ path = program, argv = argv, stderr = fd }) end)
-  refused("spawn's fds", function() process.spawn({ path = program, argv = argv, fds = { [3] = fd } }) end)
+  local missing: mut {string} = {}
+  local tried = 0
+  for _, derivation in ipairs(gen_syscalls.targets) do
+    local header = assert(Fs.read(derivation.target.header))
+    local found = assert(gen_syscalls.read(header))
+    for _, class in ipairs(found.classes) do
+      if unread_classes[class.name] ~= true then
+        for _, field in ipairs(class.fields) do
+          if gen_syscalls.descriptor_field(field) then
+            local case = field_cases[class.name]
+            if case == nil then
+              missing[#missing + 1] = class.name .. "." .. field.name
+            else
+              refused(class.name .. "." .. field.name, function() case(field.name, fd) end)
+              tried = tried + 1
+            end
+          end
+        end
+      end
+    end
+  end
+  assert(#missing == 0, "descriptor fields with no case here: " .. table.concat(missing, ", "))
+  assert(tried >= 6, "only " .. tostring(tried) .. " descriptor fields were tried")
 end
 
 local function test_a_descriptor_batch_refuses_the_retained_artifact_as_payload()
