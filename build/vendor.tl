@@ -52,10 +52,18 @@
 --- the file, and the PIN's `version`, `url` and `sha256` rewritten to
 --- name it ([`Vendor.feed_pin`]): the state's timestamp, and the feed's
 --- URL asking for that timestamp.
+---
+--- A feed PIN with a `chain <file>` line also vendors the certificate
+--- chain its state's content signature names (`metadata.signature.x5u`),
+--- as that file, fetched with the state. The URL must lie under the
+--- PIN's `chains <prefix>` line. No signature is checked here (this runs
+--- standalone, on a release that may have no cosmic.x509): the tree's
+--- test checks the snapshot under the vendored chain (build/onecrl_test.tl).
 local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
-local Env = require("cosmic.env")
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -78,6 +86,10 @@ local record Vendor
     --- A feed's URL, whose newest state the PIN's file is a snapshot of;
     --- empty for an ordinary download.
     feed: string
+    --- The name a feed's signer chain is vendored as; empty for none.
+    chain: string
+    --- The URL prefix that chain must be fetched under.
+    chains: string
     keep: {string}
     drop: {string}
   end
@@ -112,7 +124,7 @@ local log = Log.new("vendor")
 --- of it; `keep` and `drop` accumulate, and for every other key the
 --- first line naming it wins.
 function Vendor.read_pin(text: string): Vendor.Pin
-  local url, sha256, sha3_256, strip, file, feed = "", "", "", "", "", ""
+  local url, sha256, sha3_256, strip, file, feed, chain, chains = "", "", "", "", "", "", "", ""
   local keep: mut {string} = {}
   local drop: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -138,11 +150,15 @@ function Vendor.read_pin(text: string): Vendor.Pin
         file = value
       elseif key == "feed" then
         feed = value
+      elseif key == "chain" then
+        chain = value
+      elseif key == "chains" then
+        chains = value
       end
     end
   end
   return { url = url, sha256 = sha256, sha3_256 = sha3_256, strip = strip, file = file, feed = feed,
-    keep = keep, drop = drop }
+    chain = chain, chains = chains, keep = keep, drop = drop }
 end
 
 --- `vendor/<name> <archive>`: argv[1] names a tree directly (it holds
@@ -547,7 +563,11 @@ local function as_single_file(tree: string, pin: Vendor.Pin, download: string): 
   if data == nil then
     return nil, tostring(read_trouble)
   end
-  local pruned, prune_trouble = prune(tree, { [pin.file] = true })
+  local kept: {string:boolean} = { [pin.file] = true }
+  if pin.chain ~= "" then
+    kept = { [pin.file] = true, [pin.chain] = true }
+  end
+  local pruned, prune_trouble = prune(tree, kept)
   if not pruned then
     return nil, prune_trouble
   end
@@ -588,6 +608,48 @@ function Vendor.feed_timestamp(body: string): string?, string
     return tostring(timestamp), ""
   end
   return nil, "names no timestamp for its state"
+end
+
+--- The URL of the signer chain the feed state `body` names
+--- (`metadata.signature.x5u`) and "", or nil and why: `body` names none,
+--- or one not under `chains` (an https prefix), or one holding a
+--- character past letters, digits and `-_./`, or a `.` or `..` segment,
+--- as build/onecrl.tl's [`onecrl.chain_url`] refuses them.
+function Vendor.feed_chain_url(body: string, chains: string): string?, string
+  if chains:sub(1, 8) ~= "https://" or chains:sub(-1) ~= "/" then
+    return nil, "names no https chains prefix ending in /"
+  end
+  local state, trouble = Json.decode_object(body)
+  if state == nil then
+    return nil, "is no JSON object: " .. tostring(trouble)
+  end
+  local metadata = Json.object_of(state["metadata"])
+  local signature = if metadata ~= nil then Json.object_of(metadata["signature"]) else nil end
+  local x5u = if signature ~= nil then Json.string_of(signature["x5u"]) else nil end
+  if x5u == nil then
+    return nil, "names no metadata.signature.x5u"
+  end
+  local rest = x5u:sub(#chains + 1)
+  if x5u:sub(1, #chains) ~= chains or rest:match("^[%w%-_./]+$") == nil or
+      ("/" .. rest .. "/"):find("/%.%.?/") ~= nil or rest:find("//", 1, true) ~= nil then
+    return nil, "names an x5u not under " .. chains .. ": " .. x5u
+  end
+  return x5u, ""
+end
+
+--- `text`, a feed PIN, with a `fetched <seconds>` line saying when its
+--- chain was fetched (Unix time): the tree's test checks the snapshot's
+--- signer at that time, since a feed's state may be signed again, by a
+--- newer signer, long after its timestamp. An old `fetched` line goes.
+function Vendor.fetched_pin(text: string, seconds: integer): string
+  local lines: mut {string} = {}
+  for line in text:gmatch("[^\n]+") do
+    if line:match("^fetched%s") == nil then
+      lines[#lines + 1] = line
+    end
+  end
+  lines[#lines + 1] = "fetched " .. tostring(seconds)
+  return table.concat(lines, "\n") .. "\n"
 end
 
 --- `text`, a feed PIN, naming the snapshot `body` of the feed's state at
@@ -637,9 +699,19 @@ local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
   if pin.file == "" then
     return 0, tree .. "/PIN: a feed's snapshot needs a file line"
   end
+  if pin.chain ~= "" and (pin.chain:find("/", 1, true) ~= nil or pin.chain == "PIN" or
+      pin.chain:sub(1, 1) == "." or pin.chain == pin.file) then
+    return 0, tree .. "/PIN: chain " .. pin.chain .. " is not a plain name apart from the file's"
+  end
+  if (pin.chain == "") ~= (pin.chains == "") then
+    return 0, tree .. "/PIN: a chain line and a chains line go together"
+  end
   local digests = Vendor.digests(pin)
   if not newest then
     if pin.file ~= "" and Vendor.matches(tree .. "/" .. pin.file, digests) then
+      if pin.chain ~= "" and Fs.read(tree .. "/" .. pin.chain) == nil then
+        return 0, tree .. "/" .. pin.chain .. " is missing; name the tree to take the feed's newest"
+      end
       return 1, ""
     end
     return 0, tree .. "/" .. pin.file .. " does not match its PIN; name the tree to take the feed's newest"
@@ -663,15 +735,49 @@ local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
   if timestamp == nil then
     return 0, pin.feed .. ": " .. timestamp_trouble
   end
+  local now, was = math.tointeger(tonumber(timestamp)), math.tointeger(tonumber(text:match("^version%s+(%d+)") or
+      text:match("\nversion%s+(%d+)") or ""))
+  if now == nil or (was ~= nil and now < was) then
+    return 0, ("%s: the feed's state %s is older than the PIN's version %s: a stale copy would drop what the " ..
+      "snapshot holds"):format(pin.feed, timestamp, tostring(was))
+  end
   local rewritten = Vendor.feed_pin(text, timestamp, body)
   if rewritten.text == "" then
     return 0, tree .. "/PIN " .. rewritten.why
+  end
+  local chain = ""
+  if pin.chain ~= "" then
+    local chain_url, chain_trouble = Vendor.feed_chain_url(body, pin.chains)
+    if chain_url == nil then
+      return 0, pin.feed .. " (chains " .. pin.chains .. "): " .. chain_trouble
+    end
+    local chain_path = cache .. "/" .. pin.chain
+    local _, _ = Fs.remove(chain_path)
+    local fetched, fetch_trouble = Http.download(chain_url, chain_path, { timeout_ns = Http.FOREVER,
+      classical = true })
+    if not fetched then
+      return 0, chain_url .. ": " .. tostring(fetch_trouble)
+    end
+    local pem, pem_trouble = Fs.read(chain_path)
+    if pem == nil or pem:find("-----BEGIN CERTIFICATE-----", 1, true) == nil then
+      return 0, chain_url .. ": serves no PEM certificates: " .. tostring(pem_trouble)
+    end
+    chain = pem
+    local wrote, chain_write_trouble = Fs.write(tree .. "/" .. pin.chain, chain)
+    if not wrote then
+      return 0, tostring(chain_write_trouble)
+    end
   end
   local count, rewrite_trouble = as_single_file(tree, pin, path)
   if count == nil then
     return 0, rewrite_trouble
   end
-  local written, write_trouble = Fs.write(tree .. "/PIN", rewritten.text)
+  local pin_text = rewritten.text
+  if pin.chain ~= "" then
+    count = count + 1
+    pin_text = Vendor.fetched_pin(pin_text, Clock.now_ns() // 1000000000)
+  end
+  local written, write_trouble = Fs.write(tree .. "/PIN", pin_text)
   if not written then
     return 0, tostring(write_trouble)
   end

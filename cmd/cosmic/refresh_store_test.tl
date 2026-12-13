@@ -497,8 +497,12 @@ local function test_a_binary_from_before_distrust_dates_is_refreshed(tmp: string
 end
 
 --- A OneCRL changeset revoking R11 by `change`, a JSON object's text.
+local function revoking_at(change: string, timestamp: string): string
+  return '{"metadata":{},"timestamp":' .. timestamp .. ',"changes":[' .. change .. ']}'
+end
+
 local function revoking(change: string): string
-  return '{"metadata":{},"timestamp":1792622041776,"changes":[' .. change .. ']}'
+  return revoking_at(change, "1899999999999")
 end
 
 --- A certificate OneCRL revokes is refused wherever it sits in a chain,
@@ -532,6 +536,37 @@ local function test_a_certificate_onecrl_revokes_is_refused(tmp: string)
     assert(issued:find("CN=R11", 1, true) ~= nil and issued:find("is revoked by Mozilla's OneCRL", 1, true) ~= nil,
       issued)
   end
+end
+
+--- A OneCRL changeset older than the one the binary carries is refused,
+--- naming both versions, and writes nothing: refresh replaces the table
+--- whole, so a stale or replayed copy would drop newer revocations. The
+--- same changeset again, or a newer one, is taken.
+local function test_an_onecrl_changeset_older_than_the_binarys_is_refused(tmp: string)
+  local path = program(tmp)
+  local db = carried(path)
+  local found = assert(db:rows("SELECT version FROM components WHERE name = 'onecrl'"))
+  local carried_version = assert(found[1]):text(1)
+  assert(db:close())
+  local older = tostring(assert(math.tointeger(tonumber(carried_version))) - 1)
+  local file = tmp .. "/older.json"
+  assert(Fs.write(file, revoking_at("", older)))
+  local out = tmp .. "/older"
+  local refused, why = refresh.binary(path, out, { assert(datasets["onecrl"]) }, { onecrl = file })
+  assert(refused == nil and why:find("version " .. older .. " is older than the binary's " .. carried_version, 1,
+    true) ~= nil,
+    tostring(why))
+  assert(Fs.stat(out) == nil, "a refused refresh writes nothing")
+  local unnumbered = tmp .. "/unnumbered.json"
+  assert(Fs.write(unnumbered, revoking_at("", '"x"')))
+  local _, unnumbered_why = refresh.binary(path, out, { assert(datasets["onecrl"]) }, { onecrl = unnumbered })
+  assert(unnumbered_why:find("is no number", 1, true) ~= nil, unnumbered_why)
+  local same = tmp .. "/same.json"
+  assert(Fs.write(same, revoking_at("", carried_version)))
+  assert(refresh.binary(path, tmp .. "/same", { assert(datasets["onecrl"]) }, { onecrl = same }))
+  local newer = tmp .. "/newer.json"
+  assert(Fs.write(newer, revoking_at("", "1899999999999")))
+  assert(refresh.binary(path, out, { assert(datasets["onecrl"]) }, { onecrl = newer }))
 end
 
 --- A binary built before cosmic carried OneCRL records no onecrl

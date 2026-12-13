@@ -3,17 +3,15 @@
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
-local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Time = require("cosmic.time")
-local X509 = require("cosmic.x509")
 local onecrl = require("build.onecrl")
 local schema = require("build.schema")
-local x509_fixture = require("build.x509_fixture")
 
---- The tree's snapshot.
-Test.policy{ grants = { { path = "vendor/onecrl/onecrl.json", letters = "r" } } }
+--- The tree's snapshot, its signer's chain and its PIN.
+Test.policy{ grants = { { path = "vendor/onecrl/onecrl.json", letters = "r" },
+  { path = "vendor/onecrl/onecrl.chain", letters = "r" }, { path = "vendor/onecrl/PIN", letters = "r" } } }
 
 --- An empty database of the shipped shape.
 local function database(): Sqlite.Handle
@@ -285,18 +283,25 @@ local function test_the_pinned_root_is_mozillas_content_signing_root()
     onecrl.root_sha256())
 end
 
---- The tree's snapshot verifies under the public key its metadata
---- carries: its signed form is the bytes Mozilla's signer signed. (Its
---- chain is served by the CDN alone, so the key stands in for its leaf.)
-local function test_the_snapshot_signature_verifies_under_its_key()
+--- The tree's snapshot is signed as Firefox requires, under the chain
+--- vendored beside it (`bin/vendor onecrl` fetches both, and checks
+--- nothing): Mozilla's content-signing root vouches for the signer at
+--- the time the PIN says the chain was fetched (`fetched`; a state may be
+--- signed again long after its timestamp), and the signature covers its
+--- signed form. The x5u lies under the PIN's chains prefix, which is
+--- where `cosmic refresh` fetches chains from. (Nothing ties the chain's
+--- bytes to the x5u: the pinned root vouching for its signer is the check.)
+local function test_the_snapshot_is_signed_under_its_vendored_chain()
   local text = assert(Fs.read("vendor/onecrl/onecrl.json"))
-  local feed = assert(Json.decode_object(text))
-  local signature = assert(Json.object_of(assert(Json.object_of(feed["metadata"]))["signature"]))
-  local spki = assert(Codec.unbase64(assert(Json.string_of(signature["public_key"]))))
-  local holder = x509_fixture.issue({ name = "snapshot signer", serial = 1, spki = spki })
-  local raw = assert(Codec.unbase64url(assert(Json.string_of(signature["signature"]))))
-  local der = assert(X509.ecdsa_der(raw))
-  local message = assert(onecrl.signed_message(text))
-  assert(X509.check_signature(holder.der, "sha384", message, der), "the snapshot does not verify")
-  assert(not X509.check_signature(holder.der, "sha384", message .. " ", der))
+  local chain = assert(Fs.read("vendor/onecrl/onecrl.chain"))
+  local pin = assert(Fs.read("vendor/onecrl/PIN"))
+  local at_ns = assert(math.tointeger(tonumber(pin:match("\nfetched (%d+)")))) * 1000000000
+  assert(onecrl.check(text, chain, { at_ns = at_ns }))
+  local edited = text:gsub('"enabled":true', '"enabled":false', 1)
+  local _, why = onecrl.check(edited, chain, { at_ns = at_ns })
+  assert(why ~= nil, "an edited snapshot verifies")
+  local url = assert(onecrl.chain_url(text))
+  assert(pin:find("\nchain onecrl%.chain\n") ~= nil, pin)
+  local chains = assert(pin:match("\nchains (%S+)"))
+  assert(chains == onecrl.chains and url:sub(1, #chains) == chains, url)
 end

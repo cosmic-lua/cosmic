@@ -98,6 +98,12 @@ local record refresh
     --- `path`, read and checked; `scratch` is a directory it may unpack
     --- into.
     read: function(path: string, scratch: string): refresh.Release?, string
+    --- Whether its versions are integers that only grow (OneCRL's
+    --- timestamps): a release whose version is lower than the one the
+    --- binary records is refused, fetched or given, since it replaces
+    --- the dataset whole, and a stale or replayed copy would drop what
+    --- the newer one holds.
+    ordered?: boolean
   end
 
   --- Which of an archive's files a vendored tree keeps, as its PIN
@@ -372,6 +378,7 @@ local cacert: refresh.Dataset = {
 
 local revocations: refresh.Dataset = {
   name = "onecrl",
+  ordered = true,
   fetch = function(scratch: string): refresh.Source?, string
     local text, trouble = fetch_text(onecrl_feed .. "?_expected=0")
     if text == nil then
@@ -648,7 +655,7 @@ local tzdata: refresh.Dataset = {
     end
     local rules = refresh.tzdata_rules
     local files, keep_trouble = Vendor.kept({ url = "", sha256 = "", sha3_256 = "", file = "", feed = "",
-      strip = rules.strip:format(version), keep = rules.keep, drop = rules.drop }, entries)
+      chain = "", chains = "", strip = rules.strip:format(version), keep = rules.keep, drop = rules.drop }, entries)
     if files == nil then
       return nil, path .. ": " .. keep_trouble
     end
@@ -752,6 +759,15 @@ local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refres
       version = "sha256:" .. sha256:sub(1, 12)
     end
     url = if source.url ~= "" then source.url else "file:" .. Fs.basename(source.path) end
+    local now, then_ = math.tointeger(tonumber(version)), math.tointeger(tonumber(was.version))
+    if dataset.ordered == true and now == nil then
+      return nil, ("the changeset's version %s is no number: its order against the binary's %s is unknown"):format(
+        version, was.version)
+    end
+    if dataset.ordered == true and then_ ~= nil and now ~= nil and now < then_ then
+      return nil, ("the changeset's version %s is older than the binary's %s: a stale or replayed copy would " ..
+        "drop what the binary's holds"):format(version, was.version)
+    end
   end
   local made, made_trouble = db:transact(function(): (true) | (nil, Failure)
     local written, write_trouble = release.write(db)
