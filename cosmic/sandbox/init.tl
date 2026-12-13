@@ -1138,6 +1138,10 @@ end
 --- started afterwards, which has another, cannot signal itself, and its
 --- abort() ends by SIGSEGV.
 ---
+--- A policy with no `jit` holds the process to MDWE too where the kernel
+--- has it (Linux 6.3): no mapping of it, or of what it starts, may become
+--- executable that was not.
+---
 --- On macOS, Seatbelt holds the process instead: the policy is compiled
 --- as [`Child.start`]'s is ([`Seatbelt.compile`], whose refusals it
 --- returns, a promise it cannot hold among them) and applied in this

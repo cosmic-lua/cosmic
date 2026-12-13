@@ -223,6 +223,32 @@ if result ~= nil then say("fork", result.ok, result.stdout) else say("fork", fal
   assert(assert(said.lines["fork"]):find("^true"), said.raw)
 end
 
+--- A process that holds itself to no `jit` is held by MDWE too, as a
+--- child spawn starts with none is (core/exec_mdwe.c), where the kernel
+--- has it (Linux 6.3): it can give no mapping PROT_EXEC it did not have,
+--- and what it starts, which the kernel keeps it for, says so. One that
+--- promises `jit` is left as it was.
+local function test_a_process_with_no_jit_holds_itself_to_mdwe(tmp: string)
+  local own, _ = require("cosmic.internal.process").mdwe()
+  if own == nil then Test.skip("this kernel has no MDWE") end
+  -- A worker held to it already would show it whatever restrict did.
+  if own ~= 0 then Test.skip("this worker is held to MDWE already") end
+  local probe = assert(Fake.build(tmp .. "/fake", "build.sandbox_restrict_fake"))
+  local run = string.format([[
+local result, trouble = Child.run({ %q, "mdwe" }, { timeout_ns = Child.FOREVER, process_group = false, stdout = "capture" })
+if result ~= nil then say("mdwe", result.stdout) else say("mdwe", trouble) end
+]], probe)
+  for _, jit in ipairs({ false, true }) do
+    local said = Restrict.in_child(restricted(string.format(
+      "{ grants = { { path = %q, letters = \"rx\" }, { calls = \"fork\" }%s } }", probe,
+      if jit then ", { calls = \"jit\" }" else "" end), run))
+    if said.lines["skip"] ~= nil then Test.skip(said.lines["skip"]!) end
+    assert(said.lines["restrict"] == "true ", said.raw)
+    local held = if jit then "0" else "1" end
+    assert(said.lines["mdwe"] == held, "jit " .. tostring(jit) .. ": " .. said.raw)
+  end
+end
+
 --- Landlock's signal scope (ABI 6) is what lets the filter's signal calls
 --- take any pid: a process the sandbox forks signals itself and what it
 --- forked, and nothing outside the sandbox. Below ABI 6 the filter keeps

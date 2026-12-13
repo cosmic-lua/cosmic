@@ -1562,6 +1562,22 @@ COSMIC_SYSCALL(restrict_self, 2) {
   if (error != 0)
     return restrict_refused(L, error, "landlock_restrict_self: %s%s",
                             cosmic_errno_describe(error, NULL), limits_moved ? partly : "");
+  /* A process with no `jit` is held by MDWE (Linux 6.3) too, as a child
+   * spawn starts with none is (core/exec_mdwe.c): it owns its address
+   * space here, so no helper is needed. The kernel then refuses
+   * PROT_EXEC to a mapping that was not executable, which the filter's
+   * rule cannot tell from a loader's on aarch64 (core/promises.c), and
+   * keeps it across fork and exec. A kernel with none (EINVAL) leaves the
+   * filter alone; one that holds it already asks for nothing. Before the
+   * filter, whose prctl rule a later restriction would meet. */
+  if ((promise_bits & COSMIC_PROMISE_JIT) == 0) {
+    int bits = prctl(66 /* PR_GET_MDWE */, 0, 0, 0, 0);
+    if (bits >= 0 && (bits & 1 /* PR_MDWE_REFUSE_EXEC_GAIN */) == 0 &&
+        prctl(65 /* PR_SET_MDWE */, 1, 0, 0, 0) != 0) {
+      error = errno;
+      return restrict_refused(L, error, "PR_SET_MDWE: %s%s", cosmic_errno_describe(error, NULL), partly);
+    }
+  }
   /* Last, as in a child: the filter allows Landlock and the filter's own
    * installation, so a later restriction narrows both. */
   if (pids_kept) held |= COSMIC_HELD_PIDS;
