@@ -89,3 +89,49 @@ local function test_a_failure_in_the_swap_leaves_no_staged_file(tmp: string)
     assert(path:find(".cosmic-checkout-", 1, true) == nil, "a staged file stayed: " .. path)
   end
 end
+
+--- A file that becomes a directory (f to f/b.txt and f/c/d.txt) has the
+--- directory staged whole beside it: a rename that fails while staging
+--- changes nothing, and one that fails as the staged directory takes
+--- the file's place leaves no staged name.
+local function test_a_file_that_becomes_a_directory_is_staged(tmp: string)
+  local root = tmp .. "/r"
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  local repo = assert(Git.open(root))
+  local first = loose_commit(root, { { "100644", "a.txt", loose(root, "blob", "text\n") },
+    { "100644", "f", loose(root, "blob", "file\n") } })
+  assert(repo:fast_forward(first, WHO) == first)
+  local c = loose(root, "tree", "100644 d.txt\0" .. Codec.unhex(loose(root, "blob", "d\n"))!)
+  local f = loose(root, "tree", "100644 b.txt\0" .. Codec.unhex(loose(root, "blob", "b\n"))! ..
+      "40000 c\0" .. Codec.unhex(c)!)
+  local later = loose_commit(root, { { "100644", "a.txt", loose(root, "blob", "new\n") }, { "40000", "f", f } }, first)
+  -- Three staged writes: a.txt, f/b.txt and f/c/d.txt.
+  for skip = 0, 2 do
+    testing.fail_at("renameat", skip)
+    local got, _ = repo:fast_forward(later, WHO)
+    assert(not testing.fail_at(), "staged write " .. tostring(skip) .. " never renamed")
+    assert(got == nil and repo:head() == first, "the fast-forward did not fail at staged write " .. tostring(skip))
+    matches(repo, root, first)
+  end
+  -- Three staged writes, three swaps, then the staged directory's.
+  for _, skip in ipairs({ 4, 6 }) do
+    testing.fail_at("renameat", skip)
+    local got, _ = repo:fast_forward(later, WHO)
+    assert(not testing.fail_at(), "rename " .. tostring(skip) .. " was never made")
+    assert(got == nil)
+    for _, path in ipairs(assert(Fs.walk(root, { skip = function(path: string): boolean
+      return path == ".git"
+    end }))) do
+      assert(path:find(".cosmic-checkout-", 1, true) == nil, "a staged name stayed: " .. path)
+    end
+    -- Back to where it was, for the next case.
+    assert(Fs.write(root .. "/a.txt", "text\n"))
+    if not assert(Fs.status(root .. "/f")).exists then assert(Fs.write(root .. "/f", "file\n")) end
+  end
+  local got, why = repo:fast_forward(later, WHO)
+  assert(got == later, tostring(why))
+  matches(repo, root, later)
+end
