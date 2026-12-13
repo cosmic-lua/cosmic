@@ -3,6 +3,7 @@
 --- the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
+local process = require("cosmic.internal.process")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
@@ -12,6 +13,11 @@ local cases: {string:function({string}): integer} = {
   -- Sends signal `words[1]` to itself.
   signal = function(words: {string}): integer return Steps.signal(words[1]!) or 0 end,
   ["sleep-forever"] = function(_: {string}): integer return Steps.sleep_forever() end,
+  -- Its PR_GET_MDWE bits, which it has from the process that started it.
+  mdwe = function(_: {string}): integer
+    local bits, why = process.mdwe()
+    return Steps.print(if bits ~= nil then tostring(bits) else "none: " .. why end) or 0
+  end,
 }
 
 local function main(argv: {string}): integer

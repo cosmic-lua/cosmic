@@ -141,11 +141,13 @@ extern const size_t cosmic_exec_mdwe_size;
 /* Whether a child with no `jit` is to run core/exec_mdwe.c's program
  * first: the kernel has PR_SET_MDWE (Linux 6.3; EINVAL before) and this
  * process is not held by it already, where every child it starts is, as
- * the kernel keeps it across fork and exec. Asked once. */
+ * the kernel keeps it across fork and exec. A no is kept; a yes is asked
+ * again, since this process may hold itself to MDWE later
+ * (core/sandbox_rules.c's `restrict_self`). */
 static bool exec_mdwe_wanted (void) {
   static atomic_int answer = -1;
   int known = atomic_load(&answer);
-  if (known < 0) {
+  if (known != 0) {
     known = EXEC_MDWE_SIZE > 0 && prctl(PR_GET_MDWE, 0, 0, 0, 0) == 0;
     atomic_store(&answer, known);
   }
