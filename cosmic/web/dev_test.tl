@@ -74,6 +74,12 @@ local function test_without_development_mode_the_app_is_the_plain_one()
   end)
 end
 
+local function test_the_stream_budgets_pass_through()
+  local app = Dev.app({ routes = routes(), sink = quiet(), max_streams = 9, max_streams_per_client = 2 },
+    { enabled = true })
+  assert(app.stream_limit == 9 and app.client_stream_limit == 2)
+end
+
 local function test_a_page_gets_the_script_before_its_last_body_end()
   local app = Dev.app({ routes = routes(), sink = quiet() }, { enabled = true })
   assert(app.spec.dev == true and app.spec.debug == true)

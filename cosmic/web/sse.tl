@@ -30,6 +30,7 @@ local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Html = require("cosmic.html")
+local Ip = require("cosmic.internal.ip")
 local Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
 local Stream = require("cosmic.stream")
@@ -335,6 +336,10 @@ end
 --- The Reader that is a stream's body.
 local record Body is Stream.Reader
   app: Types.App
+  --- The client's key in the app's `client_streams`, whose count holds
+  --- this stream from its response to its end; nil where the request's
+  --- client is not counted.
+  client?: string
   source: Sse.EventSource
   heartbeat_ns: integer
   mut deadline?: integer
@@ -363,6 +368,15 @@ local function finish(self: Body, why: string)
     app.streams[self] = nil
     app.stream_count = app.stream_count - 1
   end
+  local client = self.client
+  if client ~= nil then
+    local left = (app.client_streams[client] or 1) - 1
+    if left > 0 then
+      app.client_streams[client] = left
+    else
+      app.client_streams[client] = nil
+    end
+  end
   local source = self.source
   local on_close = self.on_close
   local ran, raised = pcall(function() source:close() end)
@@ -383,7 +397,9 @@ function Body.read(self: Body, max_bytes?: integer): (string | false) | (nil, Fa
     -- The slot is taken here, as the reply begins, not when the response is
     -- made: a response a handler or middleware drops is never read. The
     -- limit was checked at the response, so streams made but not yet read
-    -- can overshoot it by the few the server has yet to start.
+    -- can overshoot it by the few the server has yet to start. A client's
+    -- share is taken at the response instead, so that no burst of its own
+    -- overshoots it.
     if self.app:stopping() then
       finish(self, "end")
       return false
@@ -476,6 +492,22 @@ local function refused(source: Sse.EventSource, why: string): Types.Response
   return Response.text(why, { status = 503, headers = { ["Retry-After"] = "5" } })
 end
 
+--- The key of `req`'s client for a count of its streams: its address
+--- bytes, an IPv6 address's first 8 (a /64, which one host commonly
+--- holds whole), an IPv4-mapped one's 4. Nil for a client not counted:
+--- none, or one on the loopback, which is this machine (a development
+--- server's browser, or a proxy beside the app that `trusted_proxy` does
+--- not name, whose visitors would all be one client).
+local function client_key(req: Types.Request): string?
+  local client = req.client
+  if client == nil or Ip.loopback(client.host) then return nil end
+  local bytes = Ip.address(client.host)
+  if bytes == nil then return nil end
+  bytes = Ip.unmapped(bytes)
+  local count = if #bytes == 16 then 8 else #bytes end
+  return string.char(table.unpack(bytes, 1, count))
+end
+
 --- A streaming SSE response for `req`, fed by `source`, which it takes
 --- over (it closes it when the stream ends, whatever the way). Status
 --- 200 with `Content-Type: text/event-stream`, `Cache-Control: no-cache,
@@ -485,16 +517,16 @@ end
 ---
 --- Returns a 503 with `Retry-After: 5` instead, closing `source`, when the
 --- app already has `max_streams` open (half the server's connections by
---- default) or is stopping. The stream ends cleanly when the app begins
---- to stop; a task killed at the grace has it released by a `<close>`
---- guard. Compression middleware must leave `text/event-stream` alone.
+--- default), when the request's client already has
+--- `max_streams_per_client` open, or when the app is stopping. The stream
+--- ends cleanly when the app begins to stop; a task killed at the grace
+--- has it released by a `<close>` guard. Compression middleware must leave
+--- `text/event-stream` alone.
 ---
---- The stream takes its slot when the server starts to read it. A response
---- a handler or middleware drops instead is closed, with its source, once
---- the request is done. A raise for a bad option closes `source` too.
---
--- TODO: cap the streams per client (assets.md 5.9) once Web.Request carries
--- a trusted client key; until then one client may hold every slot.
+--- The stream takes its slot of `max_streams` when the server starts to
+--- read it, and its client's share when it is made. A response a handler
+--- or middleware drops instead is closed, with its source, once the
+--- request is done. A raise for a bad option closes `source` too.
 local function event_stream(req: Types.Request, source: Sse.EventSource,
                             opts?: Sse.EventStreamOptions): Types.Response
   local function bad(why: string?)
@@ -510,6 +542,10 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   local app = req.app
   if app:stopping() then return refused(source, "the server is stopping") end
   if app.stream_count >= app.stream_limit then return refused(source, "too many open streams") end
+  local client = client_key(req)
+  if client ~= nil and (app.client_streams[client] or 0) >= app.client_stream_limit then
+    return refused(source, "too many open streams from this client")
+  end
   local retry_ms = given.retry_ms or DEFAULT_RETRY_MS
   local first: mut {string} = {}
   if retry_ms > 0 then first[1] = ("retry: %d\n\n"):format(retry_ms) end
@@ -522,7 +558,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   local prologue = table.concat(first)
   if prologue == "" then prologue = ":\n\n" end
   local body: Body = {
-    app = app, source = source, heartbeat_ns = given.heartbeat_ns or DEFAULT_HEARTBEAT_NS,
+    app = app, client = client, source = source, heartbeat_ns = given.heartbeat_ns or DEFAULT_HEARTBEAT_NS,
     on_close = given.on_close, pending = "", started = false, held = false, done = false, waiting = false,
     prologue = prologue, read = Body.read, close = Body.close,
   }
@@ -535,6 +571,8 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
     end
   end)
   req.bodies[#req.bodies + 1] = body
+  -- Released by `finish`, which the request's end runs for a body never read.
+  if client ~= nil then app.client_streams[client] = (app.client_streams[client] or 0) + 1 end
   local headers: mut {string: string | {string}} = {
     ["Cache-Control"] = "no-cache, no-transform", ["X-Accel-Buffering"] = "no",
   }

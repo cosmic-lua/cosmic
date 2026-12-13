@@ -524,7 +524,7 @@ end
 
 local function test_the_stream_budget_answers_503_past_it_and_frees_a_slot_when_a_stream_ends()
   local hub = Sse.new_hub({})
-  local app = hub_app(hub, nil, { max_streams = 2 })
+  local app = hub_app(hub, nil, { max_streams = 2, max_streams_per_client = 2 })
   Web.with_server(app, function(client: Web.LoopbackClient)
     local one = open(client.host, "/events/t")
     local two = open(client.host, "/events/t")
@@ -538,17 +538,50 @@ local function test_the_stream_budget_answers_503_past_it_and_frees_a_slot_when_
   end)
 end
 
+local function test_one_client_holds_at_most_its_share_of_the_streams()
+  local hub = Sse.new_hub({})
+  local app = hub_app(hub, nil, { max_streams = 8, max_streams_per_client = 1, trusted_proxy = { "loopback" } })
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local function from(address: string): Feed
+      return open(client.host, "/events/t", { ["X-Forwarded-For"] = address })
+    end
+    local one = from("2001:db8::1")
+    assert(one.status == 200)
+    -- Another address of the same /64 is the same client.
+    local over = from("2001:db8::2")
+    assert(over.status == 503 and over.headers["retry-after"] == "5")
+    assert(from("2001:db8:0:1::1").status == 200, "another /64 is another client")
+    assert(from("192.0.2.1").status == 200)
+    local mapped = from("::ffff:192.0.2.1")
+    assert(mapped.status == 503, "an IPv4-mapped address is its IPv4 address")
+    assert(hub:subscribers() == 3, "a refused request holds no subscription")
+    local _, _ = one.conn:close()
+    assert(until_true(function(): boolean return app.stream_count == 2 end))
+    assert(from("2001:db8::2").status == 200, "a closed stream frees its client's slot")
+  end)
+end
+
+local function test_the_per_client_share_is_a_quarter_of_the_budget_unless_the_app_says()
+  local hub = Sse.new_hub({})
+  assert(hub_app(hub, nil, { max_streams = 12 }).client_stream_limit == 3)
+  assert(hub_app(hub, nil, { max_streams = 2 }).client_stream_limit == 1)
+  assert(hub_app(hub, nil, { max_streams = 12, max_streams_per_client = 5 }).client_stream_limit == 5)
+  assert(Test.raises(function() Web.app{ max_streams_per_client = -1 } end):find("max_streams_per_client", 1, true))
+end
+
 local function test_the_budget_is_half_the_connections_unless_the_app_says()
   local hub = Sse.new_hub({})
   local app = hub_app(hub)
   local seen: integer? = nil
+  local seen_per_client: integer? = nil
   local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, limits = { connections = 10 },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       seen = app.stream_limit
+      seen_per_client = app.client_stream_limit
       server:stop()
     end })
   assert(ok, why)
-  assert(seen == 5)
+  assert(seen == 5 and seen_per_client == 1)
   assert(hub_app(hub, nil, { max_streams = 3 }).stream_limit == 3)
 end
 
