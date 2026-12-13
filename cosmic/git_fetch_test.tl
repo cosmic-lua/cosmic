@@ -1184,10 +1184,42 @@ local function test_fast_forward_renames_a_directory_whose_case_changes(tmp: str
   assert(repo:fast_forward(first, WHO) == first)
   local got, why = repo:fast_forward(second, WHO)
   assert(got == second, tostring(why))
-  local names = assert(Fs.list(root))
-  local listed = table.concat(names, ",")
-  assert(listed:find("d", 1, true) ~= nil and listed:find("D", 1, true) == nil, listed)
+  local names: mut {string} = {}
+  for _, name in ipairs(assert(Fs.list(root))) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  assert(table.concat(names, ",") == ".git,d", table.concat(names, ","))
   assert(Fs.read(root .. "/d/g") == "text\n")
+  local st = assert(repo:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
+end
+
+--- A file beneath a directory that becomes a directory (a/f to a/f/x)
+--- is replaced by it, and a link that does is too.
+local function test_fast_forward_turns_a_nested_file_or_link_into_a_directory(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local first = loose_commit(root, { { "40000", "a", loose(root, "tree", "100644 f\0" .. Codec.unhex(text)!) },
+    { "120000", "l", loose(root, "blob", "a") } })
+  local second = loose_commit(root, { { "40000", "a", loose(root, "tree", "40000 f\0" .. Codec.unhex(inner)!) },
+    { "40000", "l", inner } }, first)
+  assert(repo:fast_forward(first, WHO) == first)
+  local got, why = repo:fast_forward(second, WHO)
+  assert(got == second, tostring(why))
+  assert(Fs.read(root .. "/a/f/x") == "text\n" and Fs.read(root .. "/l/x") == "text\n")
+  assert(assert(Fs.status(root .. "/a/x")).exists == false)
+  local names: mut {string} = {}
+  for _, name in ipairs(assert(Fs.list(root))) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  assert(table.concat(names, ",") == ".git,a,l", table.concat(names, ","))
+  local st = assert(repo:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
 end
 
 --- A HEAD whose tree names a path under .git is not removed from: the
