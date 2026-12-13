@@ -134,6 +134,19 @@ local cases: {string:function({string}): integer} = {
     end
     return 0
   end,
+  -- Until file `words[3]` is there: moves directory `words[1]` aside to
+  -- `words[2]` and back, as a program writing beneath a grant may while
+  -- a sandbox starts.
+  rename = function(words: {string}): integer
+    local dir, aside, stop = words[1]!, words[2]!, words[3]!
+    while true do
+      local stopped, _, _ = sys.access(stop, 0)
+      if stopped then break end
+      assert(sys.rename(dir, aside))
+      assert(sys.rename(aside, dir))
+    end
+    return 0
+  end,
   -- Each file of /proc that opens to write, then `done`.
   ["find-writable"] = function(_: {string}): integer
     return Steps.find_writable("/proc") or Steps.print("done") or 0

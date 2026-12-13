@@ -544,6 +544,87 @@ local function test_a_bind_is_never_a_link_swapped_in_while_it_starts(tmp: strin
   assert(met > 0, "no start met the swap (" .. tostring(ran) .. " ran)")
 end
 
+--- A bind with no `at` is placed at the name its path was walked by
+--- (core/sandbox_rules.c's `cosmic_grant_open`), never one a program
+--- writing beneath a grant renamed a directory on its way to meanwhile:
+--- were the place read from the walked descriptor's /proc name after the
+--- walk, such a program could steer where in the root the bind lands --
+--- over another grant's name, say. A start the rename meets fails, or
+--- shows the bind at the walked name alone.
+local function test_a_bind_is_placed_at_its_walked_name_while_its_way_is_renamed(tmp: string)
+  local probe = probe_in(tmp)
+  local reads = probe_reads(probe)
+  local base = assert(sys.realpath(tmp))
+  local granted = base .. "/w"
+  for _, dir in ipairs({ granted, granted .. "/d", granted .. "/d/sub" }) do
+    assert(sys.mkdir(dir, 0x1c0))
+  end
+  -- `w` is writable, so the start walks to `w/d/sub` a name at a time.
+  -- It is placed elsewhere, so the root's own directories hold the
+  -- other's place, which a rename on the host does not move.
+  local sandbox: raw_process.Sandbox = { strict = true,
+    unveil = { reads = reads, binds = { { path = granted, at = "/held", writable = true, idmap = false },
+      { path = granted .. "/d/sub", idmap = false } } } }
+  local function start(): string?
+    local report = create(tmp .. "/report")
+    local pid, _, _ = process.spawn({ path = probe, argv = { probe, "pid-and-mounts" }, cwd = "/",
+      stdout = report, stderr = report, sandbox = sandbox })
+    if pid == nil then
+      sys.close(report)
+      return nil
+    end
+    assert(process.waitpid(pid, false))
+    local said = assert(sys.pread(report, 65536, 0))
+    sys.close(report)
+    return said
+  end
+  local first = start()
+  if first == nil then
+    local _, why, errno = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/", sandbox = sandbox })
+    refused("unveiling", why, errno)
+    return
+  end
+  local placed = false
+  for line in first:gmatch("[^\n]+") do
+    placed = placed or line:match("^%S+ %S+ %S+ %S+ (%S+)") == granted .. "/d/sub"
+  end
+  assert(placed, first)
+  local stop = tmp .. "/stop"
+  local renaming = assert(process.spawn({ path = probe,
+    argv = { probe, "rename", granted .. "/d", granted .. "/aside", stop } }))
+  local ran, met, misplaced = 0, 0, ""
+  local deadline = Clock.monotonic_ns() + 5 * 1000000000
+  -- The renaming program is stopped whatever a start does.
+  local looped, trouble_looping = pcall(function()
+    while misplaced == "" and (ran < 300 or met == 0) and Clock.monotonic_ns() < deadline do
+      local said = start()
+      ran = ran + 1
+      if said == nil then
+        -- The rename met the walk or the bind, which refused the start.
+        met = met + 1
+      else
+        -- A mount point (each line's fifth field), not the root in its
+        -- file system before it, which names where the directory is now:
+        -- the walked name's, and no other.
+        local placed_here = false
+        for line in said:gmatch("[^\n]+") do
+          local point = line:match("^%S+ %S+ %S+ %S+ (%S+)")
+          if point == granted .. "/d/sub" then placed_here = true end
+          if point ~= nil and point:find(granted .. "/aside", 1, true) == 1 then misplaced = said end
+        end
+        if not placed_here and misplaced == "" then misplaced = said end
+      end
+    end
+  end)
+  sys.close(create(stop))
+  local ended = assert(process.waitpid(renaming, false))
+  assert(looped, tostring(trouble_looping))
+  assert(misplaced == "", "a bind was placed at a renamed name: " .. misplaced)
+  assert(ended.code == 0, "the renaming program failed")
+  -- The rename reached a start at least once.
+  assert(met > 0, "no start met the rename (" .. tostring(ran) .. " ran)")
+end
+
 --- A sandbox takes a path to each file of a big closure, as a test
 --- worker's does: 400 are all there in the child, the last as the first,
 --- and `UNVEIL_MAX` is the most -- one past it raises, naming the limit,
