@@ -1432,16 +1432,20 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     ssize_t got = -1;
 #if defined(__linux__)
     int above;
-    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, writers, writer_count, i, &above);
+    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, writers, writer_count, i, &above, real);
     if (held < 0 && o->unveiled_fd[i] < 0) {
       failure = errno != 0 ? errno : EIO;
       break;
     }
-    /* The real path is the one the walk reached, read from its descriptor,
-     * not resolved again by name. */
-    /* And the file it reached, which the bind must show
-     * (core/sandbox_root.c's `build_root`): the walked one's, or the
-     * file a given descriptor holds. */
+    /* The real path is the one the walk reached, not resolved again by
+     * name: beneath a writer, the names it walked (`cosmic_grant_open`),
+     * since a program that writer held may rename a directory on the way
+     * after the walk, and the reached descriptor's /proc name would then
+     * place the bind where it chose -- over another grant's name, say;
+     * else the name read from the descriptor. And the file it reached,
+     * which the bind at that name must still show (core/sandbox_root.c's
+     * `build_root`): the walked one's, or the file a given descriptor
+     * holds. */
     struct stat reached;
     if (fstat(held >= 0 ? held : o->unveiled_fd[i], &reached) != 0) {
       failure = errno;
@@ -1451,7 +1455,15 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     r->resolved_ids[i].dev = reached.st_dev;
     r->resolved_ids[i].ino = reached.st_ino;
     r->resolved_ids[i].checked = held < 0 || above >= 0;
-    if (held >= 0) {
+    if (held >= 0 && above >= 0) {
+      close(held);
+      /* Not by name, which a link may have been swapped into. */
+      if (real[0] == '\0') {
+        failure = EIO;
+        break;
+      }
+      got = (ssize_t)strlen(real);
+    } else if (held >= 0) {
       char link[32];
       snprintf(link, sizeof link, "/proc/self/fd/%d", held);
       got = readlink(link, real, sizeof real);

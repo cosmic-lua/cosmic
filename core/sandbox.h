@@ -314,7 +314,8 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
 int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
                           int count, int *writers);
 
-int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above);
+int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above,
+                       char *walked);
 
 int grants_ruleset (const char *const *paths, const unsigned *letters, char *targets, int count,
                     int inet, int unix_bound, int offline, int unix_tmp, char *message,

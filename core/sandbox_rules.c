@@ -576,6 +576,8 @@ static size_t trimmed (const char *path) {
   return size;
 }
 
+static int walk_beneath (const char *writer_path, int top, char *rest, char *walked, size_t writer_real);
+
 /* paths[i] opened with O_PATH, or -1 with errno. Where one of `writers`
  * (indices of grants that give `w` or `c`, [`cosmic_grant_writers`]) is
  * a directory above it, by their bytes, the deepest such is in `*above`
@@ -586,8 +588,16 @@ static size_t trimmed (const char *path) {
  * stays beneath that grant (no `..`, or the grant's own path); any other
  * fails with ELOOP (a `..`, which a policy's clean paths never hold, too).
  * Each step is held by its descriptor, so a link swapped in meanwhile is
- * met too, a writable grant between included. */
-int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above) {
+ * met too, a writable grant between included. Where `walked` (room for
+ * PATH_MAX) is not NULL and a writer is above, it gets the real path the
+ * walk reached by its names: the writer's, read from its descriptor as
+ * it is opened, and each name walked beneath it. That, not what the
+ * reached descriptor's /proc name reads after the walk, is where it is:
+ * a program the writer held may rename a directory on the way between
+ * the two, which would move the name read to one it chose. Where that
+ * name cannot be read (no /proc), `walked` is "". */
+int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above,
+                       char *walked) {
   *above = -1;
   size_t shallowest = 0, length_i = strlen(paths[i]);
   for (int k = 0; k < writer_count; k++) {
@@ -607,12 +617,48 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
     errno = ENAMETOOLONG;
     return -1;
   }
+  /* The writer, opened once: a walk that meets an absolute link starts
+   * again from this descriptor, not from the writer's name, so the
+   * writer's place, read from it once, is where the walk is. */
+  int top = open(paths[*above], O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (top < 0) return -1;
+  size_t writer_real = 0;
+  if (walked != NULL) {
+    char link[32];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", top);
+    ssize_t got = readlink(link, walked, PATH_MAX);
+    if (got <= 0 || got >= PATH_MAX || walked[0] != '/') {
+      /* No name (no /proc): "" is the caller's to refuse or leave. */
+      walked[0] = '\0';
+      walked = NULL;
+    } else {
+      /* The root's name is "/", which a name walked beneath it follows
+       * with no slash of its own. */
+      writer_real = got == 1 ? 0 : (size_t)got;
+      walked[writer_real] = '\0';
+    }
+  }
+  int dir = walk_beneath(paths[*above], top, rest, walked, writer_real);
+  int number = errno;
+  close(top);
+  errno = number;
+  return dir;
+}
+
+/* The rest of [`cosmic_grant_open`]'s walk: `rest` (room for 2 *
+ * PATH_MAX) beneath the writer `writer_path` held by `top`, `walked` holding the
+ * writer's real name, `writer_real` bytes, where it is not NULL. */
+static int walk_beneath (const char *writer_path, int top, char *rest, char *walked, size_t writer_real) {
   int links = 0;
-  int dir = open(paths[*above], O_PATH | O_DIRECTORY | O_CLOEXEC);
+  size_t walked_length = writer_real;
+  int dir = openat(top, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
   const char *at = rest;
   while (dir >= 0) {
     while (*at == '/') at++;
-    if (*at == '\0') return dir;
+    if (*at == '\0') {
+      if (walked != NULL && walked_length == 0) memcpy(walked, "/", 2);
+      return dir;
+    }
     const char *end = strchr(at, '/');
     size_t length = end != NULL ? (size_t)(end - at) : strlen(at);
     char name[NAME_MAX + 1];
@@ -626,11 +672,13 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
     at += length;
     if (strcmp(name, ".") == 0) continue;
     struct stat st;
-    int next = strcmp(name, "..") == 0 ? -1 : openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-    int number = strcmp(name, "..") == 0 ? ELOOP : errno;
-    if (next >= 0 && fstat(next, &st) != 0) number = errno;
-    else if (next >= 0) number = 0;
-    if (number == 0 && S_ISLNK(st.st_mode)) {
+    int next = -1, number = ELOOP;
+    if (strcmp(name, "..") != 0) {
+      next = openat(dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+      if (next < 0) number = errno != 0 ? errno : EIO;
+      else number = fstat(next, &st) != 0 ? errno : 0;
+    }
+    if (next >= 0 && number == 0 && S_ISLNK(st.st_mode)) {
       /* A link is followed only where what it names stays beneath the
        * writer: a target with no `..`, from the directory it is in, or
        * one that names the writer's path, from there. Anything else, a
@@ -638,13 +686,13 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
       char target[PATH_MAX];
       ssize_t got = readlinkat(next, "", target, sizeof target - 1);
       close(next);
-      size_t writer = trimmed(paths[*above]);
+      size_t writer = trimmed(writer_path);
       bool absolute = got > 0 && target[0] == '/';
       if (got > 0) target[got] = '\0';
       bool climbs = got <= 0 || strcmp(target, "..") == 0 || strncmp(target, "../", 3) == 0 ||
                     strstr(target, "/../") != NULL ||
                     ((size_t)got >= 3 && strcmp(target + got - 3, "/..") == 0);
-      bool inside = !climbs && (!absolute || ((size_t)got >= writer && strncmp(target, paths[*above], writer) == 0 &&
+      bool inside = !climbs && (!absolute || ((size_t)got >= writer && strncmp(target, writer_path, writer) == 0 &&
                                               (target[writer] == '\0' || target[writer] == '/')));
       char joined[2 * PATH_MAX];
       if (!inside || ++links > 40 ||
@@ -657,7 +705,9 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
       at = rest;
       if (absolute) {
         close(dir);
-        dir = open(paths[*above], O_PATH | O_DIRECTORY | O_CLOEXEC);
+        dir = openat(top, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        walked_length = writer_real;
+        if (walked != NULL) walked[walked_length] = '\0';
       }
       continue;
     }
@@ -666,6 +716,16 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
       if (next >= 0) close(next);
       errno = number;
       return -1;
+    }
+    if (walked != NULL) {
+      if (walked_length + 1 + length >= PATH_MAX) {
+        close(next);
+        errno = ENAMETOOLONG;
+        return -1;
+      }
+      walked[walked_length++] = '/';
+      memcpy(walked + walked_length, name, length + 1);
+      walked_length += length;
     }
     dir = next;
   }
@@ -724,7 +784,8 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
  * Where `targets` is not NULL, PATH_MAX bytes a grant, each grant's
  * target is written there: the path of its descriptor, read from
  * /proc/self/fd, which is what the rule is on, or "" where it cannot be
- * read. `spawn` returns those that differ from their names, and
+ * read; beneath a writable grant, the name the walk reached it by
+ * ([`cosmic_grant_open`]). `spawn` returns those that differ from their names, and
  * [`cosmic.child`]'s policy start puts them on the Handle (`resolved`). */
 int grants_ruleset (const char *const *paths, const unsigned *letters, char *targets, int count,
                     int inet, int unix_bound, int offline, int unix_tmp, char *message,
@@ -823,9 +884,11 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
   int writer_count = cosmic_grant_writers(paths, letters, GRANT_WRITE | GRANT_CREATE, GRANT_CREATE, count, writers);
   for (int i = 0; i < count; i++) {
     int above;
-    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above);
-    if (targets != NULL && fd >= 0) {
-      char *target = targets + (size_t)i * PATH_MAX;
+    char *target = targets != NULL ? targets + (size_t)i * PATH_MAX : NULL;
+    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above, target);
+    /* Beneath a writer, the walk gave the name it reached by; else the
+     * descriptor's own. */
+    if (target != NULL && fd >= 0 && above < 0) {
       char link[32];
       snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
       ssize_t got = readlink(link, target, PATH_MAX);
@@ -960,7 +1023,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
   int writer_count = cosmic_grant_writers(paths, letters, GRANT_WRITE | GRANT_CREATE, GRANT_CREATE, count, writers);
   for (int i = 0; i < count; i++) {
     int above;
-    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above);
+    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above, NULL);
     struct stat st;
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
