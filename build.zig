@@ -1009,18 +1009,24 @@ pub fn build(b: *std.Build) void {
     // the release and musl ones); and every runner of one architecture,
     // glibc or musl, builds its checked core for the same target.
     //
-    // What that gives up, for now, is what glibc's headers carried, which
-    // musl's do not and zig adds nothing to: `__nonnull` on their
-    // declarations gave the sanitizer 1389 null-argument checks
+    // What that gave up is what glibc's headers carried, which musl's do
+    // not and zig adds nothing to: `__nonnull` on their declarations
+    // gave the sanitizer 1389 null-argument checks
     // (`__ubsan_handle_nonnull_arg`), and `_FORTIFY_SOURCE` 77 calls to
     // checked copies (`__*_chk`) where an object's size is known. The
     // stack protector, which catches an overflow only once it reaches a
     // return address, remains.
-    // TODO: recover the null-argument checks with a header the checked
-    // build force-includes (`-include`), redeclaring with
-    // `__attribute__((nonnull))` the libc functions the tree calls; it
-    // waits on a list of those functions and their nonnull arguments,
-    // which nothing in the tree yet derives from glibc's headers.
+    //
+    // The null-argument checks are back: core/checked-libc/ holds a
+    // header for each musl header the tree calls nonnull-marked
+    // functions from, which includes musl's (`#include_next`) and then
+    // redeclares those functions with glibc's `nonnull` arguments
+    // ([`harden`] adds it to the checked core's include path, on
+    // Linux). The list is glibc 2.39's declarations that carry a
+    // nonnull attribute (`clang -Xclang -ast-dump` over its headers),
+    // kept to the 115 the release core's objects call (`nm -u`), each
+    // with musl's prototype. A call to a libc function not on it is
+    // unchecked; add it there when the tree starts calling one.
     // TODO: recover the fortify checks the same way, or with vendored
     // fortify-headers: 34 of the 77 were memcpy, memmove, memset and
     // strcpy, whose `__*_chk` zig's compiler_rt exports
@@ -1487,6 +1493,8 @@ const ConfigHeaders = struct {
     xz: std.Build.LazyPath,
     expat: std.Build.LazyPath,
     darwin_compat: std.Build.LazyPath,
+    /// The checked core's libc headers on Linux (see [`harden`]).
+    checked_libc: std.Build.LazyPath,
 };
 
 fn configHeaders(b: *std.Build) ConfigHeaders {
@@ -1496,6 +1504,7 @@ fn configHeaders(b: *std.Build) ConfigHeaders {
         .xz = configFile(b, "core/xz_config/config.h"),
         .expat = configFile(b, "core/expat_config.h"),
         .darwin_compat = darwinCompat(b).path(b, "darwin-compat"),
+        .checked_libc = checkedLibc(b).path(b, "checked-libc"),
     };
 }
 
@@ -1503,6 +1512,12 @@ fn configHeaders(b: *std.Build) ConfigHeaders {
 fn configFile(b: *std.Build, path: []const u8) std.Build.LazyPath {
     const copies = b.addWriteFiles();
     _ = copies.addCopyFile(b.path(path), std.fs.path.basename(path));
+    return copies.getDirectory();
+}
+
+fn checkedLibc(b: *std.Build) std.Build.LazyPath {
+    const copies = b.addWriteFiles();
+    _ = copies.addCopyDirectory(b.path("core/checked-libc"), "checked-libc", .{});
     return copies.getDirectory();
 }
 
@@ -2228,7 +2243,7 @@ fn vendorLibraries(
         }
     }
     for (libraries.items) |library| {
-        harden(b, library.root_module, configuration);
+        harden(b, library.root_module, configuration, sources.config, !std.mem.startsWith(u8, library.name, "cosmic-aws-lc-"));
         if (linkTimeOptimized(library.root_module.resolved_target.?.result, configuration)) library.lto = .full;
     }
     return libraries.items;
@@ -2322,9 +2337,17 @@ fn ownCoreFiles(b: *std.Build, configuration: Configuration, portable_startup_te
 /// The checked core is left as it is: its sanitizers catch what these
 /// would hide, and zeroed locals would hide an uninitialized read.
 /// The flags go first, so a file's own flags can override one.
-fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration) void {
-    if (configuration.sanitize) return;
+fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration, config: ConfigHeaders, checked_libc: bool) void {
     const t = mod.resolved_target.?.result;
+    if (configuration.sanitize) {
+        // musl's headers mark no argument nonnull, where glibc's did, so
+        // the checked core's sanitizer had nothing to check at a libc
+        // call; core/checked-libc/ wraps those headers to mark them again.
+        // Not for AWS-LC, which is built without the sanitizer: there the
+        // marks would only let the optimizer assume, with nothing checking.
+        if (t.os.tag == .linux and checked_libc) mod.addIncludePath(config.checked_libc);
+        return;
+    }
     mod.stack_protector = true;
     if (t.os.tag == .linux) mod.pic = true;
     var flags: std.ArrayList([]const u8) = .empty;
@@ -2505,7 +2528,7 @@ fn core(
         .map => |map| mod.addCSourceFile(.{ .file = map, .flags = &.{ "-std=c11", debug_dir, "-g0", "-fno-lto" } }),
     }
 
-    harden(b, mod, configuration);
+    harden(b, mod, configuration, sources.config, true);
     const exe = b.addExecutable(.{
         .name = "cosmic-core",
         .root_module = mod,
