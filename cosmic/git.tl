@@ -5012,7 +5012,8 @@ local class Repository is Git.Repo
   --- (a full disk) changes nothing; a file that becomes a directory has
   --- the directory staged whole under a name of its own beside it. A
   --- failure after that, while files are removed or renamed into place,
-  --- can leave the worktree partly written, but no staged name in it.
+  --- can leave the worktree partly written; the staged names it holds
+  --- are taken out where they can be.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                          index_lock: string): (boolean) | (nil, Failure)
     local st, strouble = self:status()
@@ -5293,11 +5294,14 @@ local class Repository is Git.Repo
               elseif not seen.is_dir then
                 -- A file that goes (any other was refused above): the
                 -- directory is staged beside it, and the write in that.
-                local swap = dir_swap_of[prefix]
+                -- One staged directory for the names a folding
+                -- worktree reads as one.
+                local swap_key = if fold then prefix:lower() else prefix end
+                local swap = dir_swap_of[swap_key]
                 if swap == nil then
                   local up = Fs.dirname(prefix)
                   swap = (if up == "." or up == "" then "" else up .. "/" end) .. stage_prefix .. "d" .. tostring(#dir_swaps + 1)
-                  dir_swap_of[prefix] = swap
+                  dir_swap_of[swap_key] = swap
                   local made_swap: StagedWrite = { path = prefix, temporary = swap, leaf = parts[i]! }
                   dir_swaps[#dir_swaps + 1] = made_swap
                 end
@@ -5413,6 +5417,14 @@ local class Repository is Git.Repo
     for _, w in ipairs(dir_swaps) do
       local d, dtrouble = self:parent_dir(w.path, false)
       if d == nil then return late(nil, dtrouble) end
+      -- A rename replaces an empty directory: one made there since the
+      -- removal is refused, not taken over.
+      local there, ttrouble = d:status(w.leaf)
+      if there == nil or there.exists then
+        d:close()
+        if there == nil then return late(nil, ttrouble) end
+        return late(refuse(w.path .. " was made again while " .. verb .. " replaced it"))
+      end
       local moved, _, errno = sys.renameat(d.fd, w.temporary:match("[^/]*$")!, w.leaf)
       d:close()
       if not moved then return late(nil, Failure.system(errno, w.path)) end
@@ -5447,7 +5459,7 @@ local class Repository is Git.Repo
         if #a ~= #b then return #a < #b end
         return a < b
       end)
-      for _, dir in ipairs(recased) do
+      for i, dir in ipairs(recased) do
         local d, leaf = self:parent_dir(dir, false)
         if d == nil then return nil, leaf end
         local was_leaf = old_by_folded[dir:lower()]!:match("[^/]*$")!
@@ -5463,7 +5475,16 @@ local class Repository is Git.Repo
         end
         local sa, sb = a.stat, b.stat
         if sa ~= nil and sb ~= nil and a.is_dir and sa.ino == sb.ino and sa.dev == sb.dev then
-          local moved, _, errno = sys.renameat(d.fd, was_leaf, leaf)
+          -- Through a name of its own: a file system that folds may
+          -- take a rename from one spelling to the other as no change.
+          local between = stage_prefix .. "r" .. tostring(i)
+          local moved, _, errno = sys.renameat(d.fd, was_leaf, between)
+          if moved then
+            moved, _, errno = sys.renameat(d.fd, between, leaf)
+            if not moved then
+              local _, _ = sys.renameat(d.fd, between, was_leaf)
+            end
+          end
           if not moved then
             d:close()
             return nil, Failure.system(errno, dir)
@@ -5475,22 +5496,30 @@ local class Repository is Git.Repo
     -- A removed path at or beneath a written one, or above one, leaves
     -- the index with the write: `add` drops it then, and could not
     -- reach it through what now stands there.
+    -- Keyed as the worktree's names compare.
+    local function key_of(p: string): string
+      return if fold then p:lower() else p end
+    end
     local paths: mut {string} = {}
     local written: mut {string:boolean} = {}
+    local new_keys: mut {string:boolean} = {}
+    for p in pairs(new) do
+      new_keys[key_of(p)] = true
+    end
     for _, p in ipairs(writes) do
       paths[#paths + 1] = p
-      written[p] = true
+      written[key_of(p)] = true
       local dir = Fs.dirname(p)
       while dir ~= "." and dir ~= "" and dir ~= "/" do
-        written[dir] = true
+        written[key_of(dir)] = true
         dir = Fs.dirname(dir)
       end
     end
     for _, p in ipairs(removes) do
-      local covered = written[p] == true
+      local covered = written[key_of(p)] == true
       local dir = Fs.dirname(p)
       while not covered and dir ~= "." and dir ~= "" and dir ~= "/" do
-        if written[dir] == true and new[dir] ~= nil then covered = true end
+        if written[key_of(dir)] == true and new_keys[key_of(dir)] ~= nil then covered = true end
         dir = Fs.dirname(dir)
       end
       if not covered then paths[#paths + 1] = p end
