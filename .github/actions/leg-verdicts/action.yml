@@ -71,10 +71,11 @@
           "restore-keys": "${{ steps.host-id.outputs.verdicts }}\n",
         },
       },
-      # A merge-queue entry whose base is on main takes in the rows its
-      # base's queue run left (ci/queue_verdicts.tl's `find_base`): it
-      # starts as the base merges, before the relay saves them as main's,
-      # and macOS has no relay. Only a job that reads a passed try's
+      # A merge-queue entry takes in the rows its base's queue run left,
+      # or the nearest entry's before it that left some, of a commit the
+      # entry holds (ci/queue_verdicts.tl's `find_base`): it starts as the
+      # base merges or before, ahead of the relay's save as main's, and
+      # macOS has no relay. Only a job that reads a passed try's
       # artifact (`passed`). None of the three fails the job.
       {
         name: "find the merge queue's run of this entry's base",
@@ -83,7 +84,7 @@
         "working-directory": "ci",
         shell: "sh",
         "continue-on-error": true,
-        env: {SHA: "${{ github.event.merge_group.base_sha }}", ARTIFACT: "${{ inputs.passed }}", GH_TOKEN: "${{ github.token }}"},
+        env: {SHA: "${{ github.event.merge_group.base_sha }}", HEAD: "${{ github.sha }}", ARTIFACT: "${{ inputs.passed }}", GH_TOKEN: "${{ github.token }}"},
         run: "cosmic-ci queue-base-run",
       },
       {

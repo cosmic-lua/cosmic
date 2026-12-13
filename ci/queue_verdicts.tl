@@ -100,9 +100,18 @@ local function queue_run_of(item: any, repository: string, sha: string): integer
 end
 
 --- The ids of the merge-queue runs of ci.yml that tested `sha` in
---- `repository`, newest first and at most TRIED; nil and why where the
---- list cannot be read.
-local function queue_runs(host: Github.Host, repository: string, sha: string): {integer}?, string
+--- `repository`, newest first and at most TRIED, with the queue branch
+--- of the newest; nil and why where the list cannot be read.
+local record QueueRuns
+  ids: {integer}
+  --- Each run's queue branch, by id.
+  branches: {integer:string}
+  --- Each run's attempt, by id: 1 for a run never run again.
+  attempts: {integer:integer}
+  --- The newest run's queue branch, "" where there is none.
+  newest_branch: string
+end
+local function queue_runs(host: Github.Host, repository: string, sha: string): QueueRuns?, string
   local path = "repos/" .. repository .. "/actions/workflows/ci.yml/runs?event=merge_group&head_sha=" ..
     sha .. "&per_page=20"
   local pages = Github.ask(host, path, false, LOOKUP_SECONDS)
@@ -110,13 +119,21 @@ local function queue_runs(host: Github.Host, repository: string, sha: string): {
   local listed, trouble = RUN_LIST:decode_into(pages[1] or "")
   if listed == nil then return nil, "the list of runs: " .. trouble end
   local ids: mut {integer} = {}
+  local branches: mut {integer:string} = {}
+  local attempts: mut {integer:integer} = {}
   for _, item in ipairs(listed.workflow_runs or {}) do
     local id = queue_run_of(item, repository, sha)
-    if id ~= nil then ids[#ids + 1] = id end
+    if id ~= nil then
+      ids[#ids + 1] = id
+      local row = assert(RUN_ROW:into(item))
+      branches[id] = tostring(row.head_branch)
+      local attempt = row.run_attempt
+      attempts[id] = if attempt is integer then attempt else 0 end
+    end
   end
   table.sort(ids, function(a: integer, b: integer): boolean return a > b end)
   while #ids > TRIED do table.remove(ids) end
-  return ids, ""
+  return { ids = ids, branches = branches, attempts = attempts, newest_branch = if ids[1] ~= nil then branches[ids[1]] or "" else "" end }, ""
 end
 
 --- Whether run `id` holds an artifact `name` that has not expired, and why
@@ -180,10 +197,10 @@ function QueueVerdicts.find(env: {string:string}, host: Github.Host): integer
         "an artifact and a repository\n")
     return 2
   end
-  local ids, why = queue_runs(host, repository, sha)
-  if ids ~= nil then
+  local runs, why = queue_runs(host, repository, sha)
+  if runs ~= nil then
     why = "no merge-queue run of this repository tested " .. sha
-    for _, id in ipairs(ids) do
+    for _, id in ipairs(runs.ids) do
       local held, absent = holds_artifact(host, repository, id, name)
       if held then
         host.output("run=" .. tostring(id))
@@ -254,60 +271,20 @@ local record CompareRow
 end
 local COMPARE_ROW <const> = Shape.record_of("CompareRow")
 
---- Whether commit `sha` is on main in `repository`: main is it or is
---- ahead of it. False where GitHub does not say.
-local function on_main(host: Github.Host, repository: string, sha: string): boolean
-  local pages = Github.ask(host, "repos/" .. repository .. "/compare/" .. sha .. "...main", false, LOOKUP_SECONDS)
+--- Whether commit `sha` is `head` or one of its ancestors in
+--- `repository`: `head` is it or is ahead of it. False where GitHub does
+--- not say.
+local function under(host: Github.Host, repository: string, sha: string, head: string): boolean
+  local pages = Github.ask(host, "repos/" .. repository .. "/compare/" .. sha .. "..." .. head, false, LOOKUP_SECONDS)
   local compared, _ = COMPARE_ROW:decode_into((pages or {})[1] or "")
   if compared == nil then return false end
   return compared.status == "identical" or compared.status == "ahead"
 end
 
---- `driver.tl queue-base-run`: as `queue-run` ([`QueueVerdicts.find`]),
---- for a merge-queue entry's base, SHA: the newest merge-queue run that
---- tested it and uploaded ARTIFACT, where SHA is on main. The entry's
---- legs take those rows in before their suites, so a test the entry's
---- change does not reach stands. Main's restored cache cannot give them:
---- an entry starts as its base merges, before the relay (relay.yml) saves
---- that run's rows a minute or more later, and macOS has no relay at all.
---- Only a base on main: an entry queued behind another is built on that
---- one's commit, which may never merge, and the code a run ran can write
---- any row ([`find_tried`]'s rule). On main, its run passed the gate,
---- `queue-ref` among it, and it is the commit main's push and the relay
---- take the same rows of. Where it finds none it says why
---- and writes nothing. It writes `run=<id>` and `artifact=<id>`, as
---- `queue-tried-run` does. 2 as `queue-run`, else 0.
-function QueueVerdicts.find_base(env: {string:string}, host: Github.Host): integer
-  local sha, name, repository = env["SHA"] or "", env["ARTIFACT"] or "", env["GITHUB_REPOSITORY"] or ""
-  if not Github.is_commit(sha) or not name:match("^[%w._-]+$") or not repository:match("^[%w._-]+/[%w._-]+$") then
-    local _, _ = Fs.put(Fs.stderr, "queue-base-run: SHA, ARTIFACT and GITHUB_REPOSITORY must name a commit, " ..
-        "an artifact and a repository\n")
-    return 2
-  end
-  local why = sha .. " is not on main (an entry ahead of this one, or GitHub did not say)"
-  if on_main(host, repository, sha) then
-    local ids, trouble = queue_runs(host, repository, sha)
-    why = if ids == nil then trouble else "no merge-queue run of this repository tested " .. sha end
-    for _, id in ipairs(ids or {}) do
-      -- By the id the lookup checked, as [`find_tried`]'s: a run attempted
-      -- again holds a newer artifact of the same name.
-      local held, absent = tried_artifact(host, repository, id, name)
-      if held ~= nil then
-        host.output("run=" .. tostring(id))
-        host.output("artifact=" .. tostring(held))
-        host.print("merge-queue run " .. tostring(id) .. " tested " .. sha .. ", the entry's base, and uploaded " .. name)
-        return 0
-      end
-      why = absent
-    end
-  end
-  Github.say(host, "no verdicts from the entry's base: " .. why .. "; the suites run what they would have answered")
-  return 0
-end
-
-function QueueVerdicts.find_base_command(_argv: {string}): integer
-  local env = Env.all()
-  return QueueVerdicts.find_base(env, Github.live(env))
+--- Whether commit `sha` is on main in `repository`: main is it or is
+--- ahead of it. False where GitHub does not say.
+local function on_main(host: Github.Host, repository: string, sha: string): boolean
+  return under(host, repository, sha, "main")
 end
 
 --- What a comparison's changed file is read for.
@@ -495,6 +472,117 @@ local function refused_caches(host: Github.Host, repository: string, id: integer
     end
   end
   return before == 1 and after == 1
+end
+
+--- How many entries back, from the entry's base, `queue-base-run` looks
+--- for a run that left its rows: of 85 queue runs built behind an entry
+--- not yet merged (2026-12-11/12), 80 found an ended one within 5, 11 at the first.
+local BASE_HOPS <const> = 5
+
+--- How many of a commit's newest queue runs `queue-base-run` asks for
+--- rows: a commit has one, or a few where its entry was queued again.
+local BASE_TRIED <const> = 2
+
+--- How long the walk may take in all, in seconds: past it, the suites run
+--- their tests rather than hold a runner for lookups.
+local BASE_SECONDS <const> = 120
+
+--- `driver.tl queue-base-run`: as `queue-run` ([`QueueVerdicts.find`]),
+--- for a merge-queue entry, HEAD, built on SHA: the newest merge-queue
+--- run of SHA that uploaded ARTIFACT, or where none did yet, of the
+--- commit SHA's own entry was built on, and so back, BASE_HOPS commits
+--- at most. The entry's legs take those rows in before their suites, so
+--- a test the entry's change does not reach stands. Main's restored
+--- cache cannot give them: an entry starts as its base merges, before
+--- the relay (relay.yml) saves that run's rows a minute or more later,
+--- macOS has no relay at all, and most entries are built on one ahead of
+--- them that has not merged yet.
+--- The rows a run uploads are what its code wrote ([`find_tried`]'s
+--- rule), so only a run of a commit HEAD holds is taken (GitHub's
+--- comparison says HEAD is it or ahead of it): its code is in HEAD's tree,
+--- which HEAD's own legs run, so taking its rows trusts no code HEAD's
+--- run does not. A run may also have restored a cache that code which
+--- never merges wrote ([`QueueVerdicts.ref_caches`]), so only a run that
+--- refused its ref's caches before and after its jobs, whose ref holds
+--- none now, is taken, as `queue-tried-run` takes one: the run's gate has
+--- ended. (The queue merges an entry only once every entry ahead of it
+--- passed: the ruleset's `ALLGREEN` grouping.) Where a comparison fails
+--- or says HEAD does not hold the commit, it stops: a commit further back
+--- is no better known. Where it finds none it says why and writes
+--- nothing. It writes `run=<id>` and `artifact=<id>`, as
+--- `queue-tried-run` does. 2 as `queue-run`, else 0.
+function QueueVerdicts.find_base(env: {string:string}, host: Github.Host): integer
+  local sha, head = env["SHA"] or "", env["HEAD"] or ""
+  local name, repository = env["ARTIFACT"] or "", env["GITHUB_REPOSITORY"] or ""
+  if not Github.is_commit(sha) or not Github.is_commit(head) or not name:match("^[%w._-]+$") or
+      not repository:match("^[%w._-]+/[%w._-]+$") then
+    local _, _ = Fs.put(Fs.stderr, "queue-base-run: SHA, HEAD, ARTIFACT and GITHUB_REPOSITORY must name two " ..
+        "commits, an artifact and a repository\n")
+    return 2
+  end
+  local why = ""
+  local at = sha
+  local deadline = host.now() + BASE_SECONDS
+  for hop = 1, BASE_HOPS do
+    if host.now() > deadline then
+      why = "the lookups took over " .. tostring(BASE_SECONDS) .. " seconds, " .. tostring(hop - 1) .. " commits back"
+      break
+    end
+    local runs, trouble = queue_runs(host, repository, at)
+    if runs == nil then
+      why = trouble
+      break
+    end
+    why = "no merge-queue run of this repository tested " .. at
+    for n, id in ipairs(runs.ids) do
+      if n > BASE_TRIED or host.now() > deadline then break end
+      -- By the id the lookup checked, as [`find_tried`]'s: a run attempted
+      -- again holds a newer artifact of the same name. A first attempt
+      -- only: the jobs [`refused_caches`] reads are the newest attempt's,
+      -- and an older attempt's artifact may be the one left.
+      local held: integer? = nil
+      local absent = "run " .. tostring(id) .. " was run again, so its jobs may not be its artifact's"
+      if runs.attempts[id] == 1 then held, absent = tried_artifact(host, repository, id, name) end
+      why = absent
+      if held ~= nil then
+        if not under(host, repository, at, head) then
+          why = at .. " is not " .. head .. " or behind it (or GitHub did not say), so run " .. tostring(id) ..
+            "'s rows are not taken"
+          Github.say(host, "no verdicts from the entry's base: " .. why .. "; the suites run what they would have answered")
+          return 0
+        end
+        local branch = runs.branches[id]
+        if branch == nil or QueueVerdicts.entry_of(branch) == nil then
+          why = "run " .. tostring(id) .. " names no merge-queue branch"
+          held = nil
+        elseif caches_of(host, repository, "refs/heads/" .. branch) ~= 0 then
+          why = "run " .. tostring(id) .. "'s ref holds a cache, or GitHub does not say"
+          held = nil
+        elseif not refused_caches(host, repository, id) then
+          why = "run " .. tostring(id) .. " did not refuse its ref's caches before and after its jobs (or has not ended)"
+          held = nil
+        end
+      end
+      if held ~= nil then
+        host.output("run=" .. tostring(id))
+        host.output("artifact=" .. tostring(held))
+        local whose = if hop == 1 then ", the entry's base," else ", " .. tostring(hop - 1) .. " back from the entry's base," end
+        host.print("merge-queue run " .. tostring(id) .. " tested " .. at .. whose .. " and uploaded " .. name)
+        return 0
+      end
+    end
+    local entry = QueueVerdicts.entry_of(runs.newest_branch)
+    if entry == nil then break end
+    at = entry.on
+  end
+  Github.say(host, "no verdicts from the entry's base (" .. tostring(BASE_HOPS) .. " commits back at most): " .. why ..
+      "; the suites run what they would have answered")
+  return 0
+end
+
+function QueueVerdicts.find_base_command(_argv: {string}): integer
+  local env = Env.all()
+  return QueueVerdicts.find_base(env, Github.live(env))
 end
 
 --- A failed run of the pull request: its id, the commit its entry was
