@@ -52,6 +52,15 @@
 #define HAVE_DIRENT_H 1
 #define HAVE_IFADDRS_H 1
 #define HAVE_STDATOMIC_H 1
+/* C11 _Atomic, which zig's clang has on every target. With it, curl's
+ * global-init lock (easy_lock.h) is a spinlock on an atomic_int and its
+ * connection refcounts (curl_refcount.h) are atomic_uint. Without it,
+ * and with no HAVE_THREADS_POSIX here, easy_lock.h had no lock at all:
+ * curl_global_init ran unguarded and the refcounts were plain integers
+ * (curl_refcount.c, now dropped from vendor/curl's PIN, compiled its
+ * lock to nothing). It also makes curl_version_info report
+ * CURL_VERSION_THREADSAFE, now true. */
+#define HAVE_ATOMIC 1
 #define HAVE_STRUCT_SOCKADDR_STORAGE 1
 #define HAVE_STRUCT_TIMEVAL 1
 #define HAVE_SOCKADDR_IN6_SIN6_SCOPE_ID 1

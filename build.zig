@@ -327,7 +327,6 @@ const curl_sources = [_][]const u8{
     "cshutdn.c",
     "curl_addrinfo.c",
     "curl_memrchr.c",
-    "curl_refcount.c",
     "curl_share.c",
     "curl_trc.c",
     "curlx/base64.c",

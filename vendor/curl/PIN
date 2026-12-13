@@ -28,6 +28,7 @@ drop lib/vquic/ngtcp2_shim.c
 drop lib/vquic/ngtcp2_shim.h
 drop lib/ngh2_shim.c
 drop lib/ngh2_shim.h
+drop lib/curl_refcount.c
 drop lib/vdns/asyn-thrdd.c
 drop lib/ldap.c
 drop lib/imap.c
