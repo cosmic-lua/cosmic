@@ -8,7 +8,10 @@
 #include <openssl/aead.h>
 #include <openssl/curve25519.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/experimental/kem_deterministic_api.h>
 #include <openssl/mem.h>
+#include <openssl/nid.h>
 
 /* The tag every algorithm here appends to its ciphertext, in bytes. */
 #define TAG_LENGTH 16
@@ -205,11 +208,193 @@ static int cipher_x25519 (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* ML-KEM-768 (FIPS 203): a secret key is its 64-byte seed d || z, from
+ * which AWS-LC expands the key pair (ML-KEM.KeyGen_internal); the
+ * encapsulation key is 1184 bytes, a ciphertext 1088, a shared secret
+ * 32. Each decapsulation expands the seed again. */
+enum {
+  mlkem_seed_size = 64, mlkem_public_size = 1184, mlkem_expanded_size = 2400,
+  mlkem_ciphertext_size = 1088, mlkem_shared_size = 32, mlkem_randomness_size = 32,
+};
+
+/* The library's failure, for one this module cannot tell apart from a
+ * bug or a lack of memory: raises. */
+static int mlkem_raise (lua_State *L, const char *what) {
+  ERR_clear_error();
+  return luaL_error(L, "cipher: ML-KEM-768 %s failed", what);
+}
+
+/* The 64-byte seed at argument `arg`. Raises on another length. */
+static const uint8_t *mlkem_seed (lua_State *L, int arg) {
+  size_t size;
+  const uint8_t *seed = (const uint8_t *)luaL_checklstring(L, arg, &size);
+  luaL_argcheck(L, size == mlkem_seed_size, arg, "an ML-KEM-768 seed is 64 bytes");
+  return seed;
+}
+
+/* The key pair `seed` expands to, or NULL. Calls nothing that raises:
+ * the caller frees it before any Lua call that can. */
+static EVP_PKEY *mlkem_expand (const uint8_t *seed) {
+  size_t size = mlkem_seed_size;
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_KEM, NULL);
+  EVP_PKEY *key = NULL;
+  int ok = ctx != NULL && EVP_PKEY_CTX_kem_set_params(ctx, NID_MLKEM768) && EVP_PKEY_keygen_init(ctx) &&
+           EVP_PKEY_keygen_deterministic(ctx, &key, seed, &size);
+  EVP_PKEY_CTX_free(ctx);
+  if (!ok) {
+    EVP_PKEY_free(key);
+    return NULL;
+  }
+  return key;
+}
+
+static int cipher_mlkem_public (lua_State *L) {
+  EVP_PKEY *key = mlkem_expand(mlkem_seed(L, 1));
+  if (key == NULL) return mlkem_raise(L, "expanding a seed");
+  uint8_t public[mlkem_public_size];
+  size_t length = sizeof public;
+  int ok = EVP_PKEY_get_raw_public_key(key, public, &length);
+  EVP_PKEY_free(key);
+  if (!ok || length != sizeof public) return mlkem_raise(L, "exporting a public key");
+  lua_pushlstring(L, (const char *)public, length);
+  return 1;
+}
+
+static int cipher_mlkem_expanded (lua_State *L) {
+  const uint8_t *seed = mlkem_seed(L, 1);
+  /* Made before the key, so a raise leaves no key unfreed. */
+  unsigned char *expanded = lua_newuserdatauv(L, mlkem_expanded_size, 0);
+  EVP_PKEY *key = mlkem_expand(seed);
+  if (key == NULL) return mlkem_raise(L, "expanding a seed");
+  size_t length = mlkem_expanded_size;
+  int ok = EVP_PKEY_get_raw_private_key(key, expanded, &length);
+  EVP_PKEY_free(key);
+  if (!ok || length != mlkem_expanded_size) {
+    OPENSSL_cleanse(expanded, mlkem_expanded_size);
+    return mlkem_raise(L, "exporting a decapsulation key");
+  }
+  lua_pushlstring(L, (const char *)expanded, length);
+  OPENSSL_cleanse(expanded, mlkem_expanded_size);
+  return 1;
+}
+
+static const char mlkem_bad_public[] = "cipher: an ML-KEM-768 public key is 1184 bytes of FIPS 203's form";
+
+/* A ciphertext and the 32-byte secret it carries to the holder of the
+ * encapsulation key at argument 1; with argument 2, FIPS 203's 32 bytes
+ * m, deterministically. Nil and why for a key that is not 1184 bytes or
+ * fails FIPS 203's modulus check, which encapsulation makes
+ * (mlk_kem_check_pk). */
+static int cipher_mlkem_encapsulate (lua_State *L) {
+  size_t public_length;
+  const uint8_t *public = (const uint8_t *)luaL_checklstring(L, 1, &public_length);
+  size_t randomness_length = 0;
+  const uint8_t *randomness = (const uint8_t *)luaL_optlstring(L, 2, NULL, &randomness_length);
+  luaL_argcheck(L, randomness == NULL || randomness_length == mlkem_randomness_size, 2,
+                "ML-KEM-768's randomness is 32 bytes");
+  if (public_length != mlkem_public_size) {
+    lua_pushnil(L);
+    lua_pushstring(L, mlkem_bad_public);
+    return 2;
+  }
+  unsigned char *shared = lua_newuserdatauv(L, mlkem_shared_size, 0);
+  EVP_PKEY *key = EVP_PKEY_kem_new_raw_public_key(NID_MLKEM768, public, public_length);
+  EVP_PKEY_CTX *ctx = key == NULL ? NULL : EVP_PKEY_CTX_new(key, NULL);
+  if (ctx == NULL) {
+    EVP_PKEY_free(key);
+    return mlkem_raise(L, "reading a public key");
+  }
+  uint8_t ciphertext[mlkem_ciphertext_size];
+  size_t ciphertext_length = sizeof ciphertext;
+  size_t shared_length = mlkem_shared_size;
+  int ok = randomness != NULL
+               ? EVP_PKEY_encapsulate_deterministic(ctx, ciphertext, &ciphertext_length, shared, &shared_length,
+                                                    randomness, &randomness_length)
+               : EVP_PKEY_encapsulate(ctx, ciphertext, &ciphertext_length, shared, &shared_length);
+  EVP_PKEY_CTX_free(ctx);
+  EVP_PKEY_free(key);
+  if (!ok) {
+    /* The key and context are made; what fails here is the key's
+     * modulus check. */
+    OPENSSL_cleanse(shared, mlkem_shared_size);
+    ERR_clear_error();
+    lua_pushnil(L);
+    lua_pushstring(L, mlkem_bad_public);
+    return 2;
+  }
+  lua_pushlstring(L, (const char *)ciphertext, ciphertext_length);
+  lua_pushlstring(L, (const char *)shared, shared_length);
+  OPENSSL_cleanse(shared, mlkem_shared_size);
+  return 2;
+}
+
+/* The 32-byte secret the ciphertext at argument 2 carries under `key`,
+ * which this frees: as `secret, ""`, or nil and why for a ciphertext
+ * not 1088 bytes. */
+static int mlkem_decapsulated (lua_State *L, EVP_PKEY *key, unsigned char *shared) {
+  size_t ciphertext_length;
+  const uint8_t *ciphertext = (const uint8_t *)lua_tolstring(L, 2, &ciphertext_length);
+  size_t shared_length = mlkem_shared_size;
+  EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(key, NULL);
+  int ok = ctx != NULL && EVP_PKEY_decapsulate(ctx, shared, &shared_length, ciphertext, ciphertext_length);
+  EVP_PKEY_CTX_free(ctx);
+  EVP_PKEY_free(key);
+  if (!ok || shared_length != mlkem_shared_size) {
+    OPENSSL_cleanse(shared, mlkem_shared_size);
+    return mlkem_raise(L, "decapsulation");
+  }
+  lua_pushlstring(L, (const char *)shared, shared_length);
+  OPENSSL_cleanse(shared, mlkem_shared_size);
+  return cosmic_succeeded(L);
+}
+
+/* Whether the ciphertext at argument 2 is 1088 bytes; pushes nil and why
+ * where not. Raises on a non-string. */
+static bool mlkem_ciphertext_sized (lua_State *L) {
+  size_t length;
+  luaL_checklstring(L, 2, &length);
+  if (length == mlkem_ciphertext_size) return true;
+  lua_pushnil(L);
+  lua_pushstring(L, "cipher: an ML-KEM-768 ciphertext is 1088 bytes");
+  return false;
+}
+
+/* The secret a ciphertext carries under a 64-byte seed. A ciphertext of
+ * the right size not made for this key gives another secret (FIPS 203's
+ * implicit rejection), never a failure. */
+static int cipher_mlkem_decapsulate (lua_State *L) {
+  const uint8_t *seed = mlkem_seed(L, 1);
+  if (!mlkem_ciphertext_sized(L)) return 2;
+  unsigned char *shared = lua_newuserdatauv(L, mlkem_shared_size, 0);
+  EVP_PKEY *key = mlkem_expand(seed);
+  if (key == NULL) return mlkem_raise(L, "expanding a seed");
+  return mlkem_decapsulated(L, key, shared);
+}
+
+/* The same under a 2400-byte expanded decapsulation key, for NIST's
+ * vectors, which give no seed. The library checks the key's hash
+ * (mlk_kem_check_sk) as it decapsulates: a bad one raises. */
+static int cipher_mlkem_decapsulate_expanded (lua_State *L) {
+  size_t secret_length;
+  const uint8_t *secret = (const uint8_t *)luaL_checklstring(L, 1, &secret_length);
+  luaL_argcheck(L, secret_length == mlkem_expanded_size, 1, "an ML-KEM-768 decapsulation key is 2400 bytes");
+  if (!mlkem_ciphertext_sized(L)) return 2;
+  unsigned char *shared = lua_newuserdatauv(L, mlkem_shared_size, 0);
+  EVP_PKEY *key = EVP_PKEY_kem_new_raw_secret_key(NID_MLKEM768, secret, secret_length);
+  if (key == NULL) return mlkem_raise(L, "reading a decapsulation key");
+  return mlkem_decapsulated(L, key, shared);
+}
+
 static const luaL_Reg module[] = {
   {"seal", cipher_seal},
   {"open", cipher_open},
   {"x25519_public", cipher_x25519_public},
   {"x25519", cipher_x25519},
+  {"mlkem_public", cipher_mlkem_public},
+  {"mlkem_expanded", cipher_mlkem_expanded},
+  {"mlkem_encapsulate", cipher_mlkem_encapsulate},
+  {"mlkem_decapsulate", cipher_mlkem_decapsulate},
+  {"mlkem_decapsulate_expanded", cipher_mlkem_decapsulate_expanded},
   {NULL, NULL},
 };
 

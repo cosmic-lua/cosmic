@@ -8,6 +8,7 @@ local Der = require("cosmic.internal.der")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
+local raw_cipher = require("cosmic.internal.cipher")
 local raw_sign = require("cosmic.internal.sign")
 local Rand = require("cosmic.rand")
 local rsa_fixture = require("build.rsa_fixture")
@@ -469,4 +470,73 @@ local function test_each_ml_dsa_level_reads_back_as_itself_with_its_sizes()
     local level = assert(math.tointeger(tonumber(alg:sub(8))))
     assert(#raw_sign.mldsa_expanded(level, key.secret) == size[3], alg)
   end
+end
+
+--- An ML-KEM-768 key carries a fresh secret in a ciphertext to its
+--- holder: the holder decapsulates the same 32 bytes, another key gets
+--- others, and each encapsulation draws anew.
+local function test_an_ml_kem_key_carries_a_secret_its_holder_alone_decapsulates()
+  local key, other = Key.generate("ml-kem-768"), Key.generate("ml-kem-768")
+  assert(#key.secret == 64 and #key.public.bytes == 1184)
+  local ciphertext, shared = assert(key.public:encapsulate())
+  assert(#ciphertext == 1088 and #shared == 32)
+  assert(assert(key:decapsulate(ciphertext)) == shared)
+  assert(assert(other:decapsulate(ciphertext)) ~= shared, "another key's secret differs")
+  local again, again_shared = assert(key.public:encapsulate())
+  assert(again ~= ciphertext and again_shared ~= shared, "each encapsulation draws anew")
+  local short, why = key:decapsulate(ciphertext:sub(2))
+  assert(short == nil and why.message:find("1088 bytes", 1, true) ~= nil, why!.message)
+  local public = assert(Key.public("ml-kem-768", key.public.bytes))
+  local by_copy, by_copy_shared = assert(public:encapsulate())
+  assert(assert(key:decapsulate(by_copy)) == by_copy_shared)
+end
+
+--- An ML-KEM key signs, verifies and agrees on nothing, and has no JWK;
+--- another key neither encapsulates nor decapsulates. Each raises, naming
+--- what does.
+local function test_an_ml_kem_key_does_only_what_a_kem_does()
+  local key = Key.generate("ml-kem-768")
+  local function raises(expected: string, f: function())
+    local ok, why = pcall(f)
+    assert(not ok and tostring(why):find(expected, 1, true) ~= nil, tostring(why))
+  end
+  raises("an ML-KEM key signs nothing", function() key:sign("m") end)
+  raises("no JSON Web Key", function() key.public:jwk() end)
+  raises("agree takes two X25519 keys", function() local _, _ = key:agree(key.public) end)
+  assert(not key.public:verify("m", string.rep("\0", 64)))
+  local ed = Key.generate("ed25519")
+  raises("only an ML-KEM-768 key encapsulates, not ed25519", function()
+    local _, _ = ed.public:encapsulate()
+  end)
+  raises("only an ML-KEM-768 key decapsulates, not ed25519", function()
+    local _, _ = ed:decapsulate("")
+  end)
+end
+
+--- Its key reads back from PEM (PKCS #8, RFC 9935's seed form), and from
+--- the form that holds both seed and expanded key when they agree; its
+--- SPKI names id-alg-ml-kem-768.
+local function test_an_ml_kem_key_reads_back_from_pem_and_names_its_oid()
+  local key = Key.generate("ml-kem-768")
+  local read = assert(Key.read(key:pem()))
+  assert(read.alg == "ml-kem-768" and read.secret == key.secret and read.public.bytes == key.public.bytes)
+  local oid = Der.oid("2.16.840.1.101.3.4.4.2")
+  local function pkcs8(private: string): string
+    return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\0"), Der.sequence(oid), Der.element(0x04, private)))
+  end
+  assert(key:pem() == pkcs8(Der.element(0x80, key.secret)))
+  local expanded = raw_cipher.mlkem_expanded(key.secret)
+  assert(#expanded == 2400)
+  local both = assert(Key.read(pkcs8(Der.sequence(Der.element(0x04, key.secret), Der.element(0x04, expanded)))))
+  assert(both.secret == key.secret)
+  local _, mismatch = Key.read(pkcs8(Der.sequence(Der.element(0x04, key.secret),
+    Der.element(0x04, string.rep("x", 2400)))))
+  assert(mismatch!.message:find("ML-KEM private key's expanded key is not the one its seed expands to", 1, true),
+    mismatch!.message)
+  local _, alone = Key.read(pkcs8(Der.element(0x04, expanded)))
+  assert(alone!.message:find("ML-KEM private key holds its seed", 1, true), alone!.message)
+  local _, short = Key.read(pkcs8(Der.element(0x80, key.secret:sub(2))))
+  assert(short!.message:find("64 bytes", 1, true), short!.message)
+  local spki = key.public:spki()
+  assert(spki:find(oid, 1, true) ~= nil and spki:sub(-1184) == key.public.bytes)
 end

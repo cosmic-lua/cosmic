@@ -1,5 +1,6 @@
---- Keys: keys that sign and keys that check signatures, and keys that
---- agree on a shared secret, one model for every module that takes one.
+--- Keys: keys that sign and keys that check signatures, keys that
+--- agree on a shared secret, and keys that carry one, one model for
+--- every module that takes one.
 --- [`cosmic.acme`] signs its requests with a [`Key.Secret`], and
 --- [`cosmic.jose`] signs tokens with one. These algorithms are here,
 --- each named as an argument:
@@ -26,6 +27,14 @@
 ---   and few peers take it yet: no public CA issues for it, and its
 ---   JOSE names are still a draft, so [`cosmic.jose`] does not sign with
 ---   it.
+--- - "ml-kem-768": ML-KEM-768 (FIPS 203), a key encapsulation a quantum
+---   computer does not break, which signs nothing: anyone with the
+---   public key [`Public.encapsulate`]s a fresh 32-byte secret into a
+---   ciphertext that only the secret key [`Secret.decapsulate`]s. Pair
+---   it with X25519 (both secrets through one [`Hash.hkdf`]) to keep a
+---   recorded exchange private if either holds, as TLS's
+---   X25519MLKEM768 does. Its keys are large: a public key of 1184 bytes
+---   and a ciphertext of 1088.
 ---
 ---     local key = Key.generate("ed25519")
 ---     local signature = key:sign("message")
@@ -68,6 +77,7 @@ local enum Alg
   "ml-dsa-44"
   "ml-dsa-65"
   "ml-dsa-87"
+  "ml-kem-768"
 end
 
 local OID_ED25519 <const> = "1.3.101.112"
@@ -75,6 +85,12 @@ local OID_X25519 <const> = "1.3.101.110"
 local OID_EC_PUBLIC_KEY <const> = "1.2.840.10045.2.1"
 local OID_P256 <const> = "1.2.840.10045.3.1.7"
 local OID_RSA_ENCRYPTION <const> = "1.2.840.113549.1.1.1"
+--- id-alg-ml-kem-768 (RFC 9935).
+local OID_ML_KEM_768 <const> = "2.16.840.1.101.3.4.4.2"
+--- The sizes of an ML-KEM-768 key (FIPS 203): the seed d || z it expands
+--- from, and its public (encapsulation) key.
+local MLKEM_SEED <const> = 64
+local MLKEM_PUBLIC <const> = 1184
 
 --- An ML-DSA parameter set: its level as the raw module takes it, the
 --- size of its public key, and its object identifier (RFC 9881).
@@ -121,13 +137,14 @@ local class Public
   --- byte 0x04, then X and Y as 32 big-endian bytes each), the DER
   --- RSAPublicKey of an RSA key (RFC 8017 appendix A.1.1: the SEQUENCE of
   --- the modulus n and the exponent e), the raw public key of an ML-DSA
-  --- key (FIPS 204's pkEncode: 1312, 1952 or 2592 bytes).
+  --- key (FIPS 204's pkEncode: 1312, 1952 or 2592 bytes), the
+  --- encapsulation key of an ML-KEM-768 key (FIPS 203's ek: 1184 bytes).
   bytes: string
 
   --- Whether `signature` is one of `message` under this key, as
   --- [`Secret.sign`] makes it. False for bytes that do not verify, and
   --- nothing raises, a signature of the wrong size included; an X25519
-  --- key verifies nothing.
+  --- or ML-KEM key verifies nothing.
   ---
   --- - Ed25519 takes the equation RFC 8032 section 5.1.7 gives first:
   ---   8(S·B - h·A - R) is the neutral point. An S of the group order L
@@ -172,12 +189,39 @@ local class Public
     return raw_sign.rsa_pss_verify(self.bytes, message, signature)
   end
 
+  --- A fresh 32-byte secret and the 1088-byte ciphertext that carries it
+  --- to the holder of this ML-KEM-768 key (FIPS 203 ML-KEM.Encaps): send
+  --- the ciphertext; [`Secret.decapsulate`] gives the holder the same
+  --- secret, and nobody who saw only the public key and the ciphertext
+  --- can compute it, a quantum computer included. Returns the ciphertext,
+  --- then the secret. A Failure where the key fails FIPS 203's check of
+  --- its coefficients, which a key from anyone may ([`Key.public`] has
+  --- checked it already). Raises for any other key; AWS-LC ends the
+  --- process when the system's entropy source fails.
+  ---
+  --- As with [`Secret.agree`], the secret is not a key yet: pass it
+  --- through [`Hash.hkdf`], with the public key and the ciphertext, and
+  --- nothing here says who holds the secret key.
+  ---
+  ---     local key = Key.generate("ml-kem-768")
+  ---     local ciphertext, shared = assert(key.public:encapsulate())
+  ---     assert(key:decapsulate(ciphertext) == shared)
+  function encapsulate(self): (string, string) | (nil, Failure)
+    if self.alg ~= "ml-kem-768" then
+      error(("key: only an ML-KEM-768 key encapsulates, not %s"):format(self.alg), 2)
+    end
+    local ciphertext, shared = raw_cipher.mlkem_encapsulate(self.bytes)
+    if ciphertext == nil then return nil, Failure.new("key: " .. (shared:gsub("^cipher: ", ""))) end
+    return ciphertext, shared
+  end
+
   --- The members of its JSON Web Key (RFC 7517) that RFC 7638 takes a
   --- thumbprint over, base64url: `crv`, `kty` and `x` for Ed25519 and
   --- X25519 (RFC 8037); `crv`, `kty`, `x` and `y` for P-256; `e`, `kty`
   --- and `n` for RSA; `alg` ("ML-DSA-65" and the like), `kty` of "AKP"
   --- and `pub` for ML-DSA, as the draft for ML-DSA in JOSE and COSE
-  --- (draft-ietf-cose-dilithium) has them.
+  --- (draft-ietf-cose-dilithium) has them. Raises for ML-KEM, which
+  --- has no JSON Web Key yet.
   ---
   ---     local jwk = key.public:jwk()
   ---     assert(jwk["kty"] == "EC" and jwk["crv"] == "P-256")
@@ -200,13 +244,14 @@ local class Public
     if mldsa ~= nil then
       return { alg = "ML-DSA-" .. tostring(mldsa.level), kty = "AKP", pub = Codec.base64url(self.bytes) }
     end
+    if self.alg == "ml-kem-768" then error("key: an ML-KEM key has no JSON Web Key yet", 2) end
     local numbers = assert(rsa_numbers(self.bytes))
     return { e = Codec.base64url(numbers.e), kty = "RSA", n = Codec.base64url(numbers.n) }
   end
 
   --- The RFC 7638 thumbprint of its JWK: the base64url SHA-256 of
   --- [`jwk`]'s members in the order of their names, as JSON with no
-  --- space. 43 characters.
+  --- space. 43 characters. Raises for ML-KEM, as [`jwk`] does.
   ---
   ---     assert(#key.public:thumbprint() == 43)
   function thumbprint(self): string
@@ -219,7 +264,7 @@ local class Public
   end
 
   --- Its DER SubjectPublicKeyInfo (RFC 5280, RFC 8410 for Ed25519 and
-  --- X25519, RFC 9881 for ML-DSA): the form a certificate and a
+  --- X25519, RFC 9881 for ML-DSA, RFC 9935 for ML-KEM): the form a certificate and a
   --- certificate signing request name it in.
   function spki(self): string
     local mldsa = MLDSA[self.alg]
@@ -227,6 +272,7 @@ local class Public
       if mldsa ~= nil then Der.sequence(Der.oid(mldsa.oid))
         elseif self.alg == "ed25519" then Der.sequence(Der.oid(OID_ED25519))
         elseif self.alg == "x25519" then Der.sequence(Der.oid(OID_X25519))
+        elseif self.alg == "ml-kem-768" then Der.sequence(Der.oid(OID_ML_KEM_768))
         elseif self.alg == "p256" then Der.sequence(Der.oid(OID_EC_PUBLIC_KEY), Der.oid(OID_P256))
         else Der.sequence(Der.oid(OID_RSA_ENCRYPTION), Der.NULL) end
     return Der.sequence(algorithm, Der.bits(self.bytes))
@@ -246,7 +292,8 @@ local class Secret
   --- Its public key.
   public: Public
   --- Internal: the secret's bytes, as [`Key.secret`] takes them (for
-  --- ML-DSA, the 32-byte seed the key pair expands from). Read them
+  --- ML-DSA, the 32-byte seed the key pair expands from; for ML-KEM, the
+  --- 64-byte seed d || z). Read them
   --- through [`pem`].
   secret: string
 
@@ -258,7 +305,7 @@ local class Secret
   --- signature of its SHA-256 (RFC 8017 section 8.2), as many bytes as
   --- the modulus; for ML-DSA, the signature of `message` itself under the
   --- empty context string (FIPS 204 ML-DSA.Sign, hedged), 2420, 3309 or
-  --- 4627 bytes. Raises for an X25519 key, which signs nothing. AWS-LC
+  --- 4627 bytes. Raises for an X25519 or ML-KEM key, which signs nothing. AWS-LC
   --- draws each P-256 nonce and ML-DSA's random bytes, blinds its work on
   --- an RSA secret with random values, and ends the process when the
   --- system's entropy source fails.
@@ -270,7 +317,28 @@ local class Secret
     if self.alg == "rsa" then return raw_sign.rsa(self.secret, message) end
     local mldsa = MLDSA[self.alg]
     if mldsa ~= nil then return raw_sign.mldsa(mldsa.level, self.secret, message) end
+    if self.alg == "ml-kem-768" then
+      error("key: an ML-KEM key signs nothing: it decapsulates the secret a ciphertext carries", 2)
+    end
     error("key: an X25519 key signs nothing: it agrees on a secret with another", 2)
+  end
+
+  --- The 32-byte secret `ciphertext` carries to this ML-KEM-768 key, as
+  --- [`Public.encapsulate`] made it (FIPS 203 ML-KEM.Decaps). A
+  --- ciphertext of 1088 bytes that was not made for this key gives
+  --- another secret, never a failure (FIPS 203's implicit rejection): the
+  --- parties learn of a mismatch when what they seal under it does not
+  --- open. A Failure for a ciphertext of another size. Raises for any
+  --- other key.
+  ---
+  ---     local shared = assert(key:decapsulate(ciphertext))
+  function decapsulate(self, ciphertext: string): (string) | (nil, Failure)
+    if self.alg ~= "ml-kem-768" then
+      error(("key: only an ML-KEM-768 key decapsulates, not %s"):format(self.alg), 2)
+    end
+    local shared, why = raw_cipher.mlkem_decapsulate(self.secret, ciphertext)
+    if shared == nil then return nil, Failure.new("key: " .. (why:gsub("^cipher: ", ""))) end
+    return shared
   end
 
   --- The RSASSA-PSS signature of `message` (RFC 8017 section 8.1):
@@ -318,7 +386,8 @@ local class Secret
   --- reads a certificate's key in: "EC PRIVATE KEY" (SEC 1) for P-256,
   --- "RSA PRIVATE KEY" (PKCS #1) for RSA, "PRIVATE KEY" (PKCS #8, RFC
   --- 8410) for Ed25519 and X25519, "PRIVATE KEY" (PKCS #8, RFC 9881) for
-  --- ML-DSA, holding the seed alone. It holds the secret.
+  --- ML-DSA, "PRIVATE KEY" (PKCS #8, RFC 9935) for ML-KEM, each holding
+  --- the seed alone. It holds the secret.
   ---
   ---     assert(Fs.write("key.pem", key:pem(), tonumber("600", 8)))
   function pem(self): string
@@ -332,6 +401,11 @@ local class Secret
       -- RFC 9881's ML-DSA-PrivateKey in its seed form: [0] IMPLICIT
       -- OCTET STRING of the 32-byte seed.
       return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\0"), Der.sequence(Der.oid(mldsa.oid)),
+        Der.element(0x04, Der.element(0x80, self.secret))))
+    end
+    if self.alg == "ml-kem-768" then
+      -- RFC 9935's ML-KEM-PrivateKey in its seed form, as ML-DSA's.
+      return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\0"), Der.sequence(Der.oid(OID_ML_KEM_768)),
         Der.element(0x04, Der.element(0x80, self.secret))))
     end
     if self.alg == "p256" then
@@ -376,6 +450,7 @@ local function public_of(alg: Alg, secret: string): string?, string
     if alg == "p256" then return raw_sign.p256_public(secret) end
     local mldsa = MLDSA[alg]
     if mldsa ~= nil then return raw_sign.mldsa_public(mldsa.level, secret) end
+    if alg == "ml-kem-768" then return raw_cipher.mlkem_public(secret) end
     return raw_sign.rsa_public(secret)
   end)
   if not ok then return nil, refusal(value) end
@@ -390,8 +465,9 @@ end
 
 --- Raises unless `alg` is an algorithm of [`Key.Alg`].
 local function check_alg(alg: Alg)
-  if alg ~= "ed25519" and alg ~= "p256" and alg ~= "rsa" and alg ~= "x25519" and MLDSA[alg] == nil then
-    error(("key: the algorithm is \"ed25519\", \"p256\", \"rsa\", \"x25519\", \"ml-dsa-44\", \"ml-dsa-65\" or \"ml-dsa-87\", not %q"):format(tostring(alg)), 3)
+  if alg ~= "ed25519" and alg ~= "p256" and alg ~= "rsa" and alg ~= "x25519" and MLDSA[alg] == nil and
+      alg ~= "ml-kem-768" then
+    error(("key: the algorithm is \"ed25519\", \"p256\", \"rsa\", \"x25519\", \"ml-dsa-44\", \"ml-dsa-65\", \"ml-dsa-87\" or \"ml-kem-768\", not %q"):format(tostring(alg)), 3)
   end
 end
 
@@ -414,6 +490,9 @@ function Key.generate(alg: Key.Alg, opts?: Key.GenerateOptions): Key.Secret
     -- Any 32 bytes are a key of these: X25519 clamps its scalar (RFC
     -- 7748 section 5), and an Ed25519 or ML-DSA seed is hashed.
     secret = assert(Rand.entropy(32))
+  elseif alg == "ml-kem-768" then
+    -- FIPS 203's d and z, each 32 random bytes.
+    secret = assert(Rand.entropy(MLKEM_SEED))
   elseif alg == "p256" then
     -- A scalar from 1 to n - 1: 32 bytes of entropy fall outside that
     -- range about once in 2^32.
@@ -431,7 +510,8 @@ end
 --- big-endian P-256 scalar from 1 to n - 1, or a DER RSAPrivateKey (PKCS
 --- #1, the form `openssl genrsa -traditional` writes) of 2048 to 4096
 --- bits, or the 32-byte seed of an ML-DSA key (FIPS 204's ξ, which
---- ML-DSA.KeyGen_internal expands). Any 32 bytes are an X25519 key:
+--- ML-DSA.KeyGen_internal expands), or the 64-byte seed d || z of an
+--- ML-KEM-768 key (FIPS 203's ML-KEM.KeyGen_internal). Any 32 bytes are an X25519 key:
 --- RFC 7748 clamps the bits it does not use. A Failure where the bytes are none of these. Raises on
 --- an algorithm not listed.
 ---
@@ -446,8 +526,9 @@ end
 --- The public key of `alg` over `bytes`, which may come from anyone, as
 --- [`Public.bytes`] says: 32 bytes for Ed25519 and X25519, a 65-byte
 --- point that starts with 0x04 for P-256, a DER RSAPublicKey for RSA,
---- 1312, 1952 or 2592 bytes for ML-DSA-44, -65 or -87. A Failure on
---- bytes of another size or shape. A P-256 point off the curve, or an
+--- 1312, 1952 or 2592 bytes for ML-DSA-44, -65 or -87, 1184 bytes for
+--- ML-KEM-768. A Failure on bytes of another size or shape, and on an
+--- ML-KEM key that fails FIPS 203's check of its coefficients. A P-256 point off the curve, or an
 --- RSA modulus of the wrong size, is read here and refused by
 --- [`Public.verify`]. Raises on an algorithm not listed.
 ---
@@ -465,6 +546,17 @@ function Key.public(alg: Key.Alg, bytes: string): (Key.Public) | (nil, Failure)
   if mldsa ~= nil and #bytes ~= mldsa.public_size then
     return nil, Failure.new(("key: an ML-DSA-%d public key's length in bytes is %d, not %d"):format(
       mldsa.level, mldsa.public_size, #bytes))
+  end
+  if alg == "ml-kem-768" then
+    if #bytes ~= MLKEM_PUBLIC then
+      return nil, Failure.new(("key: an ML-KEM-768 public key's length in bytes is %d, not %d"):format(
+        MLKEM_PUBLIC, #bytes))
+    end
+    -- FIPS 203's input check (section 7.2), which AWS-LC makes as it
+    -- encapsulates (mlk_kem_check_pk): a trial of fixed randomness,
+    -- which draws nothing, whose secret is dropped.
+    local checked, why = raw_cipher.mlkem_encapsulate(bytes, string.rep("\0", 32))
+    if checked == nil then return nil, Failure.new("key: " .. (why:gsub("^cipher: ", ""))) end
   end
   if alg == "rsa" and rsa_numbers(bytes) == nil then
     return nil, Failure.new("key: an RSA public key is a DER RSAPublicKey: a SEQUENCE of n and e")
@@ -517,10 +609,12 @@ end
 --- seed and the expanded key, when the expanded key is the one the seed
 --- of `alg` expands to, or nil and why. The expanded form alone holds no
 --- seed, and a key here is its seed.
-local function mldsa_seed(alg: Alg, bytes: string): string?, string
+local function seed_of_private_key(alg: Alg, bytes: string): string?, string
+  local name = if alg == "ml-kem-768" then "ML-KEM" else "ML-DSA" end
+  local rfc = if alg == "ml-kem-768" then "RFC 9935's ML-KEM-PrivateKey" else "RFC 9881's ML-DSA-PrivateKey" end
   local whole = Der.read(bytes, 1)
   if whole == nil or whole.after ~= #bytes + 1 then
-    return nil, "key: an ML-DSA private key is RFC 9881's ML-DSA-PrivateKey"
+    return nil, "key: an " .. name .. " private key is " .. rfc
   end
   if whole.tag == 0x80 then return whole.content, "" end
   if whole.tag == 0x30 then
@@ -529,22 +623,25 @@ local function mldsa_seed(alg: Alg, bytes: string): string?, string
     local expanded = if parts == nil then nil else parts[2] end
     if parts ~= nil and #parts == 2 and seed ~= nil and seed.tag == 0x04 and expanded ~= nil and
         expanded.tag == 0x04 then
-      local ok, value = pcall(raw_sign.mldsa_expanded, assert(MLDSA[alg]).level, seed.content)
+      local ok, value = pcall(function(): string
+        if alg == "ml-kem-768" then return raw_cipher.mlkem_expanded(seed.content) end
+        return raw_sign.mldsa_expanded(assert(MLDSA[alg]).level, seed.content)
+      end)
       if not ok then return nil, refusal(value) end
       if value ~= expanded.content then
-        return nil, "key: an ML-DSA private key's expanded key is not the one its seed expands to"
+        return nil, "key: an " .. name .. " private key's expanded key is not the one its seed expands to"
       end
       return seed.content, ""
     end
   end
   if whole.tag == 0x04 then
-    return nil, "key: an ML-DSA private key holds its seed: the expanded key alone is not read"
+    return nil, "key: an " .. name .. " private key holds its seed: the expanded key alone is not read"
   end
-  return nil, "key: an ML-DSA private key is RFC 9881's ML-DSA-PrivateKey"
+  return nil, "key: an " .. name .. " private key is " .. rfc
 end
 
 --- The key of the DER PrivateKeyInfo `der_bytes` (RFC 5208), Ed25519,
---- X25519, P-256, RSA or ML-DSA, or nil and why.
+--- X25519, P-256, RSA, ML-DSA or ML-KEM-768, or nil and why.
 local function pkcs8_key(der_bytes: string): Key.Secret?, string
   local parts = Der.sequence_of(der_bytes)
   local version = if parts == nil then nil else parts[1] end
@@ -576,14 +673,16 @@ local function pkcs8_key(der_bytes: string): Key.Secret?, string
     end
     return secret_of(alg, seed.content)
   end
-  local mldsa = mldsa_of(oid_der)
+  local mldsa: Alg? = if oid_der == Der.oid(OID_ML_KEM_768) then "ml-kem-768" else mldsa_of(oid_der) end
   if mldsa ~= nil then
-    if parameters ~= nil then return nil, "key: an ML-DSA key's algorithm has no parameters" end
-    local seed, why = mldsa_seed(mldsa, inner.content)
+    if parameters ~= nil then
+      return nil, "key: an ML-DSA or ML-KEM key's algorithm has no parameters"
+    end
+    local seed, why = seed_of_private_key(mldsa, inner.content)
     if seed == nil then return nil, why end
     return secret_of(mldsa, seed)
   end
-  return nil, "key: a private key is Ed25519, X25519, P-256, RSA or ML-DSA, not another algorithm"
+  return nil, "key: a private key is Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768, not another algorithm"
 end
 
 --- The labels of the PEM blocks [`Key.read`] reads.
