@@ -475,8 +475,9 @@ which rebases, would drop a branch that no longer replays and build
 again every entry behind it. [`ci/rebaseable.tl`] reads GitHub's
 `rebaseable`; with `--refuse` it asks GitHub to take such a pull request out of the
 queue and turn its auto-merge off, and fails, saying which ask took. rebaseable.yml runs
-main's copy (pull_request_target) and checks out none of the pull
-request. [`ci/rebaseable_test.tl`] drives it against a fake client.
+on pull_request, the pull request's own copy, for a branch of this
+repository alone: GitHub's policy for a public repository starts no
+pull_request_target run. [`ci/rebaseable_test.tl`] drives it against a fake client.
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build

@@ -16,6 +16,7 @@
 --- builds again every entry behind it. Each of the two asks is told in the job's failure, whether it took or not.
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Flags = require("cosmic.flags")
 local GithubApi = require("ci.github_api")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
@@ -34,8 +35,10 @@ local record Rebaseable
   --- [`Rebaseable.check`], and where it raises, the pull request taken out of the merge queue and its auto-merge
   --- turned off, so that the queue never tries it; then it raises as `check` did, saying so.
   refuse: function(c: Context): string
-  --- `driver.tl rebaseable [--refuse]`; a test passes the context.
-  command: function(argv: {string}, context?: Context): integer
+  --- The options `driver.tl rebaseable` takes, for its dispatch.
+  spec: function(): {string:boolean | Flags.Option}
+  --- `driver.tl rebaseable [--refuse]`, as its dispatch parsed it; a test passes the context.
+  command: function(got: Flags.Parsed, context?: Context): integer
 end
 
 --- How many times it reads a pull request GitHub has not worked out yet, and how long it waits between.
@@ -152,10 +155,15 @@ local function context(env: {string:string}): Rebaseable.Context
   }
 end
 
-function Rebaseable.command(argv: {string}, given?: Rebaseable.Context): integer
-  local refusing = argv[1] == "--refuse"
-  local rest: {string} = if refusing then { table.unpack(argv, 2) } else argv end
-  return StepEnv.run_command("rebaseable", rest, function(): string
+function Rebaseable.spec(): {string:boolean | Flags.Option}
+  return {
+    ["--refuse"] = { about = "take a pull request that does not replay out of the merge queue and turn its auto-merge off" },
+  }
+end
+
+function Rebaseable.command(got: Flags.Parsed, given?: Rebaseable.Context): integer
+  local refusing = got.set["--refuse"] == true
+  return StepEnv.run_command("rebaseable", got.words, function(): string
     local c = given or context(Env.all())
     return if refusing then Rebaseable.refuse(c) else Rebaseable.check(c) end
   end)

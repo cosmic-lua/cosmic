@@ -10,18 +10,27 @@
   # again every entry behind it. This reads it again when auto-merge is
   # turned on and when the pull request enters the queue, and takes a
   # pull request that no longer replays out of the queue and turns its
-  # auto-merge off (ci/rebaseable.tl, `--refuse`). It runs main's copy of
-  # this file and main's driver (pull_request_target), and checks out no
-  # byte of the pull request, so its write token runs only main's code.
+  # auto-merge off (ci/rebaseable.tl, `--refuse`).
+  #
+  # It runs on pull_request, not pull_request_target: GitHub's default
+  # policy for a public repository starts no pull_request_target run
+  # (all 397 from 2026-12-08 ended in startup_failure, with no job). So it
+  # runs the pull request's own copy of this file and of ci/, as ci.yml
+  # does, on its head, and only for a branch of this repository, whose
+  # author could already take the write token below with a push; a fork's
+  # run would get a read-only one. GitHub starts no pull_request run for
+  # a pull request in conflict with main, which the queue does not take.
+  # The token asks for contents too, which a dequeue may need.
   "on": {
-    pull_request_target: {types: ["auto_merge_enabled", "enqueued"]},
+    pull_request: {types: ["auto_merge_enabled", "enqueued"]},
   },
 
-  permissions: {contents: "read", "pull-requests": "write"},
+  permissions: {contents: "read"},
 
   jobs: {
     rebaseable: {
-      if: "github.repository == 'cosmic-lua/cosmic'",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.event.pull_request.head.repo.full_name == github.repository",
+      permissions: {contents: "write", "pull-requests": "write"},
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       # One job per pull request: auto-merge and the enqueue it makes
@@ -33,6 +42,7 @@
           with: {
             "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
             "sparse-checkout-cone-mode": false,
+            ref: "${{ github.event.pull_request.head.sha }}",
             "persist-credentials": false,
           },
         },
