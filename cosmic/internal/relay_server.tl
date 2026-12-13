@@ -22,7 +22,9 @@
 ---    address and port literally ([`cosmic.relay.address`]'s `granted`),
 ---    whatever the address is. Nothing is resolved before this passes.
 --- 3. A name is resolved once, right now, with no cache, within the
----    `resolve` timeout, and the addresses
+---    `resolve` timeout, as written: the sandbox's relay asks the name
+---    servers its starter read, under no `search` domain, so a grant
+---    names the fully qualified host. The addresses
 ---    [`cosmic.relay.address`]'s `permitted` allows are the only ones
 ---    connected to, tried in the order received (step 4): never another.
 ---    A loopback, private or metadata address is allowed only by a literal

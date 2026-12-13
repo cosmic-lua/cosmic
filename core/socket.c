@@ -2017,6 +2017,17 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
    * answer under different domains. */
   options.flags = ARES_FLAG_NOALIASES | (complete ? ARES_FLAG_NOSEARCH : 0);
   options.tries = 2;
+  /* A lookup whose caller names its servers reads none of the system's
+   * resolver configuration: patch/cares/ reads an empty resolv.conf path
+   * as no resolv.conf, nsswitch.conf, configd, LOCALDOMAIN or
+   * RES_OPTIONS, so a process granted none of it -- the sandbox's relay
+   * -- resolves as one that is. It asks the name as written: c-ares
+   * would otherwise search under the domain of the host's own name. */
+  if (servers != NULL) {
+    mask |= ARES_OPT_RESOLVCONF;
+    options.resolvconf_path = (char *)"";
+    options.flags |= ARES_FLAG_NOSEARCH;
+  }
   options.sock_state_cb = socket_state;
   options.sock_state_cb_data = resolution;
   if (timeout >= 0) {
@@ -2116,7 +2127,8 @@ static void listing_release (void *resource) {
 
 COSMIC_SYSCALL(nameservers, 1) {
   const char *path = lua_isnoneornil(L, 1) ? NULL : cosmic_path(L, 1);
-  if (!lua_isnoneornil(L, 1) && path == NULL) return cosmic_fail (L, EINVAL);
+  /* An empty path reads no configuration (patch/cares/): no file. */
+  if (!lua_isnoneornil(L, 1) && (path == NULL || path[0] == '\0')) return cosmic_fail (L, EINVAL);
   struct cosmic_guard *guard = cosmic_guard_push(L, listing_release);
   struct listing *listing = cosmic_calloc(1, sizeof *listing);
   if (listing == NULL) return cosmic_fail (L, ENOMEM);

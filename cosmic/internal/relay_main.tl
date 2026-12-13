@@ -34,6 +34,7 @@ local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("cosmic.internal.relay_server")
+local Resolv = require("cosmic.internal.relay_resolv")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -157,9 +158,17 @@ local function serve(config: Config.Config): integer
       if got == nil then return nil, tostring(failure) end
       return got, ""
     end
+    -- The servers its starter read: the relay reads no resolver
+    -- configuration of its own, which its policy does not grant.
+    local name_servers: mut {Net.Endpoint} = {}
+    for i, entry in ipairs(config.name_servers) do
+      local server = assert(Resolv.nameserver_of(entry))
+      name_servers[i] = { host = server.host, port = server.port, interface = server.interface }
+    end
     local running, start_why = started({
       http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = connect,
       own_addresses = config.own_addresses, upstream = config.upstream, log = log,
+      resolve = { servers = name_servers },
     })
     if running == nil then
       run.status = failed(start_why)

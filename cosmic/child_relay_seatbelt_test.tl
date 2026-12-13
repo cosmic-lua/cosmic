@@ -529,7 +529,8 @@ local function test_the_relay_is_held_by_a_profile_of_its_own(tmp: string)
 end
 
 --- A granted public name is resolved by the relay under its own profile,
---- through the system's DNS configuration and name servers, and connected.
+--- at the name servers its starter read from the system's DNS
+--- configuration, and connected.
 --- Skipped where this host itself reaches no such name.
 local function test_a_public_name_is_resolved_and_reached_through_the_relay(tmp: string)
   SeatbeltFixture.macos_only()

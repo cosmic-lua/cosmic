@@ -5,6 +5,7 @@
 --- pure: the live relay is in cosmic/child_relay_test.tl.
 
 local RelayConfig = require("cosmic.internal.relay_config")
+local Url = require("cosmic.url")
 
 local function test_the_environment_points_every_proxy_client_at_the_relay()
   local env = RelayConfig.proxy_env({})
@@ -181,7 +182,7 @@ local function test_the_config_travels_as_one_line_and_reads_back()
   local text = RelayConfig.encode({ grants = { "api.example.com:443", "127.0.0.2:8080" },
     upstream = { host = "proxy", port = 3128, authorization = "Basic dXNlcjpwYXNz", no_proxy = { ".corp" },
       addresses = { "10.0.0.9", "::1" } },
-    own_addresses = { "10.1.0.2" }, log = "stderr" })
+    own_addresses = { "10.1.0.2" }, name_servers = { "10.0.0.53:53", "[fe80::1]:53%eth0" }, log = "stderr" })
   assert(not text:find("\n", 1, true), "one line")
   local read = assert(RelayConfig.decode(text))
   assert(table.concat(read.grants, ",") == "api.example.com:443,127.0.0.2:8080")
@@ -189,12 +190,13 @@ local function test_the_config_travels_as_one_line_and_reads_back()
   assert(up.host == "proxy" and up.port == 3128 and up.authorization == "Basic dXNlcjpwYXNz" and
       table.concat(up.no_proxy, ",") == ".corp" and table.concat(assert(up.addresses), ",") == "10.0.0.9,::1")
   assert(table.concat(read.own_addresses, ",") == "10.1.0.2" and read.log == "stderr")
+  assert(table.concat(read.name_servers, ",") == "10.0.0.53:53,[fe80::1]:53%eth0")
   local bare = assert(RelayConfig.decode(RelayConfig.encode({ grants = { "a.test:1" },
-    own_addresses = {}, log = "null" })))
+    own_addresses = {}, name_servers = { "[::1]:53" }, log = "null" })))
   assert(bare.upstream == nil and #bare.own_addresses == 0 and bare.log == "null")
   assert(bare.listeners == nil and bare.token == nil, "Linux's relay is handed its listeners over a channel")
   local loopback = assert(RelayConfig.decode(RelayConfig.encode({ grants = { "a.test:1" }, own_addresses = {},
-    log = "null", listeners = 2, token = "0123456789abcdef0123" })))
+    name_servers = { "[::1]:53" }, log = "null", listeners = 2, token = "0123456789abcdef0123" })))
   assert(loopback.listeners == 2 and loopback.token == "0123456789abcdef0123")
 end
 
@@ -204,13 +206,21 @@ local function test_a_config_that_is_none_is_refused_naming_why()
     assert(config == nil and why:find(expected, 1, true) ~= nil, text .. ": " .. tostring(why))
   end
   says("a=%zz", "")
-  says("own_addresses=&log=null", "grants is not given")
-  says("grants=a&log=null", "own_addresses is not given")
-  says("grants=a&grants=&own_addresses=&log=null", "grants[2] is empty")
-  says("grants=a&own_addresses=&log=loud", "log is not")
-  says("grants=a&own_addresses=&log=null&log=stderr", "log is given more than once")
-  says("grants=a&own_addresses=&log=null&extra=1", '"extra" is not a field of the config')
-  local head = "grants=a&own_addresses=&log=null&"
+  local ns = "name_servers=127.0.0.1%3A53&"
+  says(ns .. "own_addresses=&log=null", "grants is not given")
+  says(ns .. "grants=a&log=null", "own_addresses is not given")
+  says(ns .. "grants=a&grants=&own_addresses=&log=null", "grants[2] is empty")
+  says(ns .. "grants=a&own_addresses=&log=loud", "log is not")
+  says(ns .. "grants=a&own_addresses=&log=null&log=stderr", "log is given more than once")
+  says(ns .. "grants=a&own_addresses=&log=null&extra=1", '"extra" is not a field of the config')
+  -- The relay reads no resolver configuration: its starter names the servers.
+  says("grants=a&own_addresses=&log=null", "name_servers is not given")
+  says("grants=a&own_addresses=&log=null&name_servers=", "name_servers holds no server")
+  for _, entry in ipairs({ "dns.test:53", "10.0.0.53", "10.0.0.53:53%eth0", "[fe80::1]:53",
+      "[fe80::1]:53%{eth0}", "dns://10.0.0.53:53?tcpport=5353" }) do
+    says("grants=a&own_addresses=&log=null&name_servers=" .. Url.escape(entry), "name_servers[1] is not a server entry")
+  end
+  local head = ns .. "grants=a&own_addresses=&log=null&"
   local ok = "upstream.port=80&upstream.no_proxy=&upstream.addresses=10.0.0.9"
   assert(RelayConfig.decode(head .. "upstream.host=p.test&" .. ok) ~= nil, "the fixture's record is whole")
   says(head .. ok, "upstream.host is not given")
@@ -225,6 +235,6 @@ local function test_a_config_that_is_none_is_refused_naming_why()
     "upstream.addresses[1]")
   says(head .. "listeners=3", "listeners is not 1 or 2")
   says(head .. "token=a&token=b", "token is given more than once")
-  local raised, why = pcall(RelayConfig.encode, { grants = { "" }, own_addresses = {}, log = "null" })
+  local raised, why = pcall(RelayConfig.encode, { grants = { "" }, own_addresses = {}, name_servers = {}, log = "null" })
   assert(not raised and tostring(why):find("grants[1] is empty", 1, true) ~= nil, tostring(why))
 end

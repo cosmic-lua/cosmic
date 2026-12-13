@@ -4,6 +4,7 @@
 --- port, which responds with canned records and sees each query as sent.
 
 local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local _ = require("cosmic.net") -- in the closure: the scripts require it
@@ -141,13 +142,13 @@ end
 --- "type name" of each query the server saw.
 local function lookup(tmp: string, name: string, timeout_ms: integer,
                       serve: function(string, integer): Reply?,
-                      guarded?: boolean, complete?: boolean): {string}, {string}
+                      guarded?: boolean, complete?: boolean, env?: {string:string}): {string}, {string}
   local script = tmp .. "/resolve.tl"
   assert(Fs.write(script, if guarded == true then GUARDED else SCRIPT end))
   local server <close> = assert(Udp.bind("127.0.0.1", 0))
   local started = Test.cosmic({ "--standalone", script, name,
     tostring(server.address.port), tostring(timeout_ms), if complete == true then "complete" else "" end },
-    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
   local child <close> = assert(Child.start(started.argv, started.options))
   local seen: mut {string} = {}
   local result: Child.Result?
@@ -202,6 +203,23 @@ local function test_one_family_alone_is_answered_when_the_other_has_no_records(t
     return { rcode = 0, records = { v6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 5) } }
   end)
   assert(table.concat(lines, ",") == "ipv6 2001:db8::5", table.concat(lines, ","))
+end
+
+--- A lookup that names its servers reads none of the system's resolver
+--- configuration: not resolv.conf, and not the variables c-ares would read
+--- beside it -- `use-vc` would send the query over TCP, where this server
+--- does not listen -- and the name is asked as written, under no search
+--- domain, the host's own name's included. The sandbox's relay, granted
+--- none of it, resolves this way.
+local function test_a_lookup_with_its_own_servers_reads_no_system_configuration(tmp: string)
+  local env = Env.all()
+  env["LOCALDOMAIN"], env["RES_OPTIONS"] = "corp.example.test", "use-vc ndots:3"
+  local lines, seen = lookup(tmp, "box", 20000, function(_: string, qtype: integer): Reply
+    if qtype == TYPE_A then return { rcode = 0, records = { v4(192, 0, 2, 7) } } end
+    return { rcode = 0, records = {} }
+  end, false, false, env)
+  assert(table.concat(lines, ",") == "ipv4 192.0.2.7", table.concat(lines, ","))
+  assert(table.concat(seen, ",") == "1 box,28 box", table.concat(seen, ","))
 end
 
 local function test_a_name_that_does_not_exist_is_not_found(tmp: string)

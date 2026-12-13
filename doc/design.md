@@ -333,9 +333,11 @@ as Perl does, without backreferences or lookaround. DNS is c-ares, one resolver 
 every target in place of each libc's `getaddrinfo`. the core's own
 poll loop drives it (core/ares_config.h). it reads `/etc/resolv.conf`
 and `/etc/hosts`. on macOS it also reads the system's DNS
-configuration, through Apple's dnsinfo. dnsinfo reaches a Mach
-service, which the sandbox's Seatbelt profile allows where a child
-has a network relay ([`cosmic.sandbox.seatbelt`]).
+configuration, through Apple's dnsinfo, which reaches a Mach service.
+a lookup that names its own servers reads none of that but the hosts
+file (patch/cares/): the sandbox's network relay asks the servers its
+starter read once, so neither its policy nor its Seatbelt profile
+grants the rest ([`cosmic.internal.relay_start`]).
 
 Teal by default: filesystem policy (walk, find, atomic write), child
 processes above spawn and wait, sandbox policy over raw enforcement
@@ -2050,6 +2052,7 @@ in [roadmap.md](roadmap.md).
 [`cosmic.http.server`]: ../cosmic/http/server.tl
 [`cosmic.internal.compiled`]: ../cosmic/internal/compiled.d.tl
 [`cosmic.internal.globals`]: ../cosmic/internal/globals.d.tl
+[`cosmic.internal.relay_start`]: ../cosmic/internal/relay_start.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
@@ -2057,7 +2060,6 @@ in [roadmap.md](roadmap.md).
 [`cosmic.protobuf`]: ../cosmic/protobuf/init.tl
 [`cosmic.rand`]: ../cosmic/rand.tl
 [`cosmic.regex`]: ../cosmic/regex.tl
-[`cosmic.sandbox.seatbelt`]: ../cosmic/sandbox/seatbelt.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl

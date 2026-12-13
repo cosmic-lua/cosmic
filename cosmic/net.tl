@@ -463,7 +463,8 @@ local record Net
     --- no limit beyond the resolver's own retries.
     timeout_ns?: integer
     --- Name servers to ask in place of the system's: one or more
-    --- numeric [`Net.Endpoint`]s, such as [`Net.nameservers`] lists.
+    --- numeric [`Net.Endpoint`]s, such as [`Net.nameservers`] lists. With
+    --- them, no other resolver configuration of the system's is read.
     mut servers?: {Endpoint}
     --- A hosts file to read in place of the system's.
     mut hosts_file?: string
@@ -775,7 +776,8 @@ end
 
 --- Resolves `name` with c-ares and returns every address it has, IPv4
 --- and IPv6, as the system's configuration (resolv.conf and hosts; on
---- macOS also the system's DNS configuration) makes it: none is dropped
+--- macOS also the system's DNS configuration), or `servers` and the
+--- hosts file, makes it: none is dropped
 --- or filtered, so a caller that refuses some address can refuse the
 --- name. The result is every address received: where one family's
 --- query fails and the other's succeeds, the result holds the one that
@@ -787,7 +789,11 @@ end
 --- ignored. A name with fewer dots than resolv.conf's ndots may be tried
 --- under its `search` domains first, so a single-label name may resolve
 --- under one. `servers` and `hosts_file` are for tests and trusted
---- callers, never for values a sandboxed program chose.
+--- callers, never for values a sandboxed program chose. A lookup given
+--- `servers` reads none of the system's resolver configuration -- no
+--- resolv.conf or nsswitch.conf, no `LOCALDOMAIN` or `RES_OPTIONS`, on
+--- macOS no system DNS configuration -- so it asks the name as written,
+--- under no `search` domain; the hosts file is still read.
 ---
 ---     local found = assert(Net.resolve("localhost", { timeout_ns = Clock.seconds(5) }))
 ---     for _, resolved in ipairs(found) do print(resolved.address, resolved.family) end
