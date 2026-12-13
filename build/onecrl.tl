@@ -22,9 +22,12 @@
 --- signature under a chain that Mozilla's content-signing root
 --- ([`onecrl.root`]) vouches for, as Firefox checks it.
 ---
---- TODO: `bin/vendor onecrl` (build/vendor.tl, which runs standalone and
---- cannot require this module) takes the feed's newest as the TLS
---- connection it came over; check its signature there too.
+--- `bin/vendor onecrl` (build/vendor.tl, which runs standalone and
+--- cannot require this module) fetches the snapshot and the chain its
+--- signature names, [`vendor/onecrl/onecrl.chain`], and checks neither; the
+--- tree's test (build/onecrl_test.tl) checks the snapshot under that chain
+--- as `cosmic refresh` does, so a snapshot no signer vouches for fails
+--- before it lands.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")

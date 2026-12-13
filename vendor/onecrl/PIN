@@ -6,3 +6,6 @@ file onecrl.json
 keep onecrl.json
 kind data
 license MPL-2.0
+chain onecrl.chain
+chains https://content-signature-2.cdn.mozilla.net/
+fetched 1797184647

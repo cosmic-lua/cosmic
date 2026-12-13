@@ -286,6 +286,37 @@ local function test_help_is_answered_before_anything_is_fetched()
   assert(Vendor.run({ "curl", "-h" }, "build/vendor.tl") == 0)
 end
 
+--- A feed state's signer chain is the x5u its signature names, under
+--- the PIN's chains prefix and holding no `..` or odd character; a state
+--- naming none, or one elsewhere, names no chain.
+local function test_a_feed_chain_url_is_its_x5u_under_the_chains_prefix()
+  local chains = "https://content-signature-2.cdn.mozilla.net/"
+  local function state(x5u: string): string
+    return '{"timestamp":1,"metadata":{"signature":{"x5u":"' .. x5u .. '"}},"changes":[]}'
+  end
+  local good = chains .. "g/chains/202402/onecrl.content-signature.mozilla.org-2026-12-15-22-12-40.chain"
+  assert(Vendor.feed_chain_url(state(good), chains) == good)
+  for _, x5u in ipairs({ "https://example.com/g/x.chain", chains, chains .. "g/../x.chain", chains .. "g/./x.chain",
+      chains .. "g//x.chain", chains .. "g/x?y",
+      "http://content-signature-2.cdn.mozilla.net/g/x.chain" }) do
+    local url, why = Vendor.feed_chain_url(state(x5u), chains)
+    assert(url == nil and why:find("not under", 1, true) ~= nil, x5u .. ": " .. why)
+  end
+  local none, why = Vendor.feed_chain_url('{"timestamp":1,"metadata":{},"changes":[]}', chains)
+  assert(none == nil and why == "names no metadata.signature.x5u", why)
+  local _, plain = Vendor.feed_chain_url(state(good), "http://content-signature-2.cdn.mozilla.net/")
+  assert(plain == "names no https chains prefix ending in /", plain)
+end
+
+--- A feed PIN says when its chain was fetched, on one line however often
+--- it is rewritten.
+local function test_a_fetched_pin_names_one_fetch_time()
+  local once = Vendor.fetched_pin("version 1\nchain c\n", 10)
+  assert(once == "version 1\nchain c\nfetched 10\n", once)
+  local twice = Vendor.fetched_pin(once, 20)
+  assert(twice == "version 1\nchain c\nfetched 20\n", twice)
+end
+
 --- A feed state's timestamp is its top-level member wherever the
 --- object puts it: Mozilla's OneCRL changeset moved it from after
 --- `metadata` to the front.
