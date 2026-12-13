@@ -11,19 +11,22 @@ local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
 
+--- What [`Web.abort`] raises, for the exception layer to turn into a
+--- response. A class, so the exception layer tells it from any other raise.
+local class Abort
+  --- The status to respond with.
+  status: integer
+  --- What to tell the client, or nil.
+  detail?: string
+  --- More members of a problem body.
+  extra?: {string: Json.Value}
+  --- Headers set on the response, whichever page answers it.
+  headers?: {string: string}
+end
+
 local record Response
-  --- What [`Web.abort`] raises, for the exception layer to turn
-  --- into a response.
-  record Abort
-    --- Marks the table as an abort.
-    web_abort: boolean
-    --- The status to respond with.
-    status: integer
-    --- What to tell the client, or nil.
-    detail?: string
-    --- More members of a problem body.
-    extra?: {string: Json.Value}
-  end
+  --- What [`Web.abort`] raises.
+  type Abort = Abort
 end
 
 local REDIRECTS <const>: {integer:boolean} = {
@@ -348,17 +351,26 @@ end
 
 --- Ends the request with `status`: raises, and the exception layer responds
 --- with the app's error page for it, negotiated by Accept, with `detail`
---- (and `extra` in a problem body). It is declared to return a response so
---- `return Web.abort(404)` type-checks.
+--- (and `extra` in a problem body), and `headers` set on it. It is declared
+--- to return a response so `return Web.abort(404)` type-checks.
 --- @param status integer The status
 --- @param detail string | nil What the client may be told
 --- @param extra {string: Json.Value} | nil More members of a problem body
+--- @param headers {string: string} | nil Headers set on the response
 --- @return Types.Response Never
-function Response.abort(status: integer, detail?: string, extra?: {string: Json.Value}): Types.Response
+function Response.abort(status: integer, detail?: string, extra?: {string: Json.Value},
+                        headers?: {string: string}): Types.Response
   if not (math.type(status) == "integer" and status >= 400 and status <= 599) then
     error("web: abort takes an error status, from 400 to 599", 2)
   end
-  local abort: Response.Abort = { web_abort = true, status = status, detail = detail, extra = extra }
+  for name, value in pairs(headers or {}) do
+    if name:lower() == "set-cookie" then
+      error("web: abort headers would replace every cookie; set cookies on a response, not an abort", 2)
+    end
+    local sendable, why = Fields.sendable(name, value)
+    if sendable == nil then error("web: abort: " .. why, 2) end
+  end
+  local abort: Abort = { status = status, detail = detail, extra = extra, headers = headers }
   error(abort, 0)
 end
 
@@ -366,14 +378,8 @@ end
 --- @param err any What was raised
 --- @return Response.Abort | nil The abort
 function Response.aborted(err: any): Response.Abort?
-  if not (err is {string:any} and err["web_abort"] == true) then return nil end -- checked: is_on_record
-  -- TODO: once the raised abort is a class, `extra` is a field: `extra is {string: Json.Value}` of an `any` read is is_on_record.
-  local status, detail, extra = err["status"], err["detail"], err.extra -- checked: map_field
-  if not status is integer then return nil end
-  local abort: Response.Abort = { web_abort = true, status = status }
-  if detail is string then abort.detail = detail end -- checked: field_fixed
-  if extra is {string: Json.Value} then abort.extra = extra end -- checked: field_fixed
-  return abort
+  if err is Abort then return err end
+  return nil
 end
 
 return Response

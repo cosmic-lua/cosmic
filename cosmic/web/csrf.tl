@@ -56,7 +56,10 @@
 ---
 --- The `HX-Request` header exempts nothing: it is sent by script, and
 --- script that sets a header cross-site needs a CORS preflight, but the
---- token does the work. A refusal of an htmx request says to reload the page.
+--- token does the work. A refusal of an htmx request says to reload the page,
+--- and its `HX-Trigger` header fires a `csrf-failed` event whose detail's
+--- `reason` is "token", "origin", "cross-site" or "referer", so a page can
+--- react to it: `hx-on:csrf-failed="location.reload()"`.
 --- @public
 
 local CsrfField = require("cosmic.web.csrf_field")
@@ -323,10 +326,10 @@ end
 
 --- The default response to a refused request.
 local function refuse(req: Types.Request, reason: string): Types.Response
-  -- TODO: once Response.abort can carry headers, refuse an htmx request with
-  -- `HX-Trigger: {"csrf-failed": {"reason": ...}}` so a page can react to it.
   if req.headers["hx-request"] == "true" then
-    return Response.abort(403, "The request was refused; reload the page and try again.")
+    -- `reason` is one of this module's own words, never the client's.
+    return Response.abort(403, "The request was refused; reload the page and try again.", nil,
+      { ["HX-Trigger"] = ('{"csrf-failed":{"reason":"%s"}}'):format(reason) })
   elseif reason == "token" then
     return Response.abort(403, "The form's security token is missing or has expired; reload the page and try again.")
   end

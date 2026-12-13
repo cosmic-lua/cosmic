@@ -45,7 +45,9 @@ end
 
 --- The response for `status`: the app's `error_pages` entry, else its
 --- `error_view`, else the default one chosen by the request's Accept;
---- `headers` (an `Allow`) are set on it.
+--- `headers` (an `Allow`, an abort's) are set on a copy of it, since an
+--- error page may be a response the app shares, and replace any of the
+--- page's own of the same name.
 local function respond(req: Types.Request, status: integer, detail?: string,
                        extra?: {string: Json.Value}, headers?: {string:string}): Types.Response
   local spec = req.app.spec
@@ -60,10 +62,12 @@ local function respond(req: Types.Request, status: integer, detail?: string,
   else
     res = default_answer(req, status, detail, extra)
   end
-  for name, value in pairs(headers or {}) do
-    Response.set_header(res, name, value)
+  if headers == nil or next(headers) == nil then return res end
+  local copied = Response.copy(res)
+  for name, value in pairs(headers) do
+    Response.set_header(copied, name, value)
   end
-  return res
+  return copied
 end
 
 --- Responds to a request the router did not send to a route, by what it
@@ -120,7 +124,7 @@ local function answer_abort(req: Types.Request, abort: Response.Abort): Types.Re
     assert(req.app.spec.sink):line(("%s %s: aborted %d: %s"):format(req.method, req.path, abort.status,
       abort.detail or ""))
   end
-  local answered, answer = pcall(respond, req, abort.status, abort.detail, abort.extra)
+  local answered, answer = pcall(respond, req, abort.status, abort.detail, abort.extra, abort.headers)
   if answered then return answer end
   return fault(req, tostring(answer))
 end

@@ -205,7 +205,7 @@ local function test_header_reads_in_any_case_and_the_first_of_a_list()
   assert(Response.header({ status = 200 }, "x") == nil)
 end
 
-local function test_abort_raises_a_tagged_table_the_exception_layer_reads()
+local function test_abort_raises_a_value_the_exception_layer_tells_from_others()
   local ok, err = pcall(function(): any
     Response.abort(404, "gone", { code = "x" })
     return nil -- checked: any_use
@@ -214,8 +214,21 @@ local function test_abort_raises_a_tagged_table_the_exception_layer_reads()
   local abort = Response.aborted(err)
   assert(abort ~= nil and abort.status == 404 and abort.detail == "gone" and assert(abort.extra)["code"] == "x")
   assert(Response.aborted("an ordinary error") == nil)
-  assert(Response.aborted({ web_abort = true }) == nil)
+  assert(Response.aborted({ web_abort = true, status = 404 }) == nil, "a lookalike table is no abort")
   assert(Test.raises(function() Response.abort(200) end):find("400 to 599", 1, true))
+end
+
+local function test_abort_carries_its_headers()
+  local ok, err = pcall(Response.abort, 403, nil, nil, { ["HX-Trigger"] = "refused" })
+  assert(not ok)
+  local abort = assert(Response.aborted(err))
+  assert(assert(abort.headers)["HX-Trigger"] == "refused")
+  assert(Test.raises(function() Response.abort(401, nil, nil, { ["Set-Cookie"] = "a=" }) end)
+      :find("replace every cookie", 1, true))
+  assert(Test.raises(function()
+    Response.abort(403, nil, nil, { ["X-A"] = "a\r\nSet-Cookie: x=1" })
+  end)
+      :find("web: abort: header X-A: its value holds a control byte", 1, true))
 end
 
 local function test_a_constructor_refuses_a_status_the_server_cannot_send()
