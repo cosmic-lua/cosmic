@@ -1287,7 +1287,9 @@ stands on the verdicts of a run without it.
 ### time
 
 Each test has 10 seconds, as in CI, or ten times `FUZZ_SECONDS` where that is set
-and longer (the fuzz tests, below). A module whose tests start this program
+and longer (the fuzz tests, below). A checked run (`--check-types`, or a run on
+the checked core) gives each test 120 seconds, as CI's checked legs do: checks make
+a test slower (the checked core about 3 times, a compile-heavy one 5 times). A module whose tests start this program
 (`profiles = { "cosmic" }`, which gives it `lua`, or `tool`) has 30 seconds at
 least: each start pays the program's startup. `--timeout <seconds>` or
 `COSMIC_TEST_TIMEOUT` sets another for the run. The limit a test ran under is part of its key.
