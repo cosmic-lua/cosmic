@@ -18,10 +18,10 @@ end
 
 --- What [`declaring`] takes of a declaration: the fields a test names.
 local record Fields
-  reads?: {string}
-  host?: {string}
-  env?: {string}
-  network?: {string}
+  reads?: mut {string}
+  host?: mut {string}
+  env?: mut {string}
+  network?: mut {string}
   tool?: boolean
   lua?: boolean
   noexec?: boolean
@@ -166,7 +166,7 @@ end
 --- naming the declaration and why: a path that is the tree's, or holds it,
 --- as written or where a link leads.
 local function test_a_host_path_that_cannot_be_given_is_named()
-  local function trouble(host: {string}): string
+  local function trouble(host: mut {string}): string
     local m, by_path = tree(declaring({ host = host }))
     local effective = test_inputs.effective(m, by_path, staged)
     test_inputs.resolve(effective, { "/fixture/tree", "/real/tree" })
@@ -200,7 +200,7 @@ local function test_a_host_directory_is_refused_but_proc(tmp: string)
   local dir = assert(Fs.absolute(tmp)) .. "/dir"
   assert(Fs.mkdirs(dir))
   assert(Fs.write(dir .. "/f", "f"))
-  local function trouble(host: {string}): string
+  local function trouble(host: mut {string}): string
     local m, by_path = tree(declaring({ host = host }))
     local effective = test_inputs.effective(m, by_path, staged)
     test_inputs.resolve(effective, { "/fixture/tree" })

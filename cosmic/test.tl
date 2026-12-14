@@ -78,11 +78,11 @@ local record Test
   record Needs
     --- Paths of the tree, relative to its root, each a file or a
     --- directory and everything beneath it.
-    mut reads?: {string}
+    mut reads?: mut {string}
     --- The paths of `reads` the tests may run: a sandboxed worker may run
     --- these, and no other path of the tree, a file beneath a directory
     --- named here among them. Each is in `reads` too.
-    mut runs?: {string}
+    mut runs?: mut {string}
     --- Absolute paths outside the tree, each a file of the host's -- or
     --- /proc, or a path beneath it, which every worker is given and no
     --- key could hold by what it holds. A directory is refused: one
@@ -95,9 +95,9 @@ local record Test
     --- interpreter, each keyed by its contents as a file named here is.
     --- What it opens by name once it runs (a name service, a locale,
     --- another program) is named here too, or `system` is declared.
-    mut host?: {string}
+    mut host?: mut {string}
     --- Environment variables beyond the pinned ones.
-    mut env?: {string}
+    mut env?: mut {string}
     --- The loopback addresses the tests reach, each a dotted quad of
     --- 127/8, `127.a.b.c`, as a request names it: a sandboxed worker
     --- runs offline, with a loopback of its own that carries them, and
@@ -108,10 +108,10 @@ local record Test
     --- sets up IPv6 -- and a spelling no request's host is (a port,
     --- brackets, a leading zero) are refused, naming this rule, as the
     --- build refuses them before the module runs.
-    mut network?: {string}
+    mut network?: mut {string}
     --- What the tests need of the host, as `requires` of [`Policy`]
     --- says.
-    mut requires?: {string}
+    mut requires?: mut {string}
     --- Whether the tests read the tool itself, in the build directory, or the
     --- program running them, or start either: it gives them the program
     --- and nothing else -- not the store beyond their closure (`store`),
@@ -233,7 +233,7 @@ local record Test
     --- name. Give the code a seam instead (the cache's path as a parameter
     --- or an option) and hand each test a directory of its own `tmp`, or run
     --- the code under test with no cache.
-    mut caches?: {string}
+    mut caches?: mut {string}
     --- Files of the project root's parent directory the tests read, each
     --- a path relative to that directory of plain names (none empty, `.` or
     --- `..`, and no `$` anywhere) with no trailing "/": for a project that lives in a directory of
@@ -242,7 +242,7 @@ local record Test
     --- /tree ([`Test.parent`] names it), and its key holds the file's
     --- contents and its relative path, never where the project is. A file
     --- the host lacks fails the module's tests.
-    mut parent?: {string}
+    mut parent?: mut {string}
     --- The most seconds each test of the module may run, where that is more
     --- than the run's own limit: `timeout` of [`Policy`].
     mut timeout?: integer
@@ -501,7 +501,7 @@ function Test.needs_of(given: any): Test.Needs?, string
   if policy == nil then return nil, why end
   local found, trouble = TestPolicy.declared(policy)
   if found == nil then return nil, trouble end
-  local function listed(list: {string}): {string}?
+  local function listed(list: mut {string}): mut {string}?
     return if #list > 0 then list else nil end
   end
   local function flag(set: boolean): boolean?

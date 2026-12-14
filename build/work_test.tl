@@ -75,9 +75,7 @@ end
 local function test_a_fresh_schema_is_made_in_one_transaction(tmp: string)
   work.schema[#work.schema + 1] = "CREATE TABLE fails ("
   local ran, handle, trouble = pcall(work.open, tmp)
-  -- TODO: drop the planted statement without assigning nil, and take the pin
-  -- off this line, once build.work declares `schema` as `mut {string}`.
-  work.schema[#work.schema] = nil
+  table.remove(work.schema)
   assert(ran and handle == nil and trouble ~= "", "the planted statement fails the open")
   local db = assert(Sqlite.open(support.build_dir(tmp) .. "/build.db"))
   assert(count(db, "sqlite_master") == 0, "a failed fresh schema leaves no table")
