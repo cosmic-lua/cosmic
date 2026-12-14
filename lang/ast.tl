@@ -1082,7 +1082,7 @@ local SPEC <const>: {string: string} = {
   TypeOptional = "inner", TypeMut = "inner", TypeFunction = "typeparams* params* rets",
   PType = "name optional variadic type", Narrows = "param type asserts",
   TypeParam = "name constraints*",
-  Record = "scope name typeparams* supers* array members*",
+  Record = "scope name typeparams* array supers* members*",
   Interface = "scope name typeparams* supers* members*",
   Class = "scope name typeparams* supers* members* schema schema_value",
   Enum = "scope name values* numeric", EnumValue = "value number",
@@ -1482,12 +1482,12 @@ local WALK <const>: {string: function(Ast.Node, Visit)} = {
       for _, item in ipairs(n.typeparams) do
         visit(item)
       end
-      for _, item in ipairs(n.supers) do
-        visit(item)
-      end
       local array_node = n.array
       if array_node ~= nil then
         visit(array_node)
+      end
+      for _, item in ipairs(n.supers) do
+        visit(item)
       end
       for _, item in ipairs(n.members) do
         visit(item)

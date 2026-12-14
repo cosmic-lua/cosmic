@@ -2001,7 +2001,12 @@ local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
     return supers, array
   end
   advance()
-  if owner == "record" and (S.text == "{" or (S.text == "mut" and peek_text(1) == "{")) then
+  if owner == "record" and S.text == "mut" and peek_text(1) ~= "{" then
+    report("mut_needs_collection", S.pos + 1, "`mut` applies to the array part of a record, found " .. shown(S.pos + 1) ..
+        " after it", "write `is mut {T}` for an array part the program writes, and name an interface without `mut`")
+    advance()
+  end
+  if owner == "record" and (S.text == "{" or S.text == "mut") then
     -- The array part, `mut` where its elements are written, and after it the one interface the record implements.
     local first = S.pos
     if S.text == "mut" then

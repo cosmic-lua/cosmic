@@ -41,6 +41,8 @@ local record Generics
     listed: function(n: Named): {Type}
     --- The element type of the array part of the record `n`, or nil.
     array_part: function(n: Named): Type?
+    --- Whether the array part of the record `n` is `mut` (`is mut {T}`).
+    array_part_mut: function(n: Named): boolean
     --- For each field of the interface `pattern`, the field's type as `pattern` declares it (its arguments put in, a
     --- function field's receiver `actual`) and as `actual` has it, in pairs; nil where `actual` is no record, class or
     --- interface, or lacks a field by name.
@@ -307,7 +309,7 @@ local function array_of(s: Generics.Solver, t: Type): Type?, boolean
   elseif (t.tag == "named") and not t.value then
     local part = s.hooks.array_part(t)
     if part ~= nil then
-      return part, false
+      return part, s.hooks.array_part_mut(t)
     end
   end
   return nil, false

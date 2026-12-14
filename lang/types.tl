@@ -2620,12 +2620,15 @@ local function read_body(r: Reader, decl: Decl): Body
   close(r)
   expect(r, "elements")
   skip(r)
-  if r.text:match("^mut%f[^%w_%.]", r.at) ~= nil then
+  local array_mut = r.text:match("^mut%f[^%w_%.]", r.at) ~= nil
+  if array_mut then
     atom(r)
-    body.array_mut = true
   end
   if peek(r) ~= ")" then
     body.array = read_type(r)
+    body.array_mut = array_mut
+  elseif array_mut then
+    fail(r, "`mut` with no array part")
   end
   close(r)
   expect(r, "methods")

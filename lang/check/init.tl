@@ -1385,8 +1385,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       elseif part ~= nil then
         report(ctx, "view_written", target, subject(ctx, target) .. " writes the array part of " .. tq(ctx, base) ..
             ", which is a view",
-          "declare the array part `mut` (`record " .. Types.decl_name(base.decl) .. " is mut {" .. show(ctx, part) ..
-            "}`), or keep the elements in a field declared `mut {T}`", { show(ctx, base) })
+          "declare the array part of " .. quoted(Types.decl_name(base.decl)) .. " `mut` (`is mut {T}`), or keep the " ..
+            "elements in a field declared `mut {T}`", { show(ctx, base) })
         return nil, false
       end
       local only: string? = if names ~= nil and #names == 1 then names[1] else nil end

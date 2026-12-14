@@ -15,10 +15,25 @@ local function test_a_mut_array_part_is_written_as_a_mut_array_is()
   refused(ROWS .. "r[#r + 2] = \"a\"\n", "array_hole")
 end
 
+--- A `mut` array part is a `mut {T}` of its very elements, so `table.insert` and `table.remove` take it, and it is
+--- invariant in a type parameter it holds; a view part is neither.
+local function test_a_mut_array_part_is_a_mut_array_of_its_elements()
+  Programs.stands(ROWS .. "table.insert(r, \"a\")\ntable.insert(r, \"b\")\nlocal last = table.remove(r)\nprint(#r, last)\n",
+    "1\tb")
+  refused(ROWS .. "local function f(xs: mut {string | integer})\n  xs[#xs + 1] = 1\nend\nf(r)\n", "invariant_mut")
+  refused("local record Rows is {string}\nend\nlocal r: Rows = {}\ntable.insert(r, \"a\")\n", "overload_none")
+  local stack = "local record S<T> is mut {T}\nend\n"
+  refused(stack .. "local function f(s: S<integer | string>)\n  s[#s + 1] = \"x\"\nend\nlocal a: S<integer> = {}\nf(a)\n",
+    "not_assignable")
+  -- A view part is covariant: it is only read.
+  Programs.stands("local record S<T> is {T}\nend\nlocal function f(s: S<integer | string>): integer\n  return #s\nend\n" ..
+      "local a: S<integer> = { 1 }\nprint(f(a))\n", "1")
+end
+
 local function test_a_view_array_part_is_not_written()
   refused("local record Rows is {string}\nend\nlocal r: Rows = {}\nr[#r + 1] = \"a\"\n", "view_written",
     "`r[#r + 1]` writes the array part of `Rows`, which is a view",
-    "declare the array part `mut` (`record Rows is mut {string}`), or keep the elements in a field declared `mut {T}`")
+    "declare the array part of `Rows` `mut` (`is mut {T}`), or keep the elements in a field declared `mut {T}`")
 end
 
 local function test_a_generic_mut_array_part_holds_its_argument()

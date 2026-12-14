@@ -176,6 +176,7 @@ local CASES <const>: {Case} = {
     says = "no function bodies", fix = "`name: function(x: T): U`" },
   { code = "statement_in_declaration", source = "x = 1", y = 1, x = 1, decl = true, says = "a declaration file holds declarations", fix = "end with `return Name`" },
   { code = "mut_needs_collection", source = "local x: mut A", y = 1, x = 14, says = "`mut` applies to an array or a map type", fix = "`mut {T}` or `mut {K: V}`" },
+  { code = "mut_needs_collection", source = "local record R is mut I\nend", y = 1, x = 23, says = "`mut` applies to the array part of a record", fix = "`is mut {T}`" },
   { code = "string_call", source = "local x = f\"s\"", y = 1, x = 12, says = "a string in place of its arguments", fix = "`f(\"s\")`" },
   { code = "variadic_type", source = "local x: function(T...)", y = 1, x = 20, says = "`T...` is not in the grammar", fix = "`...: T`" },
   { code = "optional_type", source = "local x: function(? T)", y = 1, x = 19, says = "`? T` is not in the grammar", fix = "write `name?: T`" },
