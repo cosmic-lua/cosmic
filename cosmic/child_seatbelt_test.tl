@@ -472,7 +472,7 @@ end
 --- An xcrun shim of /usr/bin (git here) cannot run under a profile, so a
 --- start runs the tool it would run in its place, argv as given: the
 --- host's git, of the developer directory xcode-select chose, runs under
---- the "system" profile. A DEVELOPER_DIR of the caller's own steers no
+--- the "system" profile and a grant to read that directory. A DEVELOPER_DIR of the caller's own steers no
 --- start: its git is not root's, and the shim is refused as before.
 local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
@@ -491,7 +491,11 @@ local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
     Test.skip("this host's developer directory holds no git")
     return
   end
-  local result = run({ "/usr/bin/git", "--version" }, { grants = { { profile = "system" } } })
+  -- git reads its system gitconfig from the developer directory, which the
+  -- policy grants: the start grants the tool alone.
+  local developer_root = chosen or "/Library/Developer/CommandLineTools"
+  local result = run({ "/usr/bin/git", "--version" },
+    { grants = { { profile = "system" }, { path = developer_root, letters = "r" } } })
   expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
 end
 
