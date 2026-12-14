@@ -103,6 +103,32 @@ local function test_tmp_leaves_its_parent_and_a_read_granted_file_unwritable(tmp
   assert(assert(Fs.read(granted)) == "granted-bytes", "the read-granted file was written")
 end
 
+--- A core that applies its profile at boot reads it from the pipe the
+--- trampoline leaves it, however many grants it holds: an ungranted file
+--- stays unreadable, and the variable that names the pipe, and the pipe
+--- (the one FIFO a relaunch's core holds past its stdio), are gone before
+--- any module loads.
+local function test_it_applies_a_profile_of_a_thousand_grants_at_boot(tmp: string)
+  SeatbeltFixture.macos_only()
+  local grants: mut {Sandbox.Grant} = { { profile = "system" } }
+  local last = ""
+  for i = 1, 1000 do
+    last = tmp .. "/many-" .. tostring(i)
+    assert(Fs.write(last, "bytes-" .. tostring(i)))
+    grants[#grants + 1] = { path = last, letters = "r" }
+  end
+  local other = tmp .. "/other"
+  assert(Fs.write(other, "other-bytes"))
+  local result = ran(FS .. 'local sys = require("cosmic.sys") local path, other = ... ' ..
+      'local read, _ = Fs.read(assert(other)) local pipe: integer? = nil ' ..
+      'for fd = 3, 1024 do local ok, fifo = pcall(function(): boolean local stat, _ = sys.fstat(fd) ' ..
+      'return stat ~= nil and stat.kind == "fifo" end) if ok and fifo then pipe = fd end end ' ..
+      'print(assert(Fs.read(assert(path))), tostring(read), tostring(pipe), ' ..
+      'tostring(sys.getenv("COSMIC_SEATBELT_PROFILE")))',
+    { grants = grants }, { last, other })
+  expect(result.ok and result.stdout == "bytes-1000\tnil\tnil\tnil\n", result)
+end
+
 --- Started from a portable artifact (its core on `--artifact`, and the
 --- descriptors it is handed), the child is this program again by the same
 --- relaunch. A worker that runs on a sealed database has no artifact to

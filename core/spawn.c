@@ -219,19 +219,37 @@ void close_child_descriptors (int from, long limit) {
  * profile's or a terminal's start leads a session, which replaces the process group. The child's
  * pid, or -1 and the errno in `error`. */
 /* Whether a start whose profile the program applies at boot runs this
- * program's own core, `core`, by `path`, and hands it the profile in
- * `envp`: the trampoline applies none, so a program that is no cosmic
- * core, or one with no profile to apply, would run unconfined. */
-static bool boot_core_matches (const char *core, const char *path, char *const *envp) {
+ * program's own core, `core`, by `path`: the trampoline applies none, so
+ * a program that is no cosmic core would run unconfined. */
+static bool boot_core_matches (const char *core, const char *path) {
   struct stat ran, own;
   if (stat(path, &ran) != 0 || stat(core, &own) != 0) return false;
-  if (ran.st_dev != own.st_dev || ran.st_ino != own.st_ino) return false;
-  size_t length = strlen(COSMIC_SEATBELT_PROFILE);
-  for (size_t i = 0; envp != NULL && envp[i] != NULL; i++)
-    if (strncmp(envp[i], COSMIC_SEATBELT_PROFILE, length) == 0 && envp[i][length] == '=' &&
-        envp[i][length + 1] != '\0')
-      return true;
-  return false;
+  return ran.st_dev == own.st_dev && ran.st_ino == own.st_ino;
+}
+
+/* The bytes the profile pipe carries (core/sandbox_rules.c's
+ * `seatbelt_read`), made with `cosmic_malloc`: the count of parameter
+ * words in decimal, the profile's text, then each parameter's name and
+ * value, each word ended by a NUL. NULL where there is no memory for them,
+ * with their length in `length` otherwise. */
+static char *seatbelt_payload (const struct spawn_plan *plan, size_t *length) {
+  char count[24];
+  snprintf(count, sizeof count, "%d", plan->seatbelt_parameter_count);
+  size_t total = strlen(count) + 1 + strlen(plan->seatbelt_profile) + 1;
+  for (int i = 0; i < plan->seatbelt_parameter_count; i++)
+    total += strlen(plan->seatbelt_parameters[i]) + 1;
+  char *bytes = cosmic_malloc(total);
+  if (bytes == NULL) return NULL;
+  size_t at = 0;
+  const char *first[2] = { count, plan->seatbelt_profile };
+  for (int i = 0; i < 2 + plan->seatbelt_parameter_count; i++) {
+    const char *word = i < 2 ? first[i] : plan->seatbelt_parameters[i - 2];
+    size_t size = strlen(word) + 1;
+    memcpy(bytes + at, word, size);
+    at += size;
+  }
+  *length = total;
+  return bytes;
 }
 
 static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
@@ -298,21 +316,51 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
   char **words = NULL;
   char core[PATH_MAX];
   char numbers[5 + 2 * SPAWN_RLIMIT_MAX][24];
-  /* A core that applies its profile at boot reads the parameters from its
-   * environment, so the trampoline is given none. */
-  int parameters = plan->seatbelt_boot ? 0 : plan->seatbelt_parameter_count;
+  /* The profile and its parameters go over a pipe of their own, the
+   * descriptor above the status pipe's in the child, both ends of it above
+   * `top` + 2 here so no dup2 of the start's overwrites one; the parent
+   * writes it once the child is started, the trampoline reading it first.
+   * A core that applies it at boot reads it there instead, so a profile
+   * past the pipe's buffer holds this call until that core has started. */
+  bool profiled = plan->seatbelt_profile != NULL;
+  char *payload = NULL;
+  size_t payload_length = 0;
+  int profile_pipe[2] = { -1, -1 };
+  if (!failure && profiled) {
+    int made[2];
+    payload = seatbelt_payload(plan, &payload_length);
+    if (payload == NULL) {
+      failure = ENOMEM;
+    } else if (payload_length > SEATBELT_PIPE_MAX) {
+      failure = E2BIG;
+    } else if (plan->seatbelt_boot && strcmp(plan->argv[0], COSMIC_TRAMPOLINE) == 0) {
+      /* The core would take itself for a trampoline before its boot
+       * reads the profile, and run what its arguments name unheld. */
+      failure = EINVAL;
+    } else if (pipe(made) != 0) {
+      failure = errno;
+    } else {
+      for (int end = 0; end < 2; end++) {
+        profile_pipe[end] = fcntl(made[end], F_DUPFD_CLOEXEC, top + 3);
+        if (profile_pipe[end] < 0 && !failure) failure = errno;
+        close(made[end]);
+      }
+      /* The trampoline that fails before it reads the pipe ends, and the
+       * write then fails EPIPE, never raising SIGPIPE here. */
+      if (!failure && fcntl(profile_pipe[1], F_SETNOSIGPIPE, 1) != 0) failure = errno;
+    }
+  }
   if (!failure && trampolined) {
     size_t count = 0;
     while (plan->argv[count] != NULL) count++;
-    size_t room = TRAMPOLINE_LIMITS + 2 * (size_t)plan->rlimit_count +
-                  (size_t)parameters + 1 + count + 1;
+    size_t room = TRAMPOLINE_LIMITS + 2 * (size_t)plan->rlimit_count + 1 + count + 1;
     errno = 0;
     words = cosmic_calloc(room, sizeof *words);
     if (words == NULL) {
       failure = ENOMEM;
     } else if (!cosmic_executable_path(core, sizeof core)) {
       failure = errno != 0 ? errno : ENAMETOOLONG;
-    } else if (plan->seatbelt_boot && !boot_core_matches(core, path, plan->envp)) {
+    } else if (plan->seatbelt_boot && !boot_core_matches(core, path)) {
       failure = EINVAL;
     } else {
       /* The limit the program started with comes back to it, as its
@@ -324,15 +372,15 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
       if (restoring)
         snprintf(numbers[1], sizeof numbers[1], "%llu", (unsigned long long)restored.rlim_cur);
       snprintf(numbers[2], sizeof numbers[2], "%d", plan->rlimit_count);
-      snprintf(numbers[3], sizeof numbers[3], "%d", parameters);
+      snprintf(numbers[3], sizeof numbers[3], "%d", top + 2);
       size_t at = 0;
       words[at++] = (char *)COSMIC_TRAMPOLINE;
       words[at++] = numbers[0];
       words[at++] = (char *)(leads_session ? "1" : "0");
       words[at++] = restoring ? numbers[1] : (char *)"-";
       words[at++] = numbers[2];
-      words[at++] = numbers[3];
-      words[at++] = (char *)(plan->seatbelt_profile != NULL && !plan->seatbelt_boot ? plan->seatbelt_profile : "");
+      words[at++] = profiled ? numbers[3] : (char *)"-";
+      words[at++] = (char *)(plan->seatbelt_boot ? "1" : "0");
       words[at++] = (char *)(terminal ? plan->terminal_path : "");
       for (int i = 0; i < plan->rlimit_count; i++) {
         char *resource = numbers[4 + 2 * i], *value = numbers[5 + 2 * i];
@@ -341,7 +389,6 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
         words[at++] = resource;
         words[at++] = value;
       }
-      for (int i = 0; i < parameters; i++) words[at++] = (char *)plan->seatbelt_parameters[i];
       words[at++] = (char *)path;
       for (size_t i = 0; i < count; i++) words[at++] = plan->argv[i];
       launch = core;
@@ -386,6 +433,8 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
        * descriptors where the program has none (core/sandbox_rules.c's `cosmic_trampoline`). */
       if (!failure && trampolined)
         failure = posix_spawn_file_actions_adddup2(&actions, plan->status_write, top + 1);
+      if (!failure && profiled)
+        failure = posix_spawn_file_actions_adddup2(&actions, profile_pipe[0], top + 2);
       /* posix_spawn has no step for a limit: the child inherits this
        * process's, lowered for the call alone, across which this one
        * thread opens nothing. The kernel's dup2 refuses a target at or
@@ -415,6 +464,15 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
   for (int t = 0; t <= top; t++) {
     if (pinned[t] >= 0) close(pinned[t]);
   }
+  /* The child holds the read end now, or never started. A write that
+   * fails leaves the trampoline a pipe cut short, which it refuses and
+   * reports on the status pipe, or one that ended already. */
+  if (profile_pipe[0] >= 0) close(profile_pipe[0]);
+  if (profile_pipe[1] >= 0) {
+    if (!failure) (void)cosmic_write_whole(profile_pipe[1], payload, payload_length);
+    close(profile_pipe[1]);
+  }
+  cosmic_free(payload);
   if (failure) {
     *error = failure;
     return -1;
@@ -786,8 +844,10 @@ struct spawn_options {
   /* Where the profile's text and its parameters, names and values
    * alternating, are: in the strings of the tables given. */
   const char *seatbelt_profile;
-  const char *seatbelt_words[2 * SEATBELT_PARAMETER_MAX];
+  const char **seatbelt_words;
   int seatbelt_count;
+  /* The stack slot that holds `seatbelt_words`, a userdata. */
+  int seatbelt_anchor;
   bool seatbelt_boot;
 #endif
   int strict;
@@ -1130,11 +1190,20 @@ static int read_seatbelt (lua_State *L, struct spawn_options *o) {
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1))
       return luaL_argerror(L, 1, "sandbox: a seatbelt's parameters are a table of names and values");
+    size_t given = 0;
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0) {
+      lua_pop(L, 1);
+      if (++given > SEATBELT_PARAMETER_MAX)
+        return luaL_argerror(L, 1, "sandbox: too many seatbelt parameters");
+    }
+    o->seatbelt_words = lua_newuserdatauv(L, (2 * given + 1) * sizeof *o->seatbelt_words, 0);
+    lua_replace(L, o->seatbelt_anchor);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0) {
       if (lua_type(L, -2) != LUA_TSTRING)
         return luaL_argerror(L, 1, "sandbox: a seatbelt parameter's name must be a string");
-      if (o->seatbelt_count >= 2 * SEATBELT_PARAMETER_MAX)
+      if ((size_t)o->seatbelt_count >= 2 * given)
         return luaL_argerror(L, 1, "sandbox: too many seatbelt parameters");
       o->seatbelt_words[o->seatbelt_count++] = plain_field(L, -2, 1, "sandbox", "a seatbelt parameter's name");
       o->seatbelt_words[o->seatbelt_count++] = plain_field(L, -1, 1, "sandbox", "a seatbelt parameter's value");
@@ -1827,6 +1896,10 @@ COSMIC_SYSCALL(spawn, 1) {
   o.unveil_anchor = lua_gettop(L);
   lua_pushnil(L);
   int tail_anchor = lua_gettop(L);
+#if defined(__APPLE__)
+  lua_pushnil(L);
+  o.seatbelt_anchor = lua_gettop(L);
+#endif
   o.relay_channel = -1;
   o.relay_ports[0] = 3128;
   o.relay_ports[1] = 1080;

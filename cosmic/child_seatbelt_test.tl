@@ -259,6 +259,25 @@ local function test_more_paths_than_a_start_takes_are_refused(tmp: string)
   assert(why:find("^child: start: sandbox: seatbelt: grants: ") and why:find("past the most", 1, true), why)
 end
 
+--- A start takes more grants than argv once held (512): each is a
+--- parameter the profile pipe carries, so none is bounded by argv. The
+--- profile still holds: an ungranted file is refused in the same start.
+local function test_a_start_takes_more_grants_than_argv_held_and_reads_the_last(tmp: string)
+  SeatbeltFixture.macos_only()
+  local grants: mut {Sandbox.Grant} = { { profile = "system" } }
+  local last = ""
+  for i = 1, 1000 do
+    last = tmp .. "/many-" .. tostring(i)
+    assert(Fs.write(last, "bytes-" .. tostring(i)))
+    grants[#grants + 1] = { path = last, letters = "r" }
+  end
+  local _, other = files(tmp)
+  local result = run({ CAT, last }, { grants = grants })
+  expect(result.ok and result.stdout == "bytes-1000", result)
+  local refused = run({ CAT, other }, { grants = grants })
+  expect(not refused.ok and (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)
+end
+
 local function test_a_grant_that_is_not_there_fails_the_start_naming_it(tmp: string)
   SeatbeltFixture.macos_only()
   local why = refusal({ grants = { { profile = "system" }, { path = tmp .. "/absent", letters = "r" } } })
@@ -346,6 +365,32 @@ local function test_a_profile_the_system_accepts_holds_the_program_by_its_parame
   local ran = assert(process.spawn({ path = SH, argv = { SH, "-c", "echo ran > \"$1\"", "sh", other },
     sandbox = { seatbelt = { profile = profile, parameters = { MARKER = denied } } } }))
   assert(assert(process.waitpid(ran, false)).code == 0 and sys.stat(other) ~= nil)
+end
+
+--- The profile and its parameters reach the trampoline over a pipe, not
+--- its argv, which macOS bounds with the environment at 1 MiB: parameters
+--- past that hold the program as a few do. The program runs, writing what
+--- the profile allows, and is handed no descriptor of the start's: the
+--- status pipe is 3 and the profile's 4 in the trampoline.
+local function test_parameters_past_the_room_of_argv_hold_the_program(tmp: string)
+  SeatbeltFixture.macos_only()
+  local process = require("cosmic.internal.process")
+  local marker, allowed = tmp .. "/marker", tmp .. "/allowed"
+  local denied = assert(sys.realpath(tmp)) .. "/marker"
+  local parameters: mut {string:string} = { MARKER = denied }
+  local filler = "/" .. ("x"):rep(400)
+  for i = 1, 3000 do
+    parameters["FILL_" .. tostring(i)] = filler .. tostring(i)
+  end
+  local profile = "(version 1)\n(allow default)\n(deny file-write* (literal (param \"MARKER\")))\n"
+  local script = '{ echo ran; for fd in 3 4; do [ -e /dev/fd/$fd ] && echo "leaked $fd"; done; } > "$2"; ' ..
+    'echo ran > "$1"'
+  local pid = assert(process.spawn({ path = SH, argv = { SH, "-c", script, "sh", marker, allowed },
+    sandbox = { seatbelt = { profile = profile, parameters = parameters } } }))
+  local status = assert(process.waitpid(pid, false))
+  local wrote, _ = Fs.read(allowed)
+  assert(wrote == "ran\n", "the program did not run, or was handed the start's descriptors: " .. tostring(wrote))
+  assert(status.code ~= 0 and sys.stat(marker) == nil, "the profile's rule did not hold the program")
 end
 
 --- A policy's child has no terminal to open, by name or otherwise: the

@@ -304,9 +304,108 @@ static int apply_seatbelt (const char *profile, const char *const parameters[], 
   return failure;
 }
 
+/* A profile and its parameters as the profile pipe carried them: `words`,
+ * which `bytes` holds, is the profile's text, then the names and values
+ * alternating, then NULL. */
+struct seatbelt_words {
+  char *bytes;
+  const char **words;
+};
+
+static void seatbelt_words_free (struct seatbelt_words *into) {
+  cosmic_free(into->bytes);
+  cosmic_free((void *)into->words);
+  into->bytes = NULL;
+  into->words = NULL;
+}
+
+/* Reads the profile pipe `fd` to its end, as core/spawn.c's
+ * `seatbelt_payload` words it: words each ended by a NUL, the first the
+ * count of parameter words in decimal, then the profile's text, then each
+ * parameter's name and its value. The count is checked against the words
+ * there, so a pipe cut short is refused, never applied as a shorter
+ * profile. 0 with `into` filled, or an errno with why in `message`. */
+static int seatbelt_read (int fd, struct seatbelt_words *into, char *message, size_t room) {
+  into->bytes = NULL;
+  into->words = NULL;
+  size_t used = 0, size = 0;
+  for (;;) {
+    if (used == size) {
+      size_t next = size == 0 ? (size_t)64 * 1024 : size * 2;
+      if (next > SEATBELT_PIPE_MAX + 1) next = SEATBELT_PIPE_MAX + 1;
+      if (next == size) {
+        snprintf(message, room, "the profile's pipe holds more than %zu bytes", SEATBELT_PIPE_MAX);
+        seatbelt_words_free(into);
+        return E2BIG;
+      }
+      char *grown = cosmic_realloc(into->bytes, next);
+      if (grown == NULL) {
+        snprintf(message, room, "the profile's pipe: no memory to read it");
+        seatbelt_words_free(into);
+        return ENOMEM;
+      }
+      into->bytes = grown;
+      size = next;
+    }
+    ssize_t got;
+    COSMIC_RETRY(got, read(fd, into->bytes + used, size - used));
+    if (got < 0) {
+      int failure = errno;
+      snprintf(message, room, "the profile's pipe: read: %s", strerror(failure));
+      seatbelt_words_free(into);
+      return failure;
+    }
+    if (got == 0) break;
+    used += (size_t)got;
+  }
+  unsigned long long count = 0;
+  size_t at = 0;
+  size_t first_length = used > 0 ? strnlen(into->bytes, used) : 0;
+  bool counted = first_length < used && trampoline_number(into->bytes, &count) &&
+                 count <= 2 * SEATBELT_PARAMETER_MAX && count % 2 == 0;
+  if (counted) {
+    into->words = cosmic_calloc((size_t)count + 2, sizeof *into->words);
+    if (into->words == NULL) {
+      snprintf(message, room, "the profile's pipe: no memory to read it");
+      seatbelt_words_free(into);
+      return ENOMEM;
+    }
+    at = first_length + 1;
+    for (size_t i = 0; counted && i < (size_t)count + 1; i++) {
+      size_t length = at < used ? strnlen(into->bytes + at, used - at) : 0;
+      if (at >= used || at + length >= used) {
+        counted = false;
+      } else {
+        into->words[i] = into->bytes + at;
+        at += length + 1;
+      }
+    }
+  }
+  if (!counted || at != used || into->words == NULL || into->words[0] == NULL || into->words[0][0] == '\0') {
+    snprintf(message, room, "the profile's pipe does not hold a count, a profile and that many "
+             "parameter words, each ended by a NUL, at most %d names and values",
+             SEATBELT_PARAMETER_MAX);
+    seatbelt_words_free(into);
+    return EINVAL;
+  }
+  into->words[count + 1] = NULL;
+  return 0;
+}
+
+/* `text` as a descriptor this process holds that is a pipe: true, with
+ * its number in `fd`. */
+static bool seatbelt_pipe (const char *text, int *fd) {
+  unsigned long long number;
+  struct stat held;
+  if (!trampoline_number(text, &number) || number > (unsigned long long)INT_MAX) return false;
+  if (fstat((int)number, &held) != 0 || !S_ISFIFO(held.st_mode)) return false;
+  *fd = (int)number;
+  return true;
+}
+
 _Noreturn void cosmic_trampoline (int argc, char **argv) {
   cosmic_coverage_prepare();
-  unsigned long long number = 0, session = 0, restore = 0, limit_count = 0, parameter_count = 0;
+  unsigned long long number = 0, session = 0, restore = 0, limit_count = 0;
   /* [`cosmic_trampoline_asked`] found the descriptor to be a number. */
   trampoline_number(argv[1], &number);
   int status = (int)number;
@@ -314,18 +413,41 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
   char message[TRAMPOLINE_MESSAGE_MAX + 1];
   message[0] = '\0';
   bool restoring = strcmp(argv[3], "-") != 0;
+  bool profiled = strcmp(argv[5], "-") != 0;
+  bool boot = strcmp(argv[6], "1") == 0;
+  int profile_fd = -1;
   if (!trampoline_number(argv[2], &session) || (restoring && !trampoline_number(argv[3], &restore)) ||
-      !trampoline_number(argv[4], &limit_count) || !trampoline_number(argv[5], &parameter_count) ||
-      limit_count > SPAWN_RLIMIT_MAX || parameter_count > 2 * SEATBELT_PARAMETER_MAX)
+      !trampoline_number(argv[4], &limit_count) || limit_count > SPAWN_RLIMIT_MAX ||
+      (profiled && (!seatbelt_pipe(argv[5], &profile_fd) || profile_fd == status)) ||
+      (!boot && strcmp(argv[6], "0") != 0) || (boot && !profiled))
     failure = EINVAL;
-  size_t first_parameter = TRAMPOLINE_LIMITS + 2 * (size_t)limit_count;
-  size_t program = first_parameter + (size_t)parameter_count;
+  size_t program = TRAMPOLINE_LIMITS + 2 * (size_t)limit_count;
   if (!failure && (size_t)argc < program + 1) failure = EINVAL;
   /* Closed when the program is executed, so the parent's read of the pipe
    * ends then; any other descriptor of this process is the program's. */
   if (!failure && fcntl(status, F_SETFD, FD_CLOEXEC) != 0) failure = errno;
   /* Which step failed, in the text the parent reads with the errno. */
   const char *step = "";
+  /* The profile is read first, so the parent's write of it ends before any
+   * other step can fail, and it is never one of the program's descriptors.
+   * A core that applies it at boot is handed the pipe instead, open across
+   * the exec and named in COSMIC_SEATBELT_PROFILE, and the parent's write
+   * ends once that core reads it, before any module loads; no other
+   * program is handed that name. */
+  struct seatbelt_words profile = { NULL, NULL };
+  if (!failure && profiled && !boot) {
+    step = "sandbox_init_with_parameters";
+    failure = seatbelt_read(profile_fd, &profile, message, sizeof message);
+  } else if (!failure && boot) {
+    step = "profile pipe";
+    if (fcntl(profile_fd, F_SETFD, 0) != 0 || setenv(COSMIC_SEATBELT_PROFILE, argv[5], 1) != 0)
+      failure = errno;
+  }
+  if (!failure && !boot && unsetenv(COSMIC_SEATBELT_PROFILE) != 0) {
+    step = "profile pipe";
+    failure = errno;
+  }
+  if (profile_fd >= 0 && !boot) close(profile_fd);
   /* A confined program leads a session with no terminal, so it can neither
    * open the caller's through /dev/tty nor push input into it; the session is
    * a group of its own as well. */
@@ -388,15 +510,12 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
   char **given = COSMIC_ENVIRON;
   if (!failure) given = cosmic_coverage_environment(COSMIC_ENVIRON);
   cosmic_coverage_report();
-  const char *profile = argv[6];
-  if (!failure && profile[0] != '\0') {
+  if (!failure && profiled && !boot) {
     step = "sandbox_init_with_parameters";
-    /* Names and values, alternating, then NULL. */
-    const char *parameters[2 * SEATBELT_PARAMETER_MAX + 1];
-    for (size_t i = 0; i < (size_t)parameter_count; i++) parameters[i] = argv[first_parameter + i];
-    parameters[parameter_count] = NULL;
-    failure = apply_seatbelt(profile, parameters, message, sizeof message);
+    failure = profile.words == NULL ? EINVAL
+                                    : apply_seatbelt(profile.words[0], profile.words + 1, message, sizeof message);
   }
+  seatbelt_words_free(&profile);
   if (!failure) {
     step = "execve";
     execve(argv[program], argv + program + 1, given);
@@ -406,51 +525,23 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
   trampoline_fail(status, failure, message[0] != '\0' ? message : NULL);
 }
 
-/* Reads one "<length>:<bytes>" of `text` at `*at` into `out` (of `room`
- * bytes, NUL-terminated): true, with `*at` past it, or false for text
- * of another form or a word longer than `room` holds. */
-static bool boot_word (const char *text, size_t *at, char *out, size_t room) {
-  const char *from = text + *at;
-  if (*from < '0' || *from > '9') return false;
-  size_t length = 0;
-  while (*from >= '0' && *from <= '9') {
-    if (length > (SIZE_MAX - 9) / 10) return false;
-    length = length * 10 + (size_t)(*from - '0');
-    from++;
+int cosmic_boot_seatbelt_apply (const char *fd, char *message, size_t room) {
+  int pipe_fd = -1;
+  if (!seatbelt_pipe(fd, &pipe_fd)) {
+    snprintf(message, room, "%s names no pipe this core holds", COSMIC_SEATBELT_PROFILE);
+    return EBADF;
   }
-  if (*from != ':' || length >= room || strnlen(from + 1, length) != length) return false;
-  memcpy(out, from + 1, length);
-  out[length] = '\0';
-  *at = (size_t)(from + 1 - text) + length;
-  return true;
-}
-
-int cosmic_boot_seatbelt_apply (const char *profile, const char *parameters, char *message,
-                                size_t room) {
-  static char words[2 * SEATBELT_PARAMETER_MAX][PATH_MAX + 1];
-  const char *list[2 * SEATBELT_PARAMETER_MAX + 1];
-  size_t count = 0, at = 0;
-  if (parameters == NULL) parameters = "";
-  while (parameters[at] != '\0') {
-    if (count >= 2 * SEATBELT_PARAMETER_MAX ||
-        !boot_word(parameters, &at, words[count], sizeof words[count])) {
-      snprintf(message, room, "its parameters are not names and values, each <length>:<bytes>, "
-               "at most %d of each", SEATBELT_PARAMETER_MAX);
-      return EINVAL;
-    }
-    list[count] = words[count];
-    count++;
-  }
-  if (count % 2 != 0) {
-    snprintf(message, room, "its parameters hold a name with no value");
+  struct seatbelt_words profile;
+  int failure = seatbelt_read(pipe_fd, &profile, message, room);
+  close(pipe_fd);
+  if (failure != 0) return failure;
+  if (profile.words == NULL || profile.words[0] == NULL) {
+    seatbelt_words_free(&profile);
+    snprintf(message, room, "the profile's pipe held no profile");
     return EINVAL;
   }
-  list[count] = NULL;
-  if (profile[0] == '\0') {
-    snprintf(message, room, "its profile is empty");
-    return EINVAL;
-  }
-  int failure = apply_seatbelt(profile, list, message, room);
+  failure = apply_seatbelt(profile.words[0], profile.words + 1, message, room);
+  seatbelt_words_free(&profile);
   if (failure == 0) seatbelt_held = true;
   return failure;
 }
@@ -1834,25 +1925,35 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_rawget(L, seatbelt);
   const char *profile = plain_string(L, -1, 1, "a seatbelt profile");
   if (profile[0] == '\0') return luaL_argerror(L, 1, "a seatbelt profile is empty");
-  const char *parameters[2 * SEATBELT_PARAMETER_MAX + 1];
+  /* The names and values, alternating, then NULL: in a userdata the
+   * stack holds, beneath the parameters' table, sized to them. */
+  static const char *no_parameters[1] = { NULL };
+  const char **parameters = no_parameters;
   int parameter_count = 0;
   lua_pushliteral(L, "parameters");
   lua_rawget(L, seatbelt);
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1))
       return luaL_argerror(L, 1, "a seatbelt's parameters are a table of names and values");
+    size_t given = 0;
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0) {
+      lua_pop(L, 1);
+      if (++given > SEATBELT_PARAMETER_MAX) return luaL_argerror(L, 1, "too many seatbelt parameters");
+    }
+    parameters = lua_newuserdatauv(L, (2 * given + 1) * sizeof *parameters, 0);
+    lua_insert(L, -2);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0) {
       if (lua_type(L, -2) != LUA_TSTRING)
         return luaL_argerror(L, 1, "a seatbelt parameter's name must be a string");
-      if (parameter_count >= 2 * SEATBELT_PARAMETER_MAX)
-        return luaL_argerror(L, 1, "too many seatbelt parameters");
+      if ((size_t)parameter_count >= 2 * given) return luaL_argerror(L, 1, "too many seatbelt parameters");
       parameters[parameter_count++] = plain_string(L, -2, 1, "a seatbelt parameter's name");
       parameters[parameter_count++] = plain_string(L, -1, 1, "a seatbelt parameter's value");
       lua_pop(L, 1);
     }
   }
-  parameters[parameter_count] = NULL;
+  if (parameter_count > 0) parameters[parameter_count] = NULL;
 #else
   if (!lua_isnil(L, -1))
     return luaL_argerror(L, 1, "seatbelt is macOS's: this system holds a process by Landlock "

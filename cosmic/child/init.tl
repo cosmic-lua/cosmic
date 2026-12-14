@@ -136,7 +136,6 @@ local relaunch_of = Hold.relaunch_of
 local relay_held = Hold.relay_held
 local reserved_by_relay = Hold.reserved_by_relay
 local root_of = Hold.root_of
-local seatbelt_boot_env = Hold.seatbelt_boot_env
 local seatbelt_credentials = Hold.seatbelt_credentials
 local this_program = Hold.this_program
 local ungranted = Hold.ungranted
@@ -3414,7 +3413,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     rlimits = profile.rlimits,
   }
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp, tmp_parameter = profile.tmp, -- checked: nil_not_allowed*2
-    sandbox = sandbox, nests = false, seatbelt = true, seatbelt_boot = booted, argv = run_argv,
+    sandbox = sandbox, nests = false, seatbelt = true, argv = run_argv,
     fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then Rules.connects(merged) else nil end,
     seatbelt_policy = policy, seatbelt_options = options }
 end
@@ -3988,7 +3987,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     local layer = held.layer
     if layer ~= nil then held.env["COSMIC_SANDBOX_LAYER"] = layer_text(layer) end
-    if held.seatbelt_boot == true then seatbelt_boot_env(held) end
   end
   -- Nothing but the spawn lies between the directory's making and its
   -- owner, the handle: a spawn that raises (an argument it refuses) must

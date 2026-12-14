@@ -34,23 +34,18 @@
  * so the most is a cap against a mistake and not the size of an array: the
  * kernel limits neither a Landlock ruleset's rules nor the bind mounts of a
  * root (one each, far below `fs.mount-max`). The largest closure of the tree
- * held 476 paths when this was raised from 512 to 4096.
- * Only Linux unveils: macOS fails with ENOSYS, and holds a policy's grants by
- * Seatbelt parameters, [`SEATBELT_PARAMETER_MAX`], which a grant takes one of
- * and which its argv carries, so there it stays 512. */
-#if defined(__APPLE__)
-#define UNVEIL_MAX 512
-#else
+ * held 476 paths when this was raised from 512 to 4096. macOS holds a
+ * policy's grants by Seatbelt parameters instead, [`SEATBELT_PARAMETER_MAX`],
+ * one a grant, which a pipe of their own carries, so the most is the same. */
 #define UNVEIL_MAX 4096
-#endif
 
 /* The most parameters a Seatbelt profile takes (`Seatbelt`'s
- * `parameters`): a grant's path is one each, and a start's argv carries
- * them ([`cosmic_trampoline`], two words each, well within the 1 MiB
- * macOS gives argv and environment). It is [`UNVEIL_MAX`], the most grants
- * a start takes, and 8 more for what the profile adds beside them: ROOT,
- * the terminal's TTY and the temporary directory's TMP. */
-#define SEATBELT_PARAMETER_MAX 520
+ * `parameters`): a grant's path is one each, and a start hands them to the
+ * child over a pipe of their own ([`cosmic_trampoline`]), so none is
+ * bounded by argv. It is [`UNVEIL_MAX`], the most grants a start takes, and
+ * 8 more for what the profile adds beside them: ROOT, the terminal's TTY
+ * and the temporary directory's TMP. */
+#define SEATBELT_PARAMETER_MAX (UNVEIL_MAX + 8)
 
 /* How many descriptors `spawn` places above the highest it hands a
  * child (`top` + 2 and up), besides a copy of each it hands: the status
@@ -59,10 +54,16 @@
  * program, and the started and ready pipes' four ends
  * (core/sandbox_root.c's `start_unveiled`); and the relay's channel
  * (`Sandbox`'s `relay`); and, for a child with no `jit`, the memfd of
- * core/exec_mdwe.c's program (core/spawn.c's `exec_mdwe_open`). F_DUPFD refuses them past
+ * core/exec_mdwe.c's program (core/spawn.c's `exec_mdwe_open`); and, on
+ * macOS, for a child held by a Seatbelt profile, the two ends of the pipe
+ * that carries it (core/spawn.c's `spawn_program`). F_DUPFD refuses them past
  * RLIMIT_NOFILE's soft limit; cosmic.child's `start` says so where the
  * limit leaves too few. A descriptor placed there besides counts here. */
+#if defined(__APPLE__)
+#define SPAWN_PLACED_ABOVE 15
+#else
 #define SPAWN_PLACED_ABOVE 13
+#endif
 
 /* What a signal stamp counts each caught signal as: the stamp is their
  * count times this, plus the last one's number, which is below it. */
@@ -169,17 +170,17 @@ bool cosmic_trampoline_asked (int argc, char **argv);
  * the program (core/sandbox_rules.c). */
 _Noreturn void cosmic_trampoline (int argc, char **argv);
 
-/* The variables a policy's start hands a cosmic child on macOS: the
- * Seatbelt profile its core applies at boot, in place of the trampoline,
- * and the profile's parameters, each name and value "<length>:<bytes>". */
+/* The variable a policy's start hands a cosmic child on macOS whose core
+ * applies the Seatbelt profile itself at boot, in place of the
+ * trampoline: the number of the descriptor that carries the profile and
+ * its parameters (core/sandbox_rules.c's `seatbelt_read`), which the
+ * trampoline leaves open across its exec. */
 #define COSMIC_SEATBELT_PROFILE "COSMIC_SEATBELT_PROFILE"
-#define COSMIC_SEATBELT_PARAMETERS "COSMIC_SEATBELT_PARAMETERS"
 
-/* Holds this process to the Seatbelt `profile` with `parameters`, as
- * COSMIC_SEATBELT_PARAMETERS words them (core/sandbox_rules.c). 0, or an
- * errno with why in `message`. */
-int cosmic_boot_seatbelt_apply (const char *profile, const char *parameters, char *message,
-                                size_t room);
+/* Holds this process to the Seatbelt profile and parameters read from
+ * the descriptor `fd` names (core/sandbox_rules.c), which it closes. 0, or
+ * an errno with why in `message`. */
+int cosmic_boot_seatbelt_apply (const char *fd, char *message, size_t room);
 #endif
 
 #endif
@@ -280,7 +281,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@class Seatbelt
  * ---@field profile string the profile's SBPL text, with no NUL
  * ---@field parameters {string:string} the profile's parameters, by name: values the text names with `(param "NAME")`, so none is part of the text. At most `SEATBELT_PARAMETER_MAX`
- * ---@field boot boolean|nil true where the program is a cosmic core that applies the profile itself at boot, handed it in COSMIC_SEATBELT_PROFILE and COSMIC_SEATBELT_PARAMETERS: the trampoline then applies none, as macOS applies no second profile. The start still refuses where a profile holds this process
+ * ---@field boot boolean|nil true where the program is a cosmic core that applies the profile itself at boot, handed it over the pipe that carries it, whose descriptor COSMIC_SEATBELT_PROFILE names: the trampoline then applies none, as macOS applies no second profile. The start still refuses where a profile holds this process
  */
 
 /*

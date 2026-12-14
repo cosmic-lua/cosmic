@@ -101,7 +101,7 @@ struct spawn_plan {
   const char *const *seatbelt_parameters;
   int seatbelt_parameter_count;
   /* Whether the program is a cosmic core that applies the profile itself
-   * at boot (core/main.c), handed it in its environment: the trampoline
+   * at boot (core/main.c), handed the pipe that carries it: the trampoline
    * then applies none, as macOS applies no second one. */
   bool seatbelt_boot;
   /* The path of the terminal slave the child is given as its controlling
@@ -386,27 +386,35 @@ extern pid_t inspected_by;
  * profile refused above all -- is written there, so the start fails and
  * the program is never run unconfined.
  *
- * Its arguments, which carry everything, so no descriptor is spent on them
- * that the program is to have, and the environment is the program's own.
- * They show in the process table for the moment before the exec, the
- * profile's parameters being the real paths a policy grants.
- * TODO: hand the profile and its parameters over a pipe of their own
- * instead of argv, once a descriptor may be spent on them past the
- * program's own (the trampoline closes it before the exec) -- today a
- * `ps` of the same user reads them while the trampoline runs.
+ * Its arguments carry all but the profile, and the environment is the
+ * program's own. The profile and its parameters, the real paths a policy
+ * grants, come over a pipe of their own, the descriptor above the status
+ * pipe's (core/sandbox_rules.c's `seatbelt_read`): an argv would show
+ * them in the process table for the moment before the exec, and would
+ * hold no more than macOS's 1 MiB of argv and environment. The
+ * trampoline reads and closes the pipe before any other step, or, where
+ * the program applies the profile itself at boot, leaves it open across
+ * the exec and names it to the program in COSMIC_SEATBELT_PROFILE.
  *   0  COSMIC_TRAMPOLINE
  *   1  the status pipe's descriptor, which is the one above the program's
  *   2  "1" to lead a session of its own (setsid), which the program then
  *      has no controlling terminal in unless 7 names one, else "0"
  *   3  the soft RLIMIT_NOFILE to give the program back, or "-" for none
  *   4  how many limits follow
- *   5  how many words of parameters follow, their names and values alternating
- *   6  the profile's text, or "" for none
+ *   5  the profile pipe's descriptor, the one above the status pipe's, or
+ *      "-" for no profile
+ *   6  "1" where the program is a cosmic core that applies the profile
+ *      itself at boot, else "0"
  *   7  the path of the terminal slave to acquire as the controlling
  *      terminal after the session is made, or "" for none
- *   then each limit as its resource and its value, each parameter as its
- *   name and its value, the program's path and its own arguments. */
+ *   then each limit as its resource and its value, the program's path and
+ *   its own arguments. */
 #define TRAMPOLINE_LIMITS 8
+
+/* The most bytes a profile pipe carries: every parameter a whole path
+ * and its name, and the profile's text beside them. A start that would
+ * write more is refused, E2BIG, before the child starts. */
+#define SEATBELT_PIPE_MAX ((size_t)2 * SEATBELT_PARAMETER_MAX * (PATH_MAX + 1) + ((size_t)16 << 20))
 #define TRAMPOLINE_LEAST 10
 
 /* The most of a refusal's text the status pipe carries. */
