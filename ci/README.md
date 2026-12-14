@@ -490,7 +490,11 @@ enters the merge queue: main can move after the push, and the queue,
 which rebases, would drop a branch that no longer replays and build
 again every entry behind it. [`ci/rebaseable.tl`] reads GitHub's
 `rebaseable`; with `--refuse` it asks GitHub to take such a pull request out of the
-queue and turn its auto-merge off, and fails, saying which ask took. rebaseable.yml runs
+queue and turn its auto-merge off, and fails, saying which ask took. Without
+`--refuse`, it also fails where none of its reads got any reply from GitHub: it is
+the one GitHub API call a pull request's run makes through the pinned driver, so a
+pin that cannot reach api.github.com (its TLS refused) fails there, not in the
+queue. rebaseable.yml runs
 on pull_request, the pull request's own copy, for a branch of this
 repository alone: GitHub's policy for a public repository starts no
 pull_request_target run. [`ci/rebaseable_test.tl`] drives it against a fake client.
