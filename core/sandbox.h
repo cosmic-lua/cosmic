@@ -313,11 +313,46 @@ int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp
 bool root_shows_no_socket (char *const *resolved, const char *const *at, int count,
                            const int *source, int top);
 
-int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
-                          int count, int *writers);
+/* A grant: its index, the file it names, and whether it gives `w` or `c`. */
+struct grant_writer {
+  int index;
+  bool writes;
+  dev_t dev;
+  ino_t ino;
+};
 
-int cosmic_grant_open (const char *const *paths, const int *writers, int writer_count, int i, int *above,
-                       char *walked);
+/* Where a walk of a grant is ([`cosmic_grant_open`]): beneath a grant
+ * (`granted`), and beneath one that writes (`held`): its index, and the
+ * directory it is. */
+struct grant_way {
+  bool held;
+  bool granted;
+  /* Whether the walk met the walked grant's own file, which it skips. */
+  bool skipped;
+  int index;
+  dev_t dev;
+  ino_t ino;
+};
+
+int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
+                          int count, struct grant_writer *writers);
+
+/* The directory the last grant walked was in, which [`cosmic_grant_open`]
+ * starts the next grant in that same directory from: `fd` -1 for none.
+ * The caller closes `fd` once done. */
+struct grant_walk {
+  /* `prefix` is a directory name shorter than PATH_MAX; a longer one is
+   * not cached. */
+  int fd;
+  size_t prefix_length;
+  char prefix[PATH_MAX];
+  size_t walked_length;
+  char walked[PATH_MAX];
+  struct grant_way way;
+};
+
+int cosmic_grant_open (const char *const *paths, const struct grant_writer *writers, int writer_count, int i,
+                       int *above, char *walked, char *refused, struct grant_walk *cache);
 
 int grants_ruleset (const char *const *paths, const unsigned *letters, char *targets, int count,
                     int inet, int unix_bound, int offline, int unix_tmp, char *message,

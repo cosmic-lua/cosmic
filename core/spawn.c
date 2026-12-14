@@ -1420,17 +1420,26 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     return ENOMEM;
   }
   r->resolved = block;
-  /* A path beneath one bound writable is reached by no link there
-   * (core/sandbox_rules.c's `cosmic_grant_open`): a program the root held
-   * may have planted it, and the bind would show what it names. One with
-   * a descriptor is bound from that. Linux alone builds a root. */
+  /* A path is reached by no link that leaves the directory it is in, nor
+   * by any link that leaves a writable grant it is beneath
+   * (core/sandbox_rules.c's `cosmic_grant_open`): a program held to one,
+   * now or by an earlier start, may have planted it, and the bind would
+   * show what it names. One with a descriptor is bound from that. Linux
+   * alone builds a root. */
 #if defined(__linux__)
-  int *writers = cosmic_malloc((size_t)count * sizeof *writers);
+  struct grant_writer *writers = cosmic_malloc((size_t)count * sizeof *writers);
   if (writers == NULL) {
     cosmic_free(at);
     return ENOMEM;
   }
   int writer_count = cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers);
+  struct grant_walk *cache = cosmic_malloc(sizeof *cache);
+  if (cache == NULL) {
+    cosmic_free(writers);
+    cosmic_free(at);
+    return ENOMEM;
+  }
+  cache->fd = -1;
 #endif
   int failure = 0;
   for (int i = 0; !failure && i < count; i++) {
@@ -1438,20 +1447,19 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     ssize_t got = -1;
 #if defined(__linux__)
     int above;
-    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, writers, writer_count, i, &above, real);
+    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, writers, writer_count, i, &above, real, NULL, cache);
     if (held < 0 && o->unveiled_fd[i] < 0) {
       failure = errno != 0 ? errno : EIO;
       break;
     }
-    /* The real path is the one the walk reached, not resolved again by
-     * name: beneath a writer, the names it walked (`cosmic_grant_open`),
-     * since a program that writer held may rename a directory on the way
-     * after the walk, and the reached descriptor's /proc name would then
-     * place the bind where it chose -- over another grant's name, say;
-     * else the name read from the descriptor. And the file it reached,
-     * which the bind at that name must still show (core/sandbox_root.c's
-     * `build_root`): the walked one's, or the file a given descriptor
-     * holds. */
+    /* The real path is the one the walk reached by its names
+     * (`cosmic_grant_open`), not resolved again by name, nor read from
+     * the reached descriptor's /proc name after the walk: a program a
+     * writer held may rename a directory on the way between the two,
+     * which would place the bind where it chose -- over another grant's
+     * name, say. And the file it reached, which the bind at that name must
+     * still show (core/sandbox_root.c's `build_root`): the walked one's,
+     * or the file a given descriptor holds. */
     struct stat reached;
     if (fstat(held >= 0 ? held : o->unveiled_fd[i], &reached) != 0) {
       failure = errno;
@@ -1460,20 +1468,10 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     }
     r->resolved_ids[i].dev = reached.st_dev;
     r->resolved_ids[i].ino = reached.st_ino;
-    r->resolved_ids[i].checked = held < 0 || above >= 0;
-    if (held >= 0 && above >= 0) {
+    r->resolved_ids[i].checked = 1;
+    if (held >= 0) {
       close(held);
-      /* Not by name, which a link may have been swapped into. */
-      if (real[0] == '\0') {
-        failure = EIO;
-        break;
-      }
       got = (ssize_t)strlen(real);
-    } else if (held >= 0) {
-      char link[32];
-      snprintf(link, sizeof link, "/proc/self/fd/%d", held);
-      got = readlink(link, real, sizeof real);
-      close(held);
     }
 #endif
     if (got > 0 && (size_t)got < sizeof real) {
@@ -1507,6 +1505,8 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     used += n + 1;
   }
 #if defined(__linux__)
+  if (cache->fd >= 0) close(cache->fd);
+  cosmic_free(cache);
   cosmic_free(writers);
 #endif
   if (failure) {

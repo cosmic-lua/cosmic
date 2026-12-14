@@ -225,11 +225,12 @@ local function test_a_cosmic_child_under_isolate_file_cannot_run_its_own_core_ag
 end
 
 --- Under `isolate` file the root places a grant with no `from` at its
---- real path and reaches its name by a link, which it cannot make where a
---- shorter grant beneath the name was placed first: the core's layer
---- names the real path, as the root places it, so the grant still reads
---- there.
-local function test_a_linked_grant_reads_under_isolate_file_beside_a_grant_beneath_it(tmp: string)
+--- real path and reaches its name by a link. A grant beneath a linked
+--- grant's name, reached through a link there that leads out of that
+--- grant, is refused (core/sandbox_rules.c's `cosmic_grant_open`): a
+--- program an earlier sandbox held may have planted it. Its real path
+--- reads.
+local function test_a_grant_through_a_link_out_of_a_linked_grant_is_refused_under_isolate_file(tmp: string)
   local proj = assert(Fs.absolute(tmp)) .. "/work/very/long/long/path/proj"
   local work = scripted(tmp, 'local Fs = require("cosmic.fs")\n' ..
       'local text, _ = Fs.read(' .. string.format("%q", proj .. "/f") .. ')\nprint("read: " .. tostring(text))\n')
@@ -243,9 +244,18 @@ local function test_a_linked_grant_reads_under_isolate_file_beside_a_grant_benea
       work .. "/very/long/long/path", proj, proj .. "/f", work .. "/q", work .. "/q/s", work .. "/z" }) do
     searchable.share(path)
   end
+  local argv: {string} = { (assert(Proc.executable())), work .. "/run.tl" }
+  local refused, why = Child.run(argv, { timeout_ns = Child.FOREVER, cwd = work, stdout = "capture",
+    stderr = "capture", policy = { isolate = { "file" }, grants = { { path = work .. "/run.tl", letters = "r" },
+      { path = "z/l", letters = "r" }, { path = "z/l/s", letters = "r" } } } })
+  if refused ~= nil or ChildPolicy.unsandboxable(tostring(why)) then
+    assert(refused == nil, "z/l/s through a link out of z/l started")
+    Test.skip(tostring(why))
+  end
+  assert(tostring(why):find("leads out of another grant it is beneath", 1, true) ~= nil, tostring(why))
   local held = ran({ work .. "/run.tl" }, { isolate = { "file" }, grants = {
     { path = work .. "/run.tl", letters = "r" }, { path = "z/l", letters = "r" },
-    { path = "z/l/s", letters = "r" } } }, work)
+    { path = work .. "/q/s", letters = "r" } } }, work)
   local out = held.stdout or ""
   assert(held.code == 0 and out == "read: hi\n", tostring(held.code) .. ": " .. out .. tostring(held.stderr))
 end
