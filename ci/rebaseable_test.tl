@@ -6,7 +6,7 @@ local base <const> = "https://api.test"
 
 --- A run context whose client answers each read of the pull request with the next of `pulls` (the last again once they
 --- run out), recording each request as "METHOD path" and each wait as "sleep N".
---- A reply of "500" is a refusal.
+--- A reply of "500" is a refusal, and one of "down" no reply at all, as a failed TLS handshake gives.
 local function fake(...: string): Rebaseable.Context, {string}
   local pulls = { ... }
   local calls: mut {string} = {}
@@ -19,6 +19,7 @@ local function fake(...: string): Rebaseable.Context, {string}
       read = read + 1
       local body = pulls[read] or assert(pulls[#pulls])
       if body == "500" then return { status = 500, headers = {}, body = "{}" }, "" end
+      if body == "down" then return nil, "TLS handshake failed" end
       return { status = 200, headers = {}, body = body }, ""
     end,
     fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
@@ -102,6 +103,35 @@ local function test_a_refused_read_is_read_again_and_fails_nothing()
   local refused, _ = fake("500")
   local told = Rebaseable.check(refused)
   assert(told:find("reading it failed", 1, true) ~= nil, told)
+end
+
+--- Where no read gets any reply from GitHub, the check fails and names the pinned driver, so a pin that cannot reach
+--- GitHub fails the pull request before the queue; one reply among the reads is enough to go on as before, and
+--- `refuse` (rebaseable.yml) does not fail for it.
+local function test_a_driver_that_never_reaches_github_fails()
+  local c, calls = fake("down")
+  local ok, why = pcall(Rebaseable.check, c)
+  assert(not ok)
+  assert(tostring(why):find("reached GitHub's API (GET repos/owner/repo/pulls/4930: TLS handshake failed)", 1, true) ~=
+      nil, tostring(why))
+  assert(tostring(why):find("ci/cosmic-driver.pin", 1, true) ~= nil, tostring(why))
+  assert(table.concat(calls, "|"):find("sleep 10", 1, true) ~= nil, table.concat(calls, "|"))
+  assert(#calls == 7, table.concat(calls, "|"))
+  local down, _ = fake("down")
+  assert(Rebaseable.command(parsed({}), down) == 1)
+  local later, later_calls = fake(pull("null"), "down")
+  local unsure = Rebaseable.check(later)
+  assert(unsure:find("the merge queue will tell", 1, true) ~= nil, unsure)
+  assert(table.concat(later_calls, "|"):find("sleep 3", 1, true) ~= nil, table.concat(later_calls, "|"))
+  local once, _ = fake("down", pull("true"))
+  local said = Rebaseable.check(once)
+  assert(said:find("replays onto main", 1, true) ~= nil, said)
+  local refused, _ = fake("down", "500")
+  local told = Rebaseable.check(refused)
+  assert(told:find("reading it failed: GET repos/owner/repo/pulls/4930: HTTP 500", 1, true) ~= nil, told)
+  local refusing, _ = fake("down")
+  local quiet = Rebaseable.refuse(refusing)
+  assert(quiet:find("TLS handshake failed", 1, true) ~= nil, quiet)
 end
 
 --- The command exits 0 where the branch replays and 1 where it does not.

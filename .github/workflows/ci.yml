@@ -240,7 +240,10 @@
         # GitHub calls it mergeable (#4930). Fail that here, on the pull
         # request, from GitHub's own `rebaseable` (driver.tl rebaseable).
         # It stops the leg on purpose: such a branch is redone on a new
-        # one, whose run tests it.
+        # one, whose run tests it. It also fails where none of its reads
+        # got any reply from GitHub: the one GitHub API call a pull
+        # request's run makes through the pinned driver, so a pin that
+        # cannot reach api.github.com fails here, not in the queue.
         {
           name: "refuse a branch the merge queue cannot rebase",
           if: "github.event_name == 'pull_request' && matrix.leg == 'linux-x86_64' && steps.setup.outcome == 'success'",

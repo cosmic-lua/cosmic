@@ -262,8 +262,9 @@ local function request_for(client: GithubApi.Client, method: string, path: strin
     timeout_ns = seconds and Clock.seconds(seconds) or nil }
 end
 
---- What `reply` to a request for `path` says of a refusal, as an error.
-local function refused(method: string, path: string, reply: GithubApi.Reply): string
+--- What `reply` to a `method` request for `path` says of a refusal, as an error: the request, the status and
+--- GitHub's message.
+function GithubApi.refused(method: string, path: string, reply: GithubApi.Reply): string
   local said = message_of(reply.body)
   if said ~= "" then said = ": " .. said end
   return method .. " " .. path .. ": HTTP " .. tostring(reply.status) .. said
@@ -281,7 +282,7 @@ end
 function GithubApi.get(client: GithubApi.Client, path: string, seconds?: integer): string?, string
   local reply, why = client.send(request_for(client, "GET", path, seconds))
   if reply == nil then return nil, "GET " .. path .. ": " .. why end
-  if not succeeded(reply) then return nil, refused("GET", path, reply) end
+  if not succeeded(reply) then return nil, GithubApi.refused("GET", path, reply) end
   return reply.body, ""
 end
 
@@ -320,7 +321,7 @@ function GithubApi.pages(client: GithubApi.Client, path: string, seconds?: integ
     if left <= 0 then return nil, "GET " .. label .. ": the listing's time ran out" end
     local reply, why = client.send({ method = "GET", url = url, headers = {}, timeout_ns = left })
     if reply == nil then return nil, "GET " .. label .. ": " .. why end
-    if not succeeded(reply) then return nil, refused("GET", label, reply) end
+    if not succeeded(reply) then return nil, GithubApi.refused("GET", label, reply) end
     local page, trouble = Json.decode(reply.body)
     if not (page is table) then
       local wrong = if page == nil and tostring(trouble) ~= "" then tostring(trouble) else "not an object or an array" end
@@ -344,7 +345,7 @@ end
 function GithubApi.delete(client: GithubApi.Client, path: string, seconds?: integer): boolean, string
   local reply, why = client.send(request_for(client, "DELETE", path, seconds))
   if reply == nil then return false, "DELETE " .. path .. ": " .. why end
-  if not succeeded(reply) then return false, refused("DELETE", path, reply) end
+  if not succeeded(reply) then return false, GithubApi.refused("DELETE", path, reply) end
   return true, ""
 end
 
@@ -374,7 +375,7 @@ function GithubApi.object(client: GithubApi.Client, method: string, path: string
                           seconds?: integer): string?, string
   local reply, why = GithubApi.request(client, method, path, value, seconds)
   if reply == nil then return nil, why end
-  if not succeeded(reply) then return nil, refused(method, path, reply) end
+  if not succeeded(reply) then return nil, GithubApi.refused(method, path, reply) end
   local object, trouble = Json.decode_object(reply.body)
   if object == nil then
     return nil, method .. " " .. path .. ": no JSON object: " .. tostring(trouble)
@@ -410,7 +411,7 @@ function GithubApi.upload(client: GithubApi.Client, upload_url: string, name: st
     timeout_ns = upload_ns, upload = true })
   if reply == nil then return false, "POST " .. path .. " (" .. name .. "): " .. trouble end
   if reply.status == 201 then return true, "" end
-  local said = refused("POST", path .. " (" .. name .. ")", reply)
+  local said = GithubApi.refused("POST", path .. " (" .. name .. ")", reply)
   if reply.status == 422 and reply.body:find("already_exists", 1, true) ~= nil then
     said = said .. " (the release holds an asset of that name)"
   end
@@ -440,7 +441,7 @@ function GithubApi.download(client: GithubApi.Client, path: string, to: string,
       end
       return false, "GET " .. path .. ": HTTP " .. tostring(reply.status) .. " with no redirect to a file"
     end
-    return false, refused("GET", path, reply)
+    return false, GithubApi.refused("GET", path, reply)
   end
   local location = reply.headers["location"]
   local status = tostring(reply.status)
