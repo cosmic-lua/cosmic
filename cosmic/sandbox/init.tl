@@ -147,6 +147,15 @@ local record Sandbox
   --- ([`Sandbox.interpreter`]).
   type Interpreter = interpreter.Found
 
+  --- What an xcrun shim starts as under a policy ([`Sandbox.xcrun_start`]).
+  record XcrunStart
+    --- The developer directory's tool the shim runs, by its real path.
+    tool: string
+    --- The SDKROOT xcrun would set for it; nil where the environment names
+    --- one already or the developer directory holds no macOS SDK.
+    sdkroot?: string
+  end
+
   --- What [`Sandbox.restrict`] takes beside the policy.
   record RestrictOptions
     --- The descriptors above 2 the process keeps open. Any other one it
@@ -916,24 +925,86 @@ local function xcrun_shim(real: string): boolean
   return head ~= nil and head:find(XCSELECT, 1, true) ~= nil
 end
 
---- The tool the xcrun shim `name` runs, as xcrun finds it in the
---- developer directory: `env`'s DEVELOPER_DIR, else the one
---- xcode-select chose (/var/db/xcode_select_link), else the Command
---- Line Tools'; its usr/bin, then its default toolchain's. Nil where
---- none holds it.
-local function xcrun_tool(name: string, env?: {string:string}): string?
+--- The developer directory xcrun finds tools in: `env`'s DEVELOPER_DIR,
+--- else the one xcode-select chose (/var/db/xcode_select_link), else the
+--- Command Line Tools'. Nil for a DEVELOPER_DIR that is no absolute path.
+local function developer_dir(env?: {string:string}): string?
   local developer = if env ~= nil then env["DEVELOPER_DIR"] else nil end
-  if developer == nil then
-    local chosen, _ = sys.realpath("/var/db/xcode_select_link")
-    developer = chosen
+  if developer ~= nil then
+    if developer:sub(1, 1) == "/" then return developer end
+    return nil
   end
-  if developer == nil then developer = "/Library/Developer/CommandLineTools" end
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  return chosen or "/Library/Developer/CommandLineTools"
+end
+
+--- Whether `real`, a real path, and every directory above it are root's,
+--- none of them writable by its group or others: a file only root could
+--- have put there, as Xcode's and the Command Line Tools' are.
+local function root_held(real: string): boolean
+  local at = real
+  while true do
+    local found, _ = sys.stat(at)
+    if found == nil or found.uid ~= 0 or found.mode & 18 ~= 0 then return false end
+    if at == "/" then return true end
+    at = at:match("^(.*)/[^/]*$") or "/"
+    if at == "" then at = "/" end
+  end
+end
+
+--- The tool the xcrun shim `name` runs, as xcrun finds it in the
+--- developer directory ([`developer_dir`]): its usr/bin, then its default
+--- toolchain's, by real path, where that is a program anyone may run.
+--- Nil where none holds it.
+local function xcrun_tool(name: string, env?: {string:string}): string?
+  local developer = developer_dir(env)
+  if developer == nil then return nil end
   for _, at in ipairs({ developer .. "/usr/bin/" .. name,
       developer .. "/Toolchains/XcodeDefault.xctoolchain/usr/bin/" .. name }) do
     local real, _ = sys.realpath(at)
-    if real ~= nil then return real end
+    if real ~= nil then
+      local found, _ = sys.stat(real)
+      if found ~= nil and found.kind == "file" and found.mode & 73 == 73 then return real end
+    end
   end
   return nil
+end
+
+--- What an xcrun shim needs in its place: given `path`, a program
+--- (relative to `cwd`, this process's directory where nil), and `env`,
+--- the environment it will run in, the tool the shim would run
+--- ([`xcrun_tool`]) and the SDKROOT xcrun would hand it, where `path` is
+--- an xcrun shim of macOS's /usr/bin (git, python3, make, clang, ...);
+--- nil otherwise. The tool must be root's, in directories only root may
+--- write ([`root_held`]), as Xcode's and the Command Line Tools' are, so
+--- that DEVELOPER_DIR cannot steer a start to a file anyone else put
+--- there. The SDK is the developer directory's macOS one (the Command
+--- Line Tools' SDKs/MacOSX.sdk or Xcode's platform one), by real path;
+--- nil where `env` names SDKROOT already or neither is there.
+---
+--- A start under a policy starts the tool with that SDKROOT, argv as
+--- given, as the shim cannot run under one ([`Sandbox.loaders`]). The
+--- start grants the tool alone: what else of the developer directory it
+--- reads (git's libexec, python3's framework, clang's SDK) is the
+--- policy's to grant. A shim named as a script's interpreter, xcrun
+--- itself, TOOLCHAINS and a shim the tool runs in turn are not followed.
+---
+---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
+function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}): Sandbox.XcrunStart?
+  local whole, _ = absolute(path, cwd)
+  if whole == nil then return nil end
+  local real, _ = sys.realpath(whole)
+  if real == nil or not xcrun_shim(real) then return nil end
+  local tool = xcrun_tool(assert(real:match("[^/]+$")), env)
+  if tool == nil or not root_held(tool) then return nil end
+  if env ~= nil and env["SDKROOT"] ~= nil then return { tool = tool } end
+  local developer = assert(developer_dir(env), "xcrun_tool found a developer directory")
+  for _, sdk in ipairs({ developer .. "/SDKs/MacOSX.sdk",
+      developer .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" }) do
+    local found, _ = sys.realpath(sdk)
+    if found ~= nil then return { tool = tool, sdkroot = found } end
+  end
+  return { tool = tool }
 end
 
 --- What the program at `path` needs to start, as real paths with no link
@@ -946,7 +1017,8 @@ end
 --- runs, the one /private/var/select/sh names, and an xcrun shim of
 --- /usr/bin (git, python3, make, ...) fails, naming the tool to start
 --- instead where one is found, as no grant of the files a start reads
---- lets it run. The developer directory is `env`'s DEVELOPER_DIR, the
+--- lets it run ([`Sandbox.xcrun_start`] names what a policy start runs
+--- in its place). The developer directory is `env`'s DEVELOPER_DIR, the
 --- environment the program will run in, where it gives one.
 ---
 --- A script that starts with `#!/usr/bin/env python3` names /usr/bin/env,
